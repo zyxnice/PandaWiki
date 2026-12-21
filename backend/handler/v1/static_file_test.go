@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +146,12 @@ func TestStaticFileProxy(t *testing.T) {
 		}
 		if rec.Header().Get("Content-Disposition") != "attachment" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("missing download policy headers: %v", rec.Header())
+		}
+		if seen.Get("Accept-Encoding") != "" {
+			t.Errorf("proxy must not negotiate compression: %v", seen)
+		}
+		if rec.Header().Get("Content-Length") != strconv.Itoa(len(png)) {
+			t.Errorf("content-length = %q", rec.Header().Get("Content-Length"))
 		}
 		if seen.Get("Cookie") != "" || seen.Get("Authorization") != "" {
 			t.Errorf("client credentials forwarded to storage: %v", seen)

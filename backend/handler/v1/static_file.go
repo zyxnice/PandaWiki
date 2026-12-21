@@ -23,7 +23,13 @@ var staticFileForwardHeaders = []string{
 	"If-Unmodified-Since",
 }
 
-var staticFileTransport = http.DefaultTransport.(*http.Transport).Clone()
+// staticFileTransport never negotiates gzip itself, so object bytes, Content-Length
+// and ETag reach the client unchanged.
+var staticFileTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableCompression = true
+	return t
+}()
 
 // StaticFile serves /static-file/<key> by proxying to a short-lived presigned
 // URL, so the bucket (e.g. Aliyun OSS) stays private and the browser stays on

@@ -2,10 +2,10 @@ package v1
 
 import (
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -152,11 +152,17 @@ func (h *FileHandler) UploadAnydoc(c echo.Context) error {
 	}
 
 	h.logger.Debug("AnydocUpload file", "path", path)
-	_, err = h.fileUsecase.AnyDocUploadFile(c.Request().Context(), file, path)
+	key, err := h.fileUsecase.AnyDocUploadFile(c.Request().Context(), file, path)
 	if err != nil {
+		if errors.Is(err, usecase.ErrInvalidAnydocPath) {
+			return c.JSON(http.StatusBadRequest, domain.AnydocUploadResp{
+				Code: 1,
+				Err:  "invalid path",
+			})
+		}
 		return h.NewResponseWithError(c, "upload failed", err)
 	}
-	url := fmt.Sprintf("/static-file/%s", strings.TrimPrefix(path, "/"))
+	url := fmt.Sprintf("/static-file/%s", key)
 	h.logger.Debug("AnydocUpload file", "path", url)
 
 	return c.JSON(http.StatusOK, domain.AnydocUploadResp{

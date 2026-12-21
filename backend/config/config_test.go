@@ -2,6 +2,7 @@ package config
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -59,6 +60,8 @@ func TestOverrideWithEnv(t *testing.T) {
 		"S3_USE_SSL":                   "true",
 		"S3_BUCKET_LOOKUP":             "dns",
 		"S3_EXTERNAL":                  "1",
+		"S3_ALLOW_PUBLIC_POLICY":       "false",
+		"S3_SEND_CONTENT_MD5":          "true",
 		"S3_INTERNAL_BASE_URL":         "http://panda-wiki-api:8000",
 		"UPSTREAM_API":                 "127.0.0.1:8000",
 		"UPSTREAM_APP":                 "panda-wiki-app:3010",
@@ -74,11 +77,13 @@ func TestOverrideWithEnv(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	c := &Config{Sentry: SentryConfig{Enabled: true}}
-	overrideWithEnv(c)
+	if err := overrideWithEnv(c); err != nil {
+		t.Fatal(err)
+	}
 	want := S3Config{
 		Endpoint: "oss-cn-hangzhou-internal.aliyuncs.com", AccessKey: "ak", SecretKey: "sk",
 		Region: "cn-hangzhou", Bucket: "meiquc-wiki", UseSSL: true, BucketLookup: "dns",
-		External: true, InternalBaseURL: "http://panda-wiki-api:8000",
+		External: true, InternalBaseURL: "http://panda-wiki-api:8000", SendContentMD5: true,
 	}
 	if !reflect.DeepEqual(c.S3, want) {
 		t.Errorf("S3 = %+v, want %+v", c.S3, want)
@@ -116,5 +121,37 @@ func TestNewConfigDefaults(t *testing.T) {
 	}
 	if c.TelemetryDisabled {
 		t.Error("telemetry should stay enabled by default")
+	}
+}
+
+func TestOverrideWithEnvRejectsMalformedBool(t *testing.T) {
+	for _, key := range []string{"S3_EXTERNAL", "S3_USE_SSL", "S3_ALLOW_PUBLIC_POLICY", "S3_SEND_CONTENT_MD5", "TELEMETRY_ENABLED"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "yes")
+			if err := overrideWithEnv(&Config{}); err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("expected error naming %s, got %v", key, err)
+			}
+		})
+	}
+}
+
+func TestSentryEnabledKeepsUpstreamSemantics(t *testing.T) {
+	for v, want := range map[string]bool{"true": true, "false": false, "1": false, "yes": false} {
+		t.Setenv("SENTRY_ENABLED", v)
+		c := &Config{Sentry: SentryConfig{Enabled: true}}
+		if err := overrideWithEnv(c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Sentry.Enabled != want {
+			t.Errorf("SENTRY_ENABLED=%q -> %v, want %v", v, c.Sentry.Enabled, want)
+		}
+	}
+}
+
+func TestNewConfigFailsOnMalformedBool(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("S3_EXTERNAL", "ture")
+	if _, err := NewConfig(); err == nil {
+		t.Fatal("NewConfig should fail on S3_EXTERNAL=ture")
 	}
 }

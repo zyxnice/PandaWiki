@@ -4,7 +4,9 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -96,7 +98,7 @@ func NewEcho(
 			// Get the real IP address
 			realIP := c.RealIP()
 			method := c.Request().Method
-			uri := v.URI
+			uri := RedactURI(v.URI)
 			status := v.Status
 			latency := v.Latency.Milliseconds()
 			if v.Error == nil {
@@ -125,6 +127,32 @@ func NewEcho(
 	e.Use(sessionMiddleware.Session())
 
 	return e
+}
+
+// sensitiveQueryKeys are query parameters whose values never reach the logs
+// (e.g. the crawler upload token in /api/v1/file/upload/anydoc?token=...).
+var sensitiveQueryKeys = map[string]struct{}{
+	"token": {}, "access_token": {}, "code": {}, "secret": {}, "password": {}, "signature": {},
+}
+
+// RedactURI masks the values of sensitive query parameters in a request URI.
+func RedactURI(uri string) string {
+	path, rawQuery, ok := strings.Cut(uri, "?")
+	if !ok || rawQuery == "" {
+		return uri
+	}
+	parts := strings.Split(rawQuery, "&")
+	for i, part := range parts {
+		k, _, hasValue := strings.Cut(part, "=")
+		name, err := url.QueryUnescape(k)
+		if err != nil {
+			name = k
+		}
+		if _, sensitive := sensitiveQueryKeys[strings.ToLower(name)]; sensitive && hasValue {
+			parts[i] = k + "=***"
+		}
+	}
+	return path + "?" + strings.Join(parts, "&")
 }
 
 type MyBinder struct {

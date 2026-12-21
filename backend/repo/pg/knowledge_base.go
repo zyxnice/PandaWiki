@@ -26,6 +26,10 @@ import (
 	"github.com/chaitin/panda-wiki/store/rag"
 )
 
+// InternalOnlyPathAnydocUpload is the crawler upload callback; Caddy refuses it
+// so it can only be reached inside the cluster / compose network.
+const InternalOnlyPathAnydocUpload = "/api/v1/file/upload/anydoc"
+
 type KnowledgeBaseRepository struct {
 	db     *pg.DB
 	config *config.Config
@@ -151,6 +155,20 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 					{
 						"handler": "subroute",
 						"routes": []map[string]any{
+							// internal crawler callback: never reachable from outside
+							{
+								"match": []map[string]any{
+									{
+										"path": []string{InternalOnlyPathAnydocUpload},
+									},
+								},
+								"handle": []map[string]any{
+									{
+										"handler":     "static_response",
+										"status_code": 404,
+									},
+								},
+							},
 							{
 								"match": []map[string]any{
 									{

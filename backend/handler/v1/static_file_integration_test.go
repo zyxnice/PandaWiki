@@ -21,7 +21,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/minio/minio-go/v7"
@@ -96,7 +99,7 @@ func uploadAndServe(t *testing.T, cfg *config.Config) (*s3.MinioClient, string) 
 	if err != nil {
 		t.Fatalf("NewMinioClient: %v", err)
 	}
-	fu := usecase.NewFileUsecase(logger, client, cfg, stubSettingRepo(t, logger))
+	fu := usecase.NewFileUsecase(logger, client, cfg, stubSettingRepo(t, logger), nil)
 	fh, want := pngFileHeader(t)
 	key, err := fu.UploadImageFile(context.Background(), "kb-it", fh)
 	if err != nil {
@@ -125,6 +128,8 @@ func TestIntegrationLegacyBundledMinIO(t *testing.T) {
 	cfg := &config.Config{S3: config.S3Config{
 		Endpoint: endpoint, AccessKey: itEnv(t, "PW_IT_S3_ACCESS_KEY"), SecretKey: itEnv(t, "PW_IT_S3_SECRET_KEY"),
 		Bucket: "static-file", BucketLookup: "auto",
+		// 127.0.0.1 is not the bundled panda-wiki-minio host: opt in explicitly
+		AllowPublicPolicy: true,
 	}}
 	_, key := uploadAndServe(t, cfg)
 	// legacy behaviour kept: bucket auto-created with public read
@@ -189,4 +194,76 @@ func TestIntegrationExternalPrivateVirtualHosted(t *testing.T) {
 
 func s3Creds(ak, sk string) *credentials.Credentials {
 	return credentials.NewStaticV4(ak, sk, "")
+}
+
+type itKBLookup struct{}
+
+func (itKBLookup) GetKnowledgeBaseByID(_ context.Context, id string) (*domain.KnowledgeBase, error) {
+	return &domain.KnowledgeBase{ID: id}, nil
+}
+
+// The crawler callback never overwrites an existing object.
+func TestIntegrationAnydocUploadNeverOverwrites(t *testing.T) {
+	ak, sk := itEnv(t, "PW_IT_S3_ACCESS_KEY"), itEnv(t, "PW_IT_S3_SECRET_KEY")
+	cfg := &config.Config{S3: config.S3Config{
+		Endpoint: itEnv(t, "PW_IT_S3_ENDPOINT"), AccessKey: ak, SecretKey: sk, Region: "us-east-1",
+		Bucket: "pw-it-private-path", BucketLookup: "path", External: true,
+	}}
+	logger := &log.Logger{Logger: slog.Default()}
+	client, err := s3.NewMinioClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fu := usecase.NewFileUsecase(logger, client, cfg, stubSettingRepo(t, logger), nil)
+	usecase.SetKnowledgeBaseLookupForTest(fu, itKBLookup{})
+	path := "/3f2504e0-4f89-11d3-9a0c-0305e82c3301/image/" + time.Now().Format("150405.000000") + ".png"
+	upload := func(content string) {
+		var body bytes.Buffer
+		w := multipart.NewWriter(&body)
+		part, _ := w.CreateFormFile("file", "a.png")
+		_, _ = part.Write([]byte(content))
+		_ = w.Close()
+		form, err := multipart.NewReader(&body, w.Boundary()).ReadForm(1 << 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fu.AnyDocUploadFile(context.Background(), form.File["file"][0], path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upload("first")
+	upload("second-attempt-to-overwrite")
+	obj, err := client.GetObject(context.Background(), client.Bucket(), strings.TrimPrefix(path, "/"), minio.GetObjectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(obj)
+	if string(b) != "first" {
+		t.Fatalf("object was overwritten: %q", b)
+	}
+}
+
+// >16MiB forces a multipart upload; with SendContentMD5 parts carry Content-MD5
+// instead of x-amz-checksum-* (the switch to use if OSS rejects CRC headers).
+func TestIntegrationMultipartWithContentMD5(t *testing.T) {
+	ak, sk := itEnv(t, "PW_IT_S3_ACCESS_KEY"), itEnv(t, "PW_IT_S3_SECRET_KEY")
+	for _, md5 := range []bool{false, true} {
+		cfg := &config.Config{S3: config.S3Config{
+			Endpoint: itEnv(t, "PW_IT_S3_VHOST_ENDPOINT"), AccessKey: ak, SecretKey: sk, Region: "us-east-1",
+			Bucket: "pw-it-private-dns", BucketLookup: "dns", External: true, SendContentMD5: md5,
+		}}
+		client, err := s3.NewMinioClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := bytes.Repeat([]byte("0123456789abcdef"), 17*1024*1024/16)
+		key := "kb-it/big-" + strconv.FormatBool(md5) + ".bin"
+		if _, err := client.PutObject(context.Background(), client.Bucket(), key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{}); err != nil {
+			t.Fatalf("multipart upload (md5=%v): %v", md5, err)
+		}
+		st, err := client.StatObject(context.Background(), client.Bucket(), key, minio.StatObjectOptions{})
+		if err != nil || st.Size != int64(len(data)) || !strings.Contains(st.ETag, "-") {
+			t.Fatalf("expected multipart object of %d bytes, got %+v %v", len(data), st, err)
+		}
+	}
 }

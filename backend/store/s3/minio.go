@@ -3,6 +3,9 @@ package s3
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"strings"
 	"time"
 
@@ -92,6 +95,11 @@ func NewMinioClient(config *config.Config) (*MinioClient, error) {
 		return nil, err
 	}
 	if !exists {
+		// Never create a public bucket on a store other than the bundled MinIO.
+		if !config.S3.AllowPublicPolicy && !IsBundledMinIO(config.S3.Endpoint, config.SubnetPrefix) {
+			return nil, fmt.Errorf("refusing to make new bucket %q public on non-bundled endpoint %q: "+
+				"set S3_EXTERNAL=true for a cloud bucket, or S3_ALLOW_PUBLIC_POLICY=true to opt in", bucket, config.S3.Endpoint)
+		}
 		region := config.S3.Region
 		if region == "" {
 			region = "us-east-1"
@@ -108,6 +116,41 @@ func NewMinioClient(config *config.Config) (*MinioClient, error) {
 		}
 	}
 	return c, nil
+}
+
+// IsBundledMinIO reports whether endpoint is the MinIO shipped with the
+// docker-compose deployment (by container name or its fixed subnet IP).
+func IsBundledMinIO(endpoint, subnetPrefix string) bool {
+	host := endpoint
+	if h, _, err := net.SplitHostPort(endpoint); err == nil {
+		host = h
+	}
+	if subnetPrefix == "" {
+		subnetPrefix = "169.254.15"
+	}
+	return host == "panda-wiki-minio" || host == subnetPrefix+".12"
+}
+
+// PutObject wraps minio-go's PutObject and applies storage-wide upload options.
+func (c *MinioClient) PutObject(ctx context.Context, bucket, object string, reader io.Reader, size int64, opts minio.PutObjectOptions) (minio.UploadInfo, error) {
+	if c.config.S3.SendContentMD5 {
+		opts.SendContentMd5 = true
+	}
+	return c.Client.PutObject(ctx, bucket, object, reader, size, opts)
+}
+
+// ObjectExists reports whether key exists. Missing keys (404 / NoSuchKey) are
+// not an error; any other failure is returned.
+func (c *MinioClient) ObjectExists(ctx context.Context, key string) (bool, error) {
+	_, err := c.StatObject(ctx, c.bucket, key, minio.StatObjectOptions{})
+	if err == nil {
+		return true, nil
+	}
+	resp := minio.ToErrorResponse(err)
+	if resp.StatusCode == http.StatusNotFound || resp.Code == "NoSuchKey" {
+		return false, nil
+	}
+	return false, err
 }
 
 // Bucket returns the bucket objects are stored in.

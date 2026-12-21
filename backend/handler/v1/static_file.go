@@ -75,8 +75,20 @@ func (h *FileHandler) StaticFile(c echo.Context) error {
 // applies the same download policy as the bundled nginx/Caddy configuration.
 func sanitizeStaticFileResponse(resp *http.Response) {
 	switch resp.StatusCode {
-	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified,
-		http.StatusPreconditionFailed, http.StatusRequestedRangeNotSatisfiable:
+	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified:
+	case http.StatusPreconditionFailed, http.StatusRequestedRangeNotSatisfiable:
+		// keep the status (and Content-Range for 416) but never the storage
+		// error body, which names the bucket / endpoint / request id
+		contentRange := resp.Header.Get("Content-Range")
+		_ = resp.Body.Close()
+		resp.Header = make(http.Header)
+		if contentRange != "" {
+			resp.Header.Set("Content-Range", contentRange)
+		}
+		resp.Header.Set("X-Content-Type-Options", "nosniff")
+		resp.Body = io.NopCloser(strings.NewReader(""))
+		resp.ContentLength = 0
+		return
 	default:
 		status := http.StatusBadGateway
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden {

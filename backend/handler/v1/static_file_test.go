@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -103,7 +104,7 @@ func newStaticFileTestHandler(t *testing.T, endpoint string) (*echo.Echo, *FileH
 		t.Fatal(err)
 	}
 	logger := &log.Logger{Logger: slog.Default()}
-	h := &FileHandler{logger: logger, config: cfg, fileUsecase: usecase.NewFileUsecase(logger, client, cfg, nil)}
+	h := &FileHandler{logger: logger, config: cfg, fileUsecase: usecase.NewFileUsecase(logger, client, cfg, nil, nil)}
 	e := echo.New()
 	e.GET("/static-file/*", h.StaticFile)
 	e.HEAD("/static-file/*", h.StaticFile)
@@ -197,6 +198,23 @@ func TestStaticFileProxy(t *testing.T) {
 		}
 	})
 
+	t.Run("unsatisfiable range has no storage body", func(t *testing.T) {
+		rec := do(http.MethodGet, "/static-file/kb/a.png", map[string]string{"Range": "bytes=9999-"})
+		if rec.Code != http.StatusRequestedRangeNotSatisfiable || rec.Body.Len() != 0 {
+			t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Content-Range") == "" || rec.Header().Get("X-Amz-Request-Id") != "" {
+			t.Errorf("headers=%v", rec.Header())
+		}
+	})
+
+	t.Run("precondition failed has no storage body", func(t *testing.T) {
+		rec := do(http.MethodGet, "/static-file/kb/a.png", map[string]string{"If-Match": `"other"`})
+		if rec.Code != http.StatusPreconditionFailed || rec.Body.Len() != 0 {
+			t.Fatalf("status=%d body=%q", rec.Code, rec.Body.String())
+		}
+	})
+
 	t.Run("missing object hides storage error", func(t *testing.T) {
 		rec := do(http.MethodGet, "/static-file/kb/none.png", nil)
 		if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "secret-bucket") {
@@ -221,5 +239,33 @@ func TestStaticFileProxyStorageDown(t *testing.T) {
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/static-file/kb/a.png", nil))
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status=%d", rec.Code)
+	}
+}
+
+func TestUploadAnydocRejectsInvalidPath(t *testing.T) {
+	var seen http.Header
+	srv := newFakeS3(t, map[string]fakeObject{}, &seen)
+	defer srv.Close()
+	e, h := newStaticFileTestHandler(t, srv.URL)
+	h.config.Crawler.UploadToken = "tok"
+	e.POST("/api/v1/file/upload/anydoc", h.UploadAnydoc)
+
+	for _, p := range []string{"/../../etc/passwd", "/not-a-kb/a.png", "/static-file/x/a.png"} {
+		var body bytes.Buffer
+		w := multipart.NewWriter(&body)
+		part, _ := w.CreateFormFile("file", "a.png")
+		_, _ = part.Write([]byte("x"))
+		_ = w.WriteField("path", p)
+		_ = w.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/file/upload/anydoc?token=tok", &body)
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("path %q: status=%d body=%s", p, rec.Code, rec.Body.String())
+		}
+	}
+	if seen != nil {
+		t.Errorf("storage must not be touched for invalid paths, saw %v", seen)
 	}
 }

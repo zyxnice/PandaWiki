@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -116,6 +117,13 @@ type S3Config struct {
 	// InternalBaseURL is the in-cluster base URL other services use to fetch
 	// "/static-file/<key>" (crawler, wechat). Defaults to the bundled MinIO.
 	InternalBaseURL string `mapstructure:"internal_base_url"`
+	// AllowPublicPolicy allows applying the public-read policy when PandaWiki
+	// creates the bucket on an endpoint other than the bundled MinIO. Off by
+	// default so a misconfigured cloud bucket is never made public.
+	AllowPublicPolicy bool `mapstructure:"allow_public_policy"`
+	// SendContentMD5 sends Content-MD5 instead of the SDK's automatic CRC32C
+	// checksums (for S3-compatible stores that reject x-amz-checksum-*).
+	SendContentMD5 bool `mapstructure:"send_content_md5"`
 }
 
 type SentryConfig struct {
@@ -202,13 +210,30 @@ func NewConfig() (*Config, error) {
 	}
 
 	// finally, override sensitive info with env variables
-	overrideWithEnv(defaultConfig)
+	if err := overrideWithEnv(defaultConfig); err != nil {
+		return nil, err
+	}
 
 	return defaultConfig, nil
 }
 
 // overrideWithEnv override sensitive info with env variables
-func overrideWithEnv(c *Config) {
+// It returns an error for malformed boolean values, so a typo such as
+// S3_EXTERNAL=yes fails startup instead of silently falling back.
+func overrideWithEnv(c *Config) error {
+	var errs []error
+	boolEnv := func(key string, dst *bool, invert bool) {
+		env := os.Getenv(key)
+		if env == "" {
+			return
+		}
+		b, err := strconv.ParseBool(strings.TrimSpace(env))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("invalid boolean %s=%q", key, env))
+			return
+		}
+		*dst = b != invert
+	}
 	if env := os.Getenv("POSTGRES_PASSWORD"); env != "" {
 		c.PG.DSN = fmt.Sprintf("host=panda-wiki-postgres user=panda-wiki password=%s dbname=panda-wiki port=5432 sslmode=disable TimeZone=Asia/Shanghai", env)
 	}
@@ -259,15 +284,13 @@ func overrideWithEnv(c *Config) {
 	if env := os.Getenv("S3_BUCKET"); env != "" {
 		c.S3.Bucket = env
 	}
-	if env := os.Getenv("S3_USE_SSL"); env != "" {
-		c.S3.UseSSL = parseBool(env)
-	}
+	boolEnv("S3_USE_SSL", &c.S3.UseSSL, false)
 	if env := os.Getenv("S3_BUCKET_LOOKUP"); env != "" {
 		c.S3.BucketLookup = env
 	}
-	if env := os.Getenv("S3_EXTERNAL"); env != "" {
-		c.S3.External = parseBool(env)
-	}
+	boolEnv("S3_EXTERNAL", &c.S3.External, false)
+	boolEnv("S3_ALLOW_PUBLIC_POLICY", &c.S3.AllowPublicPolicy, false)
+	boolEnv("S3_SEND_CONTENT_MD5", &c.S3.SendContentMD5, false)
 	if env := os.Getenv("S3_INTERNAL_BASE_URL"); env != "" {
 		c.S3.InternalBaseURL = env
 	}
@@ -296,12 +319,10 @@ func overrideWithEnv(c *Config) {
 	}
 	// sentry
 	if env := os.Getenv("SENTRY_ENABLED"); env != "" {
-		c.Sentry.Enabled = parseBool(env)
+		c.Sentry.Enabled = env == "true" // upstream semantics, unchanged
 	}
 	// telemetry
-	if env := os.Getenv("TELEMETRY_ENABLED"); env != "" {
-		c.TelemetryDisabled = !parseBool(env)
-	}
+	boolEnv("TELEMETRY_ENABLED", &c.TelemetryDisabled, true)
 	if env := os.Getenv("SENTRY_DSN"); env != "" {
 		c.Sentry.DSN = env
 	}
@@ -321,11 +342,7 @@ func overrideWithEnv(c *Config) {
 			fmt.Fprintf(os.Stderr, "Invalid log level: %s with err: %s\n", env, err)
 		}
 	}
-}
-
-func parseBool(v string) bool {
-	b, err := strconv.ParseBool(strings.TrimSpace(v))
-	return err == nil && b
+	return errors.Join(errs...)
 }
 
 func splitList(v string) []string {

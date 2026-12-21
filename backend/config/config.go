@@ -3,7 +3,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -29,7 +31,92 @@ type Config struct {
 	// TelemetryDisabled turns off the usage report to baizhi.cloud.
 	TelemetryDisabled bool          `mapstructure:"telemetry_disabled"`
 	Crawler           CrawlerConfig `mapstructure:"crawler"`
+	// Wecom is the WeCom (企业微信) single sign-on configuration.
+	Wecom WecomConfig `mapstructure:"wecom"`
 }
+
+// WecomConfig configures WeCom (企业微信) web OAuth login for the admin
+// console and for knowledge bases whose access_settings.source_type is
+// "wecom". Login is enabled only when CorpID, AgentID, Secret and
+// CallbackBaseURL are all set.
+type WecomConfig struct {
+	CorpID  string `mapstructure:"corp_id"`
+	AgentID string `mapstructure:"agent_id"`
+	// Secret is read only from the WECOM_SECRET environment variable (a
+	// Kubernetes Secret). It is never read from the config file and must
+	// never be logged.
+	Secret string `mapstructure:"-"`
+	// CallbackBaseURL is the scheme+host registered as the trusted domain /
+	// OAuth callback domain of the WeCom app, e.g. https://wiki.meiquc.cn.
+	CallbackBaseURL string `mapstructure:"callback_base_url"`
+	// AdminConsoleURL is the admin console origin the admin login returns to,
+	// e.g. https://wiki-admin.meiquc.cn. Empty disables admin console login.
+	AdminConsoleURL string `mapstructure:"admin_console_url"`
+	// AdminUserIDs are the WeCom userids that may sign in to the admin
+	// console. They get role "admin"; nobody else can use WeCom to sign in
+	// to the admin console.
+	AdminUserIDs []string `mapstructure:"admin_userids"`
+	// AllowedUserIDs and AllowedDepartments restrict knowledge base access.
+	// When both are empty every member of the corp is allowed. A member is
+	// allowed if listed in AllowedUserIDs or AdminUserIDs, or if one of the
+	// member's departments is, or is below, an allowed department.
+	AllowedUserIDs     []string `mapstructure:"allowed_userids"`
+	AllowedDepartments []int64  `mapstructure:"allowed_departments"`
+	// DomainVerifyFile / DomainVerifyContent serve the WeCom trusted-domain
+	// ownership check file (WW_verify_*.txt) at the site root.
+	DomainVerifyFile    string `mapstructure:"domain_verify_file"`
+	DomainVerifyContent string `mapstructure:"domain_verify_content"`
+	// APIBaseURL overrides https://qyapi.weixin.qq.com (tests only).
+	APIBaseURL string `mapstructure:"api_base_url"`
+}
+
+// Enabled reports whether WeCom login is fully configured.
+func (w WecomConfig) Enabled() bool {
+	return w.CorpID != "" && w.AgentID != "" && w.Secret != "" && w.CallbackBaseURL != ""
+}
+
+// AdminEnabled reports whether WeCom login to the admin console is available.
+func (w WecomConfig) AdminEnabled() bool {
+	return w.Enabled() && w.AdminConsoleURL != "" && len(w.AdminUserIDs) > 0
+}
+
+// validate rejects a half-configured WeCom block so a typo fails startup
+// instead of silently disabling the login.
+func (w WecomConfig) validate() error {
+	if w.DomainVerifyFile != "" && !wecomVerifyFileRe.MatchString(w.DomainVerifyFile) {
+		return fmt.Errorf("wecom: WECOM_DOMAIN_VERIFY_FILE %q must look like WW_verify_xxx.txt", w.DomainVerifyFile)
+	}
+	set := 0
+	for _, v := range []string{w.CorpID, w.AgentID, w.Secret, w.CallbackBaseURL} {
+		if v != "" {
+			set++
+		}
+	}
+	if set == 0 {
+		return nil
+	}
+	if set != 4 {
+		return errors.New("wecom: WECOM_CORP_ID, WECOM_AGENT_ID, WECOM_SECRET and WECOM_CALLBACK_BASE_URL must be set together")
+	}
+	if !strings.HasPrefix(w.CorpID, "ww") && !strings.HasPrefix(w.CorpID, "wx") {
+		return fmt.Errorf("wecom: WECOM_CORP_ID %q does not look like a corp id (ww...)", w.CorpID)
+	}
+	if _, err := strconv.ParseInt(w.AgentID, 10, 64); err != nil {
+		return fmt.Errorf("wecom: WECOM_AGENT_ID %q must be a number", w.AgentID)
+	}
+	for name, raw := range map[string]string{"WECOM_CALLBACK_BASE_URL": w.CallbackBaseURL, "WECOM_ADMIN_CONSOLE_URL": w.AdminConsoleURL} {
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+			return fmt.Errorf("wecom: %s %q must be an origin like https://wiki.example.com", name, raw)
+		}
+	}
+	return nil
+}
+
+var wecomVerifyFileRe = regexp.MustCompile(`^WW_verify_[A-Za-z0-9]+\.txt$`)
 
 type UpstreamsConfig struct {
 	API        string `mapstructure:"api"`
@@ -316,6 +403,42 @@ func overrideWithEnv(c *Config) error {
 	}
 	if env := os.Getenv("CRAWLER_UPLOAD_ALLOWED_CIDRS"); env != "" {
 		c.Crawler.UploadAllowedCIDRs = splitList(env)
+	}
+	// wecom sso
+	strEnv := func(key string, dst *string) {
+		if env := strings.TrimSpace(os.Getenv(key)); env != "" {
+			*dst = env
+		}
+	}
+	strEnv("WECOM_CORP_ID", &c.Wecom.CorpID)
+	strEnv("WECOM_AGENT_ID", &c.Wecom.AgentID)
+	strEnv("WECOM_SECRET", &c.Wecom.Secret)
+	strEnv("WECOM_CALLBACK_BASE_URL", &c.Wecom.CallbackBaseURL)
+	strEnv("WECOM_ADMIN_CONSOLE_URL", &c.Wecom.AdminConsoleURL)
+	strEnv("WECOM_DOMAIN_VERIFY_FILE", &c.Wecom.DomainVerifyFile)
+	strEnv("WECOM_DOMAIN_VERIFY_CONTENT", &c.Wecom.DomainVerifyContent)
+	strEnv("WECOM_API_BASE_URL", &c.Wecom.APIBaseURL)
+	if env := os.Getenv("WECOM_ADMIN_USERIDS"); env != "" {
+		c.Wecom.AdminUserIDs = splitList(env)
+	}
+	if env := os.Getenv("WECOM_ALLOWED_USERIDS"); env != "" {
+		c.Wecom.AllowedUserIDs = splitList(env)
+	}
+	if env := os.Getenv("WECOM_ALLOWED_DEPARTMENTS"); env != "" {
+		c.Wecom.AllowedDepartments = nil
+		for _, p := range splitList(env) {
+			id, err := strconv.ParseInt(p, 10, 64)
+			if err != nil || id <= 0 {
+				errs = append(errs, fmt.Errorf("invalid department id in WECOM_ALLOWED_DEPARTMENTS: %q", p))
+				continue
+			}
+			c.Wecom.AllowedDepartments = append(c.Wecom.AllowedDepartments, id)
+		}
+	}
+	c.Wecom.CallbackBaseURL = strings.TrimRight(c.Wecom.CallbackBaseURL, "/")
+	c.Wecom.AdminConsoleURL = strings.TrimRight(c.Wecom.AdminConsoleURL, "/")
+	if err := c.Wecom.validate(); err != nil {
+		errs = append(errs, err)
 	}
 	// sentry
 	if env := os.Getenv("SENTRY_ENABLED"); env != "" {

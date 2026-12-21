@@ -51,8 +51,13 @@ func (u *UserUsecase) VerifyUserAndGenerateToken(ctx context.Context, req v1.Log
 	if err != nil {
 		return "", err
 	}
+	return u.GenerateToken(user.ID)
+}
+
+// GenerateToken signs an admin-console JWT for userID.
+func (u *UserUsecase) GenerateToken(userID string) (string, error) {
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"id":  user.ID,
+		"id":  userID,
 		"exp": time.Now().Add(time.Hour * 24).Unix(),
 	})
 

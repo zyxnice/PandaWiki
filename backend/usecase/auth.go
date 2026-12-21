@@ -81,10 +81,15 @@ func (u *AuthUsecase) GetAuthInfo(ctx context.Context, kbId string, authId uint)
 func (u *AuthUsecase) GetAuth(ctx context.Context, kbID string, sourceType consts.SourceType) (*v1.AuthGetResp, error) {
 	authConfig, err := u.AuthRepo.GetAuthConfig(ctx, kbID, sourceType)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		// WeCom credentials come from the environment (WECOM_*), not from
+		// auth_configs; still list the members who signed in.
+		if sourceType != consts.SourceTypeWeCom {
 			return nil, nil
 		}
-		return nil, err
+		authConfig = &domain.AuthConfig{SourceType: sourceType}
 	}
 
 	auths, err := u.AuthRepo.GetAuths(ctx, kbID, sourceType)

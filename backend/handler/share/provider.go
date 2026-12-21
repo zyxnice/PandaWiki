@@ -20,6 +20,7 @@ type ShareHandler struct {
 	ShareCaptchaHandler      *ShareCaptchaHandler
 	OpenapiV1Handler         *OpenapiV1Handler
 	ShareCommonHandler       *ShareCommonHandler
+	ShareWecomAuthHandler    *ShareWecomAuthHandler
 }
 
 var ProviderSet = wire.NewSet(
@@ -38,6 +39,7 @@ var ProviderSet = wire.NewSet(
 	NewShareCaptchaHandler,
 	NewShareCommonHandler,
 	NewOpenapiV1Handler,
+	NewShareWecomAuthHandler,
 
 	wire.Struct(new(ShareHandler), "*"),
 )

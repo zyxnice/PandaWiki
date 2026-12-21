@@ -36,4 +36,5 @@ var ProviderSet = wire.NewSet(
 	NewWechatAppUsecase,
 	NewAuthUsecase,
 	NewNavUsecase,
+	NewWecomAuthUsecase,
 )

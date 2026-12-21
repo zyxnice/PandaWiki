@@ -7,6 +7,7 @@ import (
 	"github.com/labstack/echo-contrib/session"
 	"github.com/labstack/echo/v4"
 
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/usecase"
@@ -117,6 +118,16 @@ func (h *ShareAuthMiddleware) Authorize(next echo.HandlerFunc) echo.HandlerFunc 
 					Success: false,
 					Message: "Unauthorized",
 				})
+			}
+			// a WeCom-protected knowledge base only accepts WeCom sessions, so
+			// sessions from a previously configured source stop working
+			if kb.AccessSettings.SourceType == consts.SourceTypeWeCom {
+				if src, _ := sess.Values["source_type"].(string); src != string(consts.SourceTypeWeCom) {
+					return c.JSON(http.StatusUnauthorized, domain.PWResponse{
+						Success: false,
+						Message: "Unauthorized",
+					})
+				}
 			}
 			c.Set("user_id", userId)
 			return next(c)

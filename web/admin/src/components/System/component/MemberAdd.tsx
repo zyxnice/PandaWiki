@@ -22,11 +22,8 @@ const PERM_MAP = {
   [ConstsUserKBPermission.UserKBPermissionDataOperate]: '数据运营',
 };
 
+// 开源版不限管理员数量（本 fork 去掉了上游的 1 个管理员上限）
 const VERSION_MAP = {
-  [ConstsLicenseEdition.LicenseEditionFree]: {
-    message: '开源版只支持 1 个管理员',
-    max: 1,
-  },
   [ConstsLicenseEdition.LicenseEditionProfession]: {
     message: '专业版最多支持 20 个管理员',
     max: 20,

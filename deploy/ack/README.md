@@ -118,6 +118,10 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
    - 可信代理（trusted proxies）：填 ALB 所在 VPC 的网段（例如 `172.16.0.0/12` 或者实际的 vSwitch 网段）。不填的话，访客 IP 会全部显示成 ALB 的地址。
 3. 保存后 api 会把站点配置推给 Caddy。访问 `https://wiki.meiquc.cn` 验证。
 4. 后台模型配置：按需配置大模型和向量模型。
+5. 再建知识库（本 fork 去掉了开源版「最多 1 个知识库、每个知识库最多 300 篇文档、最多 1 个管理员」的限制）：每个知识库用**不同的域名**、端口同样填 80、同样不开 HTTPS。Caddy 在 :80 上按 Host 分流，第一个知识库同时兜底未匹配的 Host。新域名还要：
+   - 在 `ingress.yaml` 的 `panda-wiki` Ingress 里加一条同样指向 `panda-wiki-caddy:80` 的 `host` 规则，并加进 `tls.hosts`（文件里有注释掉的示例）；
+   - 解析到 ALB；证书要覆盖这个域名（`*.meiquc.cn` 只覆盖一级子域名）。
+   同一个域名+端口只能给一个知识库，重复会提示「端口或域名已被其他知识库占用」。
 
 ## 7. 验收清单（含 OSS 实测）
 

@@ -1,6 +1,7 @@
-# Builds the admin console (web/admin, with the fork's WeCom login button)
-# and pushes it as ghcr.io/<owner>/panda-wiki-nginx — a drop-in replacement
-# for the official panda-wiki-nginx image (same Dockerfile, same layout).
+# Builds the admin console (web/admin, with the fork's changes: WeCom login
+# button, no community-edition quantity caps) and pushes it as
+# ghcr.io/<owner>/panda-wiki-nginx — a drop-in replacement for the official
+# panda-wiki-nginx image (same Dockerfile, same layout).
 #
 # - push to main or meicet/** (web/admin changes), or a meicet-v* tag: build + push
 # - pull_request to main or meicet/**: lint + build only (no push)
@@ -64,8 +65,8 @@ jobs:
       - name: Lint changed admin files
         working-directory: web/admin
         run: |
-          pnpm exec eslint src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts
-          pnpm exec prettier --check src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts
+          pnpm exec eslint src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx
+          pnpm exec prettier --check src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx
 
       - name: Build admin (tsc + vite)
         working-directory: web/admin

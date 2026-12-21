@@ -129,9 +129,10 @@ export const VERSION_INFO: Record<ConstsLicenseEdition, VersionInfo> = {
   [ConstsLicenseEdition.LicenseEditionFree]: {
     label: '开源版',
     features: {
-      wikiCount: 1,
-      docCountPerWiki: 300,
-      adminCount: 1,
+      // 本 fork 去掉了开源版的数量上限（后端 domain/license.go 默认值同步放开）
+      wikiCount: Infinity,
+      docCountPerWiki: Infinity,
+      adminCount: Infinity,
       adminPermissionControl: FeatureStatus.NOT_SUPPORTED,
       seoConfig: FeatureStatus.BASIC,
       multiLanguage: FeatureStatus.NOT_SUPPORTED,

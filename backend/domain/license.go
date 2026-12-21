@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"encoding/json"
+	"math"
 )
 
 const ContextKeyEditionLimitation contextKey = "edition_limitation"
@@ -23,10 +24,19 @@ type BaseEditionLimitation struct {
 	AllowNodeStats         bool  `json:"allow_node_stats"`           // 支持文档统计
 }
 
+// baseEditionLimitationDefault applies when no license limitation is injected
+// into the context, i.e. always in this open-source build (the closed-source
+// pro module that injects ContextKeyEditionLimitation is not part of it).
+//
+// This fork drops the community-edition quantity caps (upstream: 1 knowledge
+// base, 300 documents per knowledge base, 1 admin): these features are fully
+// implemented in the open-source code. MaxSSOUser and the Allow* feature
+// switches keep their zero values; see the PR that introduced this change for
+// the per-switch reasoning.
 var baseEditionLimitationDefault = BaseEditionLimitation{
-	MaxKb:    1,
-	MaxAdmin: 1,
-	MaxNode:  300,
+	MaxKb:    math.MaxInt,
+	MaxAdmin: math.MaxInt64,
+	MaxNode:  math.MaxInt,
 }
 
 func GetBaseEditionLimitation(c context.Context) BaseEditionLimitation {

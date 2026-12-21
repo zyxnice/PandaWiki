@@ -3,7 +3,7 @@
 # them to ghcr.io/<owner>/panda-wiki-{api,consumer}.
 #
 # - push to main or meicet/** (backend changes), or a meicet-v* tag: build + push
-# - pull_request to main: build only (no push)
+# - pull_request to main or meicet/** (stacked PRs): build only (no push)
 # - workflow_dispatch: build + push from the selected ref
 name: Meicet Images (ghcr)
 
@@ -20,6 +20,7 @@ on:
   pull_request:
     branches:
       - main
+      - 'meicet/**'
     paths:
       - 'backend/**'
       - '.github/workflows/meicet-images.yml'
@@ -43,12 +44,38 @@ jobs:
         with:
           go-version: '1.24.3'
           cache-dependency-path: 'backend/go.sum'
-      - name: Unit tests (storage / upstream / crawler auth)
+      - name: Unit tests (storage / upstream / crawler auth / wecom sso)
         working-directory: backend
-        run: go test ./config ./store/s3 ./handler/... ./usecase ./pkg/anydoc ./utils ./domain
+        run: go test ./config ./store/s3 ./handler/... ./usecase ./pkg/anydoc ./pkg/wecomauth ./repo/pg ./server/http ./utils ./domain
+
+  pg-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: pw
+          POSTGRES_PASSWORD: pw
+          POSTGRES_DB: pw
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pw" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.3'
+          cache-dependency-path: 'backend/go.sum'
+      - name: Migrations + WeCom repo against Postgres
+        working-directory: backend
+        env:
+          PW_IT_PG_DSN: host=127.0.0.1 port=5432 user=pw password=pw dbname=pw sslmode=disable
+        run: go test -count=1 -tags integration ./repo/pg -run Integration -v
 
   build:
-    needs: test
+    needs: [test, pg-integration]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:

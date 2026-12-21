@@ -1,0 +1,117 @@
+# Builds the admin console (web/admin, with the fork's WeCom login button)
+# and pushes it as ghcr.io/<owner>/panda-wiki-nginx — a drop-in replacement
+# for the official panda-wiki-nginx image (same Dockerfile, same layout).
+#
+# - push to main or meicet/** (web/admin changes), or a meicet-v* tag: build + push
+# - pull_request to main or meicet/**: lint + build only (no push)
+# - workflow_dispatch: build + push from the selected ref
+name: Meicet Admin Image (ghcr)
+
+on:
+  push:
+    branches:
+      - main
+      - 'meicet/**'
+    paths:
+      - 'web/admin/**'
+      - 'web/package.json'
+      - 'web/pnpm-lock.yaml'
+      - 'web/pnpm-workspace.yaml'
+      - '.github/workflows/meicet-admin-image.yml'
+    tags:
+      - 'meicet-v*'
+  pull_request:
+    branches:
+      - main
+      - 'meicet/**'
+    paths:
+      - 'web/admin/**'
+      - 'web/package.json'
+      - 'web/pnpm-lock.yaml'
+      - 'web/pnpm-workspace.yaml'
+      - '.github/workflows/meicet-admin-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: meicet-admin-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install dependencies
+        working-directory: web
+        env:
+          HUSKY: '0'
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint changed admin files
+        working-directory: web/admin
+        run: |
+          pnpm exec eslint src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts
+          pnpm exec prettier --check src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts
+
+      - name: Build admin (tsc + vite)
+        working-directory: web/admin
+        run: |
+          echo "VITE_APP_VERSION=${GITHUB_SHA::7}" >> .env.production
+          pnpm build
+
+      - name: Image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/panda-wiki-nginx" >> "$GITHUB_OUTPUT"
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=sha,prefix=sha-
+            type=ref,event=branch
+            type=ref,event=pr
+            type=match,pattern=meicet-(.*),group=1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./web/admin
+          file: ./web/admin/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=meicet-admin
+          cache-to: type=gha,scope=meicet-admin,mode=max

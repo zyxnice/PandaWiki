@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -101,7 +102,7 @@ type wecomState struct {
 	Kind        string `json:"kind"`
 	KbID        string `json:"kb_id,omitempty"`
 	RedirectURL string `json:"redirect_url,omitempty"`
-	// Nonce binds an admin login to the browser that started it (cookie).
+	// Nonce binds the login to the browser that started it (cookie).
 	Nonce string `json:"nonce,omitempty"`
 }
 
@@ -125,7 +126,25 @@ type WecomAuthUsecase struct {
 	deptMu      sync.Mutex
 	deptAllowed map[int64]struct{}
 	deptExpires time.Time
+
+	// memberCache holds recent session re-validation results per userid.
+	// It lives in memory, so a restart (e.g. after an allow-list change)
+	// re-checks every member on the next request.
+	memberMu    sync.Mutex
+	memberCache map[string]memberCheck
 }
+
+type memberCheck struct {
+	allowed bool
+	checked time.Time
+}
+
+const (
+	// a session member is re-checked against WeCom and the allow list this often
+	wecomMemberRecheck = 10 * time.Minute
+	// when WeCom is unreachable, a positive result this recent is still trusted
+	wecomMemberGrace = 24 * time.Hour
+)
 
 func NewWecomAuthUsecase(
 	cfg *config.Config,
@@ -136,14 +155,15 @@ func NewWecomAuthUsecase(
 	userUsecase *UserUsecase,
 ) *WecomAuthUsecase {
 	w := cfg.Wecom
-	u := newWecomAuthUsecase(w, wecomauth.New(w.CorpID, w.AgentID, w.Secret, w.APIBaseURL, nil),
+	u := newWecomAuthUsecase(w, wecomauth.New(w.CorpID, w.AgentID, w.Secret, "", nil),
 		repo, redisOneTimeStore{c: cache}, kbRepo, userUsecase.GenerateToken, logger)
 	if w.Enabled() {
 		u.logger.Info("wecom sso enabled",
 			log.String("corp_id", w.CorpID), log.String("agent_id", w.AgentID),
 			log.String("callback_base_url", w.CallbackBaseURL), log.Any("admin_login", w.AdminEnabled()))
-		u.syncAdminRoles(context.Background())
 	}
+	// always run, also when WeCom is switched off: then every WeCom admin is demoted
+	u.syncAdminRoles(context.Background())
 	return u
 }
 
@@ -157,6 +177,8 @@ func newWecomAuthUsecase(cfg config.WecomConfig, api wecomAPI, store wecomAuthSt
 		sign:   sign,
 		logger: logger.WithModule("usecase.wecom_auth"),
 		now:    time.Now,
+
+		memberCache: map[string]memberCheck{},
 	}
 }
 
@@ -168,7 +190,11 @@ func (u *WecomAuthUsecase) AdminConsoleURL() string { return u.cfg.AdminConsoleU
 
 // syncAdminRoles revokes admin from WeCom users removed from WECOM_ADMIN_USERIDS.
 func (u *WecomAuthUsecase) syncAdminRoles(ctx context.Context) {
-	n, err := u.store.DemoteConsoleUsersExcept(ctx, u.cfg.AdminUserIDs)
+	var keep []string
+	if u.AdminEnabled() {
+		keep = u.cfg.AdminUserIDs
+	}
+	n, err := u.store.DemoteConsoleUsersExcept(ctx, keep)
 	if err != nil {
 		u.logger.Error("sync wecom admin roles failed", log.Error(err))
 		return
@@ -198,9 +224,14 @@ func (u *WecomAuthUsecase) KBUsesWecom(ctx context.Context, kbID string) bool {
 // ShareAuthURL starts a knowledge-base login. redirectURL is where the user
 // returns after login; it must be on the callback host, because the session
 // cookie is set there.
-func (u *WecomAuthUsecase) ShareAuthURL(ctx context.Context, kbID, redirectURL string, inApp bool) (string, error) {
+// nonce is also set as a cookie on the callback path and checked by
+// ShareCallback, so a callback URL cannot be replayed in another browser.
+func (u *WecomAuthUsecase) ShareAuthURL(ctx context.Context, kbID, redirectURL, nonce string, inApp bool) (string, error) {
 	if !u.Enabled() {
 		return "", ErrWecomDisabled
+	}
+	if nonce == "" {
+		return "", errors.New("empty nonce")
 	}
 	if _, err := u.kbUsesWecom(ctx, kbID); err != nil {
 		return "", err
@@ -208,7 +239,7 @@ func (u *WecomAuthUsecase) ShareAuthURL(ctx context.Context, kbID, redirectURL s
 	if !u.sameOrigin(redirectURL, u.cfg.CallbackBaseURL) {
 		return "", ErrWecomInvalidRedirect
 	}
-	state, err := u.putState(ctx, wecomState{Kind: wecomStateKindKB, KbID: kbID, RedirectURL: redirectURL})
+	state, err := u.putState(ctx, wecomState{Kind: wecomStateKindKB, KbID: kbID, RedirectURL: redirectURL, Nonce: nonce})
 	if err != nil {
 		return "", err
 	}
@@ -217,13 +248,16 @@ func (u *WecomAuthUsecase) ShareAuthURL(ctx context.Context, kbID, redirectURL s
 
 // ShareCallback finishes a knowledge-base login and returns the access record
 // to put in the session and the URL to send the user back to.
-func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, state, ip string) (*domain.Auth, string, error) {
+func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, state, nonce, ip string) (*domain.Auth, string, error) {
 	if !u.Enabled() {
 		return nil, "", ErrWecomDisabled
 	}
 	st, err := u.takeState(ctx, state, wecomStateKindKB)
 	if err != nil {
 		return nil, "", err
+	}
+	if !nonceMatches(st.Nonce, nonce) {
+		return nil, "", ErrWecomInvalidState
 	}
 	if hostKbID != "" && hostKbID != st.KbID {
 		return nil, "", ErrWecomInvalidState
@@ -259,6 +293,7 @@ func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, st
 	if err != nil {
 		return nil, "", err
 	}
+	u.rememberMember(member.UserID, true)
 	u.logger.Info("wecom kb login", log.String("kb_id", st.KbID), log.String("userid", member.UserID))
 	return auth, st.RedirectURL, nil
 }
@@ -294,22 +329,18 @@ func (u *WecomAuthUsecase) AdminCallback(ctx context.Context, code, state string
 	if err != nil {
 		return "", err
 	}
-	userID, err := u.api.UserIDByCode(ctx, code)
+	member, err := u.resolveMember(ctx, code)
 	if err != nil {
-		if errors.Is(err, wecomauth.ErrNotMember) {
-			return "", ErrWecomNotMember
-		}
-		return "", fmt.Errorf("get wecom userid: %w", err)
+		return "", err
 	}
+	userID := member.UserID
 	if !slices.Contains(u.cfg.AdminUserIDs, userID) {
 		u.logger.Warn("wecom admin login rejected: not in WECOM_ADMIN_USERIDS", log.String("userid", userID))
 		return "", ErrWecomForbidden
 	}
-	name := userID
-	if member, err := u.api.GetUser(ctx, userID); err == nil && member.Name != "" {
-		name = member.Name
-	} else if err != nil {
-		u.logger.Warn("get wecom user profile failed", log.String("userid", userID), log.Error(err))
+	name := member.Name
+	if name == "" {
+		name = userID
 	}
 	user, err := u.store.UpsertConsoleUser(ctx, userID, name, consts.UserRoleAdmin)
 	if err != nil {
@@ -346,7 +377,7 @@ func (u *WecomAuthUsecase) AdminExchange(ctx context.Context, loginCode, nonce s
 	if err := json.Unmarshal([]byte(raw), &lc); err != nil {
 		return "", ErrWecomInvalidState
 	}
-	if subtle.ConstantTimeCompare([]byte(lc.Nonce), []byte(nonce)) != 1 {
+	if !nonceMatches(lc.Nonce, nonce) {
 		return "", ErrWecomInvalidState
 	}
 	return u.sign(lc.UserID)
@@ -367,12 +398,80 @@ func (u *WecomAuthUsecase) resolveMember(ctx context.Context, code string) (*wec
 	if err != nil {
 		return nil, fmt.Errorf("get wecom user: %w", err)
 	}
-	member.UserID = userID
-	// 2 disabled, 4 not activated, 5 left the corp (0 = not returned)
-	if member.Status != 0 && member.Status != 1 {
+	member.UserID = normalizeUserID(userID)
+	if !memberActive(member) {
 		return nil, ErrWecomForbidden
 	}
 	return member, nil
+}
+
+// memberActive: status 2 disabled, 4 not activated, 5 left the corp (0 = not returned)
+func memberActive(m *wecomauth.User) bool {
+	return m.Status == 0 || m.Status == 1
+}
+
+// WeCom userids are case-insensitive.
+func normalizeUserID(id string) string { return strings.ToLower(strings.TrimSpace(id)) }
+
+func nonceMatches(want, got string) bool {
+	return want != "" && subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
+}
+
+// SessionMemberAllowed re-checks the WeCom member behind a knowledge-base
+// session: still active in WeCom and still allowed by the current allow
+// list. Results are cached for wecomMemberRecheck in memory. If WeCom cannot
+// be reached, a positive result younger than wecomMemberGrace is trusted;
+// otherwise access is denied.
+func (u *WecomAuthUsecase) SessionMemberAllowed(ctx context.Context, userID string) bool {
+	userID = normalizeUserID(userID)
+	if !u.Enabled() || userID == "" {
+		return false
+	}
+	now := u.now()
+	u.memberMu.Lock()
+	prev, hasPrev := u.memberCache[userID]
+	u.memberMu.Unlock()
+	if hasPrev && now.Sub(prev.checked) < wecomMemberRecheck {
+		return prev.allowed
+	}
+
+	allowed, err := u.checkMember(ctx, userID)
+	if err != nil {
+		if hasPrev && prev.allowed && now.Sub(prev.checked) < wecomMemberGrace {
+			u.logger.Warn("wecom member re-check failed, using cached result", log.String("userid", userID), log.Error(err))
+			return true
+		}
+		u.logger.Error("wecom member re-check failed", log.String("userid", userID), log.Error(err))
+		return false
+	}
+	if !allowed {
+		u.logger.Warn("wecom session revoked: member no longer allowed", log.String("userid", userID))
+	}
+	u.rememberMember(userID, allowed)
+	return allowed
+}
+
+func (u *WecomAuthUsecase) checkMember(ctx context.Context, userID string) (bool, error) {
+	member, err := u.api.GetUser(ctx, userID)
+	if err != nil {
+		var apiErr *wecomauth.APIError
+		// 60111: userid not found (deleted from the corp)
+		if errors.As(err, &apiErr) && apiErr.Code == 60111 {
+			return false, nil
+		}
+		return false, err
+	}
+	member.UserID = userID
+	if !memberActive(member) {
+		return false, nil
+	}
+	return u.memberAllowed(ctx, member)
+}
+
+func (u *WecomAuthUsecase) rememberMember(userID string, allowed bool) {
+	u.memberMu.Lock()
+	defer u.memberMu.Unlock()
+	u.memberCache[userID] = memberCheck{allowed: allowed, checked: u.now()}
 }
 
 // memberAllowed applies WECOM_ALLOWED_USERIDS / WECOM_ALLOWED_DEPARTMENTS.

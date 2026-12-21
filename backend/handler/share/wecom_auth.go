@@ -5,6 +5,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/gorilla/sessions"
 	"github.com/labstack/echo-contrib/session"
@@ -18,9 +19,14 @@ import (
 	"github.com/chaitin/panda-wiki/usecase"
 )
 
-// wecomSessionMaxAge is shorter than the 30-day default so that removing a
-// member from the allow list takes effect within a week.
+// wecomSessionMaxAge bounds a knowledge-base WeCom session. The member is
+// also re-checked (status + allow list) on requests, see
+// WecomAuthUsecase.SessionMemberAllowed.
 const wecomSessionMaxAge = 7 * 86400
+
+// wecomKBNonceCookie binds a knowledge-base login to the browser that
+// started it (login CSRF protection); scoped to the callback path.
+const wecomKBNonceCookie = "pw_wecom_kb_login"
 
 type AuthWecomReq struct {
 	RedirectURL string `json:"redirect_url"`
@@ -46,6 +52,8 @@ type ShareWecomAuthHandler struct {
 	*handler.BaseHandler
 	logger  *log.Logger
 	usecase *usecase.WecomAuthUsecase
+	// secure marks cookies Secure when the callback origin is https
+	secure bool
 }
 
 func NewShareWecomAuthHandler(
@@ -59,6 +67,7 @@ func NewShareWecomAuthHandler(
 		BaseHandler: baseHandler,
 		logger:      logger.WithModule("handler.share.wecom_auth"),
 		usecase:     wecomUsecase,
+		secure:      strings.HasPrefix(cfg.Wecom.CallbackBaseURL, "https://"),
 	}
 
 	g := e.Group("/share/pro/v1/auth")
@@ -88,10 +97,15 @@ func (h *ShareWecomAuthHandler) AuthWecom(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return h.NewResponseWithError(c, "invalid request", err)
 	}
-	u, err := h.usecase.ShareAuthURL(ctx, kbID, req.RedirectURL, req.IsApp)
+	nonce, err := usecase.NewWecomNonce()
 	if err != nil {
 		return h.wecomError(c, err)
 	}
+	u, err := h.usecase.ShareAuthURL(ctx, kbID, req.RedirectURL, nonce, req.IsApp)
+	if err != nil {
+		return h.wecomError(c, err)
+	}
+	c.SetCookie(h.kbNonceCookie(nonce, 600))
 	return h.NewResponseWithData(c, AuthWecomResp{URL: u})
 }
 
@@ -107,7 +121,9 @@ func (h *ShareWecomAuthHandler) AuthInfo(c echo.Context) error {
 	sessKb, _ := sess.Values["kb_id"].(string)
 	src, _ := sess.Values["source_type"].(string)
 	authID, _ := sess.Values["user_id"].(uint)
-	if sessKb != kbID || src != string(consts.SourceTypeWeCom) || authID == 0 {
+	wecomUserID, _ := sess.Values[domain.SessionWecomUserIDKey].(string)
+	if sessKb != kbID || src != string(consts.SourceTypeWeCom) || authID == 0 ||
+		!h.usecase.SessionMemberAllowed(c.Request().Context(), wecomUserID) {
 		return h.NewResponseWithData(c, nil)
 	}
 	auth, err := h.usecase.ShareAuthInfo(c.Request().Context(), kbID, authID)
@@ -140,7 +156,12 @@ func (h *ShareWecomAuthHandler) ShareCallback(c echo.Context) error {
 	ctx := c.Request().Context()
 	code := c.QueryParam("code")
 	state := c.QueryParam("state")
-	auth, redirectURL, err := h.usecase.ShareCallback(ctx, c.Request().Header.Get("X-KB-ID"), code, state, c.RealIP())
+	nonce := ""
+	if ck, err := c.Cookie(wecomKBNonceCookie); err == nil {
+		nonce = ck.Value
+	}
+	c.SetCookie(h.kbNonceCookie("", -1))
+	auth, redirectURL, err := h.usecase.ShareCallback(ctx, c.Request().Header.Get("X-KB-ID"), code, state, nonce, c.RealIP())
 	if err != nil {
 		h.logger.Warn("wecom kb login failed", log.Error(err))
 		return c.HTML(http.StatusForbidden, wecomErrorPage(userMessage(err), "/auth/login"))
@@ -153,10 +174,11 @@ func (h *ShareWecomAuthHandler) ShareCallback(c echo.Context) error {
 	}
 	sess := sessions.NewSession(store, domain.SessionName)
 	sess.IsNew = true
-	sess.Options = &sessions.Options{Path: "/", MaxAge: wecomSessionMaxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	sess.Options = &sessions.Options{Path: "/", MaxAge: wecomSessionMaxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: h.secure}
 	sess.Values["user_id"] = auth.ID
 	sess.Values["kb_id"] = auth.KBID
 	sess.Values["source_type"] = string(consts.SourceTypeWeCom)
+	sess.Values[domain.SessionWecomUserIDKey] = auth.UnionID
 	if err := sess.Save(c.Request(), c.Response()); err != nil {
 		h.logger.Error("save session failed", log.Error(err))
 		return h.NewResponseWithError(c, "save session failed", nil)
@@ -175,7 +197,7 @@ func (h *ShareWecomAuthHandler) AdminCallback(c echo.Context) error {
 	loginCode, err := h.usecase.AdminCallback(ctx, c.QueryParam("code"), c.QueryParam("state"))
 	if err != nil {
 		h.logger.Warn("wecom admin login failed", log.Error(err))
-		return c.Redirect(http.StatusFound, target+"?wecom_error="+url.QueryEscape(userMessage(err)))
+		return c.Redirect(http.StatusFound, target+"?wecom_error="+errorCode(err))
 	}
 	return c.Redirect(http.StatusFound, target+"?wecom_code="+url.QueryEscape(loginCode))
 }
@@ -202,6 +224,34 @@ func userMessage(err error) string {
 		}
 	}
 	return genericWecomError
+}
+
+// errorCode maps usecase errors to the fixed codes the admin login page
+// translates (it never displays text taken from the URL).
+func errorCode(err error) string {
+	switch {
+	case errors.Is(err, usecase.ErrWecomForbidden):
+		return "forbidden"
+	case errors.Is(err, usecase.ErrWecomNotMember):
+		return "not_member"
+	case errors.Is(err, usecase.ErrWecomInvalidState):
+		return "expired"
+	case errors.Is(err, usecase.ErrWecomAdminDisabled), errors.Is(err, usecase.ErrWecomDisabled):
+		return "disabled"
+	}
+	return "failed"
+}
+
+func (h *ShareWecomAuthHandler) kbNonceCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name:     wecomKBNonceCookie,
+		Value:    value,
+		Path:     usecase.WecomShareCallbackPath,
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   h.secure,
+		SameSite: http.SameSiteLaxMode,
+	}
 }
 
 func wecomErrorPage(msg, back string) string {

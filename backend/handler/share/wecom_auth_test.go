@@ -215,6 +215,11 @@ func TestWecomShareLoginHandlers(t *testing.T) {
 		t.Fatalf("start = %s", rec.Body.String())
 	}
 
+	nonceCk := cookieNamed(rec.Result().Cookies(), wecomKBNonceCookie)
+	if nonceCk == nil || !nonceCk.HttpOnly || !nonceCk.Secure || nonceCk.Path != usecase.WecomShareCallbackPath || nonceCk.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("kb nonce cookie = %+v", nonceCk)
+	}
+
 	// bad redirect
 	rec = do(e, http.MethodPost, "/share/pro/v1/auth/wecom", `{"redirect_url":"https://evil.example.net/"}`, kbHdr, nil)
 	if resp := decodeData(t, rec, nil); resp.Success || !strings.Contains(resp.Message, "跳转地址") {
@@ -222,21 +227,34 @@ func TestWecomShareLoginHandlers(t *testing.T) {
 	}
 
 	// rejected callback: no session cookie
-	rec = do(e, http.MethodGet, usecase.WecomShareCallbackPath+"?code=c-outsider&state="+stateFrom(t, start.URL), "", kbHdr, nil)
-	if rec.Code != http.StatusForbidden || len(rec.Result().Cookies()) != 0 || !strings.Contains(rec.Body.String(), "本企业成员") {
+	rec = do(e, http.MethodGet, usecase.WecomShareCallbackPath+"?code=c-outsider&state="+stateFrom(t, start.URL), "", kbHdr, []*http.Cookie{nonceCk})
+	if rec.Code != http.StatusForbidden || cookieNamed(rec.Result().Cookies(), domain.SessionName) != nil || !strings.Contains(rec.Body.String(), "本企业成员") {
 		t.Fatalf("outsider callback = %d %v %s", rec.Code, rec.Result().Cookies(), rec.Body.String())
+	}
+
+	// login CSRF: a valid callback URL opened in a browser without the nonce cookie
+	rec = do(e, http.MethodPost, "/share/pro/v1/auth/wecom", `{"redirect_url":"`+tCallback+`/node/1"}`, kbHdr, nil)
+	decodeData(t, rec, &start)
+	rec = do(e, http.MethodGet, usecase.WecomShareCallbackPath+"?code=c-zhangsan&state="+stateFrom(t, start.URL), "", kbHdr, nil)
+	if rec.Code != http.StatusForbidden || cookieNamed(rec.Result().Cookies(), domain.SessionName) != nil {
+		t.Fatalf("callback without nonce cookie = %d %v", rec.Code, rec.Result().Cookies())
 	}
 
 	rec = do(e, http.MethodPost, "/share/pro/v1/auth/wecom", `{"redirect_url":"`+tCallback+`/node/1"}`, kbHdr, nil)
 	decodeData(t, rec, &start)
-	rec = do(e, http.MethodGet, usecase.WecomShareCallbackPath+"?code=c-zhangsan&state="+stateFrom(t, start.URL), "", kbHdr, nil)
+	nonceCk = cookieNamed(rec.Result().Cookies(), wecomKBNonceCookie)
+	rec = do(e, http.MethodGet, usecase.WecomShareCallbackPath+"?code=c-zhangsan&state="+stateFrom(t, start.URL), "", kbHdr, []*http.Cookie{nonceCk})
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != tCallback+"/node/1" {
 		t.Fatalf("callback = %d %s", rec.Code, rec.Header().Get("Location"))
 	}
-	cookies := rec.Result().Cookies()
-	if len(cookies) == 0 || cookies[0].Name != domain.SessionName || cookies[0].MaxAge != wecomSessionMaxAge || !cookies[0].HttpOnly {
-		t.Fatalf("cookies = %+v", cookies)
+	if cleared := cookieNamed(rec.Result().Cookies(), wecomKBNonceCookie); cleared == nil || cleared.MaxAge >= 0 {
+		t.Fatalf("nonce cookie not cleared: %+v", cleared)
 	}
+	sessCk := cookieNamed(rec.Result().Cookies(), domain.SessionName)
+	if sessCk == nil || sessCk.MaxAge != wecomSessionMaxAge || !sessCk.HttpOnly || !sessCk.Secure {
+		t.Fatalf("session cookie = %+v", sessCk)
+	}
+	cookies := []*http.Cookie{sessCk}
 	if len(store.auths) != 1 || store.auths[0].UnionID != "zhangsan" {
 		t.Fatalf("auths = %+v", store.auths)
 	}
@@ -288,7 +306,7 @@ func TestWecomAdminLoginHandlers(t *testing.T) {
 	state, _ := login()
 	rec = do(e, http.MethodGet, usecase.WecomAdminCallbackPath+"?code=c-zhangsan&state="+state, "", nil, nil)
 	loc, _ := url.Parse(rec.Header().Get("Location"))
-	if rec.Code != http.StatusFound || loc.Host != "wiki-admin.example.com" || loc.Query().Get("wecom_code") != "" || loc.Query().Get("wecom_error") == "" {
+	if rec.Code != http.StatusFound || loc.Host != "wiki-admin.example.com" || loc.Query().Get("wecom_code") != "" || loc.Query().Get("wecom_error") != "forbidden" {
 		t.Fatalf("non-admin callback = %d %s", rec.Code, loc)
 	}
 
@@ -323,4 +341,13 @@ func TestWecomDomainVerifyFile(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Body.String() != "abc123" {
 		t.Fatalf("verify = %d %q", rec.Code, rec.Body.String())
 	}
+}
+
+func cookieNamed(cs []*http.Cookie, name string) *http.Cookie {
+	for _, c := range cs {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
 }

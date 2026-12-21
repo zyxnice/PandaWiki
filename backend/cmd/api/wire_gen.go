@@ -78,13 +78,15 @@ func createApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	shareAuthMiddleware := middleware.NewShareAuthMiddleware(logger, knowledgeBaseUsecase)
-	captchaCaptcha := captcha.NewCaptcha()
-	baseHandler := handler.NewBaseHandler(echo, logger, configConfig, authMiddleware, shareAuthMiddleware, captchaCaptcha)
+	wecomAuthRepo := pg2.NewWecomAuthRepo(db, logger)
 	userUsecase, err := usecase.NewUserUsecase(userRepository, logger, configConfig)
 	if err != nil {
 		return nil, err
 	}
+	wecomAuthUsecase := usecase.NewWecomAuthUsecase(configConfig, logger, cacheCache, wecomAuthRepo, knowledgeBaseRepository, userUsecase)
+	shareAuthMiddleware := middleware.NewShareAuthMiddleware(logger, knowledgeBaseUsecase, wecomAuthUsecase)
+	captchaCaptcha := captcha.NewCaptcha()
+	baseHandler := handler.NewBaseHandler(echo, logger, configConfig, authMiddleware, shareAuthMiddleware, captchaCaptcha)
 	userHandler := v1.NewUserHandler(echo, baseHandler, logger, userUsecase, authMiddleware, configConfig, cacheCache)
 	conversationRepository := pg2.NewConversationRepository(db, logger)
 	modelRepository := pg2.NewModelRepository(db, logger)
@@ -143,8 +145,6 @@ func createApp() (*App, error) {
 	authV1Handler := v1.NewAuthV1Handler(echo, baseHandler, logger, authUsecase)
 	navUsecase := usecase.NewNavUsecase(navRepository, nodeRepository, ragRepository, logger)
 	navHandler := v1.NewNavHandler(baseHandler, echo, navUsecase, authMiddleware, logger)
-	wecomAuthRepo := pg2.NewWecomAuthRepo(db, logger)
-	wecomAuthUsecase := usecase.NewWecomAuthUsecase(configConfig, logger, cacheCache, wecomAuthRepo, knowledgeBaseRepository, userUsecase)
 	wecomLoginHandler := v1.NewWecomLoginHandler(echo, baseHandler, logger, wecomAuthUsecase)
 	apiHandlers := &v1.APIHandlers{
 		UserHandler:          userHandler,
@@ -170,7 +170,7 @@ func createApp() (*App, error) {
 	shareSitemapHandler := share.NewShareSitemapHandler(echo, baseHandler, sitemapUsecase, appUsecase, logger)
 	shareStatHandler := share.NewShareStatHandler(baseHandler, echo, statUseCase, logger)
 	shareCommentHandler := share.NewShareCommentHandler(echo, baseHandler, logger, commentUsecase, appUsecase)
-	shareAuthHandler := share.NewShareAuthHandler(echo, baseHandler, logger, knowledgeBaseUsecase, authUsecase)
+	shareAuthHandler := share.NewShareAuthHandler(echo, baseHandler, logger, knowledgeBaseUsecase, authUsecase, wecomAuthUsecase)
 	shareConversationHandler := share.NewShareConversationHandler(baseHandler, echo, conversationUsecase, logger)
 	wechatRepository := pg2.NewWechatRepository(db, logger)
 	wechatServiceUsecase := usecase.NewWechatUsecase(logger, appUsecase, chatUsecase, wechatRepository, authRepo)

@@ -18,7 +18,7 @@ func setWecomEnv(t *testing.T) {
 		"WECOM_SECRET":              "env-secret",
 		"WECOM_CALLBACK_BASE_URL":   "https://wiki.meiquc.cn/",
 		"WECOM_ADMIN_CONSOLE_URL":   "https://wiki-admin.meiquc.cn",
-		"WECOM_ADMIN_USERIDS":       "boss, it-admin",
+		"WECOM_ADMIN_USERIDS":       "Boss, IT-Admin",
 		"WECOM_ALLOWED_USERIDS":     "zhangsan",
 		"WECOM_ALLOWED_DEPARTMENTS": "2, 15",
 	} {

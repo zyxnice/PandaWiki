@@ -22,10 +22,31 @@ import {
   IconBukejian,
 } from '@panda-wiki/icons';
 
+// fixed texts for the wecom_error codes the backend sends; text from the
+// URL itself is never displayed
+const WECOM_ERRORS: Record<string, string> = {
+  forbidden: '你没有管理后台权限，请联系管理员',
+  not_member: '仅限本企业成员登录',
+  expired: '登录已过期，请重新登录',
+  disabled: '企业微信登录未配置',
+};
+
+// only same-origin paths are allowed as the post-login target
+const safeRedirect = (target: string | null) => {
+  if (!target) return '/';
+  try {
+    const url = new URL(target, window.location.origin);
+    if (url.origin !== window.location.origin) return '/';
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return '/';
+  }
+};
+
 const Login = () => {
   const navigate = useNavigate();
   const [searchParams] = useURLSearchParams();
-  const redirect = searchParams.get('redirect') || '/';
+  const redirect = safeRedirect(searchParams.get('redirect'));
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
   const [see, setSee] = useState(false);
@@ -39,13 +60,13 @@ const Login = () => {
     const wecomCode = params.get('wecom_code');
     const wecomError = params.get('wecom_error');
     if (wecomError) {
-      message.error(wecomError);
+      message.error(WECOM_ERRORS[wecomError] || '企业微信登录失败，请稍后重试');
       window.history.replaceState(null, '', window.location.pathname);
     }
     if (wecomCode && !exchanged.current) {
       exchanged.current = true;
       window.history.replaceState(null, '', window.location.pathname);
-      const target = sessionStorage.getItem('pw_wecom_redirect') || '/';
+      const target = safeRedirect(sessionStorage.getItem('pw_wecom_redirect'));
       sessionStorage.removeItem('pw_wecom_redirect');
       setWecomLoading(true);
       postWecomLoginExchange({ code: wecomCode })

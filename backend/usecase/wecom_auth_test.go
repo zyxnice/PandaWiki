@@ -23,6 +23,9 @@ type fakeWecomAPI struct {
 	users    map[string]*wecomauth.User
 	subDepts map[int64][]int64
 	deptHits int
+
+	getUserHits int
+	down        bool // simulate WeCom being unreachable for GetUser
 }
 
 func (f *fakeWecomAPI) AuthorizeURL(redirectURI, state string, inApp bool) string {
@@ -45,6 +48,10 @@ func (f *fakeWecomAPI) UserIDByCode(_ context.Context, code string) (string, err
 }
 
 func (f *fakeWecomAPI) GetUser(_ context.Context, userID string) (*wecomauth.User, error) {
+	f.getUserHits++
+	if f.down {
+		return nil, errors.New("dial tcp: connection refused")
+	}
 	u, ok := f.users[userID]
 	if !ok {
 		return nil, &wecomauth.APIError{Code: 60111, Message: "userid not found"}
@@ -195,7 +202,7 @@ func TestWecomShareLoginFlow(t *testing.T) {
 	u, _, store := newTestWecomUsecase(t, testWecomConfig())
 	ctx := context.Background()
 
-	authURL, err := u.ShareAuthURL(ctx, testKB, callback+"/node/abc?x=1", false)
+	authURL, err := u.ShareAuthURL(ctx, testKB, callback+"/node/abc?x=1", "n1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +214,7 @@ func TestWecomShareLoginFlow(t *testing.T) {
 		t.Fatalf("redirect_uri = %s", got)
 	}
 
-	auth, redirect, err := u.ShareCallback(ctx, testKB, "c-zhang", stateOf(t, authURL), "10.0.0.1")
+	auth, redirect, err := u.ShareCallback(ctx, testKB, "c-zhang", stateOf(t, authURL), "n1", "10.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,16 +229,16 @@ func TestWecomShareLoginFlow(t *testing.T) {
 	}
 
 	// state is single use
-	if _, _, err := u.ShareCallback(ctx, testKB, "c-zhang", stateOf(t, authURL), "10.0.0.1"); !errors.Is(err, ErrWecomInvalidState) {
+	if _, _, err := u.ShareCallback(ctx, testKB, "c-zhang", stateOf(t, authURL), "n1", "10.0.0.1"); !errors.Is(err, ErrWecomInvalidState) {
 		t.Fatalf("replayed state err = %v", err)
 	}
 
 	// second login reuses the record
-	authURL, _ = u.ShareAuthURL(ctx, testKB, callback+"/", true)
+	authURL, _ = u.ShareAuthURL(ctx, testKB, callback+"/", "n1", true)
 	if !strings.HasSuffix(authURL, "#wechat_redirect") {
 		t.Fatalf("in-app should use silent oauth: %s", authURL)
 	}
-	auth2, _, err := u.ShareCallback(ctx, testKB, "c-zhang", stateOf(t, authURL), "10.0.0.2")
+	auth2, _, err := u.ShareCallback(ctx, testKB, "c-zhang", stateOf(t, authURL), "n1", "10.0.0.2")
 	if err != nil || auth2.ID != auth.ID {
 		t.Fatalf("relogin = %+v, %v", auth2, err)
 	}
@@ -251,13 +258,13 @@ func TestWecomShareAuthURLRejects(t *testing.T) {
 		{"userinfo trick", testKB, "https://wiki.example.com@evil.example.net/", ErrWecomInvalidRedirect},
 	}
 	for _, tc := range cases {
-		if _, err := u.ShareAuthURL(ctx, tc.kb, tc.redirect, false); !errors.Is(err, tc.want) {
+		if _, err := u.ShareAuthURL(ctx, tc.kb, tc.redirect, "n1", false); !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
 		}
 	}
 
 	disabled, _, _ := newTestWecomUsecase(t, config.WecomConfig{})
-	if _, err := disabled.ShareAuthURL(ctx, testKB, callback+"/", false); !errors.Is(err, ErrWecomDisabled) {
+	if _, err := disabled.ShareAuthURL(ctx, testKB, callback+"/", "n1", false); !errors.Is(err, ErrWecomDisabled) {
 		t.Fatalf("disabled err = %v", err)
 	}
 }
@@ -269,34 +276,34 @@ func TestWecomShareCallbackRejects(t *testing.T) {
 	u, api, store := newTestWecomUsecase(t, cfg)
 	ctx := context.Background()
 	start := func() string {
-		authURL, err := u.ShareAuthURL(ctx, testKB, callback+"/", false)
+		authURL, err := u.ShareAuthURL(ctx, testKB, callback+"/", "n1", false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return stateOf(t, authURL)
 	}
 
-	if _, _, err := u.ShareCallback(ctx, testKB, "c-outsider", start(), ""); !errors.Is(err, ErrWecomNotMember) {
+	if _, _, err := u.ShareCallback(ctx, testKB, "c-outsider", start(), "n1", ""); !errors.Is(err, ErrWecomNotMember) {
 		t.Errorf("outsider err = %v", err)
 	}
-	if _, _, err := u.ShareCallback(ctx, testKB, "c-li", start(), ""); !errors.Is(err, ErrWecomForbidden) {
+	if _, _, err := u.ShareCallback(ctx, testKB, "c-li", start(), "n1", ""); !errors.Is(err, ErrWecomForbidden) {
 		t.Errorf("lisi (dept 3, not under 2) err = %v", err)
 	}
-	if _, _, err := u.ShareCallback(ctx, testKB, "c-quit", start(), ""); !errors.Is(err, ErrWecomForbidden) {
+	if _, _, err := u.ShareCallback(ctx, testKB, "c-quit", start(), "n1", ""); !errors.Is(err, ErrWecomForbidden) {
 		t.Errorf("member who left err = %v", err)
 	}
-	if _, _, err := u.ShareCallback(ctx, testKBOther, "c-zhang", start(), ""); !errors.Is(err, ErrWecomInvalidState) {
+	if _, _, err := u.ShareCallback(ctx, testKBOther, "c-zhang", start(), "n1", ""); !errors.Is(err, ErrWecomInvalidState) {
 		t.Errorf("state used on another kb host err = %v", err)
 	}
-	if _, _, err := u.ShareCallback(ctx, testKB, "c-zhang", "forged", ""); !errors.Is(err, ErrWecomInvalidState) {
+	if _, _, err := u.ShareCallback(ctx, testKB, "c-zhang", "forged", "n1", ""); !errors.Is(err, ErrWecomInvalidState) {
 		t.Errorf("forged state err = %v", err)
 	}
-	if _, _, err := u.ShareCallback(ctx, testKB, "bad-code", start(), ""); err == nil {
+	if _, _, err := u.ShareCallback(ctx, testKB, "bad-code", start(), "n1", ""); err == nil {
 		t.Error("bad code accepted")
 	}
 	// admin state cannot be used for a kb login
 	adminURL, _ := u.AdminAuthURL(ctx, "n", false)
-	if _, _, err := u.ShareCallback(ctx, testKB, "c-zhang", stateOf(t, adminURL), ""); !errors.Is(err, ErrWecomInvalidState) {
+	if _, _, err := u.ShareCallback(ctx, testKB, "c-zhang", stateOf(t, adminURL), "n1", ""); !errors.Is(err, ErrWecomInvalidState) {
 		t.Errorf("admin state on kb callback err = %v", err)
 	}
 	if len(store.auths) != 0 {
@@ -305,7 +312,7 @@ func TestWecomShareCallbackRejects(t *testing.T) {
 
 	// zhangsan is in dept 7, below allowed dept 2; boss is an admin
 	for _, code := range []string{"c-zhang", "c-boss"} {
-		if _, _, err := u.ShareCallback(ctx, testKB, code, start(), ""); err != nil {
+		if _, _, err := u.ShareCallback(ctx, testKB, code, start(), "n1", ""); err != nil {
 			t.Errorf("%s err = %v", code, err)
 		}
 	}
@@ -320,8 +327,8 @@ func TestWecomAllowList(t *testing.T) {
 	u, _, _ := newTestWecomUsecase(t, cfg)
 	ctx := context.Background()
 	for code, want := range map[string]error{"c-li": nil, "c-boss": nil, "c-zhang": ErrWecomForbidden} {
-		authURL, _ := u.ShareAuthURL(ctx, testKB, callback+"/", false)
-		_, _, err := u.ShareCallback(ctx, testKB, code, stateOf(t, authURL), "")
+		authURL, _ := u.ShareAuthURL(ctx, testKB, callback+"/", "n1", false)
+		_, _, err := u.ShareCallback(ctx, testKB, code, stateOf(t, authURL), "n1", "")
 		if (want == nil && err != nil) || (want != nil && !errors.Is(err, want)) {
 			t.Errorf("%s: err = %v, want %v", code, err, want)
 		}
@@ -387,7 +394,7 @@ func TestWecomAdminLoginRejectsNonAdmins(t *testing.T) {
 		t.Fatalf("outsider err = %v", err)
 	}
 	// a kb state cannot be used for an admin login
-	kbURL, _ := u.ShareAuthURL(ctx, testKB, callback+"/", false)
+	kbURL, _ := u.ShareAuthURL(ctx, testKB, callback+"/", "n1", false)
 	if _, err := u.AdminCallback(ctx, "c-boss", stateOf(t, kbURL)); !errors.Is(err, ErrWecomInvalidState) {
 		t.Fatalf("kb state on admin callback err = %v", err)
 	}
@@ -408,5 +415,138 @@ func TestWecomSyncAdminRoles(t *testing.T) {
 	u.syncAdminRoles(context.Background())
 	if len(store.demoteOK) != 1 || store.demoteOK[0] != "boss" {
 		t.Fatalf("demote keep = %v", store.demoteOK)
+	}
+}
+
+func TestWecomShareCallbackRequiresBrowserNonce(t *testing.T) {
+	u, _, store := newTestWecomUsecase(t, testWecomConfig())
+	ctx := context.Background()
+	authURL, _ := u.ShareAuthURL(ctx, testKB, callback+"/", "victim-nonce", false)
+	// the attacker's callback URL opened in a browser without the matching cookie
+	if _, _, err := u.ShareCallback(ctx, testKB, "c-zhang", stateOf(t, authURL), "", ""); !errors.Is(err, ErrWecomInvalidState) {
+		t.Fatalf("missing nonce err = %v", err)
+	}
+	authURL, _ = u.ShareAuthURL(ctx, testKB, callback+"/", "a", false)
+	if _, _, err := u.ShareCallback(ctx, testKB, "c-zhang", stateOf(t, authURL), "b", ""); !errors.Is(err, ErrWecomInvalidState) {
+		t.Fatalf("wrong nonce err = %v", err)
+	}
+	if len(store.auths) != 0 {
+		t.Fatal("auth created without nonce")
+	}
+	if _, err := u.ShareAuthURL(ctx, testKB, callback+"/", "", false); err == nil {
+		t.Fatal("empty nonce accepted")
+	}
+}
+
+func TestWecomSessionMemberRecheck(t *testing.T) {
+	cfg := testWecomConfig()
+	cfg.AllowedUserIDs = []string{"zhangsan", "lisi"}
+	u, api, _ := newTestWecomUsecase(t, cfg)
+	ctx := context.Background()
+	now := time.Now()
+	u.now = func() time.Time { return now }
+
+	if !u.SessionMemberAllowed(ctx, "zhangsan") || !u.SessionMemberAllowed(ctx, "ZhangSan") {
+		t.Fatal("allowed member rejected")
+	}
+	if api.getUserHits != 1 {
+		t.Fatalf("GetUser hits = %d, want 1 (cached, case-insensitive)", api.getUserHits)
+	}
+	if u.SessionMemberAllowed(ctx, "") {
+		t.Fatal("empty userid allowed")
+	}
+
+	// member leaves the corp: denied after the cache window
+	api.users["zhangsan"].Status = 5
+	if !u.SessionMemberAllowed(ctx, "zhangsan") {
+		t.Fatal("cache not used inside the window")
+	}
+	now = now.Add(wecomMemberRecheck + time.Second)
+	if u.SessionMemberAllowed(ctx, "zhangsan") {
+		t.Fatal("member who left still allowed")
+	}
+
+	// deleted from the corp (60111)
+	if u.SessionMemberAllowed(ctx, "ghost") {
+		t.Fatal("deleted member allowed")
+	}
+
+	// WeCom outage: a recent positive result is trusted, nothing else
+	if !u.SessionMemberAllowed(ctx, "lisi") {
+		t.Fatal("lisi rejected")
+	}
+	api.down = true
+	now = now.Add(wecomMemberRecheck + time.Second)
+	if !u.SessionMemberAllowed(ctx, "lisi") {
+		t.Fatal("outage within grace should keep a verified member")
+	}
+	now = now.Add(wecomMemberGrace)
+	if u.SessionMemberAllowed(ctx, "lisi") {
+		t.Fatal("outage beyond grace should deny")
+	}
+	if u.SessionMemberAllowed(ctx, "boss") {
+		t.Fatal("never-verified member allowed during outage")
+	}
+}
+
+// Allow-list changes apply after an api restart (fresh in-memory cache).
+func TestWecomSessionRecheckAfterAllowListChange(t *testing.T) {
+	cfg := testWecomConfig()
+	cfg.AllowedUserIDs = []string{"zhangsan"}
+	u, _, _ := newTestWecomUsecase(t, cfg)
+	if !u.SessionMemberAllowed(context.Background(), "zhangsan") {
+		t.Fatal("zhangsan rejected")
+	}
+	cfg.AllowedUserIDs = []string{"lisi"}
+	restarted, _, _ := newTestWecomUsecase(t, cfg)
+	if restarted.SessionMemberAllowed(context.Background(), "zhangsan") {
+		t.Fatal("removed member still allowed after restart")
+	}
+}
+
+func TestWecomAdminCallbackChecksMemberStatus(t *testing.T) {
+	cfg := testWecomConfig()
+	cfg.AdminUserIDs = []string{"boss", "quit"}
+	u, _, store := newTestWecomUsecase(t, cfg)
+	ctx := context.Background()
+	authURL, _ := u.AdminAuthURL(ctx, "n", false)
+	if _, err := u.AdminCallback(ctx, "c-quit", stateOf(t, authURL)); !errors.Is(err, ErrWecomForbidden) {
+		t.Fatalf("admin who left err = %v", err)
+	}
+	if len(store.users) != 0 {
+		t.Fatal("user created for an inactive admin")
+	}
+}
+
+func TestWecomUserIDCaseInsensitive(t *testing.T) {
+	cfg := testWecomConfig()
+	cfg.AdminUserIDs = []string{"boss"} // config is lower-cased at load
+	u, api, store := newTestWecomUsecase(t, cfg)
+	api.codes["c-Boss"] = "Boss"
+	api.users["Boss"] = &wecomauth.User{UserID: "Boss", Name: "老板", Status: 1}
+	ctx := context.Background()
+	authURL, _ := u.AdminAuthURL(ctx, "n", false)
+	if _, err := u.AdminCallback(ctx, "c-Boss", stateOf(t, authURL)); err != nil {
+		t.Fatalf("mixed-case admin rejected: %v", err)
+	}
+	if _, ok := store.users["boss"]; !ok {
+		t.Fatalf("userid not stored lower-case: %v", store.users)
+	}
+}
+
+func TestWecomDemoteAllWhenDisabled(t *testing.T) {
+	cfg := testWecomConfig()
+	cfg.AdminConsoleURL = "" // admin login off
+	u, _, store := newTestWecomUsecase(t, cfg)
+	store.demoteOK = []string{"sentinel"}
+	u.syncAdminRoles(context.Background())
+	if len(store.demoteOK) != 0 {
+		t.Fatalf("keep = %v, want none (demote every WeCom admin)", store.demoteOK)
+	}
+	off, _, store2 := newTestWecomUsecase(t, config.WecomConfig{})
+	store2.demoteOK = []string{"sentinel"}
+	off.syncAdminRoles(context.Background())
+	if len(store2.demoteOK) != 0 {
+		t.Fatalf("keep = %v with WeCom disabled", store2.demoteOK)
 	}
 }

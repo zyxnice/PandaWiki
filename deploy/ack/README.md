@@ -247,7 +247,7 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
 | `WECOM_SECRET` | 自建应用 Secret，**只放在 Secret 里** |
 | `WECOM_CALLBACK_BASE_URL` | `https://wiki.meiquc.cn`，必须和可信域名、授权回调域一致 |
 | `WECOM_ADMIN_CONSOLE_URL` | 管理后台地址，例如 `https://wiki-admin.meiquc.cn`。后台登录完成后跳回这里 |
-| `WECOM_ADMIN_USERIDS` | **谁是管理员**：能用企业微信登录后台的成员 userid（通讯录成员详情里的「账号」），逗号分隔。留空时后台不显示企业微信登录 |
+| `WECOM_ADMIN_USERIDS` | **谁是管理员**：能用企业微信登录后台的成员 userid（通讯录成员详情里的「账号」，不区分大小写），逗号分隔。留空时后台不显示企业微信登录 |
 | `WECOM_ALLOWED_USERIDS` | 前台白名单：允许访问知识库的 userid |
 | `WECOM_ALLOWED_DEPARTMENTS` | 前台白名单：允许访问知识库的部门 ID，**包含所有子部门** |
 | `WECOM_DOMAIN_VERIFY_FILE` / `_CONTENT` | 可信域名校验文件的文件名和内容 |
@@ -258,11 +258,16 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
 
 - **前台**：成员第一次登录时，自动为该知识库建一条访问记录，以企业微信 userid 关联。管理后台「访问设置」下方的成员列表里能看到。
 - **后台**：管理员第一次用企业微信登录时，自动建本地账号 `wecom:<userid>`，角色是管理员，密码是随机值，不能用密码登录。对应关系存在 `user_identities` 表。
-- **撤销后台管理员**：把他从 `WECOM_ADMIN_USERIDS` 删掉，再 `rollout restart` api。启动时这些账号会被降成普通用户，他也不能再用企业微信登录后台。如果还要彻底删掉账号，到后台「成员管理」里删。
-- **撤销前台访问**：前台登录会话的有效期是 7 天。把人从白名单删掉（或在企业微信里停用）之后，他不能再登录，但已有的会话最长还能用 7 天。需要立刻踢人时，清掉所有前台会话（所有人都要重新登录一次）：
-  ```bash
-  kubectl -n panda-wiki exec sts/panda-wiki-redis -- sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning --scan --pattern "session_*" | xargs -r redis-cli -a "$REDIS_PASSWORD" --no-auth-warning del'
-  ```
-- **授权数量**：开源版对「SSO 用户数」和「管理员数」有限制。企业微信登录走的是本仓库自己的代码，不受这两项限制。但开源版「最多 1 个知识库、300 篇文档」的限制仍然存在。
+- **撤销后台管理员**：把他从 `WECOM_ADMIN_USERIDS` 删掉，再 `rollout restart` api。启动时这些账号会被降成普通用户（关闭企业微信登录、清空 `WECOM_ADMIN_USERIDS` 或 `WECOM_ADMIN_CONSOLE_URL` 时，所有 `wecom:*` 账号都会被降级），他也不能再用企业微信登录后台。如果还要彻底删掉账号，到后台「成员管理」里删。
+- **撤销前台访问**：前台登录会话最长 7 天，但每个请求都会重新校验这个成员：在企业微信里是否仍是在职、启用状态，是否仍在当前白名单里。校验结果在 api 内存里缓存 10 分钟。所以：
+  - 在企业微信里停用、删除成员，或者他离职后，最多 10 分钟就访问不了；
+  - 从 `WECOM_ALLOWED_*` 删掉某人，`rollout restart` api 之后马上生效，因为重启会清空缓存。
+  - 企业微信接口暂时不可用时，24 小时内校验通过过的成员可以继续访问，其他人会被拒绝。
+  - 如果要把所有人的前台会话都清掉（密码认证的会话也会一起清掉，所有人都要重新登录）：
+    ```bash
+    kubectl -n panda-wiki exec sts/panda-wiki-redis -- sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --scan --pattern "session_*" | REDISCLI_AUTH="$REDIS_PASSWORD" xargs -r redis-cli del'
+    ```
+- **头像和邮箱可能为空**：2022-06-20 之后新建的自建应用，企业微信接口不再返回头像和邮箱。所以成员列表里通常只有姓名，这不影响登录和白名单。
+- **授权数量**：开源版对「SSO 用户数」和「管理员数」的限制不作用于企业微信登录（走的是本仓库自己的代码）。知识库、文档数量的限制和本功能无关。
 - 一个企业微信应用只能配一个授权回调域，所以**前台只能通过 `wiki.meiquc.cn` 访问时才能用企业微信登录**。管理后台的登录回调也走这个域名，登录完成后再跳回后台。
 

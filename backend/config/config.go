@@ -66,8 +66,6 @@ type WecomConfig struct {
 	// ownership check file (WW_verify_*.txt) at the site root.
 	DomainVerifyFile    string `mapstructure:"domain_verify_file"`
 	DomainVerifyContent string `mapstructure:"domain_verify_content"`
-	// APIBaseURL overrides https://qyapi.weixin.qq.com (tests only).
-	APIBaseURL string `mapstructure:"api_base_url"`
 }
 
 // Enabled reports whether WeCom login is fully configured.
@@ -417,13 +415,15 @@ func overrideWithEnv(c *Config) error {
 	strEnv("WECOM_ADMIN_CONSOLE_URL", &c.Wecom.AdminConsoleURL)
 	strEnv("WECOM_DOMAIN_VERIFY_FILE", &c.Wecom.DomainVerifyFile)
 	strEnv("WECOM_DOMAIN_VERIFY_CONTENT", &c.Wecom.DomainVerifyContent)
-	strEnv("WECOM_API_BASE_URL", &c.Wecom.APIBaseURL)
 	if env := os.Getenv("WECOM_ADMIN_USERIDS"); env != "" {
 		c.Wecom.AdminUserIDs = splitList(env)
 	}
 	if env := os.Getenv("WECOM_ALLOWED_USERIDS"); env != "" {
 		c.Wecom.AllowedUserIDs = splitList(env)
 	}
+	// WeCom userids are case-insensitive; compare them in lower case
+	c.Wecom.AdminUserIDs = lowerAll(c.Wecom.AdminUserIDs)
+	c.Wecom.AllowedUserIDs = lowerAll(c.Wecom.AllowedUserIDs)
 	if env := os.Getenv("WECOM_ALLOWED_DEPARTMENTS"); env != "" {
 		c.Wecom.AllowedDepartments = nil
 		for _, p := range splitList(env) {
@@ -466,6 +466,17 @@ func overrideWithEnv(c *Config) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func lowerAll(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		out = append(out, strings.ToLower(strings.TrimSpace(v)))
+	}
+	return out
 }
 
 func splitList(v string) []string {

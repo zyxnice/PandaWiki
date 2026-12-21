@@ -14,14 +14,16 @@ import (
 )
 
 type ShareAuthMiddleware struct {
-	logger    *log.Logger
-	kbUsecase *usecase.KnowledgeBaseUsecase
+	logger       *log.Logger
+	kbUsecase    *usecase.KnowledgeBaseUsecase
+	wecomUsecase *usecase.WecomAuthUsecase
 }
 
-func NewShareAuthMiddleware(logger *log.Logger, kbUsecase *usecase.KnowledgeBaseUsecase) *ShareAuthMiddleware {
+func NewShareAuthMiddleware(logger *log.Logger, kbUsecase *usecase.KnowledgeBaseUsecase, wecomUsecase *usecase.WecomAuthUsecase) *ShareAuthMiddleware {
 	return &ShareAuthMiddleware{
-		logger:    logger.WithModule("middleware.share_auth"),
-		kbUsecase: kbUsecase,
+		logger:       logger.WithModule("middleware.share_auth"),
+		kbUsecase:    kbUsecase,
+		wecomUsecase: wecomUsecase,
 	}
 }
 
@@ -122,7 +124,12 @@ func (h *ShareAuthMiddleware) Authorize(next echo.HandlerFunc) echo.HandlerFunc 
 			// a WeCom-protected knowledge base only accepts WeCom sessions, so
 			// sessions from a previously configured source stop working
 			if kb.AccessSettings.SourceType == consts.SourceTypeWeCom {
-				if src, _ := sess.Values["source_type"].(string); src != string(consts.SourceTypeWeCom) {
+				src, _ := sess.Values["source_type"].(string)
+				wecomUserID, _ := sess.Values[domain.SessionWecomUserIDKey].(string)
+				// re-check that the member is still active and still allowed
+				// (cached for a few minutes; reset by an api restart)
+				if src != string(consts.SourceTypeWeCom) || h.wecomUsecase == nil ||
+					!h.wecomUsecase.SessionMemberAllowed(c.Request().Context(), wecomUserID) {
 					return c.JSON(http.StatusUnauthorized, domain.PWResponse{
 						Success: false,
 						Message: "Unauthorized",

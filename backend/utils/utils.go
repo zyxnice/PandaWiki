@@ -229,7 +229,7 @@ func UploadImage(ctx context.Context, minioClient *s3.MinioClient, imageURL stri
 
 	if _, err := minioClient.PutObject(
 		ctx,
-		domain.Bucket,
+		minioClient.Bucket(),
 		imgName,
 		bytes.NewReader(data),
 		int64(len(data)),

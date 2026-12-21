@@ -1,0 +1,43 @@
+# Document crawler / importer (closed-source official anydoc image). Exported
+# files are posted back to the api upload callback, authorised by
+# CRAWLER_UPLOAD_TOKEN (appended as ?token=) or CRAWLER_UPLOAD_ALLOWED_CIDRS.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: panda-wiki-crawler
+  labels: {app: panda-wiki-crawler}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: panda-wiki-crawler}
+  template:
+    metadata:
+      labels: {app: panda-wiki-crawler}
+    spec:
+      shareProcessNamespace: true # compose uses init: true (reaps child processes)
+      containers:
+        - name: crawler
+          image: anydoc
+          env:
+            - {name: GLOG_GLOBAL_LEVEL, value: info}
+            - {name: NAMESPACE, value: anydoc}
+            - {name: MQ_NATS_URL, value: "nats://panda-wiki-nats:4222"}
+            - {name: MQ_NATS_USER, value: panda-wiki}
+            - {name: MQ_NATS_PASSWORD, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: NATS_PASSWORD}}}
+            - {name: OSS_MINIO_ACCESS_KEY, value: s3panda-wiki}
+            - {name: OSS_MINIO_SECRET_KEY, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: MINIO_SECRET_KEY}}}
+            - {name: OSS_MINIO_ENDPOINT, value: "panda-wiki-minio:9000"}
+          ports:
+            - {name: http, containerPort: 8080}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: panda-wiki-crawler
+spec:
+  selector: {app: panda-wiki-crawler}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}

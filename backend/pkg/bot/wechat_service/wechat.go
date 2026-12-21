@@ -187,7 +187,10 @@ func (cfg *WechatServiceConfig) ProcessMessage(msgRet *MsgRet, GetQA bot.GetQAFu
 }
 
 func (cfg *WechatServiceConfig) getImageID(token, image string) (string, error) {
-	const minioPrefix = "http://panda-wiki-minio:9000"
+	minioPrefix := strings.TrimRight(cfg.StaticFileBaseURL, "/")
+	if minioPrefix == "" {
+		minioPrefix = "http://panda-wiki-minio:9000"
+	}
 
 	// 优先使用配置的logoUrl
 	if cfg.logoUrl != "" {

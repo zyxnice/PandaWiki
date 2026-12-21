@@ -20,6 +20,8 @@ type WechatServiceConfig struct {
 	containKeywords []string
 	equalKeywords   []string
 	logoUrl         string
+	// StaticFileBaseURL is the in-cluster base URL for "/static-file/..." paths.
+	StaticFileBaseURL string
 	// db
 	WeRepo *pg.WechatRepository
 }

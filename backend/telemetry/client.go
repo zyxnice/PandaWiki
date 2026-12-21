@@ -76,6 +76,11 @@ func NewClient(logger *log.Logger, repo *pg.KnowledgeBaseRepository, modelUsecas
 	}
 	client.machineID = machineID
 
+	if cfg.TelemetryDisabled {
+		logger.Info("telemetry report disabled by TELEMETRY_ENABLED=false")
+		return client, nil
+	}
+
 	// report immediately on startup
 	if err := client.reportInstallation(); err != nil {
 		logger.Error("initial report installation", log.Error(err))

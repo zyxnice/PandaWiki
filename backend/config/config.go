@@ -1,9 +1,11 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/viper"
 )
@@ -21,6 +23,31 @@ type Config struct {
 	Sentry        SentryConfig `mapstructure:"sentry"`
 	CaddyAPI      string       `mapstructure:"caddy_api"`
 	SubnetPrefix  string       `mapstructure:"subnet_prefix"`
+	// Upstreams are the addresses (host:port) pushed to Caddy for reverse proxying.
+	// Empty values fall back to the fixed docker-compose IPs derived from SubnetPrefix.
+	Upstreams UpstreamsConfig `mapstructure:"upstreams"`
+	// TelemetryDisabled turns off the usage report to baizhi.cloud.
+	TelemetryDisabled bool          `mapstructure:"telemetry_disabled"`
+	Crawler           CrawlerConfig `mapstructure:"crawler"`
+}
+
+type UpstreamsConfig struct {
+	API        string `mapstructure:"api"`
+	App        string `mapstructure:"app"`
+	StaticFile string `mapstructure:"static_file"`
+}
+
+type CrawlerConfig struct {
+	// BaseURL is the anydoc crawler service base URL.
+	BaseURL string `mapstructure:"base_url"`
+	// UploadURL is the API endpoint the crawler posts exported files to.
+	UploadURL string `mapstructure:"upload_url"`
+	// UploadToken, when set, is required on /api/v1/file/upload/anydoc
+	// (query "token" or header "X-Upload-Token"), replacing the fixed IP check.
+	UploadToken string `mapstructure:"upload_token"`
+	// UploadAllowedCIDRs, when set, are the client networks allowed to call
+	// /api/v1/file/upload/anydoc, replacing the fixed IP check.
+	UploadAllowedCIDRs []string `mapstructure:"upload_allowed_cidrs"`
 }
 
 type LogConfig struct {
@@ -74,6 +101,29 @@ type S3Config struct {
 	Endpoint  string `mapstructure:"endpoint"`
 	AccessKey string `mapstructure:"access_key"`
 	SecretKey string `mapstructure:"secret_key"`
+	// Region is the signing region. Empty keeps the legacy behaviour.
+	Region string `mapstructure:"region"`
+	// Bucket defaults to "static-file". Public URLs always keep the /static-file/ prefix.
+	Bucket string `mapstructure:"bucket"`
+	// UseSSL enables HTTPS to the S3 endpoint.
+	UseSSL bool `mapstructure:"use_ssl"`
+	// BucketLookup is the addressing style: "auto" (default), "path" or "dns"
+	// (virtual-hosted style, required by Aliyun OSS).
+	BucketLookup string `mapstructure:"bucket_lookup"`
+	// External marks the bucket as managed outside PandaWiki (e.g. Aliyun OSS):
+	// the bucket is never created, no public-read policy is applied, and
+	// /static-file/* is served by the API through a private proxy.
+	External bool `mapstructure:"external"`
+	// InternalBaseURL is the in-cluster base URL other services use to fetch
+	// "/static-file/<key>" (crawler, wechat). Defaults to the bundled MinIO.
+	InternalBaseURL string `mapstructure:"internal_base_url"`
+	// AllowPublicPolicy allows applying the public-read policy when PandaWiki
+	// creates the bucket on an endpoint other than the bundled MinIO. Off by
+	// default so a misconfigured cloud bucket is never made public.
+	AllowPublicPolicy bool `mapstructure:"allow_public_policy"`
+	// SendContentMD5 sends Content-MD5 instead of the SDK's automatic CRC32C
+	// checksums (for S3-compatible stores that reject x-amz-checksum-*).
+	SendContentMD5 bool `mapstructure:"send_content_md5"`
 }
 
 type SentryConfig struct {
@@ -122,9 +172,16 @@ func NewConfig() (*Config, error) {
 			JWT:  JWTConfig{Secret: ""},
 		},
 		S3: S3Config{
-			Endpoint:  "panda-wiki-minio:9000",
-			AccessKey: "s3panda-wiki",
-			SecretKey: "",
+			Endpoint:        "panda-wiki-minio:9000",
+			AccessKey:       "s3panda-wiki",
+			SecretKey:       "",
+			Bucket:          "static-file",
+			BucketLookup:    "auto",
+			InternalBaseURL: "http://panda-wiki-minio:9000",
+		},
+		Crawler: CrawlerConfig{
+			BaseURL:   "http://panda-wiki-crawler:8080",
+			UploadURL: "http://panda-wiki-api:8000/api/v1/file/upload/anydoc",
 		},
 		Sentry: SentryConfig{
 			Enabled: true,
@@ -153,13 +210,30 @@ func NewConfig() (*Config, error) {
 	}
 
 	// finally, override sensitive info with env variables
-	overrideWithEnv(defaultConfig)
+	if err := overrideWithEnv(defaultConfig); err != nil {
+		return nil, err
+	}
 
 	return defaultConfig, nil
 }
 
 // overrideWithEnv override sensitive info with env variables
-func overrideWithEnv(c *Config) {
+// It returns an error for malformed boolean values, so a typo such as
+// S3_EXTERNAL=yes fails startup instead of silently falling back.
+func overrideWithEnv(c *Config) error {
+	var errs []error
+	boolEnv := func(key string, dst *bool, invert bool) {
+		env := os.Getenv(key)
+		if env == "" {
+			return
+		}
+		b, err := strconv.ParseBool(strings.TrimSpace(env))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("invalid boolean %s=%q", key, env))
+			return
+		}
+		*dst = b != invert
+	}
 	if env := os.Getenv("POSTGRES_PASSWORD"); env != "" {
 		c.PG.DSN = fmt.Sprintf("host=panda-wiki-postgres user=panda-wiki password=%s dbname=panda-wiki port=5432 sslmode=disable TimeZone=Asia/Shanghai", env)
 	}
@@ -201,10 +275,54 @@ func overrideWithEnv(c *Config) {
 	if env := os.Getenv("S3_ENDPOINT"); env != "" {
 		c.S3.Endpoint = env
 	}
+	if env := os.Getenv("S3_ACCESS_KEY"); env != "" {
+		c.S3.AccessKey = env
+	}
+	if env := os.Getenv("S3_REGION"); env != "" {
+		c.S3.Region = env
+	}
+	if env := os.Getenv("S3_BUCKET"); env != "" {
+		c.S3.Bucket = env
+	}
+	boolEnv("S3_USE_SSL", &c.S3.UseSSL, false)
+	if env := os.Getenv("S3_BUCKET_LOOKUP"); env != "" {
+		c.S3.BucketLookup = env
+	}
+	boolEnv("S3_EXTERNAL", &c.S3.External, false)
+	boolEnv("S3_ALLOW_PUBLIC_POLICY", &c.S3.AllowPublicPolicy, false)
+	boolEnv("S3_SEND_CONTENT_MD5", &c.S3.SendContentMD5, false)
+	if env := os.Getenv("S3_INTERNAL_BASE_URL"); env != "" {
+		c.S3.InternalBaseURL = env
+	}
+	// caddy upstreams
+	if env := os.Getenv("UPSTREAM_API"); env != "" {
+		c.Upstreams.API = env
+	}
+	if env := os.Getenv("UPSTREAM_APP"); env != "" {
+		c.Upstreams.App = env
+	}
+	if env := os.Getenv("UPSTREAM_STATIC_FILE"); env != "" {
+		c.Upstreams.StaticFile = env
+	}
+	// crawler
+	if env := os.Getenv("CRAWLER_BASE_URL"); env != "" {
+		c.Crawler.BaseURL = env
+	}
+	if env := os.Getenv("CRAWLER_UPLOAD_URL"); env != "" {
+		c.Crawler.UploadURL = env
+	}
+	if env := os.Getenv("CRAWLER_UPLOAD_TOKEN"); env != "" {
+		c.Crawler.UploadToken = env
+	}
+	if env := os.Getenv("CRAWLER_UPLOAD_ALLOWED_CIDRS"); env != "" {
+		c.Crawler.UploadAllowedCIDRs = splitList(env)
+	}
 	// sentry
 	if env := os.Getenv("SENTRY_ENABLED"); env != "" {
-		c.Sentry.Enabled = env == "true"
+		c.Sentry.Enabled = env == "true" // upstream semantics, unchanged
 	}
+	// telemetry
+	boolEnv("TELEMETRY_ENABLED", &c.TelemetryDisabled, true)
 	if env := os.Getenv("SENTRY_DSN"); env != "" {
 		c.Sentry.DSN = env
 	}
@@ -224,6 +342,64 @@ func overrideWithEnv(c *Config) {
 			fmt.Fprintf(os.Stderr, "Invalid log level: %s with err: %s\n", env, err)
 		}
 	}
+	return errors.Join(errs...)
+}
+
+func splitList(v string) []string {
+	parts := strings.Split(v, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// legacyUpstream returns the fixed docker-compose address derived from SubnetPrefix.
+func (c *Config) legacyUpstream(suffix string) string {
+	prefix := c.SubnetPrefix
+	if prefix == "" {
+		prefix = "169.254.15"
+	}
+	return fmt.Sprintf("%s.%s", prefix, suffix)
+}
+
+// APIUpstream is the dial address Caddy uses to reach the API.
+func (c *Config) APIUpstream() string {
+	if c.Upstreams.API != "" {
+		return c.Upstreams.API
+	}
+	return c.legacyUpstream("2:8000")
+}
+
+// AppUpstream is the dial address Caddy uses to reach the Next.js app.
+func (c *Config) AppUpstream() string {
+	if c.Upstreams.App != "" {
+		return c.Upstreams.App
+	}
+	return c.legacyUpstream("112:3010")
+}
+
+// StaticFileUpstream is the dial address Caddy uses for /static-file/*.
+// With an external bucket the API serves static files itself.
+func (c *Config) StaticFileUpstream() string {
+	if c.Upstreams.StaticFile != "" {
+		return c.Upstreams.StaticFile
+	}
+	if c.S3.External {
+		return c.APIUpstream()
+	}
+	return c.legacyUpstream("12:9000")
+}
+
+// StaticFileInternalURL returns an in-cluster URL for an object key under /static-file/.
+func (c *Config) StaticFileInternalURL(key string) string {
+	base := strings.TrimRight(c.S3.InternalBaseURL, "/")
+	if base == "" {
+		base = "http://panda-wiki-minio:9000"
+	}
+	return fmt.Sprintf("%s/static-file/%s", base, strings.TrimPrefix(key, "/"))
 }
 
 func (*Config) GetString(key string) string {

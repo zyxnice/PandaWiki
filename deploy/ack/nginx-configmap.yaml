@@ -1,0 +1,132 @@
+# Replaces /etc/nginx/conf.d/server.conf of the official panda-wiki-nginx
+# image. Derived from web/admin/server.conf at v3.87.9 with three changes:
+#   1. listen 8080 without TLS (ALB terminates TLS)
+#   2. /static-file/ proxied to the api (panda-wiki-api:8000) instead of MinIO
+#   3. /api/v1/file/upload/anydoc (internal crawler callback) returns 404
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: panda-wiki-nginx-conf
+data:
+  server.conf: |
+    # Only PDF paths with a PDF response MIME type may be previewed inline.
+    # $uri excludes the query string; never use $request_uri for this decision.
+    map "$uri|$upstream_http_content_type" $static_file_disposition {
+        default attachment;
+        ~*^/static-file/.+\.pdf\|application/pdf$ inline;
+    }
+
+    # CSP sandbox blocks Chromium's built-in PDF viewer. An empty value omits
+    # this header only for PDFs that passed the path and response MIME checks.
+    map $static_file_disposition $static_file_csp {
+        default "sandbox; default-src 'none'";
+        inline "";
+    }
+
+    upstream backend {
+        server panda-wiki-api:8000;
+    }
+
+    server {
+        charset utf-8;
+        # TLS terminates at the Aliyun ALB; plain HTTP inside the cluster.
+        listen 8080;
+
+        location /503 {
+            return 503;
+        }
+
+        location  ~ ^/(share/v1/chat/message|api/v1/creation/text)$ {
+            proxy_set_header Connection '';
+            proxy_http_version 1.1;
+            chunked_transfer_encoding off;
+            proxy_buffering off;
+            proxy_cache off;
+
+            proxy_read_timeout 24h;
+            proxy_send_timeout 24h;
+
+            # Forward client information
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Host $http_host;
+
+            proxy_pass http://backend;
+        }
+
+        # Internal crawler callback: never reachable through the admin console.
+    location = /api/v1/file/upload/anydoc {
+        return 404;
+    }
+
+    location = /api/v1/file/upload {
+            proxy_pass http://backend;
+
+            client_max_body_size 1000m;
+
+            # Forward client information
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Host $http_host;
+        }
+
+        location ~ ^/api {
+            proxy_pass http://backend;
+
+            client_max_body_size 1000m;
+
+            # Forward client information
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Host $http_host;
+        }
+
+        location ~ ^/share {
+            proxy_pass http://backend;
+
+            # Forward client information
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Host $http_host;
+        }
+
+        location ~ ^/static-file/ {
+            # served by the api from the private OSS bucket (S3_EXTERNAL=true)
+            proxy_pass http://backend;
+
+            proxy_connect_timeout 300;
+            proxy_send_timeout 300;
+            proxy_read_timeout 300;
+            send_timeout 300;
+
+            client_max_body_size 1000m;
+
+            proxy_hide_header Content-Disposition;
+            proxy_hide_header X-Content-Type-Options;
+            proxy_hide_header Content-Security-Policy;
+            add_header Content-Disposition $static_file_disposition always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Content-Security-Policy $static_file_csp always;
+
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Host $http_host;
+
+            proxy_cache off;
+            proxy_buffering off;
+        }
+
+        location / {
+            root /opt/frontend/dist;
+            index index.html index.htm;
+            try_files $uri $uri/ $uri.html /index.html;
+            if ($request_filename ~* .*\.(htm|html)$) {
+                add_header Cache-Control "no-cache";
+            }
+        }
+    }

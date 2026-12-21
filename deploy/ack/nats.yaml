@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: panda-wiki-nats
+spec:
+  serviceName: panda-wiki-nats
+  replicas: 1
+  selector:
+    matchLabels: {app: panda-wiki-nats}
+  template:
+    metadata:
+      labels: {app: panda-wiki-nats}
+    spec:
+      containers:
+        - name: nats
+          image: panda-wiki-nats
+          args: ["nats-server", "-c", "/etc/nats/nats.conf", "--user", "panda-wiki", "--pass", "$(NATS_PASSWORD)"]
+          env:
+            - {name: NATS_PASSWORD, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: NATS_PASSWORD}}}
+          ports:
+            - {name: client, containerPort: 4222}
+          readinessProbe:
+            tcpSocket: {port: 4222}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: alicloud-disk-topology-alltype
+        resources: {requests: {storage: 20Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: panda-wiki-nats
+spec:
+  selector: {app: panda-wiki-nats}
+  ports:
+    - {name: client, port: 4222, targetPort: 4222}

@@ -1,9 +1,11 @@
 package v1
 
 import (
+	"crypto/subtle"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -38,6 +40,8 @@ func NewFileHandler(echo *echo.Echo, baseHandler *handler.BaseHandler, logger *l
 	group.POST("/upload", h.Upload, h.auth.Authorize)
 	group.POST("/upload/url", h.UploadByUrl, h.auth.Authorize)
 	group.POST("/upload/anydoc", h.UploadAnydoc)
+	echo.GET("/static-file/*", h.StaticFile)
+	echo.HEAD("/static-file/*", h.StaticFile)
 	return h
 }
 
@@ -120,8 +124,11 @@ func (h *FileHandler) UploadByUrl(c echo.Context) error {
 //	@Success		200		{object}	domain.AnydocUploadResp
 //	@Router			/api/v1/file/upload/anydoc [post]
 func (h *FileHandler) UploadAnydoc(c echo.Context) error {
-	clientIP := fmt.Sprintf("%s.17", h.config.SubnetPrefix)
-	if utils.GetClientIPFromRemoteAddr(c) != clientIP {
+	token := c.QueryParam("token")
+	if token == "" {
+		token = c.Request().Header.Get("X-Upload-Token")
+	}
+	if !anydocUploadAllowed(&h.config.Crawler, h.config.SubnetPrefix, utils.GetClientIPFromRemoteAddr(c), token) {
 		return c.JSON(http.StatusUnauthorized, domain.AnydocUploadResp{
 			Code: 1,
 			Err:  "invalid required",
@@ -145,15 +152,51 @@ func (h *FileHandler) UploadAnydoc(c echo.Context) error {
 	}
 
 	h.logger.Debug("AnydocUpload file", "path", path)
-	_, err = h.fileUsecase.AnyDocUploadFile(c.Request().Context(), file, path)
+	key, err := h.fileUsecase.AnyDocUploadFile(c.Request().Context(), file, path)
 	if err != nil {
+		if errors.Is(err, usecase.ErrInvalidAnydocPath) {
+			return c.JSON(http.StatusBadRequest, domain.AnydocUploadResp{
+				Code: 1,
+				Err:  "invalid path",
+			})
+		}
 		return h.NewResponseWithError(c, "upload failed", err)
 	}
-	url := fmt.Sprintf("/static-file/%s", strings.TrimPrefix(path, "/"))
+	url := fmt.Sprintf("/static-file/%s", key)
 	h.logger.Debug("AnydocUpload file", "path", url)
 
 	return c.JSON(http.StatusOK, domain.AnydocUploadResp{
 		Code: 0,
 		Data: url,
 	})
+}
+
+// anydocUploadAllowed authorizes the crawler upload callback. A configured
+// shared token or CIDR list replaces the legacy fixed crawler IP (<subnet>.17);
+// either one matching is enough.
+func anydocUploadAllowed(cfg *config.CrawlerConfig, subnetPrefix, clientIP, token string) bool {
+	if cfg.UploadToken == "" && len(cfg.UploadAllowedCIDRs) == 0 {
+		return clientIP == fmt.Sprintf("%s.17", subnetPrefix)
+	}
+	if cfg.UploadToken != "" && token != "" &&
+		subtle.ConstantTimeCompare([]byte(cfg.UploadToken), []byte(token)) == 1 {
+		return true
+	}
+	ip := net.ParseIP(clientIP)
+	if ip == nil {
+		return false
+	}
+	for _, cidr := range cfg.UploadAllowedCIDRs {
+		_, network, err := net.ParseCIDR(cidr)
+		if err != nil {
+			if single := net.ParseIP(cidr); single != nil && single.Equal(ip) {
+				return true
+			}
+			continue
+		}
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }

@@ -26,6 +26,10 @@ import (
 	"github.com/chaitin/panda-wiki/store/rag"
 )
 
+// InternalOnlyPathAnydocUpload is the crawler upload callback; Caddy refuses it
+// so it can only be reached inside the cluster / compose network.
+const InternalOnlyPathAnydocUpload = "/api/v1/file/upload/anydoc"
+
 type KnowledgeBaseRepository struct {
 	db     *pg.DB
 	config *config.Config
@@ -95,13 +99,11 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 	socketPath := r.config.CaddyAPI
 	// sync kb to caddy
 	// create server for each port
-	subnetPrefix := r.config.SubnetPrefix
-	if subnetPrefix == "" {
-		subnetPrefix = "169.254.15"
-	}
-	api := fmt.Sprintf("%s.2:8000", subnetPrefix)
-	app := fmt.Sprintf("%s.112:3010", subnetPrefix)
-	staticFile := fmt.Sprintf("%s.12:9000", subnetPrefix) // minio
+	// upstreams default to the docker-compose fixed IPs; override with
+	// UPSTREAM_API / UPSTREAM_APP / UPSTREAM_STATIC_FILE (e.g. K8s Service names).
+	api := r.config.APIUpstream()
+	app := r.config.AppUpstream()
+	staticFile := r.config.StaticFileUpstream()
 	servers := make(map[string]any, 0)
 	for port, hostKBMap := range portHostKBMap {
 		trustProxies := make([]string, 0)
@@ -153,6 +155,20 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 					{
 						"handler": "subroute",
 						"routes": []map[string]any{
+							// internal crawler callback: never reachable from outside
+							{
+								"match": []map[string]any{
+									{
+										"path": []string{InternalOnlyPathAnydocUpload},
+									},
+								},
+								"handle": []map[string]any{
+									{
+										"handler":     "static_response",
+										"status_code": 404,
+									},
+								},
+							},
 							{
 								"match": []map[string]any{
 									{

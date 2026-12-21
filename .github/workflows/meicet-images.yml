@@ -1,0 +1,113 @@
+# Builds the open-source api / consumer images (backend/Dockerfile.api,
+# backend/Dockerfile.consumer — no closed-source backend/pro module) and pushes
+# them to ghcr.io/<owner>/panda-wiki-{api,consumer}.
+#
+# - push to main or meicet/** (backend changes), or a meicet-v* tag: build + push
+# - pull_request to main: build only (no push)
+# - workflow_dispatch: build + push from the selected ref
+name: Meicet Images (ghcr)
+
+on:
+  push:
+    branches:
+      - main
+      - 'meicet/**'
+    paths:
+      - 'backend/**'
+      - '.github/workflows/meicet-images.yml'
+    tags:
+      - 'meicet-v*'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - '.github/workflows/meicet-images.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: meicet-images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.3'
+          cache-dependency-path: 'backend/go.sum'
+      - name: Unit tests (storage / upstream / crawler auth)
+        working-directory: backend
+        run: go test ./config ./store/s3 ./handler/... ./usecase ./pkg/anydoc ./utils ./domain
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api, consumer]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/panda-wiki-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/meicet-* ]]; then
+            echo "VERSION=${GITHUB_REF#refs/tags/meicet-}" >> "$GITHUB_OUTPUT"
+          else
+            echo "VERSION=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=sha,prefix=sha-
+            type=ref,event=branch
+            type=ref,event=pr
+            type=match,pattern=meicet-(.*),group=1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile.${{ matrix.service }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.version.outputs.VERSION }}
+          cache-from: type=gha,scope=meicet-${{ matrix.service }}
+          cache-to: type=gha,scope=meicet-${{ matrix.service }},mode=max

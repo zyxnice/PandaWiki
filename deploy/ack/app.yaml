@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: panda-wiki-app
+  labels: {app: panda-wiki-app}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: panda-wiki-app}
+  template:
+    metadata:
+      labels: {app: panda-wiki-app}
+    spec:
+      containers:
+        - name: app
+          image: panda-wiki-app
+          env:
+            - {name: TARGET, value: "http://panda-wiki-api:8000"}
+          ports:
+            - {name: http, containerPort: 3010}
+          readinessProbe:
+            tcpSocket: {port: 3010}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: panda-wiki-app
+spec:
+  selector: {app: panda-wiki-app}
+  ports:
+    - {name: http, port: 3010, targetPort: 3010}

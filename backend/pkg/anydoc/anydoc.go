@@ -20,23 +20,28 @@ import (
 )
 
 type Client struct {
-	httpClient  *http.Client
-	logger      *log.Logger
-	mqConsumer  mq.MQConsumer
-	taskWaiters map[string]chan *domain.AnydocTaskExportEvent
-	mutex       sync.RWMutex
-	subscribed  bool
-	subscribeMu sync.Mutex
+	// crawlerServiceHost is the anydoc crawler base URL.
+	crawlerServiceHost string
+	// apiUploaderURL is where the crawler uploads exported files (with the
+	// shared upload token appended when configured).
+	apiUploaderURL string
+	httpClient     *http.Client
+	logger         *log.Logger
+	mqConsumer     mq.MQConsumer
+	taskWaiters    map[string]chan *domain.AnydocTaskExportEvent
+	mutex          sync.RWMutex
+	subscribed     bool
+	subscribeMu    sync.Mutex
 }
 
 const (
-	apiUploaderUrl     = "http://panda-wiki-api:8000/api/v1/file/upload/anydoc"
-	uploaderDir        = "/image"
-	crawlerServiceHost = "http://panda-wiki-crawler:8080"
-	SpaceIdCloud       = "cloud_disk"
-	getUrlPath         = "/api/docs/url/list"
-	UrlExportPath      = "/api/docs/url/export"
-	TaskListPath       = "/api/tasks/list"
+	defaultAPIUploaderURL     = "http://panda-wiki-api:8000/api/v1/file/upload/anydoc"
+	uploaderDir               = "/image"
+	defaultCrawlerServiceHost = "http://panda-wiki-crawler:8080"
+	SpaceIdCloud              = "cloud_disk"
+	getUrlPath                = "/api/docs/url/list"
+	UrlExportPath             = "/api/docs/url/export"
+	TaskListPath              = "/api/tasks/list"
 )
 
 type Status string
@@ -55,9 +60,44 @@ const (
 	uploaderTypeHTTP
 )
 
-func NewClient(logger *log.Logger, mqConsumer mq.MQConsumer) (*Client, error) {
+// Options configures the crawler endpoints. Empty fields use the docker-compose defaults.
+type Options struct {
+	CrawlerBaseURL string
+	UploadURL      string
+	UploadToken    string
+}
+
+// UploaderURL returns the upload URL with the shared token as "token" query parameter.
+func UploaderURL(uploadURL, token string) (string, error) {
+	if uploadURL == "" {
+		uploadURL = defaultAPIUploaderURL
+	}
+	if token == "" {
+		return uploadURL, nil
+	}
+	u, err := url.Parse(uploadURL)
+	if err != nil {
+		return "", fmt.Errorf("parse crawler upload url: %w", err)
+	}
+	q := u.Query()
+	q.Set("token", token)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func NewClient(logger *log.Logger, mqConsumer mq.MQConsumer, opts Options) (*Client, error) {
+	uploaderURL, err := UploaderURL(opts.UploadURL, opts.UploadToken)
+	if err != nil {
+		return nil, err
+	}
+	crawlerHost := opts.CrawlerBaseURL
+	if crawlerHost == "" {
+		crawlerHost = defaultCrawlerServiceHost
+	}
 	client := &Client{
-		logger: logger.WithModule("anydoc.client"),
+		crawlerServiceHost: crawlerHost,
+		apiUploaderURL:     uploaderURL,
+		logger:             logger.WithModule("anydoc.client"),
 		httpClient: &http.Client{
 			Transport: &http.Transport{
 				TLSClientConfig: &tls.Config{
@@ -74,7 +114,7 @@ func NewClient(logger *log.Logger, mqConsumer mq.MQConsumer) (*Client, error) {
 
 func (c *Client) GetUrlList(ctx context.Context, targetURL, id string) (*ListDocResponse, error) {
 
-	u, err := url.Parse(crawlerServiceHost)
+	u, err := url.Parse(c.crawlerServiceHost)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +154,7 @@ func (c *Client) GetUrlList(ctx context.Context, targetURL, id string) (*ListDoc
 
 func (c *Client) UrlExport(ctx context.Context, id, docID, kbId string) (*UrlExportRes, error) {
 
-	u, err := url.Parse(crawlerServiceHost)
+	u, err := url.Parse(c.crawlerServiceHost)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +167,7 @@ func (c *Client) UrlExport(ctx context.Context, id, docID, kbId string) (*UrlExp
 		"uploader": map[string]interface{}{
 			"type": uploaderTypeHTTP,
 			"http": map[string]interface{}{
-				"url": apiUploaderUrl,
+				"url": c.apiUploaderURL,
 			},
 			"dir": fmt.Sprintf("/%s", kbId),
 		},
@@ -270,7 +310,7 @@ func (c *Client) handleTaskExportEvent(ctx context.Context, msg types.Message) e
 }
 
 func (c *Client) TaskList(ctx context.Context, ids []string) (*TaskRes, error) {
-	u, err := url.Parse(crawlerServiceHost)
+	u, err := url.Parse(c.crawlerServiceHost)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +356,7 @@ func (c *Client) TaskList(ctx context.Context, ids []string) (*TaskRes, error) {
 }
 
 func (c *Client) DownloadDoc(ctx context.Context, filepath string) ([]byte, error) {
-	u, err := url.Parse(crawlerServiceHost)
+	u, err := url.Parse(c.crawlerServiceHost)
 	if err != nil {
 		return nil, err
 	}

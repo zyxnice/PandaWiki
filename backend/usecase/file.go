@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -28,7 +29,13 @@ import (
 	"github.com/chaitin/panda-wiki/utils"
 )
 
+// knowledgeBaseLookup is the part of the knowledge base repository FileUsecase needs.
+type knowledgeBaseLookup interface {
+	GetKnowledgeBaseByID(ctx context.Context, kbID string) (*domain.KnowledgeBase, error)
+}
+
 type FileUsecase struct {
+	kbRepo            knowledgeBaseLookup
 	logger            *log.Logger
 	s3Client          *s3.MinioClient
 	config            *config.Config
@@ -45,8 +52,8 @@ const remoteDownloadTimeout = 2 * time.Minute
 // MaxUploadImageSize matches the public comment and question image limit.
 const MaxUploadImageSize int64 = 10 * 1024 * 1024
 
-func NewFileUsecase(logger *log.Logger, s3Client *s3.MinioClient, config *config.Config, systemSettingRepo *pg.SystemSettingRepo) *FileUsecase {
-	return &FileUsecase{
+func NewFileUsecase(logger *log.Logger, s3Client *s3.MinioClient, config *config.Config, systemSettingRepo *pg.SystemSettingRepo, kbRepo *pg.KnowledgeBaseRepository) *FileUsecase {
+	u := &FileUsecase{
 		s3Client:          s3Client,
 		logger:            logger.WithModule("usecase.file"),
 		config:            config,
@@ -59,6 +66,10 @@ func NewFileUsecase(logger *log.Logger, s3Client *s3.MinioClient, config *config
 			},
 		},
 	}
+	if kbRepo != nil {
+		u.kbRepo = kbRepo
+	}
+	return u
 }
 
 func (u *FileUsecase) UploadFileGetUrl(ctx context.Context, kbID string, file *multipart.FileHeader) (string, error) {
@@ -66,7 +77,7 @@ func (u *FileUsecase) UploadFileGetUrl(ctx context.Context, kbID string, file *m
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("http://panda-wiki-minio:9000/static-file/%s", key), nil
+	return u.config.StaticFileInternalURL(key), nil
 }
 
 func (u *FileUsecase) UploadFile(ctx context.Context, kbID string, file *multipart.FileHeader) (string, error) {
@@ -117,7 +128,7 @@ func (u *FileUsecase) uploadFile(ctx context.Context, kbID string, file *multipa
 
 	resp, err := u.s3Client.PutObject(
 		ctx,
-		domain.Bucket,
+		u.s3Client.Bucket(),
 		filename,
 		src,
 		size,
@@ -189,7 +200,7 @@ func (u *FileUsecase) UploadFileFromBytes(ctx context.Context, kbID string, file
 
 	resp, err := u.s3Client.PutObject(
 		ctx,
-		domain.Bucket,
+		u.s3Client.Bucket(),
 		s3Filename,
 		reader,
 		size,
@@ -233,7 +244,7 @@ func (u *FileUsecase) UploadFileFromReader(
 	// 上传到 S3
 	_, err := u.s3Client.PutObject(
 		ctx,
-		domain.Bucket,
+		u.s3Client.Bucket(),
 		s3Filename,
 		reader,
 		size, // 必须提供对象大小
@@ -251,7 +262,54 @@ func (u *FileUsecase) UploadFileFromReader(
 	return s3Filename, nil
 }
 
+// ErrInvalidAnydocPath is returned when the crawler upload path is not
+// "/<existing kb id>/<key>" or contains traversal segments.
+var ErrInvalidAnydocPath = errors.New("invalid anydoc upload path")
+
+// ValidateAnydocUploadPath checks the crawler-supplied object path: it must be
+// "/<kbID>/..." without empty, "." or ".." segments, and kbID must exist.
+func (u *FileUsecase) ValidateAnydocUploadPath(ctx context.Context, path string) (string, error) {
+	if !strings.HasPrefix(path, "/") {
+		return "", ErrInvalidAnydocPath
+	}
+	key, err := NormalizeStaticFileKey(strings.TrimPrefix(path, "/"))
+	if err != nil || strings.HasPrefix(path, "/"+domain.Bucket+"/") {
+		return "", ErrInvalidAnydocPath
+	}
+	kbID, rest, ok := strings.Cut(key, "/")
+	if !ok || rest == "" || !utils.IsUUID(kbID) {
+		return "", ErrInvalidAnydocPath
+	}
+	if u.kbRepo == nil {
+		return "", fmt.Errorf("knowledge base lookup not configured")
+	}
+	if _, err := u.kbRepo.GetKnowledgeBaseByID(ctx, kbID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", ErrInvalidAnydocPath
+		}
+		return "", fmt.Errorf("get knowledge base: %w", err)
+	}
+	return key, nil
+}
+
+// AnyDocUploadFile stores a file exported by the crawler. Existing objects are
+// never overwritten: if the key already exists the upload is skipped and the
+// existing key is returned (re-imports stay idempotent).
 func (u *FileUsecase) AnyDocUploadFile(ctx context.Context, file *multipart.FileHeader, path string) (string, error) {
+	key, err := u.ValidateAnydocUploadPath(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	exists, err := u.s3Client.ObjectExists(ctx, key)
+	if err != nil {
+		return "", fmt.Errorf("check existing object: %w", err)
+	}
+	if exists {
+		u.logger.Info("anydoc upload skipped, object already exists", log.String("key", key))
+		return key, nil
+	}
+	path = key
+
 	src, err := file.Open()
 	if err != nil {
 		return "", fmt.Errorf("failed to open file: %w", err)
@@ -274,7 +332,7 @@ func (u *FileUsecase) AnyDocUploadFile(ctx context.Context, file *multipart.File
 
 	resp, err := u.s3Client.PutObject(
 		ctx,
-		domain.Bucket,
+		u.s3Client.Bucket(),
 		path,
 		src,
 		size,
@@ -350,7 +408,7 @@ func (u *FileUsecase) UploadFileByUrl(ctx context.Context, kbID string, fileURL 
 
 	putResp, err := u.s3Client.PutObject(
 		ctx,
-		domain.Bucket,
+		u.s3Client.Bucket(),
 		s3Filename,
 		bytes.NewReader(data),
 		int64(len(data)),
@@ -466,4 +524,44 @@ func (u *FileUsecase) checkDeniedExtension(ctx context.Context, extensions ...st
 	}
 
 	return nil
+}
+
+// staticFilePresignExpiry is the lifetime of the presigned URL used for one proxied request.
+const staticFilePresignExpiry = 5 * time.Minute
+
+// ErrInvalidStaticFileKey is returned for empty keys or keys with path traversal.
+var ErrInvalidStaticFileKey = errors.New("invalid static file key")
+
+// NormalizeStaticFileKey turns a request path ("/static-file/<key>" or "<key>")
+// into an object key, rejecting empty keys, directories and ".." segments.
+func NormalizeStaticFileKey(p string) (string, error) {
+	key := strings.TrimPrefix(p, "/")
+	key = strings.TrimPrefix(key, domain.Bucket+"/")
+	key = strings.TrimLeft(key, "/")
+	if key == "" || strings.HasSuffix(key, "/") || strings.ContainsRune(key, '\x00') {
+		return "", ErrInvalidStaticFileKey
+	}
+	for _, seg := range strings.Split(key, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", ErrInvalidStaticFileKey
+		}
+	}
+	return key, nil
+}
+
+// PresignStaticFile returns a short-lived presigned URL for reading the object
+// behind "/static-file/<key>". method is GET or HEAD. The bucket stays private.
+func (u *FileUsecase) PresignStaticFile(ctx context.Context, method, requestPath string) (*url.URL, error) {
+	key, err := NormalizeStaticFileKey(requestPath)
+	if err != nil {
+		return nil, err
+	}
+	if method != http.MethodGet && method != http.MethodHead {
+		return nil, fmt.Errorf("unsupported method %s", method)
+	}
+	signed, err := u.s3Client.Presign(ctx, method, u.s3Client.Bucket(), key, staticFilePresignExpiry, nil)
+	if err != nil {
+		return nil, fmt.Errorf("presign static file: %w", err)
+	}
+	return signed, nil
 }

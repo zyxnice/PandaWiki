@@ -1,0 +1,44 @@
+# Non-secret settings for api / consumer (see README.md for every key).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: panda-wiki-config
+data:
+  # --- Aliyun OSS via S3-compatible API ---
+  # S3-compatible VPC internal endpoint of the bucket's region:
+  #   s3.oss-<region-id>-internal.aliyuncs.com  (note the "s3." prefix)
+  S3_ENDPOINT: "s3.oss-cn-hangzhou-internal.aliyuncs.com" # CHANGE_ME region
+  S3_REGION: "cn-hangzhou" # region ID without "oss-" (V4 signing), CHANGE_ME
+  S3_BUCKET: "CHANGE_ME-bucket"
+  S3_USE_SSL: "true"
+  S3_BUCKET_LOOKUP: "dns" # OSS requires virtual-hosted style
+  S3_EXTERNAL: "true" # never create the bucket, never make it public
+  # Set "true" only if OSS rejects multipart uploads >16MiB (README 7, item 6).
+  S3_SEND_CONTENT_MD5: "false"
+  # In-cluster base URL for /static-file/<key> (crawler file import, wechat).
+  S3_INTERNAL_BASE_URL: "http://panda-wiki-api:8000"
+
+  # --- Caddy upstreams (Caddy runs as a sidecar in the api pod) ---
+  UPSTREAM_API: "127.0.0.1:8000"
+  UPSTREAM_APP: "panda-wiki-app:3010"
+  UPSTREAM_STATIC_FILE: "127.0.0.1:8000" # /static-file/* -> api -> OSS
+  CADDY_API: "/app/run/caddy-admin.sock"
+
+  # --- in-cluster services by K8s Service name ---
+  MQ_NATS_SERVER: "nats://panda-wiki-nats:4222"
+  RAG_CT_RAG_BASE_URL: "http://panda-wiki-raglite:5050"
+  REDIS_ADDR: "panda-wiki-redis:6379"
+  CRAWLER_BASE_URL: "http://panda-wiki-crawler:8080"
+  CRAWLER_UPLOAD_URL: "http://panda-wiki-api:8000/api/v1/file/upload/anydoc"
+  # Keep empty: the token is required. Only if the crawler is proven to drop
+  # ?token=, list the crawler's OWN fixed IP(s) here (/32) - never a whole pod
+  # or vSwitch CIDR, which would also match the admin nginx pod. See README 7.
+  CRAWLER_UPLOAD_ALLOWED_CIDRS: ""
+
+  # --- outbound reporting off ---
+  SENTRY_ENABLED: "false"
+  TELEMETRY_ENABLED: "false"
+
+  # --- raglite: RDS host (raglite only takes host/user/password env) ---
+  RDS_HOST: "pgm-CHANGE_ME.pg.rds.aliyuncs.com"
+  RDS_USER: "panda-wiki"

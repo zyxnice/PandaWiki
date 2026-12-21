@@ -18,7 +18,7 @@ const (
 
 // DingtalkListDocs 获取 dingtalk 文档列表
 func (c *Client) DingtalkListDocs(ctx context.Context, uuid string, dingtalkSetting DingtalkSetting) (*ListDocResponse, error) {
-	u, err := url.Parse(crawlerServiceHost)
+	u, err := url.Parse(c.crawlerServiceHost)
 	if err != nil {
 		return nil, err
 	}

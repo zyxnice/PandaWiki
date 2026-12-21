@@ -1,6 +1,8 @@
 package domain
 
 const (
+	// Bucket is the public URL path prefix ("/static-file/...") and the default
+	// bucket name. The actual bucket is configurable via config.S3Config.Bucket.
 	Bucket = "static-file"
 )
 

@@ -1,0 +1,47 @@
+# In-cluster MinIO for raglite and the crawler only (their closed-source
+# images only take MinIO settings). PandaWiki uploads go to OSS. Not exposed.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: panda-wiki-minio
+spec:
+  serviceName: panda-wiki-minio
+  replicas: 1
+  selector:
+    matchLabels: {app: panda-wiki-minio}
+  template:
+    metadata:
+      labels: {app: panda-wiki-minio}
+    spec:
+      containers:
+        - name: minio
+          image: panda-wiki-minio
+          args: ["minio", "server", "/data", "--console-address", ":9001"]
+          env:
+            - {name: MINIO_ACCESS_KEY, value: s3panda-wiki}
+            - {name: MINIO_SECRET_KEY, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: MINIO_SECRET_KEY}}}
+          ports:
+            - {name: s3, containerPort: 9000}
+          readinessProbe:
+            httpGet: {path: /minio/health/ready, port: 9000}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: alicloud-disk-topology-alltype
+        resources: {requests: {storage: 20Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: panda-wiki-minio
+spec:
+  selector: {app: panda-wiki-minio}
+  ports:
+    - {name: s3, port: 9000, targetPort: 9000}

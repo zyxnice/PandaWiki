@@ -1,0 +1,64 @@
+# ALB Ingress (ACK ALB Ingress Controller).
+# - ingressClassName: use the IngressClass bound to the EXISTING ALB instance
+#   (its AlbConfig). "alb" below is a placeholder.
+# - TLS: hosts listed under spec.tls make the controller auto-discover the
+#   matching certificate (the existing *.meiquc.cn cert) in Aliyun Certificate
+#   Management. To pin it explicitly use the cert ID annotation instead
+#   (see README).
+# - SSE chat answers stream for minutes: raise the ALB listener idle timeout
+#   (AlbConfig listeners[].idleTimeout, e.g. 600s) and the backend read
+#   timeout, or long answers get cut off.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: panda-wiki
+  annotations:
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80},{"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: alb # CHANGE_ME: IngressClass of the existing ALB
+  tls:
+    - hosts:
+        - wiki.meiquc.cn
+  rules:
+    # Public wiki -> Caddy sidecar (routes /share, /static-file, app, ...)
+    - host: wiki.meiquc.cn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: panda-wiki-caddy
+                port: {number: 80}
+---
+# Admin console on its own host. The admin SPA cannot live under a sub-path of
+# wiki.meiquc.cn. Pick a host covered by the *.meiquc.cn certificate (one
+# label only: "wiki-admin.meiquc.cn" works, "admin.wiki.meiquc.cn" does NOT).
+# REQUIRED: the admin console is only reachable from the source IPs below
+# (office egress / VPN). Replace CHANGE_ME before applying; the ALB controller
+# rejects the placeholder, so the admin Ingress stays closed until it is set.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: panda-wiki-admin
+  annotations:
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80},{"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "true"
+    alb.ingress.kubernetes.io/conditions.panda-wiki-nginx: |
+      [{"type":"SourceIp","sourceIpConfig":{"values":["CHANGE_ME_OFFICE_EGRESS_IP/32"]}}]
+spec:
+  ingressClassName: alb # CHANGE_ME
+  tls:
+    - hosts:
+        - wiki-admin.meiquc.cn # CHANGE_ME: confirm admin host
+  rules:
+    - host: wiki-admin.meiquc.cn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: panda-wiki-nginx
+                port: {number: 8080}

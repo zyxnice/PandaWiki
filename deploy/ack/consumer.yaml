@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: panda-wiki-consumer
+  labels: {app: panda-wiki-consumer}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: panda-wiki-consumer}
+  template:
+    metadata:
+      labels: {app: panda-wiki-consumer}
+    spec:
+      containers:
+        - name: consumer
+          image: panda-wiki-consumer
+          envFrom:
+            - configMapRef: {name: panda-wiki-config}
+          env:
+            - {name: PG_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: PG_DSN}}}
+            - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: S3_ACCESS_KEY}}}
+            - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: S3_SECRET_KEY}}}
+            - {name: NATS_PASSWORD, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: NATS_PASSWORD}}}
+            - {name: REDIS_PASSWORD, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: REDIS_PASSWORD}}}
+            - {name: JWT_SECRET, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: JWT_SECRET}}}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 1Gi}

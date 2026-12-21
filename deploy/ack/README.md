@@ -43,7 +43,7 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 1. **ACK 集群 ≥ 1.29**。Caddy 用的是 native sidecar（`initContainers` 加 `restartPolicy: Always`），保证 Caddy 先于 api 启动。集群低于 1.29 时，把 caddy 挪到 `containers` 里，并在 caddy 就绪后重启一次 api 容器。
 2. 集群已经装好 **ALB Ingress Controller**，并且有绑定到现有 ALB 实例的 AlbConfig 和 IngressClass。
 3. **StorageClass**：清单里用的是 `alicloud-disk-topology-alltype`。如果集群里叫别的名字（比如 `alicloud-disk-essd`），全局替换。ESSD 最小 20GiB。
-4. **镜像**：ACK 拉 ghcr.io 可能不稳定或者拉不到。建议把 `ghcr.io/zyxnice/panda-wiki-{api,consumer}` 同步到 ACR，再改 `kustomization.yaml` 的 `newName`。ghcr 包默认是私有的，要么在 GitHub 上改成 public，要么配 `imagePullSecrets`。官方镜像也建议一并同步到自己的 ACR。
+4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。**请用 `meicet/oss-k8s` 分支（基线 v3.87.9）提交构建出来的 tag**（当前是 `sha-778dd33`），不要用 main 构建的镜像（main 是 v3.88.0，和官方 v3.87.9 前端不配套）。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
 5. 准备好 OSS 和 RDS（见下面两节）。
 
 ## 3. OSS

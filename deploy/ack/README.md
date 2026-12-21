@@ -43,7 +43,7 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 1. **ACK 集群 ≥ 1.29**。Caddy 用的是 native sidecar（`initContainers` 加 `restartPolicy: Always`），保证 Caddy 先于 api 启动。集群低于 1.29 时，把 caddy 挪到 `containers` 里，并在 caddy 就绪后重启一次 api 容器。
 2. 集群已经装好 **ALB Ingress Controller**，并且有绑定到现有 ALB 实例的 AlbConfig 和 IngressClass。
 3. **StorageClass**：清单里用的是 `alicloud-disk-topology-alltype`。如果集群里叫别的名字（比如 `alicloud-disk-essd`），全局替换。ESSD 最小 20GiB。
-4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。**请用 `meicet/oss-k8s` 分支（基线 v3.87.9）提交构建出来的镜像，并按 digest 固定**（当前是 `sha-7a8cae0`，digest 已写在 `kustomization.yaml`），不要用 main 构建的镜像（main 是 v3.88.0，和官方 v3.87.9 前端不配套）。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
+4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。admin（`panda-wiki-nginx`）由 `.github/workflows/meicet-admin-image.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-nginx`。**请用 `meicet/*` 分支（基线 v3.87.9）提交构建出来的镜像，并按 digest 固定**（当前是 `sha-f965ccb`，digest 已写在 `kustomization.yaml`），不要用 main 构建的镜像（main 是 v3.88.0，和官方 v3.87.9 前端不配套）。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
 5. 准备好 OSS 和 RDS（见下面两节）。
 
 ## 3. OSS
@@ -196,7 +196,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 ## 11. 升级
 
 1. 官方发了新版本（比如 v3.88.x）时：把 `meicet/oss-k8s` 的改动 rebase 或 cherry-pick 到新 tag 上，CI 会构建新的 api/consumer 镜像。
-2. 在 `kustomization.yaml` 里**同时**把 app、nginx 的 tag 改成同一版本；raglite、anydoc 等其他镜像按新版官方 compose 的版本更新。
+2. 在 `kustomization.yaml` 里**同时**升级 app（改 tag）和 admin（rebase 后由 CI 重新构建 `panda-wiki-nginx`，再改 digest），保持同一版本；raglite、anydoc 等其他镜像按新版官方 compose 的版本更新。
 3. api 和 consumer 的版本必须和 app、admin 前端一致，不要只升其中一边。
 
 ## 12. 企业微信单点登录（可选）

@@ -69,6 +69,9 @@ jobs:
 
       - name: Build admin (tsc + vite)
         working-directory: web/admin
+        env:
+          # the default ~2GB heap is not enough for the vite build
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           echo "VITE_APP_VERSION=${GITHUB_SHA::7}" >> .env.production
           pnpm build

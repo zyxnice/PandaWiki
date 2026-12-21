@@ -27,19 +27,22 @@ resources:
 images:
   - name: panda-wiki-api
     newName: ghcr.io/zyxnice/panda-wiki-api
-    # sha-7a8cae0, built from meicet/oss-k8s by .github/workflows/meicet-images.yml.
+    # sha-f965ccb, built from meicet/wecom-sso (PR #2, on top of meicet/oss-k8s)
+    # by .github/workflows/meicet-images.yml.
     # Pinned by digest: a tag can be overwritten by anyone with packages:write.
-    digest: sha256:176a2349f1232bc222ca03526e9c867f24ee42c3a1ca5d46fa269667bfc14356
+    digest: sha256:77874117c5514270f2b95836106623de79af167692b0cea351dc42121ab5dc60
   - name: panda-wiki-consumer
     newName: ghcr.io/zyxnice/panda-wiki-consumer
-    # sha-7a8cae0
-    digest: sha256:91533c71dd1bc53377aa9d4c8c9ef91724d59c81e2b4f4e009464676d864cd58
+    # sha-f965ccb
+    digest: sha256:092973f32d8b9b12e8d058c105806bdf67bd6492ee5bc2833097cbb18d34236c
   - name: panda-wiki-app
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-app
     newTag: v3.87.9
   - name: panda-wiki-nginx
-    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-nginx
-    newTag: v3.87.9
+    # admin console = official v3.87.9 web/admin + WeCom login (README 12),
+    # sha-f965ccb from .github/workflows/meicet-admin-image.yml
+    newName: ghcr.io/zyxnice/panda-wiki-nginx
+    digest: sha256:138183759481a28297900fcc4be82a7804f4d12988f868273ae1d00d022ac400
   - name: panda-wiki-caddy
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-caddy
     newTag: 2.10-alpine

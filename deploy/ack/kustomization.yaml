@@ -1,0 +1,59 @@
+# kubectl apply -k deploy/ack   (create the Secret first, see README.md)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: panda-wiki
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - nginx-configmap.yaml
+  - api.yaml
+  - consumer.yaml
+  - app.yaml
+  - admin.yaml
+  - raglite.yaml
+  - crawler.yaml
+  - qdrant.yaml
+  - minio.yaml
+  - nats.yaml
+  - redis.yaml
+  - ingress.yaml
+  # secret.example.yaml is a template only; never commit real values.
+
+# Pin every image here. Official images: v3.87.9 compose
+# (https://release.baizhi.cloud/panda-wiki/docker-compose.yml).
+# After syncing to ACR, change newName to the ACR repository.
+images:
+  - name: panda-wiki-api
+    newName: ghcr.io/zyxnice/panda-wiki-api
+    newTag: sha-CHANGE_ME # pin to the commit tag built by .github/workflows/meicet-images.yml
+  - name: panda-wiki-consumer
+    newName: ghcr.io/zyxnice/panda-wiki-consumer
+    newTag: sha-CHANGE_ME
+  - name: panda-wiki-app
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-app
+    newTag: v3.87.9
+  - name: panda-wiki-nginx
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-nginx
+    newTag: v3.87.9
+  - name: panda-wiki-caddy
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-caddy
+    newTag: 2.10-alpine
+  - name: raglite
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/raglite
+    newTag: v2.17.0
+  - name: anydoc
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/anydoc
+    newTag: v0.10.2
+  - name: panda-wiki-qdrant
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-qdrant
+    newTag: v1.14.1
+  - name: panda-wiki-minio
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-minio
+    newTag: RELEASE.2025-04-22T22-12-26Z-cpuv1
+  - name: panda-wiki-nats
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-nats
+    newTag: 2.11.3-alpine
+  - name: panda-wiki-redis
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-redis
+    newTag: 7.4.2-alpine

@@ -1,0 +1,99 @@
+# api + Caddy. Caddy must share a pod with the api: the api pushes the site
+# config to Caddy's admin unix socket (/app/run/caddy-admin.sock) at startup and
+# whenever knowledge-base access settings change. Keep replicas: 1 (each api
+# replica only updates its own Caddy).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: panda-wiki-api
+  labels: {app: panda-wiki-api}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: panda-wiki-api}
+  template:
+    metadata:
+      labels: {app: panda-wiki-api}
+    spec:
+      initContainers:
+        # Native sidecar (K8s >= 1.29): starts, and passes its startupProbe,
+        # before the api container, so the api's first config push succeeds.
+        - name: caddy
+          image: panda-wiki-caddy
+          restartPolicy: Always
+          # --resume reloads the last config the api pushed if only Caddy restarts.
+          command: ["caddy", "run", "--resume", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+          env:
+            - name: CADDY_ADMIN
+              value: unix//var/run/caddy/caddy-admin.sock
+          ports:
+            - {name: web, containerPort: 80}
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "test -S /var/run/caddy/caddy-admin.sock"]
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: caddy-run, mountPath: /var/run/caddy}
+            - {name: caddy-config, mountPath: /config}
+            - {name: caddy-data, mountPath: /data}
+      containers:
+        - name: api
+          image: panda-wiki-api
+          envFrom:
+            - configMapRef: {name: panda-wiki-config}
+          env:
+            - {name: PG_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: PG_DSN}}}
+            - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: S3_ACCESS_KEY}}}
+            - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: S3_SECRET_KEY}}}
+            - {name: NATS_PASSWORD, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: NATS_PASSWORD}}}
+            - {name: REDIS_PASSWORD, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: REDIS_PASSWORD}}}
+            - {name: JWT_SECRET, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: JWT_SECRET}}}
+            - {name: ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: ADMIN_PASSWORD}}}
+            - {name: CRAWLER_UPLOAD_TOKEN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: CRAWLER_UPLOAD_TOKEN}}}
+          ports:
+            - {name: http, containerPort: 8000}
+          readinessProbe:
+            tcpSocket: {port: 8000}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: 8000}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 200m, memory: 256Mi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: caddy-run, mountPath: /app/run}
+            - {name: api-data, mountPath: /data} # telemetry machine id
+      volumes:
+        - {name: caddy-run, emptyDir: {}}
+        - {name: caddy-config, emptyDir: {}}
+        - {name: caddy-data, emptyDir: {}}
+        - {name: api-data, emptyDir: {}}
+---
+# Used by the app (TARGET is baked as http://panda-wiki-api:8000), the admin
+# nginx, the crawler upload callback and S3_INTERNAL_BASE_URL. Keep this name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: panda-wiki-api
+spec:
+  selector: {app: panda-wiki-api}
+  ports:
+    - {name: http, port: 8000, targetPort: 8000}
+---
+# Public wiki entry: Caddy listening on the knowledge-base port (set to 80 in
+# the admin console). The Ingress for wiki.meiquc.cn points here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: panda-wiki-caddy
+spec:
+  selector: {app: panda-wiki-api}
+  ports:
+    - {name: web, port: 80, targetPort: 80}

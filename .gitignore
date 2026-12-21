@@ -33,3 +33,7 @@ local
 
 .idea
 __debug*
+
+# ACK deploy manifests are tracked; real secrets never go into git
+!/deploy/
+/deploy/ack/secret.yaml

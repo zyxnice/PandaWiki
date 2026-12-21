@@ -1,0 +1,185 @@
+# PandaWiki on 阿里云 ACK（OSS + RDS）部署手册
+
+目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.meiquc.cn`。用户上传的文件存阿里云 OSS（私有桶），数据库用 RDS PostgreSQL。
+
+本目录是 Kustomize 清单，直接用 `kubectl apply -k deploy/ack` 部署。所有 `CHANGE_ME` 都要替换。
+
+> 不要把真实密钥提交进仓库。`secret.yaml` 已加入 `.gitignore`。
+
+## 1. 组件与版本
+
+基线是官方 **v3.87.9**（官方 compose：<https://release.baizhi.cloud/panda-wiki/docker-compose.yml>）。api、consumer 由本仓库构建，其余组件都用官方镜像，版本和官方 v3.87.9 compose 完全一致。版本集中写在 `kustomization.yaml` 的 `images:` 里。
+
+| 组件 | 镜像 | 版本 | 存储 | Service（名字不能改） |
+|---|---|---|---|---|
+| api + caddy（同一个 Pod） | `ghcr.io/zyxnice/panda-wiki-api` / 官方 `panda-wiki-caddy` | 本仓库构建（基于 v3.87.9）/ `2.10-alpine` | emptyDir | `panda-wiki-api:8000`、`panda-wiki-caddy:80` |
+| consumer | `ghcr.io/zyxnice/panda-wiki-consumer` | 本仓库构建（基于 v3.87.9） | 无 | 无 |
+| app（前台 Next.js） | 官方 `panda-wiki-app` | `v3.87.9` | 无 | `panda-wiki-app:3010` |
+| admin（后台 nginx） | 官方 `panda-wiki-nginx` | `v3.87.9` | 无 | `panda-wiki-nginx:8080` |
+| raglite（RAG） | 官方 `raglite` | `v2.17.0` | 云盘 20Gi | `panda-wiki-raglite:5050` |
+| crawler（文档导入） | 官方 `anydoc` | `v0.10.2` | 无 | `panda-wiki-crawler:8080` |
+| qdrant | 官方 `panda-wiki-qdrant` | `v1.14.1` | 云盘 20Gi | `panda-wiki-qdrant:6333` |
+| minio（集群内，只给 raglite / crawler 用） | 官方 `panda-wiki-minio` | `RELEASE.2025-04-22T22-12-26Z-cpuv1` | 云盘 20Gi | `panda-wiki-minio:9000` |
+| nats | 官方 `panda-wiki-nats` | `2.11.3-alpine` | 云盘 20Gi | `panda-wiki-nats:4222` |
+| redis | 官方 `panda-wiki-redis` | `7.4.2-alpine` | 云盘 20Gi | `panda-wiki-redis:6379` |
+| PostgreSQL | **RDS PostgreSQL**（建议 17） | 无 | RDS | 无 |
+
+官方镜像仓库前缀：`chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/`。
+
+Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://panda-wiki-api:8000`，官方 admin 镜像的 nginx 也写死了 `panda-wiki-api:8000`。所以 Service 名和官方 compose 的容器名保持一致。
+
+流量路径：
+
+```
+用户 ─HTTPS─> ALB(*.meiquc.cn 证书) ─HTTP─> panda-wiki-caddy:80（api Pod 里的 Caddy）
+   ├─ /share/*、/mcp、/sitemap.xml ... ─> api (127.0.0.1:8000)
+   ├─ /static-file/*                   ─> api ─(预签名 URL，VPC 内网)─> OSS 私有桶
+   └─ 其余                             ─> panda-wiki-app:3010
+管理员 ─HTTPS─> ALB ─> panda-wiki-nginx:8080 ─> /api、/share、/static-file 转到 panda-wiki-api:8000
+```
+
+## 2. 前置条件
+
+1. **ACK 集群 ≥ 1.29**。Caddy 用的是 native sidecar（`initContainers` 加 `restartPolicy: Always`），保证 Caddy 先于 api 启动。集群低于 1.29 时，把 caddy 挪到 `containers` 里，并在 caddy 就绪后重启一次 api 容器。
+2. 集群已经装好 **ALB Ingress Controller**，并且有绑定到现有 ALB 实例的 AlbConfig 和 IngressClass。
+3. **StorageClass**：清单里用的是 `alicloud-disk-topology-alltype`。如果集群里叫别的名字（比如 `alicloud-disk-essd`），全局替换。ESSD 最小 20GiB。
+4. **镜像**：ACK 拉 ghcr.io 可能不稳定或者拉不到。建议把 `ghcr.io/zyxnice/panda-wiki-{api,consumer}` 同步到 ACR，再改 `kustomization.yaml` 的 `newName`。ghcr 包默认是私有的，要么在 GitHub 上改成 public，要么配 `imagePullSecrets`。官方镜像也建议一并同步到自己的 ACR。
+5. 准备好 OSS 和 RDS（见下面两节）。
+
+## 3. OSS
+
+1. 新建 Bucket：**私有**读写，和 ACK **同地域**，名称写进 `S3_BUCKET`。
+2. 新建 RAM 用户，只授予这个桶的对象权限：
+
+   ```json
+   {
+     "Version": "1",
+     "Statement": [{
+       "Effect": "Allow",
+       "Action": ["oss:PutObject", "oss:GetObject", "oss:AbortMultipartUpload", "oss:ListParts"],
+       "Resource": ["acs:oss:*:*:CHANGE_ME-bucket/*"]
+     }]
+   }
+   ```
+
+   这个用户的 AK/SK 填进 Secret 的 `S3_ACCESS_KEY` / `S3_SECRET_KEY`。不需要 `ListBucket`，也不需要任何 Bucket 级权限：程序不会建桶，也不会改桶策略。
+3. Endpoint：用 **S3 兼容的 VPC 内网 endpoint** `s3.oss-<region-id>-internal.aliyuncs.com`（注意开头的 `s3.`），例如 `s3.oss-cn-hangzhou-internal.aliyuncs.com`。Region 填地域 ID，例如 `cn-hangzhou`，**不带** `oss-` 前缀。
+4. 必须设置 `S3_USE_SSL=true` 和 `S3_BUCKET_LOOKUP=dns`：OSS 只支持虚拟主机风格，也不支持 aws-chunked 流式签名。走 HTTPS 时 SDK 用 `UNSIGNED-PAYLOAD`，不用流式签名。
+5. 浏览器从不直接访问 OSS。所有 `/static-file/*` 请求都由 api 用 5 分钟有效的预签名 URL 走内网代理读取，所以：
+   - 桶不用配 CORS，不用绑自定义域名，也不用公共读。
+   - 不受「默认域名强制下载」和「2025-03-20 之后新用户不能用公网 endpoint 做数据操作」这两条限制影响。
+
+## 4. RDS PostgreSQL
+
+1. 建议 PostgreSQL 17（和官方 `postgres-zhparser:17.6` 一致）。
+2. 新建账号 `panda-wiki` 和数据库 `panda-wiki`，账号要是这个库的 owner。api 启动时会自动跑迁移。
+3. 白名单加上 ACK 的 Pod 网段或 vSwitch 网段。
+4. 把 DSN 填进 Secret 的 `PG_DSN`。RDS 强制 SSL 时用 `sslmode=require`。
+5. **raglite**（闭源）只认 `DATABASE_POSTGRESQL_HOST/USER/PASSWORD` 三个环境变量，端口应该是 5432。它会不会用自己的库、要不要建库权限、要不要 `zhparser` 中文分词扩展，在官方 compose 里看不出来（官方用的是带 zhparser 的 PG 镜像）。**首次启动后看 raglite 日志**：
+   - 报库不存在：按报错里的库名建库，再授权给 `panda-wiki`。
+   - 报 `zhparser` 或 text search 相关错误：在 RDS 控制台的插件管理里装 `zhparser`，然后执行 `CREATE EXTENSION zhparser;`。
+
+## 5. 部署步骤
+
+```bash
+# 1) 填配置
+cp deploy/ack/secret.example.yaml deploy/ack/secret.yaml   # 填真实值，不要提交
+vi deploy/ack/configmap.yaml          # OSS endpoint/region/bucket、RDS_HOST
+vi deploy/ack/kustomization.yaml      # api/consumer 镜像 tag（sha-xxxxxxx），ACR 地址
+vi deploy/ack/ingress.yaml            # IngressClass、admin 域名、来源 IP 限制
+
+# 2) 部署
+kubectl apply -f deploy/ack/namespace.yaml
+kubectl apply -f deploy/ack/secret.yaml
+kubectl apply -k deploy/ack
+
+# 3) 观察
+kubectl -n panda-wiki get pods -w
+kubectl -n panda-wiki logs deploy/panda-wiki-api -c api
+kubectl -n panda-wiki logs deploy/panda-wiki-api -c caddy
+kubectl -n panda-wiki logs sts/panda-wiki-raglite
+```
+
+起不来先看依赖：api 依赖 RDS、NATS、Redis、raglite、Caddy；raglite 依赖 RDS、qdrant、minio、nats。api 连不上依赖会退出重启，依赖就绪后会自己恢复。
+
+## 6. 初始化（后台）
+
+1. 打开 `https://wiki-admin.meiquc.cn`（以 Ingress 里实际配置的域名为准），用 `admin` 和 Secret 里的 `ADMIN_PASSWORD` 登录。
+2. 新建知识库，在「访问设置」里：
+   - 域名：`wiki.meiquc.cn`
+   - HTTP 端口：**80**（Caddy 在 Pod 里监听这个端口，`panda-wiki-caddy` Service 指向 80）
+   - HTTPS：**不要开**（TLS 在 ALB 终止）
+   - 可信代理（trusted proxies）：填 ALB 所在 VPC 的网段（例如 `172.16.0.0/12` 或者实际的 vSwitch 网段）。不填的话，访客 IP 会全部显示成 ALB 的地址。
+3. 保存后 api 会把站点配置推给 Caddy。访问 `https://wiki.meiquc.cn` 验证。
+4. 后台模型配置：按需配置大模型和向量模型。
+
+## 7. 验收清单（含 OSS 实测）
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 后台编辑文档，插入一张图片并保存 | 上传成功，图片在编辑器里能显示 |
+| 2 | OSS 控制台看桶 | 有 `<kb_id>/<uuid>.png` 对象；桶的读写权限仍然是「私有」 |
+| 3 | `curl -I https://wiki.meiquc.cn/static-file/<kb_id>/<uuid>.png` | `200`，`Content-Type: image/png`；没有 `x-oss-*` 响应头 |
+| 4 | 不带签名直接访问 OSS 对象 URL | `403`（桶是私有的） |
+| 5 | 前台打开文档 | 图片正常显示 |
+| 6 | 上传一个 **大于 16MiB** 的附件，然后下载 | 成功（走 OSS 分片上传） |
+| 7 | 后台「导入」：上传本地文件（如 docx/pdf）导入 | 成功。验证 crawler 能经 `S3_INTERNAL_BASE_URL` 读到文件 |
+| 8 | 后台「导入」：URL 或 Sitemap 导入带图片的网页 | 成功，图片进了 OSS。验证 crawler 回调的 token 鉴权 |
+| 9 | 前台 AI 问答，问一个长问题 | 流式输出完整，中途不断（受 ALB 空闲超时影响，见第 9 节） |
+| 10 | `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api` | 重启后站点照常访问（Caddy 配置重新推送） |
+
+第 8 步如果失败，并且 api 日志里有 `/api/v1/file/upload/anydoc` 返回 401：说明 crawler 没有带上 `?token=` 参数。把 crawler Pod 所在网段（例如 Terway 的 Pod vSwitch 网段）填进 `CRAWLER_UPLOAD_ALLOWED_CIDRS`，再重启 api。
+
+## 8. 配置项说明（api / consumer 环境变量）
+
+所有新增项都有默认值。**不配置时，行为和官方 docker-compose 部署完全一样。**
+
+| 变量 | 默认 | ACK 取值 | 说明 |
+|---|---|---|---|
+| `S3_ENDPOINT` | `panda-wiki-minio:9000` | `s3.oss-cn-xxx-internal.aliyuncs.com` | S3 endpoint（host:port） |
+| `S3_REGION` | 空 | `cn-xxx` | 签名地域 |
+| `S3_BUCKET` | `static-file` | 自己的桶 | 对外 URL 前缀固定是 `/static-file/`，和桶名无关 |
+| `S3_USE_SSL` | `false` | `true` | 是否走 HTTPS |
+| `S3_BUCKET_LOOKUP` | `auto` | `dns` | `auto` / `path` / `dns`（虚拟主机风格） |
+| `S3_EXTERNAL` | `false` | `true` | true 时不建桶、不设公共读策略，`/static-file/*` 由 api 代理 |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `s3panda-wiki` / 空 | Secret | AK/SK |
+| `S3_INTERNAL_BASE_URL` | `http://panda-wiki-minio:9000` | `http://panda-wiki-api:8000` | 集群内服务（crawler、企业微信客服）拉取 `/static-file/<key>` 用的地址 |
+| `UPSTREAM_API` | `<SUBNET_PREFIX>.2:8000` | `127.0.0.1:8000` | Caddy 转发到 api 的地址 |
+| `UPSTREAM_APP` | `<SUBNET_PREFIX>.112:3010` | `panda-wiki-app:3010` | Caddy 转发到 app 的地址 |
+| `UPSTREAM_STATIC_FILE` | `S3_EXTERNAL` 为 true 时等于 `UPSTREAM_API`，否则 `<SUBNET_PREFIX>.12:9000` | `127.0.0.1:8000` | Caddy 处理 `/static-file/*` 的上游 |
+| `CADDY_API` | `/app/run/caddy-admin.sock` | 同默认 | Caddy admin socket |
+| `MQ_NATS_SERVER` | `nats://<SUBNET_PREFIX>.13:4222` | `nats://panda-wiki-nats:4222` | 原来就支持 |
+| `RAG_CT_RAG_BASE_URL` | `http://<SUBNET_PREFIX>.18:5050` | `http://panda-wiki-raglite:5050` | 原来就支持 |
+| `REDIS_ADDR` | `panda-wiki-redis:6379` | 同默认 | 原来就支持 |
+| `PG_DSN` | 内置 compose DSN | Secret | 原来就支持，优先级高于 `POSTGRES_PASSWORD` |
+| `CRAWLER_BASE_URL` | `http://panda-wiki-crawler:8080` | 同默认 | crawler 地址 |
+| `CRAWLER_UPLOAD_URL` | `http://panda-wiki-api:8000/api/v1/file/upload/anydoc` | 同默认 | crawler 回传文件的地址 |
+| `CRAWLER_UPLOAD_TOKEN` | 空 | Secret | 设置后作为 `?token=` 拼在回调 URL 上，回调接口校验它（也接受 `X-Upload-Token` 头） |
+| `CRAWLER_UPLOAD_ALLOWED_CIDRS` | 空 | 按需 | 逗号分隔的网段，命中即放行 |
+| `SENTRY_ENABLED` | `true` | `false` | 关闭后端 Sentry 上报（sentry.baizhi.cloud） |
+| `TELEMETRY_ENABLED` | `true` | `false` | 关闭后端到 baizhi.cloud 的安装和使用统计上报 |
+
+crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_CIDRS` 都没配时，沿用旧规则，只允许 `<SUBNET_PREFIX>.17`。配了其中任何一个，旧的固定 IP 规则就失效，token 和网段命中任意一个即放行。
+
+## 9. 已知限制和注意事项
+
+1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、API Token、评论审核、贡献审核、文档反馈、发布历史等）。官方前端调用这些接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
+2. **Caddy 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy，所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时会有短暂中断。
+3. **前端 Sentry**：官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉。如需完全阻断，用 NetworkPolicy 或者安全组禁止 `panda-wiki-app` 出网访问该域名（浏览器端的上报只能在网关层拦截）。
+4. **raglite、crawler 仍然用集群内 MinIO**：这两个闭源镜像只接受 MinIO 配置，接 OSS 没有验证过。MinIO 只存它们的中间数据，用户文件都在 OSS。
+5. **ALB 空闲超时**：AI 问答是 SSE 长连接。在 AlbConfig 里把 HTTPS 监听的 `idleTimeout` 调大（例如 600 秒），并把后端读超时调到对应的值，否则长回答会被截断。
+6. **上传大小**：admin nginx 的上传上限是 1000m；ALB 本身没有更小的限制。
+7. **`/static-file/*` 不需要登录**：和官方 MinIO 公共读的行为一致，靠对象 key 里的 UUID 防止被猜到。
+
+## 10. 从现有 docker-compose 实例迁移（可选）
+
+1. 停写，然后执行 `pg_dump -Fc` 导出 `panda-wiki` 库，再 `pg_restore` 到 RDS。raglite 如果用了别的库，也一起迁。
+2. 用 `mc mirror` 或 `ossutil cp -r` 把旧 MinIO `static-file` 桶里的对象原样拷到 OSS 桶，**key 不变**（文档里的 `/static-file/<key>` 链接不用改）。
+3. raglite 的 `/data`、qdrant 的存储可以拷到对应的 PVC。也可以不拷，部署后在后台触发「重新学习」，重建向量。
+4. 切 DNS。
+
+## 11. 升级
+
+1. 官方发了新版本（比如 v3.88.x）时：把 `meicet/oss-k8s` 的改动 rebase 或 cherry-pick 到新 tag 上，CI 会构建新的 api/consumer 镜像。
+2. 在 `kustomization.yaml` 里**同时**把 app、nginx 的 tag 改成同一版本；raglite、anydoc 等其他镜像按新版官方 compose 的版本更新。
+3. api 和 consumer 的版本必须和 app、admin 前端一致，不要只升其中一边。

@@ -51,7 +51,7 @@ func (u *WechatServiceUsecase) WechatService(ctx context.Context, msg *wechat_se
 }
 
 func (u *WechatServiceUsecase) NewWechatServiceConfig(ctx context.Context, kbID string, appInfo *domain.AppDetailResp) (*wechat_service.WechatServiceConfig, error) {
-	return wechat_service.NewWechatServiceConfig(
+	conf, err := wechat_service.NewWechatServiceConfig(
 		ctx,
 		u.logger,
 		kbID,
@@ -63,6 +63,13 @@ func (u *WechatServiceUsecase) NewWechatServiceConfig(ctx context.Context, kbID 
 		appInfo.Settings.WechatServiceContainKeywords,
 		appInfo.Settings.WechatServiceEqualKeywords,
 	)
+	if err != nil {
+		return nil, err
+	}
+	if u.AppUsecase != nil && u.AppUsecase.config != nil {
+		conf.StaticFileBaseURL = u.AppUsecase.config.S3.InternalBaseURL
+	}
+	return conf, nil
 }
 
 func (u *WechatServiceUsecase) getQAFunc(kbID string, appType domain.AppType) bot.GetQAFun {

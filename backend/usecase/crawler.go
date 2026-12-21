@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	v1 "github.com/chaitin/panda-wiki/api/crawler/v1"
+	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/mq"
@@ -19,18 +20,24 @@ import (
 )
 
 type CrawlerUsecase struct {
+	config       *config.Config
 	logger       *log.Logger
 	anydocClient *anydoc.Client
 	httpClient   *http.Client
 	cache        *cache.Cache
 }
 
-func NewCrawlerUsecase(logger *log.Logger, mqConsumer mq.MQConsumer, cache *cache.Cache) (*CrawlerUsecase, error) {
-	anydocClient, err := anydoc.NewClient(logger, mqConsumer)
+func NewCrawlerUsecase(logger *log.Logger, mqConsumer mq.MQConsumer, cache *cache.Cache, config *config.Config) (*CrawlerUsecase, error) {
+	anydocClient, err := anydoc.NewClient(logger, mqConsumer, anydoc.Options{
+		CrawlerBaseURL: config.Crawler.BaseURL,
+		UploadURL:      config.Crawler.UploadURL,
+		UploadToken:    config.Crawler.UploadToken,
+	})
 	if err != nil {
 		return nil, err
 	}
 	return &CrawlerUsecase{
+		config:       config,
 		logger:       logger,
 		anydocClient: anydocClient,
 		cache:        cache,
@@ -52,7 +59,7 @@ func (u *CrawlerUsecase) ParseUrl(ctx context.Context, req *v1.CrawlerParseReq) 
 
 	// 文件类型的解析会先走上传接口
 	if req.CrawlerSource.Type() == consts.CrawlerSourceTypeFile {
-		req.Key = fmt.Sprintf("http://panda-wiki-minio:9000/static-file/%s", req.Key)
+		req.Key = u.config.StaticFileInternalURL(req.Key)
 	}
 
 	var (

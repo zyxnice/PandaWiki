@@ -1,0 +1,120 @@
+package config
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestLegacyDefaultsUnchanged(t *testing.T) {
+	c := &Config{SubnetPrefix: "169.254.15", S3: S3Config{InternalBaseURL: "http://panda-wiki-minio:9000"}}
+	if got := c.APIUpstream(); got != "169.254.15.2:8000" {
+		t.Errorf("APIUpstream = %q", got)
+	}
+	if got := c.AppUpstream(); got != "169.254.15.112:3010" {
+		t.Errorf("AppUpstream = %q", got)
+	}
+	if got := c.StaticFileUpstream(); got != "169.254.15.12:9000" {
+		t.Errorf("StaticFileUpstream = %q", got)
+	}
+	if got := c.StaticFileInternalURL("kb/a.png"); got != "http://panda-wiki-minio:9000/static-file/kb/a.png" {
+		t.Errorf("StaticFileInternalURL = %q", got)
+	}
+	if got := (&Config{}).APIUpstream(); got != "169.254.15.2:8000" {
+		t.Errorf("empty subnet APIUpstream = %q", got)
+	}
+}
+
+func TestUpstreamOverrides(t *testing.T) {
+	c := &Config{
+		SubnetPrefix: "10.0.0",
+		Upstreams:    UpstreamsConfig{API: "127.0.0.1:8000", App: "panda-wiki-app:3010"},
+		S3:           S3Config{External: true, InternalBaseURL: "http://panda-wiki-api:8000/"},
+	}
+	if got := c.APIUpstream(); got != "127.0.0.1:8000" {
+		t.Errorf("APIUpstream = %q", got)
+	}
+	if got := c.AppUpstream(); got != "panda-wiki-app:3010" {
+		t.Errorf("AppUpstream = %q", got)
+	}
+	// external bucket: static files go through the API proxy
+	if got := c.StaticFileUpstream(); got != "127.0.0.1:8000" {
+		t.Errorf("StaticFileUpstream = %q", got)
+	}
+	c.Upstreams.StaticFile = "panda-wiki-minio:9000"
+	if got := c.StaticFileUpstream(); got != "panda-wiki-minio:9000" {
+		t.Errorf("explicit StaticFileUpstream = %q", got)
+	}
+	if got := c.StaticFileInternalURL("/kb/a.png"); got != "http://panda-wiki-api:8000/static-file/kb/a.png" {
+		t.Errorf("StaticFileInternalURL = %q", got)
+	}
+}
+
+func TestOverrideWithEnv(t *testing.T) {
+	env := map[string]string{
+		"S3_ENDPOINT":                  "oss-cn-hangzhou-internal.aliyuncs.com",
+		"S3_ACCESS_KEY":                "ak",
+		"S3_SECRET_KEY":                "sk",
+		"S3_REGION":                    "cn-hangzhou",
+		"S3_BUCKET":                    "meiquc-wiki",
+		"S3_USE_SSL":                   "true",
+		"S3_BUCKET_LOOKUP":             "dns",
+		"S3_EXTERNAL":                  "1",
+		"S3_INTERNAL_BASE_URL":         "http://panda-wiki-api:8000",
+		"UPSTREAM_API":                 "127.0.0.1:8000",
+		"UPSTREAM_APP":                 "panda-wiki-app:3010",
+		"UPSTREAM_STATIC_FILE":         "127.0.0.1:8000",
+		"CRAWLER_BASE_URL":             "http://crawler:8080",
+		"CRAWLER_UPLOAD_URL":           "http://api:8000/api/v1/file/upload/anydoc",
+		"CRAWLER_UPLOAD_TOKEN":         "tok",
+		"CRAWLER_UPLOAD_ALLOWED_CIDRS": " 10.0.0.0/8, ,172.16.0.0/12",
+		"SENTRY_ENABLED":               "false",
+		"TELEMETRY_ENABLED":            "false",
+	}
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
+	c := &Config{Sentry: SentryConfig{Enabled: true}}
+	overrideWithEnv(c)
+	want := S3Config{
+		Endpoint: "oss-cn-hangzhou-internal.aliyuncs.com", AccessKey: "ak", SecretKey: "sk",
+		Region: "cn-hangzhou", Bucket: "meiquc-wiki", UseSSL: true, BucketLookup: "dns",
+		External: true, InternalBaseURL: "http://panda-wiki-api:8000",
+	}
+	if !reflect.DeepEqual(c.S3, want) {
+		t.Errorf("S3 = %+v, want %+v", c.S3, want)
+	}
+	if c.Upstreams != (UpstreamsConfig{API: "127.0.0.1:8000", App: "panda-wiki-app:3010", StaticFile: "127.0.0.1:8000"}) {
+		t.Errorf("Upstreams = %+v", c.Upstreams)
+	}
+	wantCrawler := CrawlerConfig{
+		BaseURL: "http://crawler:8080", UploadURL: "http://api:8000/api/v1/file/upload/anydoc",
+		UploadToken: "tok", UploadAllowedCIDRs: []string{"10.0.0.0/8", "172.16.0.0/12"},
+	}
+	if !reflect.DeepEqual(c.Crawler, wantCrawler) {
+		t.Errorf("Crawler = %+v", c.Crawler)
+	}
+	if c.Sentry.Enabled {
+		t.Error("SENTRY_ENABLED=false should disable sentry")
+	}
+	if !c.TelemetryDisabled {
+		t.Error("TELEMETRY_ENABLED=false should disable telemetry")
+	}
+}
+
+func TestNewConfigDefaults(t *testing.T) {
+	t.Chdir(t.TempDir())
+	c, err := NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.S3.Bucket != "static-file" || c.S3.External || c.S3.UseSSL || c.S3.BucketLookup != "auto" {
+		t.Errorf("unexpected S3 defaults: %+v", c.S3)
+	}
+	if c.Crawler.BaseURL != "http://panda-wiki-crawler:8080" ||
+		c.Crawler.UploadURL != "http://panda-wiki-api:8000/api/v1/file/upload/anydoc" {
+		t.Errorf("unexpected crawler defaults: %+v", c.Crawler)
+	}
+	if c.TelemetryDisabled {
+		t.Error("telemetry should stay enabled by default")
+	}
+}

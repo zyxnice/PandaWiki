@@ -42,3 +42,25 @@ data:
   # --- raglite: RDS host (raglite only takes host/user/password env) ---
   RDS_HOST: "pgm-CHANGE_ME.pg.rds.aliyuncs.com"
   RDS_USER: "panda-wiki"
+---
+# WeCom (企业微信) SSO - api only (README section 12). Leave WECOM_CORP_ID
+# empty to keep WeCom login off. WECOM_SECRET comes from the Secret, never here.
+# Kept apart from panda-wiki-config so the consumer never sees half a config.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: panda-wiki-wecom
+data:
+  WECOM_CORP_ID: "" # 企业ID, ww...  (CHANGE_ME to enable)
+  WECOM_AGENT_ID: "" # 自建应用 AgentId, e.g. 1000002
+  WECOM_CALLBACK_BASE_URL: "https://wiki.meiquc.cn" # = 可信域名 / 授权回调域
+  WECOM_ADMIN_CONSOLE_URL: "https://wiki-admin.meiquc.cn" # admin host in ingress.yaml
+  # userids (企业微信「账号」) allowed into the admin console, comma separated.
+  # Empty = no WeCom login for the admin console.
+  WECOM_ADMIN_USERIDS: ""
+  # Knowledge-base access allow list. Both empty = every corp member.
+  WECOM_ALLOWED_USERIDS: ""
+  WECOM_ALLOWED_DEPARTMENTS: "" # department ids, sub-departments included
+  # Trusted-domain ownership file from the WeCom console (README 12, step 2).
+  WECOM_DOMAIN_VERIFY_FILE: "" # e.g. WW_verify_AbCd1234.txt
+  WECOM_DOMAIN_VERIFY_CONTENT: "" # the file's content

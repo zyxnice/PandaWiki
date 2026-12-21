@@ -26,10 +26,10 @@ resources:
 images:
   - name: panda-wiki-api
     newName: ghcr.io/zyxnice/panda-wiki-api
-    newTag: sha-778dd33 # built from meicet/oss-k8s by .github/workflows/meicet-images.yml
+    newTag: sha-0666ef1 # built from meicet/oss-k8s by .github/workflows/meicet-images.yml
   - name: panda-wiki-consumer
     newName: ghcr.io/zyxnice/panda-wiki-consumer
-    newTag: sha-778dd33
+    newTag: sha-0666ef1
   - name: panda-wiki-app
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-app
     newTag: v3.87.9

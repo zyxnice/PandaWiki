@@ -13,6 +13,8 @@ data:
   S3_USE_SSL: "true"
   S3_BUCKET_LOOKUP: "dns" # OSS requires virtual-hosted style
   S3_EXTERNAL: "true" # never create the bucket, never make it public
+  # Set "true" only if OSS rejects multipart uploads >16MiB (README 7, item 6).
+  S3_SEND_CONTENT_MD5: "false"
   # In-cluster base URL for /static-file/<key> (crawler file import, wechat).
   S3_INTERNAL_BASE_URL: "http://panda-wiki-api:8000"
 
@@ -28,8 +30,9 @@ data:
   REDIS_ADDR: "panda-wiki-redis:6379"
   CRAWLER_BASE_URL: "http://panda-wiki-crawler:8080"
   CRAWLER_UPLOAD_URL: "http://panda-wiki-api:8000/api/v1/file/upload/anydoc"
-  # Fallback if the crawler drops the ?token= query: allow the pod CIDR instead
-  # (e.g. the Terway pod vSwitch CIDR). Leave empty to require the token.
+  # Keep empty: the token is required. Only if the crawler is proven to drop
+  # ?token=, list the crawler's OWN fixed IP(s) here (/32) - never a whole pod
+  # or vSwitch CIDR, which would also match the admin nginx pod. See README 7.
   CRAWLER_UPLOAD_ALLOWED_CIDRS: ""
 
   # --- outbound reporting off ---

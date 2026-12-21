@@ -35,7 +35,9 @@ spec:
 # Admin console on its own host. The admin SPA cannot live under a sub-path of
 # wiki.meiquc.cn. Pick a host covered by the *.meiquc.cn certificate (one
 # label only: "wiki-admin.meiquc.cn" works, "admin.wiki.meiquc.cn" does NOT).
-# Strongly recommended: restrict to office/VPN IPs (ALB ACL or the annotation below).
+# REQUIRED: the admin console is only reachable from the source IPs below
+# (office egress / VPN). Replace CHANGE_ME before applying; the ALB controller
+# rejects the placeholder, so the admin Ingress stays closed until it is set.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -43,8 +45,8 @@ metadata:
   annotations:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80},{"HTTPS": 443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "true"
-    # alb.ingress.kubernetes.io/conditions.panda-wiki-nginx: |
-    #   [{"type":"SourceIp","sourceIpConfig":{"values":["CHANGE_ME/32"]}}]
+    alb.ingress.kubernetes.io/conditions.panda-wiki-nginx: |
+      [{"type":"SourceIp","sourceIpConfig":{"values":["CHANGE_ME_OFFICE_EGRESS_IP/32"]}}]
 spec:
   ingressClassName: alb # CHANGE_ME
   tls:

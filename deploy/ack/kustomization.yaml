@@ -18,6 +18,7 @@ resources:
   - nats.yaml
   - redis.yaml
   - ingress.yaml
+  - networkpolicy.yaml
   # secret.example.yaml is a template only; never commit real values.
 
 # Pin every image here. Official images: v3.87.9 compose
@@ -26,10 +27,13 @@ resources:
 images:
   - name: panda-wiki-api
     newName: ghcr.io/zyxnice/panda-wiki-api
-    newTag: sha-0666ef1 # built from meicet/oss-k8s by .github/workflows/meicet-images.yml
+    # sha-7a8cae0, built from meicet/oss-k8s by .github/workflows/meicet-images.yml.
+    # Pinned by digest: a tag can be overwritten by anyone with packages:write.
+    digest: sha256:176a2349f1232bc222ca03526e9c867f24ee42c3a1ca5d46fa269667bfc14356
   - name: panda-wiki-consumer
     newName: ghcr.io/zyxnice/panda-wiki-consumer
-    newTag: sha-0666ef1
+    # sha-7a8cae0
+    digest: sha256:91533c71dd1bc53377aa9d4c8c9ef91724d59c81e2b4f4e009464676d864cd58
   - name: panda-wiki-app
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-app
     newTag: v3.87.9

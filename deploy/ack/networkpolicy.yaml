@@ -1,0 +1,169 @@
+# Namespace-wide default deny for ingress, then only the flows PandaWiki needs.
+# Requires a CNI that enforces NetworkPolicy (ACK Terway with NetworkPolicy
+# enabled, or Calico). Without enforcement these objects are no-ops.
+#
+# CHANGE_ME_VPC_CIDR: the CIDR the ALB reaches pods from (the ALB vSwitches,
+# or the whole VPC CIDR, e.g. 172.16.0.0/12). Only the two entry points accept it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Caddy (public wiki, port 80) is the only public entry of the api pod.
+# api:8000 is reachable only from in-namespace components that call it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api
+spec:
+  podSelector:
+    matchLabels: {app: panda-wiki-api}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: {cidr: CHANGE_ME_VPC_CIDR}
+      ports:
+        - {port: 80, protocol: TCP}
+    - from:
+        - podSelector: {matchLabels: {app: panda-wiki-app}}     # TARGET=http://panda-wiki-api:8000
+        - podSelector: {matchLabels: {app: panda-wiki-nginx}}   # admin /api, /share, /static-file
+        - podSelector: {matchLabels: {app: panda-wiki-crawler}} # upload callback + /static-file reads
+      ports:
+        - {port: 8000, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-admin-nginx
+spec:
+  podSelector:
+    matchLabels: {app: panda-wiki-nginx}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: {cidr: CHANGE_ME_VPC_CIDR}
+      ports:
+        - {port: 8080, protocol: TCP}
+---
+# The app only serves Caddy (api pod) and only talks to the api and DNS:
+# this also blocks the hardcoded frontend Sentry (sentry.baizhi.cloud) from the
+# Next.js server side. Browser-side reports cannot be blocked here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-app
+spec:
+  podSelector:
+    matchLabels: {app: panda-wiki-app}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: panda-wiki-api}}
+      ports:
+        - {port: 3010, protocol: TCP}
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app: panda-wiki-api}}
+      ports:
+        - {port: 8000, protocol: TCP}
+    - to:
+        - namespaceSelector: {}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-raglite
+spec:
+  podSelector:
+    matchLabels: {app: panda-wiki-raglite}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: panda-wiki-api}}
+        - podSelector: {matchLabels: {app: panda-wiki-consumer}}
+      ports:
+        - {port: 5050, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-crawler
+spec:
+  podSelector:
+    matchLabels: {app: panda-wiki-crawler}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: panda-wiki-api}}
+        - podSelector: {matchLabels: {app: panda-wiki-consumer}}
+      ports:
+        - {port: 8080, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-qdrant
+spec:
+  podSelector:
+    matchLabels: {app: panda-wiki-qdrant}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: panda-wiki-raglite}}
+      ports:
+        - {port: 6333, protocol: TCP}
+        - {port: 6334, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-minio
+spec:
+  podSelector:
+    matchLabels: {app: panda-wiki-minio}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: panda-wiki-raglite}}
+        - podSelector: {matchLabels: {app: panda-wiki-crawler}}
+      ports:
+        - {port: 9000, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-nats
+spec:
+  podSelector:
+    matchLabels: {app: panda-wiki-nats}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: panda-wiki-api}}
+        - podSelector: {matchLabels: {app: panda-wiki-consumer}}
+        - podSelector: {matchLabels: {app: panda-wiki-raglite}}
+        - podSelector: {matchLabels: {app: panda-wiki-crawler}}
+      ports:
+        - {port: 4222, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis
+spec:
+  podSelector:
+    matchLabels: {app: panda-wiki-redis}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: panda-wiki-api}}
+        - podSelector: {matchLabels: {app: panda-wiki-consumer}}
+      ports:
+        - {port: 6379, protocol: TCP}

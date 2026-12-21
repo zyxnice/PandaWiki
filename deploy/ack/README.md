@@ -43,7 +43,7 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 1. **ACK 集群 ≥ 1.29**。Caddy 用的是 native sidecar（`initContainers` 加 `restartPolicy: Always`），保证 Caddy 先于 api 启动。集群低于 1.29 时，把 caddy 挪到 `containers` 里，并在 caddy 就绪后重启一次 api 容器。
 2. 集群已经装好 **ALB Ingress Controller**，并且有绑定到现有 ALB 实例的 AlbConfig 和 IngressClass。
 3. **StorageClass**：清单里用的是 `alicloud-disk-topology-alltype`。如果集群里叫别的名字（比如 `alicloud-disk-essd`），全局替换。ESSD 最小 20GiB。
-4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。**请用 `meicet/oss-k8s` 分支（基线 v3.87.9）提交构建出来的 tag**（当前是 `sha-0666ef1`），不要用 main 构建的镜像（main 是 v3.88.0，和官方 v3.87.9 前端不配套）。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
+4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。**请用 `meicet/oss-k8s` 分支（基线 v3.87.9）提交构建出来的镜像，并按 digest 固定**（当前是 `sha-7a8cae0`，digest 已写在 `kustomization.yaml`），不要用 main 构建的镜像（main 是 v3.88.0，和官方 v3.87.9 前端不配套）。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
 5. 准备好 OSS 和 RDS（见下面两节）。
 
 ## 3. OSS
@@ -85,8 +85,9 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 # 1) 填配置
 cp deploy/ack/secret.example.yaml deploy/ack/secret.yaml   # 填真实值，不要提交
 vi deploy/ack/configmap.yaml          # OSS endpoint/region/bucket、RDS_HOST
-vi deploy/ack/kustomization.yaml      # api/consumer 镜像 tag（sha-xxxxxxx），ACR 地址
-vi deploy/ack/ingress.yaml            # IngressClass、admin 域名、来源 IP 限制
+vi deploy/ack/kustomization.yaml      # api/consumer 镜像 digest，ACR 地址
+vi deploy/ack/ingress.yaml            # IngressClass、admin 域名、【必做】admin 来源 IP 白名单
+vi deploy/ack/networkpolicy.yaml      # 【必做】CHANGE_ME_VPC_CIDR 换成 ALB 所在网段
 
 # 2) 部署
 kubectl apply -f deploy/ack/namespace.yaml
@@ -99,6 +100,11 @@ kubectl -n panda-wiki logs deploy/panda-wiki-api -c api
 kubectl -n panda-wiki logs deploy/panda-wiki-api -c caddy
 kubectl -n panda-wiki logs sts/panda-wiki-raglite
 ```
+
+**两个必做的安全步骤**（不做的话部署会失败，或者 admin 打不开）：
+
+1. **admin 来源 IP 白名单**：`ingress.yaml` 里 `panda-wiki-admin` 的 `conditions.panda-wiki-nginx` 注解默认开启，`CHANGE_ME_OFFICE_EGRESS_IP/32` 要换成办公网出口 IP 或 VPN 网段（多个用逗号分隔写进 `values`）。也可以改用 ALB 访问控制（ACL）白名单，但两者至少要有一个，**admin 控制台不能对公网开放**。
+2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量。ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio、redis、qdrant、nats 只对用到它们的组件开放，app 只能出站访问 api 和 DNS（这同时挡住了 Next.js 服务端的 Sentry 上报）。前提是集群 CNI 支持 NetworkPolicy（Terway 需开启 NetworkPolicy 支持，或者用 Calico），否则这些对象不生效。`CHANGE_ME_VPC_CIDR` 不替换的话 `kubectl apply` 会报错。
 
 起不来先看依赖：api 依赖 RDS、NATS、Redis、raglite、Caddy；raglite 依赖 RDS、qdrant、minio、nats。api 连不上依赖会退出重启，依赖就绪后会自己恢复。
 
@@ -122,13 +128,15 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 | 3 | `curl -I https://wiki.meiquc.cn/static-file/<kb_id>/<uuid>.png` | `200`，`Content-Type: image/png`；没有 `x-oss-*` 响应头 |
 | 4 | 不带签名直接访问 OSS 对象 URL | `403`（桶是私有的） |
 | 5 | 前台打开文档 | 图片正常显示 |
-| 6 | 上传一个 **大于 16MiB** 的附件，然后下载 | 成功（走 OSS 分片上传） |
+| 6 | 上传一个 **大于 16MiB**（建议 50MB）的附件，然后下载 | 成功（走 OSS 分片上传）。如果上传失败且 api 日志里是 OSS 拒绝 `x-amz-checksum-*` 一类的错误，把 configmap 的 `S3_SEND_CONTENT_MD5` 改成 `"true"`，重启 api 后再试（这个开关已在本地 MinIO 上验证过分片上传） |
 | 7 | 后台「导入」：上传本地文件（如 docx/pdf）导入 | 成功。验证 crawler 能经 `S3_INTERNAL_BASE_URL` 读到文件 |
 | 8 | 后台「导入」：URL 或 Sitemap 导入带图片的网页 | 成功，图片进了 OSS。验证 crawler 回调的 token 鉴权 |
 | 9 | 前台 AI 问答，问一个长问题 | 流式输出完整，中途不断（受 ALB 空闲超时影响，见第 9 节） |
 | 10 | `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api` | 重启后站点照常访问（Caddy 配置重新推送） |
 
-第 8 步如果失败，并且 api 日志里有 `/api/v1/file/upload/anydoc` 返回 401：说明 crawler 没有带上 `?token=` 参数。把 crawler Pod 所在网段（例如 Terway 的 Pod vSwitch 网段）填进 `CRAWLER_UPLOAD_ALLOWED_CIDRS`，再重启 api。
+第 8 步如果失败，并且 api 日志里有 `/api/v1/file/upload/anydoc` 返回 401（日志里的 token 会显示成 `token=***`）：说明 crawler 没有带上 `?token=` 参数。这时**只能**把 crawler Pod 自己的固定 IP 以 `/32` 填进 `CRAWLER_UPLOAD_ALLOWED_CIDRS`（例如用 Terway 给 crawler 固定 IP，或者把 crawler 放到单独的 vSwitch 并只填这个 vSwitch），再重启 api。**不要填整个 Pod 网段或 vSwitch 网段**：admin nginx 也在里面，会让外部请求经 admin 转发后命中放行。
+
+这个回调接口另外还有几层保护：nginx 和 Caddy 对外一律返回 404；NetworkPolicy 只允许 app、admin nginx、crawler 访问 api:8000；上传路径必须是 `/<已存在的知识库ID>/...` 且不能含 `..`；已存在的对象不会被覆盖。
 
 ## 8. 配置项说明（api / consumer 环境变量）
 
@@ -142,6 +150,8 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 | `S3_USE_SSL` | `false` | `true` | 是否走 HTTPS |
 | `S3_BUCKET_LOOKUP` | `auto` | `dns` | `auto` / `path` / `dns`（虚拟主机风格） |
 | `S3_EXTERNAL` | `false` | `true` | true 时不建桶、不设公共读策略，`/static-file/*` 由 api 代理 |
+| `S3_ALLOW_PUBLIC_POLICY` | `false` | 不设 | 非外部桶、且 endpoint 不是内置 MinIO（`panda-wiki-minio` 或 `<SUBNET_PREFIX>.12`）时，默认拒绝自动建公共读桶并启动报错；自建 MinIO 想保留旧行为才设 true |
+| `S3_SEND_CONTENT_MD5` | `false` | `false`，按实测结果调整 | true 时上传带 Content-MD5，不再带 SDK 自动的 CRC32C 校验头 |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `s3panda-wiki` / 空 | Secret | AK/SK |
 | `S3_INTERNAL_BASE_URL` | `http://panda-wiki-minio:9000` | `http://panda-wiki-api:8000` | 集群内服务（crawler、企业微信客服）拉取 `/static-file/<key>` 用的地址 |
 | `UPSTREAM_API` | `<SUBNET_PREFIX>.2:8000` | `127.0.0.1:8000` | Caddy 转发到 api 的地址 |
@@ -156,8 +166,12 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 | `CRAWLER_UPLOAD_URL` | `http://panda-wiki-api:8000/api/v1/file/upload/anydoc` | 同默认 | crawler 回传文件的地址 |
 | `CRAWLER_UPLOAD_TOKEN` | 空 | Secret | 设置后作为 `?token=` 拼在回调 URL 上，回调接口校验它（也接受 `X-Upload-Token` 头） |
 | `CRAWLER_UPLOAD_ALLOWED_CIDRS` | 空 | 按需 | 逗号分隔的网段，命中即放行 |
-| `SENTRY_ENABLED` | `true` | `false` | 关闭后端 Sentry 上报（sentry.baizhi.cloud） |
+| `SENTRY_ENABLED` | `true` | `false` | 关闭后端 Sentry 上报（sentry.baizhi.cloud）。和上游一样，只有值为 `true` 时开启 |
 | `TELEMETRY_ENABLED` | `true` | `false` | 关闭后端到 baizhi.cloud 的安装和使用统计上报 |
+
+布尔类型的变量（`S3_EXTERNAL`、`S3_USE_SSL`、`S3_ALLOW_PUBLIC_POLICY`、`S3_SEND_CONTENT_MD5`、`TELEMETRY_ENABLED`）只接受 `true/false/1/0` 这类值，写错（比如 `yes`）时 api 直接启动失败，不会静默回退。
+
+请求日志里 `token`、`code`、`secret`、`password`、`access_token` 这些查询参数的值会被替换成 `***`。
 
 crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_CIDRS` 都没配时，沿用旧规则，只允许 `<SUBNET_PREFIX>.17`。配了其中任何一个，旧的固定 IP 规则就失效，token 和网段命中任意一个即放行。
 
@@ -165,11 +179,12 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、API Token、评论审核、贡献审核、文档反馈、发布历史等）。官方前端调用这些接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
 2. **Caddy 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy，所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时会有短暂中断。
-3. **前端 Sentry**：官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉。如需完全阻断，用 NetworkPolicy 或者安全组禁止 `panda-wiki-app` 出网访问该域名（浏览器端的上报只能在网关层拦截）。
+3. **前端 Sentry**：官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉。`networkpolicy.yaml` 已经禁止 app Pod 出站（只放行 api 和 DNS），挡住了服务端上报；浏览器端的上报只能在网关层拦截。
 4. **raglite、crawler 仍然用集群内 MinIO**：这两个闭源镜像只接受 MinIO 配置，接 OSS 没有验证过。MinIO 只存它们的中间数据，用户文件都在 OSS。
 5. **ALB 空闲超时**：AI 问答是 SSE 长连接。在 AlbConfig 里把 HTTPS 监听的 `idleTimeout` 调大（例如 600 秒），并把后端读超时调到对应的值，否则长回答会被截断。
 6. **上传大小**：admin nginx 的上传上限是 1000m；ALB 本身没有更小的限制。
-7. **`/static-file/*` 不需要登录**：和官方 MinIO 公共读的行为一致，靠对象 key 里的 UUID 防止被猜到。
+7. **`/static-file/*` 不需要登录**：和官方 MinIO 公共读的行为一致，靠对象 key 里的 UUID 防止被猜到。所以 **OSS 桶只能给 PandaWiki 用，不要放任何其他数据**，RAM 用户的权限也只限这个桶。
+8. **镜像按 digest 固定**：`kustomization.yaml` 里 api、consumer 用 `digest:` 固定，tag 被覆盖也不影响。同步到 ACR 后 digest 不变（`skopeo copy --all` 或 ACR 的镜像同步会保留 manifest），只需改 `newName`。
 
 ## 10. 从现有 docker-compose 实例迁移（可选）
 

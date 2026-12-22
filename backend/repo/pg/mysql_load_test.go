@@ -235,7 +235,7 @@ func TestLoadMySQL(t *testing.T) {
 				Role: schema.Assistant, Content: body[:2000], CreatedAt: time.Now()}, []*domain.ConversationReference{{ConversationID: c.ID, AppID: app.ID, NodeID: docIDs[r.Intn(len(docIDs))]}})
 		}},
 		{"comment_list", 5, func(r *rand.Rand) error {
-			_, _, err := comments.GetCommentList(ctx, docIDs[r.Intn(len(docIDs))])
+			_, _, err := comments.GetCommentList(ctx, kb.ID, docIDs[r.Intn(len(docIDs))])
 			return err
 		}},
 	}

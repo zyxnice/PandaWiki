@@ -5,6 +5,7 @@ package pg
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
@@ -34,6 +36,11 @@ var isolationLevels = []struct {
 func identityScope(q *gorm.DB) *gorm.DB { return q }
 
 // setDeleteLockedHook installs mysqlDeleteLockedHook for one test.
+func isMySQLDeadlock(err error) bool {
+	var myErr *mysqldriver.MySQLError
+	return errors.As(err, &myErr) && myErr.Number == 1213
+}
+
 func setDeleteLockedHook(t *testing.T, hook func(tx *gorm.DB, model any, lockedIDs []string)) {
 	mysqlDeleteLockedHook = hook
 	t.Cleanup(func() { mysqlDeleteLockedHook = nil })
@@ -212,6 +219,8 @@ func testDeleteDocIDsUnderConcurrentPublish(t *testing.T, db *pg.DB, level sql.I
 	deadline := time.Now().Add(3 * time.Second)
 	var mu sync.Mutex
 	inserted, returned := map[string]bool{}, map[string]bool{}
+	var commits, deadlocks, maxPasses int
+	var unexpected error
 	var wg sync.WaitGroup
 	for w := 0; w < 3; w++ {
 		wg.Add(2)
@@ -224,6 +233,10 @@ func testDeleteDocIDsUnderConcurrentPublish(t *testing.T, db *pg.DB, level sql.I
 					inserted[doc] = true
 					mu.Unlock()
 				}
+				// flat out, READ COMMITTED deletes chase new rows until the
+				// pass limit and almost never commit; real publishes also
+				// wait on the node row a delete has locked
+				time.Sleep(time.Millisecond)
 			}
 		}(w)
 		go func() { // deleter
@@ -239,17 +252,34 @@ func testDeleteDocIDsUnderConcurrentPublish(t *testing.T, db *pg.DB, level sql.I
 					got, err = deleteReturningDocIDsMySQL(tx, &domain.NodeRelease{}, "node_id", nodes, identityScope, nil)
 					return err
 				}, &sql.TxOptions{Isolation: level})
-				if err == nil { // deadlocks roll back and are simply retried
-					mu.Lock()
+				mu.Lock()
+				switch {
+				case err == nil:
+					commits++
 					for _, d := range got {
 						returned[d] = true
 					}
-					mu.Unlock()
+				case isMySQLDeadlock(err):
+					deadlocks++ // rolled back, simply retried
+				case errors.Is(err, errMySQLDeleteMaxPasses):
+					maxPasses++ // rolled back, simply retried
+				default:
+					if unexpected == nil {
+						unexpected = err
+					}
 				}
+				mu.Unlock()
 			}
 		}()
 	}
 	wg.Wait()
+	t.Logf("deletes: %d committed, %d deadlocks, %d over the pass limit; %d inserted", commits, deadlocks, maxPasses, len(inserted))
+	if unexpected != nil {
+		t.Fatalf("delete failed: %v", unexpected)
+	}
+	if commits == 0 {
+		t.Fatalf("no delete committed (%d deadlocks, %d over the pass limit): the invariant below would hold trivially", deadlocks, maxPasses)
+	}
 	var remaining []string
 	must(t, db.Model(&domain.NodeRelease{}).Where("kb_id = ?", kbID).Pluck("doc_id", &remaining).Error)
 	for _, d := range remaining {

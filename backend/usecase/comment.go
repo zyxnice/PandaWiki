@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/samber/lo"
+	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -37,8 +38,14 @@ func NewCommentUsecase(commentRepo *pg.CommentRepository, logger *log.Logger,
 func (u *CommentUsecase) CreateComment(ctx context.Context, commentReq *domain.CommentReq, KbID string, remoteIP string,
 	status domain.CommentStatus, userID uint) (string, error) {
 	// node
-	if _, err := u.NodeRepo.GetNodeByID(ctx, commentReq.NodeID); err != nil {
+	node, err := u.NodeRepo.GetNodeByID(ctx, commentReq.NodeID)
+	if err != nil {
 		return "", err
+	}
+	// the node id comes from the request: it must belong to the knowledge
+	// base of the X-KB-ID header
+	if node.KBID != KbID {
+		return "", gorm.ErrRecordNotFound
 	}
 
 	// 构造结构体给下方数据库进行插入
@@ -72,8 +79,8 @@ func (u *CommentUsecase) CreateComment(ctx context.Context, commentReq *domain.C
 	return CommentStr, nil
 }
 
-func (u *CommentUsecase) GetCommentListByNodeID(ctx context.Context, nodeID string) (*domain.PaginatedResult[[]*domain.ShareCommentListItem], error) {
-	comments, total, err := u.CommentRepo.GetCommentList(ctx, nodeID)
+func (u *CommentUsecase) GetCommentListByNodeID(ctx context.Context, kbID, nodeID string) (*domain.PaginatedResult[[]*domain.ShareCommentListItem], error) {
+	comments, total, err := u.CommentRepo.GetCommentList(ctx, kbID, nodeID)
 	if err != nil {
 		return nil, err
 	}

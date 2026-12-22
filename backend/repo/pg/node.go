@@ -159,7 +159,7 @@ func (r *NodeRepository) GetLatestNodeReleaseByNodeIDs(ctx context.Context, kbID
 		Where("node_id IN ?", ids).
 		Where("kb_id = ?", kbID).
 		Select("DISTINCT ON (node_id) id, node_id, kb_id, doc_id").
-		Order("node_id, updated_at DESC").
+		Order("node_id, updated_at DESC, id DESC").
 		Find(&nodeReleases).Error; err != nil {
 		return nil, err
 	}
@@ -323,11 +323,15 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 			// back up exactly the release rows that are locked and about to
 			// be deleted (a backup read before the lock could miss rows
 			// committed in between under READ COMMITTED)
-			releaseDocIDs, err := deleteReturningDocIDsMySQL(tx, &domain.NodeRelease{}, "node_id", allIDs, func(q *gorm.DB) *gorm.DB { return q },
+			// ids come from the request and are not checked against the
+			// knowledge base: every statement is limited to kb_id
+			releaseDocIDs, err := deleteReturningDocIDsMySQL(tx, &domain.NodeRelease{}, "node_id", allIDs, func(q *gorm.DB) *gorm.DB {
+				return q.Where("kb_id = ?", kbID)
+			},
 				func(tx *gorm.DB, lockedIDs []string) error {
 					// one small step per batch of rows (content is LONGTEXT)
 					for _, chunk := range lo.Chunk(lockedIDs, 50) {
-						if err := r.backupNodeReleasesBatchTx(tx, "id", chunk, 20); err != nil {
+						if err := r.backupNodeReleasesBatchTx(tx, kbID, "id", chunk, 20); err != nil {
 							return err
 						}
 					}
@@ -353,14 +357,15 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 			return err
 		}
 		// backup node releases before deletion
-		if err := r.backupNodeReleasesTx(tx, allIDs); err != nil {
+		if err := r.backupNodeReleasesTx(tx, kbID, allIDs); err != nil {
 			return err
 		}
 
-		// delete node release
+		// delete node release (ids come from the request: limit to kb_id)
 		var nodeReleases []*domain.NodeRelease
 		if err := tx.Model(&domain.NodeRelease{}).
 			Where("node_id IN ?", allIDs).
+			Where("kb_id = ?", kbID).
 			Clauses(clause.Returning{Columns: []clause.Column{{Name: "doc_id"}}}).
 			Delete(&nodeReleases).Error; err != nil {
 			return err
@@ -382,14 +387,15 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 	return lo.Uniq(docIDs), nil
 }
 
-func (r *NodeRepository) backupNodeReleasesTx(tx *gorm.DB, nodeIDs []string) error {
-	return r.backupNodeReleasesBatchTx(tx, "node_id", nodeIDs, 500)
+func (r *NodeRepository) backupNodeReleasesTx(tx *gorm.DB, kbID string, nodeIDs []string) error {
+	return r.backupNodeReleasesBatchTx(tx, kbID, "node_id", nodeIDs, 500)
 }
 
-func (r *NodeRepository) backupNodeReleasesBatchTx(tx *gorm.DB, column string, values []string, batchSize int) error {
+func (r *NodeRepository) backupNodeReleasesBatchTx(tx *gorm.DB, kbID, column string, values []string, batchSize int) error {
 	var nodeReleases []*domain.NodeRelease
 	if err := tx.Model(&domain.NodeRelease{}).
 		Where(column+" IN ?", values).
+		Where("kb_id = ?", kbID).
 		Find(&nodeReleases).Error; err != nil {
 		return err
 	}
@@ -518,12 +524,15 @@ func (r *NodeRepository) buildNodePath(ctx context.Context, kbID string, nodeRel
 	return path, nil
 }
 
-func (r *NodeRepository) GetNodeNameByNodeIDs(ctx context.Context, ids []string) (map[string]string, error) {
+// GetNodeNameByNodeIDs returns the names of the nodes of kbID among ids (the
+// ids come from page-view records, which the share API accepts as sent).
+func (r *NodeRepository) GetNodeNameByNodeIDs(ctx context.Context, kbID string, ids []string) (map[string]string, error) {
 	nodesMap := make(map[string]string)
 	for _, chunk := range lo.Chunk(ids, 1000) {
 		var nodes []*domain.Node
 		if err := r.db.WithContext(ctx).
 			Model(&domain.Node{}).
+			Where("kb_id = ?", kbID).
 			Where("id IN ?", chunk).
 			Select("id, name").
 			Find(&nodes).Error; err != nil {
@@ -552,7 +561,7 @@ func (r *NodeRepository) GetLatestNodeReleaseByNodeID(ctx context.Context, nodeI
 	if err := r.db.WithContext(ctx).
 		Model(&domain.NodeRelease{}).
 		Where("node_id = ?", nodeID).
-		Order("updated_at DESC").
+		Order("updated_at DESC, id DESC").
 		First(&nodeRelease).Error; err != nil {
 		return nil, err
 	}
@@ -566,7 +575,7 @@ func (r *NodeRepository) GetLatestNodeReleaseWithPublishAccount(ctx context.Cont
 		Select("node_releases.id, node_releases.publisher_id, users.account as publisher_account").
 		Joins("left join users on users.id = node_releases.publisher_id").
 		Where("node_releases.node_id = ?", nodeID).
-		Order("node_releases.updated_at DESC").
+		Order("node_releases.updated_at DESC, node_releases.id DESC").
 		Find(&nodeRelease).Error; err != nil {
 		return nil, err
 	}
@@ -896,19 +905,25 @@ func (r *NodeRepository) MoveNodeBetween(ctx context.Context, id, parentID, prev
 			maxPos = nextNode.Position
 		}
 
-		node, err := r.GetNodeByID(ctx, id)
-		if err != nil {
+		// the moved node must belong to the knowledge base (the id comes
+		// from the request); read it inside the transaction
+		var node domain.Node
+		if err := tx.Model(&domain.Node{}).
+			Where("id = ?", id).
+			Where("kb_id = ?", kbId).
+			Select("id", "kb_id", "status").
+			First(&node).Error; err != nil {
 			return err
 		}
 
 		newPos := prevPos + (maxPos-prevPos)/2.0
 		if newPos-prevPos < domain.MinPositionGap {
-			if err := r.reorderPositionsByParentID(tx, node.KBID, parentID); err != nil {
+			if err := r.reorderPositionsByParentID(tx, kbId, parentID); err != nil {
 				return err
 			}
 		}
 
-		querySet := tx.Model(&domain.Node{}).Where("id = ?", id).Update("position", newPos).Update("parent_id", parentID)
+		querySet := tx.Model(&domain.Node{}).Where("id = ?", id).Where("kb_id = ?", kbId).Update("position", newPos).Update("parent_id", parentID)
 
 		if node.Status == domain.NodeStatusPublished {
 			querySet = querySet.Update("status", domain.NodeStatusDraft)
@@ -988,7 +1003,7 @@ func (r *NodeRepository) IsLatestNodeRelease(ctx context.Context, nodeID, nodeRe
 	if err := r.db.WithContext(ctx).
 		Model(&domain.NodeRelease{}).
 		Where("node_id = ?", nodeID).
-		Order("updated_at DESC").
+		Order("updated_at DESC, id DESC").
 		Limit(1).
 		Pluck("id", &latestID).Error; err != nil {
 		return false, err
@@ -1013,7 +1028,7 @@ func (r *NodeRepository) TraverseNodesByCursor(ctx context.Context, callback fun
 	rows, err := r.db.WithContext(ctx).
 		Model(&domain.NodeRelease{}).
 		Select("DISTINCT ON (node_id) id, node_id, kb_id").
-		Order("node_id, updated_at DESC").
+		Order("node_id, updated_at DESC, id DESC").
 		Rows()
 	if err != nil {
 		return err
@@ -1344,10 +1359,24 @@ func (r *NodeRepository) UpdateNodesByKbID(ctx context.Context, ids []string, kb
 	return nil
 }
 
-func (r *NodeRepository) UpdateNodeGroupByKbIDAndNodeIds(ctx context.Context, nodeIds []string, groupIds []int, perm consts.NodePermName) error {
+func (r *NodeRepository) UpdateNodeGroupByKbIDAndNodeIds(ctx context.Context, kbID string, nodeIds []string, groupIds []int, perm consts.NodePermName) error {
 	const batchSize = 1000 // 批处理大小，避免IN子句过长
 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// node ids come from the request: only touch nodes of kbID
+		var ownIDs []string
+		for _, chunk := range lo.Chunk(nodeIds, batchSize) {
+			var ids []string
+			if err := tx.Model(&domain.Node{}).
+				Where("kb_id = ?", kbID).
+				Where("id IN ?", chunk).
+				Pluck("id", &ids).Error; err != nil {
+				return err
+			}
+			ownIDs = append(ownIDs, ids...)
+		}
+		nodeIds = ownIDs
+
 		// 分批删除现有的权限记录，防止nodeIds过长
 		for i := 0; i < len(nodeIds); i += batchSize {
 			end := i + batchSize

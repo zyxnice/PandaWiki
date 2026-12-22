@@ -177,7 +177,7 @@ func TestIntegrationE2EBusinessFlow(t *testing.T) {
 	}
 	group := &domain.AuthGroup{Name: "研发-" + tag, KbID: kb.ID, AuthIDs: pq.Int64Array{int64(auth.ID)}, SourceType: consts.SourceTypeWeCom}
 	check(db.WithContext(ctx).Create(group).Error)
-	check(nodes.UpdateNodeGroupByKbIDAndNodeIds(ctx, []string{docID}, []int{int(group.ID)}, consts.NodePermNameAnswerable))
+	check(nodes.UpdateNodeGroupByKbIDAndNodeIds(ctx, kb.ID, []string{docID}, []int{int(group.ID)}, consts.NodePermNameAnswerable))
 	authRepo := pgrepo.NewAuthRepo(db, logger, rdb)
 	groupIDs, err := authRepo.GetAuthGroupIdsByAuthId(ctx, auth.ID)
 	check(err)
@@ -215,7 +215,7 @@ func TestIntegrationE2EBusinessFlow(t *testing.T) {
 
 	// 7. comments
 	check(comments.CreateComment(ctx, &domain.Comment{ID: uuid.NewString(), KbID: kb.ID, NodeID: docID, Content: "写得好", Info: domain.CommentInfo{AuthUserID: auth.ID, UserName: "张三"}, CreatedAt: time.Now()}))
-	list, total, err := comments.GetCommentList(ctx, docID)
+	list, total, err := comments.GetCommentList(ctx, kb.ID, docID)
 	check(err)
 	if total != 1 || list[0].Info.UserName != "张三" {
 		t.Fatalf("comments: %d %+v", total, list)

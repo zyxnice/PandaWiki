@@ -163,8 +163,8 @@ func (u *NodeUsecase) NodeAction(ctx context.Context, req *domain.NodeActionReq)
 
 func (u *NodeUsecase) Update(ctx context.Context, req *domain.UpdateNodeReq, userId string) error {
 	if req.NavId != nil {
-		_, err := u.navRepo.GetById(ctx, *req.NavId)
-		if err != nil {
+		nav, err := u.navRepo.GetById(ctx, *req.NavId)
+		if err != nil || nav.KbID != req.KBID {
 			return errors.New("invalid nav_id")
 		}
 	}
@@ -305,9 +305,10 @@ func (u *NodeUsecase) StreamSummaryNode(ctx context.Context, req *domain.NodeSum
 		return fmt.Errorf("stream summary only supports single node")
 	}
 
-	node, err := u.nodeRepo.GetNodeByID(ctx, req.IDs[0])
+	// the node id comes from the request: it must belong to req.KBID
+	node, err := u.nodeRepo.GetByID(ctx, req.IDs[0], req.KBID)
 	if err != nil {
-		return fmt.Errorf("get latest node release failed: %w", err)
+		return fmt.Errorf("get node failed: %w", err)
 	}
 
 	if err := u.llmUsecase.StreamSummaryNode(ctx, req.KBID, model, node.Name, node.Content, onChunk); err != nil {
@@ -612,19 +613,19 @@ func (u *NodeUsecase) NodePermissionsEdit(ctx context.Context, req v1.NodePermis
 	}
 
 	if req.AnswerableGroups != nil {
-		if err := u.nodeRepo.UpdateNodeGroupByKbIDAndNodeIds(ctx, req.IDs, *req.AnswerableGroups, consts.NodePermNameAnswerable); err != nil {
+		if err := u.nodeRepo.UpdateNodeGroupByKbIDAndNodeIds(ctx, req.KbId, req.IDs, *req.AnswerableGroups, consts.NodePermNameAnswerable); err != nil {
 			return err
 		}
 	}
 
 	if req.VisibleGroups != nil {
-		if err := u.nodeRepo.UpdateNodeGroupByKbIDAndNodeIds(ctx, req.IDs, *req.VisibleGroups, consts.NodePermNameVisible); err != nil {
+		if err := u.nodeRepo.UpdateNodeGroupByKbIDAndNodeIds(ctx, req.KbId, req.IDs, *req.VisibleGroups, consts.NodePermNameVisible); err != nil {
 			return err
 		}
 	}
 
 	if req.VisitableGroups != nil {
-		if err := u.nodeRepo.UpdateNodeGroupByKbIDAndNodeIds(ctx, req.IDs, *req.VisitableGroups, consts.NodePermNameVisitable); err != nil {
+		if err := u.nodeRepo.UpdateNodeGroupByKbIDAndNodeIds(ctx, req.KbId, req.IDs, *req.VisitableGroups, consts.NodePermNameVisitable); err != nil {
 			return err
 		}
 	}

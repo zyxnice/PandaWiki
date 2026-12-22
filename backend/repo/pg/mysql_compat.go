@@ -62,15 +62,16 @@ func (r *NodeRepository) findWithContentSearch(ctx context.Context, query *gorm.
 // latestNodeReleasesMySQL is the MySQL form of
 //
 //	SELECT DISTINCT ON (node_id) <cols> FROM node_releases WHERE <scope>
-//	ORDER BY node_id, updated_at DESC
+//	ORDER BY node_id, updated_at DESC, id DESC
 //
 // cols are plain node_releases column names; scope adds conditions on
 // unqualified node_releases columns.
 //
 // node_releases.updated_at is NOT NULL on MySQL, so the NULL-first ordering
 // of PostgreSQL's DESC never comes into play. Releases of one node that share
-// the same updated_at (to the microsecond) are a tie that DISTINCT ON leaves
-// undefined; here the one with the smallest id wins, deterministically.
+// the same updated_at (to the microsecond) are a tie: the one with the
+// largest id wins, as in every other "latest release" query (the PostgreSQL
+// forms order by updated_at DESC, id DESC too).
 func latestNodeReleasesMySQL(tx *gorm.DB, cols []string, scope func(*gorm.DB) *gorm.DB) ([]*domain.NodeRelease, error) {
 	db := tx.Session(&gorm.Session{NewDB: true})
 	latest := scope(db.Model(&domain.NodeRelease{})).
@@ -84,11 +85,12 @@ func latestNodeReleasesMySQL(tx *gorm.DB, cols []string, scope func(*gorm.DB) *g
 	if err := db.Table("node_releases AS nr").
 		Joins("JOIN (?) AS latest ON latest.node_id = nr.node_id AND nr.updated_at = latest.max_updated_at", latest).
 		Select(strings.Join(qualified, ", ")).
-		Order("nr.node_id, nr.id").
+		Order("nr.node_id, nr.id DESC").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	// ties on updated_at: rows are ordered by id, keep the first per node
+	// ties on updated_at: rows are ordered by id descending, keep the first
+	// (largest id) per node
 	return lo.UniqBy(rows, func(nr *domain.NodeRelease) string { return nr.NodeID }), nil
 }
 
@@ -208,6 +210,10 @@ func nodePathsMySQL(ctx context.Context, db *gorm.DB, docIDs []string) (map[stri
 // back instead of looping on the shared instance.
 const mysqlDeleteMaxPasses = 10
 
+// errMySQLDeleteMaxPasses: rows were still being inserted after
+// mysqlDeleteMaxPasses passes; the transaction must be rolled back.
+var errMySQLDeleteMaxPasses = fmt.Errorf("rows still being inserted after %d passes", mysqlDeleteMaxPasses)
+
 // mysqlDeleteLockedHook, when set (tests only), runs after a batch of rows has
 // been locked and before it is deleted.
 var mysqlDeleteLockedHook func(tx *gorm.DB, model any, lockedIDs []string)
@@ -245,7 +251,7 @@ func deleteReturningDocIDsMySQL(tx *gorm.DB, model any, column string, ids []str
 				continue
 			}
 			if pass >= mysqlDeleteMaxPasses {
-				return nil, fmt.Errorf("delete %T: rows still being inserted after %d passes", model, mysqlDeleteMaxPasses)
+				return nil, fmt.Errorf("delete %T: %w", model, errMySQLDeleteMaxPasses)
 			}
 			found = true
 			lockedIDs := make([]string, len(rows))
@@ -261,8 +267,12 @@ func deleteReturningDocIDsMySQL(tx *gorm.DB, model any, column string, ids []str
 					return nil, err
 				}
 			}
-			if err := scope(tx.Model(model)).Where("id IN ?", lockedIDs).Delete(model).Error; err != nil {
-				return nil, err
+			// one batch of nodes can have far more release rows than
+			// mysqlBatchSize: keep each IN list (placeholders) bounded
+			for _, idChunk := range lo.Chunk(lockedIDs, mysqlBatchSize) {
+				if err := scope(tx.Model(model)).Where("id IN ?", idChunk).Delete(model).Error; err != nil {
+					return nil, err
+				}
 			}
 		}
 		if !found {

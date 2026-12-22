@@ -26,10 +26,10 @@ func (r *CommentRepository) CreateComment(ctx context.Context, comment *domain.C
 	return nil
 }
 
-func (r *CommentRepository) GetCommentList(ctx context.Context, nodeID string) ([]*domain.ShareCommentListItem, int64, error) {
-	// 按照时间排序来查询node_id的comments
+func (r *CommentRepository) GetCommentList(ctx context.Context, kbID, nodeID string) ([]*domain.ShareCommentListItem, int64, error) {
+	// 按照时间排序来查询node_id的comments（node_id 来自请求，限定 kb_id）
 	var comments []*domain.ShareCommentListItem
-	query := r.db.WithContext(ctx).Model(&domain.Comment{}).Where("node_id = ?", nodeID)
+	query := r.db.WithContext(ctx).Model(&domain.Comment{}).Where("kb_id = ? AND node_id = ?", kbID, nodeID)
 
 	if domain.GetBaseEditionLimitation(ctx).AllowCommentAudit {
 		query = query.Where("status = ?", domain.CommentStatusAccepted) //accepted

@@ -306,7 +306,7 @@ func TestIntegrationAllRepos(t *testing.T) {
 		if m := mustRet[map[string]*domain.Node](t)(nodes.GetNodesByIDs(ctx, []string{docA, docB})); len(m) != 2 {
 			t.Fatalf("nodes by ids: %d", len(m))
 		}
-		if m := mustRet[map[string]string](t)(nodes.GetNodeNameByNodeIDs(ctx, []string{docA})); m[docA] != "文档A'" {
+		if m := mustRet[map[string]string](t)(nodes.GetNodeNameByNodeIDs(ctx, kbID, []string{docA})); m[docA] != "文档A'" {
 			t.Fatalf("names: %v", m)
 		}
 		must(t, nodes.UpdateNodeSummary(ctx, kbID, docB, "AI 摘要", "ck", "rq"))
@@ -547,8 +547,8 @@ func TestIntegrationAllRepos(t *testing.T) {
 		must(t, nodes.UpdateNodeByKbID(ctx, docA, kbID, map[string]any{"permissions": domain.NodePermissions{
 			Answerable: consts.NodeAccessPermPartial, Visitable: consts.NodeAccessPermPartial, Visible: consts.NodeAccessPermOpen,
 		}}))
-		must(t, nodes.UpdateNodeGroupByKbIDAndNodeIds(ctx, []string{docA}, []int{int(child.ID), int(parent.ID)}, consts.NodePermNameAnswerable))
-		must(t, nodes.UpdateNodeGroupByKbIDAndNodeIds(ctx, []string{docA}, []int{int(child.ID)}, consts.NodePermNameVisitable))
+		must(t, nodes.UpdateNodeGroupByKbIDAndNodeIds(ctx, kbID, []string{docA}, []int{int(child.ID), int(parent.ID)}, consts.NodePermNameAnswerable))
+		must(t, nodes.UpdateNodeGroupByKbIDAndNodeIds(ctx, kbID, []string{docA}, []int{int(child.ID)}, consts.NodePermNameVisitable))
 		if ids := mustRet[[]int](t)(nodes.GetNodeAuthGroupIdsByNodeId(ctx, docA, consts.NodePermNameAnswerable)); len(ids) != 2 {
 			t.Fatalf("node auth groups (permissions->>'answerable'): %v", ids)
 		}
@@ -838,7 +838,7 @@ func TestIntegrationAllRepos(t *testing.T) {
 		must(t, comments.CreateComment(ctx, c))
 		c2 := &domain.Comment{ID: uuid.NewString(), KbID: kbID, NodeID: docA, Content: "无图", CreatedAt: time.Now()}
 		must(t, comments.CreateComment(ctx, c2))
-		l, n, err := comments.GetCommentList(ctx, docA)
+		l, n, err := comments.GetCommentList(ctx, kbID, docA)
 		must(t, err)
 		if n != 2 || len(l) != 2 {
 			t.Fatalf("comments %d", n)

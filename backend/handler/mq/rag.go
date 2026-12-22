@@ -169,6 +169,12 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 			h.logger.Error("get node by id failed", log.Error(err))
 			return nil
 		}
+		// the node id comes from the summary request: never summarize a
+		// node of another knowledge base
+		if node.KBID != request.KBID {
+			h.logger.Warn("node does not belong to kb, skip summary", log.String("node_id", request.NodeID), log.String("kb_id", request.KBID))
+			return nil
+		}
 		if node.Type == domain.NodeTypeFolder {
 			h.logger.Info("node is folder, skip summary", log.Any("node_id", request.NodeID))
 			return nil

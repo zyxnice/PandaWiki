@@ -15,6 +15,11 @@ type AuthMiddleware interface {
 	Authorize(next echo.HandlerFunc) echo.HandlerFunc
 	ValidateUserRole(role consts.UserRole) echo.MiddlewareFunc
 	ValidateKBUserPerm(role consts.UserKBPermission) echo.MiddlewareFunc
+	ValidateKBUserPermField(role consts.UserKBPermission, field string) echo.MiddlewareFunc
+	ValidateKBUserPermScope(role consts.UserKBPermission, scope KBScope) echo.MiddlewareFunc
+	// CheckKBPerm checks role on a knowledge base found from stored data
+	// (e.g. the one a crawler task was started for).
+	CheckKBPerm(c echo.Context, kbID string, role consts.UserKBPermission) error
 	ValidateLicenseEdition(edition ...consts.LicenseEdition) echo.MiddlewareFunc
 	MustGetUserID(c echo.Context) (string, bool)
 }

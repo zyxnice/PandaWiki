@@ -1,6 +1,10 @@
 package usecase
 
 import (
+	"errors"
+
+	"gorm.io/gorm"
+
 	"context"
 	"fmt"
 	"slices"
@@ -96,12 +100,31 @@ func NewAppUsecase(
 	return u
 }
 
-func (u *AppUsecase) ValidateUpdateApp(ctx context.Context, id string, req *domain.UpdateAppReq) error {
-	app, err := u.repo.GetAppDetail(ctx, id)
+// ValidateUpdateApp loads the app by id within req.KbID (domain.ErrAppNotFound
+// when the app is not in that knowledge base) and checks the edition
+// limits. It has no side effects; pass the returned app to UpdateApp.
+func (u *AppUsecase) ValidateUpdateApp(ctx context.Context, id string, req *domain.UpdateAppReq) (*domain.App, error) {
+	app, err := u.repo.GetAppDetailByKBID(ctx, id, req.KbID)
 	if err != nil {
-		return err
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domain.ErrAppNotFound
+		}
+		return nil, err
 	}
+	if req.Settings == nil {
+		// only the name changes: no setting is compared
+		return app, nil
+	}
+	if err := u.validateAppSettings(ctx, app, req); err != nil {
+		return nil, err
+	}
+	return app, nil
+}
 
+func (u *AppUsecase) validateAppSettings(ctx context.Context, current *domain.App, req *domain.UpdateAppReq) error {
+	// compare against a copy: defaults filled in below must not leak into
+	// the app handed to UpdateApp
+	app := *current
 	limitation := domain.GetBaseEditionLimitation(ctx)
 	if !limitation.AllowCopyProtection && app.Settings.CopySetting != req.Settings.CopySetting {
 		return domain.ErrPermissionDenied
@@ -167,17 +190,21 @@ func (u *AppUsecase) ValidateUpdateApp(ctx context.Context, id string, req *doma
 	return nil
 }
 
-func (u *AppUsecase) UpdateApp(ctx context.Context, id string, appRequest *domain.UpdateAppReq) error {
-	if err := u.handleBotAuths(ctx, id, appRequest.Settings); err != nil {
-		return err
-	}
-
-	if err := u.repo.UpdateApp(ctx, id, appRequest.KbID, appRequest); err != nil {
+// UpdateApp applies appRequest to current, the app returned by
+// ValidateUpdateApp; every write uses current's id and knowledge base.
+func (u *AppUsecase) UpdateApp(ctx context.Context, current *domain.App, appRequest *domain.UpdateAppReq) error {
+	if err := u.repo.UpdateApp(ctx, current.ID, current.KBID, appRequest); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.ErrAppNotFound
+		}
 		return err
 	}
 
 	if appRequest.Settings != nil {
-		app, err := u.repo.GetAppDetail(ctx, id)
+		if err := u.handleBotAuths(ctx, current, appRequest.Settings); err != nil {
+			return err
+		}
+		app, err := u.repo.GetAppDetailByKBID(ctx, current.ID, current.KBID)
 		if err != nil {
 			return err
 		}
@@ -835,15 +862,9 @@ func (u *AppUsecase) GetWechatAppInfo(ctx context.Context, kbID string) (*v1.Wec
 	return resp, nil
 }
 
-func (u *AppUsecase) handleBotAuths(ctx context.Context, id string, newSettings *domain.AppSettings) error {
-
-	currentApp, err := u.repo.GetAppDetail(ctx, id)
-	if err != nil {
-		return err
-	}
-
-	switch currentApp.Type {
-
+func (u *AppUsecase) handleBotAuths(ctx context.Context, currentApp *domain.App, newSettings *domain.AppSettings) error {
+	if newSettings == nil {
+		return nil
 	}
 	// Handle Widget Bot
 	if currentApp.Settings.WidgetBotSettings.IsOpen != newSettings.WidgetBotSettings.IsOpen {

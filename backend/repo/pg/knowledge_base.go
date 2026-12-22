@@ -617,8 +617,16 @@ func (r *KnowledgeBaseRepository) GetKnowledgeBaseByID(ctx context.Context, kbID
 
 func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// the knowledge base row before its nodes, the order every node tree
+		// change uses (lockNodeTreeTx); the other order can deadlock
+		if err := lockNodeTreeTx(tx, kbID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
 		if err := tx.Where("kb_id = ?", kbID).Delete(&domain.Node{}).Error; err != nil {
 			return err
+		}
+		if kbDeleteNodesHook != nil {
+			kbDeleteNodesHook()
 		}
 		if err := tx.Where("kb_id = ?", kbID).Delete(&domain.App{}).Error; err != nil {
 			return err

@@ -4,12 +4,15 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	v1 "github.com/chaitin/panda-wiki/api/node/v1"
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
@@ -62,5 +65,29 @@ func TestIntegrationCrossKBUsecaseChecks(t *testing.T) {
 	var got domain.Node
 	if err := db.Where("id = ?", nodeA).First(&got).Error; err != nil || got.NavId != "" {
 		t.Fatalf("node A nav_id %q (%v)", got.NavId, err)
+	}
+
+	// permissions of A's node cannot name B's user group; nothing is
+	// written when one group is refused
+	groupB := &domain.AuthGroup{Name: "cross-b-" + kbB, KbID: kbB, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := db.Create(groupB).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.Delete(&domain.AuthGroup{}, groupB.ID)
+		db.Where("node_id IN ?", []string{nodeA, nodeB}).Delete(&domain.NodeAuthGroup{})
+	})
+	gB := []int{int(groupB.ID)}
+	err := nu.NodePermissionsEdit(ctx, v1.NodePermissionEditReq{KbId: kbA, IDs: []string{nodeA},
+		Permissions: &domain.NodePermissions{Answerable: consts.NodeAccessPermPartial}, AnswerableGroups: &gB})
+	if !errors.Is(err, domain.ErrInvalidAuthGroup) {
+		t.Fatalf("permission edit with B's group: %v, want ErrInvalidAuthGroup", err)
+	}
+	if err := db.Where("id = ?", nodeA).First(&got).Error; err != nil || got.Permissions.Answerable == consts.NodeAccessPermPartial {
+		t.Fatalf("refused permission edit changed node A: %+v (%v)", got.Permissions, err)
+	}
+	var links int64
+	if err := db.Model(&domain.NodeAuthGroup{}).Where("node_id = ?", nodeA).Count(&links).Error; err != nil || links != 0 {
+		t.Fatalf("%d groups linked to node A (%v)", links, err)
 	}
 }

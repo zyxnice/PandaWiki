@@ -36,6 +36,22 @@ func (r *AppRepository) GetAppDetail(ctx context.Context, id string) (*domain.Ap
 	return app, nil
 }
 
+// GetAppDetailByKBID returns the app only if it belongs to kbID.
+func (r *AppRepository) GetAppDetailByKBID(ctx context.Context, id, kbID string) (*domain.App, error) {
+	app := &domain.App{}
+	if err := r.db.WithContext(ctx).
+		Model(&domain.App{}).
+		Where("id = ? AND kb_id = ?", id, kbID).
+		First(app).Error; err != nil {
+		return nil, err
+	}
+	return app, nil
+}
+
+// UpdateApp updates the app of kbID; it returns gorm.ErrRecordNotFound when
+// no such app exists. RowsAffected counts matched rows on both databases
+// (MySQL connects with clientFoundRows, see store/pg/mysql.go), so saving
+// unchanged values is not mistaken for a missing app.
 func (r *AppRepository) UpdateApp(ctx context.Context, id, kbId string, appRequest *domain.UpdateAppReq) error {
 	updateMap := map[string]any{}
 	if appRequest.Name != nil {
@@ -44,7 +60,25 @@ func (r *AppRepository) UpdateApp(ctx context.Context, id, kbId string, appReque
 	if appRequest.Settings != nil {
 		updateMap["settings"] = appRequest.Settings
 	}
-	return r.db.WithContext(ctx).Model(&domain.App{}).Where("id = ? and kb_id = ?", id, kbId).Updates(updateMap).Error
+	query := r.db.WithContext(ctx).Model(&domain.App{}).Where("id = ? and kb_id = ?", id, kbId)
+	if len(updateMap) == 0 {
+		var n int64
+		if err := query.Count(&n).Error; err != nil {
+			return err
+		}
+		if n == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	}
+	res := query.Updates(updateMap)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (r *AppRepository) DeleteApp(ctx context.Context, id, kbId string) error {

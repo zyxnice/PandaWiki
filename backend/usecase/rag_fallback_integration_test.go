@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -98,7 +99,12 @@ func TestIntegrationRAGFallbackWhenQueueFails(t *testing.T) {
 	}
 
 	locked, lockedDoc := seed("locked")
-	groups := []int{9}
+	group := &domain.AuthGroup{Name: "fallback-" + tag, KbID: kb, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := db.Create(group).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Delete(&domain.AuthGroup{}, group.ID).Error })
+	groups := []int{int(group.ID)}
 	if err := nodes.NodePermissionsEdit(ctx, v1.NodePermissionEditReq{KbId: kb, IDs: []string{locked},
 		Permissions: &domain.NodePermissions{Answerable: consts.NodeAccessPermPartial}, AnswerableGroups: &groups}); err != nil {
 		t.Fatalf("permissions: %v", err)

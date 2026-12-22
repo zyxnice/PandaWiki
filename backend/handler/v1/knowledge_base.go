@@ -41,8 +41,8 @@ func NewKnowledgeBaseHandler(
 	group := echo.Group("/api/v1/knowledge_base", h.auth.Authorize)
 	group.POST("", h.CreateKnowledgeBase, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 	group.GET("/list", h.GetKnowledgeBaseList)
-	group.GET("/detail", h.GetKnowledgeBaseDetail, h.auth.ValidateKBUserPerm(consts.UserKBPermissionNotNull))
-	group.PUT("/detail", h.UpdateKnowledgeBase, h.auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+	group.GET("/detail", h.GetKnowledgeBaseDetail, h.auth.ValidateKBUserPermField(consts.UserKBPermissionNotNull, middleware.KBFieldID))
+	group.PUT("/detail", h.UpdateKnowledgeBase, h.auth.ValidateKBUserPermField(consts.UserKBPermissionFullControl, middleware.KBFieldID))
 	group.DELETE("/detail", h.DeleteKnowledgeBase, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 
 	// user management

@@ -46,7 +46,7 @@ jobs:
           cache-dependency-path: 'backend/go.sum'
       - name: Unit tests (storage / upstream / crawler auth / wecom sso / shared redis on miniredis / built-in retrieval)
         working-directory: backend
-        run: go test -race ./config ./store/s3 ./store/cache/... ./store/pg ./store/rag/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./repo/pg ./server/http ./utils ./domain
+        run: go test -race ./config ./store/s3 ./store/cache/... ./store/pg ./store/rag/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./repo/pg ./server/http ./middleware ./utils ./domain
       - name: NATS on emptyDir (server replaced by one with an empty store; producer re-creates streams, consumer exits to re-subscribe)
         working-directory: backend
         run: |
@@ -103,7 +103,7 @@ jobs:
         working-directory: backend
         env:
           PW_IT_PG_DSN: host=127.0.0.1 port=5432 user=pw password=pw dbname=pw sslmode=disable
-        run: go test -count=1 -p 1 -tags integration ./repo/pg ./usecase -run Integration -v
+        run: go test -count=1 -p 1 -tags integration ./repo/pg ./usecase ./server/http -run Integration -v
 
   mysql-integration:
     runs-on: ubuntu-latest
@@ -165,7 +165,7 @@ jobs:
         env:
           PW_IT_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
           PW_IT_MYSQL_ADMIN_DSN: root:rootpw@tcp(127.0.0.1:3306)/
-        run: go test -count=1 -p 1 -tags integration ./repo/pg ./usecase -run Integration -v
+        run: go test -count=1 -p 1 -tags integration ./repo/pg ./usecase ./server/http -run Integration -v
       - name: Load test (realistic 200 ops/s, then saturating the 10-connection pool)
         working-directory: backend
         env:

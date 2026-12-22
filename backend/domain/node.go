@@ -148,15 +148,7 @@ type nodeMetaFields struct {
 }
 
 func (d NodeMeta) Value() (driver.Value, error) {
-	return json.Marshal(nodeMetaFields{
-		Summary:               d.Summary,
-		Emoji:                 d.Emoji,
-		ContentType:           d.ContentType,
-		LastSummaryContentKey: d.LastSummaryContentKey,
-		LastSummaryRequestID:  d.LastSummaryRequestID,
-		LastVectorContentKey:  d.LastVectorContentKey,
-		LastVectorRequestID:   d.LastVectorRequestID,
-	})
+	return json.Marshal(nodeMetaFields(d))
 }
 
 func (d *NodeMeta) Scan(value any) error {

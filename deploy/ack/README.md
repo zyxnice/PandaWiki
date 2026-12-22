@@ -270,6 +270,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 2. **Caddy 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy，所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时会有短暂中断。
 3. **前端 Sentry**：官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，Next.js 服务端的上报连不出去。浏览器端的上报不受影响，只能在网关层（或办公网 DNS）拦截。
 4. **MinIO 和 NATS 用 emptyDir**（Pod 重建或节点故障时清空，容器重启不清空）：
+   - emptyDir 占用节点的临时存储（MinIO `sizeLimit` 10Gi、NATS 2Gi），超过 `sizeLimit` 时 Pod 会被驱逐；上线前确认节点系统盘余量够用，避免触发节点磁盘压力驱逐。
    - **MinIO** 只给 crawler（anydoc）放导入过程中的中间文件。核对过 PandaWiki 的代码（`backend/usecase/crawler.go`、`backend/pkg/anydoc`）：导入结果以文档内容返回给后台，图片和附件由 crawler 通过 `/api/v1/file/upload/anydoc` 回调写进 OSS，数据库和文档里都不保存指向 MinIO 的地址。所以 MinIO 清空**只影响正在进行的导入**（重新导入一次即可），已导入的文档和文件不受影响。
    - **NATS** 是向量化任务队列。Pod 重建后 stream 和消费者都没了，还没处理的任务也丢了，处理方式：
      - api 和 consumer 一直重连 NATS（每 2 秒一次，不会像客户端默认那样 2 分钟后放弃）；

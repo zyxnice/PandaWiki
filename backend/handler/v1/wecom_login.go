@@ -8,14 +8,20 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/chaitin/panda-wiki/consts"
+	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/pkg/ratelimit"
+	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/usecase"
 )
 
 const (
 	wecomNonceCookie     = "pw_wecom_login"
 	wecomNonceCookiePath = "/api/v1/user/login/wecom"
+	// looking up WeCom names: per caller and minute; each lookup is a WeCom
+	// call, and the answers tell who is in the corp
+	wecomLookupPerMinute = 30
 )
 
 type WecomLoginConfigResp struct {
@@ -49,13 +55,18 @@ type WecomLoginHandler struct {
 	*handler.BaseHandler
 	logger  *log.Logger
 	usecase *usecase.WecomAuthUsecase
+	// lookupLimit: wecomLookupPerMinute lookups per caller (nil: no limit)
+	lookupLimit *ratelimit.MinuteLimiter
 }
 
-func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, wecomUsecase *usecase.WecomAuthUsecase) *WecomLoginHandler {
+func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, wecomUsecase *usecase.WecomAuthUsecase, cache *cache.Cache) *WecomLoginHandler {
 	h := &WecomLoginHandler{
 		BaseHandler: baseHandler,
 		logger:      logger.WithModule("handler.v1.wecom_login"),
 		usecase:     wecomUsecase,
+	}
+	if cache != nil {
+		h.lookupLimit = ratelimit.NewMinuteLimiter(cache, "wecom_lookup", wecomLookupPerMinute, h.logger)
 	}
 	g := e.Group(wecomNonceCookiePath)
 	g.GET("/config", h.Config)
@@ -131,7 +142,9 @@ func (h *WecomLoginHandler) inviteError(c echo.Context, msg string, err error) e
 // LookupMember returns the WeCom name of a member before they are added to a
 // knowledge base, so that whoever adds them can check it is the right
 // person: the userid often comes from a link the member sent, which anyone
-// can forge. Read-only; refuses the members InviteMember would refuse.
+// can forge. Read-only. Members of WECOM_ADMIN_USERIDS are looked up like
+// anyone else (adding them is refused). Limited to wecomLookupPerMinute
+// lookups per caller and minute (HTTP 429 beyond).
 //
 //	@Summary		LookupWecomMember
 //	@Description	Look up the WeCom name of a member before adding them to a knowledge base (full control of the knowledge base; WeCom login to the admin console configured)
@@ -140,8 +153,16 @@ func (h *WecomLoginHandler) inviteError(c echo.Context, msg string, err error) e
 //	@Security		bearerAuth
 //	@Param			params	query		v1.WecomMemberLookupReq	true	"knowledge base and WeCom userid"
 //	@Success		200		{object}	domain.PWResponse{data=v1.WecomMemberLookupResp}
+//	@Failure		429		{object}	domain.PWResponse	"too many lookups"
 //	@Router			/api/v1/knowledge_base/user/invite/wecom/lookup [get]
 func (h *WecomLoginHandler) LookupMember(c echo.Context) error {
+	caller := "" // the route requires a signed-in caller (or API token: its creator)
+	if info := domain.GetAuthInfoFromCtx(c.Request().Context()); info != nil {
+		caller = info.UserId
+	}
+	if !h.lookupLimit.Allow(c.Request().Context(), caller) {
+		return c.JSON(http.StatusTooManyRequests, domain.PWResponse{Success: false, Message: "查询过于频繁，请一分钟后再试"})
+	}
 	var req WecomMemberLookupReq
 	if err := c.Bind(&req); err != nil {
 		return h.NewResponseWithError(c, "invalid request", err)

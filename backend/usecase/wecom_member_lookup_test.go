@@ -33,10 +33,11 @@ func (f *fakeMembers) hasMembership(id string) bool {
 	return ok
 }
 
-// A member who explicitly left (status 5, or userid not found) loses its
-// knowledge-base memberships when a check finds out; a member who is only
-// disabled, outside the visible range, or whose lookup failed keeps them.
-func TestWecomMemberLeftRemovesMemberships(t *testing.T) {
+// Requests only refuse: a member who left (status 5, or userid not found),
+// is disabled, outside the visible range, or whose lookup failed keeps the
+// memberships. With the app pointed at another corp everyone looks gone;
+// removing is left to the daily check and its safeguards.
+func TestWecomMemberLeftRefusedNotRemoved(t *testing.T) {
 	u, api, _ := newTestWecomUsecase(t, testWecomConfig())
 	members := membersIn("quit", "ghost", "disabled", "hidden", "flaky", "lisi")
 	SetConsoleMemberStoreForTest(u, members)
@@ -52,8 +53,8 @@ func TestWecomMemberLeftRemovesMemberships(t *testing.T) {
 		unavail bool
 		kept    bool
 	}{
-		{"quit", false, false},    // status 5
-		{"ghost", false, false},   // 60111
+		{"quit", false, true},     // status 5
+		{"ghost", false, true},    // 60111
 		{"disabled", false, true}, // status 2
 		{"hidden", false, true},   // 60011
 		{"flaky", true, true},     // WeCom error
@@ -68,12 +69,18 @@ func TestWecomMemberLeftRemovesMemberships(t *testing.T) {
 		}
 	}
 
-	// the knowledge-base session check finds a departure the same way
-	members.kbs["uid-quit|kb-1"] = consts.UserKBPermissionDocManage
+	// the knowledge-base session check, WeCom login and the name lookup
+	// before adding refuse the same way, without removing anything
 	u2, _, _ := newTestWecomUsecase(t, testWecomConfig())
 	SetConsoleMemberStoreForTest(u2, members)
-	if u2.SessionMemberAllowed(ctx, "quit") || members.hasMembership("quit") {
-		t.Fatal("session check: member who left kept the membership")
+	if u2.SessionMemberAllowed(ctx, "quit") || !members.hasMembership("quit") {
+		t.Fatal("session check: member who left accepted, or removed")
+	}
+	if _, err := adminLogin(t, u2, "c-quit"); !errors.Is(err, ErrWecomForbidden) || !members.hasMembership("quit") {
+		t.Fatalf("login of a member who left: %v, or removed", err)
+	}
+	if _, err := u2.LookupConsoleMember(ctx, "ghost"); !errors.Is(err, ErrWecomMemberInactive) || !members.hasMembership("ghost") {
+		t.Fatalf("lookup of a member who left: %v, or removed", err)
 	}
 }
 
@@ -227,6 +234,45 @@ func TestWecomReconcileConsoleMembers(t *testing.T) {
 		}
 	})
 
+	// someone of WECOM_ADMIN_USERIDS must be confirmed in the corp: with the
+	// app pointed at another corp everyone looks gone, also in a team too
+	// small for the share above
+	t.Run("no administrator in the corp removes nothing", func(t *testing.T) {
+		for name, setup := range map[string]func(cfg *config.WecomConfig, api *fakeWecomAPI){
+			"administrator unknown":   func(_ *config.WecomConfig, api *fakeWecomAPI) { delete(api.users, "boss") },
+			"administrator left":      func(_ *config.WecomConfig, api *fakeWecomAPI) { api.users["boss"].Status = 5 },
+			"administrator disabled":  func(_ *config.WecomConfig, api *fakeWecomAPI) { api.users["boss"].Status = 2 },
+			"no administrator listed": func(cfg *config.WecomConfig, _ *fakeWecomAPI) { cfg.AdminUserIDs = nil },
+		} {
+			cfg := testWecomConfig()
+			u, api, _ := newTestWecomUsecase(t, cfg)
+			setup(&u.cfg, api)
+			members := membersIn("zhangsan", "quit")
+			SetConsoleMemberStoreForTest(u, members)
+			if err := u.ReconcileConsoleMembers(ctx); err == nil || errors.Is(err, errReconcileUnavailable) {
+				t.Errorf("%s: err = %v", name, err)
+			}
+			if !members.hasMembership("quit") {
+				t.Errorf("%s: removed a member", name)
+			}
+		}
+		// the administrators cannot be looked up: nothing removed, tried later
+		u, api, _ := newTestWecomUsecase(t, testWecomConfig())
+		api.errs = map[string]error{"boss": errors.New("dial tcp: i/o timeout")}
+		members := membersIn("quit")
+		SetConsoleMemberStoreForTest(u, members)
+		if err := u.ReconcileConsoleMembers(ctx); !errors.Is(err, errReconcileUnavailable) || !members.hasMembership("quit") {
+			t.Fatalf("administrator lookup failed: %v", err)
+		}
+		// one of several administrators confirmed is enough
+		u.cfg.AdminUserIDs = []string{"gone-admin", "boss"}
+		delete(api.errs, "boss")
+		u.lookupErrs = map[string]lookupFailure{}
+		if err := u.ReconcileConsoleMembers(ctx); err != nil || members.hasMembership("quit") {
+			t.Fatalf("with an administrator in the corp: %v", err)
+		}
+	})
+
 	t.Run("once a day", func(t *testing.T) {
 		u, api, _ := newTestWecomUsecase(t, testWecomConfig())
 		SetConsoleMemberStoreForTest(u, membersIn("lisi"))
@@ -245,4 +291,75 @@ func TestWecomReconcileConsoleMembers(t *testing.T) {
 			t.Fatalf("reconcile with WeCom off: %v hits %d", err, api.getUserHits)
 		}
 	})
+}
+
+// The daily check runs at 03:17 Beijing time whatever the server's zone.
+func TestWecomReconcileSchedule(t *testing.T) {
+	from := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC) // 08:00 in Beijing
+	want := time.Date(2026, 12, 22, 19, 17, 0, 0, time.UTC)
+	if got := reconcileSchedule().Next(from); !got.Equal(want) {
+		t.Fatalf("next run = %s, want %s (03:17 Beijing time)", got.UTC(), want)
+	}
+	// the day claimed is the Beijing date
+	u, _, _ := newTestWecomUsecase(t, testWecomConfig())
+	kv := &memOneTime{}
+	u.kv = kv
+	u.now = func() time.Time { return want }
+	SetConsoleMemberStoreForTest(u, membersIn("lisi"))
+	u.reconcileToday()
+	if _, ok := kv.m[wecomReconcileKeyPrefix+"2026-12-23"]; !ok {
+		t.Fatalf("claimed %v, want the Beijing date 2026-12-23", kv.m)
+	}
+}
+
+// A round stopped by WeCom errors is tried again later the same day, a
+// limited number of times; a round stopped by a safeguard is not.
+func TestWecomReconcileRetry(t *testing.T) {
+	setup := func() (*WecomAuthUsecase, *fakeWecomAPI, *fakeMembers, *[]time.Duration) {
+		u, api, _ := newTestWecomUsecase(t, testWecomConfig())
+		now := time.Date(2026, 12, 22, 19, 17, 0, 0, time.UTC)
+		u.now = func() time.Time { return now }
+		u.reconcileRetryWait = wecomReconcileRetryWait
+		var waits []time.Duration
+		u.sleep = func(_ context.Context, d time.Duration) error {
+			waits = append(waits, d)
+			now = now.Add(d)
+			return nil
+		}
+		members := membersIn("lisi", "quit")
+		SetConsoleMemberStoreForTest(u, members)
+		return u, api, members, &waits
+	}
+
+	// WeCom recovers on the third round
+	u, api, members, waits := setup()
+	api.errs = map[string]error{"lisi": errors.New("dial tcp: i/o timeout")}
+	u.sleep = func(next func(context.Context, time.Duration) error) func(context.Context, time.Duration) error {
+		return func(ctx context.Context, d time.Duration) error {
+			if len(*waits) == 1 {
+				api.errs = nil
+			}
+			return next(ctx, d)
+		}
+	}(u.sleep)
+	u.reconcileToday()
+	if len(*waits) != 2 || (*waits)[0] != wecomReconcileRetryWait || members.hasMembership("quit") {
+		t.Fatalf("waits %v, quit kept %v", *waits, members.hasMembership("quit"))
+	}
+
+	// WeCom stays down: wecomReconcileAttempts rounds, then nothing more today
+	u, api, members, waits = setup()
+	api.errs = map[string]error{"lisi": errors.New("dial tcp: i/o timeout")}
+	u.reconcileToday()
+	if len(*waits) != wecomReconcileAttempts-1 || api.getUserHits != wecomReconcileAttempts || !members.hasMembership("quit") {
+		t.Fatalf("waits %v, hits %d", *waits, api.getUserHits)
+	}
+
+	// stopped by a safeguard: not tried again
+	u, api, members, waits = setup()
+	api.users["boss"].Status = 5
+	u.reconcileToday()
+	if len(*waits) != 0 || !members.hasMembership("quit") {
+		t.Fatalf("safeguard: waits %v", *waits)
+	}
 }

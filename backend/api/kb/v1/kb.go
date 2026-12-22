@@ -9,10 +9,13 @@ type KBUserListReq struct {
 }
 
 type KBUserListItemResp struct {
-	ID      string                  `json:"id"`
-	Account string                  `json:"account"`
-	Role    consts.UserRole         `json:"role"`
-	Perm    consts.UserKBPermission `json:"perms"`
+	ID      string `json:"id"`
+	Account string `json:"account"`
+	// Name: the WeCom name of an account created by WeCom login (stored
+	// when it is added and on each login); "" for a local account
+	Name string                  `json:"name"`
+	Role consts.UserRole         `json:"role"`
+	Perm consts.UserKBPermission `json:"perms"`
 }
 
 type KBUserInviteReq struct {

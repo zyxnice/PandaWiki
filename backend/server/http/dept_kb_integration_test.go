@@ -29,6 +29,7 @@ import (
 	"github.com/labstack/echo/v4"
 	echomw "github.com/labstack/echo/v4/middleware"
 
+	kbv1 "github.com/chaitin/panda-wiki/api/kb/v1"
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -712,7 +713,7 @@ func TestIntegrationDeptKBWecomLogin(t *testing.T) {
 	}
 	uc := newUC(wcfg)
 	env.members.delegate = uc
-	v1.NewWecomLoginHandler(env.e, env.base, env.logger, uc)
+	v1.NewWecomLoginHandler(env.e, env.base, env.logger, uc, env.rdb)
 
 	ctx := context.Background()
 	login := func(uc *usecase.WecomAuthUsecase, id string) (string, error) {
@@ -815,10 +816,26 @@ func TestIntegrationDeptKBWecomLogin(t *testing.T) {
 			t.Errorf("%s looking up a member for A: status %d", by, r.Code)
 		}
 	}
-	for _, id := range []string{boss, ghost, "bad id"} {
+	for _, id := range []string{ghost, "bad id"} {
 		if r := lookup(roleFull, A, id); r.Success {
 			t.Errorf("lookup of %q accepted: %s", id, r.Body)
 		}
+	}
+	// an administrator is looked up like anyone else (adding is refused)
+	if r := lookup(roleFull, A, boss); !r.Success {
+		t.Errorf("lookup of an administrator: %s", r.Body)
+	}
+	// at most 30 lookups per caller and minute
+	for i := 0; i < 30; i++ {
+		if r := lookup(roleAdmin, A, li); !r.Success {
+			t.Fatalf("lookup %d: %s", i+1, r.Body)
+		}
+	}
+	if r := lookup(roleAdmin, A, li); r.Code != http.StatusTooManyRequests {
+		t.Errorf("31st lookup in a minute: status %d", r.Code)
+	}
+	if r := lookup(roleFull, A, li); !r.Success {
+		t.Errorf("another caller limited too: %s", r.Body)
 	}
 	r := lookup(roleFull, A, strings.ToUpper(li))
 	var found v1.WecomMemberLookupResp
@@ -833,6 +850,23 @@ func TestIntegrationDeptKBWecomLogin(t *testing.T) {
 	}
 	if u := account(boss); u == nil || u.Role != consts.UserRoleAdmin {
 		t.Fatalf("admin account after invitation attempt: %+v", u)
+	}
+
+	// the member list shows the WeCom name next to the account
+	r = env.do(roleFull, "GET", "/api/v1/knowledge_base/user/list?kb_id="+A, "")
+	var listed []kbv1.KBUserListItemResp
+	env.must(json.Unmarshal(r.Data, &listed))
+	names := map[string]string{}
+	for _, it := range listed {
+		names[it.Account] = it.Name
+	}
+	if n, ok := names["wecom:"+zhang]; !ok || n != "成员"+zhang {
+		t.Errorf("WeCom member in the list: %q (%v)", n, names)
+	}
+	var docAccount string
+	env.must(env.db.Model(&domain.User{}).Where("id = ?", env.users[roleDoc]).Pluck("account", &docAccount).Error)
+	if n, ok := names[docAccount]; !ok || n != "" {
+		t.Errorf("local account in the list: %q %v", n, ok)
 	}
 
 	// added: a normal user who sees only A
@@ -961,7 +995,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewNodeHandler(base, e, nil, env.auth, env.logger)
 	v1.NewStatHandler(base, e, nil, env.logger, env.auth)
 	v1.NewUserHandler(e, base, env.logger, nil, env.auth, env.cfg, env.rdb)
-	v1.NewWecomLoginHandler(e, base, env.logger, nil)
+	v1.NewWecomLoginHandler(e, base, env.logger, nil, nil)
 
 	kbBody := `{"kb_id":"` + A + `"}`
 	q := "?kb_id=" + A

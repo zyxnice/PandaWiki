@@ -1476,6 +1476,12 @@ const docTemplate = `{
                                 }
                             ]
                         }
+                    },
+                    "429": {
+                        "description": "too many lookups",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
                     }
                 }
             }
@@ -9406,6 +9412,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: the WeCom name of an account created by WeCom login (stored\nwhen it is added and on each login); \"\" for a local account",
                     "type": "string"
                 },
                 "perms": {

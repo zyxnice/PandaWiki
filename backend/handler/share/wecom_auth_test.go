@@ -159,7 +159,7 @@ func newWecomTestServer(t *testing.T, opts ...func(*usecase.WecomAuthUsecase)) (
 	e.Use(session.Middleware(sessions.NewCookieStore([]byte("0123456789abcdef0123456789abcdef"))))
 	base := handler.NewBaseHandler(e, logger, cfg, nil, nil, nil)
 	NewShareWecomAuthHandler(e, base, logger, uc, cfg)
-	v1.NewWecomLoginHandler(e, base, logger, uc)
+	v1.NewWecomLoginHandler(e, base, logger, uc, nil)
 	return e, store
 }
 

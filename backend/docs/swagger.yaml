@@ -3129,6 +3129,11 @@ definitions:
         type: string
       id:
         type: string
+      name:
+        description: |-
+          Name: the WeCom name of an account created by WeCom login (stored
+          when it is added and on each login); "" for a local account
+        type: string
       perms:
         $ref: '#/definitions/consts.UserKBPermission'
       role:
@@ -4456,6 +4461,10 @@ paths:
                 data:
                   $ref: '#/definitions/v1.WecomMemberLookupResp'
               type: object
+        "429":
+          description: too many lookups
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
       security:
       - bearerAuth: []
       summary: LookupWecomMember

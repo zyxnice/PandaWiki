@@ -784,9 +784,18 @@ func TestWecomInviteConsoleMember(t *testing.T) {
 		if _, err := u.InviteConsoleMember(ctx, "kb-a", tc.id, full); !errors.Is(err, tc.want) {
 			t.Errorf("%q: err = %v, want %v", tc.id, err, tc.want)
 		}
+		if tc.id == "boss" {
+			continue // checked below
+		}
 		if _, err := u.LookupConsoleMember(ctx, tc.id); !errors.Is(err, tc.want) {
 			t.Errorf("lookup %q: err = %v, want %v", tc.id, err, tc.want)
 		}
+	}
+	// an administrator is looked up like anyone else: the answer must not
+	// tell who is in WECOM_ADMIN_USERIDS before WeCom is asked; adding is
+	// refused (above)
+	if m, err := u.LookupConsoleMember(ctx, "boss"); err != nil || m.Name != "老板" {
+		t.Fatalf("lookup of an administrator: %+v %v", m, err)
 	}
 	if len(members.users) != 0 {
 		t.Fatal("account created by a refused invitation")

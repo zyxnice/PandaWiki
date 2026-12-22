@@ -199,8 +199,12 @@ type WecomAuthUsecase struct {
 	lookups    singleflight.Group
 	lookupMu   sync.Mutex
 	lookupErrs map[string]lookupFailure
-	// reconcilePause: wait between WeCom calls of the daily check
-	reconcilePause time.Duration
+	// reconcilePause: wait between WeCom calls of the daily check;
+	// reconcileRetryWait: wait before trying a round again that WeCom
+	// errors stopped (0: no wait, for tests); sleep waits (replaced in tests)
+	reconcilePause     time.Duration
+	reconcileRetryWait time.Duration
+	sleep              func(ctx context.Context, d time.Duration) error
 }
 
 type memberCheck struct {
@@ -240,6 +244,7 @@ func NewWecomAuthUsecase(
 	u.syncAdminRoles(context.Background())
 	if w.Enabled() {
 		u.reconcilePause = 200 * time.Millisecond
+		u.reconcileRetryWait = wecomReconcileRetryWait
 		u.startReconcile()
 	}
 	return u
@@ -260,6 +265,7 @@ func newWecomAuthUsecase(cfg config.WecomConfig, api wecomAPI, store wecomAuthSt
 		memberCache:   map[string]memberCheck{},
 		consoleCache:  map[string]memberCheck{},
 		lookupErrs:    map[string]lookupFailure{},
+		sleep:         sleepCtx,
 	}
 }
 
@@ -579,6 +585,9 @@ func (u *WecomAuthUsecase) InviteConsoleMember(ctx context.Context, kbID, wecomU
 		return nil, err
 	}
 	userID, name := m.WecomUserID, m.Name
+	if slices.Contains(u.cfg.AdminUserIDs, userID) {
+		return nil, ErrWecomMemberIsAdmin
+	}
 	user, err := u.members.AddConsoleMember(ctx, userID, name, kbID, perm)
 	switch {
 	case errors.Is(err, pg.ErrConsoleUserIsAdmin):
@@ -606,8 +615,11 @@ type WecomConsoleMember struct {
 
 // LookupConsoleMember returns the WeCom name of a member who can be added
 // to a knowledge base, so that whoever adds them can check it is the right
-// person (the userid may come from a link anyone can forge). The rules are
-// those of InviteConsoleMember; nothing is written.
+// person (the userid may come from a link anyone can forge). It refuses
+// what InviteConsoleMember refuses before adding, except that an
+// administrator (WECOM_ADMIN_USERIDS) is looked up like anyone else: the
+// answer must not tell who is on that list without asking WeCom.
+// Nothing is written.
 func (u *WecomAuthUsecase) LookupConsoleMember(ctx context.Context, wecomUserID string) (*WecomConsoleMember, error) {
 	if !u.AdminEnabled() || u.members == nil {
 		return nil, ErrWecomAdminDisabled
@@ -615,9 +627,6 @@ func (u *WecomAuthUsecase) LookupConsoleMember(ctx context.Context, wecomUserID 
 	userID := normalizeUserID(wecomUserID)
 	if !wecomUserIDRe.MatchString(userID) {
 		return nil, ErrWecomInvalidUserID
-	}
-	if slices.Contains(u.cfg.AdminUserIDs, userID) {
-		return nil, ErrWecomMemberIsAdmin
 	}
 	member, err := u.activeMember(ctx, userID)
 	if err != nil {
@@ -670,12 +679,9 @@ func (u *WecomAuthUsecase) resolveMember(ctx context.Context, code string) (*wec
 		return nil, fmt.Errorf("get wecom userid: %w", err)
 	}
 	// asked with the userid exactly as WeCom returned it
-	member, state, err := u.fetchMember(ctx, userID)
+	member, _, err := u.fetchMember(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get wecom user: %w", err)
-	}
-	if state == memberLeft {
-		u.removeMemberships(ctx, normalizeUserID(userID))
 	}
 	if member == nil {
 		return nil, ErrWecomForbidden

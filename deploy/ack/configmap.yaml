@@ -104,7 +104,10 @@ metadata:
 data:
   WECOM_CORP_ID: "" # 企业ID, ww...  (CHANGE_ME to enable)
   WECOM_AGENT_ID: "" # 自建应用 AgentId, e.g. 1000002
-  WECOM_CALLBACK_BASE_URL: "https://wiki.meiquc.cn" # = 可信域名 / 授权回调域
+  # Fill in only when enabling WeCom login: https://wiki.meiquc.cn (= 可信域名
+  # / 授权回调域). WECOM_CORP_ID, WECOM_AGENT_ID, WECOM_SECRET and this one
+  # must be set together, otherwise the api refuses to start.
+  WECOM_CALLBACK_BASE_URL: ""
   WECOM_ADMIN_CONSOLE_URL: "https://wiki-admin.meiquc.cn" # admin host in ingress.yaml
   # userids (企业微信「账号」) allowed into the admin console, comma separated.
   # Empty = no WeCom login for the admin console.

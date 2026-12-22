@@ -46,6 +46,10 @@ func NewNodeHandler(
 	group.POST("", h.CreateNode)
 	group.GET("/detail", h.GetNodeDetail)
 	group.PUT("/detail", h.UpdateNodeDetail)
+	// draft snapshots (kept before a draft is overwritten)
+	group.GET("/draft/snapshot/list", h.ListDraftSnapshots)
+	group.GET("/draft/snapshot/detail", h.GetDraftSnapshot)
+	group.POST("/draft/snapshot/restore", h.RestoreDraftSnapshot)
 	group.POST("/summary", h.SummaryNode)
 	group.POST("/summary/stream", h.SummaryNodeStream)
 
@@ -256,8 +260,13 @@ func (h *NodeHandler) NodeAction(c echo.Context) error {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
+//	@Description	With base_version (the version from GET /api/v1/node/detail or the last
+//	@Description	save) the update is refused when the title, body or content type changed
+//	@Description	since: success=false, code=40009, data=v1.NodeDraftConflictResp (current
+//	@Description	version, last editor and time). force=true with base_version set to that
+//	@Description	current version overwrites it. The replaced draft is kept as a draft snapshot.
 //	@Param			body	body		domain.UpdateNodeReq	true	"Node"
-//	@Success		200		{object}	domain.Response
+//	@Success		200		{object}	domain.PWResponse{data=v1.UpdateNodeDetailResp}
 //	@Router			/api/v1/node/detail [put]
 func (h *NodeHandler) UpdateNodeDetail(c echo.Context) error {
 	ctx := c.Request().Context()
@@ -274,10 +283,14 @@ func (h *NodeHandler) UpdateNodeDetail(c echo.Context) error {
 		return h.NewResponseWithError(c, "validate request body failed", err)
 	}
 
-	if err := h.usecase.Update(ctx, req, authInfo.UserId); err != nil {
+	res, err := h.usecase.Update(ctx, req, authInfo.UserId)
+	if err != nil {
+		if handled, respErr := h.draftErrorResponse(c, err); handled {
+			return respErr
+		}
 		return h.NewResponseWithError(c, "update node detail failed", err)
 	}
-	return h.NewResponseWithData(c, nil)
+	return h.NewResponseWithData(c, v1.UpdateNodeDetailResp{Version: res.Version, Changed: res.Changed})
 }
 
 // MoveNode

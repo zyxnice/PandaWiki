@@ -134,6 +134,8 @@ func (u *NodeUsecase) GetNodeByKBID(ctx context.Context, id, kbId, format string
 		return nil, err
 	}
 	node.PV = nodeStat.PV
+	// of the stored draft, before any format conversion below
+	node.Version = domain.NodeDraftVersion(node.Name, node.Content, node.Meta.ContentType)
 
 	if node.Meta.ContentType == domain.ContentTypeMD {
 		return node, nil
@@ -168,18 +170,16 @@ func (u *NodeUsecase) NodeAction(ctx context.Context, req *domain.NodeActionReq)
 	return nil
 }
 
-func (u *NodeUsecase) Update(ctx context.Context, req *domain.UpdateNodeReq, userId string) error {
+// Update applies an admin editor update; see NodeRepository.UpdateNodeContent
+// for the draft version check (req.BaseVersion).
+func (u *NodeUsecase) Update(ctx context.Context, req *domain.UpdateNodeReq, userId string) (*domain.NodeDraftWriteResult, error) {
 	if req.NavId != nil {
 		nav, err := u.navRepo.GetById(ctx, *req.NavId)
 		if err != nil || nav.KbID != req.KBID {
-			return errors.New("invalid nav_id")
+			return nil, errors.New("invalid nav_id")
 		}
 	}
-	err := u.nodeRepo.UpdateNodeContent(ctx, req, userId)
-	if err != nil {
-		return err
-	}
-	return nil
+	return u.nodeRepo.UpdateNodeContent(ctx, req, userId)
 }
 
 // ValidateNodePerm checks that the visitor (authId: enterprise-login user,

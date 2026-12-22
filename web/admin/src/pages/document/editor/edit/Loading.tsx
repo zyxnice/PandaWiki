@@ -33,7 +33,8 @@ const LoadingEditorWrap = () => {
           edit={false}
           detail={{}}
           updateDetail={() => {}}
-          handleSave={() => {}}
+          handleSave={async () => false}
+          handleRename={async () => false}
           handleExport={() => {}}
         />
         <Toolbar editorRef={editorRef} />

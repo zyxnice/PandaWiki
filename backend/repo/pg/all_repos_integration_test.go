@@ -292,7 +292,7 @@ func TestIntegrationAllRepos(t *testing.T) {
 			t.Fatalf("by nav: %d", len(got))
 		}
 
-		must(t, nodes.UpdateNodeContent(ctx, &domain.UpdateNodeReq{
+		mustRet[*domain.NodeDraftWriteResult](t)(nodes.UpdateNodeContent(ctx, &domain.UpdateNodeReq{
 			ID: docA, KBID: kbID, Name: ptr("文档A'"), Emoji: ptr("🚀"), Summary: ptr("新摘要"), Content: ptr("新的内容"),
 		}, adminID))
 		detail := mustRet[*nodev1.NodeDetailResp](t)(nodes.GetByID(ctx, docA, kbID))
@@ -409,7 +409,7 @@ func TestIntegrationAllRepos(t *testing.T) {
 			}
 			latestByNode[p[0].NodeID] = p[0].ID
 		}
-		if len(pages) != 2 || latestByNode[docA] != relIDs2[0] || latestByNode[docB] != relIDs[2] {
+		if len(pages) != 2 || latestByNode[docA] != relIDs2[0] || latestByNode[docB] != relByNode[docB] {
 			t.Fatalf("latest document releases: %v", latestByNode)
 		}
 		must(t, nodes.UpdateNodeReleaseDocID(ctx, relIDs2[0], "doc-a2-"+e.tag))

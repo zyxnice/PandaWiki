@@ -248,3 +248,65 @@ test('401: an expired login still clears the token and goes to login', async () 
   assert.deepEqual(removed, ['panda_wiki_token']);
   assert.match(window.location.href, /\/login$/);
 });
+
+// draft conflicts ------------------------------------------------------------
+
+test('draft save: a version conflict (40009) is returned to the editor without a toast', async () => {
+  const { saveNodeDraft, isDraftConflict } = await vite.ssrLoadModule(
+    '/src/request/nodeDraft.ts',
+  );
+  const data = {
+    current_version: 'v2',
+    editor_id: 'u',
+    editor_account: 'li',
+    updated_at: '2026-12-22T10:00:00Z',
+  };
+  routes['PUT /api/v1/node/detail'] = {
+    status: 200,
+    body: { success: false, code: 40009, message: '文档已被其他人修改', data },
+  };
+  const err = await saveNodeDraft({
+    kb_id: 'kb',
+    id: 'n',
+    content: 'x',
+    base_version: 'v1',
+  }).then(
+    () => assert.fail('resolved'),
+    e => e,
+  );
+  assert.equal(isDraftConflict(err), true);
+  assert.deepEqual(err.data, data);
+  assert.deepEqual(toasts, []);
+});
+
+test('draft save: other business errors are still shown', async () => {
+  const { saveNodeDraft, isDraftConflict } = await vite.ssrLoadModule(
+    '/src/request/nodeDraft.ts',
+  );
+  routes['PUT /api/v1/node/detail'] = {
+    status: 200,
+    body: { success: false, code: 0, message: '文档不存在或已被删除' },
+  };
+  const err = await saveNodeDraft({ kb_id: 'kb', id: 'n', content: 'x' }).then(
+    () => assert.fail('resolved'),
+    e => e,
+  );
+  assert.equal(isDraftConflict(err), false);
+  assert.deepEqual(errors(), ['文档不存在或已被删除']);
+});
+
+test('draft save: the generated client still shows 40009 (only callers that ask are silent)', async () => {
+  routes['PUT /api/v1/node/detail'] = {
+    status: 200,
+    body: {
+      success: false,
+      code: 40009,
+      message: '文档已被其他人修改',
+      data: {},
+    },
+  };
+  await assert.rejects(
+    api.putApiV1NodeDetail({ kb_id: 'kb', id: 'n', content: 'x' }),
+  );
+  assert.deepEqual(errors(), ['文档已被其他人修改']);
+});

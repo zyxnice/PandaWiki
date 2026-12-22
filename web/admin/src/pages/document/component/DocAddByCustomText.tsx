@@ -22,6 +22,11 @@ interface DocAddByCustomTextProps {
   onClose: () => void;
   parentId?: string;
   setDetail?: (data: V1NodeDetailResp) => void;
+  /**
+   * Saves the edit of data instead of the plain update (the editor saves
+   * with its version check). Resolves false when nothing was saved.
+   */
+  onSubmitEdit?: (value: { name: string; emoji: string }) => Promise<boolean>;
   refresh?: () => void;
   type?: 1 | 2;
   onCreated?: (node: {
@@ -41,6 +46,7 @@ const DocAddByCustomText = ({
   onClose,
   refresh,
   setDetail,
+  onSubmitEdit,
   type = 2,
   onCreated,
 }: DocAddByCustomTextProps) => {
@@ -67,7 +73,13 @@ const DocAddByCustomText = ({
   };
 
   const submit = (value: FormValues) => {
-    if (data) {
+    if (data && onSubmitEdit) {
+      onSubmitEdit({ name: value.name, emoji: value.emoji }).then(ok => {
+        if (!ok) return;
+        message.success('修改成功');
+        handleClose();
+      });
+    } else if (data) {
       putApiV1NodeDetail({
         id: data.id || '',
         kb_id: id,

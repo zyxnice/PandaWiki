@@ -18,7 +18,7 @@ import type {
   ResponseType,
 } from "axios";
 import axios from "axios";
-import { errorToastText } from "@/request/httpError";
+import { businessErrorToastText, errorToastText } from "@/request/httpError";
 
 export type QueryParamsType = Record<string | number, any>;
 
@@ -98,7 +98,10 @@ export class HttpClient<SecurityDataType = unknown> {
           if (res.success) {
             return res.data;
           }
-          message.error(res.message || "网络异常");
+          const text = businessErrorToastText(res, response.config);
+          if (text) {
+            message.error(text);
+          }
           return Promise.reject(res);
         }
         message.error(response.statusText);

@@ -20,8 +20,8 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 		tables[c.table] = true
 		cols[c.table+"."+c.name] = c
 	}
-	if len(tables) != 33 {
-		t.Fatalf("%d tables parsed, want 33", len(tables))
+	if len(tables) != 34 {
+		t.Fatalf("%d tables parsed, want 34", len(tables))
 	}
 	primaries := 0
 	for _, idx := range s.indexes {
@@ -47,6 +47,12 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 	}
 	if c := cols["conversation_message_sources.node_id"]; c.dataType != "varbinary" || c.length != 191 || c.nullable {
 		t.Fatalf("conversation_message_sources.node_id: %+v", c)
+	}
+	if c := cols["node_draft_snapshots.content"]; c.dataType != "longtext" || !c.nullable {
+		t.Fatalf("node_draft_snapshots.content: %+v", c)
+	}
+	if c := cols["node_draft_snapshots.version"]; c.dataType != "varbinary" || c.length != 64 || c.nullable {
+		t.Fatalf("node_draft_snapshots.version: %+v", c)
 	}
 	found := false
 	for _, idx := range s.indexes {

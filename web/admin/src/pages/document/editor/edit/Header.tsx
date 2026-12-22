@@ -35,7 +35,12 @@ interface HeaderProps {
   edit: boolean;
   detail: V1NodeDetailResp;
   updateDetail: (detail: V1NodeDetailResp) => void;
-  handleSave: () => void;
+  /**
+   * Saves title and body if they changed; explicit shows the result.
+   * Resolves false when the save was refused or failed.
+   */
+  handleSave: (explicit: boolean) => Promise<boolean>;
+  handleRename: (name: string, emoji: string) => Promise<boolean>;
   handleExport: (type: string) => void;
 }
 
@@ -44,6 +49,7 @@ const Header = ({
   detail,
   updateDetail,
   handleSave,
+  handleRename,
   handleExport,
 }: HeaderProps) => {
   const theme = useTheme();
@@ -101,16 +107,14 @@ const Header = ({
     }
   }, [currentKb]);
 
-  const handlePublish = useCallback(() => {
+  const handlePublish = useCallback(async () => {
     if (nodeDetail?.status === 2 && !edit) {
       message.info('当前已是最新版本！');
-    } else {
-      handleSave();
-      setTimeout(() => {
-        setPublishOpen(true);
-      }, 200);
+      return;
     }
-  }, [nodeDetail, edit]);
+    // publishing what is not saved (refused save: conflict dialog) is wrong
+    if (await handleSave(false)) setPublishOpen(true);
+  }, [nodeDetail, edit, handleSave]);
 
   const handleDeleteAndNavigate = async () => {
     // 深度优先遍历树，按照目录顺序收集所有文档
@@ -312,6 +316,17 @@ const Header = ({
                 },
               },
               {
+                key: 'drafts',
+                textSx: { flex: 1 },
+                label: <StyledMenuSelect>草稿记录</StyledMenuSelect>,
+                onClick: async () => {
+                  // the list then includes what is in the editor now
+                  if (await handleSave(false)) {
+                    navigate(`/doc/editor/drafts/${detail.id}`);
+                  }
+                },
+              },
+              {
                 key: 'rename',
                 textSx: { flex: 1 },
                 label: <StyledMenuSelect>重命名</StyledMenuSelect>,
@@ -442,7 +457,7 @@ const Header = ({
                     </Stack>
                   </Tooltip>
                 ),
-                onClick: handleSave,
+                onClick: () => handleSave(true),
               },
               {
                 key: 'save_publish',
@@ -493,7 +508,7 @@ const Header = ({
           setRenameOpen(false);
         }}
         data={detail}
-        setDetail={updateDetail}
+        onSubmitEdit={value => handleRename(value.name, value.emoji)}
       />
       <VersionPublish
         open={publishOpen}

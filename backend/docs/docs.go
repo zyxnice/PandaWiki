@@ -2271,7 +2271,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "Update Node Detail",
+                "description": "Update Node Detail\nWith base_version (the version from GET /api/v1/node/detail or the last\nsave) the update is refused when the title, body or content type changed\nsince: success=false, code=40009, data=v1.NodeDraftConflictResp (current\nversion, last editor and time). force=true with base_version set to that\ncurrent version overwrites it. The replaced draft is kept as a draft snapshot.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2297,7 +2297,183 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/domain.Response"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.UpdateNodeDetailResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/node/draft/snapshot/detail": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "One draft snapshot of a document, with its body.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "node"
+                ],
+                "summary": "Get a draft snapshot",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "ID: snapshot id",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "node_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.NodeDraftSnapshotDetail"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/node/draft/snapshot/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Draft snapshots of a document, newest first, without bodies. A snapshot\nis the draft as it was just before a save replaced it (kept per document:\nnewest 50, at most 64 MiB, 30 days).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "node"
+                ],
+                "summary": "List draft snapshots",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "node_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/domain.NodeDraftSnapshotListItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/node/draft/snapshot/restore": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Copies the snapshot's title, body and content type into the document's\ndraft. Nothing is published; position, nav, permissions, emoji and summary\nstay. The current draft is kept as a snapshot first. Refused with code\n40009 (data=v1.NodeDraftConflictResp) when the draft is no longer\nbase_version.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "node"
+                ],
+                "summary": "Restore a draft snapshot",
+                "parameters": [
+                    {
+                        "description": "restore",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.NodeDraftSnapshotRestoreReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.NodeDraftSnapshotRestoreResp"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 }
@@ -7399,6 +7575,116 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.NodeDraftSnapshotDetail": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "content_size": {
+                    "description": "bytes",
+                    "type": "integer"
+                },
+                "content_type": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "edited_at": {
+                    "type": "string"
+                },
+                "editor_account": {
+                    "description": "\"\" when the account no longer exists",
+                    "type": "string"
+                },
+                "editor_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "operator_account": {
+                    "description": "\"\" when the account no longer exists",
+                    "type": "string"
+                },
+                "operator_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "$ref": "#/definitions/domain.NodeDraftSource"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.NodeDraftSnapshotListItem": {
+            "type": "object",
+            "properties": {
+                "content_size": {
+                    "description": "bytes",
+                    "type": "integer"
+                },
+                "content_type": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "edited_at": {
+                    "type": "string"
+                },
+                "editor_account": {
+                    "description": "\"\" when the account no longer exists",
+                    "type": "string"
+                },
+                "editor_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "operator_account": {
+                    "description": "\"\" when the account no longer exists",
+                    "type": "string"
+                },
+                "operator_id": {
+                    "type": "string"
+                },
+                "source": {
+                    "$ref": "#/definitions/domain.NodeDraftSource"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.NodeDraftSource": {
+            "type": "string",
+            "enum": [
+                "admin",
+                "mcp",
+                "restore"
+            ],
+            "x-enum-varnames": [
+                "NodeDraftSourceAdmin",
+                "NodeDraftSourceMCP",
+                "NodeDraftSourceRestore"
+            ]
+        },
         "domain.NodeListItemResp": {
             "type": "object",
             "properties": {
@@ -8406,6 +8692,10 @@ const docTemplate = `{
                 "kb_id"
             ],
             "properties": {
+                "base_version": {
+                    "description": "BaseVersion: the draft version (NodeDraftVersion) the editor loaded or\nlast saved. When set, the update is refused with a conflict if the\ntitle, body or content type changed since then (unless it leaves them\nexactly as they are). Omitted: no check, as before.",
+                    "type": "string"
+                },
                 "content": {
                     "type": "string"
                 },
@@ -8414,6 +8704,10 @@ const docTemplate = `{
                 },
                 "emoji": {
                     "type": "string"
+                },
+                "force": {
+                    "description": "Force: the editor saw the conflict and chose to overwrite with its own\ncontent. BaseVersion must then be the conflict's current_version; the\nreplaced draft is always kept as a snapshot.",
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "string"
@@ -9614,6 +9908,49 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                },
+                "version": {
+                    "description": "Version: draft version of name, content and content type as stored\n(domain.NodeDraftVersion); send it back as base_version when saving",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.NodeDraftSnapshotRestoreReq": {
+            "type": "object",
+            "required": [
+                "base_version",
+                "kb_id",
+                "node_id",
+                "snapshot_id"
+            ],
+            "properties": {
+                "base_version": {
+                    "description": "BaseVersion: the draft version the caller last read; the restore is\nrefused with a conflict when the draft changed since",
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "snapshot_id": {
+                    "description": "SnapshotID: id of the snapshot to restore (an item of the list)",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "v1.NodeDraftSnapshotRestoreResp": {
+            "type": "object",
+            "properties": {
+                "snapshot_id": {
+                    "description": "SnapshotID: the snapshot taken of the replaced draft (0 when the draft\nalready was the restored content, or already kept)",
+                    "type": "integer"
+                },
+                "version": {
+                    "description": "Version: draft version after the restore",
+                    "type": "string"
                 }
             }
         },
@@ -9885,6 +10222,19 @@ const docTemplate = `{
                 },
                 "session_count": {
                     "type": "integer"
+                }
+            }
+        },
+        "v1.UpdateNodeDetailResp": {
+            "type": "object",
+            "properties": {
+                "changed": {
+                    "description": "Changed: the title, body or content type changed",
+                    "type": "boolean"
+                },
+                "version": {
+                    "description": "Version: draft version after the update; use it as the next\nbase_version (only meaningful when base_version was sent: without it\nthe update was not checked and the draft may contain other people's\nchanges the caller has not seen)",
+                    "type": "string"
                 }
             }
         },

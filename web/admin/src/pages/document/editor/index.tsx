@@ -1,7 +1,8 @@
 import { ITreeItem } from '@/api';
 import { getApiV1AppDetail } from '@/request';
 import { getApiV1KnowledgeBaseList } from '@/request/KnowledgeBase';
-import { getApiV1NodeListGroupNav, putApiV1NodeDetail } from '@/request/Node';
+import { getApiV1NodeListGroupNav } from '@/request/Node';
+import { saveNodeDraft } from '@/request/nodeDraft';
 import {
   GithubComChaitinPandaWikiApiNodeV1NodeListGroupNavResp,
   V1NodeDetailResp,
@@ -14,18 +15,38 @@ import {
   setNavId,
 } from '@/store/slices/config';
 import { convertToTree } from '@/utils/drag';
+import {
+  createDraftSaver,
+  DraftFields,
+  DraftSaver,
+  PendingConflict,
+} from '@/utils/draftSaver';
 import { message } from '@ctzhian/ui';
 import { Box, Drawer, Stack, useMediaQuery } from '@mui/material';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import Catalog from './Catalog';
+import DraftConflictDialog from './component/DraftConflictDialog';
+
+/** The document open in the editor, registered by the editor (edit/Wrap). */
+export interface CurrentDocHandle {
+  id: string;
+  /** title and body as they are in the editor now */
+  getDraft: () => Required<DraftFields> & { contentType?: string };
+  /** the draft was saved with these values (e.g. by the conflict dialog) */
+  markSaved: (fields: DraftFields) => void;
+  /** drops what is in the editor and loads the latest draft */
+  reload: () => void;
+}
 
 export interface WrapContext {
   catalogOpen: boolean;
   setCatalogOpen: (open: boolean) => void;
   nodeDetail: V1NodeDetailResp | null;
   setNodeDetail: (detail: V1NodeDetailResp) => void;
-  onSave: (content: string) => void;
+  /** saves of drafts with the version check (one queue per document) */
+  draftSaver: DraftSaver;
+  currentDocRef: React.MutableRefObject<CurrentDocHandle | null>;
   docWidth: string;
   catalogData: ITreeItem[];
   groups: GithubComChaitinPandaWikiApiNodeV1NodeListGroupNavResp[];
@@ -51,6 +72,17 @@ const DocEditor = () => {
 
   const [docWidth, setDocWidth] = useState<string>('full');
   const saveCurrentDocRef = useRef<(() => Promise<void>) | null>(null);
+  const currentDocRef = useRef<CurrentDocHandle | null>(null);
+  // a save refused because someone else changed the draft meanwhile
+  const [conflict, setConflict] = useState<PendingConflict | null>(null);
+  const draftSaver = useMemo(
+    () =>
+      createDraftSaver({
+        put: saveNodeDraft,
+        onConflict: pending => setConflict({ ...pending }),
+      }),
+    [],
+  );
 
   const catalogData = useMemo(() => {
     const curGroup = groups.find(g => g.nav_id === nav_id);
@@ -103,20 +135,38 @@ const DocEditor = () => {
     }
   };
 
-  const onSave = async (content: string) => {
-    if (!kb_id || !nodeDetail.id) return;
-    try {
-      await putApiV1NodeDetail({
-        kb_id,
-        id: nodeDetail.id,
-        nav_id: nodeDetail.nav_id || '',
-        content,
-        name: nodeDetail.name || '',
-      });
-      message.success('保存成功');
-    } catch (error) {
-      console.error(error);
+  // the conflicting document may be the one open now, or one the user
+  // already left (its save ran on switching documents)
+  const openConflictDoc = () =>
+    conflict && currentDocRef.current?.id === conflict.nodeId
+      ? currentDocRef.current
+      : null;
+
+  const conflictMine = (): DraftFields & { contentType?: string } => {
+    const doc = openConflictDoc();
+    return doc ? doc.getDraft() : conflict?.fields || {};
+  };
+
+  const overwriteConflict = async () => {
+    if (!conflict) return;
+    const doc = openConflictDoc();
+    const mine = doc ? doc.getDraft() : conflict.fields;
+    const fields = { name: mine.name, content: mine.content };
+    const res = await draftSaver.overwrite(conflict.nodeId, fields);
+    if (res.status === 'saved') {
+      doc?.markSaved(fields);
+      setConflict(null);
+      message.success('已用你的内容保存，被覆盖的内容可在“草稿记录”中找回');
     }
+    // refused again: onConflict already shows the newer state
+  };
+
+  const discardConflict = () => {
+    if (!conflict) return;
+    const doc = openConflictDoc();
+    draftSaver.discard(conflict.nodeId);
+    setConflict(null);
+    doc?.reload();
   };
 
   useEffect(() => {
@@ -183,7 +233,8 @@ const DocEditor = () => {
             setCatalogOpen,
             nodeDetail,
             setNodeDetail,
-            onSave,
+            draftSaver,
+            currentDocRef,
             docWidth,
             catalogData,
             groups,
@@ -193,6 +244,18 @@ const DocEditor = () => {
           }}
         />
       </Box>
+      <DraftConflictDialog
+        pending={conflict}
+        isOpenDoc={!!openConflictDoc()}
+        getMine={conflictMine}
+        onSeen={latest => {
+          if (!conflict) return;
+          draftSaver.seen(conflict.nodeId, latest);
+          setConflict({ ...conflict, conflict: latest });
+        }}
+        onOverwrite={overwriteConflict}
+        onDiscard={discardConflict}
+      />
     </Stack>
   );
 };

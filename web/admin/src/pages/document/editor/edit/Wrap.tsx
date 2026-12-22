@@ -1,7 +1,8 @@
 import { uploadFile } from '@/api';
 import Emoji from '@/components/Emoji';
 import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
-import { postApiV1CreationTabComplete, putApiV1NodeDetail } from '@/request';
+import { getApiV1NodeDetail, postApiV1CreationTabComplete } from '@/request';
+import { NodeDraftDetail } from '@/request/nodeDraft';
 import { V1NodeDetailResp } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { completeIncompleteLinks } from '@/utils';
@@ -40,9 +41,11 @@ import Toolbar from './Toolbar';
 
 interface WrapProps {
   detail: V1NodeDetailResp;
+  /** loads the latest draft again (remounts the editor) */
+  onReload: () => void;
 }
 
-const Wrap = ({ detail: defaultDetail }: WrapProps) => {
+const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const { license } = useAppSelector(state => state.config);
@@ -53,7 +56,8 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
     setCatalogOpen,
     nodeDetail,
     setNodeDetail,
-    onSave,
+    draftSaver,
+    currentDocRef,
     catalogData,
     saveCurrentDocRef,
   } = useOutletContext<WrapContext>();
@@ -80,12 +84,29 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
   const [selectionText, setSelectionText] = useState('');
   const [aiGenerateOpen, setAiGenerateOpen] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
+  // touched since the last save (header state); whether there is anything
+  // to save is decided by isDirty()
   const [isEditing, setIsEditing] = useState(false);
-  const initialStateRef = useRef({
-    content: defaultDetail.content || '',
-    summary: defaultDetail.meta?.summary || '',
-    emoji: defaultDetail.meta?.emoji || '',
+  const draftTarget = useMemo(
+    () => ({ nodeId: defaultDetail.id!, kbId: defaultDetail.kb_id! }),
+    [defaultDetail.id, defaultDetail.kb_id],
+  );
+  // title and body as last loaded or saved. The rich-text body is taken
+  // from the editor once it has normalised the loaded HTML (null until
+  // then), so that opening a document and leaving it saves nothing.
+  const savedRef = useRef<{ name: string; content: string | null }>({
+    name: defaultDetail.name || '',
+    content: isMarkdown ? defaultDetail.content || '' : null,
   });
+  const touchedRef = useRef(false);
+  // the user typed, pasted or dropped into the rich-text editor: its updates
+  // are edits even before the body baseline was taken
+  const userInputRef = useRef(false);
+  // the latest values for event handlers registered once
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const nodeDetailRef = useRef(nodeDetail);
+  nodeDetailRef.current = nodeDetail;
 
   const isBusiness = useMemo(() => {
     return BUSINESS_VERSION_PERMISSION.includes(license.edition!);
@@ -93,34 +114,31 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
 
   const debouncedUpdateSummary = useCallback(
     debounce((newSummary: string) => {
-      putApiV1NodeDetail({
-        id: defaultDetail.id!,
-        kb_id: defaultDetail.kb_id!,
-        nav_id: defaultDetail.nav_id || '',
-        summary: newSummary,
-      }).then(() => {
+      draftSaver.saveMeta(draftTarget, { summary: newSummary }).then(res => {
+        if (res.status !== 'saved') return;
         updateDetail({
           meta: {
-            ...nodeDetail?.meta,
+            ...nodeDetailRef.current?.meta,
             summary: newSummary,
           },
         });
       });
     }, 500),
-    [defaultDetail.id, defaultDetail.kb_id],
+    [draftTarget],
   );
 
-  const debouncedUpdateTitle = useCallback(
-    debounce((newTitle: string) => {
-      putApiV1NodeDetail({
-        id: defaultDetail.id!,
-        kb_id: defaultDetail.kb_id!,
-        nav_id: defaultDetail.nav_id || '',
-        name: newTitle,
-      });
-    }, 500),
-    [defaultDetail.id, defaultDetail.kb_id],
-  );
+  // the title autosaves on its own, with the version check
+  const saveTitle = async (newTitle: string) => {
+    const res = await draftSaver.save(draftTarget, { name: newTitle });
+    if (res.status === 'saved') {
+      savedRef.current = { ...savedRef.current, name: newTitle };
+    }
+    return res.status === 'saved';
+  };
+
+  const debouncedUpdateTitle = useCallback(debounce(saveTitle, 500), [
+    draftTarget,
+  ]);
 
   const updateDetail = (value: V1NodeDetailResp) => {
     setNodeDetail({
@@ -159,7 +177,12 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
 
   const handleUpdate = ({ editor }: { editor: UseTiptapReturn['editor'] }) => {
     setCharacterCount((editor.storage as any).characterCount.characters());
-    checkIfEdited();
+    // updates before the baseline are the editor's own clean-up of the
+    // loaded content, unless the user already typed
+    if (savedRef.current.content !== null || userInputRef.current) {
+      touchedRef.current = true;
+      setIsEditing(true);
+    }
   };
 
   const handleAiWritingGetSuggestion = async ({
@@ -201,6 +224,26 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
         tiptapEditor.storage as any
       ).characterCount.characters();
       setCharacterCount(characterCount);
+      if (!isMarkdown) {
+        const markInput = () => {
+          userInputRef.current = true;
+        };
+        for (const type of ['beforeinput', 'keydown', 'paste', 'drop']) {
+          tiptapEditor.view.dom.addEventListener(type, markInput, true);
+        }
+        // after the editor's own clean-up of the loaded content (math
+        // migration runs at 100ms). If the user already typed, there is no
+        // clean baseline: the body counts as changed until it is saved.
+        setTimeout(() => {
+          if (
+            savedRef.current.content === null &&
+            !userInputRef.current &&
+            !tiptapEditor.isDestroyed
+          ) {
+            savedRef.current.content = tiptapEditor.getHTML() || '';
+          }
+        }, 300);
+      }
     },
     onError: handleError,
     onUpload: handleUpload,
@@ -253,28 +296,68 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
     [editorRef, nodeDetail?.content, nodeDetail?.name, isMarkdown],
   );
 
-  const checkIfEdited = useCallback(() => {
-    if (editorRef) {
-      let value = nodeDetail?.content || '';
-      if (!isMarkdown) {
-        value = editorRef.getContent() || '';
-      }
-      const currentSummary = summary;
-      const currentEmoji = nodeDetail?.meta?.emoji || '';
-      const hasChanges =
-        value !== initialStateRef.current.content ||
-        currentSummary !== initialStateRef.current.summary ||
-        currentEmoji !== initialStateRef.current.emoji;
+  /** title and body as they are in the editor now */
+  const currentDraft = useCallback(() => {
+    const content = isMarkdown
+      ? nodeDetailRef.current?.content || ''
+      : editorRef.getContent() || '';
+    return { name: titleRef.current || '', content };
+  }, [editorRef, isMarkdown]);
 
-      setIsEditing(hasChanges);
+  const isDirty = useCallback(() => {
+    const saved = savedRef.current;
+    const draft = currentDraft();
+    if (draft.name !== saved.name) return true;
+    if (saved.content === null) return touchedRef.current;
+    return draft.content !== saved.content;
+  }, [currentDraft]);
+
+  /**
+   * Saves title and body if they changed. explicit: the user asked (button,
+   * Ctrl+S): confirm it. Resolves false when the save was refused (the
+   * conflict dialog is shown) or failed.
+   */
+  const saveDraft = useCallback(
+    async (explicit: boolean) => {
+      if (!editorRef?.editor) return true;
+      if (!isDirty()) {
+        if (explicit) message.success('保存成功');
+        return true;
+      }
+      // the full save includes the title
+      debouncedUpdateTitle.cancel();
+      const draft = currentDraft();
+      const res = await draftSaver.save(draftTarget, draft);
+      if (res.status !== 'saved') return false;
+      savedRef.current = { ...draft };
+      touchedRef.current = false;
+      setIsEditing(isDirty());
+      if (!isMarkdown) {
+        updateDetail({ content: draft.content });
+      } else {
+        updateDetail({});
+      }
+      if (explicit) message.success('保存成功');
+      return true;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [editorRef, isDirty, currentDraft, draftSaver, draftTarget, isMarkdown],
+  );
+
+  const handleRename = async (name: string, emoji: string) => {
+    setTitle(name);
+    titleRef.current = name;
+    updateDetail({ name });
+    debouncedUpdateTitle.cancel();
+    const ok = await saveTitle(name);
+    if (ok && emoji !== (nodeDetailRef.current?.meta?.emoji || '')) {
+      const res = await draftSaver.saveMeta(draftTarget, { emoji });
+      if (res.status === 'saved') {
+        updateDetail({ meta: { ...nodeDetailRef.current?.meta, emoji } });
+      }
     }
-  }, [
-    editorRef,
-    summary,
-    nodeDetail?.meta?.emoji,
-    nodeDetail?.content,
-    isMarkdown,
-  ]);
+    return ok;
+  };
 
   const handleAiGenerate = useCallback(() => {
     if (editorRef.editor) {
@@ -289,45 +372,18 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
     }
   }, [editorRef.editor]);
 
-  const changeCatalogItem = useCallback(() => {
-    if (editorRef && editorRef.editor) {
-      let content = nodeDetail?.content || '';
-      if (!isMarkdown) {
-        content = editorRef.getContent();
-        updateDetail({
-          content: content,
-        });
-      }
-      onSave(content);
-      initialStateRef.current = {
-        content: content,
-        summary: summary,
-        emoji: nodeDetail?.meta?.emoji || '',
-      };
-      setIsEditing(false);
-    }
-  }, [
-    id,
-    editorRef,
-    onSave,
-    summary,
-    nodeDetail?.meta?.emoji,
-    nodeDetail?.content,
-    isMarkdown,
-  ]);
-
   const handleGlobalKeydown = useCallback(
     (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key === 's') {
         event.preventDefault();
-        changeCatalogItem();
+        saveDraft(true);
       }
       if ((event.ctrlKey || event.metaKey) && event.key === 'b') {
         event.preventDefault();
         setCatalogOpen(!catalogOpen);
       }
     },
-    [changeCatalogItem, catalogOpen, setCatalogOpen],
+    [saveDraft, catalogOpen, setCatalogOpen],
   );
 
   const renderEditorTitleEmojiSummary = () => {
@@ -345,20 +401,14 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
             iconSx={{ fontSize: 28 }}
             value={nodeDetail?.meta?.emoji}
             onChange={value => {
-              putApiV1NodeDetail({
-                id: defaultDetail.id!,
-                kb_id: defaultDetail.kb_id!,
-                nav_id: defaultDetail.nav_id || '',
-                emoji: value,
-              }).then(() => {
+              draftSaver.saveMeta(draftTarget, { emoji: value }).then(res => {
+                if (res.status !== 'saved') return;
                 updateDetail({
                   meta: {
-                    ...nodeDetail?.meta,
+                    ...nodeDetailRef.current?.meta,
                     emoji: value,
                   },
                 });
-                // 延迟检查以确保状态已更新
-                setTimeout(() => checkIfEdited(), 0);
               });
             }}
           />
@@ -384,6 +434,8 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
             }}
             onChange={e => {
               setTitle(e.target.value);
+              titleRef.current = e.target.value;
+              setIsEditing(true);
               updateDetail({
                 name: e.target.value,
               });
@@ -561,19 +613,9 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
     setSummary(nodeDetail?.meta?.summary || '');
   }, [nodeDetail]);
 
-  // 当summary变化时检查是否有编辑
-  useEffect(() => {
-    checkIfEdited();
-  }, [summary]);
-
   useEffect(() => {
     setTitle(defaultDetail?.name || '');
     setSummary(defaultDetail?.meta?.summary || '');
-    initialStateRef.current = {
-      content: defaultDetail.content || '',
-      summary: defaultDetail.meta?.summary || '',
-      emoji: defaultDetail.meta?.emoji || '',
-    };
     setIsEditing(false);
   }, [defaultDetail]);
 
@@ -584,6 +626,7 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
     };
   }, [handleGlobalKeydown]);
 
+  // back from the release history's "restore": the draft was written there
   useEffect(() => {
     if (state && state.node && editorRef.editor) {
       const newContent = state.node.content || nodeDetail?.content || '';
@@ -599,52 +642,51 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
         content: newContent,
       });
       editorRef.setContent(newContent);
-      initialStateRef.current = {
-        content: newContent,
-        summary: newSummary,
-        emoji: newEmoji,
+      savedRef.current = {
+        ...savedRef.current,
+        content: isMarkdown ? newContent : editorRef.getContent(),
       };
+      touchedRef.current = false;
       setIsEditing(false);
       navigate(`/doc/editor/${defaultDetail.id}`);
     }
   }, [state, editorRef.editor]);
 
+  // closing the page or switching to another tab saves what changed. A
+  // refused save shows the conflict dialog (when the user comes back);
+  // closing with unsaved changes asks the browser to confirm first, so a
+  // save that cannot finish never loses them silently.
   useEffect(() => {
-    const handleTabClose = () => {
-      if (isEditing) {
-        let content = nodeDetail?.content || '';
-        if (!isMarkdown) {
-          content = editorRef.getContent();
-          updateDetail({
-            content: content,
-          });
-        }
-        onSave(content);
-        // 更新初始状态引用
-        initialStateRef.current = {
-          content: content,
-          summary: summary,
-          emoji: nodeDetail?.meta?.emoji || '',
-        };
-      }
+    const handleTabClose = (event: BeforeUnloadEvent) => {
+      if (!isDirty() && !draftSaver.conflictOf(draftTarget.nodeId)) return;
+      event.preventDefault();
+      event.returnValue = '';
+      if (isDirty()) saveDraft(false);
     };
     const handleVisibilityChange = () => {
-      if (document.hidden && isEditing) {
-        let content = nodeDetail?.content || '';
-        if (!isMarkdown) {
-          content = editorRef.getContent();
-          updateDetail({
-            content: content,
-          });
-        }
-        onSave(content);
-        // 更新初始状态引用
-        initialStateRef.current = {
-          content: content,
-          summary: summary,
-          emoji: nodeDetail?.meta?.emoji || '',
-        };
+      if (document.hidden) {
+        if (isDirty()) saveDraft(false);
+        return;
       }
+      // back to this tab: if the draft was changed elsewhere (another tab,
+      // another person) and nothing was edited here, show the latest one
+      // now instead of conflicting on the next save
+      const known = draftSaver.getVersion(draftTarget.nodeId);
+      if (!known || isDirty() || draftSaver.conflictOf(draftTarget.nodeId)) {
+        return;
+      }
+      getApiV1NodeDetail({ id: draftTarget.nodeId, kb_id: draftTarget.kbId })
+        .then((res: NodeDraftDetail) => {
+          if (
+            res.version &&
+            res.version !== draftSaver.getVersion(draftTarget.nodeId) &&
+            !isDirty()
+          ) {
+            message.info('这篇文档已在其他地方更新，已载入最新内容');
+            onReload();
+          }
+        })
+        .catch(() => undefined);
     };
     window.addEventListener('beforeunload', handleTabClose);
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -652,51 +694,56 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
       window.removeEventListener('beforeunload', handleTabClose);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [
-    editorRef,
-    isEditing,
-    summary,
-    nodeDetail?.meta?.emoji,
-    nodeDetail?.content,
-    isMarkdown,
-  ]);
+  }, [isDirty, saveDraft, draftSaver, draftTarget, onReload]);
 
   useEffect(() => {
     return () => {
+      // a pending title save still goes out (switching documents)
+      debouncedUpdateTitle.flush();
       if (editorRef) editorRef.editor.destroy();
     };
   }, []);
 
   useEffect(() => {
     saveCurrentDocRef.current = async () => {
-      if (editorRef?.editor) {
-        let content = nodeDetail?.content || '';
-        if (!isMarkdown) {
-          content = editorRef.getContent();
-          updateDetail({ content });
-        }
-        await onSave(content);
-        initialStateRef.current = {
-          content: content,
-          summary: summary,
-          emoji: nodeDetail?.meta?.emoji || '',
-        };
-        setIsEditing(false);
-      }
+      await saveDraft(false);
     };
     return () => {
       saveCurrentDocRef.current = null;
     };
-  }, [
-    editorRef,
-    isMarkdown,
-    nodeDetail?.content,
-    nodeDetail?.meta?.emoji,
-    onSave,
-    summary,
-    saveCurrentDocRef,
-  ]);
+  }, [saveDraft, saveCurrentDocRef]);
 
+  // the conflict dialog (editor/index.tsx) reads and resets this editor
+  useEffect(() => {
+    const handle = {
+      id: draftTarget.nodeId,
+      getDraft: () => ({
+        ...currentDraft(),
+        contentType: defaultDetail.meta?.content_type,
+      }),
+      markSaved: (fields: { name?: string; content?: string }) => {
+        savedRef.current = {
+          name: fields.name ?? savedRef.current.name,
+          content: fields.content ?? savedRef.current.content,
+        };
+        touchedRef.current = false;
+        setIsEditing(isDirty());
+      },
+      reload: () => {
+        // the user gave up their changes: nothing may be saved on the way
+        debouncedUpdateTitle.cancel();
+        debouncedUpdateSummary.cancel();
+        savedRef.current = { ...currentDraft() };
+        onReload();
+      },
+    };
+    currentDocRef.current = handle;
+    return () => {
+      if (currentDocRef.current === handle) currentDocRef.current = null;
+    };
+  }, [currentDraft, isDirty, draftTarget, onReload]);
+
+  // switching to another document saves this one first, only if it changed
   useEffect(() => {
     if (id !== defaultDetail.id) {
       // 检查当前文档是否存在于目录数据中（避免保存已删除的文档）
@@ -708,12 +755,12 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
         return false;
       };
 
-      // 只有文档存在时才执行保存
-      if (checkDocExists(catalogData)) {
-        changeCatalogItem();
+      // 只有文档存在且有修改时才执行保存
+      if (checkDocExists(catalogData) && isDirty()) {
+        saveDraft(false);
       }
     }
-  }, [id, catalogData, defaultDetail.id, changeCatalogItem]);
+  }, [id, catalogData, defaultDetail.id, isDirty, saveDraft]);
 
   return (
     <>
@@ -732,24 +779,8 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
           edit={isEditing}
           detail={nodeDetail!}
           updateDetail={updateDetail}
-          handleSave={async () => {
-            if (editorRef) {
-              let content = nodeDetail?.content || '';
-              if (!isMarkdown) {
-                content = editorRef.getContent();
-                updateDetail({
-                  content: content,
-                });
-              }
-              await onSave(content);
-              initialStateRef.current = {
-                content: content,
-                summary: summary,
-                emoji: nodeDetail?.meta?.emoji || '',
-              };
-              setIsEditing(false);
-            }
-          }}
+          handleSave={saveDraft}
+          handleRename={handleRename}
           handleExport={handleExport}
         />
         {!isMarkdown && (
@@ -790,6 +821,8 @@ const Wrap = ({ detail: defaultDetail }: WrapProps) => {
               onUpload={handleUpload}
               placeholder='请输入文档内容'
               onAceChange={value => {
+                touchedRef.current = true;
+                setIsEditing(true);
                 updateDetail({
                   content: value,
                 });

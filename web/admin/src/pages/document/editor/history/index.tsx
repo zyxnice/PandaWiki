@@ -1,4 +1,5 @@
 import EmojiPicker from '@/components/Emoji';
+import VersionDiff from '@/components/VersionDiff';
 import { DocWidth } from '@/constant/enums';
 import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
 import { getApiV1NodeDetail, putApiV1NodeDetail } from '@/request';
@@ -10,7 +11,7 @@ import {
 } from '@/request/pro';
 import { DomainNodeStatus, V1NodeDetailResp } from '@/request/types';
 import { useAppSelector } from '@/store';
-import { Editor, EditorDiff, useTiptap } from '@ctzhian/tiptap';
+import { Editor, useTiptap } from '@ctzhian/tiptap';
 import { Ellipsis } from '@ctzhian/ui';
 import {
   alpha,
@@ -33,7 +34,6 @@ import {
 } from '@panda-wiki/icons';
 import dayjs from 'dayjs';
 import { Fragment, useEffect, useRef, useState } from 'react';
-import ReactDiffViewer from 'react-diff-viewer';
 import { useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { WrapContext } from '..';
 import VersionRollback from '../../component/VersionRollback';
@@ -446,22 +446,20 @@ const History = () => {
                 curNode?.content &&
                 prevVersionNode?.meta?.content_type ===
                   curNode.meta?.content_type ? (
-                isMarkdown ? (
-                  <Box
-                    sx={{ overflowY: 'auto', maxHeight: 'calc(100vh - 56px)' }}
-                  >
-                    <ReactDiffViewer
-                      oldValue={prevVersionContent}
-                      newValue={curNode.content || ''}
-                    />
-                  </Box>
-                ) : (
-                  <EditorDiff
-                    oldHtml={prevVersionContent}
-                    newHtml={curNode.content || ''}
-                    baseUrl={window.__BASENAME__ || ''}
+                <Box
+                  sx={
+                    isMarkdown
+                      ? { overflowY: 'auto', maxHeight: 'calc(100vh - 56px)' }
+                      : undefined
+                  }
+                >
+                  <VersionDiff
+                    oldContent={prevVersionContent}
+                    oldContentType={prevVersionNode?.meta?.content_type}
+                    newContent={curNode.content || ''}
+                    newContentType={curNode.meta?.content_type}
                   />
-                )
+                </Box>
               ) : isMarkdown ? (
                 <Editor editor={editorMdRef.editor} />
               ) : (

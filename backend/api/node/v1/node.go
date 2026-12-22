@@ -32,6 +32,9 @@ type NodeDetailResp struct {
 	EditorAccount    string                 `json:"editor_account"`
 	PublisherAccount string                 `json:"publisher_account" gorm:"-"`
 	PV               int64                  `json:"pv" gorm:"-"`
+	// Version: draft version of name, content and content type as stored
+	// (domain.NodeDraftVersion); send it back as base_version when saving
+	Version string `json:"version" gorm:"-"`
 }
 
 type NodePermissionReq struct {

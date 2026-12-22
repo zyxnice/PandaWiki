@@ -1805,6 +1805,82 @@ definitions:
       summary:
         type: string
     type: object
+  domain.NodeDraftSnapshotDetail:
+    properties:
+      content:
+        type: string
+      content_size:
+        description: bytes
+        type: integer
+      content_type:
+        type: string
+      created_at:
+        type: string
+      edited_at:
+        type: string
+      editor_account:
+        description: '"" when the account no longer exists'
+        type: string
+      editor_id:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
+      node_id:
+        type: string
+      operator_account:
+        description: '"" when the account no longer exists'
+        type: string
+      operator_id:
+        type: string
+      source:
+        $ref: '#/definitions/domain.NodeDraftSource'
+      version:
+        type: string
+    type: object
+  domain.NodeDraftSnapshotListItem:
+    properties:
+      content_size:
+        description: bytes
+        type: integer
+      content_type:
+        type: string
+      created_at:
+        type: string
+      edited_at:
+        type: string
+      editor_account:
+        description: '"" when the account no longer exists'
+        type: string
+      editor_id:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
+      node_id:
+        type: string
+      operator_account:
+        description: '"" when the account no longer exists'
+        type: string
+      operator_id:
+        type: string
+      source:
+        $ref: '#/definitions/domain.NodeDraftSource'
+      version:
+        type: string
+    type: object
+  domain.NodeDraftSource:
+    enum:
+    - admin
+    - mcp
+    - restore
+    type: string
+    x-enum-varnames:
+    - NodeDraftSourceAdmin
+    - NodeDraftSourceMCP
+    - NodeDraftSourceRestore
   domain.NodeListItemResp:
     properties:
       content_type:
@@ -2461,12 +2537,25 @@ definitions:
     type: object
   domain.UpdateNodeReq:
     properties:
+      base_version:
+        description: |-
+          BaseVersion: the draft version (NodeDraftVersion) the editor loaded or
+          last saved. When set, the update is refused with a conflict if the
+          title, body or content type changed since then (unless it leaves them
+          exactly as they are). Omitted: no check, as before.
+        type: string
       content:
         type: string
       content_type:
         type: string
       emoji:
         type: string
+      force:
+        description: |-
+          Force: the editor saw the conflict and chose to overwrite with its own
+          content. BaseVersion must then be the conflict's current_version; the
+          replaced draft is always kept as a snapshot.
+        type: boolean
       id:
         type: string
       kb_id:
@@ -3264,6 +3353,43 @@ definitions:
         $ref: '#/definitions/domain.NodeType'
       updated_at:
         type: string
+      version:
+        description: |-
+          Version: draft version of name, content and content type as stored
+          (domain.NodeDraftVersion); send it back as base_version when saving
+        type: string
+    type: object
+  v1.NodeDraftSnapshotRestoreReq:
+    properties:
+      base_version:
+        description: |-
+          BaseVersion: the draft version the caller last read; the restore is
+          refused with a conflict when the draft changed since
+        type: string
+      kb_id:
+        type: string
+      node_id:
+        type: string
+      snapshot_id:
+        description: 'SnapshotID: id of the snapshot to restore (an item of the list)'
+        minimum: 1
+        type: integer
+    required:
+    - base_version
+    - kb_id
+    - node_id
+    - snapshot_id
+    type: object
+  v1.NodeDraftSnapshotRestoreResp:
+    properties:
+      snapshot_id:
+        description: |-
+          SnapshotID: the snapshot taken of the replaced draft (0 when the draft
+          already was the restored content, or already kept)
+        type: integer
+      version:
+        description: 'Version: draft version after the restore'
+        type: string
     type: object
   v1.NodeMoveNavReq:
     properties:
@@ -3447,6 +3573,19 @@ definitions:
         type: integer
       session_count:
         type: integer
+    type: object
+  v1.UpdateNodeDetailResp:
+    properties:
+      changed:
+        description: 'Changed: the title, body or content type changed'
+        type: boolean
+      version:
+        description: |-
+          Version: draft version after the update; use it as the next
+          base_version (only meaningful when base_version was sent: without it
+          the update was not checked and the draft may contain other people's
+          changes the caller has not seen)
+        type: string
     type: object
   v1.UserInfoResp:
     properties:
@@ -4938,7 +5077,13 @@ paths:
     put:
       consumes:
       - application/json
-      description: Update Node Detail
+      description: |-
+        Update Node Detail
+        With base_version (the version from GET /api/v1/node/detail or the last
+        save) the update is refused when the title, body or content type changed
+        since: success=false, code=40009, data=v1.NodeDraftConflictResp (current
+        version, last editor and time). force=true with base_version set to that
+        current version overwrites it. The replaced draft is kept as a draft snapshot.
       parameters:
       - description: Node
         in: body
@@ -4952,10 +5097,118 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/domain.Response'
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.UpdateNodeDetailResp'
+              type: object
       security:
       - bearerAuth: []
       summary: Update Node Detail
+      tags:
+      - node
+  /api/v1/node/draft/snapshot/detail:
+    get:
+      description: One draft snapshot of a document, with its body.
+      parameters:
+      - description: 'ID: snapshot id'
+        in: query
+        minimum: 1
+        name: id
+        required: true
+        type: integer
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      - in: query
+        name: node_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.NodeDraftSnapshotDetail'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: Get a draft snapshot
+      tags:
+      - node
+  /api/v1/node/draft/snapshot/list:
+    get:
+      description: |-
+        Draft snapshots of a document, newest first, without bodies. A snapshot
+        is the draft as it was just before a save replaced it (kept per document:
+        newest 50, at most 64 MiB, 30 days).
+      parameters:
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      - in: query
+        name: node_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/domain.NodeDraftSnapshotListItem'
+                  type: array
+              type: object
+      security:
+      - bearerAuth: []
+      summary: List draft snapshots
+      tags:
+      - node
+  /api/v1/node/draft/snapshot/restore:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Copies the snapshot's title, body and content type into the document's
+        draft. Nothing is published; position, nav, permissions, emoji and summary
+        stay. The current draft is kept as a snapshot first. Refused with code
+        40009 (data=v1.NodeDraftConflictResp) when the draft is no longer
+        base_version.
+      parameters:
+      - description: restore
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.NodeDraftSnapshotRestoreReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.NodeDraftSnapshotRestoreResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: Restore a draft snapshot
       tags:
       - node
   /api/v1/node/list:

@@ -284,6 +284,15 @@ type UpdateNodeReq struct {
 	Position    *float64 `json:"position"`
 	ContentType *string  `json:"content_type"`
 	NavId       *string  `json:"nav_id"`
+	// BaseVersion: the draft version (NodeDraftVersion) the editor loaded or
+	// last saved. When set, the update is refused with a conflict if the
+	// title, body or content type changed since then (unless it leaves them
+	// exactly as they are). Omitted: no check, as before.
+	BaseVersion *string `json:"base_version"`
+	// Force: the editor saw the conflict and chose to overwrite with its own
+	// content. BaseVersion must then be the conflict's current_version; the
+	// replaced draft is always kept as a snapshot.
+	Force bool `json:"force"`
 }
 
 type ShareNodeListItemResp struct {

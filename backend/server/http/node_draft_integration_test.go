@@ -1,0 +1,164 @@
+//go:build integration
+
+package http_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	nodev1 "github.com/chaitin/panda-wiki/api/node/v1"
+	"github.com/chaitin/panda-wiki/domain"
+	v1 "github.com/chaitin/panda-wiki/handler/v1"
+	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
+	"github.com/chaitin/panda-wiki/usecase"
+)
+
+// The draft version check and the draft snapshot API through the real
+// routes and permission checks of the admin console.
+func TestIntegrationNodeDraftAPI(t *testing.T) {
+	env := newDeptEnv(t)
+	nodeRepo := pgrepo.NewNodeRepository(env.db, env.logger)
+	nodeUsecase := usecase.NewNodeUsecase(nodeRepo, pgrepo.NewNavRepository(env.db, env.logger), nil, nil, nil, nil, nil, nil, env.logger, nil, nil, nil, nil, nil)
+	v1.NewNodeHandler(env.base, env.e, nodeUsecase, env.auth, env.logger)
+
+	doc := uuid.NewString()
+	now := time.Now()
+	env.must(env.db.Create(&domain.Node{ID: doc, KBID: env.kbA, Name: "标题", Content: "# v1", Type: domain.NodeTypeDocument,
+		Meta: domain.NodeMeta{ContentType: domain.ContentTypeMD}, CreatorId: env.users[roleFull], EditorId: env.users[roleFull],
+		EditTime: now, CreatedAt: now, UpdatedAt: now}).Error)
+	t.Cleanup(func() {
+		env.db.Where("node_id = ?", doc).Delete(&domain.NodeDraftSnapshot{})
+		env.db.Where("id = ?", doc).Delete(&domain.Node{})
+	})
+
+	type conflictResp struct {
+		Success bool                     `json:"success"`
+		Code    int                      `json:"code"`
+		Data    domain.NodeDraftConflict `json:"data"`
+	}
+	conflictOf := func(r deptResp) conflictResp {
+		t.Helper()
+		var c conflictResp
+		if err := json.Unmarshal([]byte(r.Body), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	put := func(role string, body map[string]any) deptResp {
+		t.Helper()
+		body["kb_id"], body["id"] = env.kbA, doc
+		b, _ := json.Marshal(body)
+		return env.do(role, http.MethodPut, "/api/v1/node/detail", string(b))
+	}
+	version := func(r deptResp) string {
+		t.Helper()
+		var v struct {
+			Version string `json:"version"`
+		}
+		if !r.Success || json.Unmarshal(r.Data, &v) != nil || v.Version == "" {
+			t.Fatalf("no version in %d %s", r.Code, r.Body)
+		}
+		return v.Version
+	}
+
+	// the detail carries the version of the stored draft
+	r := env.do(roleDoc, http.MethodGet, "/api/v1/node/detail?kb_id="+env.kbA+"&id="+doc, "")
+	v1Version := version(r)
+	if v1Version != domain.NodeDraftVersion("标题", "# v1", "md") {
+		t.Fatalf("detail version %s", v1Version)
+	}
+
+	// a checked save returns the new version
+	r = put(roleDoc, map[string]any{"content": "# v2", "base_version": v1Version})
+	v2Version := version(r)
+	if v2Version != domain.NodeDraftVersion("标题", "# v2", "md") {
+		t.Fatalf("save version %s", v2Version)
+	}
+
+	// a save on the old version: code 40009 with who changed it and when
+	r = put(roleFull, map[string]any{"content": "# mine", "base_version": v1Version})
+	c := conflictOf(r)
+	if c.Success || c.Code != domain.ErrCodeNodeDraftConflict.Code || c.Data.CurrentVersion != v2Version ||
+		c.Data.EditorID != env.users[roleDoc] || c.Data.EditorAccount != "it-"+roleDoc+"-"+env.users[roleDoc][:8] || c.Data.UpdatedAt.IsZero() {
+		t.Fatalf("conflict response %d %s", r.Code, r.Body)
+	}
+	// overwriting after seeing it: force with the current version
+	r = put(roleFull, map[string]any{"content": "# mine", "base_version": c.Data.CurrentVersion, "force": true})
+	mine := version(r)
+	// an old console without base_version: not checked
+	r = put(roleFull, map[string]any{"summary": "摘要"})
+	if !r.Success {
+		t.Fatalf("unchecked save: %s", r.Body)
+	}
+
+	// snapshots: the doc manager's v2 was kept when it was overwritten
+	listURL := "/api/v1/node/draft/snapshot/list?kb_id=" + env.kbA + "&node_id=" + doc
+	r = env.do(roleDoc, http.MethodGet, listURL, "")
+	var list []domain.NodeDraftSnapshotListItem
+	if !r.Success || json.Unmarshal(r.Data, &list) != nil || len(list) != 2 || list[0].Version != v2Version || list[1].Version != v1Version {
+		t.Fatalf("list: %s", r.Body)
+	}
+	var raw []map[string]any
+	_ = json.Unmarshal(r.Data, &raw)
+	if _, ok := raw[0]["content"]; ok {
+		t.Fatal("the list carries bodies")
+	}
+	r = env.do(roleDoc, http.MethodGet, fmt.Sprintf("/api/v1/node/draft/snapshot/detail?kb_id=%s&node_id=%s&id=%d", env.kbA, doc, list[0].ID), "")
+	var detail domain.NodeDraftSnapshotDetail
+	if !r.Success || json.Unmarshal(r.Data, &detail) != nil || detail.Content != "# v2" || detail.Source != domain.NodeDraftSourceAdmin || detail.OperatorID != env.users[roleFull] {
+		t.Fatalf("detail: %s", r.Body)
+	}
+
+	restore := func(role, kb, base string) deptResp {
+		b, _ := json.Marshal(nodev1.NodeDraftSnapshotRestoreReq{KbID: kb, NodeID: doc, SnapshotID: list[0].ID, BaseVersion: base})
+		return env.do(role, http.MethodPost, "/api/v1/node/draft/snapshot/restore", string(b))
+	}
+	if c := conflictOf(restore(roleDoc, env.kbA, v2Version)); c.Success || c.Code != domain.ErrCodeNodeDraftConflict.Code || c.Data.CurrentVersion != mine {
+		t.Fatalf("restore on a stale version: %+v", c)
+	}
+
+	// who may: document management of this knowledge base only
+	for _, tc := range []struct{ role, kb string }{{roleData, env.kbA}, {roleFullB, env.kbA}, {roleNoKB, env.kbA}} {
+		for _, target := range []string{listURL, fmt.Sprintf("/api/v1/node/draft/snapshot/detail?kb_id=%s&node_id=%s&id=%d", tc.kb, doc, list[0].ID)} {
+			if r := env.do(tc.role, http.MethodGet, target, ""); r.Code != http.StatusForbidden {
+				t.Fatalf("%s GET %s: %d %s", tc.role, target, r.Code, r.Body)
+			}
+		}
+		if r := restore(tc.role, tc.kb, mine); r.Code != http.StatusForbidden {
+			t.Fatalf("%s restore: %d %s", tc.role, r.Code, r.Body)
+		}
+	}
+	// a knowledge base one may manage does not reach another one's document
+	for _, target := range []string{
+		"/api/v1/node/draft/snapshot/list?kb_id=" + env.kbB + "&node_id=" + doc,
+		fmt.Sprintf("/api/v1/node/draft/snapshot/detail?kb_id=%s&node_id=%s&id=%d", env.kbB, doc, list[0].ID),
+	} {
+		if r := env.do(roleFullB, http.MethodGet, target, ""); r.Success || r.Code != http.StatusOK {
+			t.Fatalf("via B: %d %s", r.Code, r.Body)
+		}
+	}
+	if r := restore(roleFullB, env.kbB, mine); r.Success {
+		t.Fatalf("restore via B: %s", r.Body)
+	}
+	if r := env.do(roleDoc, http.MethodGet, "/api/v1/node/draft/snapshot/list?kb_id="+url.QueryEscape(env.kbA), ""); r.Success {
+		t.Fatalf("list without node_id: %s", r.Body)
+	}
+
+	// restore on the current version: the draft is v2 again, not published
+	r = restore(roleDoc, env.kbA, mine)
+	var res nodev1.NodeDraftSnapshotRestoreResp
+	if !r.Success || json.Unmarshal(r.Data, &res) != nil || res.Version != v2Version || res.SnapshotID == 0 {
+		t.Fatalf("restore: %s", r.Body)
+	}
+	r = env.do(roleDoc, http.MethodGet, "/api/v1/node/detail?kb_id="+env.kbA+"&id="+doc, "")
+	var after nodev1.NodeDetailResp
+	if json.Unmarshal(r.Data, &after) != nil || after.Content != "# v2" || after.Version != v2Version || after.Status != domain.NodeStatusUnreleased || after.Meta.Summary != "摘要" {
+		t.Fatalf("after restore: %s", r.Body)
+	}
+}

@@ -60,7 +60,7 @@ func TestIntegrationCrossKBUsecaseChecks(t *testing.T) {
 
 	// editing A's node cannot point it at B's nav
 	nu := &NodeUsecase{nodeRepo: nodes, navRepo: navs, logger: logger}
-	if err := nu.Update(ctx, &domain.UpdateNodeReq{ID: nodeA, KBID: kbA, NavId: &navB.ID}, "u"); err == nil {
+	if _, err := nu.Update(ctx, &domain.UpdateNodeReq{ID: nodeA, KBID: kbA, NavId: &navB.ID}, "u"); err == nil {
 		t.Fatal("setting another knowledge base's nav_id succeeded")
 	}
 	var got domain.Node

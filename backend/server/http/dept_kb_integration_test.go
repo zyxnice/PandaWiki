@@ -163,8 +163,11 @@ func newDeptEnv(t *testing.T) *deptEnv {
 			PrivateKey: secretKey,
 			SimpleAuth: domain.SimpleAuth{Enabled: true, Password: secretPass},
 		}, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+		// disabled: the app usecase would otherwise start the bot, which
+		// connects to DingTalk
+		off := false
 		must(db.Create(&domain.App{ID: uuid.NewString(), KBID: kb, Name: "ding", Type: domain.AppTypeDingTalkBot,
-			Settings: domain.AppSettings{DingTalkBotClientID: "it-client", DingTalkBotClientSecret: dingSecret}}).Error)
+			Settings: domain.AppSettings{DingTalkBotIsEnabled: &off, DingTalkBotClientID: "it-client", DingTalkBotClientSecret: dingSecret}}).Error)
 	}
 
 	env.auth = middleware.NewJWTMiddleware(cfg, logger, pgrepo.NewUserAccessRepository(db, logger), pgrepo.NewAPITokenRepo(db, logger, rdb)).

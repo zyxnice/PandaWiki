@@ -25,6 +25,9 @@ patches:
   - target: {kind: ConfigMap, name: panda-wiki-config}
     patch: |-
       - op: replace
+        path: /data/DB_DRIVER
+        value: "postgres"
+      - op: replace
         path: /data/RDS_HOST
         value: "panda-wiki-postgres"
       - op: replace

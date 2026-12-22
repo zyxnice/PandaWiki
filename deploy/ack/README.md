@@ -1,6 +1,6 @@
 # PandaWiki on 阿里云 ACK（OSS + RDS + 外部 Redis）部署手册
 
-目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.meiquc.cn`。用户上传的文件存阿里云 OSS（私有桶），数据库默认用 RDS PostgreSQL，缓存默认复用公司现有的 Redis。集群内 PostgreSQL（第 14 节）和集群内 Redis（第 13 节）是可选的 kustomize component，默认不启用，两种方案都能部署。
+目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.meiquc.cn`。用户上传的文件存阿里云 OSS（私有桶），业务数据库默认用公司现有的 MySQL，缓存默认复用公司现有的 Redis。集群内 PostgreSQL（第 14 节）和集群内 Redis（第 13 节）是可选的 kustomize component，默认不启用，两种方案都能部署。
 
 本目录是 Kustomize 清单，直接用 `kubectl apply -k deploy/ack` 部署。所有 `CHANGE_ME` 都要替换。
 
@@ -22,7 +22,7 @@
 | minio（集群内，只给 raglite / crawler 用） | 官方 `panda-wiki-minio` | `RELEASE.2025-04-22T22-12-26Z-cpuv1` | 云盘 20Gi | `panda-wiki-minio:9000` |
 | nats | 官方 `panda-wiki-nats` | `2.11.3-alpine` | 云盘 20Gi | `panda-wiki-nats:4222` |
 | Redis | **外部 Redis**（默认，复用公司现有实例，见 4.1 节）；可选集群内 `panda-wiki-redis:7.4.2-alpine`（`components/redis`，第 13 节） | — | 外部 / 集群内用 emptyDir | 外部地址 / `panda-wiki-redis:6379` |
-| PostgreSQL | **RDS PostgreSQL**（默认，建议 17）；可选集群内 `postgres-zhparser:17.6-bookworm`（`components/postgres`，第 14 节） | — | RDS / 云盘 20Gi | 无 / `panda-wiki-postgres:5432` |
+| 业务数据库 | **公司现有 MySQL**（默认，5.7.44 / 8.0，见第 4 节）；可选集群内 `postgres-zhparser:17.6-bookworm`（`components/postgres`，第 14 节） | — | 外部 / 云盘 20Gi | 外部地址 / `panda-wiki-postgres:5432` |
 
 Service 类型：只有 `panda-wiki-caddy` 和 `panda-wiki-nginx` 是 **NodePort**（公司 ALB 的后端是 Instance/NodePort 模式，集群网络是 Flannel），其他都是 ClusterIP。NodePort 端口由集群自动分配，`kubectl -n panda-wiki get svc` 可以看到；ALB Ingress Controller 会自动把节点挂成后端，不用手工填端口。
 
@@ -46,7 +46,7 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 2. 集群已经装好 **ALB Ingress Controller**，并且有绑定到现有 ALB 实例的 AlbConfig 和 IngressClass。
 3. **StorageClass**：清单里用的是 `alicloud-disk-topology-alltype`。如果集群里叫别的名字（比如 `alicloud-disk-essd`），全局替换。ESSD 最小 20GiB。
 4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。admin（`panda-wiki-nginx`）由 `.github/workflows/meicet-admin-image.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-nginx`。**请用 digest 固定的镜像**（api/consumer 当前是 `sha-69b05dc`，admin 是 `sha-0f16ac7`，digest 已写在 `kustomization.yaml`），镜像从 main 或 `meicet/*` 分支构建，main 就是上游 v3.88.0 加本仓库的改动，和官方 `panda-wiki-app:v3.88.0` 配套。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
-5. 准备好 OSS、PostgreSQL（RDS 或第 14 节的集群内 PostgreSQL）和 Redis（4.1 节的外部 Redis 或第 13 节的集群内 Redis）。
+5. 准备好 OSS、MySQL（第 4 节；或第 14 节的集群内 PostgreSQL）和 Redis（4.1 节的外部 Redis 或第 13 节的集群内 Redis）。
 
 ## 3. OSS
 
@@ -71,16 +71,27 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
    - 桶不用配 CORS，不用绑自定义域名，也不用公共读。
    - 不受「默认域名强制下载」和「2025-03-20 之后新用户不能用公网 endpoint 做数据操作」这两条限制影响。
 
-## 4. RDS PostgreSQL
+## 4. MySQL（默认）
 
-1. 建议 PostgreSQL 17（和官方 `postgres-zhparser:17.6` 一致）。
-2. 新建账号 `panda-wiki` 和数据库 `panda-wiki`，账号要是这个库的 owner。api 启动时会自动跑迁移。
-   **账号还需要建库权限（`CREATEDB`）**：api 每次启动都会检查，库 `raglite` 不存在时执行 `CREATE DATABASE raglite`（`backend/store/pg/pg.go`），没有权限 api 会启动失败。在 RDS 控制台建账号时给 `CREATEDB`，或者用高权限账号执行 `ALTER ROLE "panda-wiki" CREATEDB;`。也可以先用高权限账号手工建好 `raglite` 库（owner 设为 `panda-wiki`），这样就不需要建库权限。
-3. 白名单加上 ACK 的 Pod 网段或 vSwitch 网段。
-4. 把 DSN 填进 Secret 的 `PG_DSN`。RDS 强制 SSL 时用 `sslmode=require`。
-5. **raglite**（闭源）只认 `DATABASE_POSTGRESQL_HOST/USER/PASSWORD` 三个环境变量，端口应该是 5432。它会不会用自己的库、要不要建库权限、要不要 `zhparser` 中文分词扩展，在官方 compose 里看不出来（官方用的是带 zhparser 的 PG 镜像）。**首次启动后看 raglite 日志**：
-   - 报库不存在：按报错里的库名建库，再授权给 `panda-wiki`。
-   - 报 `zhparser` 或 text search 相关错误：在 RDS 控制台的插件管理里装 `zhparser`，然后执行 `CREATE EXTENSION zhparser;`。
+api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIVER=mysql`）。支持 5.7.8 及以上和 8.0，目标实例是 5.7.44。
+
+1. **只用自己的库**：DBA 建库 `pandawiki`（字符集 utf8mb4），建账号 `pandawiki`，只授予这个库的权限：
+   ```sql
+   CREATE DATABASE pandawiki DEFAULT CHARACTER SET utf8mb4;
+   CREATE USER 'pandawiki'@'<ACK Pod/vSwitch 网段>' IDENTIFIED BY '<随机密码>';
+   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES ON pandawiki.* TO 'pandawiki'@'<网段>';
+   ```
+   不需要 SUPER、`CREATE DATABASE`，也不需要改任何全局参数。实例的 `sql_mode`、`collation_server`、`time_zone` 不用动：PandaWiki 在每个连接上按会话设置严格模式、`time_zone='+00:00'`、`max_execution_time`、`innodb_lock_wait_timeout=10`；所有表显式用 `utf8mb4_bin`，ID、token、userid 等标识列用 `VARBINARY`，匹配规则和 PostgreSQL 一致（区分大小写，也不忽略尾部空格）。代码里没有跨库访问。
+2. 白名单加上 ACK 的 Pod 网段或 vSwitch 网段。
+3. 把 DSN 填进 Secret 的 `MYSQL_DSN`，格式是 `用户:密码@tcp(地址:3306)/pandawiki`。实例强制 SSL 时在末尾加 `?tls=true`。
+4. **表结构**：api 启动时自动执行 `backend/store/pg/migration_mysql/` 里的迁移，只在 `pandawiki` 库里建 PandaWiki 自己的表，不重建已有的表。多个 api 副本同时启动时用 `GET_LOCK` 串行执行。执行记录在 `pw_schema_migrations` 表里。MySQL 的 DDL 不能回滚，中途失败的迁移在下次启动时从头重跑，已经生效的语句会被跳过。DDL 等元数据锁最多 30 秒，不会长时间排队。
+5. **对实例的影响**：
+   - 连接池上限默认 api 和 consumer 各 10 个，空闲连接最多保留 2 个、1 分钟后关闭（`DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS`）。
+   - 每条语句默认 10 秒超时（`DB_QUERY_TIMEOUT_SECONDS`），SELECT 还在服务端设了 `max_execution_time`。
+   - 批量写入和删除按 500 行（含长文本的按 20～50 行）分批提交。
+   - 连不上时 api 在 10 秒内启动失败，不会无限重试。
+6. 用 PostgreSQL 时设 `DB_DRIVER=postgres`，在 Secret 里填 `PG_DSN`。这条路径的行为和上游一致（包括启动时 `CREATE DATABASE raglite`）；集群内 PostgreSQL 见第 14 节。
+7. `DB_DRIVER=mysql` 时 api 不再创建 `raglite` 库。闭源的 raglite 只支持 PostgreSQL，它由内置检索组件替换（另一个 PR）；在那之前如果还要跑 raglite，它的 PostgreSQL 另行准备。
 
 ## 4.1 外部 Redis（默认）
 
@@ -184,7 +195,12 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 | `REDIS_PASSWORD` | 空 | Secret | 原来就支持 |
 | `REDIS_DB` | `0` | `0` | 非负整数，写错启动失败。集群版 Redis 只能是 0 |
 | `REDIS_KEY_PREFIX` | 空（裸 key，和上游一样） | `pandawiki:` | 加在 PandaWiki 所有 Redis key 前（会话、限流、锁、state、token 缓存、统计），清会话只删 `<前缀>session_*` |
-| `PG_DSN` | 内置 compose DSN | Secret | 原来就支持，优先级高于 `POSTGRES_PASSWORD` |
+| `DB_DRIVER` | `postgres` | `mysql` | 业务数据库类型：`postgres` 或 `mysql`，写错时启动失败 |
+| `MYSQL_DSN` | 空 | Secret | `DB_DRIVER=mysql` 时必填，格式 `user:pass@tcp(host:3306)/db` |
+| `DB_MAX_OPEN_CONNS` | mysql: `10` | `10` | 每个进程的最大连接数 |
+| `DB_MAX_IDLE_CONNS` | mysql: `2` | `2` | 最多保留的空闲连接，空闲 1 分钟后关闭 |
+| `DB_QUERY_TIMEOUT_SECONDS` | mysql: `10` | `10` | 单条语句超时，同时作为 SELECT 的 `max_execution_time` |
+| `PG_DSN` | 内置 compose DSN | 不设（`components/postgres` 时为 Secret） | 原来就支持，优先级高于 `POSTGRES_PASSWORD`，只在 `DB_DRIVER=postgres` 时使用 |
 | `CRAWLER_BASE_URL` | `http://panda-wiki-crawler:8080` | 同默认 | crawler 地址 |
 | `CRAWLER_UPLOAD_URL` | `http://panda-wiki-api:8000/api/v1/file/upload/anydoc` | 同默认 | crawler 回传文件的地址 |
 | `CRAWLER_UPLOAD_TOKEN` | 空 | Secret | 设置后作为 `?token=` 拼在回调 URL 上，回调接口校验它（也接受 `X-Upload-Token` 头） |
@@ -324,7 +340,7 @@ components:
 
 ## 14. 可选：集群内 PostgreSQL（`components/postgres`）
 
-默认用 RDS（第 4 节）。老板还没在 RDS 和集群内 PostgreSQL 之间定下来，两种都能部署。改用集群内 PostgreSQL：
+默认用公司现有的 MySQL（第 4 节）。改用集群内 PostgreSQL（同时会把 `DB_DRIVER` 切成 `postgres`）：
 
 1. `kustomization.yaml` 里打开：
    ```yaml

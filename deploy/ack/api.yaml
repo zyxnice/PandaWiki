@@ -48,7 +48,9 @@ spec:
             - configMapRef: {name: panda-wiki-config}
             - configMapRef: {name: panda-wiki-wecom}
           env:
-            - {name: PG_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: PG_DSN}}}
+            - {name: MYSQL_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: MYSQL_DSN, optional: true}}}
+            # only for DB_DRIVER=postgres (components/postgres)
+            - {name: PG_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: PG_DSN, optional: true}}}
             - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: S3_ACCESS_KEY}}}
             - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: S3_SECRET_KEY}}}
             - {name: NATS_PASSWORD, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: NATS_PASSWORD}}}

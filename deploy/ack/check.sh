@@ -25,6 +25,7 @@ for variant in base redis postgres redis+postgres; do
   [ "$nodeports" = "panda-wiki-caddy panda-wiki-nginx " ] || fail "$variant" "NodePort services: $nodeports"
   grep -q 'sentry.baizhi.cloud' "$out" || fail "$variant" "app hostAliases for sentry.baizhi.cloud missing"
   grep -q "REDIS_KEY_PREFIX: 'pandawiki:'" "$out" || fail "$variant" "REDIS_KEY_PREFIX is not pandawiki:"
+  grep -q 'key: MYSQL_DSN' "$out" || fail "$variant" "MYSQL_DSN not wired into api/consumer"
 
   case "$variant" in
     *redis*)
@@ -41,9 +42,11 @@ for variant in base redis postgres redis+postgres; do
       grep -q 'RDS_HOST: panda-wiki-postgres' "$out" || fail "$variant" "RDS_HOST not switched"
       grep -q 'postgres-zhparser@sha256:' "$out" || fail "$variant" "postgres image not pinned by digest"
       grep -q 'kind: CronJob' "$out" || fail "$variant" "backup CronJob missing"
+      grep -q 'DB_DRIVER: postgres' "$out" || fail "$variant" "DB_DRIVER not switched to postgres"
       ;;
     *)
       if grep -q 'name: panda-wiki-postgres$' "$out"; then fail "$variant" "in-cluster postgres deployed by default"; fi
+      grep -q 'DB_DRIVER: mysql' "$out" || fail "$variant" "DB_DRIVER should default to mysql"
       ;;
   esac
   echo "ok: $variant"

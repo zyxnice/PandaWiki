@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
+
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/store/pg"
@@ -80,7 +82,7 @@ func newAuthorityEnv(t *testing.T) *authorityEnv {
 	if dsn == "" {
 		t.Skip("PW_IT_MYSQL_DSN not set")
 	}
-	cfg := &config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn}}
+	cfg := &config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn, MySQLDatabase: mysqlDatabaseOf(t, dsn)}}
 	db, err := pg.NewDB(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -248,4 +250,15 @@ func TestIntegrationAuthorityDeterministicIDsAndOrphans(t *testing.T) {
 	if n := e.docCount(); n != 0 {
 		t.Errorf("orphan document not removed: %d documents", n)
 	}
+}
+
+// mysqlDatabaseOf is the database named in dsn; the application requires it
+// explicitly as MYSQL_DATABASE.
+func mysqlDatabaseOf(t testing.TB, dsn string) string {
+	t.Helper()
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.DBName
 }

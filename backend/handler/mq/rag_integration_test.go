@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
+
 	"github.com/google/uuid"
 
 	"github.com/chaitin/panda-wiki/config"
@@ -51,7 +53,7 @@ func TestIntegrationUpsertRechecksReleaseAfterIndexing(t *testing.T) {
 	if dsn == "" {
 		t.Skip("PW_IT_MYSQL_DSN not set")
 	}
-	cfg := &config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn}}
+	cfg := &config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn, MySQLDatabase: mysqlDatabaseOf(t, dsn)}}
 	db, err := pgstore.NewDB(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -121,4 +123,15 @@ func TestIntegrationUpsertRechecksReleaseAfterIndexing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// mysqlDatabaseOf is the database named in dsn; the application requires it
+// explicitly as MYSQL_DATABASE.
+func mysqlDatabaseOf(t testing.TB, dsn string) string {
+	t.Helper()
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.DBName
 }

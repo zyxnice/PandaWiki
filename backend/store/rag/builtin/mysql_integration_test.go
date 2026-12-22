@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
+
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/store/pg"
 )
@@ -30,7 +32,7 @@ func openTestDB(t testing.TB) *pg.DB {
 	if dsn == "" {
 		t.Skip("PW_IT_MYSQL_DSN not set")
 	}
-	db, err := pg.NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn}})
+	db, err := pg.NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn, MySQLDatabase: mysqlDatabaseOf(t, dsn)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,4 +378,15 @@ func TestIntegrationMySQLConcurrentSearchUsesFewConnections(t *testing.T) {
 	if stats.OpenConnections > 10 {
 		t.Fatalf("pool exceeded its limit: %d", stats.OpenConnections)
 	}
+}
+
+// mysqlDatabaseOf is the database named in dsn; the application requires it
+// explicitly as MYSQL_DATABASE.
+func mysqlDatabaseOf(t testing.TB, dsn string) string {
+	t.Helper()
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.DBName
 }

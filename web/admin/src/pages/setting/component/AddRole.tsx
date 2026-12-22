@@ -12,8 +12,9 @@ import Card from '@/components/Card';
 import { message, Modal, Table } from '@ctzhian/ui';
 import dayjs from 'dayjs';
 import { ColumnType } from '@ctzhian/ui/dist/Table';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAppSelector } from '@/store';
+import { useFeatureValueSupported } from '@/hooks';
 import { VersionCanUse } from '@/components/VersionMask';
 import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
 
@@ -26,7 +27,6 @@ interface AddRoleProps {
 
 const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
   const { kb_id } = useAppSelector(state => state.config);
-  const { license } = useAppSelector(state => state.config);
   const [list, setList] = useState<V1UserListItemResp[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<string>('');
@@ -118,9 +118,9 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
     }
   }, [open]);
 
-  const isPro = useMemo(() => {
-    return PROFESSION_VERSION_PERMISSION.includes(license.edition!);
-  }, [license.edition]);
+  // three member permissions: implemented by this repository (see
+  // IMPLEMENTED_FEATURES), not tied to the license edition
+  const isPro = useFeatureValueSupported('adminPermissionControl');
 
   return (
     <Modal
@@ -231,14 +231,18 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
             disabled={!isPro}
           >
             文档管理{' '}
-            <VersionCanUse permission={PROFESSION_VERSION_PERMISSION} />
+            {!isPro && (
+              <VersionCanUse permission={PROFESSION_VERSION_PERMISSION} />
+            )}
           </MenuItem>
           <MenuItem
             value={ConstsUserKBPermission.UserKBPermissionDataOperate}
             disabled={!isPro}
           >
             数据运营{' '}
-            <VersionCanUse permission={PROFESSION_VERSION_PERMISSION} />
+            {!isPro && (
+              <VersionCanUse permission={PROFESSION_VERSION_PERMISSION} />
+            )}
           </MenuItem>
         </Select>
       </FormItem>

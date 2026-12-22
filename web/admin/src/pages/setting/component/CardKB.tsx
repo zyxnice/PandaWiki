@@ -20,6 +20,7 @@ import {
   V1KBUserUpdateReq,
 } from '@/request/types';
 import { useAppSelector } from '@/store';
+import { useFeatureValueSupported } from '@/hooks';
 import { setRefreshAdminRequest } from '@/store/slices/config';
 import { copyText } from '@/utils';
 import { Ellipsis, message, Modal } from '@ctzhian/ui';
@@ -40,10 +41,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { useDispatch } from 'react-redux';
 import AddRole from './AddRole';
 import { Form, FormItem, SettingCardItem } from './Common';
-import {
-  PROFESSION_VERSION_PERMISSION,
-  BUSINESS_VERSION_PERMISSION,
-} from '@/constant/version';
+import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
 
 type ApiTokenPermission =
   GithubComChaitinPandaWikiProApiTokenV1CreateAPITokenReq['permission'];
@@ -385,7 +383,7 @@ const ApiToken = () => {
 };
 
 const CardKB = () => {
-  const { kb_id, license } = useAppSelector(state => state.config);
+  const { kb_id } = useAppSelector(state => state.config);
   const dispatch = useDispatch();
 
   const [addOpen, setAddOpen] = useState(false);
@@ -399,9 +397,9 @@ const CardKB = () => {
     });
   };
 
-  const isPro = useMemo(() => {
-    return PROFESSION_VERSION_PERMISSION.includes(license.edition!);
-  }, [license.edition]);
+  // three member permissions: implemented by this repository (see
+  // IMPLEMENTED_FEATURES), not tied to the license edition
+  const isPro = useFeatureValueSupported('adminPermissionControl');
 
   useEffect(() => {
     if (!kb_id) return;

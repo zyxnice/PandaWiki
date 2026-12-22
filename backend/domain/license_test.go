@@ -25,11 +25,14 @@ func TestBaseEditionLimitationDefaultHasNoQuantityCaps(t *testing.T) {
 	}
 }
 
+// Only the quantity caps and the switches of features this repository
+// implements itself may differ from upstream's open-source defaults.
 func TestBaseEditionLimitationDefaultKeepsFeatureSwitches(t *testing.T) {
 	l := GetBaseEditionLimitation(context.Background())
-	want := BaseEditionLimitation{MaxKb: math.MaxInt, MaxNode: math.MaxInt, MaxAdmin: math.MaxInt64}
+	want := BaseEditionLimitation{MaxKb: math.MaxInt, MaxNode: math.MaxInt, MaxAdmin: math.MaxInt64,
+		AllowAdminPerm: true}
 	if l != want {
-		t.Fatalf("only the quantity caps may change, got %+v", l)
+		t.Fatalf("unexpected default limitation %+v", l)
 	}
 }
 

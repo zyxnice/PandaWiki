@@ -526,3 +526,29 @@ func TestIntegrationDeptKBSessions(t *testing.T) {
 		t.Errorf("B's visitor session deleted by the change of A's login (%d left)", n)
 	}
 }
+
+// TestIntegrationDeptKBThreePermissions: the three member permissions can be
+// granted (the open-source build used to refuse all but full control).
+func TestIntegrationDeptKBThreePermissions(t *testing.T) {
+	env := newDeptEnv(t)
+	A := env.kbA
+	for _, by := range []string{roleFull, roleAdmin} {
+		env.must(env.db.Where("kb_id = ? AND user_id = ?", A, env.users[roleNoKB]).Delete(&domain.KBUsers{}).Error)
+		if r := env.do(by, "POST", "/api/v1/knowledge_base/user/invite", `{"kb_id":"`+A+`","user_id":"`+env.users[roleNoKB]+`","perm":"doc_manage"}`); !r.Success {
+			t.Fatalf("%s inviting a document manager: %s", by, r.Body)
+		}
+		if p := env.perm(A, roleNoKB); p != consts.UserKBPermissionDocManage {
+			t.Fatalf("invited with %q", p)
+		}
+		if r := env.do(by, "PATCH", "/api/v1/knowledge_base/user/update", `{"kb_id":"`+A+`","user_id":"`+env.users[roleNoKB]+`","perm":"data_operate"}`); !r.Success {
+			t.Fatalf("%s changing to data operation: %s", by, r.Body)
+		}
+		if p := env.perm(A, roleNoKB); p != consts.UserKBPermissionDataOperate {
+			t.Fatalf("changed to %q", p)
+		}
+	}
+	// unknown permissions are refused
+	if r := env.do(roleFull, "PATCH", "/api/v1/knowledge_base/user/update", `{"kb_id":"`+A+`","user_id":"`+env.users[roleNoKB]+`","perm":"admin"}`); r.Success {
+		t.Fatal("unknown permission accepted")
+	}
+}

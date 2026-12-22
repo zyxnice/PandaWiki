@@ -33,10 +33,20 @@ type BaseEditionLimitation struct {
 // implemented in the open-source code. MaxSSOUser and the Allow* feature
 // switches keep their zero values; see the PR that introduced this change for
 // the per-switch reasoning.
+//
+// Allow* switches are turned on one by one, each once this repository
+// implements the feature itself (license.edition stays the open-source
+// edition). The admin console enables the matching entry from its own list,
+// IMPLEMENTED_FEATURES in web/admin/src/constant/version.ts.
+//
+//   - AllowAdminPerm: the "document management" and "data operation"
+//     permissions of knowledge base members (checked by the middleware and
+//     handlers of this repository).
 var baseEditionLimitationDefault = BaseEditionLimitation{
-	MaxKb:    math.MaxInt,
-	MaxAdmin: math.MaxInt64,
-	MaxNode:  math.MaxInt,
+	MaxKb:          math.MaxInt,
+	MaxAdmin:       math.MaxInt64,
+	MaxNode:        math.MaxInt,
+	AllowAdminPerm: true,
 }
 
 func GetBaseEditionLimitation(c context.Context) BaseEditionLimitation {

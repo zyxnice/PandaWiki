@@ -41,6 +41,7 @@ import (
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/store/pg"
+	"github.com/chaitin/panda-wiki/utils"
 )
 
 type itEnv struct {
@@ -354,6 +355,16 @@ func TestIntegrationAllRepos(t *testing.T) {
 		if len(relIDs) != 3 {
 			t.Fatalf("node releases: %d", len(relIDs))
 		}
+		// CreateNodeReleases returns IDs in the row order of an unordered
+		// "id IN ?" query, which differs between databases and runs (PG's
+		// physical order changes after updates), so map them by node.
+		relByNode := map[string]string{}
+		for _, id := range relIDs {
+			relByNode[mustRet[*domain.NodeRelease](t)(nodes.GetNodeReleaseByID(ctx, id)).NodeID] = id
+		}
+		if len(relByNode) != 3 || relByNode[folder] == "" || relByNode[docA] == "" || relByNode[docB] == "" {
+			t.Fatalf("releases by node: %v", relByNode)
+		}
 		time.Sleep(5 * time.Millisecond)
 		relIDs2 := mustRet[[]string](t)(nodes.CreateNodeReleases(ctx, kbID, adminID, []string{docA}))
 		latest := mustRet[*domain.NodeRelease](t)(nodes.GetLatestNodeReleaseByNodeID(ctx, docA))
@@ -373,10 +384,9 @@ func TestIntegrationAllRepos(t *testing.T) {
 			t.Fatal("is latest")
 		}
 		must(t, nodes.UpdateNodeReleaseDocID(ctx, relIDs2[0], "doc-a2-"+e.tag))
-		must(t, nodes.UpdateNodeReleaseDocID(ctx, relIDs[0], "doc-f-"+e.tag))
-		for i, id := range relIDs[1:] {
-			must(t, nodes.UpdateNodeReleaseDocID(ctx, id, "doc-"+e.tag+"-"+string(rune('a'+i))))
-		}
+		must(t, nodes.UpdateNodeReleaseDocID(ctx, relByNode[folder], "doc-f-"+e.tag))
+		must(t, nodes.UpdateNodeReleaseDocID(ctx, relByNode[docA], "doc-"+e.tag+"-a"))
+		must(t, nodes.UpdateNodeReleaseDocID(ctx, relByNode[docB], "doc-"+e.tag+"-b"))
 		must(t, nodes.UpdateNodeReleaseVectorState(ctx, relIDs2[0], "vk", "vr"))
 		nr := mustRet[*domain.NodeRelease](t)(nodes.GetNodeReleaseByID(ctx, relIDs2[0]))
 		if nr.DocID != "doc-a2-"+e.tag || nr.Meta.LastVectorContentKey != "vk" || nr.Meta.Emoji != "🚀" {
@@ -484,6 +494,10 @@ func TestIntegrationAllRepos(t *testing.T) {
 		if _, err := auths.GetOrCreateAuth(communityCtx, &domain.Auth{KBID: kbID, UnionID: e.id("u2"), SourceType: consts.SourceTypeDingTalk}, consts.SourceTypeDingTalk); err != nil {
 			t.Fatal(err)
 		}
+		// GetAuthGroupIdsByAuthId is not scoped to a knowledge base and "other"
+		// holds made-up auth ids, so leftover groups could match a later run's
+		// real auth ids: remove them.
+		t.Cleanup(func() { _ = e.db.WithContext(ctx).Where("kb_id = ?", kbID).Delete(&domain.AuthGroup{}).Error })
 		parent := &domain.AuthGroup{Name: e.id("parent"), KbID: kbID, SourceType: consts.SourceTypeDingTalk}
 		must(t, e.db.WithContext(ctx).Create(parent).Error)
 		child := &domain.AuthGroup{Name: e.id("child"), KbID: kbID, ParentID: &parent.ID, AuthIDs: pq.Int64Array{int64(a1.ID), int64(a2.ID)}, SourceType: consts.SourceTypeDingTalk}
@@ -700,10 +714,17 @@ func TestIntegrationAllRepos(t *testing.T) {
 			t.Fatalf("count by app type: %v", m)
 		}
 
+		// Freeze the statistics clock so the "previous hour" window cannot move
+		// while the subtest runs, and keep the current-hour rows inside the
+		// current hour: rows at now-1m/now-2m used to fall into the previous
+		// hour when the test ran in the first minutes after the hour.
+		// TestIntegrationStatHourBoundaries covers the boundaries themselves.
 		now := time.Now()
+		utils.Now = func() time.Time { return now }
+		t.Cleanup(func() { utils.Now = time.Now })
 		for i, host := range []string{"a.com", "a.com", "b.com"} {
 			must(t, stats.CreateStatPage(ctx, &domain.StatPage{KBID: kbID, NodeID: docA, UserID: 1, SessionID: "s" + string(rune('0'+i)), Scene: domain.StatPageSceneNodeDetail,
-				IP: "10.0.0." + string(rune('1'+i)), UA: "ua", BrowserName: "Chrome", BrowserOS: "macOS", Referer: "https://" + host + "/x", RefererHost: host, CreatedAt: now.Add(-time.Duration(i) * time.Minute)}))
+				IP: "10.0.0." + string(rune('1'+i)), UA: "ua", BrowserName: "Chrome", BrowserOS: "macOS", Referer: "https://" + host + "/x", RefererHost: host, CreatedAt: now.Truncate(time.Hour).Add(time.Duration(i) * time.Second)}))
 		}
 		lastHour := now.Add(-time.Hour).Truncate(time.Hour).Add(5 * time.Minute)
 		must(t, stats.CreateStatPage(ctx, &domain.StatPage{KBID: kbID, NodeID: docB, SessionID: "old", Scene: domain.StatPageSceneNodeDetail, IP: "10.9.9.9", BrowserName: "Safari", BrowserOS: "iOS", RefererHost: "c.com", CreatedAt: lastHour}))

@@ -22,12 +22,20 @@ import (
 // With PW_IT_MYSQL_DSN set the MySQL driver is used.
 func newIntegrationDB(t *testing.T) *pg.DB {
 	t.Helper()
+	closeOnCleanup := func(db *pg.DB) *pg.DB {
+		t.Cleanup(func() {
+			if sqlDB, err := db.DB.DB(); err == nil {
+				_ = sqlDB.Close()
+			}
+		})
+		return db
+	}
 	if dsn := os.Getenv("PW_IT_MYSQL_DSN"); dsn != "" {
 		db, err := pg.NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return db
+		return closeOnCleanup(db)
 	}
 	dsn := os.Getenv("PW_IT_PG_DSN")
 	if dsn == "" {
@@ -39,7 +47,7 @@ func newIntegrationDB(t *testing.T) *pg.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return db
+	return closeOnCleanup(db)
 }
 
 func TestIntegrationWecomAuthRepo(t *testing.T) {

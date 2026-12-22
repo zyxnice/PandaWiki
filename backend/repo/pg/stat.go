@@ -137,7 +137,7 @@ func (r *StatRepository) GetInstantCount(ctx context.Context, kbID string) ([]*d
 		minute = "CAST(DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:00') AS DATETIME)"
 	}
 	if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
-		Where("kb_id = ? AND created_at >= ?", kbID, time.Now().Add(-time.Hour)).
+		Where("kb_id = ? AND created_at >= ?", kbID, utils.Now().Add(-time.Hour)).
 		Select(minute + " as time, COUNT(*) as count").
 		Group("time").
 		Order("time ASC").

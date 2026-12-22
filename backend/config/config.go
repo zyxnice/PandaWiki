@@ -239,6 +239,10 @@ type RedisConfig struct {
 type AuthConfig struct {
 	Type string    `mapstructure:"type"`
 	JWT  JWTConfig `mapstructure:"jwt"`
+	// PasswordLoginDisabled turns off account/password login to the admin
+	// console (ADMIN_PASSWORD_LOGIN=false; default on). Only allowed when
+	// WeCom admin login is configured, so the console stays reachable.
+	PasswordLoginDisabled bool `mapstructure:"-"`
 }
 
 type JWTConfig struct {
@@ -585,6 +589,10 @@ func overrideWithEnv(c *Config) error {
 	if err := c.Wecom.validate(); err != nil {
 		errs = append(errs, err)
 	}
+	boolEnv("ADMIN_PASSWORD_LOGIN", &c.Auth.PasswordLoginDisabled, true)
+	if c.Auth.PasswordLoginDisabled && !c.Wecom.AdminEnabled() {
+		errs = append(errs, errors.New("ADMIN_PASSWORD_LOGIN=false needs WeCom admin login (WECOM_CORP_ID, WECOM_AGENT_ID, WECOM_SECRET, WECOM_CALLBACK_BASE_URL, WECOM_ADMIN_CONSOLE_URL and WECOM_ADMIN_USERIDS): refusing to leave the admin console without any way in"))
+	}
 	// sentry
 	if env := os.Getenv("SENTRY_ENABLED"); env != "" {
 		c.Sentry.Enabled = env == "true" // upstream semantics, unchanged
@@ -657,6 +665,18 @@ func (c *Config) legacyUpstream(suffix string) string {
 		prefix = "169.254.15"
 	}
 	return fmt.Sprintf("%s.%s", prefix, suffix)
+}
+
+// CheckAPIServer checks settings only the HTTP api needs. With
+// DB_DRIVER=mysql (the deploy/ack setup: ALB -> NodePort -> proxies -> api)
+// TRUSTED_PROXY_CIDRS must be set, or every client would look like the
+// proxy and share one login and chat limit; set it to 127.0.0.1/32 to say
+// that nothing but the in-pod proxies stands in front of the api.
+func (c *Config) CheckAPIServer() error {
+	if c.DB.IsMySQL() && len(c.HTTP.TrustedProxyCIDRs) == 0 {
+		return errors.New("TRUSTED_PROXY_CIDRS is required with DB_DRIVER=mysql (deploy/ack): list the addresses of the proxies in front of the api (the ALB), see deploy/ack/README.md")
+	}
+	return nil
 }
 
 // APIUpstream is the dial address Caddy uses to reach the API.

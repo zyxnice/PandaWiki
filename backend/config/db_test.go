@@ -52,3 +52,24 @@ func TestDBRejectsBadValues(t *testing.T) {
 		})
 	}
 }
+
+// L-b: the deploy/ack setup (DB_DRIVER=mysql) refuses to start the api
+// without TRUSTED_PROXY_CIDRS.
+func TestCheckAPIServerNeedsTrustedProxies(t *testing.T) {
+	c := &Config{DB: DBConfig{Driver: DBDriverMySQL}}
+	if err := c.CheckAPIServer(); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXY_CIDRS") {
+		t.Fatalf("want refusal, got %v", err)
+	}
+	t.Setenv("TRUSTED_PROXY_CIDRS", "172.19.66.29,172.19.66.30")
+	parsed := &Config{}
+	if err := overrideWithEnv(parsed); err != nil {
+		t.Fatal(err)
+	}
+	c.HTTP.TrustedProxyCIDRs = parsed.HTTP.TrustedProxyCIDRs
+	if err := c.CheckAPIServer(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Config{DB: DBConfig{Driver: DBDriverPostgres}}).CheckAPIServer(); err != nil {
+		t.Fatalf("postgres (docker compose) keeps working without it: %v", err)
+	}
+}

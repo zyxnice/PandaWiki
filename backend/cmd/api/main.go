@@ -22,6 +22,9 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	if err := app.Config.CheckAPIServer(); err != nil {
+		panic(err)
+	}
 	if err := setup.CheckInitCert(); err != nil {
 		panic(err)
 	}

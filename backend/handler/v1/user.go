@@ -2,9 +2,7 @@ package v1
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"time"
 
 	gocap "github.com/ackcoder/go-cap"
 
@@ -18,6 +16,7 @@ import (
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/middleware"
+	"github.com/chaitin/panda-wiki/pkg/captcha"
 	"github.com/chaitin/panda-wiki/pkg/ratelimit"
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/usecase"
@@ -31,6 +30,8 @@ type UserHandler struct {
 	auth        middleware.AuthMiddleware
 	rateLimiter *ratelimit.RateLimiter
 	verifier    loginVerifier
+	// loginCaptcha is harder than the public pages' captcha (BaseHandler.Captcha)
+	loginCaptcha *captcha.Captcha
 }
 
 // loginVerifier checks the credentials of a login (UserUsecase).
@@ -41,13 +42,14 @@ type loginVerifier interface {
 func NewUserHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, usecase *usecase.UserUsecase, auth middleware.AuthMiddleware, config *config.Config, cache *cache.Cache) *UserHandler {
 	handlerLogger := logger.WithModule("handler.v1.user")
 	h := &UserHandler{
-		BaseHandler: baseHandler,
-		logger:      handlerLogger,
-		usecase:     usecase,
-		auth:        auth,
-		config:      config,
-		rateLimiter: ratelimit.NewRateLimiter(handlerLogger, cache),
-		verifier:    usecase,
+		BaseHandler:  baseHandler,
+		logger:       handlerLogger,
+		usecase:      usecase,
+		auth:         auth,
+		config:       config,
+		rateLimiter:  ratelimit.NewRateLimiter(handlerLogger, cache),
+		verifier:     usecase,
+		loginCaptcha: captcha.NewLoginCaptcha(),
 	}
 	group := e.Group("/api/v1/user")
 	group.POST("/login", h.Login)
@@ -119,6 +121,9 @@ func (h *UserHandler) Login(c echo.Context) error {
 		return h.NewResponseWithError(c, "invalid request", err)
 	}
 
+	if h.config.Auth.PasswordLoginDisabled {
+		return c.JSON(http.StatusForbidden, domain.PWResponse{Success: false, Message: "后台已关闭密码登录，请使用企业微信登录"})
+	}
 	ctx := c.Request().Context()
 	ip := c.RealIP()
 	// Without Redis the limits cannot be enforced: refuse instead of
@@ -127,42 +132,30 @@ func (h *UserHandler) Login(c echo.Context) error {
 		h.logger.Error("login limiter unavailable", log.Error(err))
 		return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{Success: false, Message: "登录服务暂时不可用，请稍后重试"})
 	}
-	locked, remaining, err := h.rateLimiter.CheckIPLocked(ctx, ip)
+	needCaptcha, err := h.rateLimiter.NeedsCaptcha(ctx, ip, req.Account)
 	if err != nil {
 		return unavailable(err)
 	}
-	if locked {
-		h.logger.Warn("IP is locked", "ip", ip, "remaining", remaining)
-		return h.NewResponseWithError(c, fmt.Sprintf("登录失败次数过多，请 %s 后重试", remaining.Round(time.Second).String()), nil)
-	}
-	failures, err := h.rateLimiter.AccountFailures(ctx, req.Account)
-	if err != nil {
-		return unavailable(err)
-	}
-	if failures >= ratelimit.AccountCaptchaThreshold &&
-		(req.CaptchaToken == "" || !h.Captcha.ValidateToken(ctx, req.CaptchaToken)) {
+	if needCaptcha && (req.CaptchaToken == "" || !h.loginCaptcha.ValidateToken(ctx, req.CaptchaToken)) {
 		return c.JSON(http.StatusOK, domain.ErrCodeCaptchaRequired)
 	}
 
 	token, err := h.verifier.VerifyUserAndGenerateToken(ctx, req)
 	if err != nil {
 		h.logger.Info("login failed", "ip", ip, log.Error(err))
-		if lerr := h.rateLimiter.LockAttempt(ctx, ip); lerr != nil {
-			return unavailable(lerr)
-		}
-		n, aerr := h.rateLimiter.RecordAccountFailure(ctx, req.Account)
-		if aerr != nil {
-			return unavailable(aerr)
+		next, ferr := h.rateLimiter.RecordFailure(ctx, ip, req.Account)
+		if ferr != nil {
+			return unavailable(ferr)
 		}
 		resp := domain.PWResponse{Success: false, Message: "用户名或密码错误"}
-		if n >= ratelimit.AccountCaptchaThreshold {
+		if next {
 			resp.Code = domain.ErrCodeCaptchaRequired.Code // the next attempt needs the captcha
 		}
 		return c.JSON(http.StatusOK, resp)
 	}
 
-	if err := h.rateLimiter.ResetLoginAttempts(ctx, ip, req.Account); err != nil {
-		h.logger.Error("failed to reset login attempts", "error", err, "ip", ip)
+	if err := h.rateLimiter.ResetAccount(ctx, req.Account); err != nil {
+		h.logger.Error("failed to reset login failures", "error", err, "ip", ip)
 	}
 
 	return h.NewResponseWithData(c, v1.LoginResp{Token: token})
@@ -177,7 +170,7 @@ func (h *UserHandler) Login(c echo.Context) error {
 //	@Success		201	{object}	gocap.ChallengeData
 //	@Router			/api/v1/user/login/captcha/challenge [post]
 func (h *UserHandler) LoginCaptchaChallenge(c echo.Context) error {
-	data, err := h.Captcha.CreateChallenge(c.Request().Context())
+	data, err := h.loginCaptcha.CreateChallenge(c.Request().Context())
 	if err != nil {
 		return h.NewResponseWithError(c, "create captcha failed", err)
 	}
@@ -199,7 +192,7 @@ func (h *UserHandler) LoginCaptchaRedeem(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return h.NewResponseWithError(c, "request is invalid", err)
 	}
-	data, err := h.Captcha.RedeemChallenge(c.Request().Context(), req.Token, req.Solutions)
+	data, err := h.loginCaptcha.RedeemChallenge(c.Request().Context(), req.Token, req.Solutions)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, gocap.VerificationResult{Success: false, Message: err.Error()})
 	}

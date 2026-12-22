@@ -7,6 +7,8 @@ export type WecomLoginConfig = {
   enabled: boolean;
   /** the admin console offers "企业微信登录" */
   admin_enabled: boolean;
+  /** account/password login is offered (ADMIN_PASSWORD_LOGIN) */
+  password_login: boolean;
 };
 
 export const getWecomLoginConfig = () =>

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -223,6 +224,9 @@ func (u *CrawlerUsecase) ScrapeGetResult(ctx context.Context, taskId string) (*v
 	if err != nil {
 		return nil, err
 	}
+	if err := u.checkMissingTasks([]string{taskId}, taskRes.Data); err != nil {
+		return nil, err
+	}
 	// use the entry of the requested task only, never just the first one
 	i := slices.IndexFunc(taskRes.Data, func(d anydoc.TaskItem) bool { return d.TaskId == taskId })
 	if i < 0 {
@@ -257,9 +261,14 @@ func (u *CrawlerUsecase) ScrapeGetResult(ctx context.Context, taskId string) (*v
 
 // ScrapeGetResults returns the results of the requested tasks only: entries
 // the crawler returns for other tasks are neither downloaded nor returned.
+// If any requested task is missing from the crawler's answer, nothing is
+// downloaded and an error is returned (like ScrapeGetResult).
 func (u *CrawlerUsecase) ScrapeGetResults(ctx context.Context, taskIds []string) (*v1.CrawlerResultsResp, error) {
 	taskRes, err := u.anydocClient.TaskList(ctx, taskIds)
 	if err != nil {
+		return nil, err
+	}
+	if err := u.checkMissingTasks(taskIds, taskRes.Data); err != nil {
 		return nil, err
 	}
 
@@ -290,4 +299,58 @@ func (u *CrawlerUsecase) ScrapeGetResults(ctx context.Context, taskIds []string)
 		Status: status,
 		List:   list,
 	}, nil
+}
+
+// Limits for task ids written to logs and errors.
+const (
+	logTaskIDsMax   = 20
+	logTaskIDMaxLen = 64
+)
+
+// checkMissingTasks returns an error if a requested task id (duplicates
+// count once) is not in the crawler's answer, and logs the missing ids
+// together with the ids the crawler did return, so a different id format
+// on the crawler side is visible. Only ids are logged, never contents,
+// download paths or credentials.
+func (u *CrawlerUsecase) checkMissingTasks(requested []string, data []anydoc.TaskItem) error {
+	returned := make([]string, 0, len(data))
+	for _, d := range data {
+		if !slices.Contains(returned, d.TaskId) {
+			returned = append(returned, d.TaskId)
+		}
+	}
+	var missing []string
+	for _, id := range requested {
+		if !slices.Contains(returned, id) && !slices.Contains(missing, id) {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	u.logger.Warn("crawler returned no result for requested tasks",
+		log.String("missing", truncateTaskIDs(missing)),
+		log.String("returned", truncateTaskIDs(returned)),
+		log.Int("returned_count", len(returned)))
+	return fmt.Errorf("crawler returned no result for task %s", truncateTaskIDs(missing))
+}
+
+// truncateTaskIDs joins at most logTaskIDsMax ids, each cut to
+// logTaskIDMaxLen characters, noting how many were left out.
+func truncateTaskIDs(ids []string) string {
+	shown := make([]string, 0, min(len(ids), logTaskIDsMax))
+	for i, id := range ids {
+		if i == logTaskIDsMax {
+			break
+		}
+		if r := []rune(id); len(r) > logTaskIDMaxLen {
+			id = string(r[:logTaskIDMaxLen]) + "..."
+		}
+		shown = append(shown, fmt.Sprintf("%q", id))
+	}
+	out := "[" + strings.Join(shown, " ") + "]"
+	if n := len(ids) - len(shown); n > 0 {
+		out += fmt.Sprintf(" (+%d more)", n)
+	}
+	return out
 }

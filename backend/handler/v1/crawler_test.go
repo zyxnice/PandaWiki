@@ -1,11 +1,15 @@
 package v1
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +41,7 @@ func (allowKB) CheckKBPerm(echo.Context, string, consts.UserKBPermission) error 
 type fakeCrawler struct {
 	mu        sync.Mutex
 	extra     []string
+	drop      []string // requested tasks left out of the answer
 	listCalls int
 	listIDs   []string // uuid of each list request
 	downloads []string
@@ -60,6 +65,9 @@ func (f *fakeCrawler) serve(t *testing.T) *httptest.Server {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			var data []map[string]string
 			for _, id := range append(append([]string(nil), f.extra...), body.IDs...) {
+				if slices.Contains(f.drop, id) {
+					continue
+				}
 				data = append(data, map[string]string{"task_id": id, "status": "completed", "markdown": "/" + id + ".md"})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})
@@ -81,6 +89,32 @@ type crawlerEnv struct {
 	h       *CrawlerHandler
 	crawler *fakeCrawler
 	uc      *usecase.CrawlerUsecase
+	logs    *syncBuffer
+}
+
+// syncBuffer collects log output from concurrent writers.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+// lines returns the log lines containing msg.
+func (s *syncBuffer) lines(msg string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, l := range strings.Split(s.b.String(), "\n") {
+		if strings.Contains(l, msg) {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 func newCrawlerEnv(t *testing.T) *crawlerEnv {
@@ -93,7 +127,8 @@ func newCrawlerEnv(t *testing.T) *crawlerEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rdb.Close() })
-	logger := log.NewLogger(cfg)
+	logs := &syncBuffer{}
+	logger := &log.Logger{Logger: slog.New(slog.NewTextHandler(logs, nil))}
 	uc, err := usecase.NewCrawlerUsecase(logger, nil, rdb, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +142,7 @@ func newCrawlerEnv(t *testing.T) *crawlerEnv {
 		usecase:     uc,
 		config:      cfg,
 	}
-	return &crawlerEnv{t: t, e: e, h: h, crawler: f, uc: uc}
+	return &crawlerEnv{t: t, e: e, h: h, crawler: f, uc: uc, logs: logs}
 }
 
 // call runs a handler directly (the routes' auth middleware is covered by
@@ -249,5 +284,96 @@ func TestCrawlerResultsReqValidation(t *testing.T) {
 	}
 	if err := v.Struct(crawlerv1.CrawlerResultsReq{TaskIds: []string{"t1"}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Tasks the crawler does not answer for are reported as an error, not as
+// completed: nothing is downloaded, and the log names the missing ids and
+// the ids the crawler did return (no download paths). Repeated ids in the
+// request are not mistaken for missing ones.
+func TestCrawlerResultsMissingTasks(t *testing.T) {
+	const missingMsg = "crawler returned no result for requested tasks"
+	cases := []struct {
+		name      string
+		request   []string
+		drop      []string
+		extra     []string
+		missing   []string
+		returned  []string
+		downloads int
+	}{
+		{name: "all missing", request: []string{"t1", "t2"}, drop: []string{"t1", "t2"}, extra: []string{"other"},
+			missing: []string{"t1", "t2"}, returned: []string{"other"}},
+		{name: "some missing", request: []string{"t1", "t2", "t3"}, drop: []string{"t2"},
+			missing: []string{"t2"}, returned: []string{"t1", "t3"}},
+		{name: "repeated ids", request: []string{"t1", "t1", "t2", "t2"}, downloads: 2},
+		{name: "all returned", request: []string{"t1", "t2"}, extra: []string{"other"}, downloads: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCrawlerEnv(t)
+			c.crawler.drop, c.crawler.extra = tc.drop, tc.extra
+			res, err := c.uc.ScrapeGetResults(context.Background(), tc.request)
+			lines := c.logs.lines(missingMsg)
+			if len(c.crawler.downloads) != tc.downloads {
+				t.Fatalf("downloaded %v, want %d", c.crawler.downloads, tc.downloads)
+			}
+			if tc.missing == nil {
+				if err != nil || res.Status != consts.CrawlerStatusCompleted || len(res.List) != tc.downloads || len(lines) != 0 {
+					t.Fatalf("err %v, result %+v, logs %v", err, res, lines)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("missing tasks reported as %+v", res)
+			}
+			if len(lines) != 1 {
+				t.Fatalf("log lines %v", lines)
+			}
+			for _, id := range tc.missing {
+				if !strings.Contains(lines[0], "missing=") || !strings.Contains(lines[0], `\"`+id+`\"`) {
+					t.Fatalf("missing id %s not logged: %s", id, lines[0])
+				}
+			}
+			returnedPart := lines[0][strings.Index(lines[0], "returned="):]
+			for _, id := range tc.returned {
+				if !strings.Contains(returnedPart, `\"`+id+`\"`) {
+					t.Fatalf("returned id %s not logged: %s", id, lines[0])
+				}
+			}
+			if strings.Contains(lines[0], ".md") || strings.Contains(lines[0], "/api/tasks/download") {
+				t.Fatalf("download path in the log: %s", lines[0])
+			}
+		})
+	}
+}
+
+// The single task query logs a missing task the same way.
+func TestCrawlerResultMissingTask(t *testing.T) {
+	c := newCrawlerEnv(t)
+	c.crawler.drop, c.crawler.extra = []string{"t1"}, []string{"other"}
+	if _, err := c.uc.ScrapeGetResult(context.Background(), "t1"); err == nil {
+		t.Fatal("missing task not reported")
+	}
+	lines := c.logs.lines("crawler returned no result for requested tasks")
+	if len(lines) != 1 || !strings.Contains(lines[0], `\"t1\"`) || !strings.Contains(lines[0], `\"other\"`) || len(c.crawler.downloads) != 0 {
+		t.Fatalf("logs %v, downloads %v", lines, c.crawler.downloads)
+	}
+}
+
+// Many or long returned ids are cut in the log.
+func TestCrawlerMissingTaskLogTruncated(t *testing.T) {
+	c := newCrawlerEnv(t)
+	long := strings.Repeat("x", 500)
+	for i := 0; i < 100; i++ {
+		c.crawler.extra = append(c.crawler.extra, fmt.Sprintf("%s-%03d", long, i))
+	}
+	c.crawler.drop = []string{"t1"}
+	if _, err := c.uc.ScrapeGetResults(context.Background(), []string{"t1"}); err == nil {
+		t.Fatal("missing task not reported")
+	}
+	lines := c.logs.lines("crawler returned no result for requested tasks")
+	if len(lines) != 1 || len(lines[0]) > 4000 || !strings.Contains(lines[0], "(+80 more)") || strings.Contains(lines[0], long) {
+		t.Fatalf("log not truncated (%d bytes): %.300s", len(lines[0]), lines[0])
 	}
 }

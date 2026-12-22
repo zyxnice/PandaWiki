@@ -100,7 +100,9 @@ func (u *WecomUsecase) HandleMsg(ctx context.Context, kbID, signature, timestamp
 		}
 
 		// Get auth user for WeChat Work bot
-		auth, err := u.authRepo.GetAuthBySourceType(ctx, domain.AppTypeWecomAIBot.ToSourceType())
+		// the knowledge base's own bot identity (0: none, open documents
+		// only); ChatUsecase.Chat resolves the same identity again
+		authID, err := u.authRepo.GetKBBotAuthID(ctx, kbID, domain.AppTypeWecomAIBot.ToSourceType())
 		if err != nil {
 			u.logger.Error("get auth failed", log.Error(err))
 			return "", err
@@ -109,6 +111,7 @@ func (u *WecomUsecase) HandleMsg(ctx context.Context, kbID, signature, timestamp
 		// Store conversation state in manager first
 		if _, ok := domain.ConversationManager.Load(conversationID); !ok {
 			state := &domain.ConversationState{
+				KBID:             kbID,
 				Question:         req.Text.Content,
 				NotificationChan: make(chan string),
 				IsVisited:        false,
@@ -127,7 +130,7 @@ func (u *WecomUsecase) HandleMsg(ctx context.Context, kbID, signature, timestamp
 						ConversationID: conversationID,
 						Info: domain.ConversationInfo{
 							UserInfo: domain.UserInfo{
-								AuthUserID: auth.ID,
+								AuthUserID: authID,
 								UserID:     req.From.Userid,
 								NickName:   req.From.Userid,
 								From:       domain.MessageFromPrivate,

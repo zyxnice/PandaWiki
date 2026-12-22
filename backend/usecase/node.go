@@ -29,6 +29,7 @@ import (
 )
 
 type NodeUsecase struct {
+	access       *ShareAccessUsecase
 	nodeRepo     *pg.NodeRepository
 	navRepo      *pg.NavRepository
 	appRepo      *pg.AppRepository
@@ -59,8 +60,10 @@ func NewNodeUsecase(
 	modelRepo *pg.ModelRepository,
 	authRepo *pg.AuthRepo,
 	modelUsecase *ModelUsecase,
+	access *ShareAccessUsecase,
 ) *NodeUsecase {
 	return &NodeUsecase{
+		access:       access,
 		nodeRepo:     nodeRepo,
 		navRepo:      navRepo,
 		rAGService:   ragService,
@@ -179,43 +182,21 @@ func (u *NodeUsecase) Update(ctx context.Context, req *domain.UpdateNodeReq, use
 	return nil
 }
 
+// ValidateNodePerm checks that the visitor (authId: enterprise-login user,
+// 0 without one) may open the published node nodeId of kbID: not found
+// when it is not a published node of kbID, permission denied when the
+// visitor may not open it (closed, empty or unknown visitable included).
 func (u *NodeUsecase) ValidateNodePerm(ctx context.Context, kbID, nodeId string, authId uint) *domain.PWResponseErrCode {
-	node, err := u.nodeRepo.GetNodeReleaseDetailByKBIDAndID(ctx, kbID, nodeId)
-	if err != nil {
+	if _, err := u.nodeRepo.GetNodeReleaseDetailByKBIDAndID(ctx, kbID, nodeId); err != nil {
 		return &domain.ErrCodeNotFound
 	}
-	switch node.Permissions.Visitable {
-	case consts.NodeAccessPermOpen:
-		return nil
-	case consts.NodeAccessPermClosed:
-		return &domain.ErrCodePermissionDenied
-	case consts.NodeAccessPermPartial:
-		authGroups, err := u.authRepo.GetAuthGroupWithParentsByAuthId(ctx, authId)
-		if err != nil {
-			return &domain.ErrCodeInternalError
-		}
-
-		authGroupIds := lo.Map(authGroups, func(v domain.AuthGroup, i int) uint {
-			return v.ID
-		})
-
-		nodeGroupIds := make([]string, 0)
-		if len(authGroupIds) != 0 {
-			nodeGroups, err := u.nodeRepo.GetNodeGroupsByGroupIdsPerm(ctx, authGroupIds, consts.NodePermNameVisitable)
-			if err != nil {
-				return &domain.ErrCodeInternalError
-			}
-
-			nodeGroupIds = lo.Map(nodeGroups, func(v domain.NodeAuthGroup, i int) string {
-				return v.NodeID
-			})
-		}
-		if !slices.Contains(nodeGroupIds, nodeId) {
-			u.logger.Error("ValidateNodePerm failed", log.Any("node_group_ids", nodeGroupIds), log.Any("node_id", nodeId))
-			return &domain.ErrCodePermissionDenied
-		}
-	default:
+	access, err := u.access.CheckNodes(ctx, kbID, domain.ShareVisitor{AuthID: authId}, []string{nodeId})
+	if err != nil {
+		u.logger.Error("check node access failed", log.Error(err), log.String("node_id", nodeId))
 		return &domain.ErrCodeInternalError
+	}
+	if !access[nodeId].Visitable {
+		return &domain.ErrCodePermissionDenied
 	}
 	return nil
 }
@@ -415,6 +396,9 @@ func (u *NodeUsecase) convertMDToHTML(mdStr string) string {
 	return string(html)
 }
 
+// GetShareNodeList returns the published catalog for a signed-in visitor
+// (authId: enterprise-login user, 0 without one): nodes the visitor may see,
+// with the summary cleared where the visitor may not open the node.
 func (u *NodeUsecase) GetShareNodeList(ctx context.Context, kbId string, authId uint) ([]*shareV1.NodeListGroupNavResp, error) {
 
 	nodes, err := u.nodeRepo.GetNodeReleaseListByKBID(ctx, kbId)
@@ -422,7 +406,7 @@ func (u *NodeUsecase) GetShareNodeList(ctx context.Context, kbId string, authId 
 		return nil, err
 	}
 
-	nodeGroupIds, err := u.GetNodeIdsByAuthId(ctx, authId, consts.NodePermNameVisible)
+	e, err := u.access.Evaluator(ctx, kbId, domain.ShareVisitor{AuthID: authId})
 	if err != nil {
 		return nil, err
 	}
@@ -444,21 +428,7 @@ func (u *NodeUsecase) GetShareNodeList(ctx context.Context, kbId string, authId 
 		})
 	}
 
-	// O(1) auth group lookup
-	nodeGroupIdSet := lo.SliceToMap(nodeGroupIds, func(id string) (string, struct{}) {
-		return id, struct{}{}
-	})
-
-	for _, node := range nodes {
-		switch node.Permissions.Visible {
-		case consts.NodeAccessPermOpen:
-		case consts.NodeAccessPermPartial:
-			if _, ok := nodeGroupIdSet[node.ID]; !ok {
-				continue
-			}
-		default:
-			continue
-		}
+	for _, node := range visibleShareNodes(nodes, e) {
 		if idx, ok := navIndexMap[node.NavId]; ok {
 			result[idx].List = append(result[idx].List, *node)
 			result[idx].Count++
@@ -468,6 +438,23 @@ func (u *NodeUsecase) GetShareNodeList(ctx context.Context, kbId string, authId 
 	return result, nil
 }
 
+// visibleShareNodes keeps the nodes the visitor may see and clears the
+// summary of those it may not open.
+func visibleShareNodes(nodes []*domain.ShareNodeListItemResp, e *NodeAccessEvaluator) []*domain.ShareNodeListItemResp {
+	out := make([]*domain.ShareNodeListItemResp, 0, len(nodes))
+	for _, node := range nodes {
+		access := e.Access(node.ID, node.Permissions)
+		if !access.Visible {
+			continue
+		}
+		if !access.Visitable {
+			node.Meta.Summary = ""
+		}
+		out = append(out, node)
+	}
+	return out
+}
+
 func (u *NodeUsecase) GetNodeReleaseListByParentID(ctx context.Context, kbID, parentID string, authId uint) ([]*domain.ShareNodeDetailItem, error) {
 	// 一次性查询所有节点
 	allNodes, err := u.nodeRepo.GetNodeReleaseListByKBID(ctx, kbID)
@@ -475,23 +462,13 @@ func (u *NodeUsecase) GetNodeReleaseListByParentID(ctx context.Context, kbID, pa
 		return nil, err
 	}
 
-	nodeGroupIds, err := u.GetNodeIdsByAuthId(ctx, authId, consts.NodePermNameVisible)
+	e, err := u.access.Evaluator(ctx, kbID, domain.ShareVisitor{AuthID: authId})
 	if err != nil {
 		return nil, err
 	}
 
 	// 先过滤权限
-	visibleNodes := make([]*domain.ShareNodeListItemResp, 0)
-	for i, node := range allNodes {
-		switch node.Permissions.Visible {
-		case consts.NodeAccessPermOpen:
-			visibleNodes = append(visibleNodes, allNodes[i])
-		case consts.NodeAccessPermPartial:
-			if slices.Contains(nodeGroupIds, node.ID) {
-				visibleNodes = append(visibleNodes, allNodes[i])
-			}
-		}
-	}
+	visibleNodes := visibleShareNodes(allNodes, e)
 
 	// 构建父子关系映射
 	childrenMap := make(map[string][]*domain.ShareNodeListItemResp)

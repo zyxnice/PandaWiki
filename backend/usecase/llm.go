@@ -58,27 +58,52 @@ func NewLLMUsecase(config *config.Config, rag rag.RAGService, conversationRepo *
 	}
 }
 
+// BuildConversationMessageWithRAG builds the prompt for the last question of
+// the conversation within scope (the asker's documents and earlier
+// answers). It returns the messages, the documents in the prompt and the
+// sources to record with the answer.
 func (u *LLMUsecase) BuildConversationMessageWithRAG(
 	ctx context.Context,
 	conversationID string,
 	kbID string,
-	groupIDs []int,
+	scope *AnswerScope,
 	systemPrompt string,
-) ([]*schema.Message, []*domain.RankedNodeChunks, error) {
+) ([]*schema.Message, []*domain.RankedNodeChunks, *AnswerSources, error) {
 	messages := make([]*schema.Message, 0)
 	rankedNodes := make([]*domain.RankedNodeChunks, 0)
+	sources := NewAnswerSources()
 
 	msgs, err := u.conversationRepo.GetConversationMessagesByID(ctx, conversationID)
 	if err != nil {
 		u.logger.Error("get conversation messages failed", log.Error(err))
-		return nil, nil, errors.New("get conversation messages failed")
+		return nil, nil, nil, errors.New("get conversation messages failed")
 	}
 	if len(msgs) > 0 {
+		// earlier answers built from documents the asker may no longer use
+		// (or whose sources are unknown) are not fed back to the model; the
+		// others are (as history and for rewriting the question), so the
+		// new answer inherits their sources
+		history, err := scope.History(ctx, msgs)
+		if err != nil {
+			u.logger.Error("check history answers failed", log.Error(err))
+			return nil, nil, nil, errors.New("check history answers failed")
+		}
+		unusable := history.Unusable
+		sources = history.Inherited
+		groupIDs, err := scope.GroupIDs(ctx)
+		if err != nil {
+			u.logger.Error("get auth groupIds failed", log.Error(err))
+			return nil, nil, nil, errors.New("failed to get auth groupIds")
+		}
 		historyMessages := make([]*schema.Message, 0)
 		for _, msg := range msgs {
 			switch msg.Role {
 			case schema.Assistant:
-				historyMessages = append(historyMessages, schema.AssistantMessage(msg.Content, nil))
+				content := msg.Content
+				if unusable[msg.ID] {
+					content = domain.UnavailableAnswerContent
+				}
+				historyMessages = append(historyMessages, schema.AssistantMessage(content, nil))
 			case schema.User:
 				content := u.formatMessageWithImages(msg.Content, msg.ImagePaths)
 				historyMessages = append(historyMessages, schema.UserMessage(content))
@@ -108,7 +133,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 			kb, err := u.kbRepo.GetKnowledgeBaseByID(ctx, kbID)
 			if err != nil {
 				u.logger.Error("get kb failed", log.Error(err))
-				return nil, nil, errors.New("get kb failed")
+				return nil, nil, nil, errors.New("get kb failed")
 			}
 			rewrittenQuery, rankedNodes, err = u.GetRankNodes(ctx, GetRankNodesRequest{
 				DatasetID:           kb.DatasetID,
@@ -119,8 +144,14 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 			})
 			if err != nil {
 				u.logger.Error("get rank nodes failed", log.Error(err))
-				return nil, nil, errors.New("get rank nodes failed")
+				return nil, nil, nil, errors.New("get rank nodes failed")
 			}
+			rankedNodes, err = scope.RankedNodes(ctx, rankedNodes)
+			if err != nil {
+				u.logger.Error("check rank nodes access failed", log.Error(err))
+				return nil, nil, nil, errors.New("get rank nodes failed")
+			}
+			sources.AddRanked(rankedNodes)
 			documents := domain.FormatNodeChunks(rankedNodes, kb.AccessSettings.BaseURL)
 			u.logger.Debug("documents", log.String("documents", documents))
 
@@ -131,12 +162,12 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 			})
 			if err != nil {
 				u.logger.Error("format messages failed", log.Error(err))
-				return nil, nil, errors.New("format messages failed")
+				return nil, nil, nil, errors.New("format messages failed")
 			}
 			messages = slices.Insert(formattedMessages, 1, historyMessages[:len(historyMessages)-1]...)
 		}
 	}
-	return messages, rankedNodes, nil
+	return messages, rankedNodes, sources, nil
 }
 
 func (u *LLMUsecase) ChatWithAgent(
@@ -499,6 +530,7 @@ func (u *LLMUsecase) GetRankNodes(ctx context.Context, req GetRankNodesRequest) 
 						NodeSummary:   docNode.Meta.Summary,
 						NodeEmoji:     docNode.Meta.Emoji,
 						NodePathNames: docNode.PathNames,
+						NodePathIDs:   docNode.PathIDs,
 						Chunks:        []*domain.NodeContentChunk{record},
 					}
 					rankedNodes = append(rankedNodes, rankNodeChunk)

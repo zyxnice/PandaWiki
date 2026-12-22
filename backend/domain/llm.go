@@ -132,7 +132,11 @@ func FormatNodeChunks(nodeChunks []*RankedNodeChunks, baseURL string) string {
 	documents := make([]string, 0)
 	for _, result := range nodeChunks {
 		document := strings.Builder{}
-		fmt.Fprintf(&document, "<document>\nID: %s\n标题: %s\nURL: %s\n内容:\n", result.NodeID, result.NodeName, result.GetURL(baseURL))
+		if result.HideSource {
+			document.WriteString("<document>\n内容:\n")
+		} else {
+			fmt.Fprintf(&document, "<document>\nID: %s\n标题: %s\nURL: %s\n内容:\n", result.NodeID, result.NodeName, result.GetURL(baseURL))
+		}
 		for _, chunk := range result.Chunks {
 			// Process content to add baseURL prefix to static-file URLs
 			processedContent := processContentWithBaseURL(chunk.Content, baseURL)

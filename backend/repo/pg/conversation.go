@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/samber/lo"
 	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/domain"
@@ -301,6 +302,74 @@ func (r *ConversationRepository) GetConversationCountByAppType(ctx context.Conte
 	}
 	for _, rrow := range rows {
 		result[domain.AppType(rrow.AppType)] = rrow.Count
+	}
+	return result, nil
+}
+
+// GetConversationWithAppType returns the conversation id of kbID together
+// with the type of the app it was started from (gorm.ErrRecordNotFound
+// when there is no such conversation in kbID).
+func (r *ConversationRepository) GetConversationWithAppType(ctx context.Context, kbID, conversationID string) (*domain.Conversation, domain.AppType, error) {
+	var row struct {
+		domain.Conversation
+		AppType domain.AppType `gorm:"column:app_type"`
+	}
+	if err := r.db.WithContext(ctx).
+		Model(&domain.Conversation{}).
+		Joins("LEFT JOIN apps ON apps.id = conversations.app_id").
+		Select("conversations.*, apps.type AS app_type").
+		Where("conversations.id = ? AND conversations.kb_id = ?", conversationID, kbID).
+		Take(&row).Error; err != nil {
+		return nil, 0, err
+	}
+	return &row.Conversation, row.AppType, nil
+}
+
+// CreateAnswerMessage saves an assistant answer, its references and the
+// documents it was built from in one transaction. sources may be empty:
+// the answer then has no recorded sources and counts as of unknown origin
+// (like answers written before sources were recorded); an answer built from
+// no document is recorded with one domain.NoSourceNodeID row instead.
+func (r *ConversationRepository) CreateAnswerMessage(ctx context.Context, message *domain.ConversationMessage, references []*domain.ConversationReference, sources []*domain.ConversationMessageSource) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(message).Error; err != nil {
+			return err
+		}
+		if len(references) > 0 {
+			if err := tx.Create(references).Error; err != nil {
+				return err
+			}
+		}
+		if len(sources) == 0 {
+			return nil
+		}
+		return tx.Create(sources).Error
+	})
+}
+
+// GetMessageSources returns the recorded sources of each of the given
+// assistant messages. A message without recorded sources (unknown origin)
+// is absent; one that used no document maps to an empty slice (its
+// domain.NoSourceNodeID row is not returned).
+func (r *ConversationRepository) GetMessageSources(ctx context.Context, messageIDs []string) (map[string][]domain.ConversationMessageSource, error) {
+	result := make(map[string][]domain.ConversationMessageSource)
+	for _, chunk := range lo.Chunk(lo.Uniq(messageIDs), mysqlBatchSize) {
+		var rows []domain.ConversationMessageSource
+		if err := r.db.WithContext(ctx).
+			Model(&domain.ConversationMessageSource{}).
+			Select("message_id, node_id, title_shown").
+			Where("message_id IN ?", chunk).
+			Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, s := range rows {
+			if _, ok := result[s.MessageID]; !ok {
+				result[s.MessageID] = []domain.ConversationMessageSource{}
+			}
+			if s.NodeID != domain.NoSourceNodeID {
+				result[s.MessageID] = append(result[s.MessageID], s)
+			}
+		}
 	}
 	return result, nil
 }

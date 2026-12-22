@@ -58,7 +58,14 @@ func (h *ShareNavHandler) ShareNavList(c echo.Context) error {
 		return h.NewResponseWithError(c, "validate request failed", err)
 	}
 
-	navs, err := h.usecase.GetReleaseList(c.Request().Context(), req.KbId)
+	// the login was checked for the knowledge base of the X-KB-ID header:
+	// the kb_id parameter must name the same one
+	kbID := c.Request().Header.Get("X-KB-ID")
+	if req.KbId != kbID {
+		return h.NewResponseWithError(c, "kb_id does not match the knowledge base", nil)
+	}
+
+	navs, err := h.usecase.GetReleaseList(c.Request().Context(), kbID)
 	if err != nil {
 		return h.NewResponseWithError(c, "failed to get nav list", err)
 	}

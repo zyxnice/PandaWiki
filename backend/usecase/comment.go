@@ -17,6 +17,7 @@ import (
 )
 
 type CommentUsecase struct {
+	access      *ShareAccessUsecase
 	logger      *log.Logger
 	CommentRepo *pg.CommentRepository
 	NodeRepo    *pg.NodeRepository
@@ -25,8 +26,9 @@ type CommentUsecase struct {
 }
 
 func NewCommentUsecase(commentRepo *pg.CommentRepository, logger *log.Logger,
-	nodeRepo *pg.NodeRepository, ipRepo *ipdb.IPAddressRepo, authRepo *pg.AuthRepo) *CommentUsecase {
+	nodeRepo *pg.NodeRepository, ipRepo *ipdb.IPAddressRepo, authRepo *pg.AuthRepo, access *ShareAccessUsecase) *CommentUsecase {
 	return &CommentUsecase{
+		access:      access,
 		logger:      logger.WithModule("usecase.comment"),
 		CommentRepo: commentRepo,
 		NodeRepo:    nodeRepo,
@@ -35,17 +37,27 @@ func NewCommentUsecase(commentRepo *pg.CommentRepository, logger *log.Logger,
 	}
 }
 
+// canComment reports whether the visitor may read and write the comments
+// of nodeID: the node must be a node of kbID that the visitor may open.
+func (u *CommentUsecase) canComment(ctx context.Context, kbID, nodeID string, authID uint) error {
+	access, err := u.access.CheckNodes(ctx, kbID, domain.ShareVisitor{AuthID: authID}, []string{nodeID})
+	if err != nil {
+		return err
+	}
+	if !access[nodeID].Visitable {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// CreateComment saves a comment of a signed-in visitor (userID: enterprise
+// login user, 0 without one) on a node of KbID that the visitor may open.
 func (u *CommentUsecase) CreateComment(ctx context.Context, commentReq *domain.CommentReq, KbID string, remoteIP string,
 	status domain.CommentStatus, userID uint) (string, error) {
-	// node
-	node, err := u.NodeRepo.GetNodeByID(ctx, commentReq.NodeID)
-	if err != nil {
+	// the node id comes from the request: it must be a node of the
+	// knowledge base of the X-KB-ID header that the visitor may open
+	if err := u.canComment(ctx, KbID, commentReq.NodeID, userID); err != nil {
 		return "", err
-	}
-	// the node id comes from the request: it must belong to the knowledge
-	// base of the X-KB-ID header
-	if node.KBID != KbID {
-		return "", gorm.ErrRecordNotFound
 	}
 
 	// 构造结构体给下方数据库进行插入
@@ -79,7 +91,12 @@ func (u *CommentUsecase) CreateComment(ctx context.Context, commentReq *domain.C
 	return CommentStr, nil
 }
 
-func (u *CommentUsecase) GetCommentListByNodeID(ctx context.Context, kbID, nodeID string) (*domain.PaginatedResult[[]*domain.ShareCommentListItem], error) {
+// GetCommentListByNodeID returns the comments of a node of kbID that the
+// visitor (authID: enterprise login user, 0 without one) may open.
+func (u *CommentUsecase) GetCommentListByNodeID(ctx context.Context, kbID, nodeID string, authID uint) (*domain.PaginatedResult[[]*domain.ShareCommentListItem], error) {
+	if err := u.canComment(ctx, kbID, nodeID, authID); err != nil {
+		return nil, err
+	}
 	comments, total, err := u.CommentRepo.GetCommentList(ctx, kbID, nodeID)
 	if err != nil {
 		return nil, err

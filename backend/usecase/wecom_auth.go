@@ -412,9 +412,11 @@ func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, st
 // RedeemShareTicket finishes, on the knowledge base's own domain, a login
 // that ShareCallback handed over with a ticket. hostKbID is the knowledge
 // base of the domain the request came to (X-KB-ID, set by the proxy from
-// the host) and nonce the cookie set there when the login started. It
-// returns the access record to put in the session and where to go.
-func (u *WecomAuthUsecase) RedeemShareTicket(ctx context.Context, hostKbID, ticket, nonce string) (*domain.Auth, string, error) {
+// the host), host that domain (with the port unless the default one) and
+// nonce the cookie set there when the login started. The ticket is valid
+// only on the origin it was issued for. It returns the access record to put
+// in the session and where to go.
+func (u *WecomAuthUsecase) RedeemShareTicket(ctx context.Context, hostKbID, host, ticket, nonce string) (*domain.Auth, string, error) {
 	if !u.Enabled() {
 		return nil, "", ErrWecomDisabled
 	}
@@ -432,8 +434,9 @@ func (u *WecomAuthUsecase) RedeemShareTicket(ctx context.Context, hostKbID, tick
 	if err := json.Unmarshal([]byte(raw), &t); err != nil {
 		return nil, "", ErrWecomInvalidState
 	}
-	if !nonceMatches(t.Nonce, nonce) || hostKbID == "" || hostKbID != t.KbID {
-		u.logger.Warn("wecom ticket refused", log.String("kb_id", t.KbID), log.String("host_kb_id", hostKbID))
+	if !nonceMatches(t.Nonce, nonce) || hostKbID == "" || hostKbID != t.KbID || !originHasHost(t.Origin, host) {
+		u.logger.Warn("wecom ticket refused", log.String("kb_id", t.KbID), log.String("host_kb_id", hostKbID),
+			log.String("origin", t.Origin), log.String("host", host))
 		return nil, "", ErrWecomInvalidState
 	}
 	if _, err := u.kbUsesWecom(ctx, t.KbID); err != nil {
@@ -830,6 +833,24 @@ func (u *WecomAuthUsecase) takeState(ctx context.Context, state, kind string) (*
 		return nil, ErrWecomInvalidState
 	}
 	return &st, nil
+}
+
+// originHasHost reports whether host (as in a Host header) is the host of
+// origin ("https://name[:port]"). Only the host is compared: behind the
+// TLS-terminating load balancer the scheme of the request is not known.
+func originHasHost(origin, host string) bool {
+	o, err := url.Parse(origin)
+	if err != nil || o.Host == "" || host == "" {
+		return false
+	}
+	h := strings.ToLower(host)
+	switch {
+	case o.Scheme == "https" && strings.HasSuffix(h, ":443"):
+		h = strings.TrimSuffix(h, ":443")
+	case o.Scheme == "http" && strings.HasSuffix(h, ":80"):
+		h = strings.TrimSuffix(h, ":80")
+	}
+	return h == strings.ToLower(o.Host)
 }
 
 func (u *WecomAuthUsecase) sameOrigin(raw, origin string) bool {

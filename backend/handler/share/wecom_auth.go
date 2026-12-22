@@ -190,12 +190,25 @@ func (h *ShareWecomAuthHandler) ShareTicket(c echo.Context) error {
 		nonce = ck.Value
 	}
 	c.SetCookie(h.kbTicketCookie("", -1))
-	auth, redirectURL, err := h.usecase.RedeemShareTicket(c.Request().Context(), c.Request().Header.Get("X-KB-ID"), c.QueryParam("ticket"), nonce)
+	auth, redirectURL, err := h.usecase.RedeemShareTicket(c.Request().Context(), c.Request().Header.Get("X-KB-ID"), requestHost(c.Request()), c.QueryParam("ticket"), nonce)
 	if err != nil {
 		h.logger.Warn("wecom kb ticket failed", log.Error(err))
 		return c.HTML(http.StatusForbidden, wecomErrorPage(userMessage(err), "/auth/login"))
 	}
 	return h.startKBSession(c, auth, redirectURL)
+}
+
+// requestHost is the domain the browser asked for. The api is reached
+// through Caddy (which sets X-Forwarded-Host from the Host it received and
+// drops one sent by the client) and the front-end app, whose fetch replaces
+// Host with the api's address; so X-Forwarded-Host comes first (its first
+// value), Host when there is none (direct access).
+func requestHost(r *http.Request) string {
+	if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
+		first, _, _ := strings.Cut(fh, ",")
+		return strings.TrimSpace(first)
+	}
+	return r.Host
 }
 
 // startKBSession puts the WeCom access record in a new session on the

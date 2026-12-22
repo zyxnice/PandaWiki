@@ -402,12 +402,16 @@ func TestWecomShareLoginOnOwnDomain(t *testing.T) {
 	if cookieNamed(rec.Result().Cookies(), domain.SessionName) != nil {
 		t.Fatal("session set on the callback domain")
 	}
-	redeem := func(ticket, kb string, ck *http.Cookie) *httptest.ResponseRecorder {
+	// the browser asked for host; Caddy passes it on as X-Forwarded-Host
+	redeemOn := func(host, ticket, kb string, ck *http.Cookie) *httptest.ResponseRecorder {
 		var cks []*http.Cookie
 		if ck != nil {
 			cks = []*http.Cookie{ck}
 		}
-		return do(e, http.MethodGet, usecase.WecomShareTicketPath+"?ticket="+ticket, "", map[string]string{"X-KB-ID": kb}, cks)
+		return do(e, http.MethodGet, usecase.WecomShareTicketPath+"?ticket="+ticket, "", map[string]string{"X-KB-ID": kb, "X-Forwarded-Host": host}, cks)
+	}
+	redeem := func(ticket, kb string, ck *http.Cookie) *httptest.ResponseRecorder {
+		return redeemOn("wiki-b.example.com", ticket, kb, ck)
 	}
 	noSession := func(name string, rec *httptest.ResponseRecorder) {
 		t.Helper()
@@ -424,6 +428,19 @@ func TestWecomShareLoginOnOwnDomain(t *testing.T) {
 	authURL, ticketCk, _ = start(tKBBURL + "/node/1")
 	loc, _ = url.Parse(callback(authURL, "c-zhangsan").Header().Get("Location"))
 	noSession("ticket on another knowledge base", redeem(loc.Query().Get("ticket"), tKB, ticketCk))
+
+	// another domain of the same knowledge base, or no forwarded host: refused
+	for _, host := range []string{"wiki-b2.example.com", "wiki-b.example.com:8443", ""} {
+		authURL, ticketCk, _ = start(tKBBURL + "/node/1")
+		loc, _ = url.Parse(callback(authURL, "c-zhangsan").Header().Get("Location"))
+		noSession("ticket on host "+host, redeemOn(host, loc.Query().Get("ticket"), tKBB, ticketCk))
+	}
+	// the same host, written differently: accepted
+	authURL, ticketCk, _ = start(tKBBURL + "/node/1")
+	loc, _ = url.Parse(callback(authURL, "c-zhangsan").Header().Get("Location"))
+	if rec := redeemOn("WIKI-B.example.com:443, proxy.internal", loc.Query().Get("ticket"), tKBB, ticketCk); rec.Code != http.StatusFound {
+		t.Fatalf("ticket on the same host with port and case: %d %s", rec.Code, rec.Body.String())
+	}
 
 	// a callback state cannot be used twice, an outsider gets no ticket
 	authURL, _, _ = start(tKBBURL + "/node/1")

@@ -31,12 +31,11 @@ func TestLoginCaptchaUsesRealClientIP(t *testing.T) {
 	e.POST("/login", func(c echo.Context) error {
 		ip := c.RealIP()
 		account := c.QueryParam("account")
-		attempt, err := limiter.Reserve(c.Request().Context(), ip, account)
+		attempt, err := limiter.Reserve(c.Request().Context(), ip, account, false)
 		if err != nil {
 			return err
 		}
-		if attempt.NeedsCaptcha() {
-			_ = attempt.Release(c.Request().Context())
+		if attempt.Refused() {
 			return c.String(http.StatusTooManyRequests, "captcha")
 		}
 		// wrong password every time: the attempt stays counted

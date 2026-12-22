@@ -19,7 +19,6 @@ import (
 	"github.com/chaitin/panda-wiki/mq"
 	"github.com/chaitin/panda-wiki/pkg/anydoc"
 	"github.com/chaitin/panda-wiki/store/cache"
-	"github.com/chaitin/panda-wiki/utils"
 )
 
 // A parse result and an export task belong to the knowledge base they were
@@ -70,10 +69,9 @@ func NewCrawlerUsecase(logger *log.Logger, mqConsumer mq.MQConsumer, cache *cach
 }
 
 func (u *CrawlerUsecase) ParseUrl(ctx context.Context, req *v1.CrawlerParseReq) (*v1.CrawlerParseResp, error) {
-	id := utils.GetFileNameWithoutExt(req.Key)
-	if !utils.IsUUID(id) {
-		id = uuid.New().String()
-	}
+	// The parse id is always generated here (never taken from the request),
+	// so a parse of one knowledge base cannot reuse another one's id.
+	id := uuid.New().String()
 
 	// 文件类型的解析会先走上传接口
 	if req.CrawlerSource.Type() == consts.CrawlerSourceTypeFile {
@@ -225,7 +223,13 @@ func (u *CrawlerUsecase) ScrapeGetResult(ctx context.Context, taskId string) (*v
 	if err != nil {
 		return nil, err
 	}
-	switch taskRes.Data[0].Status {
+	// use the entry of the requested task only, never just the first one
+	i := slices.IndexFunc(taskRes.Data, func(d anydoc.TaskItem) bool { return d.TaskId == taskId })
+	if i < 0 {
+		return nil, fmt.Errorf("crawler returned no result for task %s", taskId)
+	}
+	task := taskRes.Data[i]
+	switch task.Status {
 	case anydoc.StatusPending, anydoc.StatusInProgress:
 		return &v1.CrawlerResultResp{
 			Status: consts.CrawlerStatusPending,
@@ -234,10 +238,10 @@ func (u *CrawlerUsecase) ScrapeGetResult(ctx context.Context, taskId string) (*v
 	case anydoc.StatusFailed:
 		return &v1.CrawlerResultResp{
 			Status: consts.CrawlerStatusFailed,
-		}, fmt.Errorf("file crawl failed: %s", taskRes.Data[0].Err)
+		}, fmt.Errorf("file crawl failed: %s", task.Err)
 
 	case anydoc.StatusCompleted:
-		fileBytes, err := u.anydocClient.DownloadDoc(ctx, taskRes.Data[0].Markdown)
+		fileBytes, err := u.anydocClient.DownloadDoc(ctx, task.Markdown)
 		if err != nil {
 			return nil, err
 		}
@@ -247,10 +251,12 @@ func (u *CrawlerUsecase) ScrapeGetResult(ctx context.Context, taskId string) (*v
 		}, nil
 
 	default:
-		return nil, fmt.Errorf("unsupported task status : %s", taskRes.Data[0].Status)
+		return nil, fmt.Errorf("unsupported task status : %s", task.Status)
 	}
 }
 
+// ScrapeGetResults returns the results of the requested tasks only: entries
+// the crawler returns for other tasks are neither downloaded nor returned.
 func (u *CrawlerUsecase) ScrapeGetResults(ctx context.Context, taskIds []string) (*v1.CrawlerResultsResp, error) {
 	taskRes, err := u.anydocClient.TaskList(ctx, taskIds)
 	if err != nil {
@@ -259,8 +265,13 @@ func (u *CrawlerUsecase) ScrapeGetResults(ctx context.Context, taskIds []string)
 
 	list := make([]v1.CrawlerResultItem, 0)
 	status := consts.CrawlerStatusCompleted
-	for i, data := range taskRes.Data {
-		if slices.Contains([]anydoc.Status{anydoc.StatusPending, anydoc.StatusInProgress}, taskRes.Data[i].Status) {
+	seen := make(map[string]bool, len(taskIds))
+	for _, data := range taskRes.Data {
+		if !slices.Contains(taskIds, data.TaskId) || seen[data.TaskId] {
+			continue
+		}
+		seen[data.TaskId] = true
+		if slices.Contains([]anydoc.Status{anydoc.StatusPending, anydoc.StatusInProgress}, data.Status) {
 			status = consts.CrawlerStatusPending
 		}
 
@@ -269,8 +280,8 @@ func (u *CrawlerUsecase) ScrapeGetResults(ctx context.Context, taskIds []string)
 			return nil, err
 		}
 		list = append(list, v1.CrawlerResultItem{
-			TaskId:  taskRes.Data[i].TaskId,
-			Status:  consts.CrawlerStatus(taskRes.Data[i].Status),
+			TaskId:  data.TaskId,
+			Status:  consts.CrawlerStatus(data.Status),
 			Content: string(fileBytes),
 		})
 	}

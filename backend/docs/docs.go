@@ -9171,6 +9171,7 @@ const docTemplate = `{
             "properties": {
                 "task_ids": {
                     "type": "array",
+                    "minItems": 1,
                     "items": {
                         "type": "string"
                     }

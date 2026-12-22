@@ -3068,6 +3068,7 @@ definitions:
       task_ids:
         items:
           type: string
+        minItems: 1
         type: array
     required:
     - task_ids

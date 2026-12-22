@@ -2,6 +2,8 @@ package v1
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	gocap "github.com/ackcoder/go-cap"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-playground/validator"
 	"github.com/labstack/echo/v4"
@@ -38,10 +41,14 @@ type fakeVerifier struct {
 	calls   atomic.Int64
 	barrier chan struct{}
 	err     error // returned instead of a result when set
+	panics  bool
 }
 
 func (f *fakeVerifier) VerifyUserAndGenerateToken(_ context.Context, req v1.LoginReq) (string, error) {
 	f.calls.Add(1)
+	if f.panics {
+		panic("verifier broke")
+	}
 	if f.barrier != nil {
 		<-f.barrier
 	}
@@ -58,8 +65,38 @@ type loginEnv struct {
 	t        *testing.T
 	mr       *miniredis.Miniredis
 	e        *echo.Echo
+	h        *UserHandler
 	verifier *fakeVerifier
 	cfg      *config.Config
+	captcha  *gatedStorage
+}
+
+// gatedStorage is the login captcha's token store. Tests mint valid
+// tokens with validToken, and checks of tokens with the id "held" wait
+// for the gate (and then fail).
+type gatedStorage struct {
+	*gocap.MemoryStorage
+	gate chan struct{}
+	held atomic.Int64
+}
+
+func (g *gatedStorage) GetToken(ctx context.Context, key string, isGetDel ...bool) (int64, bool) {
+	if strings.HasPrefix(key, "held:") {
+		g.held.Add(1)
+		<-g.gate
+	}
+	return g.MemoryStorage.GetToken(ctx, key, isGetDel...)
+}
+
+var tokenSeq atomic.Int64
+
+// validToken returns a token the login captcha accepts once (as if the
+// challenge had been solved).
+func (l *loginEnv) validToken() string {
+	id, secret := fmt.Sprintf("id%d", tokenSeq.Add(1)), "solved"
+	sum := sha256.Sum256([]byte(secret))
+	_ = l.captcha.SetToken(context.Background(), id+":"+hex.EncodeToString(sum[:]), time.Now().Add(time.Minute).Unix())
+	return id + ":" + secret
 }
 
 func newLoginEnv(t *testing.T) *loginEnv {
@@ -75,17 +112,18 @@ func newLoginEnv(t *testing.T) *loginEnv {
 	e.IPExtractor = echo.ExtractIPDirect() // the peer address is the client here
 	e.Validator = structValidator{validator.New()}
 	f := &fakeVerifier{}
+	store := &gatedStorage{MemoryStorage: gocap.NewMemoryStorage(), gate: make(chan struct{})}
 	h := &UserHandler{
 		BaseHandler:  handler.NewBaseHandler(e, logger, cfg, nil, nil, captcha.NewCaptcha()),
 		logger:       logger,
 		config:       cfg,
 		rateLimiter:  ratelimit.NewRateLimiter(logger, c),
 		verifier:     f,
-		loginCaptcha: captcha.NewLoginCaptcha(),
+		loginCaptcha: &captcha.Captcha{Cap: gocap.New(gocap.WithStorage(store))},
 		verifySlots:  newVerifySlots(),
 	}
 	e.POST("/login", h.Login)
-	return &loginEnv{t: t, mr: mr, e: e, verifier: f, cfg: cfg}
+	return &loginEnv{t: t, mr: mr, e: e, h: h, verifier: f, cfg: cfg, captcha: store}
 }
 
 func (l *loginEnv) login(ip, account, password, captchaToken string) (int, domain.PWResponse) {
@@ -334,9 +372,15 @@ func TestLoginCheckErrorKeepsAttempt(t *testing.T) {
 // with failures from ip.
 func (l *loginEnv) counters(ip string) [2]string {
 	l.t.Helper()
-	total, _ := l.mr.Get("login_fail_ip:" + ip)
-	fields, _ := l.mr.HKeys("login_fail_ip_accts:" + ip)
-	return [2]string{total, fmt.Sprint(len(fields))}
+	total := l.mr.HGet("login_try_ip:"+ip, "n")
+	fields, _ := l.mr.HKeys("login_try_ip_accts:" + ip)
+	accounts := 0
+	for _, f := range fields {
+		if strings.HasPrefix(f, "a:") {
+			accounts++
+		}
+	}
+	return [2]string{total, fmt.Sprint(accounts)}
 }
 
 // Waiting for a password check slot stops when the request is cancelled.
@@ -360,5 +404,103 @@ func TestVerifySlotWaitHonoursCancel(t *testing.T) {
 	h.releaseVerifySlot()
 	if err := h.acquireVerifySlot(context.Background()); err != nil {
 		t.Fatal("slot not returned")
+	}
+}
+
+// A successful login clears the account while other requests on it are
+// still in flight; when those finish they must not lower the new count:
+// afterwards at most AccountCaptchaThreshold attempts without a captcha
+// get their password checked.
+func TestLoginInFlightAttemptsAfterSuccessfulLogin(t *testing.T) {
+	l := newLoginEnv(t)
+	for i := 0; i < ratelimit.AccountCaptchaThreshold; i++ {
+		l.login(fmt.Sprintf("198.51.100.%d:1000", 100+i), "admin", "guess", "")
+	}
+	// requests with an invalid token, held while the token is checked
+	const held = 10
+	var wg sync.WaitGroup
+	for i := 0; i < held; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			l.login(fmt.Sprintf("198.51.100.%d:1000", 120+i), "admin", "guess", "held:x")
+		}()
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for l.captcha.held.Load() < held && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, resp := l.login("203.0.113.60:1000", "admin", "right", l.validToken()); !resp.Success {
+		t.Fatalf("administrator login: %+v", resp)
+	}
+	before := l.verifier.calls.Load()
+	next := 140
+	guess := func() {
+		l.login(fmt.Sprintf("198.51.100.%d:1000", next), "admin", "guess", "")
+		next++
+	}
+	for i := 0; i < ratelimit.AccountCaptchaThreshold; i++ {
+		guess()
+	}
+	close(l.captcha.gate)
+	wg.Wait()
+	for i := 0; i < 20; i++ {
+		guess()
+	}
+	if got := l.verifier.calls.Load() - before; got > ratelimit.AccountCaptchaThreshold {
+		t.Fatalf("%d passwords checked without a captcha after the reset, want at most %d", got, ratelimit.AccountCaptchaThreshold)
+	}
+}
+
+// 10 attempts in total from one address: with 9 failures (with captchas,
+// on one account) already counted, a burst of requests without a captcha
+// on different accounts gets one password check.
+func TestLoginConcurrentAddressTotal(t *testing.T) {
+	l := newLoginEnv(t)
+	const ip = "198.51.100.88:1000"
+	for i := 0; i < ratelimit.IPCaptchaFailures-1; i++ {
+		l.login(ip, "zhangsan", "guess", l.validToken())
+	}
+	before := l.verifier.calls.Load()
+	if before != ratelimit.IPCaptchaFailures-1 {
+		t.Fatalf("%d of %d attempts with a captcha checked", before, ratelimit.IPCaptchaFailures-1)
+	}
+	l.verifier.barrier = make(chan struct{})
+	const n = 50
+	var answered atomic.Int64
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			l.login(ip, fmt.Sprintf("user%d", i), "guess", "")
+			answered.Add(1)
+		}()
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for answered.Load()+l.verifier.calls.Load()-before < n && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(l.verifier.barrier)
+	wg.Wait()
+	if got := l.verifier.calls.Load() - before; got > 1 {
+		t.Fatalf("%d of %d concurrent requests had their password checked, want at most 1", got, n)
+	}
+}
+
+// A panic in the password check returns the check slot, and the attempt
+// stays counted as a failure.
+func TestLoginPanicReturnsSlot(t *testing.T) {
+	l := newLoginEnv(t)
+	l.verifier.panics = true
+	func() {
+		defer func() { _ = recover() }()
+		l.login("203.0.113.8:1000", "admin", "guess", "")
+	}()
+	if n := len(l.h.verifySlots); n != 0 {
+		t.Fatalf("%d check slots still taken after the panic", n)
+	}
+	if c := l.counters("203.0.113.8"); c[0] != "1" {
+		t.Fatalf("attempt not counted after the panic: %v", c)
 	}
 }

@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"runtime"
 	"time"
@@ -60,6 +61,19 @@ func (h *UserHandler) acquireVerifySlot(ctx context.Context) error {
 }
 
 func (h *UserHandler) releaseVerifySlot() { <-h.verifySlots }
+
+var errVerifyBusy = errors.New("password checks busy")
+
+// checkPassword checks the password in one of the bounded slots (bcrypt is
+// CPU heavy): waiting is bounded and stops when the request is cancelled.
+// The slot is returned even if the check panics.
+func (h *UserHandler) checkPassword(ctx context.Context, req v1.LoginReq) (string, error) {
+	if err := h.acquireVerifySlot(ctx); err != nil {
+		return "", fmt.Errorf("%w: %w", errVerifyBusy, err)
+	}
+	defer h.releaseVerifySlot()
+	return h.verifier.VerifyUserAndGenerateToken(ctx, req)
+}
 
 // loginVerifier checks the credentials of a login (UserUsecase).
 type loginVerifier interface {
@@ -160,11 +174,17 @@ func (h *UserHandler) Login(c echo.Context) error {
 		h.logger.Error("login limiter unavailable", log.Error(err))
 		return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{Success: false, Message: "登录服务暂时不可用，请稍后重试"})
 	}
+	// Only a captcha token that validates counts as "with captcha"; the
+	// token is single use either way.
+	captchaVerified := req.CaptchaToken != "" && h.loginCaptcha.ValidateToken(ctx, req.CaptchaToken)
 	// Count the attempt before anything else (see ratelimit.Reserve):
 	// concurrent requests cannot all slip through on the same old count.
-	attempt, err := h.rateLimiter.Reserve(ctx, ip, req.Account)
+	attempt, err := h.rateLimiter.Reserve(ctx, ip, req.Account, captchaVerified)
 	if err != nil {
 		return unavailable(err)
+	}
+	if attempt.Refused() {
+		return c.JSON(http.StatusOK, domain.ErrCodeCaptchaRequired) // not counted
 	}
 	// releases must not depend on the request still being alive
 	release := func(f func(context.Context) error) {
@@ -174,33 +194,30 @@ func (h *UserHandler) Login(c echo.Context) error {
 			h.logger.Error("release login attempt failed", log.Error(err))
 		}
 	}
-	if attempt.NeedsCaptcha() && (req.CaptchaToken == "" || !h.loginCaptcha.ValidateToken(ctx, req.CaptchaToken)) {
-		release(attempt.Release) // refused before the password was checked
-		return c.JSON(http.StatusOK, domain.ErrCodeCaptchaRequired)
-	}
 
-	// bcrypt is CPU heavy: only a few checks run at once; the others wait
-	// a bounded time, and stop waiting when the request is cancelled.
-	if err := h.acquireVerifySlot(ctx); err != nil {
+	token, err := h.checkPassword(ctx, req)
+	if errors.Is(err, errVerifyBusy) {
 		release(attempt.Release) // the password was not checked
 		h.logger.Warn("login refused: password checks busy", "ip", ip, log.Error(err))
 		return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{Success: false, Message: "登录请求过多，请稍后重试"})
 	}
-	token, err := h.verifier.VerifyUserAndGenerateToken(ctx, req)
-	h.releaseVerifySlot()
 	if err != nil {
 		// The attempt stays counted for every error, not only a wrong
 		// password: a database failure or a cancelled request may have
 		// happened after the password was compared, and taking the attempt
 		// back would let a client that cancels on purpose guess for free.
-		// The counters expire on their own (1 h / 24 h); the worst case is
-		// a captcha for the next attempt, never a lockout.
+		// Only a wrong account or password extends the counters' expiry;
+		// otherwise they expire as planned (1 h / 24 h after they were
+		// created or last extended). The worst case is a captcha for the
+		// next attempt, never a lockout. (A panic in the check also keeps
+		// the attempt counted.)
 		if !errors.Is(err, domain.ErrInvalidCredentials) {
 			h.logger.Error("login check failed", "ip", ip, log.Error(err))
 			return unavailable(err)
 		}
+		release(attempt.Failed)
 		h.logger.Info("login failed", "ip", ip, log.Error(err))
-		attempt.LogIfAddressNeedsCaptcha()
+		attempt.LogIfAddressNeedsCaptcha(ip)
 		resp := domain.PWResponse{Success: false, Message: "用户名或密码错误"}
 		if attempt.NextNeedsCaptcha() {
 			resp.Code = domain.ErrCodeCaptchaRequired.Code // the next attempt needs the captcha

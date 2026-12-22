@@ -41,7 +41,7 @@ type CrawlerResultResp struct {
 }
 
 type CrawlerResultsReq struct {
-	TaskIds []string `json:"task_ids"  validate:"required"`
+	TaskIds []string `json:"task_ids"  validate:"required,min=1,dive,required"`
 }
 
 type CrawlerResultsResp struct {

@@ -1669,6 +1669,7 @@ export interface V1CrawlerResultResp {
 }
 
 export interface V1CrawlerResultsReq {
+  /** @minItems 1 */
   task_ids: string[];
 }
 

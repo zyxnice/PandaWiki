@@ -121,20 +121,24 @@ func (a *app) exercise() {
 	// need a captcha; an account's success resets that account only
 	fail := func(ip, acct string) {
 		t.Helper()
-		if _, err := a.limit.Reserve(ctx, ip, acct); err != nil { // counted, never released
+		at, err := a.limit.Reserve(ctx, ip, acct, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := at.Failed(ctx); err != nil { // stays counted
 			t.Fatal(err)
 		}
 	}
 	needs := func(ip, acct string) bool {
 		t.Helper()
-		at, err := a.limit.Reserve(ctx, ip, acct)
+		at, err := a.limit.Reserve(ctx, ip, acct, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := at.Release(ctx); err != nil {
 			t.Fatal(err)
 		}
-		return at.NeedsCaptcha()
+		return at.Refused()
 	}
 	for _, acct := range []string{"a1", "a2", "a3"} {
 		fail(testIP, acct)
@@ -148,7 +152,7 @@ func (a *app) exercise() {
 	if !needs("198.51.100.200", "admin") {
 		t.Fatal("account not asked for a captcha after 3 failures")
 	}
-	at, err := a.limit.Reserve(ctx, "198.51.100.200", "admin")
+	at, err := a.limit.Reserve(ctx, "198.51.100.200", "admin", true) // with a verified captcha
 	if err != nil {
 		t.Fatal(err)
 	}

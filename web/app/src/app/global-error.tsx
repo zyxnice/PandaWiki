@@ -21,7 +21,9 @@ export default function GlobalError({
             sx={{
               position: 'relative',
               pt: 28,
-              height: '100vh',
+              minHeight: '100vh',
+              // room for the fixed footer below (about 65px)
+              pb: 12,
             }}
           >
             <Stack

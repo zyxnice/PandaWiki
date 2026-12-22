@@ -49,8 +49,13 @@ const Feedback = () => {
       <Box
         sx={{
           width: '100vw',
-          height: 'calc(100vh - 40px)',
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
           p: 3,
+          // room for the fixed footer below (about 65px), so on short
+          // screens the submit button can be scrolled out from under it
+          pb: 12,
         }}
       >
         {success ? (
@@ -60,7 +65,7 @@ const Feedback = () => {
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              height: '100%',
+              flex: 1,
             }}
           >
             <Image src={feedback.src} alt='success' width={300} height={300} />

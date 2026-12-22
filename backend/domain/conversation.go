@@ -63,6 +63,9 @@ func (f *FeedBackInfo) Value() (driver.Value, error) {
 }
 
 func (f *FeedBackInfo) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	b, ok := value.([]byte)
 	if !ok {
 		return errors.New("invalid feed back info type")

@@ -468,6 +468,9 @@ type Link struct {
 }
 
 func (s *AppSettings) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid app settings value type:", value))
@@ -609,6 +612,9 @@ type WebAppLandingConfigResp struct {
 }
 
 func (s *AppSettingsResp) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid app settings value type:", value))

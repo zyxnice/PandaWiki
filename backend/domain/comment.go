@@ -49,6 +49,9 @@ func (d *CommentInfo) Value() (driver.Value, error) {
 }
 
 func (d *CommentInfo) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid comment info type:", value))

@@ -74,6 +74,9 @@ func (d *RagInfo) Value() (driver.Value, error) {
 }
 
 func (d *RagInfo) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid node meta type:", value))
@@ -88,6 +91,9 @@ type NodePermissions struct {
 }
 
 func (s *NodePermissions) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid permissions type:", value))
@@ -154,6 +160,9 @@ func (d *NodeMeta) Value() (driver.Value, error) {
 }
 
 func (d *NodeMeta) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid node meta type:", value))

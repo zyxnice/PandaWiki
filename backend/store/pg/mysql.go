@@ -130,7 +130,10 @@ type statementTimeout struct {
 
 func (statementTimeout) Name() string { return "pandawiki:statement_timeout" }
 
-const cancelKey = "pandawiki:statement_cancel"
+const (
+	cancelKey  = "pandawiki:statement_cancel"
+	origCtxKey = "pandawiki:statement_orig_ctx"
+)
 
 func (p statementTimeout) Initialize(db *gorm.DB) error {
 	before := func(tx *gorm.DB) {
@@ -144,13 +147,26 @@ func (p statementTimeout) Initialize(db *gorm.DB) error {
 		c, cancel := context.WithTimeout(ctx, p.timeout)
 		tx.Statement.Context = c
 		tx.InstanceSet(cancelKey, cancel)
+		tx.InstanceSet(origCtxKey, ctx)
 	}
+	// A *gorm.DB chain may be executed more than once (Count then Find), so
+	// the original context is put back after each statement.
 	after := func(tx *gorm.DB) {
-		if v, ok := tx.InstanceGet(cancelKey); ok {
-			if cancel, ok := v.(context.CancelFunc); ok {
-				cancel()
+		v, ok := tx.InstanceGet(cancelKey)
+		if !ok {
+			return
+		}
+		if cancel, ok := v.(context.CancelFunc); ok {
+			cancel()
+		}
+		if orig, ok := tx.InstanceGet(origCtxKey); ok {
+			if ctx, ok := orig.(context.Context); ok {
+				tx.Statement.Context = ctx
 			}
 		}
+		prefix := fmt.Sprintf("%p", tx.Statement)
+		tx.Statement.Settings.Delete(prefix + cancelKey)
+		tx.Statement.Settings.Delete(prefix + origCtxKey)
 	}
 	cb := db.Callback()
 	if err := cb.Create().Before("gorm:create").Register("pandawiki:timeout_before_create", before); err != nil {

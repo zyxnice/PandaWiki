@@ -791,7 +791,7 @@ func (r *KnowledgeBaseRepository) GetKBUserlist(ctx context.Context, kbID string
 		Model(&domain.User{}).
 		Select("users.id, users.account, users.role").
 		Where("users.role = ?", consts.UserRoleAdmin).
-		Order("Users.id DESC").
+		Order("users.id DESC").
 		Scan(&adminUsers).Error
 	if err != nil {
 		return nil, err

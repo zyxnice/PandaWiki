@@ -56,7 +56,8 @@ func (d *DB) JSONOrEmpty(col string) string {
 // TEXT column.
 func (d *DB) IntArrayContains(col string) string {
 	if d.IsMySQL() {
-		return fmt.Sprintf("FIND_IN_SET(?, TRIM(BOTH '{}' FROM %s)) > 0", col)
+		// strip the surrounding braces: "{1,2,3}" -> "1,2,3"
+		return fmt.Sprintf("FIND_IN_SET(?, SUBSTRING(%s, 2, CHAR_LENGTH(%s) - 2)) > 0", col, col)
 	}
 	return fmt.Sprintf("? = ANY(%s)", col)
 }

@@ -1088,11 +1088,24 @@ func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId st
 func (r *NodeRepository) GetOldNodeDocIDsByNodeID(ctx context.Context, nodeReleaseID, nodeID string) ([]string, error) {
 	var docIDs []string
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// MySQL cannot UPDATE a table that its own subquery reads (error
+		// 1093), so it reads the release time first.
+		releaseTime := any(gorm.Expr("(SELECT updated_at FROM node_releases WHERE id = ?)", nodeReleaseID))
+		if r.db.IsMySQL() {
+			var times []time.Time
+			if err := tx.Model(&domain.NodeRelease{}).Where("id = ?", nodeReleaseID).Pluck("updated_at", &times).Error; err != nil {
+				return err
+			}
+			if len(times) == 0 {
+				return nil // like the subquery: NULL matches nothing
+			}
+			releaseTime = times[0]
+		}
 		// get old doc_ids by node_id
 		if err := tx.Model(&domain.NodeRelease{}).
 			Where("node_id = ?", nodeID).
 			Where("id != ?", nodeReleaseID).
-			Where("updated_at <= (SELECT updated_at FROM node_releases WHERE id = ?)", nodeReleaseID).
+			Where("updated_at <= ?", releaseTime).
 			Where("doc_id != ''").
 			Select("doc_id").
 			Find(&docIDs).Error; err != nil {
@@ -1102,7 +1115,7 @@ func (r *NodeRepository) GetOldNodeDocIDsByNodeID(ctx context.Context, nodeRelea
 		if err := tx.Model(&domain.NodeRelease{}).
 			Where("node_id = ?", nodeID).
 			Where("id != ?", nodeReleaseID).
-			Where("updated_at <= (SELECT updated_at FROM node_releases WHERE id = ?)", nodeReleaseID).
+			Where("updated_at <= ?", releaseTime).
 			Omit("updated_at").
 			Update("doc_id", "").Error; err != nil {
 			return err

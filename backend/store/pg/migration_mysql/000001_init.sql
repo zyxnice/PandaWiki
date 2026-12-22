@@ -8,8 +8,10 @@
 --   * timestamptz / timestamp -> DATETIME(6), stored in UTC (the session
 --     time_zone is pinned to +00:00).
 --   * jsonb -> JSON (nullable; 5.7 does not allow JSON defaults).
---   * text[] / int[] -> TEXT holding the PostgreSQL array literal ("{a,b}"),
---     so pq.StringArray / pq.Int64Array work unchanged.
+--   * text[] / int[] -> the PostgreSQL array literal ("{a,b}") in a string
+--     column, so pq.StringArray / pq.Int64Array work unchanged. Columns that
+--     are NOT NULL DEFAULT '{}' in PostgreSQL are VARCHAR(8192) (TEXT cannot
+--     have a default on 5.7); auth_groups.auth_ids can be long and stays TEXT.
 --   * every table has a primary key (row-based replication on the shared
 --     instance stays cheap).
 -- Every statement is idempotent so a half-applied run can be repeated.
@@ -141,7 +143,7 @@ CREATE TABLE IF NOT EXISTS comments (
   root_id    VARCHAR(191) NULL,
   content    LONGTEXT NOT NULL,
   status     SMALLINT NOT NULL DEFAULT 0,
-  pic_urls   TEXT NULL,
+  pic_urls   VARCHAR(8192) NOT NULL DEFAULT '{}',
   created_at DATETIME(6) NULL,
   PRIMARY KEY (id),
   KEY idx_comments_kb_id (kb_id),
@@ -198,7 +200,7 @@ CREATE TABLE IF NOT EXISTS conversation_messages (
   total_tokens      BIGINT NULL DEFAULT 0,
   remote_ip         VARCHAR(64) NULL,
   info              JSON NULL,
-  image_paths       TEXT NULL,
+  image_paths       VARCHAR(8192) NOT NULL DEFAULT '{}',
   created_at        DATETIME(6) NULL,
   PRIMARY KEY (id),
   KEY idx_conversation_messages_app_id (app_id),

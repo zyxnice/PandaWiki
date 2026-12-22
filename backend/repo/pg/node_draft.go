@@ -42,7 +42,11 @@ type draftChange struct {
 	name, content, contentType string
 	// baseVersion: nil = no check (the admin API without base_version)
 	baseVersion *string
-	writer      domain.NodeDraftSnapshotWriter
+	// otherChanges: the write also changes fields outside the version
+	// (emoji, summary), so it is checked against baseVersion even when the
+	// title, body and content type stay
+	otherChanges bool
+	writer       domain.NodeDraftSnapshotWriter
 }
 
 // lockNodeForDraftTx locks node nodeID of kbID for a draft write.
@@ -88,7 +92,7 @@ func (r *NodeRepository) prepareDraftWriteTx(tx *gorm.DB, cur *domain.Node, c dr
 
 	// a write that leaves the draft as it is never conflicts (e.g. a retry
 	// of a save whose response was lost, or a summary-only update)
-	if c.baseVersion != nil && *c.baseVersion != curVersion && res.Changed {
+	if c.baseVersion != nil && *c.baseVersion != curVersion && (res.Changed || c.otherChanges) {
 		conflict := domain.NodeDraftConflict{CurrentVersion: curVersion, EditorID: contentEditor, UpdatedAt: cur.UpdatedAt}
 		if contentEditor != "" {
 			var accounts []string
@@ -257,20 +261,28 @@ func (r *NodeRepository) RestoreNodeDraftFromRelease(ctx context.Context, req *d
 		if len(releases) == 0 {
 			return nil, domain.ErrNodeReleaseNotFound
 		}
-		return &draftContent{name: releases[0].Name, content: releases[0].Content, contentType: releases[0].Meta.ContentType}, nil
+		// a published version also carries its emoji and summary: the
+		// whole version comes back, not a mix with the current draft
+		rel := releases[0]
+		return &draftContent{name: rel.Name, content: rel.Content, contentType: rel.Meta.ContentType,
+			emoji: &rel.Meta.Emoji, summary: &rel.Meta.Summary}, nil
 	})
 }
 
 // draftContent is a title and body to restore, with their content type
-// ("" when unknown: the current one stays).
+// ("" when unknown: the current one stays), and the emoji and summary to
+// restore (nil: the current one stays; draft snapshots have none).
 type draftContent struct {
 	name, content, contentType string
+	emoji, summary             *string
 }
 
-// restoreDraft writes the title, body and (when set) content type loaded by
-// load into the node's draft after checking req.BaseVersion. The replaced
-// draft is always kept as a snapshot (source restore). Nothing is
-// published; nav, position, permissions, emoji and summary stay.
+// restoreDraft writes the title, body and (when set) content type, emoji
+// and summary loaded by load into the node's draft after checking
+// req.BaseVersion. The replaced title and body are always kept as a
+// snapshot (source restore) when they change. Nothing is published; nav,
+// parent, position and permissions stay, and the published versions
+// (node_releases) are only read.
 func (r *NodeRepository) restoreDraft(ctx context.Context, req *domain.NodeDraftRestore, load func(tx *gorm.DB) (*draftContent, error)) (*domain.NodeDraftWriteResult, error) {
 	if req.BaseVersion == "" {
 		return nil, domain.ErrNodeDraftBaseVersionRequired
@@ -294,25 +306,41 @@ func (r *NodeRepository) restoreDraft(ctx context.Context, req *domain.NodeDraft
 			// read as HTML
 			contentType = src.contentType
 		}
+		// meta keys to change, in a fixed order (one JSON set per key)
+		metaExpr, metaArgs := "meta", []any{}
+		setMeta := func(key, cur string, want *string) {
+			if want != nil && *want != cur {
+				metaExpr = r.db.JSONSetText(metaExpr, key)
+				metaArgs = append(metaArgs, *want)
+			}
+		}
+		setMeta("emoji", cur.Meta.Emoji, src.emoji)
+		setMeta("summary", cur.Meta.Summary, src.summary)
+		otherChanges := len(metaArgs) > 0
+		setMeta("content_type", cur.Meta.ContentType, &contentType)
+
 		c := draftChange{
-			name:        src.name,
-			content:     src.content,
-			contentType: contentType,
-			baseVersion: &req.BaseVersion,
-			writer:      domain.NodeDraftSnapshotWriter{UserID: req.UserID, Source: domain.NodeDraftSourceRestore},
+			name:         src.name,
+			content:      src.content,
+			contentType:  contentType,
+			baseVersion:  &req.BaseVersion,
+			otherChanges: otherChanges,
+			writer:       domain.NodeDraftSnapshotWriter{UserID: req.UserID, Source: domain.NodeDraftSourceRestore},
 		}
 		res, err = r.prepareDraftWriteTx(tx, cur, c)
 		if err != nil {
 			return err
 		}
-		if !res.Changed {
+		if !res.Changed && !otherChanges {
 			return nil
 		}
-		updates := draftWriteUpdates(cur, req.UserID, res)
-		updates["name"] = c.name
-		updates["content"] = c.content
-		if contentType != cur.Meta.ContentType {
-			updates["meta"] = gorm.Expr(r.db.JSONSetText("meta", "content_type"), contentType)
+		updates := draftWriteUpdates(cur, req.UserID, &domain.NodeDraftWriteResult{Changed: true})
+		if res.Changed {
+			updates["name"] = c.name
+			updates["content"] = c.content
+		}
+		if len(metaArgs) > 0 {
+			updates["meta"] = gorm.Expr(metaExpr, metaArgs...)
 		}
 		return tx.Model(&domain.Node{}).Where("id = ?", cur.ID).Where("kb_id = ?", cur.KBID).Updates(updates).Error
 	})

@@ -1,6 +1,6 @@
 import { uploadFile } from '@/api';
 import Emoji from '@/components/Emoji';
-import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
+import { useFeatureValueSupported } from '@/hooks';
 import { getApiV1NodeDetail, postApiV1CreationTabComplete } from '@/request';
 import { NodeDraftDetail } from '@/request/nodeDraft';
 import { V1NodeDetailResp } from '@/request/types';
@@ -58,7 +58,7 @@ const Wrap = ({
   restoredFrom = null,
 }: WrapProps) => {
   const navigate = useNavigate();
-  const { license, user } = useAppSelector(state => state.config);
+  const { user } = useAppSelector(state => state.config);
 
   const {
     catalogOpen,
@@ -137,9 +137,9 @@ const Wrap = ({
   // the restored backup is not saved yet (header)
   const [restoredUnsaved, setRestoredUnsaved] = useState(!!restoredFrom);
 
-  const isBusiness = useMemo(() => {
-    return BUSINESS_VERSION_PERMISSION.includes(license.edition!);
-  }, [license]);
+  // the release history is implemented by this repository (see
+  // IMPLEMENTED_FEATURES), not tied to the license edition
+  const historyEnabled = useFeatureValueSupported('docVersionHistory');
 
   const debouncedUpdateSummary = useCallback(
     debounce((newSummary: string) => {
@@ -525,7 +525,7 @@ const Wrap = ({
               </Stack>
             </Tooltip>
           )}
-          <Tooltip arrow title={isBusiness ? '查看历史版本' : ''}>
+          <Tooltip arrow title={historyEnabled ? '查看已发布的历史版本' : ''}>
             <Stack
               direction={'row'}
               alignItems={'center'}
@@ -533,13 +533,13 @@ const Wrap = ({
               sx={{
                 fontSize: 12,
                 color: 'text.tertiary',
-                cursor: isBusiness ? 'pointer' : 'text',
+                cursor: historyEnabled ? 'pointer' : 'text',
                 ':hover': {
-                  color: isBusiness ? 'primary.main' : 'text.tertiary',
+                  color: historyEnabled ? 'primary.main' : 'text.tertiary',
                 },
               }}
               onClick={() => {
-                if (isBusiness) {
+                if (historyEnabled) {
                   requestLeave(() =>
                     navigate(`/doc/editor/history/${defaultDetail.id}`),
                   );

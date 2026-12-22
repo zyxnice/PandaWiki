@@ -28,6 +28,11 @@ const wecomSessionMaxAge = 7 * 86400
 // started it (login CSRF protection); scoped to the callback path.
 const wecomKBNonceCookie = "pw_wecom_kb_login"
 
+// wecomKBTicketCookie binds a login that returns to the knowledge base's
+// own domain (not the callback domain) to the browser that started it;
+// scoped to the ticket path of that domain.
+const wecomKBTicketCookie = "pw_wecom_kb_ticket"
+
 type AuthWecomReq struct {
 	RedirectURL string `json:"redirect_url"`
 	IsApp       bool   `json:"is_app"`
@@ -75,6 +80,7 @@ func NewShareWecomAuthHandler(
 	g.GET("/info", h.AuthInfo)
 	g.POST("/logout", h.AuthLogout)
 	e.GET(usecase.WecomShareCallbackPath, h.ShareCallback)
+	g.GET("/wecom/ticket", h.ShareTicket)
 	e.GET(usecase.WecomAdminCallbackPath, h.AdminCallback)
 
 	if f := cfg.Wecom.DomainVerifyFile; f != "" {
@@ -106,6 +112,9 @@ func (h *ShareWecomAuthHandler) AuthWecom(c echo.Context) error {
 		return h.wecomError(c, err)
 	}
 	c.SetCookie(h.kbNonceCookie(nonce, 600))
+	// for a login that returns to this domain with a ticket (this domain
+	// is not the callback domain); unused otherwise
+	c.SetCookie(h.kbTicketCookie(nonce, 600))
 	return h.NewResponseWithData(c, AuthWecomResp{URL: u})
 }
 
@@ -166,7 +175,33 @@ func (h *ShareWecomAuthHandler) ShareCallback(c echo.Context) error {
 		h.logger.Warn("wecom kb login failed", log.Error(err))
 		return c.HTML(http.StatusForbidden, wecomErrorPage(userMessage(err), "/auth/login"))
 	}
+	if auth == nil {
+		// the knowledge base's own domain, with a ticket (ShareTicket)
+		return c.Redirect(http.StatusFound, redirectURL)
+	}
+	return h.startKBSession(c, auth, redirectURL)
+}
 
+// ShareTicket finishes a knowledge-base login on the knowledge base's own
+// domain: the callback domain sent the browser here with a one-time ticket.
+func (h *ShareWecomAuthHandler) ShareTicket(c echo.Context) error {
+	nonce := ""
+	if ck, err := c.Cookie(wecomKBTicketCookie); err == nil {
+		nonce = ck.Value
+	}
+	c.SetCookie(h.kbTicketCookie("", -1))
+	auth, redirectURL, err := h.usecase.RedeemShareTicket(c.Request().Context(), c.Request().Header.Get("X-KB-ID"), c.QueryParam("ticket"), nonce)
+	if err != nil {
+		h.logger.Warn("wecom kb ticket failed", log.Error(err))
+		return c.HTML(http.StatusForbidden, wecomErrorPage(userMessage(err), "/auth/login"))
+	}
+	return h.startKBSession(c, auth, redirectURL)
+}
+
+// startKBSession puts the WeCom access record in a new session on the
+// domain of the request (the cookie has no Domain attribute, so it is not
+// sent to other knowledge bases' domains) and redirects.
+func (h *ShareWecomAuthHandler) startKBSession(c echo.Context, auth *domain.Auth, redirectURL string) error {
 	s := c.Get(domain.SessionCacheKey)
 	store, ok := s.(sessions.Store)
 	if !ok {
@@ -255,6 +290,18 @@ func (h *ShareWecomAuthHandler) kbNonceCookie(value string, maxAge int) *http.Co
 		Name:     wecomKBNonceCookie,
 		Value:    value,
 		Path:     usecase.WecomShareCallbackPath,
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   h.secure,
+		SameSite: http.SameSiteLaxMode,
+	}
+}
+
+func (h *ShareWecomAuthHandler) kbTicketCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name:     wecomKBTicketCookie,
+		Value:    value,
+		Path:     usecase.WecomShareTicketPath,
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		Secure:   h.secure,

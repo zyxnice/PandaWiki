@@ -33,11 +33,16 @@ const (
 	// WecomAdminCallbackPath is the admin-console login callback. It lives on
 	// the knowledge-base host because WeCom accepts a single callback domain.
 	WecomAdminCallbackPath = "/share/v1/openapi/wecom/admin/callback"
+	// WecomShareTicketPath finishes a knowledge-base login on the
+	// knowledge base's own domain when it is not the callback domain.
+	WecomShareTicketPath = "/share/pro/v1/auth/wecom/ticket"
 
 	wecomStateKeyPrefix     = "wecom:sso:state:"
 	wecomLoginCodeKeyPrefix = "wecom:sso:login:"
 	wecomStateTTL           = 10 * time.Minute
 	wecomLoginCodeTTL       = 60 * time.Second
+	wecomTicketKeyPrefix    = "wecom:sso:ticket:"
+	wecomTicketTTL          = 60 * time.Second
 	wecomDeptCacheTTL       = 10 * time.Minute
 
 	wecomStateKindKB    = "kb"
@@ -133,6 +138,21 @@ type wecomState struct {
 	RedirectURL string `json:"redirect_url,omitempty"`
 	// Nonce binds the login to the browser that started it (cookie).
 	Nonce string `json:"nonce,omitempty"`
+	// ReturnOrigin: the knowledge base's own domain the login returns to
+	// with a ticket ("" when RedirectURL is on the callback domain).
+	ReturnOrigin string `json:"return_origin,omitempty"`
+}
+
+// wecomTicket hands a finished knowledge-base login from the callback
+// domain to the knowledge base's own domain: single use, wecomTicketTTL,
+// valid only for KbID on Origin in the browser holding Nonce (a cookie
+// set on that domain when the login started).
+type wecomTicket struct {
+	KbID        string `json:"kb_id"`
+	AuthID      uint   `json:"auth_id"`
+	Nonce       string `json:"nonce"`
+	Origin      string `json:"origin"`
+	RedirectURL string `json:"redirect_url"`
 }
 
 type wecomLoginCode struct {
@@ -271,10 +291,13 @@ func (u *WecomAuthUsecase) KBUsesWecom(ctx context.Context, kbID string) bool {
 }
 
 // ShareAuthURL starts a knowledge-base login. redirectURL is where the user
-// returns after login; it must be on the callback host, because the session
-// cookie is set there.
-// nonce is also set as a cookie on the callback path and checked by
-// ShareCallback, so a callback URL cannot be replayed in another browser.
+// returns after login: on the callback domain (the session cookie is set
+// there by ShareCallback), or on one of the knowledge base's own domains
+// listed in WECOM_KB_RETURN_HOSTS (the session cookie is set there by
+// RedeemShareTicket). Any other address is refused (no open redirect).
+// nonce is also set as a cookie on the callback path and on the ticket path
+// of the domain the login starts on, and checked by ShareCallback or
+// RedeemShareTicket, so neither URL can be replayed in another browser.
 func (u *WecomAuthUsecase) ShareAuthURL(ctx context.Context, kbID, redirectURL, nonce string, inApp bool) (string, error) {
 	if !u.Enabled() {
 		return "", ErrWecomDisabled
@@ -282,13 +305,19 @@ func (u *WecomAuthUsecase) ShareAuthURL(ctx context.Context, kbID, redirectURL, 
 	if nonce == "" {
 		return "", errors.New("empty nonce")
 	}
-	if _, err := u.kbUsesWecom(ctx, kbID); err != nil {
+	kb, err := u.kbUsesWecom(ctx, kbID)
+	if err != nil {
 		return "", err
 	}
+	returnOrigin := ""
 	if !u.sameOrigin(redirectURL, u.cfg.CallbackBaseURL) {
-		return "", ErrWecomInvalidRedirect
+		origin, ok := u.kbReturnOrigin(kb, redirectURL)
+		if !ok {
+			return "", ErrWecomInvalidRedirect
+		}
+		returnOrigin = origin
 	}
-	state, err := u.putState(ctx, wecomState{Kind: wecomStateKindKB, KbID: kbID, RedirectURL: redirectURL, Nonce: nonce})
+	state, err := u.putState(ctx, wecomState{Kind: wecomStateKindKB, KbID: kbID, RedirectURL: redirectURL, Nonce: nonce, ReturnOrigin: returnOrigin})
 	if err != nil {
 		return "", err
 	}
@@ -296,7 +325,10 @@ func (u *WecomAuthUsecase) ShareAuthURL(ctx context.Context, kbID, redirectURL, 
 }
 
 // ShareCallback finishes a knowledge-base login and returns the access record
-// to put in the session and the URL to send the user back to.
+// to put in the session and the URL to send the user back to. For a login
+// that returns to another domain the record is nil (no session on the
+// callback domain) and the URL carries a ticket for RedeemShareTicket; the
+// browser is then checked there, where its nonce cookie is.
 func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, state, nonce, ip string) (*domain.Auth, string, error) {
 	if !u.Enabled() {
 		return nil, "", ErrWecomDisabled
@@ -305,11 +337,14 @@ func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, st
 	if err != nil {
 		return nil, "", err
 	}
-	if !nonceMatches(st.Nonce, nonce) {
-		return nil, "", ErrWecomInvalidState
-	}
-	if hostKbID != "" && hostKbID != st.KbID {
-		return nil, "", ErrWecomInvalidState
+	crossDomain := st.ReturnOrigin != ""
+	if !crossDomain {
+		if !nonceMatches(st.Nonce, nonce) {
+			return nil, "", ErrWecomInvalidState
+		}
+		if hostKbID != "" && hostKbID != st.KbID {
+			return nil, "", ErrWecomInvalidState
+		}
 	}
 	if _, err := u.kbUsesWecom(ctx, st.KbID); err != nil {
 		return nil, "", err
@@ -344,7 +379,87 @@ func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, st
 	}
 	u.rememberMember(member.UserID, true)
 	u.logger.Info("wecom kb login", log.String("kb_id", st.KbID), log.String("userid", member.UserID))
+	if crossDomain {
+		ticket, err := randomToken()
+		if err != nil {
+			return nil, "", err
+		}
+		v, _ := json.Marshal(wecomTicket{KbID: st.KbID, AuthID: auth.ID, Nonce: st.Nonce, Origin: st.ReturnOrigin, RedirectURL: st.RedirectURL})
+		if err := u.kv.Put(ctx, wecomTicketKeyPrefix+ticket, string(v), wecomTicketTTL); err != nil {
+			return nil, "", fmt.Errorf("store ticket: %w", err)
+		}
+		return nil, st.ReturnOrigin + WecomShareTicketPath + "?ticket=" + ticket, nil
+	}
 	return auth, st.RedirectURL, nil
+}
+
+// RedeemShareTicket finishes, on the knowledge base's own domain, a login
+// that ShareCallback handed over with a ticket. hostKbID is the knowledge
+// base of the domain the request came to (X-KB-ID, set by the proxy from
+// the host) and nonce the cookie set there when the login started. It
+// returns the access record to put in the session and where to go.
+func (u *WecomAuthUsecase) RedeemShareTicket(ctx context.Context, hostKbID, ticket, nonce string) (*domain.Auth, string, error) {
+	if !u.Enabled() {
+		return nil, "", ErrWecomDisabled
+	}
+	if ticket == "" {
+		return nil, "", ErrWecomInvalidState
+	}
+	raw, ok, err := u.kv.Take(ctx, wecomTicketKeyPrefix+ticket)
+	if err != nil {
+		return nil, "", fmt.Errorf("load ticket: %w", err)
+	}
+	if !ok {
+		return nil, "", ErrWecomInvalidState
+	}
+	var t wecomTicket
+	if err := json.Unmarshal([]byte(raw), &t); err != nil {
+		return nil, "", ErrWecomInvalidState
+	}
+	if !nonceMatches(t.Nonce, nonce) || hostKbID == "" || hostKbID != t.KbID {
+		u.logger.Warn("wecom ticket refused", log.String("kb_id", t.KbID), log.String("host_kb_id", hostKbID))
+		return nil, "", ErrWecomInvalidState
+	}
+	if _, err := u.kbUsesWecom(ctx, t.KbID); err != nil {
+		return nil, "", err
+	}
+	auth, err := u.store.GetKBAuth(ctx, t.KbID, t.AuthID)
+	if err != nil {
+		return nil, "", fmt.Errorf("get kb auth: %w", err)
+	}
+	return auth, t.RedirectURL, nil
+}
+
+// kbReturnOrigin returns the origin of redirectURL if a login of kb may
+// return there with a ticket: its domain is one of kb's own domains and in
+// WECOM_KB_RETURN_HOSTS (with the port, unless the scheme's default), and
+// it uses https (http only when the callback domain does too).
+func (u *WecomAuthUsecase) kbReturnOrigin(kb *domain.KnowledgeBase, redirectURL string) (string, bool) {
+	r, err := url.Parse(redirectURL)
+	if err != nil || r.User != nil || r.Hostname() == "" {
+		return "", false
+	}
+	switch r.Scheme {
+	case "https":
+	case "http":
+		if !strings.HasPrefix(u.cfg.CallbackBaseURL, "http://") {
+			return "", false
+		}
+	default:
+		return "", false
+	}
+	host := strings.ToLower(r.Host)
+	if p := r.Port(); (r.Scheme == "https" && p == "443") || (r.Scheme == "http" && p == "80") {
+		host = strings.ToLower(r.Hostname())
+	}
+	if !slices.Contains(u.cfg.ReturnHosts, host) {
+		return "", false
+	}
+	name := strings.ToLower(r.Hostname())
+	if !slices.ContainsFunc(kb.AccessSettings.Hosts, func(h string) bool { return strings.EqualFold(h, name) }) {
+		return "", false
+	}
+	return r.Scheme + "://" + host, true
 }
 
 // ShareAuthInfo returns the WeCom access record of a session.

@@ -68,6 +68,15 @@ type WecomConfig struct {
 	// ownership check file (WW_verify_*.txt) at the site root.
 	DomainVerifyFile    string `mapstructure:"domain_verify_file"`
 	DomainVerifyContent string `mapstructure:"domain_verify_content"`
+	// ReturnHosts (WECOM_KB_RETURN_HOSTS) are the knowledge-base domains,
+	// other than the callback domain, that a knowledge-base login may
+	// return to: "wiki-a.example.com", or "wiki-a.example.com:8443" for a
+	// non-default port; lower case. WeCom only redirects to the callback
+	// domain (its trusted domain), which then hands the browser a one-time
+	// ticket for the knowledge base's own domain. A domain must also be one
+	// of the knowledge base's own domains. Empty: logins return to the
+	// callback domain only.
+	ReturnHosts []string `mapstructure:"return_hosts"`
 }
 
 // Enabled reports whether WeCom login is fully configured.
@@ -103,6 +112,11 @@ func (w WecomConfig) validate() error {
 	}
 	if _, err := strconv.ParseInt(w.AgentID, 10, 64); err != nil {
 		return fmt.Errorf("wecom: WECOM_AGENT_ID %q must be a number", w.AgentID)
+	}
+	for _, h := range w.ReturnHosts {
+		if u, err := url.Parse("https://" + h); err != nil || u.Host != h || u.Hostname() == "" || u.User != nil {
+			return fmt.Errorf("wecom: WECOM_KB_RETURN_HOSTS entry %q must be a domain such as wiki.example.com", h)
+		}
 	}
 	for name, raw := range map[string]string{"WECOM_CALLBACK_BASE_URL": w.CallbackBaseURL, "WECOM_ADMIN_CONSOLE_URL": w.AdminConsoleURL} {
 		if raw == "" {
@@ -558,6 +572,10 @@ func overrideWithEnv(c *Config) error {
 	if env := os.Getenv("WECOM_ALLOWED_USERIDS"); env != "" {
 		c.Wecom.AllowedUserIDs = splitList(env)
 	}
+	if env := os.Getenv("WECOM_KB_RETURN_HOSTS"); env != "" {
+		c.Wecom.ReturnHosts = splitList(env)
+	}
+	c.Wecom.ReturnHosts = lowerAll(c.Wecom.ReturnHosts)
 	// WeCom userids are case-insensitive; compare them in lower case
 	c.Wecom.AdminUserIDs = lowerAll(c.Wecom.AdminUserIDs)
 	c.Wecom.AllowedUserIDs = lowerAll(c.Wecom.AllowedUserIDs)

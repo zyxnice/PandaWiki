@@ -211,7 +211,7 @@ export const getApiV1KnowledgeBaseReleaseList = (
   });
 
 /**
- * @description Remove user from knowledge base
+ * @description Remove user from knowledge base; the member's MCP tokens of it are revoked
  *
  * @tags knowledge_base
  * @name DeleteApiV1KnowledgeBaseUserDelete
@@ -293,7 +293,7 @@ export const getApiV1KnowledgeBaseUserList = (
   });
 
 /**
- * @description Update user permission in knowledge base
+ * @description Update user permission in knowledge base; the member's MCP tokens of it that the new permission does not cover are revoked
  *
  * @tags knowledge_base
  * @name PatchApiV1KnowledgeBaseUserUpdate

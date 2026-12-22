@@ -17,6 +17,7 @@ import (
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/repo/pg"
+	"github.com/chaitin/panda-wiki/usecase"
 )
 
 type JWTMiddleware struct {
@@ -27,6 +28,8 @@ type JWTMiddleware struct {
 	apiTokenRepo   *pg.APITokenRepo
 	// members re-checks accounts created by WeCom login; nil refuses them
 	members ConsoleMemberChecker
+	// mcpTokens decides on MCP tokens (AuthorizeMCP); nil refuses them
+	mcpTokens MCPTokenAuthenticator
 }
 
 // ConsoleMemberChecker reports whether the WeCom member behind an
@@ -132,6 +135,15 @@ func (m *JWTMiddleware) Authorize(next echo.HandlerFunc) echo.HandlerFunc {
 			token := strings.TrimPrefix(authHeader, "Bearer ")
 
 			if !strings.Contains(token, ".") {
+				if usecase.IsMCPToken(token) {
+					// MCP tokens are for the MCP endpoint only; refused
+					// before any lookup (the API token lookup goes
+					// through Redis)
+					return c.JSON(http.StatusUnauthorized, domain.PWResponse{
+						Success: false,
+						Message: "MCP 密钥只能用于 MCP 服务",
+					})
+				}
 				return m.validateAPIToken(c, token, next)
 			}
 		}

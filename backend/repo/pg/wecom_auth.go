@@ -291,11 +291,11 @@ func (r *WecomAuthRepo) ListConsoleMembersWithKB(ctx context.Context) ([]string,
 }
 
 // RemoveConsoleMemberships removes the account linked to a WeCom userid
-// from every knowledge base and deletes its API tokens, in one
-// transaction: the member left the corp, and WeCom may give the same
-// userid to someone else later, who must not inherit anything. The account
-// itself stays (its history keeps pointing at it); signing in again needs
-// a new addition. It returns the number of memberships removed.
+// from every knowledge base, deletes its API tokens and revokes its MCP
+// tokens, in one transaction: the member left the corp, and WeCom may give
+// the same userid to someone else later, who must not inherit anything. The
+// account itself stays (its history keeps pointing at it); signing in again
+// needs a new addition. It returns the number of memberships removed.
 func (r *WecomAuthRepo) RemoveConsoleMemberships(ctx context.Context, wecomUserID string) (int64, error) {
 	var removed int64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -313,7 +313,10 @@ func (r *WecomAuthRepo) RemoveConsoleMemberships(ctx context.Context, wecomUserI
 			return res.Error
 		}
 		removed = res.RowsAffected
-		return tx.Where("user_id IN ?", userIDs).Delete(&domain.APIToken{}).Error
+		if err := tx.Where("user_id IN ?", userIDs).Delete(&domain.APIToken{}).Error; err != nil {
+			return err
+		}
+		return revokeMCPTokensTx(tx, "user_id IN ?", userIDs)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("remove console memberships: %w", err)

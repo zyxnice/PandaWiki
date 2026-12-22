@@ -81,6 +81,13 @@ const router = [
           LazyLoadable(lazy(() => import('./pages/feedback'))),
         ),
       },
+      {
+        // personal page, open to every member (entry: PERSONAL_PAGES)
+        path: '/mcp-keys',
+        element: createElement(
+          LazyLoadable(lazy(() => import('./pages/mcpKeys'))),
+        ),
+      },
     ],
   },
   {

@@ -13,20 +13,20 @@ import (
 )
 
 type Config struct {
-	Log           LogConfig    `mapstructure:"log"`
-	HTTP          HTTPConfig   `mapstructure:"http"`
-	AdminPassword string       `mapstructure:"admin_password"`
-	PG            PGConfig     `mapstructure:"pg"`
+	Log           LogConfig  `mapstructure:"log"`
+	HTTP          HTTPConfig `mapstructure:"http"`
+	AdminPassword string     `mapstructure:"admin_password"`
+	PG            PGConfig   `mapstructure:"pg"`
 	// DB selects the business database driver (postgres or mysql).
-	DB DBConfig `mapstructure:"db"`
-	MQ            MQConfig     `mapstructure:"mq"`
-	RAG           RAGConfig    `mapstructure:"rag"`
-	Redis         RedisConfig  `mapstructure:"redis"`
-	Auth          AuthConfig   `mapstructure:"auth"`
-	S3            S3Config     `mapstructure:"s3"`
-	Sentry        SentryConfig `mapstructure:"sentry"`
-	CaddyAPI      string       `mapstructure:"caddy_api"`
-	SubnetPrefix  string       `mapstructure:"subnet_prefix"`
+	DB           DBConfig     `mapstructure:"db"`
+	MQ           MQConfig     `mapstructure:"mq"`
+	RAG          RAGConfig    `mapstructure:"rag"`
+	Redis        RedisConfig  `mapstructure:"redis"`
+	Auth         AuthConfig   `mapstructure:"auth"`
+	S3           S3Config     `mapstructure:"s3"`
+	Sentry       SentryConfig `mapstructure:"sentry"`
+	CaddyAPI     string       `mapstructure:"caddy_api"`
+	SubnetPrefix string       `mapstructure:"subnet_prefix"`
 	// Upstreams are the addresses (host:port) pushed to Caddy for reverse proxying.
 	// Empty values fall back to the fixed docker-compose IPs derived from SubnetPrefix.
 	Upstreams UpstreamsConfig `mapstructure:"upstreams"`

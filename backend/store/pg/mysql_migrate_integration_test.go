@@ -27,7 +27,7 @@ func openMySQL(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 
@@ -83,8 +83,8 @@ func TestIntegrationMySQLMigrateConcurrentAndRerun(t *testing.T) {
 		"THIS IS NOT SQL",
 	}}}
 	t.Cleanup(func() {
-		db.Exec("DROP TABLE IF EXISTS pw_it_half")
-		db.Exec("DELETE FROM " + mysqlMigrationTable + " WHERE version = 99001")
+		_, _ = db.Exec("DROP TABLE IF EXISTS pw_it_half")
+		_, _ = db.Exec("DELETE FROM " + mysqlMigrationTable + " WHERE version = 99001")
 	})
 	if err := migrateMySQL(ctx, db, bad); err == nil {
 		t.Fatal("expected failure")

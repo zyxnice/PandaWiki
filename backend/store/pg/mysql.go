@@ -24,7 +24,7 @@ const (
 // IsMySQL reports whether the business database is MySQL. Repositories use
 // it to pick dialect-specific SQL; the postgres path stays unchanged.
 func (d *DB) IsMySQL() bool {
-	return d != nil && d.DB != nil && d.Dialector.Name() == "mysql"
+	return d != nil && d.DB != nil && d.Name() == "mysql"
 }
 
 // mysqlDSN normalises a user-supplied DSN: utf8mb4, UTC DATETIMEs, a

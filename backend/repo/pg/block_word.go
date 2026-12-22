@@ -31,7 +31,7 @@ func (r *BlockWordRepo) GetBlockWords(ctx context.Context, kbID string) ([]strin
 	var setting domain.Setting
 	var words BlockWords
 	err := r.db.WithContext(ctx).Table("settings").
-		Where("kb_id = ? AND key = ?", kbID, domain.SettingBlockWords).
+		Where(map[string]any{"kb_id": kbID, "key": domain.SettingBlockWords}).
 		First(&setting).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

@@ -49,6 +49,9 @@ type UserInfo struct {
 }
 
 func (s *ConversationInfo) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid access settings value type:", value))

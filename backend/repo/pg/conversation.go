@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"strconv"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"gorm.io/gorm"
@@ -125,7 +126,7 @@ func (r *ConversationRepository) GetConversationDistribution(ctx context.Context
 		Model(&domain.Conversation{}).
 		Select("app_id", "COUNT(*) AS count").
 		Where("kb_id = ?", kbID).
-		Where("created_at > now() - interval '24h'").
+		Where("created_at > ?", time.Now().Add(-24*time.Hour)).
 		Group("app_id").
 		Find(&distribution).Error; err != nil {
 		return nil, err
@@ -138,7 +139,7 @@ func (r *ConversationRepository) GetConversationCount(ctx context.Context, kbID 
 	if err := r.db.WithContext(ctx).
 		Model(&domain.Conversation{}).
 		Where("kb_id = ?", kbID).
-		Where("created_at > now() - interval '24h'").
+		Where("created_at > ?", time.Now().Add(-24*time.Hour)).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}
@@ -194,7 +195,7 @@ func (r *ConversationRepository) GetConversationFeedBackInfoByIDs(ctx context.Co
 	messages := []domain.ConversationMessage{}
 	if err := r.db.WithContext(ctx).Model(&domain.ConversationMessage{}).
 		Where("conversation_id IN (?)", conversationIDs).
-		Where("info is not null AND info->>'score' != ?", "0").
+		Where("info is not null AND "+r.db.JSONText("info", "score")+" != ?", "0").
 		Where("role = ?", schema.Assistant).
 		Order("created_at ASC").
 		Select("conversation_id, info").Find(&messages).Error; err != nil {
@@ -213,7 +214,7 @@ func (r *ConversationRepository) GetMessageFeedBackList(ctx context.Context, req
 	query := r.db.WithContext(ctx).Table("conversation_messages as cm").
 		Joins("JOIN conversations ON conversations.id = cm.conversation_id").
 		Where("conversations.kb_id = ?", req.KBID).
-		Where("cm.info is not null AND cm.info->>'score' != ?", "0").
+		Where("cm.info is not null AND "+r.db.JSONText("cm.info", "score")+" != ?", "0").
 		Where("role = ?", schema.Assistant)
 
 	var count int64
@@ -222,18 +223,29 @@ func (r *ConversationRepository) GetMessageFeedBackList(ctx context.Context, req
 	}
 	r.logger.Debug("GetMessageFeedBackList count", log.Int64("count", count))
 
-	query = r.db.WithContext(ctx).Table("conversation_messages as cm").
-		Joins("LEFT JOIN LATERAL (SELECT content FROM conversation_messages WHERE conversation_id = cm.conversation_id AND role = 'user' AND created_at < cm.created_at ORDER BY created_at DESC LIMIT 1) u ON true").
+	// the user question answered by each assistant message
+	lastQuestionJoin := "LEFT JOIN LATERAL (SELECT content FROM conversation_messages WHERE conversation_id = cm.conversation_id AND role = 'user' AND created_at < cm.created_at ORDER BY created_at DESC LIMIT 1) u ON true"
+	questionCol := "u.content as question"
+	if r.db.IsMySQL() {
+		// no LATERAL before MySQL 8.0.14: correlated scalar subquery
+		lastQuestionJoin = ""
+		questionCol = "(SELECT q.content FROM conversation_messages q WHERE q.conversation_id = cm.conversation_id AND q.role = 'user' AND q.created_at < cm.created_at ORDER BY q.created_at DESC LIMIT 1) as question"
+	}
+	query = r.db.WithContext(ctx).Table("conversation_messages as cm")
+	if lastQuestionJoin != "" {
+		query = query.Joins(lastQuestionJoin)
+	}
+	query = query.
 		Joins("JOIN conversations ON conversations.id = cm.conversation_id").
 		Joins("JOIN apps ON cm.app_id = apps.id").
 		Where("conversations.kb_id = ?", req.KBID).
-		Where("cm.info is not null AND cm.info->>'score' != ?", "0").
+		Where("cm.info is not null AND "+r.db.JSONText("cm.info", "score")+" != ?", "0").
 		Where("role = ?", schema.Assistant)
 
 	var messageAnswers []*domain.ConversationMessageListItem
 
 	if err := query.
-		Select("cm.id", "cm.app_id", "apps.type as app_type", "u.content as question", "cm.content as answer", "conversations.info as conversation_info", "cm.app_id", "cm.conversation_id", "cm.remote_ip", "cm.info", "cm.created_at").
+		Select("cm.id", "cm.app_id", "apps.type as app_type", questionCol, "cm.content as answer", "conversations.info as conversation_info", "cm.app_id", "cm.conversation_id", "cm.remote_ip", "cm.info", "cm.created_at").
 		Offset(req.Offset()).Limit(req.Limit()).Order("created_at DESC").
 		Find(&messageAnswers).Error; err != nil {
 		return 0, nil, err

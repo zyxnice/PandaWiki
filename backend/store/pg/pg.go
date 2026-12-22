@@ -22,6 +22,9 @@ type DB struct {
 }
 
 func NewDB(config *config.Config) (*DB, error) {
+	if config.DB.IsMySQL() {
+		return newMySQLDB(config)
+	}
 	dsn := config.PG.DSN
 	// same as gorm logger.Default, but without colorful output and ignore record not found error
 	newLogger := logger.New(log.New(os.Stdout, "\r\n", log.LstdFlags), logger.Config{

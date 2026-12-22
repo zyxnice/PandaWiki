@@ -45,7 +45,7 @@ func (r *StatRepository) GetStatPageOneHour(ctx context.Context, kbID string) (*
 }
 
 func (r *StatRepository) GetGeCountOneHour(ctx context.Context, kbID string) (map[string]int64, error) {
-	key := fmt.Sprintf("geo:%s:%s", kbID, time.Now().Add(-time.Duration(1)*time.Hour).Format("2006-01-02-15"))
+	key := fmt.Sprintf("geo:%s:%s", kbID, utils.Now().Add(-time.Duration(1)*time.Hour).Format("2006-01-02-15"))
 	values, err := r.cache.HGetAll(ctx, key).Result()
 	if err != nil {
 		return nil, err
@@ -178,7 +178,7 @@ func (r *StatRepository) CheckStatPageHourExists(ctx context.Context, kbID strin
 // CleanupOldHourlyStats 清理90天前的小时统计数据
 func (r *StatRepository) CleanupOldHourlyStats(ctx context.Context) error {
 	return r.db.WithContext(ctx).Model(&domain.StatPageHour{}).
-		Where("hour < NOW() - INTERVAL '90 days'").
+		Where("hour < ?", utils.Now().AddDate(0, 0, -90)).
 		Delete(&domain.StatPageHour{}).Error
 }
 

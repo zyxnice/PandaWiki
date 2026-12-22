@@ -68,6 +68,9 @@ type AuthConfig struct {
 }
 
 func (s *AuthSetting) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid AuthSetting type:", value))
@@ -101,6 +104,9 @@ type AuthUserInfo struct {
 }
 
 func (s *AuthUserInfo) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid user info type:", value))
@@ -108,7 +114,7 @@ func (s *AuthUserInfo) Scan(value any) error {
 	return json.Unmarshal(bytes, s)
 }
 
-func (s *AuthUserInfo) Value() (driver.Value, error) {
+func (s AuthUserInfo) Value() (driver.Value, error) {
 	return json.Marshal(s)
 }
 

@@ -25,7 +25,7 @@ func NewSystemSettingRepo(db *pg.DB, logger *log.Logger) *SystemSettingRepo {
 
 func (r *SystemSettingRepo) GetSystemSetting(ctx context.Context, key consts.SystemSettingKey) (*domain.SystemSetting, error) {
 	var setting domain.SystemSetting
-	result := r.db.WithContext(ctx).Where("key = ?", key).First(&setting)
+	result := r.db.WithContext(ctx).Where(map[string]any{"key": key}).First(&setting)
 	if result.Error != nil {
 		return nil, result.Error
 	}
@@ -34,7 +34,7 @@ func (r *SystemSettingRepo) GetSystemSetting(ctx context.Context, key consts.Sys
 }
 
 func (r *SystemSettingRepo) UpdateSystemSetting(ctx context.Context, key, value string) error {
-	result := r.db.WithContext(ctx).Model(&domain.SystemSetting{}).Where("key = ?", key).Update("value", value)
+	result := r.db.WithContext(ctx).Model(&domain.SystemSetting{}).Where(map[string]any{"key": key}).Update("value", value)
 	if result.Error != nil {
 		return result.Error
 	}

@@ -7,6 +7,8 @@ import (
 	"os"
 	"testing"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
+
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -14,12 +16,32 @@ import (
 	"github.com/chaitin/panda-wiki/store/pg"
 )
 
-// PW_IT_PG_DSN=postgres://... go test -tags integration ./repo/pg -run Integration
+// Integration tests run against a real database:
+//
+//	PW_IT_PG_DSN=postgres://...            go test -tags integration ./repo/pg -run Integration
+//	PW_IT_MYSQL_DSN=user:pw@tcp(host)/db   go test -tags integration ./repo/pg -run Integration
+//
+// With PW_IT_MYSQL_DSN set the MySQL driver is used.
 func newIntegrationDB(t *testing.T) *pg.DB {
 	t.Helper()
+	closeOnCleanup := func(db *pg.DB) *pg.DB {
+		t.Cleanup(func() {
+			if sqlDB, err := db.DB.DB(); err == nil {
+				_ = sqlDB.Close()
+			}
+		})
+		return db
+	}
+	if dsn := os.Getenv("PW_IT_MYSQL_DSN"); dsn != "" {
+		db, err := pg.NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn, MySQLDatabase: mysqlDatabaseOf(t, dsn)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return closeOnCleanup(db)
+	}
 	dsn := os.Getenv("PW_IT_PG_DSN")
 	if dsn == "" {
-		t.Skip("PW_IT_PG_DSN not set")
+		t.Skip("PW_IT_PG_DSN / PW_IT_MYSQL_DSN not set")
 	}
 	wd, _ := os.Getwd()
 	t.Chdir(wd + "/../../store/pg") // migrations are loaded from ./migration
@@ -27,7 +49,7 @@ func newIntegrationDB(t *testing.T) *pg.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return db
+	return closeOnCleanup(db)
 }
 
 func TestIntegrationWecomAuthRepo(t *testing.T) {
@@ -104,4 +126,15 @@ func TestIntegrationWecomAuthRepo(t *testing.T) {
 	if cnt != 0 {
 		t.Fatalf("identity not cascaded: %d", cnt)
 	}
+}
+
+// mysqlDatabaseOf is the database named in dsn; the application requires it
+// explicitly as MYSQL_DATABASE.
+func mysqlDatabaseOf(t testing.TB, dsn string) string {
+	t.Helper()
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.DBName
 }

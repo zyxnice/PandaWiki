@@ -93,7 +93,7 @@ func (u *StatUseCase) GetHotPages(ctx context.Context, kbID string, day consts.S
 		nodeIDs := lo.Uniq(lo.Map(hotPages, func(page *domain.HotPage, _ int) string {
 			return page.NodeID
 		}))
-		docNames, err := u.nodeRepo.GetNodeNameByNodeIDs(ctx, nodeIDs)
+		docNames, err := u.nodeRepo.GetNodeNameByNodeIDs(ctx, kbID, nodeIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -139,7 +139,7 @@ func (u *StatUseCase) GetHotPages(ctx context.Context, kbID string, day consts.S
 		nodeIDs := lo.Uniq(lo.Map(finalPage, func(page *domain.HotPage, _ int) string {
 			return page.NodeID
 		}))
-		docNames, err := u.nodeRepo.GetNodeNameByNodeIDs(ctx, nodeIDs)
+		docNames, err := u.nodeRepo.GetNodeNameByNodeIDs(ctx, kbID, nodeIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -278,7 +278,7 @@ func (u *StatUseCase) GetInstantPages(ctx context.Context, kbID string) ([]*doma
 	nodeIDs := lo.Uniq(lo.Map(pages, func(page *domain.InstantPageResp, _ int) string {
 		return page.NodeID
 	}))
-	docNames, err := u.nodeRepo.GetNodeNameByNodeIDs(ctx, nodeIDs)
+	docNames, err := u.nodeRepo.GetNodeNameByNodeIDs(ctx, kbID, nodeIDs)
 	if err != nil {
 		return nil, err
 	}

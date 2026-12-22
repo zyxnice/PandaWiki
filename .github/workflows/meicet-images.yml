@@ -46,7 +46,7 @@ jobs:
           cache-dependency-path: 'backend/go.sum'
       - name: Unit tests (storage / upstream / crawler auth / wecom sso / shared redis on miniredis)
         working-directory: backend
-        run: go test ./config ./store/s3 ./store/cache/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./repo/pg ./server/http ./utils ./domain
+        run: go test ./config ./store/s3 ./store/cache/... ./store/pg ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./repo/pg ./server/http ./utils ./domain
 
   redis-integration:
     runs-on: ubuntu-latest
@@ -94,14 +94,88 @@ jobs:
         with:
           go-version: '1.24.3'
           cache-dependency-path: 'backend/go.sum'
-      - name: Migrations + WeCom repo against Postgres
+      - name: Migrations, every repo method, end-to-end flow against Postgres
         working-directory: backend
         env:
           PW_IT_PG_DSN: host=127.0.0.1 port=5432 user=pw password=pw dbname=pw sslmode=disable
-        run: go test -count=1 -tags integration ./repo/pg -run Integration -v
+        run: go test -count=1 -p 1 -tags integration ./repo/pg ./usecase -run Integration -v
+
+  mysql-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the production instance: 5.7.44 with its real global settings
+          # (sql_mode '' = non-strict, lower_case_table_names=1, general_ci,
+          # READ-COMMITTED, row-based binlog, autoinc lock mode 1)
+          - name: '5.7.44 (production settings)'
+            image: mysql:5.7.44
+            lctn: '1'
+            extra: >-
+              --transaction-isolation=READ-COMMITTED
+              --log-bin=mysql-bin --server-id=1 --binlog-format=ROW
+              --auto-increment-increment=1 --innodb-autoinc-lock-mode=1
+          # 8.0 compatibility; lower_case_table_names=0 also catches
+          # table-name case mistakes
+          - name: '8.0'
+            image: mysql:8.0
+            lctn: '0'
+            # server defaults kept: REPEATABLE-READ, so both isolation
+            # levels are covered as the instance default
+            extra: ''
+    name: mysql-integration (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.3'
+          cache-dependency-path: 'backend/go.sum'
+      - name: Start ${{ matrix.image }}
+        run: |
+          # the account only has privileges on its own database (no SUPER,
+          # no CREATE DATABASE), like the shared production instance
+          docker run -d --name mysql -p 3306:3306 \
+            -e MYSQL_ROOT_PASSWORD=rootpw -e MYSQL_DATABASE=pandawiki -e MYSQL_USER=pw -e MYSQL_PASSWORD=pw \
+            ${{ matrix.image }} \
+            --sql-mode= --lower-case-table-names=${{ matrix.lctn }} \
+            --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci \
+            --innodb-ft-min-token-size=3 --ngram-token-size=2 --max-allowed-packet=1073741824 \
+            ${{ matrix.extra }}
+          for i in $(seq 1 90); do
+            docker exec mysql mysql -upw -ppw -e 'SELECT 1' pandawiki >/dev/null 2>&1 && break
+            sleep 2
+          done
+          docker exec mysql mysql -upw -ppw -e "SELECT VERSION(), @@GLOBAL.sql_mode, @@lower_case_table_names, @@collation_server, @@GLOBAL.transaction_isolation, @@log_bin, @@binlog_format, @@innodb_autoinc_lock_mode; SHOW GRANTS" pandawiki
+      - name: Start-up safety (foreign database, ownership marker, schema drift, lock wait), migrations, strict mode, timeouts
+        working-directory: backend
+        env:
+          PW_IT_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
+          # creates and drops throw-away pw_it_* databases on this CI instance
+          PW_IT_MYSQL_ADMIN_DSN: root:rootpw@tcp(127.0.0.1:3306)/
+        run: go test -count=1 -p 1 -tags integration ./store/pg ./cmd/api ./cmd/migrate -v
+      - name: Every repo method + end-to-end flow
+        working-directory: backend
+        env:
+          PW_IT_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
+          PW_IT_MYSQL_ADMIN_DSN: root:rootpw@tcp(127.0.0.1:3306)/
+        run: go test -count=1 -p 1 -tags integration ./repo/pg ./usecase -run Integration -v
+      - name: Load test (realistic 200 ops/s, then saturating the 10-connection pool)
+        working-directory: backend
+        env:
+          PW_LOAD_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
+          # root only to read global status / slow log of this throwaway instance
+          PW_LOAD_ROOT_DSN: root:rootpw@tcp(127.0.0.1:3306)/
+          PW_LOAD_DOCS: '2000'
+          PW_LOAD_SECONDS: '30'
+        run: |
+          set -o pipefail
+          PW_LOAD_RATE=200 go test -count=1 -timeout 20m -tags "integration loadtest" ./repo/pg -run LoadMySQL -v 2>&1 | grep -v 'SLOW SQL' | grep -v '^\[' | grep -v '^$'
+          PW_LOAD_RATE=0   go test -count=1 -timeout 20m -tags "integration loadtest" ./repo/pg -run LoadMySQL -v 2>&1 | grep -v 'SLOW SQL' | grep -v '^\[' | grep -v '^$'
 
   build:
-    needs: [test, pg-integration, redis-integration]
+    needs: [test, pg-integration, mysql-integration, redis-integration]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:

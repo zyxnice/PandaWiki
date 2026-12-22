@@ -59,6 +59,9 @@ func (s *AccessSettings) GetAuthType() consts.AuthType {
 }
 
 func (s *AccessSettings) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid access settings value type:", value))
@@ -66,7 +69,7 @@ func (s *AccessSettings) Scan(value any) error {
 	return json.Unmarshal(bytes, s)
 }
 
-func (s *AccessSettings) Value() (driver.Value, error) {
+func (s AccessSettings) Value() (driver.Value, error) {
 	return json.Marshal(s)
 }
 

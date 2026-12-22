@@ -8,7 +8,7 @@ import (
 
 type MapStrInt64 map[string]int64
 
-func (m *MapStrInt64) Value() (driver.Value, error) {
+func (m MapStrInt64) Value() (driver.Value, error) {
 	if m == nil {
 		return []byte("{}"), nil
 	}

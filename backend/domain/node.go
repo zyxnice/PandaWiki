@@ -69,11 +69,14 @@ type RagInfo struct {
 	SyncedAt time.Time                `json:"synced_at"`
 }
 
-func (d *RagInfo) Value() (driver.Value, error) {
+func (d RagInfo) Value() (driver.Value, error) {
 	return json.Marshal(d)
 }
 
 func (d *RagInfo) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid node meta type:", value))
@@ -88,6 +91,9 @@ type NodePermissions struct {
 }
 
 func (s *NodePermissions) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid permissions type:", value))
@@ -95,7 +101,7 @@ func (s *NodePermissions) Scan(value any) error {
 	return json.Unmarshal(bytes, s)
 }
 
-func (s *NodePermissions) Value() (driver.Value, error) {
+func (s NodePermissions) Value() (driver.Value, error) {
 	return json.Marshal(s)
 }
 
@@ -141,19 +147,14 @@ type nodeMetaFields struct {
 	LastVectorRequestID   string `json:"last_vector_request_id,omitempty"`
 }
 
-func (d *NodeMeta) Value() (driver.Value, error) {
-	return json.Marshal(nodeMetaFields{
-		Summary:               d.Summary,
-		Emoji:                 d.Emoji,
-		ContentType:           d.ContentType,
-		LastSummaryContentKey: d.LastSummaryContentKey,
-		LastSummaryRequestID:  d.LastSummaryRequestID,
-		LastVectorContentKey:  d.LastVectorContentKey,
-		LastVectorRequestID:   d.LastVectorRequestID,
-	})
+func (d NodeMeta) Value() (driver.Value, error) {
+	return json.Marshal(nodeMetaFields(d))
 }
 
 func (d *NodeMeta) Scan(value any) error {
+	if value == nil {
+		return nil
+	}
 	bytes, ok := value.([]byte)
 	if !ok {
 		return errors.New(fmt.Sprint("invalid node meta type:", value))

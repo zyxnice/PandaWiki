@@ -17,6 +17,7 @@ type Config struct {
 	HTTP          HTTPConfig   `mapstructure:"http"`
 	AdminPassword string       `mapstructure:"admin_password"`
 	PG            PGConfig     `mapstructure:"pg"`
+	DB            DBConfig     `mapstructure:"db"` // business database driver: postgres (default) or mysql
 	MQ            MQConfig     `mapstructure:"mq"`
 	RAG           RAGConfig    `mapstructure:"rag"`
 	Redis         RedisConfig  `mapstructure:"redis"`
@@ -146,6 +147,35 @@ type HTTPConfig struct {
 type PGConfig struct {
 	DSN string `mapstructure:"dsn"`
 }
+
+const (
+	DBDriverPostgres = "postgres"
+	DBDriverMySQL    = "mysql"
+)
+
+// DBConfig selects the business database. postgres (default) keeps the
+// upstream behaviour; mysql uses MySQLDSN and store/pg/migration_mysql.
+type DBConfig struct {
+	Driver string `mapstructure:"driver"`
+	// MySQLDSN is a go-sql-driver DSN, e.g.
+	// user:pass@tcp(host:3306)/pandawiki. charset, parseTime, loc and
+	// time_zone are forced by the application.
+	MySQLDSN string `mapstructure:"mysql_dsn"`
+	// MySQLDatabase is the database PandaWiki expects to own (env
+	// MYSQL_DATABASE). Startup is refused when the DSN connects to any other
+	// database, so a DSN copied from another service cannot touch its data.
+	MySQLDatabase string `mapstructure:"mysql_database"`
+	// MaxOpenConns / MaxIdleConns bound the connection pool per process.
+	// Only used by mysql (defaults 10 / 2); postgres keeps the upstream pool.
+	MaxOpenConns int `mapstructure:"max_open_conns"`
+	MaxIdleConns int `mapstructure:"max_idle_conns"`
+	// QueryTimeoutSeconds bounds every MySQL statement whose context has no
+	// deadline, and is sent as max_execution_time for SELECTs. Default 10.
+	QueryTimeoutSeconds int `mapstructure:"query_timeout_seconds"`
+}
+
+// IsMySQL reports whether the business database is MySQL.
+func (d DBConfig) IsMySQL() bool { return d.Driver == DBDriverMySQL }
 
 type MQConfig struct {
 	Type string     `mapstructure:"type"`
@@ -348,6 +378,44 @@ func overrideWithEnv(c *Config) error {
 	// pg
 	if env := os.Getenv("PG_DSN"); env != "" {
 		c.PG.DSN = env
+	}
+	// business database driver
+	if env := strings.TrimSpace(os.Getenv("DB_DRIVER")); env != "" {
+		c.DB.Driver = strings.ToLower(env)
+	}
+	if env := os.Getenv("MYSQL_DSN"); env != "" {
+		c.DB.MySQLDSN = env
+	}
+	if env := strings.TrimSpace(os.Getenv("MYSQL_DATABASE")); env != "" {
+		c.DB.MySQLDatabase = env
+	}
+	intEnv := func(key string, dst *int) {
+		env := strings.TrimSpace(os.Getenv(key))
+		if env == "" {
+			return
+		}
+		n, err := strconv.Atoi(env)
+		if err != nil || n < 0 {
+			errs = append(errs, fmt.Errorf("invalid %s=%q: must be a non-negative integer", key, env))
+			return
+		}
+		*dst = n
+	}
+	intEnv("DB_MAX_OPEN_CONNS", &c.DB.MaxOpenConns)
+	intEnv("DB_MAX_IDLE_CONNS", &c.DB.MaxIdleConns)
+	intEnv("DB_QUERY_TIMEOUT_SECONDS", &c.DB.QueryTimeoutSeconds)
+	switch c.DB.Driver {
+	case "", DBDriverPostgres:
+		c.DB.Driver = DBDriverPostgres
+	case DBDriverMySQL:
+		if c.DB.MySQLDSN == "" {
+			errs = append(errs, errors.New("DB_DRIVER=mysql requires MYSQL_DSN"))
+		}
+		if c.DB.MySQLDatabase == "" {
+			errs = append(errs, errors.New("DB_DRIVER=mysql requires MYSQL_DATABASE (the database PandaWiki owns)"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("invalid DB_DRIVER=%q: use postgres or mysql", c.DB.Driver))
 	}
 	// nats
 	if env := os.Getenv("MQ_NATS_SERVER"); env != "" {

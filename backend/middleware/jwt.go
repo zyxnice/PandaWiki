@@ -246,7 +246,9 @@ func (m *JWTMiddleware) ValidateKBUserPermScope(perm consts.UserKBPermission, sc
 
 			kbId, err := resolveKBID(c, scope)
 			if scope.Optional && errors.Is(err, ErrKBMissing) {
-				return next(c)
+				// without a knowledge base: the same permission on some
+				// knowledge base (not every signed-in account)
+				return m.RequireAnyKBPerm(perm)(next)(c)
 			}
 			if err != nil {
 				status := http.StatusBadRequest
@@ -309,6 +311,44 @@ func (m *JWTMiddleware) CheckKBPerm(c echo.Context, kbId string, perm consts.Use
 		return errors.New("unauthorized: knowledge base permission")
 	}
 	return nil
+}
+
+// RequireAnyKBPerm lets through a system administrator or a caller with perm
+// (or full control) on at least one knowledge base; an API token only with
+// perm on its own knowledge base. For routes that use no knowledge base but
+// should not be open to every signed-in account (AI writing, uploads
+// without a knowledge base): e.g. a data operator or an account without a
+// knowledge base is refused document-management features.
+func (m *JWTMiddleware) RequireAnyKBPerm(perm consts.UserKBPermission) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			authInfo := domain.GetAuthInfoFromCtx(c.Request().Context())
+			if authInfo == nil {
+				return c.JSON(http.StatusUnauthorized, domain.PWResponse{
+					Success: false,
+					Message: "Unauthorized",
+				})
+			}
+			var err error
+			if authInfo.IsToken {
+				err = m.CheckKBPerm(c, authInfo.KBId, perm)
+			} else {
+				var ok bool
+				ok, err = m.userAccessRepo.HasAnyKBPerm(c.Request().Context(), authInfo.UserId, perm)
+				if err == nil && !ok {
+					err = errors.New("unauthorized: knowledge base permission")
+				}
+			}
+			if err != nil {
+				m.logger.Info("RequireAnyKBPerm refused", log.String("user_id", authInfo.UserId), log.Error(err))
+				return c.JSON(http.StatusForbidden, domain.PWResponse{
+					Success: false,
+					Message: "unauthorized: knowledge base permission",
+				})
+			}
+			return next(c)
+		}
+	}
 }
 
 func (m *JWTMiddleware) ValidateLicenseEdition(needEditions ...consts.LicenseEdition) echo.MiddlewareFunc {

@@ -21,6 +21,9 @@ type AuthMiddleware interface {
 	// CheckKBPerm checks role on a knowledge base found from stored data
 	// (e.g. the one a crawler task was started for).
 	CheckKBPerm(c echo.Context, kbID string, role consts.UserKBPermission) error
+	// RequireAnyKBPerm: for routes that use no knowledge base (AI writing):
+	// a system administrator, or role on at least one knowledge base.
+	RequireAnyKBPerm(role consts.UserKBPermission) echo.MiddlewareFunc
 	ValidateLicenseEdition(edition ...consts.LicenseEdition) echo.MiddlewareFunc
 	MustGetUserID(c echo.Context) (string, bool)
 }

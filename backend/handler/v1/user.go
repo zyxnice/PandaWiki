@@ -101,7 +101,9 @@ func NewUserHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.
 	group.POST("/login/captcha/redeem", h.LoginCaptchaRedeem)
 
 	group.GET("", h.GetUserInfo, h.auth.Authorize)
-	group.GET("/list", h.ListUsers, h.auth.Authorize)
+	// all accounts: system administrators only (members are added to a
+	// knowledge base by WeCom userid, not picked from this list)
+	group.GET("/list", h.ListUsers, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 	group.POST("/create", h.CreateUser, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 	group.PUT("/reset_password", h.ResetPassword, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 	group.DELETE("/delete", h.DeleteUser, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))

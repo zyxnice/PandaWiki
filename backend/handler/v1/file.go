@@ -39,9 +39,9 @@ func NewFileHandler(echo *echo.Echo, baseHandler *handler.BaseHandler, logger *l
 	}
 	group := echo.Group("/api/v1/file")
 	// kb_id is optional: without it the file is stored under a random
-	// prefix (images in the editor, icons in settings); with it the caller
-	// needs the same permission as for editing documents of that
-	// knowledge base
+	// prefix (images in the editor, icons in settings) for a caller who
+	// edits documents of some knowledge base; with it the caller needs the
+	// same permission as for editing documents of that knowledge base
 	group.POST("/upload", h.Upload, h.auth.Authorize,
 		h.auth.ValidateKBUserPermScope(consts.UserKBPermissionDocManage, middleware.KBScope{Field: middleware.KBFieldKBID, Multipart: true, Optional: true}))
 	group.POST("/upload/url", h.UploadByUrl, h.auth.Authorize,

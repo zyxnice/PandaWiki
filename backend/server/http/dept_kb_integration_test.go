@@ -8,7 +8,9 @@ import (
 	"encoding/gob"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -814,5 +816,212 @@ func TestIntegrationDeptKBWecomLogin(t *testing.T) {
 	}
 	if u := account(boss); u == nil || u.Role != consts.UserRoleUser {
 		t.Errorf("former admin account: %+v", u)
+	}
+}
+
+// Who may call an admin route, by the caller's standing on knowledge base A.
+const (
+	needAdmin  = "admin"  // system administrator
+	needFull   = "full"   // full control of A
+	needDoc    = "doc"    // document management of A (or full control)
+	needData   = "data"   // data operation of A (or full control)
+	needMember = "member" // any permission on A
+	needAnyDoc = "anydoc" // document management or full control of some knowledge base
+	needLogin  = "login"  // any signed-in account
+)
+
+// allowedOnA reports whether role passes need for knowledge base A in the
+// fixture: full, doc and data are members of A, fullB has full control of B
+// only, nokb is a member of nothing.
+func allowedOnA(role, need string) bool {
+	if role == roleAdmin || need == needLogin {
+		return true
+	}
+	switch need {
+	case needFull:
+		return role == roleFull
+	case needDoc:
+		return role == roleFull || role == roleDoc
+	case needData:
+		return role == roleFull || role == roleData
+	case needMember:
+		return role == roleFull || role == roleDoc || role == roleData
+	case needAnyDoc:
+		return role == roleFull || role == roleDoc || role == roleFullB
+	}
+	return false
+}
+
+// TestIntegrationDeptKBRouteMatrix: every admin route against the three
+// permissions of knowledge base A, a full-control member of knowledge base
+// B (cross knowledge base), an account without a knowledge base and a
+// system administrator. The handlers are built without their usecases: a
+// request the permission checks let through panics in the handler (500 by
+// Recover) or fails validation, a refused one gets 401/403.
+func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
+	env := newDeptEnv(t)
+	A := env.kbA
+	e := echo.New()
+	e.Logger.SetOutput(io.Discard) // the recovered panics
+	e.Binder = &pwhttp.MyBinder{}
+	e.Validator = testValidator{v: validator.New()}
+	e.Use(echomw.Recover())
+	base := handler.NewBaseHandler(e, env.logger, env.cfg, env.auth, nil, captcha.NewCaptcha())
+	v1.NewAppHandler(e, base, env.logger, env.auth, nil, nil, nil, env.cfg)
+	v1.NewAuthV1Handler(e, base, env.logger, nil)
+	v1.NewCommentHandler(e, base, env.logger, env.auth, nil)
+	v1.NewConversationHandler(e, base, env.logger, env.auth, nil)
+	v1.NewCrawlerHandler(e, base, env.auth, env.logger, env.cfg, nil, nil)
+	v1.NewCreationHandler(e, base, env.logger, nil)
+	v1.NewFileHandler(e, base, env.logger, env.auth, nil, env.cfg, nil)
+	v1.NewKnowledgeBaseHandler(base, e, nil, nil, env.auth, env.logger)
+	v1.NewModelHandler(e, base, env.logger, env.auth, nil, nil)
+	v1.NewNavHandler(base, e, nil, env.auth, env.logger)
+	v1.NewNodeHandler(base, e, nil, env.auth, env.logger)
+	v1.NewStatHandler(base, e, nil, env.logger, env.auth)
+	v1.NewUserHandler(e, base, env.logger, nil, env.auth, env.cfg, env.rdb)
+	v1.NewWecomLoginHandler(e, base, env.logger, nil)
+
+	kbBody := `{"kb_id":"` + A + `"}`
+	q := "?kb_id=" + A
+	routes := []struct{ method, path, body, need string }{
+		{"GET", "/api/v1/app/detail" + q + "&type=1", "", needDoc},
+		{"PUT", "/api/v1/app?id=x", kbBody, needFull},
+		{"DELETE", "/api/v1/app" + q + "&id=x", "", needFull},
+		{"GET", "/api/v1/auth/get" + q, "", needFull},
+		{"POST", "/api/v1/auth/set", kbBody, needFull},
+		{"DELETE", "/api/v1/auth/delete" + q, "", needFull},
+		{"GET", "/api/v1/comment" + q, "", needData},
+		{"POST", "/api/v1/comment/delete", kbBody, needData},
+		{"GET", "/api/v1/conversation" + q, "", needData},
+		{"GET", "/api/v1/conversation/detail" + q + "&id=x", "", needData},
+		{"GET", "/api/v1/conversation/message/list" + q, "", needData},
+		{"GET", "/api/v1/conversation/message/detail" + q + "&id=x", "", needData},
+		{"POST", "/api/v1/crawler/parse", kbBody, needDoc},
+		{"POST", "/api/v1/crawler/export", kbBody, needDoc},
+		// crawler results: checked against the task's knowledge base
+		// (TestIntegrationKBScope* in kb_scope_upload_integration_test.go)
+		{"POST", "/api/v1/creation/text", `{"text":"x"}`, needAnyDoc},
+		{"POST", "/api/v1/creation/tab-complete", `{"prefix":"x"}`, needAnyDoc},
+		{"POST", "/api/v1/file/upload/url", kbBody, needDoc},
+		{"POST", "/api/v1/file/upload/url", `{"url":"https://example.com/a.png"}`, needAnyDoc},
+		{"POST", "/api/v1/knowledge_base", kbBody, needAdmin},
+		{"GET", "/api/v1/knowledge_base/list", "", needLogin},
+		{"GET", "/api/v1/knowledge_base/detail?id=" + A, "", needMember},
+		{"PUT", "/api/v1/knowledge_base/detail", `{"id":"` + A + `"}`, needFull},
+		{"DELETE", "/api/v1/knowledge_base/detail?id=" + A, "", needAdmin},
+		{"GET", "/api/v1/knowledge_base/user/list" + q, "", needFull},
+		{"POST", "/api/v1/knowledge_base/user/invite", kbBody, needFull},
+		{"PATCH", "/api/v1/knowledge_base/user/update", kbBody, needFull},
+		{"DELETE", "/api/v1/knowledge_base/user/delete" + q, "", needFull},
+		{"POST", "/api/v1/knowledge_base/user/invite/wecom", kbBody, needFull},
+		{"POST", "/api/v1/knowledge_base/release", kbBody, needDoc},
+		{"GET", "/api/v1/knowledge_base/release/list" + q, "", needDoc},
+		{"GET", "/api/v1/model/list", "", needAdmin},
+		{"POST", "/api/v1/model", "{}", needAdmin},
+		{"POST", "/api/v1/model/check", "{}", needAdmin},
+		{"POST", "/api/v1/model/provider/supported", "{}", needAdmin},
+		{"PUT", "/api/v1/model", "{}", needAdmin},
+		{"POST", "/api/v1/model/switch-mode", "{}", needAdmin},
+		{"GET", "/api/v1/model/mode-setting", "", needAdmin},
+		{"GET", "/api/v1/nav/list" + q, "", needDoc},
+		{"POST", "/api/v1/nav/add", kbBody, needDoc},
+		{"DELETE", "/api/v1/nav/delete" + q, "", needDoc},
+		{"PATCH", "/api/v1/nav/update", kbBody, needDoc},
+		{"POST", "/api/v1/nav/move", kbBody, needDoc},
+		{"GET", "/api/v1/node/list" + q, "", needDoc},
+		{"GET", "/api/v1/node/list/group/nav" + q, "", needDoc},
+		{"GET", "/api/v1/node/stats" + q, "", needDoc},
+		{"POST", "/api/v1/node", kbBody, needDoc},
+		{"GET", "/api/v1/node/detail" + q + "&id=x", "", needDoc},
+		{"PUT", "/api/v1/node/detail", kbBody, needDoc},
+		{"POST", "/api/v1/node/summary", kbBody, needDoc},
+		{"POST", "/api/v1/node/summary/stream", kbBody, needDoc},
+		{"POST", "/api/v1/node/action", kbBody, needDoc},
+		{"POST", "/api/v1/node/move", kbBody, needDoc},
+		{"POST", "/api/v1/node/move/nav", kbBody, needDoc},
+		{"POST", "/api/v1/node/batch_move", kbBody, needDoc},
+		{"GET", "/api/v1/node/recommend_nodes" + q, "", needDoc},
+		{"POST", "/api/v1/node/restudy", kbBody, needDoc},
+		{"GET", "/api/v1/node/permission" + q + "&id=x", "", needDoc},
+		{"PATCH", "/api/v1/node/permission/edit", kbBody, needDoc},
+		{"GET", "/api/v1/stat/instant_count" + q, "", needData},
+		{"GET", "/api/v1/stat/instant_pages" + q, "", needData},
+		{"GET", "/api/v1/stat/count" + q, "", needData},
+		{"GET", "/api/v1/stat/geo_count" + q, "", needData},
+		{"GET", "/api/v1/stat/conversation_distribution" + q, "", needData},
+		{"GET", "/api/v1/stat/hot_pages" + q, "", needData},
+		{"GET", "/api/v1/stat/referer_hosts" + q, "", needData},
+		{"GET", "/api/v1/stat/browsers" + q, "", needData},
+		{"GET", "/api/v1/user", "", needLogin},
+		{"GET", "/api/v1/user/list", "", needAdmin},
+		{"POST", "/api/v1/user/create", "{}", needAdmin},
+		{"PUT", "/api/v1/user/reset_password", "{}", needAdmin},
+		{"DELETE", "/api/v1/user/delete?id=x", "", needAdmin},
+	}
+	// callers: the accounts, and API tokens of A (created by a member with
+	// full control) that may do what a member with their permission may
+	type caller struct{ name, bearer, as string }
+	var callers []caller
+	for _, role := range []string{roleAdmin, roleFull, roleDoc, roleData, roleFullB, roleNoKB} {
+		callers = append(callers, caller{role, env.jwt(role), role})
+	}
+	for as, perm := range map[string]consts.UserKBPermission{roleFull: consts.UserKBPermissionFullControl,
+		roleDoc: consts.UserKBPermissionDocManage, roleData: consts.UserKBPermissionDataOperate} {
+		token := "it" + strings.ReplaceAll(uuid.NewString(), "-", "")
+		env.must(env.db.Create(&domain.APIToken{ID: uuid.NewString(), Name: "it", UserID: env.users[roleFull], Token: token, KbId: A,
+			Permission: perm, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+		t.Cleanup(func() { env.db.Where("token = ?", token).Delete(&domain.APIToken{}) })
+		callers = append(callers, caller{"token(" + string(perm) + ")", token, as})
+	}
+	serve := func(req *http.Request) int {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	check := func(name string, who caller, need string, code int) {
+		refused := code == http.StatusUnauthorized || code == http.StatusForbidden
+		if want := allowedOnA(who.as, need); want == refused {
+			t.Errorf("%s as %s: status %d, want allowed=%v", name, who.name, code, want)
+		}
+	}
+	for _, r := range routes {
+		for _, who := range callers {
+			var body io.Reader
+			if r.body != "" {
+				body = strings.NewReader(r.body)
+			}
+			req := httptest.NewRequest(r.method, r.path, body)
+			if r.body != "" {
+				req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			}
+			req.Header.Set(echo.HeaderAuthorization, "Bearer "+who.bearer)
+			check(r.method+" "+r.path, who, r.need, serve(req))
+		}
+		// without a token
+		if code := serve(httptest.NewRequest(r.method, r.path, nil)); code != http.StatusUnauthorized && code != http.StatusBadRequest {
+			t.Errorf("%s %s without a token: status %d", r.method, r.path, code)
+		}
+	}
+
+	// file upload (multipart), with and without a knowledge base
+	upload := func(bearer, kb string) int {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		if kb != "" {
+			env.must(w.WriteField("kb_id", kb))
+		}
+		fw, err := w.CreateFormFile("file", "a.png")
+		env.must(err)
+		_, _ = fw.Write([]byte("png"))
+		env.must(w.Close())
+		req := httptest.NewRequest("POST", "/api/v1/file/upload", &buf)
+		req.Header.Set(echo.HeaderContentType, w.FormDataContentType())
+		req.Header.Set(echo.HeaderAuthorization, "Bearer "+bearer)
+		return serve(req)
+	}
+	for _, who := range callers {
+		check("upload to A", who, needDoc, upload(who.bearer, A))
+		check("upload without a knowledge base", who, needAnyDoc, upload(who.bearer, ""))
 	}
 }

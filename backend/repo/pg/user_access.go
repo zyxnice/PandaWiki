@@ -151,6 +151,25 @@ func (r *UserAccessRepository) ValidateKBPerm(kbId, userId string, perm consts.U
 	return false, nil
 }
 
+// HasAnyKBPerm reports whether userId is a system administrator or has perm
+// (or full control) on at least one knowledge base.
+func (r *UserAccessRepository) HasAnyKBPerm(ctx context.Context, userId string, perm consts.UserKBPermission) (bool, error) {
+	var user domain.User
+	if err := r.db.WithContext(ctx).Model(&domain.User{}).Where("id = ?", userId).First(&user).Error; err != nil {
+		return false, fmt.Errorf("get user failed: %w", err)
+	}
+	if user.Role == consts.UserRoleAdmin {
+		return true, nil
+	}
+	var n int64
+	if err := r.db.WithContext(ctx).Model(&domain.KBUsers{}).
+		Where("user_id = ? AND perm IN ?", userId, []consts.UserKBPermission{perm, consts.UserKBPermissionFullControl}).
+		Count(&n).Error; err != nil {
+		return false, fmt.Errorf("count kb users failed: %w", err)
+	}
+	return n > 0, nil
+}
+
 // GetConsoleAccount returns whether the admin-console account userID still
 // exists and, for an account created by WeCom login, its WeCom userid.
 func (r *UserAccessRepository) GetConsoleAccount(ctx context.Context, userID string) (found bool, wecomUserID string, err error) {

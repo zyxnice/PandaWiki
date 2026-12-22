@@ -23,3 +23,6 @@ var ErrInvalidCredentials = errors.New("invalid account or password")
 // ErrInvalidParentNode: the parent must be empty (root) or a folder of the
 // same knowledge base that is not the node itself or one of its descendants.
 var ErrInvalidParentNode = errors.New("invalid parent node")
+
+// ErrAppNotFound: no app with this id in the requested knowledge base.
+var ErrAppNotFound = errors.New("app not found")

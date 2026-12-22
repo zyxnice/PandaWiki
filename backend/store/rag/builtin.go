@@ -69,6 +69,13 @@ func NewBuiltinRAG(cfg *config.Config, logger *log.Logger, db *pg.DB) (*BuiltinR
 		return nil, errors.New("RAG_PROVIDER=builtin requires DB_DRIVER=mysql")
 	}
 	l := logger.WithModule("store.rag.builtin")
+	// the rag_* tables must match migrations 000100+ (the business schema
+	// check at start-up does not cover them)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := db.VerifyMySQLRetrievalSchema(ctx); err != nil {
+		return nil, fmt.Errorf("RAG_PROVIDER=builtin: %w", err)
+	}
 	bc := cfg.RAG.Builtin
 	store := builtin.NewMySQLStore(db.DB, l.Logger)
 	store.SetWriteLimit(bc.WriteRowsPerSec, bc.WriteBytesPerSec)

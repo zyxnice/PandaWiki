@@ -182,6 +182,8 @@ jobs:
         working-directory: backend
         env:
           PW_IT_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
+          # the retrieval schema check creates throw-away pw_it_* databases
+          PW_IT_MYSQL_ADMIN_DSN: root:rootpw@tcp(127.0.0.1:3306)/
         run: go test -count=1 -p 1 -tags integration ./store/rag/builtin ./store/rag ./handler/mq -run Integration -v
 
   build:

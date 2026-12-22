@@ -13,20 +13,19 @@ import (
 )
 
 type Config struct {
-	Log           LogConfig  `mapstructure:"log"`
-	HTTP          HTTPConfig `mapstructure:"http"`
-	AdminPassword string     `mapstructure:"admin_password"`
-	PG            PGConfig   `mapstructure:"pg"`
-	// DB selects the business database driver (postgres or mysql).
-	DB           DBConfig     `mapstructure:"db"`
-	MQ           MQConfig     `mapstructure:"mq"`
-	RAG          RAGConfig    `mapstructure:"rag"`
-	Redis        RedisConfig  `mapstructure:"redis"`
-	Auth         AuthConfig   `mapstructure:"auth"`
-	S3           S3Config     `mapstructure:"s3"`
-	Sentry       SentryConfig `mapstructure:"sentry"`
-	CaddyAPI     string       `mapstructure:"caddy_api"`
-	SubnetPrefix string       `mapstructure:"subnet_prefix"`
+	Log           LogConfig    `mapstructure:"log"`
+	HTTP          HTTPConfig   `mapstructure:"http"`
+	AdminPassword string       `mapstructure:"admin_password"`
+	PG            PGConfig     `mapstructure:"pg"`
+	DB            DBConfig     `mapstructure:"db"` // business database driver: postgres (default) or mysql
+	MQ            MQConfig     `mapstructure:"mq"`
+	RAG           RAGConfig    `mapstructure:"rag"`
+	Redis         RedisConfig  `mapstructure:"redis"`
+	Auth          AuthConfig   `mapstructure:"auth"`
+	S3            S3Config     `mapstructure:"s3"`
+	Sentry        SentryConfig `mapstructure:"sentry"`
+	CaddyAPI      string       `mapstructure:"caddy_api"`
+	SubnetPrefix  string       `mapstructure:"subnet_prefix"`
 	// Upstreams are the addresses (host:port) pushed to Caddy for reverse proxying.
 	// Empty values fall back to the fixed docker-compose IPs derived from SubnetPrefix.
 	Upstreams UpstreamsConfig `mapstructure:"upstreams"`
@@ -163,7 +162,7 @@ type DBConfig struct {
 	// time_zone are forced by the application.
 	MySQLDSN string `mapstructure:"mysql_dsn"`
 	// MaxOpenConns / MaxIdleConns bound the connection pool per process.
-	// 0 keeps the driver default for postgres; mysql defaults to 10 / 2.
+	// Only used by mysql (defaults 10 / 2); postgres keeps the upstream pool.
 	MaxOpenConns int `mapstructure:"max_open_conns"`
 	MaxIdleConns int `mapstructure:"max_idle_conns"`
 	// QueryTimeoutSeconds bounds every MySQL statement whose context has no

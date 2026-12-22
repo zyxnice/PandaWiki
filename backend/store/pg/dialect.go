@@ -1,13 +1,8 @@
 package pg
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
-
-	mysqldriver "github.com/go-sql-driver/mysql"
-	"github.com/jackc/pgx/v5/pgconn"
-	"gorm.io/gorm"
 )
 
 // Small SQL fragments whose spelling differs between PostgreSQL and MySQL.
@@ -60,34 +55,4 @@ func (d *DB) IntArrayContains(col string) string {
 		return fmt.Sprintf("FIND_IN_SET(?, SUBSTRING(%s, 2, CHAR_LENGTH(%s) - 2)) > 0", col, col)
 	}
 	return fmt.Sprintf("? = ANY(%s)", col)
-}
-
-// QuoteIdent quotes a column name that is a reserved word in MySQL
-// (e.g. settings.key).
-func (d *DB) QuoteIdent(name string) string {
-	if d.IsMySQL() {
-		return "`" + name + "`"
-	}
-	return name
-}
-
-// IsUniqueViolation reports a duplicate-key error from either database
-// (PostgreSQL 23505, MySQL 1062), also when gorm translated it to
-// gorm.ErrDuplicatedKey.
-func IsUniqueViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, gorm.ErrDuplicatedKey) {
-		return true
-	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return pgErr.Code == "23505"
-	}
-	var myErr *mysqldriver.MySQLError
-	if errors.As(err, &myErr) {
-		return myErr.Number == 1062
-	}
-	return false
 }

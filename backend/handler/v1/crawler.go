@@ -3,6 +3,7 @@ package v1
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/labstack/echo/v4"
 
@@ -183,8 +184,12 @@ func (h *CrawlerHandler) CrawlerResults(c echo.Context) error {
 
 // taskScope reports whether every task is known and the caller may manage
 // documents of the knowledge base it was started for; if not, it has
-// written the response, and err is the result of writing it.
+// written the response, and err is the result of writing it. An empty
+// list or an empty id is refused.
 func (h *CrawlerHandler) taskScope(c echo.Context, taskIDs []string) (ok bool, err error) {
+	if len(taskIDs) == 0 || slices.Contains(taskIDs, "") {
+		return false, h.NewResponseWithError(c, "task_ids 不能为空", nil)
+	}
 	kbIDs, lerr := h.usecase.TaskKBIDs(c.Request().Context(), taskIDs)
 	if errors.Is(lerr, usecase.ErrCrawlerTaskNotFound) {
 		return false, h.NewResponseWithError(c, "导入任务不存在或已过期，请重新导入", nil)

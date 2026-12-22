@@ -127,11 +127,20 @@ func Snapshot(t *testing.T, dsn string) string {
 			t.Fatal(err)
 		}
 		fmt.Fprintf(&out, "--- %s\n%s\n", tbl, ddl)
-		var sum sql.NullInt64
-		if err := db.QueryRow("CHECKSUM TABLE `"+tbl+"` EXTENDED").Scan(&name, &sum); err != nil {
+		// CHECKSUM TABLE is not deterministic for JSON columns on MySQL 5.7
+		// (same rows, different sums between calls); those tables are compared
+		// by their DDL and full row dump only.
+		var jsonCols int
+		if err := db.QueryRow("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND data_type = 'json'", tbl).Scan(&jsonCols); err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprintf(&out, "checksum %d\n", sum.Int64)
+		if jsonCols == 0 {
+			var sum sql.NullInt64
+			if err := db.QueryRow("CHECKSUM TABLE `"+tbl+"` EXTENDED").Scan(&name, &sum); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&out, "checksum %d\n", sum.Int64)
+		}
 		r, err := db.Query("SELECT * FROM `" + tbl + "`")
 		if err != nil {
 			t.Fatal(err)

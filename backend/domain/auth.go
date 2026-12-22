@@ -16,6 +16,8 @@ import (
 const (
 	SessionCacheKey = "_session_store"
 	SessionName     = "_pw_auth_session"
+	// SessionWecomUserIDKey holds the WeCom userid of a knowledge-base session.
+	SessionWecomUserIDKey = "wecom_userid"
 )
 
 type Auth struct {

@@ -8,14 +8,14 @@
 
 ## 1. 组件与版本
 
-基线是官方 **v3.87.9**（官方 compose：<https://release.baizhi.cloud/panda-wiki/docker-compose.yml>）。api、consumer 由本仓库构建，其余组件都用官方镜像，版本和官方 v3.87.9 compose 完全一致。版本集中写在 `kustomization.yaml` 的 `images:` 里。
+基线是官方 **v3.87.9**（官方 compose：<https://release.baizhi.cloud/panda-wiki/docker-compose.yml>）。api、consumer、admin 由本仓库构建，其余组件都用官方镜像，版本和官方 v3.87.9 compose 完全一致。版本集中写在 `kustomization.yaml` 的 `images:` 里。
 
 | 组件 | 镜像 | 版本 | 存储 | Service（名字不能改） |
 |---|---|---|---|---|
 | api + caddy（同一个 Pod） | `ghcr.io/zyxnice/panda-wiki-api` / 官方 `panda-wiki-caddy` | 本仓库构建（基于 v3.87.9）/ `2.10-alpine` | emptyDir | `panda-wiki-api:8000`、`panda-wiki-caddy:80` |
 | consumer | `ghcr.io/zyxnice/panda-wiki-consumer` | 本仓库构建（基于 v3.87.9） | 无 | 无 |
 | app（前台 Next.js） | 官方 `panda-wiki-app` | `v3.87.9` | 无 | `panda-wiki-app:3010` |
-| admin（后台 nginx） | 官方 `panda-wiki-nginx` | `v3.87.9` | 无 | `panda-wiki-nginx:8080` |
+| admin（后台 nginx） | `ghcr.io/zyxnice/panda-wiki-nginx` | 本仓库构建（基于 v3.87.9 前端，加了企业微信登录按钮） | 无 | `panda-wiki-nginx:8080` |
 | raglite（RAG） | 官方 `raglite` | `v2.17.0` | 云盘 20Gi | `panda-wiki-raglite:5050` |
 | crawler（文档导入） | 官方 `anydoc` | `v0.10.2` | 无 | `panda-wiki-crawler:8080` |
 | qdrant | 官方 `panda-wiki-qdrant` | `v1.14.1` | 云盘 20Gi | `panda-wiki-qdrant:6333` |
@@ -43,7 +43,7 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 1. **ACK 集群 ≥ 1.29**。Caddy 用的是 native sidecar（`initContainers` 加 `restartPolicy: Always`），保证 Caddy 先于 api 启动。集群低于 1.29 时，把 caddy 挪到 `containers` 里，并在 caddy 就绪后重启一次 api 容器。
 2. 集群已经装好 **ALB Ingress Controller**，并且有绑定到现有 ALB 实例的 AlbConfig 和 IngressClass。
 3. **StorageClass**：清单里用的是 `alicloud-disk-topology-alltype`。如果集群里叫别的名字（比如 `alicloud-disk-essd`），全局替换。ESSD 最小 20GiB。
-4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。**请用 `meicet/oss-k8s` 分支（基线 v3.87.9）提交构建出来的镜像，并按 digest 固定**（当前是 `sha-7a8cae0`，digest 已写在 `kustomization.yaml`），不要用 main 构建的镜像（main 是 v3.88.0，和官方 v3.87.9 前端不配套）。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
+4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。admin（`panda-wiki-nginx`）由 `.github/workflows/meicet-admin-image.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-nginx`。**请用 digest 固定的镜像**（当前是 `sha-da81d7b`，digest 已写在 `kustomization.yaml`），现在的镜像从 main 构建。main 是 v3.87.9 加上之后的两项上游修复：embedding 切换时自动重新学习，以及 vite 升级。这两项都不涉及 app 前端调用的接口，所以和官方 v3.87.9 的 app 镜像配套。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
 5. 准备好 OSS 和 RDS（见下面两节）。
 
 ## 3. OSS
@@ -177,7 +177,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 ## 9. 已知限制和注意事项
 
-1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、API Token、评论审核、贡献审核、文档反馈、发布历史等）。官方前端调用这些接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
+1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（企业微信登录用到的 `/share/pro/v1/auth/wecom|info|logout` 和回调除外，见第 12 节，是本仓库自己实现的）（授权、API Token、评论审核、贡献审核、文档反馈、发布历史等）。官方前端调用这些接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
 2. **Caddy 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy，所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时会有短暂中断。
 3. **前端 Sentry**：官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉。`networkpolicy.yaml` 已经禁止 app Pod 出站（只放行 api 和 DNS），挡住了服务端上报；浏览器端的上报只能在网关层拦截。
 4. **raglite、crawler 仍然用集群内 MinIO**：这两个闭源镜像只接受 MinIO 配置，接 OSS 没有验证过。MinIO 只存它们的中间数据，用户文件都在 OSS。
@@ -195,6 +195,79 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 ## 11. 升级
 
-1. 官方发了新版本（比如 v3.88.x）时：把 `meicet/oss-k8s` 的改动 rebase 或 cherry-pick 到新 tag 上，CI 会构建新的 api/consumer 镜像。
-2. 在 `kustomization.yaml` 里**同时**把 app、nginx 的 tag 改成同一版本；raglite、anydoc 等其他镜像按新版官方 compose 的版本更新。
+1. 官方发了新版本（比如 v3.88.x）时：把上游新版本合并进 main，CI 会构建新的 api、consumer、admin 镜像。
+2. 在 `kustomization.yaml` 里**同时**升级 app（改 tag）和 admin（rebase 后由 CI 重新构建 `panda-wiki-nginx`，再改 digest），保持同一版本；raglite、anydoc 等其他镜像按新版官方 compose 的版本更新。
 3. api 和 consumer 的版本必须和 app、admin 前端一致，不要只升其中一边。
+
+## 12. 企业微信单点登录（可选）
+
+本仓库自己实现（开源，AGPL），不依赖商业版。覆盖两处：
+
+- **知识库前台**：知识库「访问设置 → 需要认证 → 企业微信登录」。只有本企业成员能登录，可以再按成员或部门限制。和「密码认证」二选一，每个知识库单独开关。桌面浏览器显示企业微信扫码页；在企业微信里打开时直接静默授权，不用扫码。
+- **管理后台**：登录页多一个「企业微信登录」按钮。只有 `WECOM_ADMIN_USERIDS` 里的人能用。原来的 `admin` 账号密码登录照常可用，留作应急。
+
+前台用的是官方 `panda-wiki-app` 镜像本来就会调用的接口，app 镜像不用换。管理后台的登录按钮和认证设置是改过的前端，所以 admin 要用本仓库构建的 `ghcr.io/zyxnice/panda-wiki-nginx`（`.github/workflows/meicet-admin-image.yml`，已写在 `kustomization.yaml`）。
+
+### 12.1 管理员要在企业微信管理后台做的事
+
+在 <https://work.weixin.qq.com/wework_admin> 操作：
+
+1. **建应用**：「应用管理 → 自建 → 创建应用」，名称例如「知识库」。**可见范围**选所有需要登录的人（不在可见范围内的人登录会失败）。
+2. **记下三个值**：应用详情页的 **AgentId** 和 **Secret**（Secret 要点「查看」，发到管理员的企业微信里），以及「我的企业 → 企业信息」最下面的 **企业ID**（corpid，`ww` 开头）。
+3. **可信域名**：应用详情页「网页授权及JS-SDK → 设置可信域名」，填 `wiki.meiquc.cn`。页面会让你下载一个 `WW_verify_xxxx.txt`：先把**文件名**和**文件内容**填进 `configmap.yaml` 里 `panda-wiki-wecom` 的 `WECOM_DOMAIN_VERIFY_FILE` / `WECOM_DOMAIN_VERIFY_CONTENT`，按 12.2 部署后，确认 `https://wiki.meiquc.cn/WW_verify_xxxx.txt` 能打开，再点「确定」完成验证。
+4. **授权回调域**：应用详情页「企业微信授权登录 → Web 网页」，授权回调域填 `wiki.meiquc.cn`。
+5. **企业可信 IP**：应用详情页「企业可信IP」，填 ACK 集群访问公网用的 NAT 网关 EIP。不填的话，调用企业微信接口会报 `60020`，登录失败。
+
+### 12.2 把配置放进集群
+
+```bash
+# 1) Secret：只放 WECOM_SECRET。编辑 deploy/ack/secret.yaml（已 gitignore，不要提交）
+#    在 stringData 里加一行：  WECOM_SECRET: "<应用 Secret>"
+kubectl apply -f deploy/ack/secret.yaml
+
+# 2) 非敏感配置：deploy/ack/configmap.yaml 里的 panda-wiki-wecom
+#    WECOM_CORP_ID=<企业ID>  WECOM_AGENT_ID=<AgentId>
+#    WECOM_ADMIN_USERIDS=<能登录后台的人的 userid，逗号分隔>
+#    （可选）WECOM_ALLOWED_USERIDS / WECOM_ALLOWED_DEPARTMENTS
+kubectl apply -k deploy/ack
+kubectl -n panda-wiki rollout restart deploy/panda-wiki-api   # ConfigMap/Secret 改动要重启才生效
+
+# 3) 确认已启用（日志里有 "wecom sso enabled"，不会打印 Secret）
+kubectl -n panda-wiki logs deploy/panda-wiki-api -c api | grep -i wecom
+```
+
+Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境变量：不写进镜像、ConfigMap 和仓库，配置文件里的 `secret` 字段会被忽略，日志里也不会打印。`WECOM_CORP_ID`、`WECOM_AGENT_ID`、`WECOM_SECRET`、`WECOM_CALLBACK_BASE_URL` 四项要么都填、要么都不填，只填一部分时 api 会拒绝启动，并在日志里写明缺了哪一项。
+
+### 12.3 配置项
+
+| 变量 | 说明 |
+|---|---|
+| `WECOM_CORP_ID` | 企业ID（`ww...`）。留空就是不启用企业微信登录 |
+| `WECOM_AGENT_ID` | 自建应用 AgentId |
+| `WECOM_SECRET` | 自建应用 Secret，**只放在 Secret 里** |
+| `WECOM_CALLBACK_BASE_URL` | `https://wiki.meiquc.cn`，必须和可信域名、授权回调域一致 |
+| `WECOM_ADMIN_CONSOLE_URL` | 管理后台地址，例如 `https://wiki-admin.meiquc.cn`。后台登录完成后跳回这里 |
+| `WECOM_ADMIN_USERIDS` | **谁是管理员**：能用企业微信登录后台的成员 userid（通讯录成员详情里的「账号」，不区分大小写），逗号分隔。留空时后台不显示企业微信登录 |
+| `WECOM_ALLOWED_USERIDS` | 前台白名单：允许访问知识库的 userid |
+| `WECOM_ALLOWED_DEPARTMENTS` | 前台白名单：允许访问知识库的部门 ID，**包含所有子部门** |
+| `WECOM_DOMAIN_VERIFY_FILE` / `_CONTENT` | 可信域名校验文件的文件名和内容 |
+
+前台白名单的规则：`WECOM_ALLOWED_USERIDS` 和 `WECOM_ALLOWED_DEPARTMENTS` 都留空时，本企业所有成员都能访问。只要填了其中一个，就只放行这几类人：userid 在白名单里的，所在部门（含下级部门）在白名单里的，以及 `WECOM_ADMIN_USERIDS` 里的管理员。已停用或已离职的成员不能登录。
+
+### 12.4 用户和权限
+
+- **前台**：成员第一次登录时，自动为该知识库建一条访问记录，以企业微信 userid 关联。管理后台「访问设置」下方的成员列表里能看到。
+- **后台**：管理员第一次用企业微信登录时，自动建本地账号 `wecom:<userid>`，角色是管理员，密码是随机值，不能用密码登录。对应关系存在 `user_identities` 表。
+- **撤销后台管理员**：把他从 `WECOM_ADMIN_USERIDS` 删掉，再 `rollout restart` api。启动时这些账号会被降成普通用户（关闭企业微信登录、清空 `WECOM_ADMIN_USERIDS` 或 `WECOM_ADMIN_CONSOLE_URL` 时，所有 `wecom:*` 账号都会被降级），他也不能再用企业微信登录后台。如果还要彻底删掉账号，到后台「成员管理」里删。
+- **撤销前台访问**：前台登录会话最长 7 天，但每个请求都会重新校验这个成员：在企业微信里是否仍是在职、启用状态，是否仍在当前白名单里。校验结果在 api 内存里缓存 10 分钟。所以：
+  - 在企业微信里停用、删除成员，或者他离职后，最多 10 分钟就访问不了；
+  - 从 `WECOM_ALLOWED_*` 删掉某人，`rollout restart` api 之后马上生效，因为重启会清空缓存。
+  - 企业微信接口暂时不可用时，24 小时内校验通过过的成员可以继续访问，其他人会被拒绝。
+  - 如果要把所有人的前台会话都清掉（密码认证的会话也会一起清掉，所有人都要重新登录）：
+    ```bash
+    kubectl -n panda-wiki exec sts/panda-wiki-redis -- sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --scan --pattern "session_*" | REDISCLI_AUTH="$REDIS_PASSWORD" xargs -r redis-cli del'
+    ```
+- **头像和邮箱可能为空**：2022-06-20 之后新建的自建应用，企业微信接口不再返回头像和邮箱。所以成员列表里通常只有姓名，这不影响登录和白名单。
+- **授权数量**：开源版对「SSO 用户数」和「管理员数」的限制不作用于企业微信登录（走的是本仓库自己的代码）。知识库、文档数量的限制和本功能无关。
+- 一个企业微信应用只能配一个授权回调域，所以**前台只能通过 `wiki.meiquc.cn` 访问时才能用企业微信登录**。管理后台的登录回调也走这个域名，登录完成后再跳回后台。
+

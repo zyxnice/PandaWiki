@@ -76,6 +76,11 @@ func TestCaddyConfigDeniesAnydocUploadAndUsesUpstreams(t *testing.T) {
 	if strings.Contains(body, "169.254.15.") {
 		t.Error("configured upstreams must replace the fixed IPs")
 	}
+	// the WeCom domain-ownership file is answered by the api, not the app
+	apiRoute, _ := json.Marshal(sub[2])
+	if !strings.Contains(string(apiRoute), `"/WW_verify_*"`) || !strings.Contains(string(apiRoute), `"dial":"127.0.0.1:8000"`) {
+		t.Errorf("WW_verify_* must be proxied to the api, got %s", apiRoute)
+	}
 }
 
 func TestCaddyConfigLegacyUpstreams(t *testing.T) {

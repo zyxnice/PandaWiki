@@ -1,0 +1,112 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/spf13/viper"
+)
+
+func setWecomEnv(t *testing.T) {
+	t.Helper()
+	for k, v := range map[string]string{
+		"WECOM_CORP_ID":             "ww0123456789abcdef",
+		"WECOM_AGENT_ID":            "1000002",
+		"WECOM_SECRET":              "env-secret",
+		"WECOM_CALLBACK_BASE_URL":   "https://wiki.meiquc.cn/",
+		"WECOM_ADMIN_CONSOLE_URL":   "https://wiki-admin.meiquc.cn",
+		"WECOM_ADMIN_USERIDS":       "Boss, IT-Admin",
+		"WECOM_ALLOWED_USERIDS":     "zhangsan",
+		"WECOM_ALLOWED_DEPARTMENTS": "2, 15",
+	} {
+		t.Setenv(k, v)
+	}
+}
+
+func TestWecomEnv(t *testing.T) {
+	setWecomEnv(t)
+	c := &Config{}
+	if err := overrideWithEnv(c); err != nil {
+		t.Fatal(err)
+	}
+	w := c.Wecom
+	if !w.Enabled() || !w.AdminEnabled() {
+		t.Fatalf("not enabled: %+v", w)
+	}
+	if w.CallbackBaseURL != "https://wiki.meiquc.cn" {
+		t.Errorf("callback = %q (trailing slash not trimmed)", w.CallbackBaseURL)
+	}
+	if !slices.Equal(w.AdminUserIDs, []string{"boss", "it-admin"}) || !slices.Equal(w.AllowedUserIDs, []string{"zhangsan"}) {
+		t.Errorf("ids = %v %v", w.AdminUserIDs, w.AllowedUserIDs)
+	}
+	if !slices.Equal(w.AllowedDepartments, []int64{2, 15}) {
+		t.Errorf("departments = %v", w.AllowedDepartments)
+	}
+}
+
+func TestWecomDisabledByDefault(t *testing.T) {
+	c := &Config{}
+	if err := overrideWithEnv(c); err != nil {
+		t.Fatal(err)
+	}
+	if c.Wecom.Enabled() || c.Wecom.AdminEnabled() {
+		t.Fatal("wecom enabled without config")
+	}
+}
+
+func TestWecomRejectsBadConfig(t *testing.T) {
+	cases := map[string]map[string]string{
+		"partial":         {"WECOM_SECRET": ""},
+		"bad agent":       {"WECOM_AGENT_ID": "abc"},
+		"bad corp":        {"WECOM_CORP_ID": "corp"},
+		"callback path":   {"WECOM_CALLBACK_BASE_URL": "https://wiki.meiquc.cn/share"},
+		"callback scheme": {"WECOM_CALLBACK_BASE_URL": "wiki.meiquc.cn"},
+		"admin url":       {"WECOM_ADMIN_CONSOLE_URL": "ftp://x"},
+		"department":      {"WECOM_ALLOWED_DEPARTMENTS": "2,abc"},
+		"verify file":     {"WECOM_DOMAIN_VERIFY_FILE": "../etc/passwd"},
+	}
+	for name, env := range cases {
+		t.Run(name, func(t *testing.T) {
+			setWecomEnv(t)
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			err := overrideWithEnv(&Config{})
+			if err == nil || !strings.Contains(err.Error(), "WECOM") && !strings.Contains(err.Error(), "wecom") {
+				t.Fatalf("err = %v", err)
+			}
+			if strings.Contains(err.Error(), "env-secret") {
+				t.Fatalf("error leaks secret: %v", err)
+			}
+		})
+	}
+}
+
+// The secret must not be settable from the config file (only WECOM_SECRET).
+func TestWecomSecretNotReadFromConfigFile(t *testing.T) {
+	dir := t.TempDir()
+	yml := "wecom:\n  corp_id: ww1\n  agent_id: \"1\"\n  secret: file-secret\n  callback_base_url: https://wiki.meiquc.cn\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(yml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	_, err := NewConfig()
+	if err == nil || !strings.Contains(err.Error(), "must be set together") {
+		t.Fatalf("err = %v (secret from file must be ignored)", err)
+	}
+
+	t.Setenv("WECOM_SECRET", "env-secret")
+	viper.Reset()
+	c, err := NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Wecom.Secret != "env-secret" || c.Wecom.CorpID != "ww1" {
+		t.Fatalf("wecom = %+v", c.Wecom)
+	}
+}

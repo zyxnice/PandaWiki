@@ -28,6 +28,7 @@ func NewShareAuthHandler(
 	logger *log.Logger,
 	kbUsecase *usecase.KnowledgeBaseUsecase,
 	authUsecase *usecase.AuthUsecase,
+	wecomUsecase *usecase.WecomAuthUsecase,
 ) *ShareAuthHandler {
 	h := &ShareAuthHandler{
 		BaseHandler: baseHandler,
@@ -36,7 +37,7 @@ func NewShareAuthHandler(
 		authUsecase: authUsecase,
 	}
 
-	shareAuthMiddleware := middleware.NewShareAuthMiddleware(logger, kbUsecase)
+	shareAuthMiddleware := middleware.NewShareAuthMiddleware(logger, kbUsecase, wecomUsecase)
 
 	share := e.Group("share/v1/auth", shareAuthMiddleware.CheckForbidden)
 	share.GET("/get", h.AuthGet)

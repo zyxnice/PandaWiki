@@ -23,6 +23,7 @@ import UserGroup from './UserGroup';
 import { getApiProV1AuthGet, postApiProV1AuthSet } from '@/request/pro/Auth';
 
 import { getApiV1AuthGet, postApiV1AuthSet } from '@/request/Auth';
+import { getWecomLoginConfig } from '@/request/wecom';
 
 import { message, Table, Icon, Modal } from '@ctzhian/ui';
 import { ColumnType } from '@ctzhian/ui/dist/Table';
@@ -93,6 +94,14 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
 
   const tips = '(联创版/企业版可用)';
 
+  // WeCom login implemented by this fork's backend (credentials from WECOM_* env)
+  const [wecomEnabled, setWecomEnabled] = useState(false);
+  useEffect(() => {
+    getWecomLoginConfig()
+      .then(res => setWecomEnabled(!!res?.enabled))
+      .catch(() => setWecomEnabled(false));
+  }, []);
+
   const onSubmit = handleSubmit(value => {
     Promise.all([
       putApiV1KnowledgeBaseDetail({
@@ -115,7 +124,8 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
         },
       }),
       value.enabled === '2' &&
-      source_type !== EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword
+      source_type !== EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword &&
+      !isLocalWecom
         ? isBusiness
           ? postApiProV1AuthSet({
               kb_id,
@@ -163,14 +173,22 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
     return BUSINESS_VERSION_PERMISSION.includes(license.edition!);
   }, [license]);
 
+  const isLocalWecom =
+    !isBusiness &&
+    wecomEnabled &&
+    source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom;
+
   useEffect(() => {
+    const kbSourceType = kb.access_settings?.source_type;
     const source_type = isBusiness
-      ? kb.access_settings?.source_type ||
-        EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword
-      : EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword;
+      ? kbSourceType || EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword
+      : wecomEnabled &&
+          kbSourceType === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom
+        ? EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom
+        : EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword;
     setValue('source_type', source_type);
     sourceTypeRef.current = source_type;
-  }, [kb, isBusiness]);
+  }, [kb, isBusiness, wecomEnabled]);
 
   useEffect(() => {
     if (kb.access_settings?.simple_auth) {
@@ -214,6 +232,13 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
         setValue('user_base_dn', res.user_base_dn!);
         setValue('user_filter', res.user_filter!);
       });
+    } else if (isLocalWecom) {
+      getApiV1AuthGet({
+        kb_id,
+        source_type: source_type as ConstsSourceType,
+      }).then(res => {
+        setMemberList(res?.auths || []);
+      });
     } else if (source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeGitHub) {
       getApiV1AuthGet({
         kb_id,
@@ -231,7 +256,7 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
   useEffect(() => {
     if (!kb_id || enabled !== '2') return;
     getAuth();
-  }, [kb_id, isBusiness, source_type, enabled]);
+  }, [kb_id, isBusiness, source_type, enabled, wecomEnabled]);
 
   const columns: ColumnType<GithubComChaitinPandaWikiProApiAuthV1AuthItem>[] = [
     {
@@ -879,10 +904,14 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
                     </MenuItem>
                     <MenuItem
                       value={EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom}
-                      disabled={!isBusiness}
+                      disabled={!isBusiness && !wecomEnabled}
                     >
                       企业微信登录{' '}
-                      <VersionCanUse permission={BUSINESS_VERSION_PERMISSION} />
+                      {!wecomEnabled && (
+                        <VersionCanUse
+                          permission={BUSINESS_VERSION_PERMISSION}
+                        />
+                      )}
                     </MenuItem>
                     <MenuItem
                       value={EXTEND_CONSTS_SOURCE_TYPE.SourceTypeOAuth}
@@ -917,75 +946,59 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
               />
             </FormItem>
 
-            {[
-              ConstsSourceType.SourceTypeDingTalk,
-              ConstsSourceType.SourceTypeFeishu,
-              ConstsSourceType.SourceTypeWeCom,
-            ].includes(source_type as ConstsSourceType) && (
-              <>
-                <FormItem label='Client ID' required>
-                  <Controller
-                    control={control}
-                    name='client_id'
-                    rules={{
-                      required: {
-                        value: true,
-                        message: 'Client Id 不能为空',
-                      },
-                    }}
-                    render={({ field }) => (
-                      <TextField
-                        {...field}
-                        onChange={e => {
-                          field.onChange(e.target.value);
-                          setIsEdit(true);
-                        }}
-                        fullWidth
-                        placeholder='请输入'
-                        error={!!errors.client_id}
-                        helperText={errors.client_id?.message}
-                      />
-                    )}
-                  />
-                </FormItem>
-                <FormItem label='Client Secret' required>
-                  <Controller
-                    control={control}
-                    name='client_secret'
-                    rules={{
-                      required: {
-                        value: true,
-                        message: ' Client Secret 不能为空',
-                      },
-                    }}
-                    render={({ field }) => (
-                      <SecretTextField
-                        {...field}
-                        fullWidth
-                        onChange={e => {
-                          field.onChange(e.target.value);
-                          setIsEdit(true);
-                        }}
-                        placeholder='请输入'
-                        error={!!errors.client_secret}
-                        helperText={errors.client_secret?.message}
-                      />
-                    )}
-                  />
-                </FormItem>
-                {source_type === ConstsSourceType.SourceTypeWeCom && (
-                  <FormItem label='Agent ID' required>
+            {isLocalWecom && (
+              <FormItem label='应用凭据'>
+                <Box sx={{ fontSize: 14, color: 'text.secondary' }}>
+                  企业微信 CorpID / AgentID / Secret
+                  由部署环境变量（WECOM_*）配置， 成员白名单见运维手册。
+                </Box>
+              </FormItem>
+            )}
+
+            {!isLocalWecom &&
+              [
+                ConstsSourceType.SourceTypeDingTalk,
+                ConstsSourceType.SourceTypeFeishu,
+                ConstsSourceType.SourceTypeWeCom,
+              ].includes(source_type as ConstsSourceType) && (
+                <>
+                  <FormItem label='Client ID' required>
                     <Controller
                       control={control}
-                      name='agent_id'
+                      name='client_id'
                       rules={{
                         required: {
                           value: true,
-                          message: 'Agent ID  不能为空',
+                          message: 'Client Id 不能为空',
                         },
                       }}
                       render={({ field }) => (
                         <TextField
+                          {...field}
+                          onChange={e => {
+                            field.onChange(e.target.value);
+                            setIsEdit(true);
+                          }}
+                          fullWidth
+                          placeholder='请输入'
+                          error={!!errors.client_id}
+                          helperText={errors.client_id?.message}
+                        />
+                      )}
+                    />
+                  </FormItem>
+                  <FormItem label='Client Secret' required>
+                    <Controller
+                      control={control}
+                      name='client_secret'
+                      rules={{
+                        required: {
+                          value: true,
+                          message: ' Client Secret 不能为空',
+                        },
+                      }}
+                      render={({ field }) => (
+                        <SecretTextField
                           {...field}
                           fullWidth
                           onChange={e => {
@@ -993,15 +1006,41 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
                             setIsEdit(true);
                           }}
                           placeholder='请输入'
-                          error={!!errors.agent_id}
-                          helperText={errors.agent_id?.message}
+                          error={!!errors.client_secret}
+                          helperText={errors.client_secret?.message}
                         />
                       )}
                     />
                   </FormItem>
-                )}
-              </>
-            )}
+                  {source_type === ConstsSourceType.SourceTypeWeCom && (
+                    <FormItem label='Agent ID' required>
+                      <Controller
+                        control={control}
+                        name='agent_id'
+                        rules={{
+                          required: {
+                            value: true,
+                            message: 'Agent ID  不能为空',
+                          },
+                        }}
+                        render={({ field }) => (
+                          <TextField
+                            {...field}
+                            fullWidth
+                            onChange={e => {
+                              field.onChange(e.target.value);
+                              setIsEdit(true);
+                            }}
+                            placeholder='请输入'
+                            error={!!errors.agent_id}
+                            helperText={errors.agent_id?.message}
+                          />
+                        )}
+                      />
+                    </FormItem>
+                  )}
+                </>
+              )}
 
             {source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeOAuth &&
               oauthForm()}
@@ -1019,12 +1058,14 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
       {enabled === '2' &&
         source_type !== EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword && (
           <>
-            <UserGroup
-              memberList={memberList}
-              enabled={enabled}
-              sourceType={source_type}
-              getAuth={getAuth}
-            />
+            {isBusiness && (
+              <UserGroup
+                memberList={memberList}
+                enabled={enabled}
+                sourceType={source_type}
+                getAuth={getAuth}
+              />
+            )}
             <SettingCardItem title='成员'>
               <Table
                 columns={columns}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"hash/fnv"
 	"math"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -169,6 +170,22 @@ func (m *memStore) SetDocACL(_ context.Context, ds, id string, acl DocACL) error
 	}
 	m.change(ds, id)
 	return m.fail()
+}
+
+func (m *memStore) ReplaceDocACL(_ context.Context, ds, id string, old, acl DocACL) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.docs[dk(ds, id)]
+	if !ok || !reflect.DeepEqual(nonNilACL(d.ACL), nonNilACL(old)) {
+		return false, m.fail()
+	}
+	d.ACL = acl
+	m.change(ds, id)
+	return true, m.fail()
+}
+
+func nonNilACL(a DocACL) DocACL {
+	return DocACL{Open: a.Open, Groups: nonNilInts(a.Groups), Tags: nonNilStrings(a.Tags)}
 }
 
 func (m *memStore) DeleteDocs(_ context.Context, ds string, ids []string) error {

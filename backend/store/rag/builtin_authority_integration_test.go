@@ -252,6 +252,103 @@ func TestIntegrationAuthorityDeterministicIDsAndOrphans(t *testing.T) {
 	}
 }
 
+// age makes every retrieval document of the dataset older than the
+// reconcile grace period, so Maintain judges them on liveness alone.
+func (e *authorityEnv) age(ds string) {
+	e.t.Helper()
+	e.exec("UPDATE rag_documents SET updated_at = NOW(6) - INTERVAL 1 HOUR WHERE dataset_id = ?", ds)
+}
+
+func (e *authorityEnv) hasDoc(ds, id string) bool {
+	e.t.Helper()
+	var n int64
+	if err := e.db.Raw("SELECT COUNT(*) FROM rag_documents WHERE dataset_id = ? AND id = ?", ds, id).Scan(&n).Error; err != nil {
+		e.t.Fatal(err)
+	}
+	return n == 1
+}
+
+// N3: reconcile must not delete documents that are in use. Three cases
+// where a document looks unpublished at first sight.
+func TestIntegrationReconcileKeepsLiveDocuments(t *testing.T) {
+	// Just published: a new release exists but is not indexed yet
+	// (doc_id ''). The previous release's document stays live and
+	// answerable until the new one is indexed.
+	t.Run("just published", func(t *testing.T) {
+		e := newAuthorityEnv(t)
+		old := e.publish("notice", "open", "周五下午三点全员大会")
+		e.exec(`INSERT INTO node_releases (id, kb_id, node_id, doc_id, type, name, content, created_at, updated_at)
+			VALUES (?, ?, ?, '', 2, 'notice', '周五下午四点全员大会', NOW(6) + INTERVAL 1 SECOND, NOW(6) + INTERVAL 1 SECOND)`,
+			"rel-notice-v2-"+e.ds, e.kb, "notice"+e.ds)
+		e.age(e.ds)
+		if err := e.rag.Maintain(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if !e.hasDoc(e.ds, old) {
+			t.Fatal("document of the current release deleted while its successor is not indexed yet")
+		}
+		if !e.found("全员大会", nil) {
+			t.Fatal("current release no longer answerable")
+		}
+	})
+
+	// Learning: a release whose indexing started long ago (a big
+	// document) and has not written doc_id back yet. Its document is keyed
+	// by the release id.
+	t.Run("learning", func(t *testing.T) {
+		e := newAuthorityEnv(t)
+		rel := "rel-big-" + e.ds
+		e.exec(`INSERT INTO nodes (id, kb_id, type, name, content, permissions, created_at, updated_at) VALUES (?, ?, 2, 'big', '', '{"answerable":"open"}', NOW(6), NOW(6))`,
+			"big"+e.ds, e.kb)
+		e.exec(`INSERT INTO node_releases (id, kb_id, node_id, doc_id, type, name, content, created_at, updated_at) VALUES (?, ?, ?, '', 2, 'big', '', NOW(6), NOW(6))`,
+			rel, e.kb, "big"+e.ds)
+		docID, err := e.rag.UpsertRecords(e.ctx, &UpsertRecordsRequest{ID: rel, DatasetID: e.ds, Title: "big", Content: "差旅住宿标准一线城市五百元"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// doc_id deliberately not written back: still "learning"
+		e.age(e.ds)
+		if err := e.rag.Maintain(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if !e.hasDoc(e.ds, docID) {
+			t.Fatal("document of a release still being indexed was deleted")
+		}
+	})
+
+	// Embedding model switch: a new dataset is created and the knowledge
+	// base points at it at once; documents are indexed again into it under
+	// their existing doc_id.
+	t.Run("model switch", func(t *testing.T) {
+		e := newAuthorityEnv(t)
+		docID := e.publish("policy", "open", "试用期三个月")
+		ds2, err := e.rag.CreateKnowledgeBase(e.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = e.rag.DeleteKnowledgeBase(e.ctx, ds2) })
+		e.exec("UPDATE knowledge_bases SET dataset_id = ? WHERE id = ?", ds2, e.kb)
+		got, err := e.rag.UpsertRecords(e.ctx, &UpsertRecordsRequest{ID: "rel-policy-" + e.ds, DocID: docID, DatasetID: ds2, Title: "policy", Content: "试用期三个月"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != docID {
+			t.Fatalf("re-indexed under %s, want the existing doc_id %s", got, docID)
+		}
+		e.age(ds2)
+		if err := e.rag.Maintain(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if !e.hasDoc(ds2, docID) {
+			t.Fatal("document of the new dataset deleted after a model switch")
+		}
+		e.ds = ds2
+		if !e.found("试用期", nil) {
+			t.Fatal("not answerable from the new dataset")
+		}
+	})
+}
+
 // mysqlDatabaseOf is the database named in dsn; the application requires it
 // explicitly as MYSQL_DATABASE.
 func mysqlDatabaseOf(t testing.TB, dsn string) string {

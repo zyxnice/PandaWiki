@@ -199,6 +199,12 @@ func (e *Engine) IndexDocument(ctx context.Context, req IndexRequest) (string, e
 		return "", fmt.Errorf("save document status: %w", err)
 	}
 	if err := e.indexDocument(ctx, doc, req.Markdown); err != nil {
+		if errors.Is(err, ErrConcurrentPublish) {
+			// Another process indexed (or deleted) the same document first;
+			// the change log brings its result here.
+			e.log.Info("document indexed concurrently elsewhere, this attempt dropped", "doc_id", doc.ID)
+			return doc.ID, nil
+		}
 		doc.Status, doc.Message = StatusFailed, truncate(err.Error(), 500)
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -498,7 +504,8 @@ func (e *Engine) candidates(ctx context.Context, req SearchRequest, idx *dataset
 		}
 		if e.authority != nil {
 			a, live := auth[t.DocID]
-			if !live || !a.visibleTo(req.Access) {
+			// the authority knows groups only; tags were checked above
+			if !live || !a.answerableBy(req.Access) {
 				continue
 			}
 		}
@@ -735,7 +742,7 @@ func (e *Engine) index(ctx context.Context, id string) (*datasetIndex, error) {
 			// work is not wasted; it has its own bound.
 			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
 			defer cancel()
-			idx, cursor, err := e.load(lctx, id)
+			idx, from, err := e.load(lctx, id)
 			e.mu.Lock()
 			delete(e.loads, id)
 			if err == nil {
@@ -747,8 +754,9 @@ func (e *Engine) index(ctx context.Context, id string) (*datasetIndex, error) {
 			e.mu.Unlock()
 			if err == nil {
 				// Changes committed between the end of loading and the
-				// index becoming visible to the sync loop.
-				if _, cerr := e.catchUp(lctx, id, idx, cursor); cerr != nil {
+				// index becoming visible to the sync loop, including late
+				// commits the sync loop saw while the index was invisible.
+				if _, cerr := e.catchUp(lctx, id, idx, from); cerr != nil {
 					e.log.Warn("catching up a loaded index failed, it is loaded again", "dataset_id", id, "error", cerr)
 					e.dropIndex(id)
 				}
@@ -773,15 +781,17 @@ func (e *Engine) index(ctx context.Context, id string) (*datasetIndex, error) {
 }
 
 // load reads a dataset into memory and replays the changes made to it while
-// it was being read. It returns the change log position it is current with.
+// it was being read. It returns the change log position it replayed from;
+// the caller replays from there again once the index is visible to the
+// sync loop (applying a change twice is harmless).
 func (e *Engine) load(ctx context.Context, id string) (*datasetIndex, int64, error) {
 	start := time.Now()
 	if err := e.initTracker(ctx); err != nil {
 		return nil, 0, err
 	}
-	from, err := e.store.MaxChangeID(ctx)
+	from, err := e.loadFrom(ctx)
 	if err != nil {
-		return nil, 0, fmt.Errorf("read change log: %w", err)
+		return nil, 0, err
 	}
 	count, err := e.store.ChunkCount(ctx, id)
 	if err != nil {
@@ -835,14 +845,13 @@ func (e *Engine) load(ctx context.Context, id string) (*datasetIndex, int64, err
 	}
 	// A document re-published while it was read has documents and chunks
 	// of different generations above; replay it from the change log.
-	cursor, err := e.catchUp(ctx, id, idx, from)
-	if err != nil {
+	if _, err := e.catchUp(ctx, id, idx, from); err != nil {
 		return nil, 0, err
 	}
 	s := idx.stats()
 	e.log.Info("loaded retrieval index", "dataset_id", id, "docs", s.Docs, "chunks", s.Chunks,
 		"bytes", s.Bytes, "took", time.Since(start).String())
-	return idx, cursor, nil
+	return idx, from, nil
 }
 
 // catchUp applies to idx the changes of its dataset after the change log
@@ -895,9 +904,33 @@ func (e *Engine) initTracker(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read change log: %w", err)
 	}
+	from := max - startWindow
+	recent, err := e.store.Changes(ctx, from, 2*startWindow)
+	if err != nil {
+		return fmt.Errorf("read change log: %w", err)
+	}
 	e.tracker.reset(max)
+	e.tracker.waitFor(from, recent, time.Now())
 	e.lastSyncOK()
 	return nil
+}
+
+// loadFrom is the change log position a dataset load replays from: the
+// current MAX(id), or just below the lowest id still awaited, because
+// such an id commits after MAX(id) was read (and possibly after the load
+// read the rows it changed).
+func (e *Engine) loadFrom(ctx context.Context) (int64, error) {
+	from, err := e.store.MaxChangeID(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read change log: %w", err)
+	}
+	e.syncMu.Lock()
+	low := e.tracker.lowestGap()
+	e.syncMu.Unlock()
+	if low > 0 && low-1 < from {
+		from = low - 1
+	}
+	return from, nil
 }
 
 func (e *Engine) lastSyncOK() { e.tracker.lastSync = time.Now() }
@@ -1101,8 +1134,9 @@ const reconcileGrace = 10 * time.Minute
 
 // Reconcile compares the retrieval tables with the authority and repairs
 // what lost messages or interrupted work left behind: documents that are no
-// longer published are deleted, stale permissions are corrected, and chunks of dead generations are
-// removed. It reads and writes in small batches with pauses in between.
+// longer published are deleted and stale permissions are corrected (chunks
+// of dead generations are PurgeStaleChunks' job). It reads and writes in
+// small batches with pauses in between.
 func (e *Engine) Reconcile(ctx context.Context) (ReconcileStats, error) {
 	var st ReconcileStats
 	if e.authority == nil {
@@ -1154,10 +1188,19 @@ func (e *Engine) reconcileDataset(ctx context.Context, ds string, st *ReconcileS
 				continue
 			}
 			if !sameVisibility(d.ACL, a) {
-				if err := e.SetDocumentACL(ctx, ds, d.ID, DocACL{Open: a.Open, Groups: a.Groups, Tags: d.ACL.Tags}); err != nil {
+				// Compare-and-set against what was read: a permission
+				// change written meanwhile (newer than a) is kept.
+				acl := DocACL{Open: a.Open, Groups: a.Groups, Tags: d.ACL.Tags}
+				ok, err := e.store.ReplaceDocACL(ctx, ds, d.ID, d.ACL, acl)
+				if err != nil {
 					return err
 				}
-				st.ACLFixed++
+				if ok {
+					if idx := e.loaded(ds); idx != nil {
+						idx.setACL(d.ID, acl)
+					}
+					st.ACLFixed++
+				}
 			}
 		}
 		if len(gone) > 0 {
@@ -1173,17 +1216,38 @@ func (e *Engine) reconcileDataset(ctx context.Context, ds string, st *ReconcileS
 		}
 		e.reconcilePause(ctx)
 	}
-	for after := int64(0); ; {
-		next, err := e.store.PurgeStaleChunks(ctx, ds, after, 1000, time.Hour)
-		if err != nil {
-			return err
-		}
-		if next == 0 {
-			return nil
-		}
-		after = next
-		e.reconcilePause(ctx)
+	return nil
+}
+
+// staleChunkAge: chunks younger than this are never purged as stale (a
+// publish may still be writing its new generation).
+const staleChunkAge = time.Hour
+
+// PurgeStaleChunks removes chunks no document references any more (a
+// generation replaced while its delete failed, or a document deleted while
+// its chunks were being written). It walks each dataset through the covering
+// index idx_rag_chunks_dataset, 1000 rows a statement, with pauses. Meant for
+// rare runs (consumer start, then daily): nothing goes wrong while stale
+// chunks wait, they only take space.
+func (e *Engine) PurgeStaleChunks(ctx context.Context) error {
+	ids, err := e.store.ListDatasetIDs(ctx)
+	if err != nil {
+		return err
 	}
+	for _, ds := range ids {
+		for after := int64(0); ; {
+			next, err := e.store.PurgeStaleChunks(ctx, ds, after, 1000, staleChunkAge)
+			if err != nil {
+				return fmt.Errorf("purge stale chunks of dataset %s: %w", ds, err)
+			}
+			if next == 0 {
+				break
+			}
+			after = next
+			e.reconcilePause(ctx)
+		}
+	}
+	return nil
 }
 
 func (e *Engine) reconcilePause(ctx context.Context) {

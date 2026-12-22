@@ -56,12 +56,12 @@ type BackgroundRunner interface {
 // BuiltinRAG is RAG_PROVIDER=builtin: PandaWiki's own retrieval engine,
 // storing chunks and vectors in the MySQL business database.
 type BuiltinRAG struct {
-	engine    *builtin.Engine
-	store     *builtin.MySQLStore
-	reconcile time.Duration
-	models    builtin.Models
-	logger    *log.Logger
-	mdConv    *converter.Converter
+	engine         *builtin.Engine
+	store          *builtin.MySQLStore
+	reconcileEvery time.Duration
+	models         builtin.Models
+	logger         *log.Logger
+	mdConv         *converter.Converter
 }
 
 func NewBuiltinRAG(cfg *config.Config, logger *log.Logger, db *pg.DB) (*BuiltinRAG, error) {
@@ -90,12 +90,12 @@ func NewBuiltinRAG(cfg *config.Config, logger *log.Logger, db *pg.DB) (*BuiltinR
 		reconcile = 30 * time.Minute
 	}
 	return &BuiltinRAG{
-		engine:    engine,
-		store:     store,
-		reconcile: reconcile,
-		models:    models,
-		logger:    l,
-		mdConv:    NewHTML2MDConverter(),
+		engine:         engine,
+		store:          store,
+		reconcileEvery: reconcile,
+		models:         models,
+		logger:         l,
+		mdConv:         NewHTML2MDConverter(),
 	}, nil
 }
 
@@ -103,10 +103,19 @@ func (s *BuiltinRAG) IndexesSynchronously() bool { return true }
 
 func (s *BuiltinRAG) Warmup(ctx context.Context) error { return s.engine.Warmup(ctx) }
 
+// Maintain is the consumer's start-up housekeeping: data of deleted
+// datasets, a full reconcile, and one stale-chunk sweep.
 func (s *BuiltinRAG) Maintain(ctx context.Context) error {
 	if err := s.store.PurgeOrphans(ctx); err != nil {
 		return err
 	}
+	if err := s.reconcile(ctx); err != nil {
+		return err
+	}
+	return s.purgeStaleChunks(ctx)
+}
+
+func (s *BuiltinRAG) reconcile(ctx context.Context) error {
 	st, err := s.engine.Reconcile(ctx)
 	if err != nil {
 		return fmt.Errorf("reconcile retrieval documents: %w", err)
@@ -117,22 +126,42 @@ func (s *BuiltinRAG) Maintain(ctx context.Context) error {
 	return nil
 }
 
+func (s *BuiltinRAG) purgeStaleChunks(ctx context.Context) error {
+	start := time.Now()
+	if err := s.engine.PurgeStaleChunks(ctx); err != nil {
+		return err
+	}
+	s.logger.Info("purged stale retrieval chunks", log.String("took", time.Since(start).String()))
+	return nil
+}
+
 // RunSearcher keeps the api's in-memory index in sync with writes made by
 // the consumer, off the search path.
 func (s *BuiltinRAG) RunSearcher(ctx context.Context) { s.engine.Start(ctx) }
 
+// staleChunkSweepInterval: the stale-chunk sweep reads every chunk key, so
+// it runs once a day (and at consumer start, in Maintain).
+const staleChunkSweepInterval = 24 * time.Hour
+
 // RunMaintainer reconciles the retrieval tables with the knowledge bases
-// every reconcile interval (rate limited like all retrieval writes).
+// every reconcile interval and sweeps stale chunks daily (rate limited like
+// all retrieval writes).
 func (s *BuiltinRAG) RunMaintainer(ctx context.Context) {
-	t := time.NewTicker(s.reconcile)
+	t := time.NewTicker(s.reconcileEvery)
 	defer t.Stop()
+	sweep := time.NewTicker(staleChunkSweepInterval)
+	defer sweep.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := s.Maintain(ctx); err != nil && ctx.Err() == nil {
+			if err := s.reconcile(ctx); err != nil && ctx.Err() == nil {
 				s.logger.Warn("retrieval reconcile failed; retried next interval", log.Error(err))
+			}
+		case <-sweep.C:
+			if err := s.purgeStaleChunks(ctx); err != nil && ctx.Err() == nil {
+				s.logger.Warn("stale chunk sweep failed; retried tomorrow", log.Error(err))
 			}
 		}
 	}

@@ -412,3 +412,34 @@ func TestWarmupLoadsInBatches(t *testing.T) {
 		t.Fatalf("warmup loaded %d docs %d chunks", docs, chunks)
 	}
 }
+
+// staticAuthority publishes every document with the given ACL.
+type staticAuthority struct{ acl DocACL }
+
+func (a staticAuthority) DocACLs(_ context.Context, _ string, ids []string) (map[string]DocACL, error) {
+	out := map[string]DocACL{}
+	for _, id := range ids {
+		out[id] = a.acl
+	}
+	return out, nil
+}
+
+// L-f: the authority knows groups but not tags; a tag filter in the request
+// must not hide every document.
+func TestTagsFilterWithAuthority(t *testing.T) {
+	e := newTestEngine(newMemStore(), &mockModels{emb: &mockEmbedder{dim: 64, key: "k"}})
+	e.SetAuthority(staticAuthority{acl: DocACL{Open: true}})
+	ctx := context.Background()
+	ds, _ := e.CreateDataset(ctx)
+	_, _ = e.IndexDocument(ctx, IndexRequest{DatasetID: ds, DocID: "a", Title: "部署手册", Markdown: "部署步骤一二三", ACL: DocACL{Open: true, Tags: []string{"ops"}}})
+	_, _ = e.IndexDocument(ctx, IndexRequest{DatasetID: ds, DocID: "b", Title: "部署手册 v2", Markdown: "部署步骤四五六", ACL: DocACL{Open: true, Tags: []string{"dev"}}})
+	_, rs, _ := e.Search(ctx, SearchRequest{DatasetID: ds, Query: "部署步骤", Access: Access{Tags: []string{"dev"}}})
+	if got := docsOf(rs); len(got) != 1 || got[0] != "b" {
+		t.Fatalf("tag filter with authority: %v", got)
+	}
+	// groups still come from the authority
+	e.SetAuthority(staticAuthority{acl: DocACL{Groups: []int{3}}})
+	if _, rs, _ := e.Search(ctx, SearchRequest{DatasetID: ds, Query: "部署步骤", Access: Access{Groups: []int{4}, Tags: []string{"dev"}}}); len(rs) != 0 {
+		t.Fatalf("authority groups ignored: %v", docsOf(rs))
+	}
+}

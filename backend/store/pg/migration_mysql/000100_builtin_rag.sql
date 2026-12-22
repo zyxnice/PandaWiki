@@ -57,7 +57,10 @@ CREATE TABLE IF NOT EXISTS rag_chunks (
   term_format SMALLINT NOT NULL,
   created_at  DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (id),
-  KEY idx_rag_chunks_dataset (dataset_id, id),
+  -- (dataset_id, id) pages a dataset in id order; doc_id, gen, created_at
+  -- make it covering for the stale-chunk sweep, which then never reads the
+  -- wide rows (content, vectors).
+  KEY idx_rag_chunks_dataset (dataset_id, id, doc_id, gen, created_at),
   KEY idx_rag_chunks_doc (dataset_id, doc_id, gen)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 

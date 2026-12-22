@@ -35,6 +35,44 @@ func (t *changeTracker) reset(cursor int64) {
 	t.gaps = map[int64]time.Time{}
 }
 
+// startWindow: at start the tracker also waits for the ids in the last
+// startWindow below the starting cursor that have not committed yet.
+const startWindow = 200
+
+// waitFor marks ids in (from, t.cursor] that are not in present as gaps:
+// MAX(id) can be read while a lower id's transaction is still open. Ids
+// below the lowest present one are not awaited: those were pruned (the log
+// is pruned oldest first), not left open.
+func (t *changeTracker) waitFor(from int64, present []Change, now time.Time) {
+	seen := make(map[int64]bool, len(present))
+	low := int64(0)
+	for _, c := range present {
+		seen[c.ID] = true
+		if low == 0 || c.ID < low {
+			low = c.ID
+		}
+	}
+	if low == 0 {
+		return
+	}
+	for id := max(from+1, low+1); id <= t.cursor; id++ {
+		if !seen[id] {
+			t.gaps[id] = now
+		}
+	}
+}
+
+// lowestGap is the smallest id still awaited, or 0.
+func (t *changeTracker) lowestGap() int64 {
+	var low int64
+	for id := range t.gaps {
+		if low == 0 || id < low {
+			low = id
+		}
+	}
+	return low
+}
+
 // observe takes a page of changes read with id > cursor, in id order, and
 // returns the new ones; ids jumped over become gaps.
 func (t *changeTracker) observe(changes []Change, now time.Time) []Change {

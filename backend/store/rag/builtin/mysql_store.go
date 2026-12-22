@@ -33,6 +33,9 @@ type MySQLStore struct {
 	DeleteBatch int
 	// writes is shared by every INSERT and DELETE of rows of this store.
 	writes *writeLimiter
+	// beforeSwitch (tests only) runs after a publish wrote its chunks and
+	// before it switches the document to them.
+	beforeSwitch func()
 }
 
 // Write limits per process (RAG_WRITE_ROWS_PER_SEC / RAG_WRITE_BYTES_PER_SEC).
@@ -49,7 +52,6 @@ func NewMySQLStore(db *gorm.DB, logger *slog.Logger) *MySQLStore {
 		writes: newWriteLimiter(DefaultWriteRowsPerSec, DefaultWriteBytesPerSec)}
 }
 
-// SetWriteLimit changes the shared write budget; 0 disables a dimension.
 // SetWriteLimit sets the shared write/delete rate; zero or negative keeps
 // the default for that dimension (unset configuration must not turn the
 // limit off).
@@ -287,6 +289,14 @@ func (s *MySQLStore) SaveDocStatus(ctx context.Context, doc *DocRecord) error {
 	return err
 }
 
+// publishAttemptMaxAge bounds how long one publish writes chunks before
+// switching generations (the vector handler times out after 30 minutes).
+const publishAttemptMaxAge = time.Hour
+
+// ErrConcurrentPublish: another publish of the same document switched
+// generations first; this attempt's chunks were dropped.
+var ErrConcurrentPublish = errors.New("document was deleted or re-indexed concurrently")
+
 func (s *MySQLStore) PublishDoc(ctx context.Context, doc *DocRecord, chunks []ChunkRecord) error {
 	var cur []int64
 	if err := s.scan(ctx, &cur, "SELECT gen FROM rag_documents WHERE dataset_id = ? AND id = ?", doc.DatasetID, doc.ID); err != nil {
@@ -296,8 +306,11 @@ func (s *MySQLStore) PublishDoc(ctx context.Context, doc *DocRecord, chunks []Ch
 	if len(cur) > 0 {
 		oldGen = cur[0]
 	}
-	// Leftovers of an earlier attempt that never went live.
-	if err := s.deleteChunks(ctx, "dataset_id = ? AND doc_id = ? AND gen <> ?", doc.DatasetID, doc.ID, oldGen); err != nil {
+	// Leftovers of an earlier attempt that never went live. Only old ones:
+	// a younger generation may belong to a publish of the same document
+	// still running in another process (a redelivered message).
+	if err := s.deleteChunks(ctx, "dataset_id = ? AND doc_id = ? AND gen <> ? AND created_at < CURRENT_TIMESTAMP(6) - INTERVAL ? SECOND",
+		doc.DatasetID, doc.ID, oldGen, int64(publishAttemptMaxAge.Seconds())); err != nil {
 		return err
 	}
 	gen := time.Now().UnixNano()
@@ -327,22 +340,40 @@ func (s *MySQLStore) PublishDoc(ctx context.Context, doc *DocRecord, chunks []Ch
 			return err
 		}
 	}
+	if s.beforeSwitch != nil {
+		s.beforeSwitch()
+	}
 	open, groups, tags := aclColumns(doc.ACL)
 	db, cancel := s.tx(ctx)
 	err := db.Transaction(func(tx *gorm.DB) error {
 		res := tx.Exec(`UPDATE rag_documents SET gen = ?, status = ?, message = ?, chunk_count = ?, title = ?,
-			acl_open = ?, group_ids = ?, tags = ?, updated_at = CURRENT_TIMESTAMP(6) WHERE dataset_id = ? AND id = ?`,
-			gen, doc.Status, doc.Message, len(chunks), doc.Title, open, groups, tags, doc.DatasetID, doc.ID)
+			acl_open = ?, group_ids = ?, tags = ?, updated_at = CURRENT_TIMESTAMP(6) WHERE dataset_id = ? AND id = ? AND gen = ?`,
+			gen, doc.Status, doc.Message, len(chunks), doc.Title, open, groups, tags, doc.DatasetID, doc.ID, oldGen)
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
-			return fmt.Errorf("document %s disappeared while indexing", doc.ID)
+			// Either the document was deleted, or another publish of it
+			// switched generations since we read oldGen: that one wins
+			// (compare-and-set on gen, so the live generation always has
+			// all its chunks under any isolation level).
+			return fmt.Errorf("%w: %s", ErrConcurrentPublish, doc.ID)
 		}
 		return tx.Exec("INSERT INTO rag_changes (dataset_id, doc_id) VALUES (?, ?)", doc.DatasetID, doc.ID).Error
 	})
 	cancel()
 	if err != nil {
+		if errors.Is(err, ErrConcurrentPublish) {
+			if derr := s.deleteChunks(ctx, "dataset_id = ? AND doc_id = ? AND gen = ?", doc.DatasetID, doc.ID, gen); derr != nil {
+				s.log.Warn("delete chunks of a lost publish failed", "doc_id", doc.ID, "error", derr)
+			}
+			// Our SaveDocStatus(RUNNING) may have landed after the winner
+			// committed; a document with a live generation is searchable.
+			if _, uerr := s.exec(ctx, "UPDATE rag_documents SET status = ?, message = '' WHERE dataset_id = ? AND id = ? AND gen <> 0",
+				StatusSucceeded, doc.DatasetID, doc.ID); uerr != nil {
+				s.log.Warn("restore status after a lost publish failed", "doc_id", doc.ID, "error", uerr)
+			}
+		}
 		return err
 	}
 	doc.Gen = gen
@@ -367,6 +398,27 @@ func (s *MySQLStore) SetDocACL(ctx context.Context, datasetID, docID string, acl
 		}
 		return tx.Exec("INSERT INTO rag_changes (dataset_id, doc_id) VALUES (?, ?)", datasetID, docID).Error
 	})
+}
+
+func (s *MySQLStore) ReplaceDocACL(ctx context.Context, datasetID, docID string, old, acl DocACL) (bool, error) {
+	oldOpen, oldGroups, oldTags := aclColumns(old)
+	open, groups, tags := aclColumns(acl)
+	var changed bool
+	db, cancel := s.tx(ctx)
+	defer cancel()
+	err := db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Exec(`UPDATE rag_documents SET acl_open = ?, group_ids = ?, tags = ?, updated_at = CURRENT_TIMESTAMP(6)
+			WHERE dataset_id = ? AND id = ? AND acl_open = ? AND group_ids = ? AND tags = ?`,
+			open, groups, tags, datasetID, docID, oldOpen, oldGroups, oldTags)
+		if res.Error != nil {
+			return res.Error
+		}
+		if changed = res.RowsAffected > 0; !changed {
+			return nil
+		}
+		return tx.Exec("INSERT INTO rag_changes (dataset_id, doc_id) VALUES (?, ?)", datasetID, docID).Error
+	})
+	return changed && err == nil, err
 }
 
 func (s *MySQLStore) DeleteDocs(ctx context.Context, datasetID string, docIDs []string) error {
@@ -597,15 +649,22 @@ func (s *MySQLStore) ChunkCount(ctx context.Context, datasetID string) (int64, e
 // afterID) and removes chunks whose document is gone or whose generation is
 // not live, if they are older than minAge (newer ones may be a publish in
 // progress). It returns the last id looked at, or 0 at the end.
+// staleChunksSQL pages a dataset's chunks and flags the stale ones. It
+// reads rag_chunks only through idx_rag_chunks_dataset (covering: dataset_id,
+// id, doc_id, gen, created_at) and rag_documents by primary key, so it never
+// touches the wide chunk rows (TestIntegrationMySQLStaleChunkSweepIsCovering).
+const staleChunksSQL = `SELECT c.id, ((d.id IS NULL OR d.gen <> c.gen) AND c.created_at < CURRENT_TIMESTAMP(6) - INTERVAL ? SECOND) AS stale
+		FROM rag_chunks c FORCE INDEX (idx_rag_chunks_dataset)
+		LEFT JOIN rag_documents d ON d.dataset_id = c.dataset_id AND d.id = c.doc_id
+		WHERE c.dataset_id = ? AND c.id > ? ORDER BY c.id LIMIT ?`
+
 func (s *MySQLStore) PurgeStaleChunks(ctx context.Context, datasetID string, afterID int64, limit int, minAge time.Duration) (int64, error) {
 	type row struct {
 		ID    int64 `gorm:"column:id"`
 		Stale bool  `gorm:"column:stale"`
 	}
 	var rows []row
-	if err := s.scan(ctx, &rows, `SELECT c.id, ((d.id IS NULL OR d.gen <> c.gen) AND c.created_at < CURRENT_TIMESTAMP(6) - INTERVAL ? SECOND) AS stale
-		FROM rag_chunks c LEFT JOIN rag_documents d ON d.dataset_id = c.dataset_id AND d.id = c.doc_id
-		WHERE c.dataset_id = ? AND c.id > ? ORDER BY c.id LIMIT ?`, int64(minAge.Seconds()), datasetID, afterID, limit); err != nil {
+	if err := s.scan(ctx, &rows, staleChunksSQL, int64(minAge.Seconds()), datasetID, afterID, limit); err != nil {
 		return 0, err
 	}
 	var stale []int64

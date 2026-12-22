@@ -110,6 +110,9 @@ type Store interface {
 	// document to it, records a change, and removes the old generation.
 	PublishDoc(ctx context.Context, doc *DocRecord, chunks []ChunkRecord) error
 	SetDocACL(ctx context.Context, datasetID, docID string, acl DocACL) error
+	// ReplaceDocACL sets acl only if the stored permission is still old
+	// (compare-and-set) and reports whether it did.
+	ReplaceDocACL(ctx context.Context, datasetID, docID string, old, acl DocACL) (bool, error)
 	DeleteDocs(ctx context.Context, datasetID string, docIDs []string) error
 	GetDocs(ctx context.Context, datasetID string, docIDs []string) ([]DocRecord, error)
 

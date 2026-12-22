@@ -35,6 +35,12 @@ func (a DocACL) visibleTo(acc Access) bool {
 	return true
 }
 
+// answerableBy checks the group part of the permission only (an ACL from
+// the authority carries no tags).
+func (a DocACL) answerableBy(acc Access) bool {
+	return a.Open || intersectsInt(a.Groups, acc.Groups)
+}
+
 func intersectsInt(a, b []int) bool {
 	for _, x := range a {
 		if slices.Contains(b, x) {

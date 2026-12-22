@@ -206,3 +206,34 @@ func TestSetWriteLimitKeepsDefaults(t *testing.T) {
 		t.Fatalf("cost: %v", got)
 	}
 }
+
+// READ COMMITTED (and REPEATABLE READ alike): MAX(id) at start can be read
+// while a lower id's transaction is still open; the tracker waits for it,
+// but not for ids pruned from the bottom of the log.
+func TestChangeTrackerWaitsForOpenIDsAtStart(t *testing.T) {
+	var tr changeTracker
+	now := time.Now()
+	tr.reset(10)
+	// window (0, 10]: 1-3 pruned, 7 still open
+	present := []Change{{ID: 4}, {ID: 5}, {ID: 6}, {ID: 8}, {ID: 9}, {ID: 10}}
+	tr.waitFor(0, present, now)
+	if ids := tr.gapIDs(); len(ids) != 1 || ids[0] != 7 {
+		t.Fatalf("gaps %v, want [7]", ids)
+	}
+	if low := tr.lowestGap(); low != 7 {
+		t.Fatalf("lowest gap %d", low)
+	}
+	if f := tr.filled([]Change{{ID: 7, DatasetID: "d", DocID: "x"}}); len(f) != 1 {
+		t.Fatal("open id not applied once committed")
+	}
+	if tr.lowestGap() != 0 {
+		t.Fatal("no gap left")
+	}
+	// empty log: nothing awaited
+	var empty changeTracker
+	empty.reset(0)
+	empty.waitFor(-startWindow, nil, now)
+	if len(empty.gaps) != 0 {
+		t.Fatal(empty.gaps)
+	}
+}

@@ -117,23 +117,29 @@ func (a *app) exercise() {
 
 	a.login()
 
-	// admin login: five failures lock the IP, a success resets it
-	for range 5 {
-		if err := a.limit.LockAttempt(ctx, testIP); err != nil {
+	// admin login: failures on several accounts from one address make it
+	// need a captcha; an account's success resets that account only
+	for _, acct := range []string{"a1", "a2", "a3"} {
+		if _, err := a.limit.RecordFailure(ctx, testIP, acct); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := a.limit.RecordAccountFailure(ctx, "admin"); err != nil {
+	if need, err := a.limit.NeedsCaptcha(ctx, testIP, "someone"); err != nil || !need {
+		t.Fatalf("address not asked for a captcha after spraying: %v %v", need, err)
+	}
+	for range 3 {
+		if _, err := a.limit.RecordAccountFailure(ctx, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if need, _ := a.limit.NeedsCaptcha(ctx, "198.51.100.200", "admin"); !need {
+		t.Fatal("account not asked for a captcha after 3 failures")
+	}
+	if err := a.limit.ResetAccount(ctx, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if locked, _, _ := a.limit.CheckIPLocked(ctx, testIP); !locked {
-		t.Fatal("IP not locked after 5 failed logins")
-	}
-	if err := a.limit.ResetLoginAttempts(ctx, testIP, "admin"); err != nil {
-		t.Fatal(err)
-	}
-	if locked, _, _ := a.limit.CheckIPLocked(ctx, testIP); locked {
-		t.Fatal("IP still locked after reset")
+	if need, _ := a.limit.NeedsCaptcha(ctx, "198.51.100.200", "admin"); need {
+		t.Fatal("account still needs a captcha after a successful login")
 	}
 
 	// distributed lock (GetOrCreateAuth / app update)

@@ -11,6 +11,7 @@
       function getBasename(pathname) {
         // 路由按特殊性从高到低排序（最具体的在前）
         var routes = [
+          '/doc/editor/drafts/:id',
           '/doc/editor/history/:id',
           '/doc/editor/space',
           '/doc/editor/:id',

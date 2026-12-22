@@ -229,3 +229,38 @@ func TestMySQLUnreachableFailsFast(t *testing.T) {
 		t.Fatalf("took %s", time.Since(start))
 	}
 }
+
+// Rolling back the image: a binary built before migration 4 (draft
+// snapshots) still starts on a database a newer one migrated. Tables and
+// versions it does not know are left alone and not verified.
+func TestIntegrationMySQLOlderImageStartsOnNewerSchema(t *testing.T) {
+	raw, dbName := itMySQLDSN(t)
+	ctx := context.Background()
+	if err := setupMySQL(ctx, raw, dbName); err != nil {
+		t.Fatal(err)
+	}
+	all, err := loadMySQLMigrations(mysqlMigrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var older []mysqlMigration
+	for _, m := range all {
+		if m.version < 4 || m.version >= 100 {
+			older = append(older, m)
+		}
+	}
+	if len(older) == len(all) {
+		t.Fatal("migration 4 not found")
+	}
+	expect, err := expectedMySQLSchema(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runMySQLSetup(ctx, raw, dbName, older, expect); err != nil {
+		t.Fatalf("older image refused the migrated database: %v", err)
+	}
+	var n int
+	if err := openMySQL(t).QueryRow("SELECT COUNT(*) FROM node_draft_snapshots").Scan(&n); err != nil {
+		t.Fatalf("draft snapshot table: %v", err)
+	}
+}

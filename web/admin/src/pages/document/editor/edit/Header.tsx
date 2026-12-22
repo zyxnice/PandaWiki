@@ -35,8 +35,15 @@ interface HeaderProps {
   edit: boolean;
   detail: V1NodeDetailResp;
   updateDetail: (detail: V1NodeDetailResp) => void;
-  handleSave: () => void;
+  /**
+   * Saves title and body if they changed; explicit shows the result.
+   * Resolves false when the save was refused or failed.
+   */
+  handleSave: (explicit: boolean) => Promise<boolean>;
+  handleRename: (name: string, emoji: string) => Promise<boolean>;
   handleExport: (type: string) => void;
+  /** unsaved changes that could not be saved (shown instead of the save time) */
+  saveStatus?: { text: string; level: 'info' | 'warning' | 'error' } | null;
 }
 
 const Header = ({
@@ -44,7 +51,9 @@ const Header = ({
   detail,
   updateDetail,
   handleSave,
+  handleRename,
   handleExport,
+  saveStatus,
 }: HeaderProps) => {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -70,6 +79,8 @@ const Header = ({
     setCatalogOpen,
     refreshCatalog,
     catalogData,
+    currentDocRef,
+    requestLeave,
   } = useOutletContext<WrapContext>();
 
   const [renameOpen, setRenameOpen] = useState(false);
@@ -101,16 +112,14 @@ const Header = ({
     }
   }, [currentKb]);
 
-  const handlePublish = useCallback(() => {
+  const handlePublish = useCallback(async () => {
     if (nodeDetail?.status === 2 && !edit) {
       message.info('当前已是最新版本！');
-    } else {
-      handleSave();
-      setTimeout(() => {
-        setPublishOpen(true);
-      }, 200);
+      return;
     }
-  }, [nodeDetail, edit]);
+    // publishing what is not saved (refused save: conflict dialog) is wrong
+    if (await handleSave(false)) setPublishOpen(true);
+  }, [nodeDetail, edit, handleSave]);
 
   const handleDeleteAndNavigate = async () => {
     // 深度优先遍历树，按照目录顺序收集所有文档
@@ -155,6 +164,9 @@ const Header = ({
         }
       }
     }
+
+    // the document is gone: nothing of it is saved or kept any more
+    await currentDocRef.current?.discard();
 
     // 刷新目录数据（删除后更新目录显示）
     await refreshCatalog();
@@ -245,10 +257,19 @@ const Header = ({
             direction={'row'}
             alignItems={'center'}
             gap={0.5}
-            sx={{ fontSize: 12, color: 'text.tertiary' }}
+            sx={{
+              fontSize: 12,
+              color: !saveStatus
+                ? 'text.tertiary'
+                : saveStatus.level === 'info'
+                  ? 'text.secondary'
+                  : `${saveStatus.level}.main`,
+            }}
           >
             <IconBaocun sx={{ fontSize: 12 }} />
-            {showSaveTip ? (
+            {saveStatus ? (
+              <Ellipsis sx={{ fontSize: 12 }}>{saveStatus.text}</Ellipsis>
+            ) : showSaveTip ? (
               '已保存'
             ) : nodeDetail?.updated_at ? (
               dayjs(nodeDetail.updated_at).format('YYYY-MM-DD HH:mm:ss')
@@ -307,8 +328,22 @@ const Header = ({
                 ),
                 onClick: () => {
                   if (isBusiness) {
-                    navigate(`/doc/editor/history/${detail.id}`);
+                    requestLeave(() =>
+                      navigate(`/doc/editor/history/${detail.id}`),
+                    );
                   }
+                },
+              },
+              {
+                key: 'drafts',
+                textSx: { flex: 1 },
+                label: <StyledMenuSelect>草稿记录</StyledMenuSelect>,
+                onClick: () => {
+                  // saved first: the list then includes what is in the
+                  // editor now
+                  requestLeave(() =>
+                    navigate(`/doc/editor/drafts/${detail.id}`),
+                  );
                 },
               },
               {
@@ -442,7 +477,7 @@ const Header = ({
                     </Stack>
                   </Tooltip>
                 ),
-                onClick: handleSave,
+                onClick: () => handleSave(true),
               },
               {
                 key: 'save_publish',
@@ -493,7 +528,7 @@ const Header = ({
           setRenameOpen(false);
         }}
         data={detail}
-        setDetail={updateDetail}
+        onSubmitEdit={value => handleRename(value.name, value.emoji)}
       />
       <VersionPublish
         open={publishOpen}

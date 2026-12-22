@@ -10,6 +10,12 @@ declare module 'axios' {
      * isRouteNotFound). Other errors are still shown.
      */
     silentRouteNotFound?: boolean;
+    /**
+     * Business error codes (HTTP 200, success=false) the caller handles
+     * itself, e.g. 40009 (the draft was changed by someone else): no toast,
+     * the rejected value is the response body ({ code, message, data }).
+     */
+    silentErrorCodes?: number[];
   }
 }
 
@@ -57,6 +63,24 @@ export const isProOnlyPath = (url?: string): boolean => {
   return (
     /^\/(api|share)\/pro\//.test(path) || path === '/api/v1/license'
   );
+};
+
+/**
+ * Text for a business error (HTTP 200, success=false); null means no toast
+ * because the caller handles this code (silentErrorCodes).
+ */
+export const businessErrorToastText = (
+  body: unknown,
+  config?: { silentErrorCodes?: number[] },
+): string | null => {
+  const code =
+    body && typeof body === 'object' && 'code' in body
+      ? (body as { code?: unknown }).code
+      : undefined;
+  if (typeof code === 'number' && config?.silentErrorCodes?.includes(code)) {
+    return null;
+  }
+  return bodyMessage(body) || DEFAULT_ERROR_MESSAGE;
 };
 
 /** Text for a non-2xx response or transport error; null means no toast. */

@@ -616,7 +616,7 @@ func (r *KnowledgeBaseRepository) GetKnowledgeBaseByID(ctx context.Context, kbID
 }
 
 func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID string) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// the knowledge base row before its nodes, the order every node tree
 		// change uses (lockNodeTreeTx); the other order can deadlock
 		if err := lockNodeTreeTx(tx, kbID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -648,7 +648,12 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 			return fmt.Errorf("failed to sync kb access settings to caddy: %w", err)
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	// draft snapshots in small batches after the commit
+	cleanupKBDraftSnapshots(ctx, r.db.DB, r.logger, kbID)
+	return nil
 }
 
 func (r *KnowledgeBaseRepository) CreateKBRelease(ctx context.Context, release *domain.KBRelease) error {

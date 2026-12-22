@@ -6,6 +6,7 @@ import (
 
 	"github.com/robfig/cron/v3"
 
+	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/repo/pg"
 	"github.com/chaitin/panda-wiki/usecase"
@@ -69,6 +70,13 @@ func NewCronHandler(logger *log.Logger, statRepo *pg.StatRepository, nodeRepo *p
 	}
 	h.logger.Info("add cron job", log.String("cron_id", "cleanup_old_node_release_backups"))
 
+	// 每天2点10分清理30天前的草稿快照和已删除文档残留的草稿快照（小批按主键删除）
+	if _, err := cron.AddFunc("10 2 * * *", h.CleanupExpiredNodeDraftSnapshots); err != nil {
+		h.logger.Error("failed to add cron job for cleaning up expired node draft snapshots", log.Error(err))
+		return nil, err
+	}
+	h.logger.Info("add cron job", log.String("cron_id", "cleanup_expired_node_draft_snapshots"))
+
 	cron.Start()
 	h.logger.Info("start cron jobs")
 	return h, nil
@@ -131,4 +139,34 @@ func (h *CronHandler) CleanupOldNodeReleaseBackups() {
 		return
 	}
 	h.logger.Info("cleanup old node release backups successful")
+}
+
+// Expired draft snapshots are deleted at most draftSnapshotCleanupBatches
+// small statements per run, draftSnapshotCleanupPause apart, so the shared
+// database never sees a burst; a backlog is worked off over the next days.
+const (
+	draftSnapshotCleanupBatches = 2000
+	draftSnapshotCleanupPause   = 100 * time.Millisecond
+	// pages of the orphan scan (500 snapshots each) per run
+	draftSnapshotOrphanPages = 10000
+)
+
+func (h *CronHandler) CleanupExpiredNodeDraftSnapshots() {
+	h.logger.Info("cleanup expired node draft snapshots start")
+	before := time.Now().Add(-domain.NodeDraftSnapshotRetention)
+	n, err := h.nodeRepo.DeleteExpiredNodeDraftSnapshots(context.Background(), before, draftSnapshotCleanupBatches, draftSnapshotCleanupPause)
+	if err != nil {
+		h.logger.Error("cleanup expired node draft snapshots failed", log.Int64("deleted", n), log.Error(err))
+		return
+	}
+	h.logger.Info("cleanup expired node draft snapshots successful", log.Int64("deleted", n))
+
+	// snapshots of deleted nodes left over when the cleanup after the delete
+	// did not finish
+	n, err = h.nodeRepo.DeleteOrphanNodeDraftSnapshots(context.Background(), draftSnapshotOrphanPages, draftSnapshotCleanupPause)
+	if err != nil {
+		h.logger.Error("cleanup orphan node draft snapshots failed", log.Int64("deleted", n), log.Error(err))
+		return
+	}
+	h.logger.Info("cleanup orphan node draft snapshots successful", log.Int64("deleted", n))
 }

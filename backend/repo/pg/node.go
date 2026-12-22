@@ -214,19 +214,20 @@ func (r *NodeRepository) GetNodeReleasePublisherMap(ctx context.Context, kbID st
 	return publisherMap, nil
 }
 
-func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.UpdateNodeReq, userId string) error {
+// UpdateNodeContent applies an admin editor update. When req.BaseVersion
+// is set the title, body and content type must still be that version
+// (*domain.NodeDraftConflictError otherwise); a replaced draft is kept as a
+// snapshot (domain.NodeDraftSnapshotPolicy) in the same transaction.
+func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.UpdateNodeReq, userId string) (*domain.NodeDraftWriteResult, error) {
+	var draftRes *domain.NodeDraftWriteResult
 	// Use transaction to ensure data consistency
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Get current node data with row-level lock
-		var currentNode domain.Node
-		if err := tx.Model(&domain.Node{}).
-			Where("id = ?", req.ID).
-			Where("kb_id = ?", req.KBID).
-			// Use FOR UPDATE to lock the row until the transaction is complete
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&currentNode).Error; err != nil {
+		cur, err := lockNodeForDraftTx(tx, req.KBID, req.ID)
+		if err != nil {
 			return err
 		}
+		currentNode := *cur
 
 		updateMap := make(map[string]any)
 		updateStatus := false
@@ -293,6 +294,22 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 			}
 		}
 
+		// version check and snapshot of the replaced title/body
+		finalContentType := currentNode.Meta.ContentType
+		if finalContentType == "" && req.ContentType != nil {
+			finalContentType = *req.ContentType
+		}
+		draftRes, err = r.prepareDraftWriteTx(tx, &currentNode, draftChange{
+			name:        lo.FromPtrOr(req.Name, currentNode.Name),
+			content:     lo.FromPtrOr(req.Content, currentNode.Content),
+			contentType: finalContentType,
+			baseVersion: req.BaseVersion,
+			writer:      domain.NodeDraftSnapshotWriter{UserID: userId, Source: domain.NodeDraftSourceAdmin, Force: req.Force},
+		})
+		if err != nil {
+			return err
+		}
+
 		// If any field is updated and node released, set status to draft
 		if updateStatus && currentNode.Status != domain.NodeStatusUnreleased {
 			updateMap["status"] = domain.NodeStatusDraft
@@ -309,9 +326,10 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		}
 		return nil
 	})
-
-	// Return any error from the transaction
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return draftRes, nil
 }
 
 func (r *NodeRepository) GetByID(ctx context.Context, id, kbId string) (*v1.NodeDetailResp, error) {
@@ -331,6 +349,7 @@ func (r *NodeRepository) GetByID(ctx context.Context, id, kbId string) (*v1.Node
 
 func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) ([]string, error) {
 	docIDs := make([]string, 0)
+	var deletedIDs []string
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// the tree lock first (knowledge base, then nodes, like moves): no
 		// node can be moved into or out of the subtree while it is
@@ -343,6 +362,7 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 		if err != nil {
 			return err
 		}
+		deletedIDs = allIDs
 		if nodeDeleteCollectedHook != nil {
 			nodeDeleteCollectedHook()
 		}
@@ -418,6 +438,9 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 	}); err != nil {
 		return nil, err
 	}
+	// draft snapshots in small batches after the commit, not in the
+	// deleting transaction
+	cleanupNodeDraftSnapshots(ctx, r.db.DB, r.logger, kbID, deletedIDs)
 	return lo.Uniq(docIDs), nil
 }
 

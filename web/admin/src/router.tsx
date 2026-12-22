@@ -115,6 +115,14 @@ const router = [
             ),
           },
           {
+            path: 'drafts/:id',
+            element: createElement(
+              LazyLoadable(
+                lazy(() => import('./pages/document/editor/drafts')),
+              ),
+            ),
+          },
+          {
             path: 'space',
             element: createElement(
               LazyLoadable(lazy(() => import('./pages/document/editor/space'))),

@@ -17,4 +17,7 @@ var (
 	// ErrCodeCaptchaRequired: the login needs a solved captcha
 	// (LoginReq.CaptchaToken) because the account failed too often.
 	ErrCodeCaptchaRequired = PWResponseErrCode{"请完成人机验证后再登录", false, nil, 40029}
+	// ErrCodeNodeDraftConflict: the draft changed since the caller read it
+	// (base_version); Data is the current state (NodeDraftConflict)
+	ErrCodeNodeDraftConflict = PWResponseErrCode{"文档已被其他人修改", false, nil, 40009}
 )

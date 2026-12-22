@@ -1,0 +1,337 @@
+// What happens to the unsaved changes of the document open in the editor:
+// local backup, saving, failed saves and their retries, the expired login.
+// Kept free of React and UI imports so it can be unit tested in Node
+// (tests/draft-session.test.mjs); edit/Wrap.tsx connects it to the editor.
+//
+// Rules:
+// - While there are unsaved changes, they are written to the local backup at
+//   most every backupDelay ms (and at once on a failed save, before the
+//   login redirect, and when the editor is left). The backup is removed when
+//   a save leaves nothing unsaved, but only while this editor (or the one
+//   whose backup it restored) wrote it last: another tab of the same
+//   document may have written its own unsaved text since.
+// - A save that could not reach the server (network, 502/503/504) or got no
+//   answer for a long time (timeout) is retried
+//   automatically after retryDelays (one after another, then it stops and
+//   waits for the user), and at once when the browser is back online. Other
+//   failures are not retried automatically. A refused save (conflict) waits
+//   for the user's choice in the conflict dialog.
+// - After a 401 nothing is saved or retried any more; the backup is written
+//   before the login redirect (onBeforeLoginRedirect).
+import type { BackupFailure, DraftBackupApi } from './draftBackup';
+import type {
+  DraftFields,
+  DraftSaver,
+  DraftSaveResult,
+  SaveFailure,
+} from './draftSaver';
+import { isRetryable } from './draftSaver';
+
+export const BACKUP_DELAY = 1000;
+/** Waits before the automatic retries of a save the server did not get. */
+export const RETRY_DELAYS = [5000, 15000, 30000, 60000, 120000];
+
+export type DraftSessionState = {
+  saving: boolean;
+  /** the last save failed (cleared by a successful one) */
+  failure: SaveFailure | null;
+  /** the last save was refused (conflict dialog) */
+  conflict: boolean;
+  /** next automatic retry (ms since epoch), null when none is planned */
+  retryAt: number | null;
+  /** the automatic retries are used up: the user has to save */
+  retriesExhausted: boolean;
+  /** local backup of the unsaved changes */
+  backup: 'none' | 'saved' | 'failed';
+  backupFailure: BackupFailure | null;
+};
+
+export type DraftSessionTimers = {
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (handle: unknown) => void;
+  now: () => number;
+};
+
+export type DraftSessionOptions = {
+  userId: string;
+  kbId: string;
+  nodeId: string;
+  contentType: string;
+  saver: DraftSaver;
+  /** null: no backup (e.g. the user is not known yet) */
+  backup: DraftBackupApi | null;
+  /** writer of the backup this editor was restored from (its text is ours now) */
+  restoredWriter?: string;
+  /** title and body in the editor now */
+  getDraft: () => Required<DraftFields>;
+  /** anything not saved (title or body)? */
+  isDirty: () => boolean;
+  /** the draft was saved with these values (the editor's new baseline) */
+  onSaved: (draft: Required<DraftFields>) => void;
+  onState?: (state: DraftSessionState) => void;
+  /** registers work to do before the login redirect; returns the unregister */
+  onBeforeLoginRedirect?: (hook: () => unknown) => () => void;
+  timers?: DraftSessionTimers;
+  backupDelay?: number;
+  retryDelays?: number[];
+};
+
+/** One id per editor (tab and load); crypto.randomUUID needs HTTPS. */
+const newWriterId = () =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+const defaultTimers: DraftSessionTimers = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  now: () => Date.now(),
+};
+
+export const createDraftSession = (opts: DraftSessionOptions) => {
+  const {
+    saver,
+    backup,
+    timers = defaultTimers,
+    backupDelay = BACKUP_DELAY,
+    retryDelays = RETRY_DELAYS,
+  } = opts;
+  const target = {
+    nodeId: opts.nodeId,
+    kbId: opts.kbId,
+    contentType: opts.contentType,
+  };
+  const key = { userId: opts.userId, kbId: opts.kbId, nodeId: opts.nodeId };
+  const writer = newWriterId();
+  // backups this editor may remove: its own, and the one it was restored from
+  const writers = opts.restoredWriter
+    ? [writer, opts.restoredWriter]
+    : [writer];
+
+  let state: DraftSessionState = {
+    saving: false,
+    failure: null,
+    conflict: false,
+    retryAt: null,
+    retriesExhausted: false,
+    backup: 'none',
+    backupFailure: null,
+  };
+  const set = (patch: Partial<DraftSessionState>) => {
+    state = { ...state, ...patch };
+    if (!closed) opts.onState?.(state);
+  };
+
+  let closed = false; // the editor is gone: no more state updates
+  let stopped = false; // given up or left: no more timers
+  let backupTimer: unknown = null;
+  let retryTimer: unknown = null;
+  let attempts = 0; // automatic retries since the last successful save
+  // the backup written when the editor was left (see leave)
+  let leftBackup: Promise<boolean> | null = null;
+
+  const writeBackup = async (
+    draft: Required<DraftFields>,
+  ): Promise<boolean> => {
+    if (!backup || !opts.userId) return false;
+    const res = await backup.write(
+      {
+        ...key,
+        ...draft,
+        contentType: opts.contentType,
+        baseVersion: saver.getVersion(opts.nodeId) || '',
+        writer,
+      },
+      writers,
+    );
+    if (res.ok) set({ backup: 'saved', backupFailure: null });
+    else set({ backup: 'failed', backupFailure: res.reason });
+    return res.ok;
+  };
+
+  const removeBackup = async () => {
+    if (!backup || !opts.userId) return;
+    try {
+      await backup.remove(key, writers);
+    } catch {
+      // kept: offered again when the document is opened (never lost)
+    }
+    set({ backup: 'none', backupFailure: null });
+  };
+
+  const cancelBackupTimer = () => {
+    if (backupTimer !== null) timers.clearTimeout(backupTimer);
+    backupTimer = null;
+  };
+  const cancelRetry = () => {
+    if (retryTimer !== null) timers.clearTimeout(retryTimer);
+    retryTimer = null;
+  };
+
+  /** writes the backup now if anything is unsaved */
+  const flushBackup = async (): Promise<boolean> => {
+    cancelBackupTimer();
+    if (!opts.isDirty()) return true;
+    return writeBackup(opts.getDraft());
+  };
+
+  const planRetry = () => {
+    cancelRetry();
+    if (stopped || saver.isHalted()) return;
+    if (attempts >= retryDelays.length) {
+      set({ retryAt: null, retriesExhausted: true });
+      return;
+    }
+    const delay = retryDelays[attempts];
+    attempts += 1;
+    set({ retryAt: timers.now() + delay, retriesExhausted: false });
+    retryTimer = timers.setTimeout(() => {
+      retryTimer = null;
+      set({ retryAt: null });
+      void save();
+    }, delay);
+  };
+
+  const afterSave = async (
+    res: DraftSaveResult,
+    draft: Required<DraftFields>,
+  ) => {
+    if (res.status === 'saved') {
+      attempts = 0;
+      cancelRetry();
+      opts.onSaved(draft);
+      set({
+        saving: false,
+        failure: null,
+        conflict: false,
+        retryAt: null,
+        retriesExhausted: false,
+      });
+      // typed on while saving: the backup keeps the newer text
+      if (opts.isDirty()) scheduleBackup();
+      else {
+        cancelBackupTimer();
+        await removeBackup();
+      }
+      return;
+    }
+    if (res.status === 'conflict') {
+      cancelRetry();
+      set({ saving: false, conflict: true, retryAt: null });
+      await flushBackup();
+      return;
+    }
+    set({ saving: false, failure: res.failure, conflict: false });
+    await flushBackup();
+    if (isRetryable(res.failure)) planRetry();
+    else cancelRetry();
+  };
+
+  const scheduleBackup = () => {
+    if (stopped || backupTimer !== null) return;
+    backupTimer = timers.setTimeout(() => {
+      backupTimer = null;
+      if (stopped) return;
+      if (opts.isDirty()) void writeBackup(opts.getDraft());
+    }, backupDelay);
+  };
+
+  /** saves title and body if anything is unsaved */
+  const save = async (): Promise<DraftSaveResult> => {
+    if (!opts.isDirty() && !saver.conflictOf(opts.nodeId)) {
+      // nothing left to save (e.g. the changes were undone)
+      cancelRetry();
+      if (state.failure || state.conflict || state.backup !== 'none') {
+        set({
+          failure: null,
+          conflict: false,
+          retryAt: null,
+          retriesExhausted: false,
+        });
+        await removeBackup();
+      }
+      return { status: 'saved', version: '', changed: false };
+    }
+    cancelRetry();
+    const draft = opts.getDraft();
+    set({ saving: true, retryAt: null });
+    const res = await saver.save(target, draft);
+    await afterSave(res, draft);
+    return res;
+  };
+
+  const unregister =
+    opts.onBeforeLoginRedirect?.(() => {
+      // the login expired: keep what is unsaved, then nothing more
+      cancelRetry();
+      return leftBackup ?? flushBackup();
+    }) ?? (() => undefined);
+
+  return {
+    getState: () => state,
+
+    /** the user changed the title or body */
+    changed: scheduleBackup,
+
+    save,
+
+    flushBackup,
+
+    /** the browser is online again: retry a save the server did not get */
+    online() {
+      if (isRetryable(state.failure) && !stopped) {
+        attempts = 0;
+        void save();
+      }
+    },
+
+    /** the user gave up their changes: nothing more is saved or kept */
+    async discard() {
+      stopped = true;
+      cancelBackupTimer();
+      cancelRetry();
+      saver.discard(opts.nodeId);
+      set({ failure: null, conflict: false, retryAt: null });
+      await removeBackup();
+    },
+
+    /**
+     * The editor goes away without the leave check (browser back/forward):
+     * keep the unsaved changes in the backup and save them once. A failed
+     * save leaves the backup, offered when the document is opened again.
+     */
+    leave(): Promise<unknown> {
+      const wasStopped = stopped;
+      stopped = true;
+      closed = true;
+      cancelBackupTimer();
+      cancelRetry();
+      if (wasStopped || !opts.isDirty()) {
+        unregister();
+        return Promise.resolve();
+      }
+      const draft = opts.getDraft();
+      const kept = writeBackup(draft);
+      leftBackup = kept;
+      // queued at once, so a reload of this document waits for it
+      const saved = saver.save(target, draft);
+      return Promise.all([kept, saved])
+        .then(async ([, res]) => {
+          if (res.status === 'saved') {
+            opts.onSaved(draft);
+            await removeBackup();
+          }
+        })
+        .finally(unregister);
+    },
+
+    /** the editor went away after a successful leave: just stop */
+    dispose() {
+      stopped = true;
+      closed = true;
+      cancelBackupTimer();
+      cancelRetry();
+      unregister();
+    },
+  };
+};
+
+export type DraftSession = ReturnType<typeof createDraftSession>;

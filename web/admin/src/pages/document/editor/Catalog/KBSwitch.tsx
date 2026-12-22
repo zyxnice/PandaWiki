@@ -5,7 +5,12 @@ import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { IconZuzhi } from '@panda-wiki/icons';
 
-const KBSwitch = () => {
+interface KBSwitchProps {
+  /** leaves the open document (saved first, see WrapContext.requestLeave) */
+  onLeave: (go: () => void) => void;
+}
+
+const KBSwitch = ({ onLeave }: KBSwitchProps) => {
   // const dispatch = useAppDispatch();
   const navigate = useNavigate();
 
@@ -44,7 +49,7 @@ const KBSwitch = () => {
           height: 36,
         }}
         onClick={() => {
-          navigate('/');
+          onLeave(() => navigate('/'));
         }}
       >
         <IconZuzhi type='icon-zuzhi' sx={{ color: 'text.primary' }} />
@@ -78,9 +83,11 @@ const KBSwitch = () => {
                 key={item.id}
                 selected={item.id === kb_id}
                 onClick={() => {
-                  dispatch(setKbId(item.id));
                   handlePopoverClose();
-                  navigate(`/doc/editor/space?id=${item.id}`);
+                  onLeave(() => {
+                    dispatch(setKbId(item.id));
+                    navigate(`/doc/editor/space?id=${item.id}`);
+                  });
                 }}
               >
                 {item.name}

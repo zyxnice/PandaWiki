@@ -293,13 +293,15 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
 > = [
   // 知识库成员的三档权限：完全控制、文档管理、数据运营
   'adminPermissionControl',
-  // 'mcpToken'：MCP 服务上线时再加入
+  // 我的 MCP 密钥（后端总开关 MCP_ENABLED 关闭时入口仍会隐藏）
+  'mcpToken',
 ];
 
 /**
  * 本仓库新增、商业版没有对应项的功能入口，同样由 IMPLEMENTED_FEATURES 控制。
- * - mcpToken：侧边栏个人区域的“我的 MCP 密钥”。页面 /mcp-keys 和后端接口
- *   一直可用（便于测试），入口在 MCP 服务上线前隐藏。
+ * - mcpToken：侧边栏个人区域的“我的 MCP 密钥”。入口另外跟随后端总开关
+ *   （GET /api/v1/mcp_token/service 的 enabled）：关闭时隐藏；页面 /mcp-keys
+ *   本身一直可以打开。
  */
 export type ForkFeature = 'mcpToken';
 

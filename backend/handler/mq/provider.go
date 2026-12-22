@@ -15,6 +15,7 @@ type MQHandlers struct {
 	RAGMQHandler        *RAGMQHandler
 	RagDocUpdateHandler *RagDocUpdateHandler
 	StatCronHandler     *CronHandler
+	MCPAuditCron        *MCPAuditCronHandler
 }
 
 var ProviderSet = wire.NewSet(
@@ -33,6 +34,7 @@ var ProviderSet = wire.NewSet(
 	NewRAGMQHandler,
 	NewRagDocUpdateHandler,
 	NewCronHandler,
+	NewMCPAuditCronHandler,
 
 	wire.Struct(new(MQHandlers), "*"),
 )

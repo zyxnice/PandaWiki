@@ -8,8 +8,8 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import Avatar from '../Avatar';
 import Version from './Version';
 import { useAppSelector } from '@/store';
-import { MENUS, PERSONAL_PAGES, isMenuPath, isPersonalPath } from './menus';
-import { isFeatureImplemented } from '@/constant/version';
+import { MENUS, isMenuPath, isPersonalPath, shownPersonalPages } from './menus';
+import { getMCPServiceStatus } from '@/request/mcpToken';
 import { IconBangzhuwendang1, IconGroup, IconGithub } from '@panda-wiki/icons';
 
 const Sidebar = () => {
@@ -18,6 +18,13 @@ const Sidebar = () => {
   const theme = useTheme();
   const [showQrcode, setShowQrcode] = useState(false);
   const navigate = useNavigate();
+  // the MCP service switch (MCP_ENABLED): the entry stays hidden until known
+  const [mcpEnabled, setMcpEnabled] = useState(false);
+  useEffect(() => {
+    getMCPServiceStatus()
+      .then(res => setMcpEnabled(!!res?.enabled))
+      .catch(() => setMcpEnabled(false));
+  }, []);
   const menus = useMemo(() => {
     return MENUS.filter(it => {
       return it.perms.includes(kbDetail.perm!);
@@ -120,28 +127,26 @@ const Sidebar = () => {
         })}
       </Stack>
       <Stack gap={1} sx={{ flexShrink: 0 }}>
-        {PERSONAL_PAGES.filter(it => isFeatureImplemented(it.feature)).map(
-          it => (
-            <Button
-              key={it.value}
-              variant={pathname.startsWith(it.value) ? 'contained' : 'outlined'}
-              color='dark'
-              // no icon: the label is the longest of the sidebar
-              sx={{
-                fontSize: 13,
-                flexShrink: 0,
-                fontWeight: 400,
-                px: 1,
-                whiteSpace: 'nowrap',
-                justifyContent: 'flex-start',
-                border: `1px solid ${theme.palette.divider}`,
-              }}
-              onClick={() => navigate(it.value)}
-            >
-              {it.label}
-            </Button>
-          ),
-        )}
+        {shownPersonalPages(mcpEnabled).map(it => (
+          <Button
+            key={it.value}
+            variant={pathname.startsWith(it.value) ? 'contained' : 'outlined'}
+            color='dark'
+            // no icon: the label is the longest of the sidebar
+            sx={{
+              fontSize: 13,
+              flexShrink: 0,
+              fontWeight: 400,
+              px: 1,
+              whiteSpace: 'nowrap',
+              justifyContent: 'flex-start',
+              border: `1px solid ${theme.palette.divider}`,
+            }}
+            onClick={() => navigate(it.value)}
+          >
+            {it.label}
+          </Button>
+        ))}
         <Button
           variant='outlined'
           color='dark'

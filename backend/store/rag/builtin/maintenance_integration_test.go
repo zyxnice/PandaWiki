@@ -47,9 +47,14 @@ func TestIntegrationMySQLStaleChunkSweepIsCovering(t *testing.T) {
 	}
 
 	// enough rows that the optimizer plans as it would in production
-	if err := db.Exec(`INSERT INTO rag_documents (id, dataset_id, gen)
-		WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
-		SELECT CONCAT('filler-', i), ?, 1 FROM n`, ds).Error; err != nil {
+	// (no recursive CTE: production runs MySQL 5.7)
+	var values []string
+	var args []any
+	for i := 0; i < 500; i++ {
+		values = append(values, "(?, ?, 1)")
+		args = append(args, fmt.Sprintf("filler-%d", i), ds)
+	}
+	if err := db.Exec("INSERT INTO rag_documents (id, dataset_id, gen) VALUES "+strings.Join(values, ","), args...).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec(`INSERT INTO rag_chunks (dataset_id, doc_id, gen, seq, path, content, embedding_q, q_scale, terms, term_count, term_format)

@@ -449,7 +449,7 @@ components:
 - consumer 启动时和之后每 30 分钟（`RAG_RECONCILE_INTERVAL_MINUTES`）把检索表和业务表逐批核对：已删除、已被新版本取代、或不属于任何知识库的文档删掉（写入不到 10 分钟的先不动，可能还在学习）；权限和业务表不一致的改正（比较并交换：核对期间权限又被改过的不覆盖）。读写都走同一个限速，批之间暂停。
 - 不会误删正在用的文档，有反向测试覆盖（`backend/store/rag/builtin_authority_integration_test.go` 的 `TestIntegrationReconcileKeepsLiveDocuments`）：刚发布、新版本还没学习完时，旧版本的文档保留；学习了很久、还没写回 doc_id 的文档按版本 ID 认定为有效；换向量模型后新数据集里沿用旧 doc_id 的文档保留。
 - **残留分片清理**（不再跟着 30 分钟的对账）：consumer 启动时一次，之后每天一次。按 `idx_rag_chunks_dataset (dataset_id, id, doc_id, gen, created_at)` 覆盖索引分批扫，每条语句 1000 行，只读索引、不回表读原文和向量（`EXPLAIN` 断言见 `TestIntegrationMySQLStaleChunkSweepIsCovering`），文档按主键查；只删超过 1 小时、不属于任何文档当前版本的分片。
-- **事务隔离级别**：生产库是 `READ-COMMITTED`、`binlog_format=ROW`（本地和 CI 的 MySQL 也按这个配置跑测试）。检索部分在这个级别下正确，原因：
+- **事务隔离级别**：生产库是 `READ-COMMITTED`、`binlog_format=ROW`（检索部分的集成测试在本地按这个配置跑过；CI 的配置由 PR #6 统一）。检索部分在这个级别下正确，原因：
   - 读都是单条自动提交语句，不依赖可重复读的快照；加载时文档和分片分两次读，靠版本号（gen）匹配和随后重放变更记录对齐，任何隔离级别下都一样。
   - 版本切换是单行 `UPDATE … WHERE gen = 旧版本` 加写变更记录，在一个事务里；READ-COMMITTED 没有间隙锁也不影响，因为不靠锁范围，而靠比较并交换。
   - 变更记录按自增 ID 读：ID 在插入时分配、提交时才可见，可能先看到 11 再看到 10（`innodb_autoinc_lock_mode=2` 时同一条语句的 ID 也可能不连续）。读到的空洞会按 ID 再查，等 10 分钟；启动时读 `MAX(id)` 之前最近 200 个里还没出现的 ID 也会等，加载知识库时从最小的未出现 ID 之前开始重放，索引对 sync 可见后再重放一次，晚提交的变更不会丢。

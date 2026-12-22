@@ -184,6 +184,16 @@ func (h *ShareWecomAuthHandler) ShareCallback(c echo.Context) error {
 
 // ShareTicket finishes a knowledge-base login on the knowledge base's own
 // domain: the callback domain sent the browser here with a one-time ticket.
+//
+//	@Summary		WecomShareTicket
+//	@Description	Finish a WeCom login on the knowledge base's own domain with the one-time ticket from the callback domain: valid once, for 60 seconds, on the domain it was issued for and in the browser holding the cookie set when the login started. Redirects to the page the login started from, or shows an error page (403).
+//	@Tags			share_auth
+//	@Produce		html
+//	@Param			X-KB-ID	header	string	true	"kb id"
+//	@Param			ticket	query	string	true	"one-time ticket"
+//	@Success		302
+//	@Failure		403	{string}	string	"error page"
+//	@Router			/share/pro/v1/auth/wecom/ticket [get]
 func (h *ShareWecomAuthHandler) ShareTicket(c echo.Context) error {
 	nonce := ""
 	if ck, err := c.Cookie(wecomKBTicketCookie); err == nil {

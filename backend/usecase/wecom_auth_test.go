@@ -727,9 +727,10 @@ func TestWecomConsoleMemberLogin(t *testing.T) {
 	}
 
 	// added by a knowledge base owner: signs in as a normal user
-	user, err := u.InviteConsoleMember(ctx, "kb-a", "ZhangSan", consts.UserKBPermissionDocManage)
-	if err != nil || user.Role != consts.UserRoleUser || user.Account != "wecom:zhangsan" {
-		t.Fatalf("invite: %+v, %v", user, err)
+	added, err := u.InviteConsoleMember(ctx, "kb-a", "ZhangSan", consts.UserKBPermissionDocManage)
+	if err != nil || added.User.Role != consts.UserRoleUser || added.User.Account != "wecom:zhangsan" ||
+		added.WecomUserID != "zhangsan" || added.Name != "张三" {
+		t.Fatalf("invite: %+v, %v", added, err)
 	}
 	tok, err := adminLogin(t, u, "c-zhang")
 	if err != nil || tok != "jwt-for-uid-zhangsan" {
@@ -783,9 +784,19 @@ func TestWecomInviteConsoleMember(t *testing.T) {
 		if _, err := u.InviteConsoleMember(ctx, "kb-a", tc.id, full); !errors.Is(err, tc.want) {
 			t.Errorf("%q: err = %v, want %v", tc.id, err, tc.want)
 		}
+		if _, err := u.LookupConsoleMember(ctx, tc.id); !errors.Is(err, tc.want) {
+			t.Errorf("lookup %q: err = %v, want %v", tc.id, err, tc.want)
+		}
 	}
 	if len(members.users) != 0 {
 		t.Fatal("account created by a refused invitation")
+	}
+	// the name to confirm before adding; nothing is written
+	if m, err := u.LookupConsoleMember(ctx, "LiSi"); err != nil || m.WecomUserID != "lisi" || m.Name != "李四" || m.User != nil {
+		t.Fatalf("lookup: %+v %v", m, err)
+	}
+	if len(members.users) != 0 {
+		t.Fatal("lookup created an account")
 	}
 	if _, err := u.InviteConsoleMember(ctx, "kb-a", "lisi", full); err != nil {
 		t.Fatal(err)
@@ -804,5 +815,8 @@ func TestWecomInviteConsoleMember(t *testing.T) {
 	SetConsoleMemberStoreForTest(off, newFakeMembers())
 	if _, err := off.InviteConsoleMember(ctx, "kb-a", "lisi", full); !errors.Is(err, ErrWecomAdminDisabled) {
 		t.Fatalf("admin login disabled: %v", err)
+	}
+	if _, err := off.LookupConsoleMember(ctx, "lisi"); !errors.Is(err, ErrWecomAdminDisabled) {
+		t.Fatalf("lookup, admin login disabled: %v", err)
 	}
 }

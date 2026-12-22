@@ -573,7 +573,42 @@ func (u *WecomAuthUsecase) loginMember(ctx context.Context, userID, name string)
 // member must be active in WeCom; system administrators (WECOM_ADMIN_USERIDS)
 // are refused, they manage every knowledge base already. The account
 // "wecom:<userid>" is created with role "user" when it does not exist yet.
-func (u *WecomAuthUsecase) InviteConsoleMember(ctx context.Context, kbID, wecomUserID string, perm consts.UserKBPermission) (*domain.User, error) {
+func (u *WecomAuthUsecase) InviteConsoleMember(ctx context.Context, kbID, wecomUserID string, perm consts.UserKBPermission) (*WecomConsoleMember, error) {
+	m, err := u.LookupConsoleMember(ctx, wecomUserID)
+	if err != nil {
+		return nil, err
+	}
+	userID, name := m.WecomUserID, m.Name
+	user, err := u.members.AddConsoleMember(ctx, userID, name, kbID, perm)
+	switch {
+	case errors.Is(err, pg.ErrConsoleUserIsAdmin):
+		return nil, ErrWecomMemberIsAdmin
+	case errors.Is(err, pg.ErrKBMemberExists):
+		return nil, ErrWecomMemberExists
+	case err != nil:
+		return nil, err
+	}
+	u.logger.Info("wecom member added to knowledge base", log.String("kb_id", kbID), log.String("userid", userID), log.String("perm", string(perm)))
+	m.User = user
+	return m, nil
+}
+
+// WecomConsoleMember is a member of the corp who can be added to a
+// knowledge base, as WeCom names them.
+type WecomConsoleMember struct {
+	// WecomUserID: the userid, lower case
+	WecomUserID string
+	// Name: the name in WeCom (the userid when WeCom returns none)
+	Name string
+	// User: the admin-console account, once added
+	User *domain.User
+}
+
+// LookupConsoleMember returns the WeCom name of a member who can be added
+// to a knowledge base, so that whoever adds them can check it is the right
+// person (the userid may come from a link anyone can forge). The rules are
+// those of InviteConsoleMember; nothing is written.
+func (u *WecomAuthUsecase) LookupConsoleMember(ctx context.Context, wecomUserID string) (*WecomConsoleMember, error) {
 	if !u.AdminEnabled() || u.members == nil {
 		return nil, ErrWecomAdminDisabled
 	}
@@ -595,17 +630,7 @@ func (u *WecomAuthUsecase) InviteConsoleMember(ctx context.Context, kbID, wecomU
 	if name == "" {
 		name = userID
 	}
-	user, err := u.members.AddConsoleMember(ctx, userID, name, kbID, perm)
-	switch {
-	case errors.Is(err, pg.ErrConsoleUserIsAdmin):
-		return nil, ErrWecomMemberIsAdmin
-	case errors.Is(err, pg.ErrKBMemberExists):
-		return nil, ErrWecomMemberExists
-	case err != nil:
-		return nil, err
-	}
-	u.logger.Info("wecom member added to knowledge base", log.String("kb_id", kbID), log.String("userid", userID), log.String("perm", string(perm)))
-	return user, nil
+	return &WecomConsoleMember{WecomUserID: userID, Name: name}, nil
 }
 
 // AdminExchange trades a single-use login code for an admin-console JWT.

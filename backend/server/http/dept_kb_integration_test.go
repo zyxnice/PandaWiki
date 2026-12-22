@@ -795,6 +795,38 @@ func TestIntegrationDeptKBWecomLogin(t *testing.T) {
 		if r.Code != c.code || r.Success != c.ok {
 			t.Errorf("%s adds %s to %s: status %d success %v (%s)", c.by, c.id, c.kb, r.Code, r.Success, r.Body)
 		}
+		if r.Success {
+			// the WeCom name, shown as "已添加：name（userid）"
+			var added v1.WecomMemberInviteResp
+			env.must(json.Unmarshal(r.Data, &added))
+			if added.Name != "成员"+zhang || added.WecomUserID != zhang || added.Account != "wecom:"+zhang {
+				t.Errorf("invite response: %+v", added)
+			}
+		}
+	}
+
+	// the WeCom name to confirm before adding: full control of the
+	// knowledge base, the same refusals as adding, nothing written
+	lookup := func(by, kb, id string) deptResp {
+		return env.do(by, "GET", "/api/v1/knowledge_base/user/invite/wecom/lookup?kb_id="+kb+"&wecom_userid="+url.QueryEscape(id), "")
+	}
+	for _, by := range []string{roleDoc, roleFullB} {
+		if r := lookup(by, A, li); r.Code != http.StatusForbidden {
+			t.Errorf("%s looking up a member for A: status %d", by, r.Code)
+		}
+	}
+	for _, id := range []string{boss, ghost, "bad id"} {
+		if r := lookup(roleFull, A, id); r.Success {
+			t.Errorf("lookup of %q accepted: %s", id, r.Body)
+		}
+	}
+	r := lookup(roleFull, A, strings.ToUpper(li))
+	var found v1.WecomMemberLookupResp
+	if !r.Success || json.Unmarshal(r.Data, &found) != nil || found.Name != "成员"+li || found.WecomUserID != li {
+		t.Fatalf("lookup: %s", r.Body)
+	}
+	if account(li) != nil {
+		t.Fatal("lookup created an account")
 	}
 	if account(ghost) != nil {
 		t.Fatal("account created for a userid not in the corp")
@@ -964,6 +996,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"PATCH", "/api/v1/knowledge_base/user/update", kbBody, needFull},
 		{"DELETE", "/api/v1/knowledge_base/user/delete" + q, "", needFull},
 		{"POST", "/api/v1/knowledge_base/user/invite/wecom", kbBody, needFull},
+		{"GET", "/api/v1/knowledge_base/user/invite/wecom/lookup" + q + "&wecom_userid=x", "", needFull},
 		{"POST", "/api/v1/knowledge_base/release", kbBody, needDoc},
 		{"GET", "/api/v1/knowledge_base/release/list" + q, "", needDoc},
 		{"GET", "/api/v1/model/list", "", needAdmin},

@@ -68,6 +68,8 @@ func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger
 	if auth := baseHandler.V1Auth; auth != nil {
 		e.POST("/api/v1/knowledge_base/user/invite/wecom", h.InviteMember,
 			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+		e.GET("/api/v1/knowledge_base/user/invite/wecom/lookup", h.LookupMember,
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
 	}
 	return h
 }
@@ -90,14 +92,85 @@ type WecomMemberInviteResp struct {
 	UserID string `json:"user_id"`
 	// Account: "wecom:<userid>"
 	Account string `json:"account"`
+	// WecomUserID: the member's WeCom userid, lower case
+	WecomUserID string `json:"wecom_userid"`
+	// Name: the member's name in WeCom (the userid when WeCom has none)
+	Name string `json:"name"`
 }
 
-// InviteMember adds a member of the corp to a knowledge base by WeCom userid
-// (POST /api/v1/knowledge_base/user/invite/wecom, body WecomMemberInviteReq,
-// data WecomMemberInviteResp). The member can then sign in to the admin
-// console with WeCom as a normal user and sees only the knowledge bases they
-// are a member of. Not idempotent: adding a member twice is refused.
-// Requires WeCom login to the admin console (WECOM_ADMIN_USERIDS set).
+// WecomMemberLookupReq names a member of the corp to be added to a knowledge
+// base.
+type WecomMemberLookupReq struct {
+	// KBID: the knowledge base (the caller has full control of it)
+	KBID string `query:"kb_id" json:"kb_id" validate:"required"`
+	// WecomUserID: the member's WeCom userid (case-insensitive)
+	WecomUserID string `query:"wecom_userid" json:"wecom_userid" validate:"required"`
+}
+
+// WecomMemberLookupResp is the member as WeCom names them.
+type WecomMemberLookupResp struct {
+	// WecomUserID: the member's WeCom userid, lower case
+	WecomUserID string `json:"wecom_userid"`
+	// Name: the member's name in WeCom (the userid when WeCom has none)
+	Name string `json:"name"`
+}
+
+// inviteErrors are the refusals of adding a WeCom member shown as they are.
+var inviteErrors = []error{usecase.ErrWecomAdminDisabled, usecase.ErrWecomInvalidUserID,
+	usecase.ErrWecomMemberInactive, usecase.ErrWecomMemberIsAdmin, usecase.ErrWecomMemberExists}
+
+func (h *WecomLoginHandler) inviteError(c echo.Context, msg string, err error) error {
+	for _, known := range inviteErrors {
+		if errors.Is(err, known) {
+			return h.NewResponseWithError(c, known.Error(), nil)
+		}
+	}
+	return h.NewResponseWithError(c, msg, err)
+}
+
+// LookupMember returns the WeCom name of a member before they are added to a
+// knowledge base, so that whoever adds them can check it is the right
+// person: the userid often comes from a link the member sent, which anyone
+// can forge. Read-only; refuses the members InviteMember would refuse.
+//
+//	@Summary		LookupWecomMember
+//	@Description	Look up the WeCom name of a member before adding them to a knowledge base (full control of the knowledge base; WeCom login to the admin console configured)
+//	@Tags			knowledge_base
+//	@Produce		json
+//	@Security		bearerAuth
+//	@Param			params	query		v1.WecomMemberLookupReq	true	"knowledge base and WeCom userid"
+//	@Success		200		{object}	domain.PWResponse{data=v1.WecomMemberLookupResp}
+//	@Router			/api/v1/knowledge_base/user/invite/wecom/lookup [get]
+func (h *WecomLoginHandler) LookupMember(c echo.Context) error {
+	var req WecomMemberLookupReq
+	if err := c.Bind(&req); err != nil {
+		return h.NewResponseWithError(c, "invalid request", err)
+	}
+	if err := c.Validate(&req); err != nil {
+		return h.NewResponseWithError(c, "请填写企业微信账号", err)
+	}
+	m, err := h.usecase.LookupConsoleMember(c.Request().Context(), req.WecomUserID)
+	if err != nil {
+		return h.inviteError(c, "查询企业微信成员失败", err)
+	}
+	return h.NewResponseWithData(c, WecomMemberLookupResp{WecomUserID: m.WecomUserID, Name: m.Name})
+}
+
+// InviteMember adds a member of the corp to a knowledge base by WeCom userid.
+// The member can then sign in to the admin console with WeCom as a normal
+// user and sees only the knowledge bases they are a member of. Not
+// idempotent: adding a member twice is refused. Requires WeCom login to the
+// admin console (WECOM_ADMIN_USERIDS set).
+//
+//	@Summary		InviteWecomMember
+//	@Description	Add a WeCom member to a knowledge base by WeCom userid (full control of the knowledge base; WeCom login to the admin console configured). The account is created as a normal user on the first addition.
+//	@Tags			knowledge_base
+//	@Accept			json
+//	@Produce		json
+//	@Security		bearerAuth
+//	@Param			param	body		v1.WecomMemberInviteReq	true	"knowledge base, WeCom userid and permission"
+//	@Success		200		{object}	domain.PWResponse{data=v1.WecomMemberInviteResp}
+//	@Router			/api/v1/knowledge_base/user/invite/wecom [post]
 func (h *WecomLoginHandler) InviteMember(c echo.Context) error {
 	var req WecomMemberInviteReq
 	if err := c.Bind(&req); err != nil {
@@ -106,17 +179,11 @@ func (h *WecomLoginHandler) InviteMember(c echo.Context) error {
 	if err := c.Validate(&req); err != nil {
 		return h.NewResponseWithError(c, "请填写企业微信账号并选择权限", err)
 	}
-	user, err := h.usecase.InviteConsoleMember(c.Request().Context(), req.KBID, req.WecomUserID, req.Perm)
+	m, err := h.usecase.InviteConsoleMember(c.Request().Context(), req.KBID, req.WecomUserID, req.Perm)
 	if err != nil {
-		for _, known := range []error{usecase.ErrWecomAdminDisabled, usecase.ErrWecomInvalidUserID,
-			usecase.ErrWecomMemberInactive, usecase.ErrWecomMemberIsAdmin, usecase.ErrWecomMemberExists} {
-			if errors.Is(err, known) {
-				return h.NewResponseWithError(c, known.Error(), nil)
-			}
-		}
-		return h.NewResponseWithError(c, "添加企业微信成员失败", err)
+		return h.inviteError(c, "添加企业微信成员失败", err)
 	}
-	return h.NewResponseWithData(c, WecomMemberInviteResp{UserID: user.ID, Account: user.Account})
+	return h.NewResponseWithData(c, WecomMemberInviteResp{UserID: m.User.ID, Account: m.User.Account, WecomUserID: m.WecomUserID, Name: m.Name})
 }
 
 // Config tells the admin console which WeCom features are configured.

@@ -6,6 +6,7 @@ import {
   postWecomLogin,
   postWecomLoginExchange,
 } from '@/request/wecom';
+import { notProvisionedUserID } from '@/utils/wecomMember';
 import Bgi from '@/assets/images/login-bgi.png';
 import Logo from '@/assets/images/logo.png';
 import Avatar from '@/components/Avatar';
@@ -36,10 +37,6 @@ const WECOM_ERRORS: Record<string, string> = {
 // the backend answers with this code once the account has failed too
 // often: every further attempt needs a solved captcha
 const CAPTCHA_REQUIRED = 40029;
-
-// the WeCom userid the backend sends with not_provisioned; anything that is
-// not a userid is not displayed
-const WECOM_USERID = /^[A-Za-z0-9_.@-]{1,64}$/;
 
 type LoginBody = V1LoginReq & { captcha_token?: string };
 
@@ -93,10 +90,9 @@ const Login = () => {
     const wecomError = params.get('wecom_error');
     if (wecomError) {
       message.error(WECOM_ERRORS[wecomError] || '企业微信登录失败，请稍后重试');
-      const userid = params.get('wecom_userid') || '';
-      if (wecomError === 'not_provisioned' && WECOM_USERID.test(userid)) {
-        setUnassignedId(userid);
-      }
+      // anything that is not a userid is not displayed (the URL can be forged)
+      const userid = notProvisionedUserID(params);
+      if (userid) setUnassignedId(userid);
       window.history.replaceState(null, '', window.location.pathname);
     }
     if (wecomCode && !exchanged.current) {

@@ -1376,6 +1376,110 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/knowledge_base/user/invite/wecom": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Add a WeCom member to a knowledge base by WeCom userid (full control of the knowledge base; WeCom login to the admin console configured). The account is created as a normal user on the first addition.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "knowledge_base"
+                ],
+                "summary": "InviteWecomMember",
+                "parameters": [
+                    {
+                        "description": "knowledge base, WeCom userid and permission",
+                        "name": "param",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.WecomMemberInviteReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.WecomMemberInviteResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/knowledge_base/user/invite/wecom/lookup": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Look up the WeCom name of a member before adding them to a knowledge base (full control of the knowledge base; WeCom login to the admin console configured)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "knowledge_base"
+                ],
+                "summary": "LookupWecomMember",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "KBID: the knowledge base (the caller has full control of it)",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "WecomUserID: the member's WeCom userid (case-insensitive)",
+                        "name": "wecom_userid",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.WecomMemberLookupResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/knowledge_base/user/list": {
             "get": {
                 "security": [
@@ -3445,6 +3549,45 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/domain.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/share/pro/v1/auth/wecom/ticket": {
+            "get": {
+                "description": "Finish a WeCom login on the knowledge base's own domain with the one-time ticket from the callback domain: valid once, for 60 seconds, on the domain it was issued for and in the browser holding the cookie set when the login started. Redirects to the page the login started from, or shows an error page (403).",
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "share_auth"
+                ],
+                "summary": "WecomShareTicket",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "kb id",
+                        "name": "X-KB-ID",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "one-time ticket",
+                        "name": "ticket",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "302": {
+                        "description": "Found"
+                    },
+                    "403": {
+                        "description": "error page",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -9806,6 +9949,71 @@ const docTemplate = `{
                 },
                 "wechat_app_is_enabled": {
                     "type": "boolean"
+                }
+            }
+        },
+        "v1.WecomMemberInviteReq": {
+            "type": "object",
+            "required": [
+                "kb_id",
+                "perm",
+                "wecom_userid"
+            ],
+            "properties": {
+                "kb_id": {
+                    "description": "KBID: the knowledge base (the caller has full control of it)",
+                    "type": "string"
+                },
+                "perm": {
+                    "description": "Perm: full_control, doc_manage or data_operate",
+                    "enum": [
+                        "full_control",
+                        "doc_manage",
+                        "data_operate"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                },
+                "wecom_userid": {
+                    "description": "WecomUserID: the member's WeCom userid (\"账号\" in the WeCom admin;\ncase-insensitive). The login page shows it to a member who is not\nadded yet.",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.WecomMemberInviteResp": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "description": "Account: \"wecom:\u003cuserid\u003e\"",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: the member's name in WeCom (the userid when WeCom has none)",
+                    "type": "string"
+                },
+                "user_id": {
+                    "description": "UserID: the admin-console account (created on the first addition)",
+                    "type": "string"
+                },
+                "wecom_userid": {
+                    "description": "WecomUserID: the member's WeCom userid, lower case",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.WecomMemberLookupResp": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "description": "Name: the member's name in WeCom (the userid when WeCom has none)",
+                    "type": "string"
+                },
+                "wecom_userid": {
+                    "description": "WecomUserID: the member's WeCom userid, lower case",
+                    "type": "string"
                 }
             }
         }

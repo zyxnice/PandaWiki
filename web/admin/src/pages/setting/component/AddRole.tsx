@@ -11,7 +11,13 @@ import {
 } from '@mui/material';
 import { getApiV1UserList } from '@/request/User';
 import { postApiV1KnowledgeBaseUserInvite } from '@/request/KnowledgeBase';
-import { getWecomLoginConfig, postKBWecomMemberInvite } from '@/request/wecom';
+import {
+  getKBWecomMemberLookup,
+  getWecomLoginConfig,
+  postKBWecomMemberInvite,
+  WecomMember,
+} from '@/request/wecom';
+import { wecomAddedText, wecomMemberShown } from '@/utils/wecomMember';
 import {
   ConstsUserKBPermission,
   ConstsUserRole,
@@ -48,6 +54,9 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
   const [wecomEnabled, setWecomEnabled] = useState(false);
   const [mode, setMode] = useState<AddMode>('account');
   const [wecomUserId, setWecomUserId] = useState('');
+  // the member as WeCom names them, looked up before adding: the userid may
+  // come from a link anyone can forge, so whoever adds checks the name first
+  const [wecomMember, setWecomMember] = useState<WecomMember | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [list, setList] = useState<V1UserListItemResp[]>([]);
   const [loading, setLoading] = useState(false);
@@ -124,10 +133,20 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
         return;
       }
       setSubmitting(true);
-      postKBWecomMemberInvite({ kb_id, wecom_userid: id, perm })
-        .then(() => {
+      if (!wecomMemberShown(id, wecomMember)) {
+        getKBWecomMemberLookup({ kb_id, wecom_userid: id })
+          .then(setWecomMember)
+          .finally(() => setSubmitting(false));
+        return;
+      }
+      postKBWecomMemberInvite({
+        kb_id,
+        wecom_userid: wecomMember.wecom_userid,
+        perm,
+      })
+        .then(res => {
           onOk();
-          message.success('添加成功，对方用企业微信登录后台即可');
+          message.success(wecomAddedText(res));
         })
         .finally(() => setSubmitting(false));
       return;
@@ -159,6 +178,7 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
     } else {
       setSelectedRowKeys('');
       setWecomUserId('');
+      setWecomMember(null);
       setMode('account');
       setPerm(
         ConstsUserKBPermission.UserKBPermissionDocManage as V1KBUserInviteReq['perm'],
@@ -176,6 +196,9 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
       open={open}
       onCancel={onCancel}
       onOk={onSubmit}
+      okText={
+        mode === 'wecom' ? (wecomMember ? '确认添加' : '查询姓名') : undefined
+      }
       okButtonProps={{ loading: submitting }}
       width={800}
     >
@@ -204,10 +227,22 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
             fullWidth
             autoFocus
             value={wecomUserId}
-            onChange={e => setWecomUserId(e.target.value)}
+            onChange={e => {
+              setWecomUserId(e.target.value);
+              setWecomMember(null);
+            }}
             placeholder='例如 zhangsan'
             helperText='即企业微信通讯录里的“账号”。对方用企业微信登录后台被拒时，页面上会显示这个账号，让对方发给你即可。添加后对方以普通用户身份登录，只能看到被添加的知识库。'
           />
+          {wecomMember && (
+            <Box sx={{ fontSize: 14, mt: 1 }}>
+              企业微信里的姓名：
+              <b>
+                {wecomMember.name}（{wecomMember.wecom_userid}）
+              </b>
+              。确认是这个人后，点「确认添加」。
+            </Box>
+          )}
         </FormItem>
       )}
       {mode === 'account' && !isAdmin && (

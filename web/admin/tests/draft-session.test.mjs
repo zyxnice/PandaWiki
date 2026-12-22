@@ -104,12 +104,14 @@ const conflictOf = current => ({
 });
 
 // a backend whose answer to the next saves can be set: 'ok', 401, 503,
-// 'network' (no response), 500, or 'conflict'
+// 'network' (no response), 500, or 'conflict'; gate: a promise the answer
+// waits for
 const fakeBackend = () => {
-  const be = { version: 'v0', n: 0, sent: [], answer: 'ok' };
+  const be = { version: 'v0', n: 0, sent: [], answer: 'ok', gate: null };
   be.put = async req => {
     be.sent.push(req);
     await tick();
+    if (be.gate) await be.gate;
     const a = be.answer;
     if (a === 'network') throw undefined;
     if (typeof a === 'number') {
@@ -316,6 +318,70 @@ test('backup: a removal after a save is not undone by a write that started befor
   assert.equal(store.records.size, 0);
 });
 
+test("backup: two tabs of one document share it; a tab that saved never removes the other one's text", async () => {
+  const mem = backupMod.createMemoryBackupStore();
+  const a = setup({ store: mem });
+  const b = setup({ store: mem });
+  a.ed.content = 'from A';
+  a.session.changed();
+  await a.timers.advance(1000);
+  b.ed.content = 'from B';
+  b.session.changed();
+  await b.timers.advance(1000);
+  assert.equal((await a.backup.read(a.key)).content, 'from B');
+
+  // A saves: B's backup (written last) stays
+  assert.equal((await a.session.save()).status, 'saved');
+  await settle();
+  assert.equal((await a.backup.read(a.key)).content, 'from B');
+  assert.equal(a.session.getState().backup, 'none');
+  // A gives up its changes: still B's
+  a.ed.content = 'A again';
+  await a.session.discard();
+  assert.equal((await a.backup.read(a.key)).content, 'from B');
+  // B saves: its own backup goes
+  assert.equal((await b.session.save()).status, 'saved');
+  await settle();
+  assert.equal(mem.records.size, 0);
+});
+
+test('backup: the editor restored from a backup removes it once saved', async () => {
+  const mem = backupMod.createMemoryBackupStore();
+  const backup = backupMod.createDraftBackup({ store: mem });
+  const key = { userId: 'u1', kbId: 'kb', nodeId: 'n1' };
+  await backup.write({
+    ...key,
+    name: 't',
+    content: 'kept',
+    contentType: 'html',
+    baseVersion: 'v0',
+    writer: 'old-tab',
+  });
+  const be = fakeBackend();
+  const saver = saverMod.createDraftSaver({
+    put: be.put,
+    onConflict: () => {},
+  });
+  saver.setVersion('n1', 'v0');
+  const ed = fakeEditor('t', 'kept');
+  ed.saved = { name: 't', content: 'a' };
+  const session = sessionMod.createDraftSession({
+    ...key,
+    contentType: 'html',
+    saver,
+    backup,
+    restoredWriter: 'old-tab',
+    getDraft: ed.getDraft,
+    isDirty: ed.isDirty,
+    onSaved: ed.onSaved,
+    timers: fakeTimers(),
+  });
+  assert.equal((await session.save()).status, 'saved');
+  await settle();
+  assert.equal(mem.records.size, 0);
+  session.dispose();
+});
+
 // failures of saves -------------------------------------------------------------
 
 test('saver: failures say why; after a 401 nothing is sent any more', async () => {
@@ -438,6 +504,30 @@ test('session: 503 / network keep the text, retry with waits and stop after the 
   assert.equal(st.retriesExhausted, false);
   assert.equal(s.ed.isDirty(), false);
   assert.equal(s.mem.records.size, 0);
+});
+
+test('session: an automatic retry in flight is saving, not stopped', async () => {
+  const s = setup({ answer: 'network' });
+  s.ed.content = 'b';
+  await s.session.save();
+  await settle();
+  assert.equal(s.session.getState().failure, 'unavailable');
+  let release;
+  s.be.gate = new Promise(r => {
+    release = r;
+  });
+  s.be.answer = 'ok';
+  await s.timers.advance(5000);
+  // the retry is running: no next retry planned, but it is not given up
+  let st = s.session.getState();
+  assert.equal(st.saving, true);
+  assert.equal(st.retryAt, null);
+  assert.equal(st.retriesExhausted, false);
+  release();
+  await settle();
+  st = s.session.getState();
+  assert.equal(st.saving, false);
+  assert.equal(st.failure, null);
 });
 
 test('session: other errors are not retried automatically', async () => {

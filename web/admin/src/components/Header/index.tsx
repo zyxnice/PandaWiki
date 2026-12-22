@@ -167,7 +167,8 @@ const Header = () => {
                 .join('、')}
               {unsavedBackups.length > 3 ? ' 等' : ''}。
             </Box>
-            退出后其他账号看不到这些内容；你重新登录并打开这些文档时可以恢复。
+            退出后这些内容仍留在这个浏览器里（最多保留 7
+            天），你重新登录并打开这些文档时可以恢复。如果这是共用电脑，请勾选下面的清除。
             <FormControlLabel
               sx={{ display: 'flex', mt: 1 }}
               control={

@@ -227,7 +227,7 @@ func TestIntegrationNodeDraftSnapshotPolicy(t *testing.T) {
 	first := s[0]
 	if res.SnapshotID != first.ID || first.Content != "c0" || first.Name != "t" || first.ContentType != "html" ||
 		first.ContentSize != 2 || first.Version != domain.NodeDraftVersion("t", "c0", "html") ||
-		first.Source != domain.NodeDraftSourceAdmin || first.OperatorID != f.userA || first.EditorID != f.userA ||
+		first.Source != domain.NodeDraftSourceAdmin || first.OperatorID != f.userA || first.EditorID != "" ||
 		first.KBID != f.kb || first.EditedAt == nil || first.CreatedAt.IsZero() {
 		t.Fatalf("snapshot %+v (result %+v)", first, res)
 	}
@@ -242,6 +242,7 @@ func TestIntegrationNodeDraftSnapshotPolicy(t *testing.T) {
 	// another person: kept
 	_, err = f.save(t, d, "c3", f.userB, nil)
 	must(t, err)
+	// (the first snapshot's body editor is not known: no snapshot before it)
 	if s := count(2, "another person"); s[1].Content != "c2" || s[1].OperatorID != f.userB || s[1].EditorID != f.userA {
 		t.Fatalf("snapshot %+v", s[1])
 	}
@@ -324,6 +325,25 @@ func TestIntegrationNodeDraftSnapshotPolicy(t *testing.T) {
 	must(t, err)
 	if s := f.snaps(t, h); len(s) != 2 || s[1].Content != "h2" || s[1].EditorID != f.userA {
 		t.Fatalf("snapshot of A's body: %+v", s)
+	}
+
+	// no snapshot yet: who wrote the body is not known, and nodes.editor_id
+	// (B, who only changed the summary) is not named instead
+	u := f.doc(t, f.kb, "u", "u0", "html", f.userA, domain.NodeStatusUnreleased)
+	_, err = f.repo.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: u, KBID: f.kb, Summary: ptr("by B")}, f.userB)
+	must(t, err)
+	if f.node(t, u).EditorId != f.userB || len(f.snaps(t, u)) != 0 {
+		t.Fatal("premise: B's summary save, no snapshot")
+	}
+	staleU := domain.NodeDraftVersion("u", "older", "html")
+	_, err = f.save(t, u, "u1", f.userA, &staleU)
+	if c := conflictOf(t, "stale save, no snapshot", err); c.Conflict.EditorID != "" || c.Conflict.EditorAccount != "" {
+		t.Fatalf("conflict names %s/%s, want nobody", c.Conflict.EditorID, c.Conflict.EditorAccount)
+	}
+	_, err = f.save(t, u, "u1", f.userA, nil)
+	must(t, err)
+	if s := f.snaps(t, u); len(s) != 1 || s[0].Content != "u0" || s[0].EditorID != "" {
+		t.Fatalf("first snapshot: %+v", s)
 	}
 
 	// restoring twice in a row (same person and source, within the
@@ -453,7 +473,7 @@ func TestIntegrationNodeDraftListGetRestore(t *testing.T) {
 	}
 	s1 := list[0]
 	if s1.Name != "原标题" || s1.ContentType != "md" || s1.ContentSize != 4 || s1.Version != domain.NodeDraftVersion("原标题", "orig", "md") ||
-		s1.EditorAccount != f.accountA || s1.OperatorAccount != f.accountA || s1.Source != domain.NodeDraftSourceAdmin || s1.NodeID != d {
+		s1.EditorAccount != "" || s1.OperatorAccount != f.accountA || s1.Source != domain.NodeDraftSourceAdmin || s1.NodeID != d {
 		t.Fatalf("list item %+v", s1)
 	}
 	if _, err := f.repo.ListNodeDraftSnapshots(ctx, otherKB, d); !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -732,6 +752,11 @@ func TestIntegrationRestoreNodeDraftFromRelease(t *testing.T) {
 	}
 	if _, err := restore(domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: d, ReleaseID: otherRel, UserID: f.userA, BaseVersion: base}); !errors.Is(err, domain.ErrNodeReleaseNotFound) {
 		t.Fatalf("another node's release: %v", err)
+	}
+	// a release of this node recorded under another knowledge base
+	strayRel := release(d, newTreeKB(t, f.db), "别处", "stray", "html")
+	if _, err := restore(domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: d, ReleaseID: strayRel, UserID: f.userA, BaseVersion: base}); !errors.Is(err, domain.ErrNodeReleaseNotFound) {
+		t.Fatalf("a release under another knowledge base: %v", err)
 	}
 	if _, err := restore(domain.NodeDraftReleaseRestore{KBID: newTreeKB(t, f.db), NodeID: d, ReleaseID: rel, UserID: f.userA, BaseVersion: base}); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("via another knowledge base: %v", err)

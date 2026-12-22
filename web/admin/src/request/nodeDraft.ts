@@ -61,6 +61,14 @@ export const isDraftConflict = (err: unknown): err is DraftConflictError =>
   (err as { code?: unknown }).code === DRAFT_CONFLICT_CODE &&
   !!(err as { data?: unknown }).data;
 
+/**
+ * Time limit of a draft save (ms). A save left without an answer would hold
+ * every later save of the document and every leave check; after the limit it
+ * fails like a save that could not reach the server (retried, the leave
+ * dialog). It may still be written later: see utils/draftSaver.
+ */
+export const DRAFT_SAVE_TIMEOUT = 30000;
+
 export const saveNodeDraft = (body: SaveNodeDraftReq) =>
   httpRequest<SaveNodeDraftResp>({
     path: '/api/v1/node/detail',
@@ -68,8 +76,33 @@ export const saveNodeDraft = (body: SaveNodeDraftReq) =>
     body,
     type: ContentType.Json,
     format: 'json',
+    timeout: DRAFT_SAVE_TIMEOUT,
     silentErrorCodes: [DRAFT_CONFLICT_CODE],
   });
+
+/**
+ * The stored draft as saved (format=raw: the body is not converted for
+ * display), to tell whether a save whose answer never came was written.
+ */
+export const getStoredNodeDraft = async (target: {
+  nodeId: string;
+  kbId: string;
+}) => {
+  const res = await httpRequest<NodeDraftDetail>({
+    path: '/api/v1/node/detail',
+    method: 'GET',
+    query: { id: target.nodeId, kb_id: target.kbId, format: 'raw' },
+    type: ContentType.Json,
+    format: 'json',
+    timeout: DRAFT_SAVE_TIMEOUT,
+  });
+  return {
+    version: res?.version || '',
+    name: res?.name || '',
+    content: res?.content || '',
+    contentType: res?.meta?.content_type || '',
+  };
+};
 
 export type DraftSnapshotSource = 'admin' | 'mcp' | 'restore';
 

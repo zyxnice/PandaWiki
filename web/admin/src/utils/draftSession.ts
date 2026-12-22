@@ -7,7 +7,9 @@
 // - While there are unsaved changes, they are written to the local backup at
 //   most every backupDelay ms (and at once on a failed save, before the
 //   login redirect, and when the editor is left). The backup is removed when
-//   a save leaves nothing unsaved.
+//   a save leaves nothing unsaved, but only while this editor (or the one
+//   whose backup it restored) wrote it last: another tab of the same
+//   document may have written its own unsaved text since.
 // - A save that could not reach the server (network, 502/503/504) is retried
 //   automatically after retryDelays (one after another, then it stops and
 //   waits for the user), and at once when the browser is back online. Other
@@ -56,6 +58,8 @@ export type DraftSessionOptions = {
   saver: DraftSaver;
   /** null: no backup (e.g. the user is not known yet) */
   backup: DraftBackupApi | null;
+  /** writer of the backup this editor was restored from (its text is ours now) */
+  restoredWriter?: string;
   /** title and body in the editor now */
   getDraft: () => Required<DraftFields>;
   /** anything not saved (title or body)? */
@@ -69,6 +73,10 @@ export type DraftSessionOptions = {
   backupDelay?: number;
   retryDelays?: number[];
 };
+
+/** One id per editor (tab and load); crypto.randomUUID needs HTTPS. */
+const newWriterId = () =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 const defaultTimers: DraftSessionTimers = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -84,8 +92,17 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     backupDelay = BACKUP_DELAY,
     retryDelays = RETRY_DELAYS,
   } = opts;
-  const target = { nodeId: opts.nodeId, kbId: opts.kbId };
+  const target = {
+    nodeId: opts.nodeId,
+    kbId: opts.kbId,
+    contentType: opts.contentType,
+  };
   const key = { userId: opts.userId, kbId: opts.kbId, nodeId: opts.nodeId };
+  const writer = newWriterId();
+  // backups this editor may remove: its own, and the one it was restored from
+  const writers = opts.restoredWriter
+    ? [writer, opts.restoredWriter]
+    : [writer];
 
   let state: DraftSessionState = {
     saving: false,
@@ -118,6 +135,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
       ...draft,
       contentType: opts.contentType,
       baseVersion: saver.getVersion(opts.nodeId) || '',
+      writer,
     });
     if (res.ok) set({ backup: 'saved', backupFailure: null });
     else set({ backup: 'failed', backupFailure: res.reason });
@@ -127,7 +145,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
   const removeBackup = async () => {
     if (!backup || !opts.userId) return;
     try {
-      await backup.remove(key);
+      await backup.remove(key, writers);
     } catch {
       // kept: offered again when the document is opened (never lost)
     }

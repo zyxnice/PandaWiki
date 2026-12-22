@@ -43,7 +43,7 @@ interface HeaderProps {
   handleRename: (name: string, emoji: string) => Promise<boolean>;
   handleExport: (type: string) => void;
   /** unsaved changes that could not be saved (shown instead of the save time) */
-  saveStatus?: { text: string; level: 'warning' | 'error' } | null;
+  saveStatus?: { text: string; level: 'info' | 'warning' | 'error' } | null;
 }
 
 const Header = ({
@@ -259,7 +259,11 @@ const Header = ({
             gap={0.5}
             sx={{
               fontSize: 12,
-              color: saveStatus ? `${saveStatus.level}.main` : 'text.tertiary',
+              color: !saveStatus
+                ? 'text.tertiary'
+                : saveStatus.level === 'info'
+                  ? 'text.secondary'
+                  : `${saveStatus.level}.main`,
             }}
           >
             <IconBaocun sx={{ fontSize: 12 }} />

@@ -49,7 +49,7 @@ interface WrapProps {
    * detail holds the title and body of the local backup the user chose to
    * restore; this is the draft on the server. Unsaved until saved.
    */
-  restoredFrom?: { name: string; content: string } | null;
+  restoredFrom?: { name: string; content: string; writer?: string } | null;
 }
 
 const Wrap = ({
@@ -97,8 +97,12 @@ const Wrap = ({
   // to save is decided by isDirty()
   const [isEditing, setIsEditing] = useState(false);
   const draftTarget = useMemo(
-    () => ({ nodeId: defaultDetail.id!, kbId: defaultDetail.kb_id! }),
-    [defaultDetail.id, defaultDetail.kb_id],
+    () => ({
+      nodeId: defaultDetail.id!,
+      kbId: defaultDetail.kb_id!,
+      contentType: defaultDetail.meta?.content_type || '',
+    }),
+    [defaultDetail.id, defaultDetail.kb_id, defaultDetail.meta?.content_type],
   );
   // title and body as last loaded or saved. The rich-text body is taken
   // from the editor once it has normalised the loaded HTML (null until
@@ -686,6 +690,7 @@ const Wrap = ({
       contentType: defaultDetail.meta?.content_type || '',
       saver: draftSaver,
       backup: draftBackup,
+      restoredWriter: restoredFrom?.writer,
       getDraft: () => currentDraftRef.current(),
       isDirty: () => isDirtyRef.current(),
       onSaved: draft => onSavedRef.current(draft),
@@ -826,7 +831,7 @@ const Wrap = ({
 
   const saveStatus = useMemo((): {
     text: string;
-    level: 'warning' | 'error';
+    level: 'info' | 'warning' | 'error';
   } | null => {
     const st = sessionState;
     if (!st) {
@@ -842,6 +847,10 @@ const Wrap = ({
           : '';
     if (st.failure === 'unauthorized') {
       return { text: `未保存：登录已失效${kept}`, level: 'error' };
+    }
+    // also while an automatic retry runs (its failure is still set)
+    if (st.saving) {
+      return { text: '保存中…', level: 'info' };
     }
     if (st.conflict) {
       return { text: `未保存：文档已在别处被修改${kept}`, level: 'warning' };

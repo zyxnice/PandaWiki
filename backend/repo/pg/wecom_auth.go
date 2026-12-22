@@ -272,6 +272,55 @@ func (r *WecomAuthRepo) AddConsoleMember(ctx context.Context, wecomUserID, name,
 	return user, nil
 }
 
+// ListConsoleMembersWithKB returns the WeCom userids of the accounts created
+// by WeCom login that have role "user" and are a member of at least one
+// knowledge base: the accounts the daily check of departures looks at.
+func (r *WecomAuthRepo) ListConsoleMembersWithKB(ctx context.Context) ([]string, error) {
+	var ids []string
+	err := r.db.WithContext(ctx).Model(&domain.UserIdentity{}).
+		Distinct("user_identities.union_id").
+		Joins("JOIN users ON users.id = user_identities.user_id").
+		Joins("JOIN kb_users ON kb_users.user_id = user_identities.user_id").
+		Where("user_identities.source_type = ? AND users.role = ?", consts.SourceTypeWeCom, consts.UserRoleUser).
+		Order("user_identities.union_id").
+		Pluck("user_identities.union_id", &ids).Error
+	if err != nil {
+		return nil, fmt.Errorf("list console members: %w", err)
+	}
+	return ids, nil
+}
+
+// RemoveConsoleMemberships removes the account linked to a WeCom userid
+// from every knowledge base and deletes its API tokens, in one
+// transaction: the member left the corp, and WeCom may give the same
+// userid to someone else later, who must not inherit anything. The account
+// itself stays (its history keeps pointing at it); signing in again needs
+// a new addition. It returns the number of memberships removed.
+func (r *WecomAuthRepo) RemoveConsoleMemberships(ctx context.Context, wecomUserID string) (int64, error) {
+	var removed int64
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var userIDs []string
+		if err := tx.Model(&domain.UserIdentity{}).
+			Where("source_type = ? AND union_id = ?", consts.SourceTypeWeCom, wecomUserID).
+			Pluck("user_id", &userIDs).Error; err != nil {
+			return err
+		}
+		if len(userIDs) == 0 {
+			return nil
+		}
+		res := tx.Where("user_id IN ?", userIDs).Delete(&domain.KBUsers{})
+		if res.Error != nil {
+			return res.Error
+		}
+		removed = res.RowsAffected
+		return tx.Where("user_id IN ?", userIDs).Delete(&domain.APIToken{}).Error
+	})
+	if err != nil {
+		return 0, fmt.Errorf("remove console memberships: %w", err)
+	}
+	return removed, nil
+}
+
 // DemoteConsoleUsersExcept sets role "user" on every WeCom-mapped admin whose
 // userid is not in adminUserIDs, so removing an id from WECOM_ADMIN_USERIDS
 // revokes admin rights at the next start even for an unexpired token.

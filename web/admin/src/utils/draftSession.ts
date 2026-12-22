@@ -10,7 +10,8 @@
 //   a save leaves nothing unsaved, but only while this editor (or the one
 //   whose backup it restored) wrote it last: another tab of the same
 //   document may have written its own unsaved text since.
-// - A save that could not reach the server (network, 502/503/504) is retried
+// - A save that could not reach the server (network, 502/503/504) or got no
+//   answer for a long time (timeout) is retried
 //   automatically after retryDelays (one after another, then it stops and
 //   waits for the user), and at once when the browser is back online. Other
 //   failures are not retried automatically. A refused save (conflict) waits
@@ -24,6 +25,7 @@ import type {
   DraftSaveResult,
   SaveFailure,
 } from './draftSaver';
+import { isRetryable } from './draftSaver';
 
 export const BACKUP_DELAY = 1000;
 /** Waits before the automatic retries of a save the server did not get. */
@@ -130,13 +132,16 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     draft: Required<DraftFields>,
   ): Promise<boolean> => {
     if (!backup || !opts.userId) return false;
-    const res = await backup.write({
-      ...key,
-      ...draft,
-      contentType: opts.contentType,
-      baseVersion: saver.getVersion(opts.nodeId) || '',
-      writer,
-    });
+    const res = await backup.write(
+      {
+        ...key,
+        ...draft,
+        contentType: opts.contentType,
+        baseVersion: saver.getVersion(opts.nodeId) || '',
+        writer,
+      },
+      writers,
+    );
     if (res.ok) set({ backup: 'saved', backupFailure: null });
     else set({ backup: 'failed', backupFailure: res.reason });
     return res.ok;
@@ -216,7 +221,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     }
     set({ saving: false, failure: res.failure, conflict: false });
     await flushBackup();
-    if (res.failure === 'unavailable') planRetry();
+    if (isRetryable(res.failure)) planRetry();
     else cancelRetry();
   };
 
@@ -272,7 +277,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
 
     /** the browser is online again: retry a save the server did not get */
     online() {
-      if (state.failure === 'unavailable' && !stopped) {
+      if (isRetryable(state.failure) && !stopped) {
         attempts = 0;
         void save();
       }

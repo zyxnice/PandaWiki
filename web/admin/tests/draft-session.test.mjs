@@ -318,31 +318,60 @@ test('backup: a removal after a save is not undone by a write that started befor
   assert.equal(store.records.size, 0);
 });
 
-test("backup: two tabs of one document share it; a tab that saved never removes the other one's text", async () => {
+test("backup: two tabs of one document: neither replaces nor removes the other one's text", async () => {
   const mem = backupMod.createMemoryBackupStore();
   const a = setup({ store: mem });
   const b = setup({ store: mem });
   a.ed.content = 'from A';
   a.session.changed();
   await a.timers.advance(1000);
+  assert.equal(a.session.getState().backup, 'saved');
+  // B's backup does not replace A's: B says its text is not kept
   b.ed.content = 'from B';
   b.session.changed();
   await b.timers.advance(1000);
-  assert.equal((await a.backup.read(a.key)).content, 'from B');
-
-  // A saves: B's backup (written last) stays
-  assert.equal((await a.session.save()).status, 'saved');
-  await settle();
-  assert.equal((await a.backup.read(a.key)).content, 'from B');
-  assert.equal(a.session.getState().backup, 'none');
-  // A gives up its changes: still B's
-  a.ed.content = 'A again';
-  await a.session.discard();
-  assert.equal((await a.backup.read(a.key)).content, 'from B');
-  // B saves: its own backup goes
+  assert.equal((await a.backup.read(a.key)).content, 'from A');
+  assert.equal(b.session.getState().backup, 'failed');
+  assert.equal(b.session.getState().backupFailure, 'taken');
+  // B saves: A's backup stays
   assert.equal((await b.session.save()).status, 'saved');
   await settle();
+  assert.equal((await a.backup.read(a.key)).content, 'from A');
+  assert.equal(b.session.getState().backup, 'none');
+  // B types on: still not over A's
+  b.ed.content = 'B again';
+  b.session.changed();
+  await b.timers.advance(1000);
+  assert.equal((await a.backup.read(a.key)).content, 'from A');
+  // A gives up its changes: its backup goes, B can keep its text now
+  await a.session.discard();
   assert.equal(mem.records.size, 0);
+  b.ed.content = 'B third';
+  b.session.changed();
+  await b.timers.advance(1000);
+  assert.equal((await b.backup.read(b.key)).content, 'B third');
+  assert.equal(b.session.getState().backup, 'saved');
+  // another editor giving up its own changes does not remove it either
+  const c = setup({ store: mem });
+  c.ed.content = 'C';
+  await c.session.discard();
+  assert.equal((await b.backup.read(b.key)).content, 'B third');
+});
+
+test('backup: an expired backup of another editor is replaced', async () => {
+  const mem = backupMod.createMemoryBackupStore();
+  const a = setup({ store: mem });
+  const b = setup({ store: mem });
+  a.ed.content = 'old';
+  a.session.changed();
+  await a.timers.advance(1000);
+  await b.timers.advance(backupMod.BACKUP_MAX_AGE + 5000);
+  b.ed.content = 'new';
+  b.session.changed();
+  await b.timers.advance(1000);
+  assert.equal(b.session.getState().backup, 'saved');
+  assert.equal(mem.records.size, 1);
+  assert.equal([...mem.records.values()][0].content, 'new');
 });
 
 test('backup: the editor restored from a backup removes it once saved', async () => {
@@ -528,6 +557,57 @@ test('session: an automatic retry in flight is saving, not stopped', async () =>
   st = s.session.getState();
   assert.equal(st.saving, false);
   assert.equal(st.failure, null);
+});
+
+test('session: a save with no answer for too long ("timeout") is retried like a lost one', async () => {
+  const idle = await vite.ssrLoadModule('/src/utils/idleTimeout.ts');
+  const s = setup();
+  const put = s.be.put;
+  let late = true;
+  // written, but the answer never came in time
+  const saver = saverMod.createDraftSaver({
+    put: async req => {
+      const res = await put(req);
+      if (late) throw new idle.IdleTimeoutError(30000);
+      return res;
+    },
+    getLatest: async () => ({
+      version: s.be.version,
+      name: 't',
+      content: 'b',
+      contentType: 'html',
+    }),
+    onConflict: () => assert.fail('conflict'),
+  });
+  saver.setVersion('n1', 'v0');
+  const session = sessionMod.createDraftSession({
+    userId: 'u1',
+    kbId: 'kb',
+    nodeId: 'n1',
+    contentType: 'html',
+    saver,
+    backup: s.backup,
+    getDraft: s.ed.getDraft,
+    isDirty: s.ed.isDirty,
+    onSaved: s.ed.onSaved,
+    timers: s.timers,
+    retryDelays: [5000],
+  });
+  s.ed.content = 'b';
+  const r = await session.save();
+  assert.equal(r.status, 'failed');
+  assert.equal(r.failure, 'timeout');
+  await settle();
+  assert.equal(session.getState().failure, 'timeout');
+  assert.equal(session.getState().retryAt, s.timers.now() + 5000);
+  // typed on; the retry is refused (v1 is there), recognised as ours
+  s.ed.content = 'bc';
+  late = false;
+  await s.timers.advance(5000);
+  assert.equal(session.getState().failure, null);
+  assert.equal(s.ed.isDirty(), false);
+  assert.equal(s.be.version, 'v2');
+  session.dispose();
 });
 
 test('session: other errors are not retried automatically', async () => {

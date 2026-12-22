@@ -13,11 +13,12 @@
 //   until the user overwrites or discards. Nothing is overwritten silently
 //   and nothing the user wrote is dropped without their choice.
 // - A failed save says why (failureOf): the login expired (401), the server
-//   could not be reached (network, 502/503/504: worth retrying later), or
-//   another error. After a 401 the saver stops: every further save fails at
+//   could not be reached (network, 502/503/504: worth retrying later), the
+//   server did not answer for a long time (no progress for
+//   DRAFT_SAVE_TIMEOUT: also retried), or another error. After a 401 the saver stops: every further save fails at
 //   once without a request, until the page is loaded again after login.
-// - A save whose answer never came (network down, timeout: 'unavailable')
-//   may still have been written, maybe later. When a following save of the
+// - A save whose answer never came (network down, no answer in time:
+//   'unavailable', 'timeout') may still have been written, maybe later. When a following save of the
 //   document is refused, the stored draft is read (getLatest): if its title,
 //   body and content type are exactly what one of those saves sent, it was
 //   ours. Its version is taken and the save is sent again on it, without a
@@ -29,6 +30,7 @@ import type {
   SaveNodeDraftResp,
 } from '@/request/nodeDraft';
 import { isDraftConflict } from '@/request/nodeDraft';
+import { isIdleTimeout } from './idleTimeout';
 
 /** The parts of a draft that carry its version. */
 export type DraftFields = { name?: string; content?: string };
@@ -67,7 +69,11 @@ export type PendingConflict = DraftTarget & {
 };
 
 /** Why a save failed: see failureOf. */
-export type SaveFailure = 'unauthorized' | 'unavailable' | 'error';
+export type SaveFailure = 'unauthorized' | 'unavailable' | 'timeout' | 'error';
+
+/** The save may have reached the server, or may later: worth retrying. */
+export const isRetryable = (failure: SaveFailure | null | undefined) =>
+  failure === 'unavailable' || failure === 'timeout';
 
 export type DraftSaveResult =
   | { status: 'saved'; version: string; changed: boolean }
@@ -77,10 +83,12 @@ export type DraftSaveResult =
 /**
  * The request clients reject with the HTTP response (status set), with the
  * response body for a business error (HTTP 200, success=false: code set), or
- * with undefined when no response came (network down, timeout, aborted).
+ * with undefined when no response came (network down, aborted). A save with
+ * no progress for too long rejects with IdleTimeoutError (utils/idleTimeout).
  */
 export const failureOf = (error: unknown): SaveFailure => {
   if (error === undefined || error === null) return 'unavailable';
+  if (isIdleTimeout(error)) return 'timeout';
   if (typeof error !== 'object') return 'error';
   const status = (error as { status?: unknown }).status;
   if (status === 401) return 'unauthorized';
@@ -299,7 +307,7 @@ export const createDraftSaver = ({
               }
               return refused(target, fields, error.data);
             }
-            if (base && failureOf(error) === 'unavailable') {
+            if (base && isRetryable(failureOf(error))) {
               noteUncertain(target, base, fields);
             }
             return fail(error);
@@ -380,7 +388,7 @@ export const createDraftSaver = ({
                 error.data,
               );
             }
-            if (failureOf(error) === 'unavailable') {
+            if (isRetryable(failureOf(error))) {
               noteUncertain(pending, base, fields);
             }
             return fail(error);

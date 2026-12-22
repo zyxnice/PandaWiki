@@ -855,11 +855,13 @@ const Wrap = ({
     if (st.conflict) {
       return { text: `未保存：文档已在别处被修改${kept}`, level: 'warning' };
     }
-    if (st.failure === 'unavailable') {
+    if (st.failure === 'unavailable' || st.failure === 'timeout') {
+      const why =
+        st.failure === 'timeout' ? '服务器长时间没有响应' : '无法连接服务器';
       return {
         text: st.retryAt
-          ? `未保存：无法连接服务器，${dayjs(st.retryAt).format('HH:mm:ss')} 自动重试${kept}`
-          : `未保存：无法连接服务器，自动重试已停止，请稍后手动保存${kept}`,
+          ? `未保存：${why}，${dayjs(st.retryAt).format('HH:mm:ss')} 自动重试${kept}`
+          : `未保存：${why}，自动重试已停止，请稍后手动保存${kept}`,
         level: 'error',
       };
     }

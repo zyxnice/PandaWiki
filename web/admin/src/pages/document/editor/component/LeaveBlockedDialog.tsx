@@ -26,6 +26,7 @@ interface LeaveBlockedDialogProps {
 
 const REASON: Record<string, string> = {
   unavailable: '无法连接服务器（网络已断开或服务暂时不可用）',
+  timeout: '服务器长时间没有响应（30 秒内没有任何进展）',
   error: '服务器没有接受这次保存',
 };
 

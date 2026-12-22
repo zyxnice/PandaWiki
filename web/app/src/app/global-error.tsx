@@ -2,6 +2,7 @@
 import ErrorPng from '@/assets/images/500.png';
 import Footer from '@/components/footer';
 import { lightTheme } from '@/theme';
+import { DEFAULT_SOURCE_CODE_URL } from '@/utils/sourceCodeUrl';
 import { Box, Stack } from '@mui/material';
 import { ThemeProvider } from '@ctzhian/ui';
 import Image from 'next/image';
@@ -51,7 +52,8 @@ export default function GlobalError({
 
             <Box
               sx={{
-                height: 40,
+                // the footer is taller than 40px; a fixed height cut off its last row
+                minHeight: 40,
                 position: 'fixed',
                 bottom: 0,
                 left: 0,
@@ -59,7 +61,11 @@ export default function GlobalError({
                 zIndex: 1000,
               }}
             >
-              <Footer showBrand={false} />
+              {/* replaces the root layout, so no store and no SOURCE_CODE_URL here */}
+              <Footer
+                showBrand={false}
+                sourceCodeUrl={DEFAULT_SOURCE_CODE_URL}
+              />
             </Box>
           </Box>
         </ThemeProvider>

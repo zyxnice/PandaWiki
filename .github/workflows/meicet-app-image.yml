@@ -67,12 +67,13 @@ jobs:
 
       - name: Lint changed app files
         working-directory: web/app
-        # src/provider/index.tsx has upstream eslint errors (setState in
-        # effects), and web/packages is outside this eslint config: prettier only.
+        # src/provider, src/views/feedback and src/views/h5Chat have upstream
+        # eslint errors, and web/packages is outside this eslint config:
+        # prettier only.
         run: |
-          files="next.config.ts src/app/global-error.tsx src/app/layout.tsx src/components/footer/index.tsx src/constant/index.ts tests/no-external-reporting.test.mjs"
+          files="next.config.ts src/app/global-error.tsx src/app/layout.tsx src/components/footer/index.tsx src/components/sourceCodeLink/index.tsx src/utils/sourceCodeUrl.ts src/views/widget/index.tsx tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs"
           pnpm exec eslint $files
-          pnpm exec prettier --check $files src/provider/index.tsx ../packages/ui/src/footer/index.tsx ../packages/ui/src/welcomeFooter/index.tsx
+          pnpm exec prettier --check $files src/provider/index.tsx src/views/feedback/index.tsx src/views/h5Chat/index.tsx ../packages/ui/src/footer/index.tsx ../packages/ui/src/welcomeFooter/index.tsx
 
       - name: Build app (next build, includes the TypeScript check)
         working-directory: web/app
@@ -80,9 +81,9 @@ jobs:
           NEXT_TELEMETRY_DISABLED: '1'
         run: pnpm build
 
-      - name: No external reporting in the build output
+      - name: No external reporting in the build output, SOURCE_CODE_URL check
         working-directory: web/app
-        run: node --test tests/no-external-reporting.test.mjs
+        run: node --test tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs
 
       - name: Image name
         id: image

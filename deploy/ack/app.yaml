@@ -27,7 +27,8 @@ spec:
           env:
             - {name: TARGET, value: "http://panda-wiki-api:8000"}
             # Self-built image only: where the footer "源代码" link points
-            # (AGPL-3.0 section 13). Unset or empty = this repository.
+            # (AGPL-3.0 section 13). Unset, empty or not an absolute http(s)
+            # URL = this repository.
             # - {name: SOURCE_CODE_URL, value: "https://github.com/<owner>/PandaWiki"}
           ports:
             - {name: http, containerPort: 3010}

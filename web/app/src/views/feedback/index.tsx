@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react';
 
 const Feedback = () => {
   const searchParams = useSearchParams();
-  const { kbDetail } = useStore();
+  const { kbDetail, sourceCodeUrl } = useStore();
   const message_id = searchParams.get('message_id') || '';
   const conversation_id = searchParams.get('conversation_id') || '';
   const score = parseInt(searchParams.get('score') || '-1') as -1 | 1;
@@ -182,7 +182,8 @@ const Feedback = () => {
       </Box>
       <Box
         sx={{
-          height: 40,
+          // the footer is taller than 40px; a fixed height cut off its last row
+          minHeight: 40,
           position: 'fixed',
           bottom: 0,
           left: 0,
@@ -190,7 +191,7 @@ const Feedback = () => {
           zIndex: 1000,
         }}
       >
-        <Footer showBrand={false} />
+        <Footer showBrand={false} sourceCodeUrl={sourceCodeUrl} />
       </Box>
     </>
   );

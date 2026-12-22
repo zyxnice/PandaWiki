@@ -11,7 +11,7 @@ import localFont from 'next/font/local';
 import { headers, cookies } from 'next/headers';
 import { getSelectorsByUserAgent } from 'react-device-detect';
 import { getBasePath, getImagePath } from '@/utils';
-import { DEFAULT_SOURCE_CODE_URL } from '@/constant';
+import { resolveSourceCodeUrl } from '@/utils/sourceCodeUrl';
 import './globals.css';
 
 const gilory = localFont({
@@ -95,8 +95,7 @@ const Layout = async ({
   };
 
   const basePath = getBasePath(kbDetail?.base_url || '');
-  const sourceCodeUrl =
-    process.env.SOURCE_CODE_URL?.trim() || DEFAULT_SOURCE_CODE_URL;
+  const sourceCodeUrl = resolveSourceCodeUrl(process.env.SOURCE_CODE_URL);
 
   return (
     <html lang='en'>

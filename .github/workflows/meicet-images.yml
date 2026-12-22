@@ -149,6 +149,17 @@ jobs:
         env:
           PW_IT_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
         run: go test -count=1 -p 1 -tags integration ./repo/pg ./usecase -run Integration -v
+      - name: Load test (realistic 200 ops/s, then saturating the 10-connection pool)
+        working-directory: backend
+        env:
+          PW_LOAD_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
+          # root only to read global status / slow log of this throwaway instance
+          PW_LOAD_ROOT_DSN: root:rootpw@tcp(127.0.0.1:3306)/
+          PW_LOAD_DOCS: '2000'
+          PW_LOAD_SECONDS: '30'
+        run: |
+          PW_LOAD_RATE=200 go test -count=1 -timeout 20m -tags "integration loadtest" ./repo/pg -run LoadMySQL -v 2>&1 | grep -v 'SLOW SQL' | grep -v '^\[' | grep -v '^$'
+          PW_LOAD_RATE=0   go test -count=1 -timeout 20m -tags "integration loadtest" ./repo/pg -run LoadMySQL -v 2>&1 | grep -v 'SLOW SQL' | grep -v '^\[' | grep -v '^$'
 
   build:
     needs: [test, pg-integration, mysql-integration, redis-integration]

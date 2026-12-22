@@ -87,6 +87,7 @@ func TestIntegrationEditionLimitsLifted(t *testing.T) {
 	// --- knowledge bases: upstream community edition allows exactly one ---
 	sock, loads := fakeCaddyAdmin(t)
 	kbRepo := NewKnowledgeBaseRepository(db, &config.Config{CaddyAPI: sock}, logger, nil)
+	initialLoads := *loads // the constructor pushes once when the database already has knowledge bases
 	authCtx := context.WithValue(ctx, domain.CtxAuthInfoKey, &domain.CtxAuthInfo{UserId: adminID})
 	kbIDs := make([]string, 0, 3)
 	t.Cleanup(func() {
@@ -108,8 +109,8 @@ func TestIntegrationEditionLimitsLifted(t *testing.T) {
 			t.Fatalf("create knowledge base #%d: %v", i+1, err)
 		}
 	}
-	if *loads != 3 {
-		t.Errorf("caddy config pushed %d times, want 3", *loads)
+	if *loads-initialLoads != 3 {
+		t.Errorf("caddy config pushed %d times, want 3", *loads-initialLoads)
 	}
 
 	// a host+port that is already taken is still rejected

@@ -82,6 +82,10 @@ func newMySQLDB(c *config.Config) (*DB, error) {
 	db, err := gorm.Open(mysql.New(mysql.Config{DSN: dsn}), &gorm.Config{
 		TranslateError: true,
 		Logger:         newLogger,
+		// a single INSERT/UPDATE/DELETE is atomic on its own: skip gorm's
+		// BEGIN/COMMIT around it (two round trips less per write on the
+		// shared instance). Multi-statement work uses explicit transactions.
+		SkipDefaultTransaction: true,
 	})
 	if err != nil {
 		return nil, err

@@ -466,6 +466,8 @@ CREATE TABLE IF NOT EXISTS stat_pages (
   created_at   DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (id),
   KEY idx_stat_pages_kb_id_node_id (kb_id, node_id),
+  -- covers the hot-page / scene aggregations without reading the rows
+  KEY idx_stat_pages_kb_scene_node (kb_id, scene, node_id),
   KEY idx_stat_pages_created_at (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 

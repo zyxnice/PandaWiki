@@ -52,8 +52,10 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
   const [list, setList] = useState<V1UserListItemResp[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<string>('');
+  // default to document management: full control (managing members and
+  // settings) has to be chosen deliberately
   const [perm, setPerm] = useState<V1KBUserInviteReq['perm']>(
-    ConstsUserKBPermission.UserKBPermissionFullControl,
+    ConstsUserKBPermission.UserKBPermissionDocManage,
   );
 
   const columns: ColumnType<V1UserListItemResp>[] = [
@@ -159,7 +161,7 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
       setWecomUserId('');
       setMode('account');
       setPerm(
-        ConstsUserKBPermission.UserKBPermissionFullControl as V1KBUserInviteReq['perm'],
+        ConstsUserKBPermission.UserKBPermissionDocManage as V1KBUserInviteReq['perm'],
       );
     }
   }, [open, isAdmin]);

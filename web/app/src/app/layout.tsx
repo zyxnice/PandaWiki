@@ -11,6 +11,7 @@ import localFont from 'next/font/local';
 import { headers, cookies } from 'next/headers';
 import { getSelectorsByUserAgent } from 'react-device-detect';
 import { getBasePath, getImagePath } from '@/utils';
+import { basePathScript } from '@/utils/basePathScript';
 import { resolveSourceCodeUrl } from '@/utils/sourceCodeUrl';
 import './globals.css';
 
@@ -102,7 +103,7 @@ const Layout = async ({
       <Script
         id='base-path'
         dangerouslySetInnerHTML={{
-          __html: `window._BASE_PATH_ = '${basePath}';`,
+          __html: basePathScript(basePath),
         }}
       />
       <body

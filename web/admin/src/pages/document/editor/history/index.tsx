@@ -1,5 +1,6 @@
 import EmojiPicker from '@/components/Emoji';
 import { DocWidth } from '@/constant/enums';
+import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
 import { getApiV1NodeDetail, putApiV1NodeDetail } from '@/request';
 import {
   DomainGetNodeReleaseDetailResp,
@@ -43,7 +44,9 @@ const CATALOG_WIDTH = 292;
 const History = () => {
   const { id = '' } = useParams();
   const navigate = useNavigate();
-  const { kb_id, nav_id } = useAppSelector(state => state.config);
+  const { kb_id, nav_id, license } = useAppSelector(state => state.config);
+  // 历史版本接口只有商业版后端提供；入口已按版本禁用，这里防止直接打开链接时请求
+  const isBusiness = BUSINESS_VERSION_PERMISSION.includes(license.edition!);
   const { catalogOpen, setCatalogOpen, docWidth } =
     useOutletContext<WrapContext>();
   const theme = useTheme();
@@ -208,7 +211,7 @@ const History = () => {
   }, [curVersion, list, id, kb_id]);
 
   useEffect(() => {
-    if (!id || !kb_id) return;
+    if (!id || !kb_id || !isBusiness) return;
     Promise.all([
       getApiV1NodeDetail({ id: id, kb_id: kb_id }),
       getApiProV1NodeReleaseList({
@@ -244,7 +247,7 @@ const History = () => {
       .catch(() => {
         // 接口失败时保持初始状态
       });
-  }, [id, kb_id]);
+  }, [id, kb_id, isBusiness]);
 
   return (
     <Box sx={{ minHeight: '100vh' }}>

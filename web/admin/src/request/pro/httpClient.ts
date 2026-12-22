@@ -18,6 +18,7 @@ import type {
   ResponseType,
 } from "axios";
 import axios from "axios";
+import { errorToastText } from "@/request/httpError";
 
 export type QueryParamsType = Record<string | number, any>;
 
@@ -108,8 +109,9 @@ export class HttpClient<SecurityDataType = unknown> {
           window.location.href = window.__BASENAME__ + "/login";
           localStorage.removeItem("panda_wiki_token");
         }
-        if (error.code !== "ERR_CANCELED") {
-          message.error(error.response?.statusText || "网络异常");
+        const text = errorToastText(error);
+        if (text) {
+          message.error(text);
         }
         return Promise.reject(error.response);
       },

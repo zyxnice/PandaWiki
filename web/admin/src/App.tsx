@@ -5,7 +5,7 @@ import { ThemeProvider } from '@ctzhian/ui';
 import { useEffect } from 'react';
 import { useLocation, useRoutes } from 'react-router-dom';
 
-import { getApiV1License } from './request/pro/License';
+import { fetchLicense } from './request/license';
 
 import { setLicense } from './store/slices/config';
 
@@ -23,8 +23,8 @@ function App() {
 
   useEffect(() => {
     if (token) {
-      getApiV1License().then(res => {
-        dispatch(setLicense(res));
+      fetchLicense().then(res => {
+        if (res) dispatch(setLicense(res));
       });
     }
   }, [token]);

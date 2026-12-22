@@ -3,8 +3,11 @@
 -- Works on MySQL 5.7.8+ and 8.0. Conventions:
 --   * utf8mb4 + utf8mb4_bin: equality, LIKE and unique keys stay
 --     case-sensitive, exactly like PostgreSQL text.
---   * identifiers / indexed strings: VARCHAR(191) (fits every index-prefix
---     limit, even ROW_FORMAT=COMPACT); unbounded text: TEXT / LONGTEXT.
+--   * identifiers (ids, *_id, token, nonce, union_id): VARBINARY(191). Unlike
+--     utf8mb4_bin (a PAD SPACE collation on 5.7) binary strings also keep
+--     trailing spaces significant, so matching is byte-exact as in
+--     PostgreSQL. Other indexed strings: VARCHAR(191) (fits every index
+--     prefix limit, even ROW_FORMAT=COMPACT); unbounded text: TEXT/LONGTEXT.
 --   * timestamptz / timestamp -> DATETIME(6), stored in UTC (the session
 --     time_zone is pinned to +00:00).
 --   * jsonb -> JSON (nullable; 5.7 does not allow JSON defaults).
@@ -17,7 +20,7 @@
 -- Every statement is idempotent so a half-applied run can be repeated.
 
 CREATE TABLE IF NOT EXISTS users (
-  id          VARCHAR(191) NOT NULL,
+  id          VARBINARY(191) NOT NULL,
   account     VARCHAR(191) NULL,
   password    TEXT NULL,
   role        VARCHAR(64) NOT NULL DEFAULT 'user',
@@ -29,9 +32,9 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS user_identities (
   id          BIGINT NOT NULL AUTO_INCREMENT,
-  user_id     VARCHAR(191) NOT NULL,
+  user_id     VARBINARY(191) NOT NULL,
   source_type VARCHAR(64) NOT NULL,
-  union_id    VARCHAR(191) NOT NULL,
+  union_id    VARBINARY(191) NOT NULL,
   name        VARCHAR(255) NOT NULL DEFAULT '',
   created_at  DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at  DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -42,10 +45,10 @@ CREATE TABLE IF NOT EXISTS user_identities (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS knowledge_bases (
-  id              VARCHAR(191) NOT NULL,
+  id              VARBINARY(191) NOT NULL,
   name            TEXT NULL,
   access_settings JSON NULL,
-  dataset_id      VARCHAR(191) NULL,
+  dataset_id      VARBINARY(191) NULL,
   created_at      DATETIME(6) NULL,
   updated_at      DATETIME(6) NULL,
   PRIMARY KEY (id)
@@ -53,8 +56,8 @@ CREATE TABLE IF NOT EXISTS knowledge_bases (
 
 CREATE TABLE IF NOT EXISTS kb_users (
   id         BIGINT NOT NULL AUTO_INCREMENT,
-  kb_id      VARCHAR(191) NOT NULL,
-  user_id    VARCHAR(191) NOT NULL,
+  kb_id      VARBINARY(191) NOT NULL,
+  user_id    VARBINARY(191) NOT NULL,
   perm       VARCHAR(64) NOT NULL DEFAULT 'full_control',
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (id),
@@ -62,11 +65,11 @@ CREATE TABLE IF NOT EXISTS kb_users (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS api_tokens (
-  id         VARCHAR(191) NOT NULL,
-  kb_id      VARCHAR(191) NOT NULL,
+  id         VARBINARY(191) NOT NULL,
+  kb_id      VARBINARY(191) NOT NULL,
   name       VARCHAR(255) NOT NULL,
-  user_id    VARCHAR(191) NOT NULL,
-  token      VARCHAR(191) NOT NULL,
+  user_id    VARBINARY(191) NOT NULL,
+  token      VARBINARY(191) NOT NULL,
   permission VARCHAR(64) NOT NULL,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -75,8 +78,8 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS apps (
-  id         VARCHAR(191) NOT NULL,
-  kb_id      VARCHAR(191) NULL,
+  id         VARBINARY(191) NOT NULL,
+  kb_id      VARBINARY(191) NULL,
   name       TEXT NULL,
   type       SMALLINT NULL,
   settings   JSON NULL,
@@ -88,7 +91,7 @@ CREATE TABLE IF NOT EXISTS apps (
 
 CREATE TABLE IF NOT EXISTS auth_configs (
   id           INT NOT NULL AUTO_INCREMENT,
-  kb_id        VARCHAR(191) NOT NULL,
+  kb_id        VARBINARY(191) NOT NULL,
   auth_setting JSON NULL,
   source_type  VARCHAR(64) NOT NULL,
   created_at   DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -99,13 +102,13 @@ CREATE TABLE IF NOT EXISTS auth_configs (
 
 CREATE TABLE IF NOT EXISTS auth_groups (
   id             INT NOT NULL AUTO_INCREMENT,
-  kb_id          VARCHAR(191) NOT NULL,
+  kb_id          VARBINARY(191) NOT NULL,
   name           VARCHAR(100) NOT NULL,
   auth_ids       TEXT NULL,
   parent_id      INT NULL,
   position       DOUBLE NULL DEFAULT 0,
-  sync_id        VARCHAR(191) NOT NULL DEFAULT '',
-  sync_parent_id VARCHAR(191) NOT NULL DEFAULT '',
+  sync_id        VARBINARY(191) NOT NULL DEFAULT '',
+  sync_parent_id VARBINARY(191) NOT NULL DEFAULT '',
   source_type    VARCHAR(64) NOT NULL DEFAULT '',
   created_at     DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at     DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -120,27 +123,27 @@ CREATE TABLE IF NOT EXISTS auth_groups (
 CREATE TABLE IF NOT EXISTS auths (
   id              INT NOT NULL AUTO_INCREMENT,
   user_info       JSON NULL,
-  union_id        VARCHAR(191) NOT NULL,
+  union_id        VARBINARY(191) NOT NULL,
   ip              VARCHAR(64) NOT NULL,
-  kb_id           VARCHAR(191) NOT NULL,
+  kb_id           VARBINARY(191) NOT NULL,
   source_type     VARCHAR(64) NOT NULL,
   last_login_time DATETIME(6) NOT NULL,
   created_at      DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at      DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-  wecom_union_id  VARCHAR(191) GENERATED ALWAYS AS (IF(source_type = 'wecom', union_id, NULL)) VIRTUAL,
+  wecom_union_id  VARBINARY(191) GENERATED ALWAYS AS (IF(source_type = 'wecom', union_id, NULL)) VIRTUAL,
   PRIMARY KEY (id),
   UNIQUE KEY auths_wecom_kb_union_uniq (kb_id, wecom_union_id),
   KEY idx_auths_kb_id_source_type (kb_id, source_type)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS comments (
-  id         VARCHAR(191) NOT NULL,
-  user_id    VARCHAR(191) NULL,
-  node_id    VARCHAR(191) NOT NULL,
-  kb_id      VARCHAR(191) NOT NULL,
+  id         VARBINARY(191) NOT NULL,
+  user_id    VARBINARY(191) NULL,
+  node_id    VARBINARY(191) NOT NULL,
+  kb_id      VARBINARY(191) NOT NULL,
   info       JSON NULL,
-  parent_id  VARCHAR(191) NULL,
-  root_id    VARCHAR(191) NULL,
+  parent_id  VARBINARY(191) NULL,
+  root_id    VARBINARY(191) NULL,
   content    LONGTEXT NOT NULL,
   status     SMALLINT NOT NULL DEFAULT 0,
   pic_urls   VARCHAR(8192) NOT NULL DEFAULT '{}',
@@ -151,16 +154,16 @@ CREATE TABLE IF NOT EXISTS comments (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS contributes (
-  id            VARCHAR(191) NOT NULL,
+  id            VARBINARY(191) NOT NULL,
   auth_id       BIGINT NULL,
-  kb_id         VARCHAR(191) NOT NULL,
+  kb_id         VARBINARY(191) NOT NULL,
   status        VARCHAR(64) NOT NULL,
   type          VARCHAR(64) NOT NULL,
-  node_id       VARCHAR(191) NULL,
+  node_id       VARBINARY(191) NULL,
   name          TEXT NULL,
   content       LONGTEXT NOT NULL,
   reason        TEXT NOT NULL,
-  audit_user_id VARCHAR(191) NOT NULL,
+  audit_user_id VARBINARY(191) NOT NULL,
   meta          JSON NULL,
   remote_ip     VARCHAR(64) NOT NULL DEFAULT '',
   audit_time    DATETIME(6) NULL,
@@ -171,10 +174,10 @@ CREATE TABLE IF NOT EXISTS contributes (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS conversations (
-  id         VARCHAR(191) NOT NULL,
-  nonce      VARCHAR(191) NULL,
-  kb_id      VARCHAR(191) NULL,
-  app_id     VARCHAR(191) NULL,
+  id         VARBINARY(191) NOT NULL,
+  nonce      VARBINARY(191) NULL,
+  kb_id      VARBINARY(191) NULL,
+  app_id     VARBINARY(191) NULL,
   subject    TEXT NULL,
   remote_ip  VARCHAR(64) NULL,
   info       JSON NULL,
@@ -186,11 +189,11 @@ CREATE TABLE IF NOT EXISTS conversations (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS conversation_messages (
-  id                VARCHAR(191) NOT NULL,
-  conversation_id   VARCHAR(191) NULL,
-  app_id            VARCHAR(191) NULL,
-  kb_id             VARCHAR(191) NOT NULL DEFAULT '',
-  parent_id         VARCHAR(191) NULL DEFAULT '',
+  id                VARBINARY(191) NOT NULL,
+  conversation_id   VARBINARY(191) NULL,
+  app_id            VARBINARY(191) NULL,
+  kb_id             VARBINARY(191) NOT NULL DEFAULT '',
+  parent_id         VARBINARY(191) NULL DEFAULT '',
   role              VARCHAR(64) NULL,
   content           LONGTEXT NULL,
   provider          VARCHAR(191) NULL,
@@ -211,9 +214,9 @@ CREATE TABLE IF NOT EXISTS conversation_messages (
 -- PostgreSQL has no primary key here; MySQL gets a surrogate one.
 CREATE TABLE IF NOT EXISTS conversation_references (
   id              BIGINT NOT NULL AUTO_INCREMENT,
-  conversation_id VARCHAR(191) NULL,
-  app_id          VARCHAR(191) NULL,
-  node_id         VARCHAR(191) NULL,
+  conversation_id VARBINARY(191) NULL,
+  app_id          VARBINARY(191) NULL,
+  node_id         VARBINARY(191) NULL,
   name            TEXT NULL,
   url             TEXT NULL,
   favicon         TEXT NULL,
@@ -223,9 +226,9 @@ CREATE TABLE IF NOT EXISTS conversation_references (
 
 CREATE TABLE IF NOT EXISTS document_feedbacks (
   id                    BIGINT NOT NULL AUTO_INCREMENT,
-  user_id               VARCHAR(191) NULL,
-  kb_id                 VARCHAR(191) NOT NULL,
-  node_id               VARCHAR(191) NOT NULL DEFAULT '',
+  user_id               VARBINARY(191) NULL,
+  kb_id                 VARBINARY(191) NOT NULL,
+  node_id               VARBINARY(191) NOT NULL DEFAULT '',
   content               LONGTEXT NOT NULL,
   correction_suggestion LONGTEXT NOT NULL,
   info                  JSON NULL,
@@ -235,23 +238,23 @@ CREATE TABLE IF NOT EXISTS document_feedbacks (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS kb_releases (
-  id           VARCHAR(191) NOT NULL,
-  kb_id        VARCHAR(191) NOT NULL,
+  id           VARBINARY(191) NOT NULL,
+  kb_id        VARBINARY(191) NOT NULL,
   tag          VARCHAR(255) NULL,
   message      TEXT NULL,
-  publisher_id VARCHAR(191) NULL DEFAULT '',
+  publisher_id VARBINARY(191) NULL DEFAULT '',
   created_at   DATETIME(6) NULL,
   PRIMARY KEY (id),
   KEY idx_kb_releases_kb_id (kb_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS kb_release_node_releases (
-  id              VARCHAR(191) NOT NULL,
-  kb_id           VARCHAR(191) NOT NULL,
-  release_id      VARCHAR(191) NOT NULL,
-  node_id         VARCHAR(191) NOT NULL,
-  node_release_id VARCHAR(191) NOT NULL,
-  nav_id          VARCHAR(191) NULL DEFAULT '',
+  id              VARBINARY(191) NOT NULL,
+  kb_id           VARBINARY(191) NOT NULL,
+  release_id      VARBINARY(191) NOT NULL,
+  node_id         VARBINARY(191) NOT NULL,
+  node_release_id VARBINARY(191) NOT NULL,
+  nav_id          VARBINARY(191) NULL DEFAULT '',
   created_at      DATETIME(6) NULL,
   PRIMARY KEY (id),
   KEY idx_kb_release_node_releases_kb_id (kb_id),
@@ -270,8 +273,8 @@ CREATE TABLE IF NOT EXISTS licenses (
 
 CREATE TABLE IF NOT EXISTS mcp_calls (
   id              INT NOT NULL AUTO_INCREMENT,
-  mcp_session_id  VARCHAR(191) NOT NULL,
-  kb_id           VARCHAR(191) NOT NULL,
+  mcp_session_id  VARBINARY(191) NOT NULL,
+  kb_id           VARBINARY(191) NOT NULL,
   remote_ip       VARCHAR(64) NULL,
   initialize_req  JSON NULL,
   initialize_resp JSON NULL,
@@ -292,7 +295,7 @@ CREATE TABLE IF NOT EXISTS migrations (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS models (
-  id                VARCHAR(191) NOT NULL,
+  id                VARBINARY(191) NOT NULL,
   provider          VARCHAR(191) NULL,
   model             VARCHAR(191) NULL,
   api_key           TEXT NULL,
@@ -312,10 +315,10 @@ CREATE TABLE IF NOT EXISTS models (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS navs (
-  id         VARCHAR(191) NOT NULL,
+  id         VARBINARY(191) NOT NULL,
   name       VARCHAR(255) NOT NULL,
   position   DOUBLE NULL DEFAULT 0,
-  kb_id      VARCHAR(191) NOT NULL,
+  kb_id      VARBINARY(191) NOT NULL,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (id),
@@ -323,10 +326,10 @@ CREATE TABLE IF NOT EXISTS navs (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS nav_releases (
-  id         VARCHAR(191) NOT NULL,
-  nav_id     VARCHAR(191) NOT NULL,
-  release_id VARCHAR(191) NOT NULL,
-  kb_id      VARCHAR(191) NOT NULL,
+  id         VARBINARY(191) NOT NULL,
+  nav_id     VARBINARY(191) NOT NULL,
+  release_id VARBINARY(191) NOT NULL,
+  kb_id      VARBINARY(191) NOT NULL,
   name       VARCHAR(255) NOT NULL,
   position   DOUBLE NULL DEFAULT 0,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -336,23 +339,23 @@ CREATE TABLE IF NOT EXISTS nav_releases (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS nodes (
-  id          VARCHAR(191) NOT NULL,
-  kb_id       VARCHAR(191) NULL,
-  doc_id      VARCHAR(191) NULL,
+  id          VARBINARY(191) NOT NULL,
+  kb_id       VARBINARY(191) NULL,
+  doc_id      VARBINARY(191) NULL,
   type        SMALLINT NULL,
   name        TEXT NULL,
   content     LONGTEXT NULL,
   meta        JSON NULL,
-  parent_id   VARCHAR(191) NULL,
+  parent_id   VARBINARY(191) NULL,
   position    DOUBLE NULL,
   status      SMALLINT NOT NULL DEFAULT 1,
   visibility  SMALLINT NOT NULL DEFAULT 1,
   permissions JSON NULL,
-  creator_id  VARCHAR(191) NOT NULL DEFAULT '',
-  editor_id   VARCHAR(191) NOT NULL DEFAULT '',
+  creator_id  VARBINARY(191) NOT NULL DEFAULT '',
+  editor_id   VARBINARY(191) NOT NULL DEFAULT '',
   edit_time   DATETIME(6) NULL,
   rag_info    JSON NULL,
-  nav_id      VARCHAR(191) NULL DEFAULT '',
+  nav_id      VARBINARY(191) NULL DEFAULT '',
   created_at  DATETIME(6) NULL,
   updated_at  DATETIME(6) NULL,
   PRIMARY KEY (id),
@@ -362,19 +365,19 @@ CREATE TABLE IF NOT EXISTS nodes (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS node_releases (
-  id           VARCHAR(191) NOT NULL,
-  kb_id        VARCHAR(191) NOT NULL,
-  node_id      VARCHAR(191) NOT NULL,
-  doc_id       VARCHAR(191) NOT NULL,
+  id           VARBINARY(191) NOT NULL,
+  kb_id        VARBINARY(191) NOT NULL,
+  node_id      VARBINARY(191) NOT NULL,
+  doc_id       VARBINARY(191) NOT NULL,
   type         SMALLINT NULL,
   visibility   SMALLINT NULL,
   name         TEXT NULL,
   meta         JSON NULL,
   content      LONGTEXT NULL,
-  parent_id    VARCHAR(191) NULL,
+  parent_id    VARBINARY(191) NULL,
   position     DOUBLE NULL,
-  publisher_id VARCHAR(191) NULL DEFAULT '',
-  editor_id    VARCHAR(191) NULL DEFAULT '',
+  publisher_id VARBINARY(191) NULL DEFAULT '',
+  editor_id    VARBINARY(191) NULL DEFAULT '',
   created_at   DATETIME(6) NULL,
   updated_at   DATETIME(6) NULL,
   PRIMARY KEY (id),
@@ -384,18 +387,18 @@ CREATE TABLE IF NOT EXISTS node_releases (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS node_release_backup (
-  id           VARCHAR(191) NOT NULL,
-  kb_id        VARCHAR(191) NOT NULL,
-  node_id      VARCHAR(191) NOT NULL,
-  doc_id       VARCHAR(191) NOT NULL,
+  id           VARBINARY(191) NOT NULL,
+  kb_id        VARBINARY(191) NOT NULL,
+  node_id      VARBINARY(191) NOT NULL,
+  doc_id       VARBINARY(191) NOT NULL,
   type         SMALLINT NULL,
   name         TEXT NULL,
   meta         JSON NULL,
   content      LONGTEXT NULL,
-  parent_id    VARCHAR(191) NULL,
+  parent_id    VARBINARY(191) NULL,
   position     DOUBLE NULL,
-  publisher_id VARCHAR(191) NULL,
-  editor_id    VARCHAR(191) NULL,
+  publisher_id VARBINARY(191) NULL,
+  editor_id    VARBINARY(191) NULL,
   created_at   DATETIME(6) NULL,
   updated_at   DATETIME(6) NULL,
   deleted_at   DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -405,7 +408,7 @@ CREATE TABLE IF NOT EXISTS node_release_backup (
 
 CREATE TABLE IF NOT EXISTS node_auth_groups (
   id            INT NOT NULL AUTO_INCREMENT,
-  node_id       VARCHAR(191) NOT NULL,
+  node_id       VARBINARY(191) NOT NULL,
   auth_group_id INT NOT NULL,
   perm          VARCHAR(64) NOT NULL,
   created_at    DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -417,7 +420,7 @@ CREATE TABLE IF NOT EXISTS node_auth_groups (
 
 CREATE TABLE IF NOT EXISTS node_stats (
   id         BIGINT NOT NULL AUTO_INCREMENT,
-  node_id    VARCHAR(191) NOT NULL,
+  node_id    VARBINARY(191) NOT NULL,
   pv         BIGINT NOT NULL DEFAULT 0,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (id),
@@ -426,7 +429,7 @@ CREATE TABLE IF NOT EXISTS node_stats (
 
 CREATE TABLE IF NOT EXISTS settings (
   id          INT NOT NULL AUTO_INCREMENT,
-  kb_id       VARCHAR(191) NOT NULL,
+  kb_id       VARBINARY(191) NOT NULL,
   `key`       VARCHAR(191) NOT NULL,
   value       JSON NOT NULL,
   description TEXT NULL,
@@ -449,10 +452,10 @@ CREATE TABLE IF NOT EXISTS system_settings (
 
 CREATE TABLE IF NOT EXISTS stat_pages (
   id           BIGINT NOT NULL AUTO_INCREMENT,
-  kb_id        VARCHAR(191) NOT NULL,
-  node_id      VARCHAR(191) NOT NULL,
+  kb_id        VARBINARY(191) NOT NULL,
+  node_id      VARBINARY(191) NOT NULL,
   user_id      BIGINT NULL,
-  session_id   VARCHAR(191) NULL,
+  session_id   VARBINARY(191) NULL,
   scene        INT NOT NULL,
   ip           VARCHAR(64) NULL,
   ua           TEXT NULL,
@@ -468,7 +471,7 @@ CREATE TABLE IF NOT EXISTS stat_pages (
 
 CREATE TABLE IF NOT EXISTS stat_page_hours (
   id                        BIGINT NOT NULL AUTO_INCREMENT,
-  kb_id                     VARCHAR(191) NOT NULL,
+  kb_id                     VARBINARY(191) NOT NULL,
   hour                      DATETIME(6) NOT NULL,
   ip_count                  BIGINT NOT NULL DEFAULT 0,
   session_count             BIGINT NOT NULL DEFAULT 0,

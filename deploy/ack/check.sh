@@ -27,6 +27,9 @@ for variant in base redis; do
   [ "$(grep -c 'externalTrafficPolicy: Local' "$out")" = 2 ] || fail "$variant" "NodePort services must use externalTrafficPolicy: Local"
   # the admin nginx reaches the api over loopback, so no pod address is trusted
   grep -q 'server 127.0.0.1:8000;' "$out" || fail "$variant" "admin nginx must proxy to 127.0.0.1:8000"
+  # /share requests through the admin console never carry a client-chosen
+  # knowledge base (both /share locations clear X-KB-ID)
+  [ "$(grep -c 'proxy_set_header X-KB-ID "";' "$out")" = 2 ] || fail "$variant" "admin nginx must clear X-KB-ID on /share"
   tp=$(awk '/TRUSTED_PROXY_CIDRS:/{print $2}' "$out")
   [ -n "$tp" ] || fail "$variant" "TRUSTED_PROXY_CIDRS empty"
   case "$tp" in *10.86.*|*/16*|*/20*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses: $tp";; esac

@@ -102,7 +102,8 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - 用户组查询（`auth_groups.auth_ids` 里找某个用户）用 `FIND_IN_SET`，用不上索引，每次扫描 `auth_groups` 全表。这张表通常只有几十到几百行，保持现状；如果以后到了万级，再改成加 `kb_id` 条件或拆出关联表。
    - **事务隔离级别**：会话固定用 READ COMMITTED，不依赖实例默认值。这和生产实例一致，也是上游代码针对的 PostgreSQL 默认级别，不加间隙锁，在共享实例上锁等待和死锁更少。按 READ COMMITTED 复查后，删除节点（删除发布版本并返回 `doc_id`）和清理旧版本 `doc_id` 这两处改成先 `SELECT ... FOR UPDATE` 锁住行，再只删、只改已锁定的主键。其他先读后写的地方（例如移动节点、知识库端口冲突检查、收集子节点）仍是普通读之后再写，并发行为和上游 PostgreSQL（READ COMMITTED）相同，没有为 MySQL 另外加锁。删除节点时，删完会再查一遍，把这期间别的事务新插入的发布版本也删掉并返回它的 `doc_id`（最多 10 轮，超过就回滚）。READ COMMITTED 下 InnoDB 不能按 STATEMENT 格式记 binlog，所以实例开了 binlog 且 `binlog_format=STATEMENT` 时，启动会直接报错退出；ROW 和 MIXED 都可以。
    - 连接的排序规则是 `utf8mb4_bin`；`UPDATE` 的影响行数按匹配行数计算（`CLIENT_FOUND_ROWS`），和 PostgreSQL 一致。
-7. **检索数据也在这个库里**：内置检索（`RAG_PROVIDER=builtin`，第 14 节）的迁移编号从 `000100` 开始，只建 5 张 `rag_` 开头的新表（`rag_datasets`、`rag_documents`、`rag_chunks`、`rag_changes`、`rag_models`）。**不用 FULLTEXT 索引**（关键词召回在进程内做，不给实例增加分词和索引维护开销），向量以二进制 float32 存在 `BLOB` 列里。分片每批 50 行写入、旧分片每批 200 行删除，批之间暂停，不产生大事务。检索时只按主键取十几行分片原文，不扫表。
+7. **检索数据也在这个库里**：内置检索（`RAG_PROVIDER=builtin`，第 14 节）的迁移编号从 `000100` 开始，只建 5 张 `rag_` 开头的新表（`rag_datasets`、`rag_documents`、`rag_chunks`、`rag_changes`、`rag_models`）。**不用 FULLTEXT 索引**（关键词召回在进程内做，不给实例增加分词和索引维护开销），向量只存 int8 量化后的一份（`BLOB`，1024 维约 1 KB），不存 float32 原始向量。写入和删除共用一个限速（默认每进程每秒 200 行、2 MB，`RAG_WRITE_ROWS_PER_SEC` / `RAG_WRITE_BYTES_PER_SEC`），每批 50 行写入、按主键每批 100 行删除，不产生大事务，也不用 `DELETE … LIMIT`（与 binlog 格式无关）。每条 SELECT 带 `MAX_EXECUTION_TIME` 提示（5 秒，比公共层的会话级 10 秒更短；锁等待超时沿用公共层会话设置的 `innodb_lock_wait_timeout=10`，不重复设置）。检索时只按主键取十几行分片原文，不扫表。
+   请 DBA 确认实例的 `auto_increment_increment` 是 1（阿里云 RDS 默认就是 1）：检索变更日志按自增 ID 顺序读取，步长大于 1 时会出现永远补不上的“空洞”，引擎会在等待 10 分钟后跳过并在日志里计数告警（`skipped`）。
 8. 这套部署不再需要 PostgreSQL，也不再提供 `components/postgres`：内置检索要求 `DB_DRIVER=mysql`。代码里仍保留 `DB_DRIVER=postgres`（上游行为，包括启动时 `CREATE DATABASE raglite`），但本目录不提供 PostgreSQL 清单。**升级注意**：已经按旧版本用 RDS PostgreSQL 部署的环境，升级后会改连 MySQL：`MYSQL_DSN` 没配时 Pod 报 `CreateContainerConfigError`，PostgreSQL 里的数据也**不会**迁移过去（第 10 节）。
 
 最小权限的完整示例（DBA 执行，`<...>` 换成实际值；建议账号的 host 限制到 ACK 网段）：
@@ -136,7 +137,7 @@ PandaWiki 的缓存默认复用公司现有的 Redis，集群里不再部署 Red
 ```bash
 # 1) 填配置
 cp deploy/ack/secret.example.yaml deploy/ack/secret.yaml   # 填真实值，不要提交
-vi deploy/ack/configmap.yaml          # OSS endpoint/region/bucket、REDIS_*；DB_*、RAG_PROVIDER 一般不用改
+vi deploy/ack/configmap.yaml          # OSS endpoint/region/bucket、REDIS_*、【必填】TRUSTED_PROXY_CIDRS；DB_*、RAG_* 一般不用改
 vi deploy/ack/kustomization.yaml      # 镜像 digest，ACR 地址；要用集群内 Redis 时打开 components
 vi deploy/ack/ingress.yaml            # IngressClass、admin 域名（来源 IP 白名单可选，见第 6 节）
 vi deploy/ack/networkpolicy.yaml      # 【必做】CHANGE_ME_VPC_CIDR 换成 ALB 所在网段
@@ -153,10 +154,12 @@ kubectl -n panda-wiki logs deploy/panda-wiki-api -c caddy
 kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 ```
 
-**两个必做的安全步骤**（不做的话部署会失败，或者后台有被撞库的风险）：
+**必做的安全步骤**（不做的话部署会失败，或者后台有被撞库、客户端地址被伪造的风险）：
 
 1. **后台管理员强密码**：后台（admin）**对公网开放**，默认不限制来源 IP（第 6 节）。Secret 里的 `ADMIN_PASSWORD` 必须是长随机密码（`openssl rand -base64 24`），不要用任何能猜到的密码；之后在后台新建的管理员账号同样要用强密码。
-2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio 只对 crawler 开放，nats 只对 api/consumer 开放，可选的 redis 只对 api/consumer 开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条）。`CHANGE_ME_VPC_CIDR` 仍然要替换，否则 `kubectl apply` 会报错。
+2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio 只对 crawler 开放，nats 只对 api/consumer/crawler 开放，可选的 redis 只对 api/consumer 开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条）。`CHANGE_ME_VPC_CIDR` 仍然要替换，否则 `kubectl apply` 会报错。
+3. **NodePort 不能对公网放行**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 是 NodePort，节点上的端口（30000–32767）任何能连到节点的人都能直接访问、绕过 ALB。在 ACK 节点的**安全组**里，NodePort 端口范围只允许 **ALB 所在 vSwitch 网段**访问，不要放行 `0.0.0.0/0`，也不要放行办公网或其他 VPC 网段。否则外部可以不经过 ALB 直接打到后台，并在 `X-Forwarded-For` 里冒充任意地址（节点是可信代理）。
+4. **`TRUSTED_PROXY_CIDRS`**（configmap）：只填真正在 api 前面的代理所在网段，逗号分隔：Pod 网段（admin nginx → api）和 ALB、节点所在的 vSwitch 网段（NodePort 流量以节点地址到达）。api 只相信这些地址追加的 `X-Forwarded-For` 条目（回环地址始终可信，Caddy 和 api 在同一个 Pod）。填错格式 api 启动失败；不填时 api 启动日志会告警，所有经过代理的用户都会被记成代理的地址（登录限制和统计会共用一个地址）。不要填整个 `10.0.0.0/8` 这种包含其他主机的大网段。
 
 起不来先看依赖：api 依赖 MySQL、NATS、Redis、Caddy；consumer 依赖 MySQL、NATS、Redis。api 连不上 MySQL 会在 10 秒内退出，由 K8s 重启，依赖就绪后会自己恢复；不会无限重试、堆积连接。
 
@@ -166,9 +169,12 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 
    **后台对公网开放**（老板的决定）：`ingress.yaml` 默认不再带来源 IP 白名单，任何人都能打开后台登录页。安全靠：
    - **强密码**（第 5 节必做第 1 条）。这是唯一不能省的一条。
-   - **登录失败锁定**：按**真实客户端 IP** 计数（Redis，24 小时窗口），累计失败 5 次锁 1 分钟、10 次锁 15 分钟、15 次及以后每 5 次锁 1 小时；登录成功清零。它只能拖慢单个 IP 的猜测，挡不住大量 IP 的分布式猜测，所以不能代替强密码。
-   - **真实 IP 不能伪造**：链路是 用户 → ALB → admin nginx → api。ALB 和 nginx 都会把上一跳的地址追加到 `X-Forwarded-For`。api 从右往左取第一个**不是**内网/回环地址的条目，也就是 ALB 追加的、ALB 看到的客户端地址（`backend/server/http/http.go` 的 `ClientIPExtractor`）。攻击者自己在请求里写的 `X-Forwarded-For`、`X-Real-IP` 都在这个条目左边或被忽略，伪造不了；原来取最左边条目的行为可以被随意伪造，已经修掉（`backend/server/http/login_lockout_test.go` 验证：伪造头的情况下第 6 次登录仍被锁）。
-     代价：私网地址（10/8、172.16/12、192.168/16）、回环和链路本地地址一律当作可信代理，从 VPC 内网直接访问后台的客户端可能被记成别的地址；公网访问不受影响。
+   - **按地址限速**：按**真实客户端地址**计数（Redis，24 小时窗口；IPv6 按 /64 算一个地址），累计失败 5 次锁这个地址 1 分钟、10 次锁 15 分钟、15 次及以后每 5 次锁 1 小时；登录成功清零。
+   - **按账号要求验证码，不锁账号**：同一个账号 24 小时内累计失败 3 次（不论来自哪个地址）后，这个账号之后的每次登录都要先通过人机验证（Cap 工作量证明，登录页自动完成，不需要用户操作）；登录成功清零。账号本身**不会被锁**，所以外人故意输错密码也不能把管理员锁在外面，只能让他多等一两秒的验证。
+   - **Redis 不可用时拒绝登录**：限速依赖 Redis，Redis 出错时登录接口返回 503「登录服务暂时不可用」，不会在没有限速的情况下放行。
+   - 以上都只能拖慢猜测，挡不住大量地址的分布式猜测，所以不能代替强密码。
+   - **真实地址不能伪造**：链路是 用户 → ALB → NodePort（节点）→ admin nginx → api。每一跳都把上一跳的地址追加到 `X-Forwarded-For`。api 从右往左跳过 `TRUSTED_PROXY_CIDRS`（和回环）里的代理地址，取第一个不在里面的条目，也就是 ALB 看到的客户端地址（`backend/server/http/http.go` 的 `ClientIPExtractor`）。客户端自己写的 `X-Forwarded-For`、`X-Real-IP` 在这个条目左边或被忽略。**不再**把所有内网地址当作可信代理：直连 api 的、不在列表里的内网主机，它的地址就是它自己，伪造的头不起作用（`backend/server/http/client_ip_test.go`）。
+     剩余风险：集群是 Flannel，NetworkPolicy 不生效，同一集群里**其他命名空间的 Pod** 也在 Pod 网段里，能直连 `panda-wiki-api:8000` 并伪造 `X-Forwarded-For`。它们只能绕过按地址的限速，按账号的验证码仍然生效。要消除这一点需要换成执行 NetworkPolicy 的网络插件（Terway/Calico）。
    - **可选的来源 IP 白名单**：要限制到办公网/VPN 出口，在 `ingress.yaml` 里打开注释掉的 `alb.ingress.kubernetes.io/conditions.panda-wiki-nginx`（`SourceIp`），或者用 ALB 访问控制（ACL）。
    - 也可以只用企业微信登录后台（第 12 节），把 `admin` 密码保管好仅作应急。
 2. 新建知识库，在「访问设置」里：
@@ -227,6 +233,12 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | `CADDY_API` | `/app/run/caddy-admin.sock` | 同默认 | Caddy admin socket |
 | `MQ_NATS_SERVER` | `nats://<SUBNET_PREFIX>.13:4222` | `nats://panda-wiki-nats:4222` | 原来就支持 |
 | `RAG_PROVIDER` | `ct`（上游的 raglite） | `builtin` | 检索组件。`builtin` = 本仓库内置检索，分片和向量存 MySQL，要求 `DB_DRIVER=mysql`（第 14 节）；写错时启动失败 |
+| `RAG_WRITE_ROWS_PER_SEC` / `RAG_WRITE_BYTES_PER_SEC` | `200` / `2097152` | 同默认 | 内置检索写入和删除检索表的限速（每进程） |
+| `RAG_SEARCH_CONCURRENCY` | `4` | 同默认 | 每个 api 进程同时进行的检索数，超出的最多等 3 秒，然后返回「检索请求过多，请稍后再试」 |
+| `RAG_MAX_INDEX_CHUNKS` | `500000` | 同默认 | api 内存索引的分片上限（1024 维约 2 KB/片），到 70% 时日志告警，超过时该知识库拒绝加载并报错，不会撑爆内存反复重启；调大时同时调大 api 内存上限 |
+| `RAG_RECONCILE_INTERVAL_MINUTES` | `30` | 同默认 | consumer 按知识库数据对账检索表的间隔 |
+| `TRUSTED_PROXY_CIDRS` | 空（只信任回环） | **必填**，见第 5 节必做第 4 条 | 可信代理网段，逗号分隔；写错时启动失败 |
+| `SHARE_CHAT_RATE_PER_MIN` | `120` | 同默认 | 前台问答和搜索每个客户端地址每分钟的请求数（IPv6 按 /64），`0` 关闭 |
 | `REDIS_ADDR` | `panda-wiki-redis:6379` | 外部 Redis 的 VPC 地址（`components/redis` 时为 `panda-wiki-redis:6379`） | 原来就支持 |
 | `REDIS_USERNAME` | 空 | 空 | Redis 6+ ACL 用户名。阿里云 5.0 自定义账号不要填这里，把 `账号:密码` 填进 `REDIS_PASSWORD` |
 | `REDIS_PASSWORD` | 空 | Secret | 原来就支持 |
@@ -391,7 +403,9 @@ components:
 
 1. 文档按 Markdown 结构切分：标题层级作为分片路径，代码块不拆开，过短的小节并入下一节，单片约 600 字、最多 1000 字；超长的段落硬切时相邻两片重叠 80 字。每篇文档最多索引 1000 个分片，超出时文档仍算成功，消息里写明只索引了前多少个。
 2. 调用后台配置的向量模型（OpenAI 兼容接口）生成向量，每批 10 条，失败退避重试 3 次；检查维度一致、不全为零、没有 NaN。
-3. 分片和向量写入 `rag_chunks`：向量存 float32 小端二进制（原始数据），同时存 int8 量化向量和关键词 Bloom 过滤器，供启动加载用。新分片用新的版本号（gen）每批 50 行写入，写完后一个小事务切换文档的当前版本、写一条 `rag_changes` 变更记录，再按每批 200 行删除旧分片。失败的半成品不会被检索到，下次学习时清掉。
+3. 分片写入 `rag_chunks`：只存 int8 量化向量和关键词 Bloom 过滤器（检索和启动加载只用这两样），不存 float32 原始向量。新分片用新的版本号（gen）每批 50 行写入，写完后一个小事务切换文档的当前版本、写一条 `rag_changes` 变更记录，再按主键每批 100 行删除旧分片。所有写入和删除经过同一个限速（默认每进程每秒 200 行、2 MB）：全量重新学习 10 万分片至少要 8～9 分钟，换来对共用实例的写入压力有上限。失败的半成品不会被检索到，下次学习或对账时清掉。
+   - 文档 ID 就是发布版本（node_release）的 ID，同一个版本重复投递、失败重试都覆盖同一篇，不会留下随机 ID 的孤儿；`rag_documents` 的主键是 (数据集, 文档 ID)，换向量模型时新旧数据集互不干扰。
+   - 学习完成后再查一次这个版本是否仍存在、是否仍是该文档的最新版本（按 `updated_at, id`）；文档在学习期间被删除或重新发布，就立即删掉刚写入的数据，不写回 doc_id。
 4. 文档状态和前端对应：学习中（`RUNNING`，含自动重试中）、成功（`SUCCEEDED`）、失败（`FAILED`，附原因）。
 
 **检索（api）**
@@ -402,18 +416,24 @@ components:
    - 关键词：中文按相邻两字切词，**单个汉字也单独建索引**，所以只搜一个字也能命中（MySQL ngram 分词下单字搜不到，这里不受影响）；英文和数字按单词，不区分大小写。先用 Bloom 过滤器选候选，再从 MySQL 取候选原文按 BM25 精确打分。
    - **不使用 MySQL FULLTEXT 索引**，避免给共用的生产实例增加分词和索引维护开销。
 3. 两路结果用 RRF 合并。相似度阈值：余弦相似度达到阈值，或者问题里的关键词覆盖率达到 80%，才保留。每篇文档最多返回的分片数受限。配置了重排模型时对前 30 条重排，重排失败用合并后的顺序。
-4. **权限组过滤在返回前强制执行**：内存索引先按文档的权限组和标签过滤；返回前再从 MySQL 重新读一次这些文档的权限和当前版本，权限变了或版本过期的一律丢掉；这一步读失败就什么都不返回（宁可查不到，不会越权）。
-5. 每次检索对 MySQL 只有 2～3 条按主键的小查询（变更轮询、取原文、权限复核），不扫表。
+4. **返回前按权威数据复核**：内存索引先按文档的权限组和标签过滤；返回前再从 MySQL 读这些文档在检索表里的当前版本，并且**直接查业务表** `node_releases`、`nodes`、`node_auth_groups`：文档对应的发布版本必须还在、必须是该文档最新的已学习版本，当前用户必须在「可被问答」的权限范围内（开放 / 部分开放的权限组 / 不开放，和 PandaWiki 自己的判断一致）。检索表里的副本靠消息同步，消息丢了也不会把已删除、已撤回或权限收紧的文档答出去。任何一步读失败就什么都不返回（宁可查不到，不会越权）。
+5. 每次检索对 MySQL 有 4～5 条按主键或索引的小查询（取原文、检索表权限、知识库、发布版本、权限组），不扫表。同时进行的检索数有上限（`RAG_SEARCH_CONCURRENCY`，默认每进程 4 个），超出的最多等 3 秒，否则返回「检索请求过多，请稍后再试」，不会把连接池占满。
+
+**和业务数据对账（consumer）**
+
+- consumer 启动时和之后每 30 分钟（`RAG_RECONCILE_INTERVAL_MINUTES`）把检索表和业务表逐批核对：已删除、已被新版本取代、或不属于任何知识库的文档删掉（写入不到 10 分钟的先不动，可能还在学习）；权限和业务表不一致的改正；残留的旧版本分片清掉。读写都走同一个限速，批之间暂停。
+- 删除节点、删除导航、修改权限时，如果消息发不出去（NATS 不可用），直接同步删除或改权限，不只是报错。
 
 **多进程和内存索引**
 
 - api 启动后在后台分批加载：每批 500 行（按主键翻页），批之间停 10 ms，不读原文；加载失败 10 秒内不再重试，期间检索直接报错，不堆积连接。
-- api 和 consumer 是两个进程：consumer 每改一篇文档写一条 `rag_changes`，api 检索时（最多每秒一次）读新增的变更，只重新加载变了的文档。变更记录保留 72 小时；api 超过 36 小时没同步时整份索引重新加载。
+- api 和 consumer 是两个进程：consumer 每改一篇文档写一条 `rag_changes`，api 在**后台**定时（每秒）读新增的变更，只重新加载变了的文档，不占用检索请求。加载期间发生的变更在加载完成后补上。每轮最多读 20 页，读到的位置没有前进就停止，不会空转。按自增 ID 读时遇到的空洞等待 10 分钟后跳过并计数告警。变更记录保留 72 小时（按数据库时间清理）；api 超过 36 小时没同步时整份索引重新加载。
+- 内存上限：所有知识库加起来最多 `RAG_MAX_INDEX_CHUNKS`（默认 50 万）个分片，到 70% 时日志告警。加载前先 `COUNT` 一次，超过上限的知识库直接拒绝加载并报错（检索提示联系管理员），已加载的不受影响；增量更新会让总数超过上限时，保留文档的旧版本并报错。不会因为内存不够被 OOM 杀掉后反复重启、反复重载。
 - 内存：1024 维时约 **2 KiB/分片**（int8 向量 1 KiB + Bloom 过滤器 + 元数据），1 万篇 / 10 万分片约 200 MiB。api 的 `requests.memory` 是 512Mi、`limits.memory` 是 2Gi，按这个估算大约能放 60 万分片。consumer 不加载索引。
 
 **换向量模型**：后台换了向量模型（提供商、模型名、地址或维度任一变化）后，和上游一样给每个知识库建新的数据集、删除旧数据集、全量重新学习；重新学习完成之前问答检索不到内容。同一个数据集只认第一次写入时的模型和维度，混入不同模型或维度的向量会直接判为失败（不会混用）；检索时问题向量和数据集的模型不一致就只走关键词召回。
 
-**压测（1 万篇 / 10 万分片 / 1024 维）**：`backend/store/rag/builtin/bench_integration_test.go`（`PW_IT_BENCH=1` 开启），本机 MySQL 8.0.44（参数同生产：`sql_mode=''`、`lower_case_table_names=1` 等），向量接口是本机 mock。
+**压测（1 万篇 / 10 万分片 / 1024 维）**：以下数字是加写入限速、去掉 float32 列**之前**测的；检索部分不受影响，写入现在受限速约束（见上文），表大小每行少 4 KiB。`backend/store/rag/builtin/bench_integration_test.go`（`PW_IT_BENCH=1` 开启），本机 MySQL 8.0.44（参数同生产：`sql_mode=''`、`lower_case_table_names=1` 等），向量接口是本机 mock。
 
 | 项目 | 2 核（`GOMAXPROCS=2`，模拟 Pod） | 12 核 |
 |---|---|---|
@@ -424,7 +444,7 @@ components:
 | 全量写入 10 万分片 | 32 秒，80001 条 SQL（约 2500 条/秒） | 25 秒（约 3200 条/秒） |
 
 - 服务端慢日志（阈值 5 ms，覆盖整个压测）：**没有一条 SELECT 超过 5 ms**；业务语句里最慢的是 55 ms 的分片批量 INSERT（50 行一批，约 400 KB）。启动加载的单条 SELECT 最慢 2.1 ms（客户端计时）。
-- 表大小：`rag_chunks` 10 万行约 790 MiB（每行 float32 向量 4 KiB + int8 向量 1 KiB + Bloom + 原文）。
+- 表大小：当时 `rag_chunks` 10 万行约 790 MiB（每行 float32 向量 4 KiB + int8 向量 1 KiB + Bloom + 原文）；去掉 float32 列后按列宽估算约 400 MiB（未重新实测）。
 - 实际检索耗时主要取决于向量模型接口的响应时间（每次检索调一次）和重排模型（如果配了）。全量重新学习时写入速度主要受向量接口限制。
 
 **中文问答样例**：`backend/store/rag/builtin/testdata/zh_qa.json`，12 篇文档、20 个问题，另有 3 个权限用例（无权限的人不能检索到工资、未开放的报销制度）。用 mock 向量接口（字符级哈希向量，没有语义能力，相当于下限）在 MySQL 上跑：第 1 条命中 19/20，前 3 条命中 20/20，3 个权限用例全部拦住。

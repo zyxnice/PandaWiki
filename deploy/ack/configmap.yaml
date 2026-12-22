@@ -42,6 +42,28 @@ data:
 
   # --- retrieval: built-in engine, chunks and vectors in MySQL (README 14) ---
   RAG_PROVIDER: "builtin"
+  # Writes and deletes of the retrieval tables, per process (rows / bytes
+  # per second); keeps indexing from loading the shared MySQL.
+  RAG_WRITE_ROWS_PER_SEC: "200"
+  RAG_WRITE_BYTES_PER_SEC: "2097152"
+  # Concurrent searches per api process; more wait up to 3 s, then "busy".
+  RAG_SEARCH_CONCURRENCY: "4"
+  # Chunks held in memory by the api (about 2 KiB each at 1024 dims, so
+  # 500000 = ~1 GiB). Raise together with the api memory limit.
+  RAG_MAX_INDEX_CHUNKS: "500000"
+  # Consumer: check the retrieval tables against the knowledge bases.
+  RAG_RECONCILE_INTERVAL_MINUTES: "30"
+
+  # --- client addresses (README 6) ---
+  # 【必填】Proxies whose X-Forwarded-For entries are believed: the pod
+  # network (admin nginx -> api) and the vSwitches of the ALB and the nodes
+  # (NodePort traffic arrives from the node). Comma separated CIDRs. A
+  # wrong value stops the api at start. Do not list networks with other
+  # hosts that could reach the api or the NodePorts directly.
+  TRUSTED_PROXY_CIDRS: "CHANGE_ME_POD_CIDR,CHANGE_ME_ALB_AND_NODE_VSWITCH_CIDRS"
+  # Public Q&A / search requests per client address and minute (an office
+  # behind one NAT address shares it; 0 = off).
+  SHARE_CHAT_RATE_PER_MIN: "120"
 
   # --- in-cluster services by K8s Service name ---
   MQ_NATS_SERVER: "nats://panda-wiki-nats:4222"

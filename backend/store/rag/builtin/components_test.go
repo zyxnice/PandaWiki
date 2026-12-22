@@ -193,3 +193,16 @@ func TestIndexMemoryLayout(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+// M1: unset configuration (zero) keeps the default write limit.
+func TestSetWriteLimitKeepsDefaults(t *testing.T) {
+	s := NewMySQLStore(nil, testLogger())
+	s.SetWriteLimit(0, 0)
+	if s.writes.rows != DefaultWriteRowsPerSec || s.writes.bytes != DefaultWriteBytesPerSec {
+		t.Fatalf("limit after SetWriteLimit(0, 0): %v rows/s, %v B/s", s.writes.rows, s.writes.bytes)
+	}
+	// 200 rows at 200 rows/s cost a second
+	if got := s.writes.cost(DefaultWriteRowsPerSec, 0); got != time.Second {
+		t.Fatalf("cost: %v", got)
+	}
+}

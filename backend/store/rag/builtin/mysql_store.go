@@ -50,7 +50,16 @@ func NewMySQLStore(db *gorm.DB, logger *slog.Logger) *MySQLStore {
 }
 
 // SetWriteLimit changes the shared write budget; 0 disables a dimension.
+// SetWriteLimit sets the shared write/delete rate; zero or negative keeps
+// the default for that dimension (unset configuration must not turn the
+// limit off).
 func (s *MySQLStore) SetWriteLimit(rowsPerSec, bytesPerSec int) {
+	if rowsPerSec <= 0 {
+		rowsPerSec = DefaultWriteRowsPerSec
+	}
+	if bytesPerSec <= 0 {
+		bytesPerSec = DefaultWriteBytesPerSec
+	}
 	s.writes = newWriteLimiter(rowsPerSec, bytesPerSec)
 }
 

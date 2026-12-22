@@ -43,6 +43,8 @@ func TestIntegrationBenchmark100k(t *testing.T) {
 	}
 	srv := newModelServer(t, dim)
 	store := NewMySQLStore(db.DB, testLogger())
+	// measures the database, not the production write limit
+	store.SetWriteLimit(1<<30, 1<<40)
 	srv.configure(t, store, false, false)
 	admin := openAdmin(t)
 	ctx := context.Background()

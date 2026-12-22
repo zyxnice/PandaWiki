@@ -180,7 +180,9 @@ func (u *KnowledgeBaseUsecase) UpdateKnowledgeBase(ctx context.Context, req *dom
 	}
 
 	if isChange {
-		if err := u.kbCache.ClearSession(ctx); err != nil {
+		// visitors signed in under the old settings sign in again; other
+		// knowledge bases are not affected
+		if err := u.kbCache.ClearKBSessions(ctx, req.ID); err != nil {
 			return err
 		}
 	}

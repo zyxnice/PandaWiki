@@ -24,6 +24,59 @@ type JWTMiddleware struct {
 	logger         *log.Logger
 	userAccessRepo *pg.UserAccessRepository
 	apiTokenRepo   *pg.APITokenRepo
+	// members re-checks accounts created by WeCom login; nil refuses them
+	members ConsoleMemberChecker
+}
+
+// ConsoleMemberChecker reports whether the WeCom member behind an
+// admin-console account is still an active member of the corp.
+type ConsoleMemberChecker interface {
+	ConsoleMemberActive(ctx context.Context, wecomUserID string) bool
+}
+
+// WithConsoleMemberChecker sets how accounts created by WeCom login are
+// re-checked; without it they are refused.
+func (m *JWTMiddleware) WithConsoleMemberChecker(c ConsoleMemberChecker) *JWTMiddleware {
+	m.members = c
+	return m
+}
+
+// errAccountInactive: the account behind a token was deleted, or its WeCom
+// member left the corp or was disabled.
+var errAccountInactive = errors.New("account is no longer active")
+
+// checkAccount re-checks, for every request, the account a token was issued
+// to (or an API token was created by): a token outlives the deletion of its
+// account and the departure of its WeCom member otherwise (it is valid for
+// 24 hours and cannot be revoked).
+func (m *JWTMiddleware) checkAccount(ctx context.Context, userID string) error {
+	found, wecomUserID, err := m.userAccessRepo.GetConsoleAccount(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errAccountInactive
+	}
+	if wecomUserID != "" && (m.members == nil || !m.members.ConsoleMemberActive(ctx, wecomUserID)) {
+		return errAccountInactive
+	}
+	return nil
+}
+
+// refuseInactive answers a request whose account failed checkAccount.
+func (m *JWTMiddleware) refuseInactive(c echo.Context, userID string, err error) error {
+	if errors.Is(err, errAccountInactive) {
+		m.logger.Warn("token of an inactive account refused", log.String("user_id", userID))
+		return c.JSON(http.StatusUnauthorized, domain.PWResponse{
+			Success: false,
+			Message: "登录已失效，请重新登录",
+		})
+	}
+	m.logger.Error("check account failed", log.String("user_id", userID), log.Error(err))
+	return c.JSON(http.StatusInternalServerError, domain.PWResponse{
+		Success: false,
+		Message: "Internal Server Error",
+	})
 }
 
 func NewJWTMiddleware(config *config.Config, logger *log.Logger, userAccessRepo *pg.UserAccessRepository, apiTokenRepo *pg.APITokenRepo) *JWTMiddleware {
@@ -58,18 +111,26 @@ func (m *JWTMiddleware) Authorize(next echo.HandlerFunc) echo.HandlerFunc {
 		}
 
 		return m.jwtMiddleware(func(c echo.Context) error {
-			if userID, ok := m.MustGetUserID(c); ok {
-				ctx := context.WithValue(c.Request().Context(), domain.CtxAuthInfoKey, &domain.CtxAuthInfo{
-					IsToken:    false,
-					Permission: consts.UserKBPermissionNull,
-					UserId:     userID,
+			userID, ok := m.MustGetUserID(c)
+			if !ok || userID == "" {
+				return c.JSON(http.StatusUnauthorized, domain.PWResponse{
+					Success: false,
+					Message: "Unauthorized",
 				})
-
-				req := c.Request().WithContext(ctx)
-				c.SetRequest(req)
-
-				m.userAccessRepo.UpdateAccessTime(userID)
 			}
+			if err := m.checkAccount(c.Request().Context(), userID); err != nil {
+				return m.refuseInactive(c, userID, err)
+			}
+			ctx := context.WithValue(c.Request().Context(), domain.CtxAuthInfoKey, &domain.CtxAuthInfo{
+				IsToken:    false,
+				Permission: consts.UserKBPermissionNull,
+				UserId:     userID,
+			})
+
+			req := c.Request().WithContext(ctx)
+			c.SetRequest(req)
+
+			m.userAccessRepo.UpdateAccessTime(userID)
 			return next(c)
 		})(c)
 	}
@@ -92,6 +153,10 @@ func (m *JWTMiddleware) validateAPIToken(c echo.Context, token string, next echo
 			Success: false,
 			Message: "Unauthorized",
 		})
+	}
+
+	if err := m.checkAccount(c.Request().Context(), apiToken.UserID); err != nil {
+		return m.refuseInactive(c, apiToken.UserID, err)
 	}
 
 	ctx := context.WithValue(c.Request().Context(), domain.CtxAuthInfoKey, &domain.CtxAuthInfo{
@@ -224,6 +289,12 @@ func (m *JWTMiddleware) CheckKBPerm(c echo.Context, kbId string, perm consts.Use
 			}
 		} else if authInfo.Permission != consts.UserKBPermissionFullControl && authInfo.Permission != perm {
 			return errors.New("unauthorized: token permission")
+		}
+		// never more than its creator has now: removing or demoting the
+		// creator takes effect on their tokens at once
+		if valid, err := m.userAccessRepo.ValidateKBPerm(kbId, authInfo.UserId, perm); err != nil || !valid {
+			m.logger.Info("API token refused: creator lacks the permission", log.String("kb_id", kbId), log.String("user_id", authInfo.UserId))
+			return errors.New("unauthorized: token creator permission")
 		}
 		return nil
 	}

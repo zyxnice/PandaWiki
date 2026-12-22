@@ -56,15 +56,22 @@ func createApp() (*App, error) {
 	}
 	userAccessRepository := pg2.NewUserAccessRepository(db, logger)
 	apiTokenRepo := pg2.NewAPITokenRepo(db, logger, cacheCache)
-	authMiddleware, err := middleware.NewAuthMiddleware(configConfig, logger, userAccessRepository, apiTokenRepo)
-	if err != nil {
-		return nil, err
-	}
+	wecomAuthRepo := pg2.NewWecomAuthRepo(db, logger)
 	ragService, err := rag.NewRAGService(configConfig, logger, db)
 	if err != nil {
 		return nil, err
 	}
 	knowledgeBaseRepository := pg2.NewKnowledgeBaseRepository(db, configConfig, logger, ragService)
+	userRepository := pg2.NewUserRepository(db, logger)
+	userUsecase, err := usecase.NewUserUsecase(userRepository, logger, configConfig)
+	if err != nil {
+		return nil, err
+	}
+	wecomAuthUsecase := usecase.NewWecomAuthUsecase(configConfig, logger, cacheCache, wecomAuthRepo, knowledgeBaseRepository, userUsecase)
+	authMiddleware, err := middleware.NewAuthMiddleware(configConfig, logger, userAccessRepository, apiTokenRepo, wecomAuthUsecase)
+	if err != nil {
+		return nil, err
+	}
 	nodeRepository := pg2.NewNodeRepository(db, logger)
 	navRepository := pg2.NewNavRepository(db, logger)
 	mqProducer, err := mq.NewMQProducer(configConfig, logger)
@@ -72,18 +79,11 @@ func createApp() (*App, error) {
 		return nil, err
 	}
 	ragRepository := mq2.NewRAGRepository(mqProducer)
-	userRepository := pg2.NewUserRepository(db, logger)
 	kbRepo := cache2.NewKBRepo(cacheCache)
 	knowledgeBaseUsecase, err := usecase.NewKnowledgeBaseUsecase(knowledgeBaseRepository, nodeRepository, navRepository, ragRepository, userRepository, ragService, kbRepo, logger, configConfig)
 	if err != nil {
 		return nil, err
 	}
-	wecomAuthRepo := pg2.NewWecomAuthRepo(db, logger)
-	userUsecase, err := usecase.NewUserUsecase(userRepository, logger, configConfig)
-	if err != nil {
-		return nil, err
-	}
-	wecomAuthUsecase := usecase.NewWecomAuthUsecase(configConfig, logger, cacheCache, wecomAuthRepo, knowledgeBaseRepository, userUsecase)
 	shareAuthMiddleware := middleware.NewShareAuthMiddleware(logger, knowledgeBaseUsecase, wecomAuthUsecase)
 	captchaCaptcha := captcha.NewCaptcha()
 	baseHandler := handler.NewBaseHandler(echo, logger, configConfig, authMiddleware, shareAuthMiddleware, captchaCaptcha)

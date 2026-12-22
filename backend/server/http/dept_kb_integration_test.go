@@ -3,6 +3,9 @@
 package http_test
 
 import (
+	"bytes"
+	"context"
+	"encoding/gob"
 	"encoding/json"
 	"log/slog"
 	"net"
@@ -53,7 +56,13 @@ type deptEnv struct {
 
 	kbA, kbB string
 	users    map[string]string // role name -> user id
+	// members: WeCom userid -> still active in the corp
+	members fakeMembers
 }
+
+type fakeMembers map[string]bool
+
+func (f fakeMembers) ConsoleMemberActive(_ context.Context, id string) bool { return f[id] }
 
 const (
 	roleAdmin  = "admin"
@@ -99,7 +108,7 @@ func newDeptEnv(t *testing.T) *deptEnv {
 	cfg.Auth.JWT.Secret = "it-secret-" + uuid.NewString()
 
 	env := &deptEnv{t: t, db: db, rdb: rdb, cfg: cfg, logger: logger,
-		kbA: "kb-a-" + uuid.NewString(), kbB: "kb-b-" + uuid.NewString(), users: map[string]string{}}
+		kbA: "kb-a-" + uuid.NewString(), kbB: "kb-b-" + uuid.NewString(), users: map[string]string{}, members: fakeMembers{}}
 	for _, r := range []string{roleAdmin, roleFull, roleFull2, roleDoc, roleData, roleFullB, roleNoKB} {
 		env.users[r] = uuid.NewString()
 	}
@@ -142,7 +151,8 @@ func newDeptEnv(t *testing.T) *deptEnv {
 			Settings: domain.AppSettings{DingTalkBotClientID: "it-client", DingTalkBotClientSecret: dingSecret}}).Error)
 	}
 
-	env.auth = middleware.NewJWTMiddleware(cfg, logger, pgrepo.NewUserAccessRepository(db, logger), pgrepo.NewAPITokenRepo(db, logger, rdb))
+	env.auth = middleware.NewJWTMiddleware(cfg, logger, pgrepo.NewUserAccessRepository(db, logger), pgrepo.NewAPITokenRepo(db, logger, rdb)).
+		WithConsoleMemberChecker(env.members)
 	e := echo.New()
 	e.Binder = &pwhttp.MyBinder{}
 	e.Validator = testValidator{v: validator.New()}
@@ -159,6 +169,9 @@ func newDeptEnv(t *testing.T) *deptEnv {
 	v1.NewKnowledgeBaseHandler(env.base, e, kbUsecase, nil, env.auth, logger)
 	appUsecase := usecase.NewAppUsecase(pgrepo.NewAppRepository(db, logger), nil, nil, nil, kbRepo, nil, logger, cfg, nil, rdb)
 	v1.NewAppHandler(e, env.base, logger, env.auth, appUsecase, nil, nil, cfg)
+	userUsecase, err := usecase.NewUserUsecase(userRepo, logger, cfg)
+	must(err)
+	v1.NewUserHandler(e, env.base, logger, userUsecase, env.auth, cfg, rdb)
 	return env
 }
 
@@ -186,6 +199,15 @@ type deptResp struct {
 
 func (env *deptEnv) do(role, method, target, body string) deptResp {
 	env.t.Helper()
+	bearer := ""
+	if role != "" {
+		bearer = env.jwt(role)
+	}
+	return env.doBearer(bearer, method, target, body)
+}
+
+func (env *deptEnv) doBearer(bearer, method, target, body string) deptResp {
+	env.t.Helper()
 	var req *http.Request
 	if body == "" {
 		req = httptest.NewRequest(method, target, nil)
@@ -193,8 +215,8 @@ func (env *deptEnv) do(role, method, target, body string) deptResp {
 		req = httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	}
-	if role != "" {
-		req.Header.Set(echo.HeaderAuthorization, "Bearer "+env.jwt(role))
+	if bearer != "" {
+		req.Header.Set(echo.HeaderAuthorization, "Bearer "+bearer)
 	}
 	rec := httptest.NewRecorder()
 	env.e.ServeHTTP(rec, req)
@@ -383,5 +405,124 @@ func TestIntegrationDeptKBNetworkSettings(t *testing.T) {
 	}
 	if s := stored(); s.BaseURL != "https://wiki-a.it.example" || s.PrivateKey != secretKey {
 		t.Fatalf("after the admin change: %+v", s)
+	}
+}
+
+// addWecomUser creates an account as WeCom login does (account "wecom:<id>"
+// linked in user_identities) and returns its id.
+func (env *deptEnv) addWecomUser(wecomID string) string {
+	env.t.Helper()
+	id := uuid.NewString()
+	env.must(env.db.Create(&domain.User{ID: id, Account: pgrepo.WecomConsoleAccountPrefix + wecomID, Role: consts.UserRoleUser, CreatedAt: time.Now(), LastAccess: time.Now()}).Error)
+	env.must(env.db.Create(&domain.UserIdentity{UserID: id, SourceType: consts.SourceTypeWeCom, UnionID: wecomID, Name: wecomID}).Error)
+	env.t.Cleanup(func() {
+		env.db.Where("user_id = ?", id).Delete(&domain.UserIdentity{})
+		env.db.Where("id = ?", id).Delete(&domain.User{})
+		env.db.Where("user_id = ?", id).Delete(&domain.KBUsers{})
+	})
+	return id
+}
+
+// TestIntegrationDeptKBAccountRecheck: a token stops working as soon as its
+// account is deleted or its WeCom member leaves; an API token never does
+// more than its creator can do now.
+func TestIntegrationDeptKBAccountRecheck(t *testing.T) {
+	env := newDeptEnv(t)
+	A := env.kbA
+
+	// deleted account: "login only" routes refuse the old token
+	tok := env.jwt(roleNoKB)
+	if r := env.doBearer(tok, "GET", "/api/v1/user", ""); !r.Success {
+		t.Fatalf("user info before deletion: %s", r.Body)
+	}
+	env.must(env.db.Where("id = ?", env.users[roleNoKB]).Delete(&domain.User{}).Error)
+	for _, target := range []string{"/api/v1/user", "/api/v1/user/list", "/api/v1/knowledge_base/list"} {
+		if r := env.doBearer(tok, "GET", target, ""); r.Code != http.StatusUnauthorized {
+			t.Errorf("deleted account %s: status %d (%s)", target, r.Code, r.Body)
+		}
+	}
+
+	// WeCom account: refused once the member left the corp
+	wid := "it-wecom-" + uuid.NewString()[:8]
+	uid := env.addWecomUser(wid)
+	env.must(env.db.Create(&domain.KBUsers{KBId: A, UserId: uid, Perm: consts.UserKBPermissionDocManage, CreatedAt: time.Now()}).Error)
+	env.users["wecom"] = uid
+	env.members[wid] = true
+	if r := env.do("wecom", "GET", "/api/v1/knowledge_base/detail?id="+A, ""); !r.Success {
+		t.Fatalf("active WeCom member: %s", r.Body)
+	}
+	env.members[wid] = false
+	for _, target := range []string{"/api/v1/user", "/api/v1/knowledge_base/detail?id=" + A} {
+		if r := env.do("wecom", "GET", target, ""); r.Code != http.StatusUnauthorized {
+			t.Errorf("WeCom member who left %s: status %d (%s)", target, r.Code, r.Body)
+		}
+	}
+
+	// API token: limited by the creator's current permission
+	token := "it" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	env.must(env.db.Create(&domain.APIToken{ID: uuid.NewString(), Name: "it", UserID: env.users[roleDoc], Token: token, KbId: A,
+		Permission: consts.UserKBPermissionFullControl, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+	t.Cleanup(func() { env.db.Where("token = ?", token).Delete(&domain.APIToken{}) })
+	if r := env.doBearer(token, "GET", "/api/v1/app/detail?kb_id="+A+"&type=1", ""); !r.Success {
+		t.Fatalf("token within the creator's permission: %s", r.Body)
+	}
+	if r := env.doBearer(token, "GET", "/api/v1/knowledge_base/user/list?kb_id="+A, ""); r.Code != http.StatusForbidden {
+		t.Errorf("full-control token of a document manager listing members: status %d", r.Code)
+	}
+	env.must(env.db.Where("kb_id = ? AND user_id = ?", A, env.users[roleDoc]).Delete(&domain.KBUsers{}).Error)
+	if r := env.doBearer(token, "GET", "/api/v1/app/detail?kb_id="+A+"&type=1", ""); r.Code != http.StatusForbidden {
+		t.Errorf("token of a removed member: status %d", r.Code)
+	}
+	env.must(env.db.Where("id = ?", env.users[roleDoc]).Delete(&domain.User{}).Error)
+	if r := env.doBearer(token, "GET", "/api/v1/app/detail?kb_id="+A+"&type=1", ""); r.Code != http.StatusUnauthorized {
+		t.Errorf("token of a deleted account: status %d", r.Code)
+	}
+}
+
+// TestIntegrationDeptKBWecomAccountPassword: a WeCom account never gets a
+// password, and nobody can create one by hand.
+func TestIntegrationDeptKBWecomAccountPassword(t *testing.T) {
+	env := newDeptEnv(t)
+	uid := env.addWecomUser("it-pw-" + uuid.NewString()[:8])
+	if r := env.do(roleAdmin, "PUT", "/api/v1/user/reset_password", `{"id":"`+uid+`","new_password":"Abcdef123456"}`); r.Success {
+		t.Fatal("password set on a WeCom account")
+	}
+	var u domain.User
+	env.must(env.db.Where("id = ?", uid).First(&u).Error)
+	if u.Password != "" {
+		t.Fatal("password stored")
+	}
+	if r := env.do(roleAdmin, "POST", "/api/v1/user/create", `{"account":"wecom:fake","password":"Abcdef123456","role":"user"}`); r.Success {
+		t.Fatal("account wecom:fake created by hand")
+	}
+}
+
+// TestIntegrationDeptKBSessions: changing the login of A signs out A's
+// visitors, not B's.
+func TestIntegrationDeptKBSessions(t *testing.T) {
+	env := newDeptEnv(t)
+	sess := func(kb string) string {
+		var buf bytes.Buffer
+		env.must(gob.NewEncoder(&buf).Encode(map[any]any{"kb_id": kb, "user_id": uint(1)}))
+		return buf.String()
+	}
+	env.must(env.rdb.Set(context.Background(), "session_it_a", sess(env.kbA), 0).Err())
+	env.must(env.rdb.Set(context.Background(), "session_it_b", sess(env.kbB), 0).Err())
+
+	r := env.do(roleFull, "GET", "/api/v1/knowledge_base/detail?id="+env.kbA, "")
+	var d domain.KnowledgeBaseDetail
+	env.must(json.Unmarshal(r.Data, &d))
+	d.AccessSettings.SimpleAuth.Password = "changed"
+	b, _ := json.Marshal(domain.UpdateKnowledgeBaseReq{ID: env.kbA, AccessSettings: &d.AccessSettings})
+	if r := env.do(roleFull, "PUT", "/api/v1/knowledge_base/detail", string(b)); !r.Success {
+		t.Fatalf("update: %s", r.Body)
+	}
+	n, err := env.rdb.Exists(context.Background(), "session_it_a", "session_it_b").Result()
+	env.must(err)
+	if a, _ := env.rdb.Exists(context.Background(), "session_it_a").Result(); a != 0 {
+		t.Error("A's visitor session survived the change of A's login")
+	}
+	if n != 1 {
+		t.Errorf("B's visitor session deleted by the change of A's login (%d left)", n)
 	}
 }

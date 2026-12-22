@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -40,7 +41,12 @@ func NewUserUsecase(repo *pg.UserRepository, logger *log.Logger, config *config.
 	}, nil
 }
 
+// CreateUser creates a local (password) account. Accounts named
+// "wecom:..." are reserved for WeCom login.
 func (u *UserUsecase) CreateUser(ctx context.Context, user *domain.User, edition consts.LicenseEdition) error {
+	if strings.HasPrefix(user.Account, pg.WecomConsoleAccountPrefix) {
+		return domain.ErrWecomAccountPassword
+	}
 	return u.repo.CreateUser(ctx, user, edition)
 }
 
@@ -77,7 +83,17 @@ func (u *UserUsecase) ListUsers(ctx context.Context) (*v1.UserListResp, error) {
 	return &v1.UserListResp{Users: users}, nil
 }
 
+// ResetPassword sets the password of a local account. An account created by
+// WeCom login has no usable password and gets none: with one it would keep
+// working after its member leaves the corp.
 func (u *UserUsecase) ResetPassword(ctx context.Context, req *v1.ResetPasswordReq) error {
+	user, err := u.repo.GetUser(ctx, req.ID)
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(user.Account, pg.WecomConsoleAccountPrefix) {
+		return domain.ErrWecomAccountPassword
+	}
 	return u.repo.UpdateUserPassword(ctx, req.ID, req.NewPassword)
 }
 

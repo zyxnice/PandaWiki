@@ -44,3 +44,7 @@ var ErrNetworkSettingsAdminOnly = errors.New("network settings can only be chang
 // remove a member who also has full control (or themselves); only system
 // administrators may do that.
 var ErrKBMemberChangeDenied = errors.New("members with full control can only be changed by system administrators")
+
+// ErrWecomAccountPassword: accounts named "wecom:..." belong to WeCom login;
+// they cannot be created by hand or get a password.
+var ErrWecomAccountPassword = errors.New("wecom accounts sign in with WeCom only")

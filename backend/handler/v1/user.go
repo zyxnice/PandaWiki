@@ -137,6 +137,9 @@ func (h *UserHandler) CreateUser(c echo.Context) error {
 		Role:     req.Role,
 	}, consts.GetLicenseEdition(c))
 	if err != nil {
+		if errors.Is(err, domain.ErrWecomAccountPassword) {
+			return h.NewResponseWithError(c, "用户名不能以 wecom: 开头，这类账号由企业微信登录创建", nil)
+		}
 		return h.NewResponseWithError(c, "failed to create user", err)
 	}
 
@@ -375,6 +378,9 @@ func (h *UserHandler) ResetPassword(c echo.Context) error {
 
 	err = h.usecase.ResetPassword(c.Request().Context(), &req)
 	if err != nil {
+		if errors.Is(err, domain.ErrWecomAccountPassword) {
+			return h.NewResponseWithError(c, "企业微信账号只能用企业微信登录，不能设置密码", nil)
+		}
 		return h.NewResponseWithError(c, "failed to reset password", err)
 	}
 

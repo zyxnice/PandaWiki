@@ -550,3 +550,51 @@ func TestWecomDemoteAllWhenDisabled(t *testing.T) {
 		t.Fatalf("keep = %v with WeCom disabled", store2.demoteOK)
 	}
 }
+
+// Admin-console accounts: re-checked against WeCom membership only (not the
+// knowledge-base allow lists), with a shorter grace during an outage.
+func TestWecomConsoleMemberActive(t *testing.T) {
+	cfg := testWecomConfig()
+	cfg.AllowedUserIDs = []string{"zhangsan"} // does not apply to the console
+	u, api, _ := newTestWecomUsecase(t, cfg)
+	ctx := context.Background()
+	now := time.Now()
+	u.now = func() time.Time { return now }
+
+	if !u.ConsoleMemberActive(ctx, "lisi") || !u.ConsoleMemberActive(ctx, "LiSi") {
+		t.Fatal("active member outside the knowledge-base allow list refused")
+	}
+	if api.getUserHits != 1 {
+		t.Fatalf("GetUser hits = %d, want 1 (cached)", api.getUserHits)
+	}
+	if u.ConsoleMemberActive(ctx, "quit") || u.ConsoleMemberActive(ctx, "ghost") || u.ConsoleMemberActive(ctx, "") {
+		t.Fatal("member who left, deleted member or empty userid accepted")
+	}
+
+	// leaves the corp: refused after the cache window
+	api.users["lisi"].Status = 5
+	now = now.Add(wecomMemberRecheck + time.Second)
+	if u.ConsoleMemberActive(ctx, "lisi") {
+		t.Fatal("member who left still accepted")
+	}
+
+	// outage: a recent positive result is trusted for wecomConsoleGrace
+	if !u.ConsoleMemberActive(ctx, "zhangsan") {
+		t.Fatal("zhangsan refused")
+	}
+	api.down = true
+	now = now.Add(wecomMemberRecheck + time.Second)
+	if !u.ConsoleMemberActive(ctx, "zhangsan") {
+		t.Fatal("outage within grace refused a verified member")
+	}
+	now = now.Add(wecomConsoleGrace)
+	if u.ConsoleMemberActive(ctx, "zhangsan") {
+		t.Fatal("outage beyond grace accepted")
+	}
+
+	// WeCom login switched off: every WeCom account is refused
+	off, _, _ := newTestWecomUsecase(t, config.WecomConfig{})
+	if off.ConsoleMemberActive(ctx, "boss") {
+		t.Fatal("accepted with WeCom switched off")
+	}
+}

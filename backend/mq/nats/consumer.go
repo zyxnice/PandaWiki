@@ -52,22 +52,32 @@ type MQConsumer struct {
 	conn     *nats.Conn
 	js       nats.JetStreamContext
 	handlers map[string]*nats.Subscription
-	mutex    sync.Mutex
-	logger   *log.Logger
+	// durables: topic -> durable consumer name of every JetStream handler
+	durables  map[string]string
+	mutex     sync.Mutex
+	logger    *log.Logger
+	reconnect chan struct{}
 }
 
+// stateCheckInterval: how often the consumer verifies that its durable
+// JetStream consumers still exist on the server.
+var stateCheckInterval = 30 * time.Second
+
+// ErrNATSStateLost is returned by StartConsumerHandlers when NATS lost its
+// streams or consumers (it runs on emptyDir). Subscriptions cannot recover
+// from that in place; the process exits and, on restart, re-creates them and
+// re-enqueues unfinished documents.
+var ErrNATSStateLost = errors.New("nats lost its streams/consumers (restarted on emptyDir)")
+
 func NewMQConsumer(logger *log.Logger, config *config.Config) (*MQConsumer, error) {
-	opts := []nats.Option{
-		nats.Name("panda-wiki"),
-	}
-
-	// if user and password are configured, add authentication
-	if user := config.MQ.NATS.User; user != "" {
-		opts = append(opts, nats.UserInfo(user, config.MQ.NATS.Password))
-	}
-
-	// connect to nats server
-	conn, err := nats.Connect(config.MQ.NATS.Server, opts...)
+	logger = logger.WithModule("mq.nats")
+	reconnect := make(chan struct{}, 1)
+	conn, err := nats.Connect(config.MQ.NATS.Server, connectOptions(config, logger, func() {
+		select {
+		case reconnect <- struct{}{}:
+		default:
+		}
+	})...)
 	if err != nil {
 		return nil, err
 	}
@@ -80,10 +90,12 @@ func NewMQConsumer(logger *log.Logger, config *config.Config) (*MQConsumer, erro
 	}
 
 	return &MQConsumer{
-		conn:     conn,
-		js:       js,
-		handlers: make(map[string]*nats.Subscription),
-		logger:   logger.WithModule("mq.nats"),
+		conn:      conn,
+		js:        js,
+		handlers:  make(map[string]*nats.Subscription),
+		durables:  make(map[string]string),
+		logger:    logger,
+		reconnect: reconnect,
 	}, nil
 }
 
@@ -219,6 +231,7 @@ func (c *MQConsumer) registerJetStreamHandler(topic string, handler func(ctx con
 
 	c.logger.Info("successfully subscribed to topic via JetStream", log.String("topic", topic))
 	c.handlers[topic] = sub
+	c.durables[topic] = consumerName
 	return nil
 }
 
@@ -253,9 +266,56 @@ func (c *MQConsumer) updateJetStreamConsumer(topic, consumerName string) error {
 	return nil
 }
 
+// StartConsumerHandlers blocks until ctx is done, or until NATS lost the
+// durable consumers this process subscribed to (ErrNATSStateLost).
 func (c *MQConsumer) StartConsumerHandlers(ctx context.Context) error {
-	<-ctx.Done()
+	ticker := time.NewTicker(stateCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-c.reconnect:
+		case <-ticker.C:
+		}
+		if err := c.checkDurables(); err != nil {
+			return err
+		}
+	}
+}
+
+// checkDurables returns ErrNATSStateLost if a stream or durable consumer of a
+// registered JetStream handler no longer exists. Other errors (NATS still
+// unreachable, timeouts) are only logged; the next check tries again.
+func (c *MQConsumer) checkDurables() error {
+	c.mutex.Lock()
+	durables := make(map[string]string, len(c.durables))
+	for topic, name := range c.durables {
+		durables[topic] = name
+	}
+	c.mutex.Unlock()
+	for topic, name := range durables {
+		err := c.durableExists(topic, name)
+		if err == nil {
+			continue
+		}
+		if errors.Is(err, nats.ErrNoMatchingStream) || errors.Is(err, nats.ErrStreamNotFound) || errors.Is(err, nats.ErrConsumerNotFound) {
+			c.logger.Error("nats lost its state, exiting so that streams, consumers and unfinished tasks are re-created on restart",
+				log.String("topic", topic), log.String("consumer", name), log.Error(err))
+			return fmt.Errorf("%w: topic %s consumer %s: %v", ErrNATSStateLost, topic, name, err)
+		}
+		c.logger.Warn("check jetstream consumer failed", log.String("topic", topic), log.Error(err))
+	}
 	return nil
+}
+
+func (c *MQConsumer) durableExists(topic, name string) error {
+	stream, err := c.js.StreamNameBySubject(topic)
+	if err != nil {
+		return err
+	}
+	_, err = c.js.ConsumerInfo(stream, name)
+	return err
 }
 
 func (c *MQConsumer) Close() error {

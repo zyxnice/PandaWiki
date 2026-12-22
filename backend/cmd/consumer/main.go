@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"github.com/chaitin/panda-wiki/log"
@@ -19,7 +20,10 @@ func main() {
 		go recoverRetrieval(app)
 	}
 	if err := app.MQConsumer.StartConsumerHandlers(context.Background()); err != nil {
-		panic(err)
+		// e.g. NATS lost its streams (emptyDir): exit, Kubernetes restarts
+		// the consumer, which re-creates them and re-enqueues unfinished work.
+		app.Logger.Error("consumer stopped", log.Error(err))
+		os.Exit(1)
 	}
 	if err := app.MQConsumer.Close(); err != nil {
 		panic(err)

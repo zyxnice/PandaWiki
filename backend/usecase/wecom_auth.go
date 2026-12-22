@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
@@ -81,6 +82,8 @@ func (e *WecomNotProvisionedError) Unwrap() error { return ErrWecomNotProvisione
 type consoleMemberStore interface {
 	LoginConsoleMember(ctx context.Context, wecomUserID, name string) (*domain.User, int64, error)
 	AddConsoleMember(ctx context.Context, wecomUserID, name, kbID string, perm consts.UserKBPermission) (*domain.User, error)
+	ListConsoleMembersWithKB(ctx context.Context) ([]string, error)
+	RemoveConsoleMemberships(ctx context.Context, wecomUserID string) (int64, error)
 }
 
 // wecomUserIDRe: what a WeCom userid may contain (letters, digits, and
@@ -190,6 +193,14 @@ type WecomAuthUsecase struct {
 	// consoleCache holds recent ConsoleMemberActive results per userid
 	// (guarded by memberMu)
 	consoleCache map[string]memberCheck
+
+	// lookups shares concurrent WeCom calls about the same userid;
+	// lookupErrs remembers failed ones (see fetchMember)
+	lookups    singleflight.Group
+	lookupMu   sync.Mutex
+	lookupErrs map[string]lookupFailure
+	// reconcilePause: wait between WeCom calls of the daily check
+	reconcilePause time.Duration
 }
 
 type memberCheck struct {
@@ -227,6 +238,10 @@ func NewWecomAuthUsecase(
 	}
 	// always run, also when WeCom is switched off: then every WeCom admin is demoted
 	u.syncAdminRoles(context.Background())
+	if w.Enabled() {
+		u.reconcilePause = 200 * time.Millisecond
+		u.startReconcile()
+	}
 	return u
 }
 
@@ -244,6 +259,7 @@ func newWecomAuthUsecase(cfg config.WecomConfig, api wecomAPI, store wecomAuthSt
 		passwordLogin: true,
 		memberCache:   map[string]memberCheck{},
 		consoleCache:  map[string]memberCheck{},
+		lookupErrs:    map[string]lookupFailure{},
 	}
 }
 
@@ -625,20 +641,19 @@ func (u *WecomAuthUsecase) resolveMember(ctx context.Context, code string) (*wec
 		}
 		return nil, fmt.Errorf("get wecom userid: %w", err)
 	}
-	member, err := u.api.GetUser(ctx, userID)
+	// asked with the userid exactly as WeCom returned it
+	member, state, err := u.fetchMember(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get wecom user: %w", err)
 	}
-	member.UserID = normalizeUserID(userID)
-	if !memberActive(member) {
+	if state == memberLeft {
+		u.removeMemberships(ctx, normalizeUserID(userID))
+	}
+	if member == nil {
 		return nil, ErrWecomForbidden
 	}
+	member.UserID = normalizeUserID(userID)
 	return member, nil
-}
-
-// memberActive: status 2 disabled, 4 not activated, 5 left the corp (0 = not returned)
-func memberActive(m *wecomauth.User) bool {
-	return m.Status == 0 || m.Status == 1
 }
 
 // WeCom userids are case-insensitive.
@@ -691,22 +706,9 @@ func (u *WecomAuthUsecase) checkMember(ctx context.Context, userID string) (bool
 }
 
 // activeMember returns the member if it is still in the corp and active,
-// nil if it left or was disabled.
+// nil if it left or was disabled (see lookupMember).
 func (u *WecomAuthUsecase) activeMember(ctx context.Context, userID string) (*wecomauth.User, error) {
-	member, err := u.api.GetUser(ctx, userID)
-	if err != nil {
-		var apiErr *wecomauth.APIError
-		// 60111: userid not found (deleted from the corp)
-		if errors.As(err, &apiErr) && apiErr.Code == 60111 {
-			return nil, nil
-		}
-		return nil, err
-	}
-	member.UserID = userID
-	if !memberActive(member) {
-		return nil, nil
-	}
-	return member, nil
+	return u.lookupMember(ctx, userID)
 }
 
 // ConsoleMemberActive re-checks the WeCom member behind an admin-console
@@ -714,28 +716,30 @@ func (u *WecomAuthUsecase) activeMember(ctx context.Context, userID string) (*we
 // allow lists of knowledge-base access (WECOM_ALLOWED_*) do not apply; what
 // the account may do is decided by its role and knowledge base members.
 // Results are cached for wecomMemberRecheck in memory. If WeCom cannot be
-// reached, a positive result younger than wecomConsoleGrace is trusted.
+// reached, a positive result younger than wecomConsoleGrace is trusted;
+// otherwise ErrWecomUnavailable is returned: the account is neither allowed
+// nor signed out, the request is to be retried later.
 // With WeCom login switched off every such account is refused.
-func (u *WecomAuthUsecase) ConsoleMemberActive(ctx context.Context, userID string) bool {
+func (u *WecomAuthUsecase) ConsoleMemberActive(ctx context.Context, userID string) (bool, error) {
 	userID = normalizeUserID(userID)
 	if !u.Enabled() || userID == "" {
-		return false
+		return false, nil
 	}
 	now := u.now()
 	u.memberMu.Lock()
 	prev, hasPrev := u.consoleCache[userID]
 	u.memberMu.Unlock()
 	if hasPrev && now.Sub(prev.checked) < wecomMemberRecheck {
-		return prev.allowed
+		return prev.allowed, nil
 	}
 	member, err := u.activeMember(ctx, userID)
 	if err != nil {
 		if hasPrev && prev.allowed && now.Sub(prev.checked) < wecomConsoleGrace {
 			u.logger.Warn("wecom console member re-check failed, using cached result", log.String("userid", userID), log.Error(err))
-			return true
+			return true, nil
 		}
 		u.logger.Error("wecom console member re-check failed", log.String("userid", userID), log.Error(err))
-		return false
+		return false, fmt.Errorf("%w: %w", ErrWecomUnavailable, err)
 	}
 	active := member != nil
 	if !active {
@@ -744,7 +748,7 @@ func (u *WecomAuthUsecase) ConsoleMemberActive(ctx context.Context, userID strin
 	u.memberMu.Lock()
 	u.consoleCache[userID] = memberCheck{allowed: active, checked: now}
 	u.memberMu.Unlock()
-	return active
+	return active, nil
 }
 
 func (u *WecomAuthUsecase) rememberMember(userID string, allowed bool) {

@@ -470,6 +470,12 @@ func (noConsoleMembers) AddConsoleMember(context.Context, string, string, string
 	return nil, errors.New("not used")
 }
 
+func (noConsoleMembers) ListConsoleMembersWithKB(context.Context) ([]string, error) { return nil, nil }
+
+func (noConsoleMembers) RemoveConsoleMemberships(context.Context, string) (int64, error) {
+	return 0, nil
+}
+
 // A member who signs in before being added is sent back with their userid,
 // which they give to whoever adds them.
 func TestWecomAdminLoginNotProvisioned(t *testing.T) {

@@ -67,10 +67,11 @@ export const errorToastText = (error: RequestError): string | null => {
     if (error.config?.silentRouteNotFound) return null;
     if (isProOnlyPath(error.config?.url)) return PRO_ONLY_MESSAGE;
   }
-  // HTTP/2 has no reason phrase, so statusText is empty there
+  // the backend explains itself in the body (e.g. 503 "企业微信暂时无法连接，
+  // 请稍后再试"); the reason phrase is the fallback, and HTTP/2 has none
   return (
-    response?.statusText ||
     bodyMessage(response?.data) ||
+    response?.statusText ||
     DEFAULT_ERROR_MESSAGE
   );
 };

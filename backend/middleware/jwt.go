@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -29,9 +30,11 @@ type JWTMiddleware struct {
 }
 
 // ConsoleMemberChecker reports whether the WeCom member behind an
-// admin-console account is still an active member of the corp.
+// admin-console account is still an active member of the corp. An error
+// means WeCom could not be asked: the request is refused for now, the
+// account stays signed in.
 type ConsoleMemberChecker interface {
-	ConsoleMemberActive(ctx context.Context, wecomUserID string) bool
+	ConsoleMemberActive(ctx context.Context, wecomUserID string) (bool, error)
 }
 
 // WithConsoleMemberChecker sets how accounts created by WeCom login are
@@ -45,6 +48,10 @@ func (m *JWTMiddleware) WithConsoleMemberChecker(c ConsoleMemberChecker) *JWTMid
 // member left the corp or was disabled.
 var errAccountInactive = errors.New("account is no longer active")
 
+// errMemberCheckUnavailable: whether the WeCom member is still active could
+// not be checked (WeCom unreachable).
+var errMemberCheckUnavailable = errors.New("wecom member check unavailable")
+
 // checkAccount re-checks, for every request, the account a token was issued
 // to (or an API token was created by): a token outlives the deletion of its
 // account and the departure of its WeCom member otherwise (it is valid for
@@ -57,7 +64,17 @@ func (m *JWTMiddleware) checkAccount(ctx context.Context, userID string) error {
 	if !found {
 		return errAccountInactive
 	}
-	if wecomUserID != "" && (m.members == nil || !m.members.ConsoleMemberActive(ctx, wecomUserID)) {
+	if wecomUserID == "" {
+		return nil
+	}
+	if m.members == nil {
+		return errAccountInactive
+	}
+	active, err := m.members.ConsoleMemberActive(ctx, wecomUserID)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errMemberCheckUnavailable, err)
+	}
+	if !active {
 		return errAccountInactive
 	}
 	return nil
@@ -70,6 +87,15 @@ func (m *JWTMiddleware) refuseInactive(c echo.Context, userID string, err error)
 		return c.JSON(http.StatusUnauthorized, domain.PWResponse{
 			Success: false,
 			Message: "登录已失效，请重新登录",
+		})
+	}
+	if errors.Is(err, errMemberCheckUnavailable) {
+		// 503, not 401: the admin console keeps its token and does not go
+		// to the login page; signing in again would fail the same way
+		m.logger.Warn("wecom member check unavailable", log.String("user_id", userID), log.Error(err))
+		return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{
+			Success: false,
+			Message: "企业微信暂时无法连接，请稍后再试",
 		})
 	}
 	m.logger.Error("check account failed", log.String("user_id", userID), log.Error(err))

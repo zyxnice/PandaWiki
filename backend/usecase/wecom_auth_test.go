@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -26,7 +27,8 @@ type fakeWecomAPI struct {
 	deptHits int
 
 	getUserHits int
-	down        bool // simulate WeCom being unreachable for GetUser
+	down        bool             // simulate WeCom being unreachable for GetUser
+	errs        map[string]error // GetUser fails for these userids
 }
 
 func (f *fakeWecomAPI) AuthorizeURL(redirectURI, state string, inApp bool) string {
@@ -52,6 +54,9 @@ func (f *fakeWecomAPI) GetUser(_ context.Context, userID string) (*wecomauth.Use
 	f.getUserHits++
 	if f.down {
 		return nil, errors.New("dial tcp: connection refused")
+	}
+	if err := f.errs[userID]; err != nil {
+		return nil, err
 	}
 	u, ok := f.users[userID]
 	if !ok {
@@ -124,6 +129,9 @@ func (m *memOneTime) Put(_ context.Context, k, v string, _ time.Duration) error 
 	defer m.mu.Unlock()
 	if m.m == nil {
 		m.m = map[string]string{}
+	}
+	if _, ok := m.m[k]; ok { // as SetNX
+		return errors.New("one-time key collision")
 	}
 	m.m[k] = v
 	return nil
@@ -562,40 +570,53 @@ func TestWecomConsoleMemberActive(t *testing.T) {
 	now := time.Now()
 	u.now = func() time.Time { return now }
 
-	if !u.ConsoleMemberActive(ctx, "lisi") || !u.ConsoleMemberActive(ctx, "LiSi") {
+	active := func(u *WecomAuthUsecase, id string) bool {
+		t.Helper()
+		ok, err := u.ConsoleMemberActive(ctx, id)
+		if err != nil {
+			t.Fatalf("ConsoleMemberActive(%s): %v", id, err)
+		}
+		return ok
+	}
+
+	if !active(u, "lisi") || !active(u, "LiSi") {
 		t.Fatal("active member outside the knowledge-base allow list refused")
 	}
 	if api.getUserHits != 1 {
 		t.Fatalf("GetUser hits = %d, want 1 (cached)", api.getUserHits)
 	}
-	if u.ConsoleMemberActive(ctx, "quit") || u.ConsoleMemberActive(ctx, "ghost") || u.ConsoleMemberActive(ctx, "") {
+	if active(u, "quit") || active(u, "ghost") || active(u, "") {
 		t.Fatal("member who left, deleted member or empty userid accepted")
 	}
 
 	// leaves the corp: refused after the cache window
 	api.users["lisi"].Status = 5
 	now = now.Add(wecomMemberRecheck + time.Second)
-	if u.ConsoleMemberActive(ctx, "lisi") {
+	if active(u, "lisi") {
 		t.Fatal("member who left still accepted")
 	}
 
 	// outage: a recent positive result is trusted for wecomConsoleGrace
-	if !u.ConsoleMemberActive(ctx, "zhangsan") {
+	if !active(u, "zhangsan") {
 		t.Fatal("zhangsan refused")
 	}
 	api.down = true
 	now = now.Add(wecomMemberRecheck + time.Second)
-	if !u.ConsoleMemberActive(ctx, "zhangsan") {
+	if !active(u, "zhangsan") {
 		t.Fatal("outage within grace refused a verified member")
 	}
+	// beyond it: neither accepted nor refused, "unavailable"
 	now = now.Add(wecomConsoleGrace)
-	if u.ConsoleMemberActive(ctx, "zhangsan") {
-		t.Fatal("outage beyond grace accepted")
+	if ok, err := u.ConsoleMemberActive(ctx, "zhangsan"); ok || !errors.Is(err, ErrWecomUnavailable) {
+		t.Fatalf("outage beyond grace = %v %v, want ErrWecomUnavailable", ok, err)
+	}
+	if ok, err := u.ConsoleMemberActive(ctx, "boss"); ok || !errors.Is(err, ErrWecomUnavailable) {
+		t.Fatalf("outage, never checked = %v %v, want ErrWecomUnavailable", ok, err)
 	}
 
 	// WeCom login switched off: every WeCom account is refused
 	off, _, _ := newTestWecomUsecase(t, config.WecomConfig{})
-	if off.ConsoleMemberActive(ctx, "boss") {
+	if active(off, "boss") {
 		t.Fatal("accepted with WeCom switched off")
 	}
 }
@@ -639,6 +660,38 @@ func (f *fakeMembers) AddConsoleMember(_ context.Context, id, _, kbID string, pe
 	}
 	f.kbs[u.ID+"|"+kbID] = perm
 	return u, nil
+}
+
+func (f *fakeMembers) ListConsoleMembersWithKB(context.Context) ([]string, error) {
+	var ids []string
+	for id, u := range f.users {
+		if u.Role != consts.UserRoleUser {
+			continue
+		}
+		for k := range f.kbs {
+			if strings.HasPrefix(k, u.ID+"|") {
+				ids = append(ids, id)
+				break
+			}
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+func (f *fakeMembers) RemoveConsoleMemberships(_ context.Context, id string) (int64, error) {
+	u, ok := f.users[id]
+	if !ok {
+		return 0, nil
+	}
+	var n int64
+	for k := range f.kbs {
+		if strings.HasPrefix(k, u.ID+"|") {
+			delete(f.kbs, k)
+			n++
+		}
+	}
+	return n, nil
 }
 
 func adminLogin(t *testing.T, u *WecomAuthUsecase, code string) (string, error) {

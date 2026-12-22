@@ -69,15 +69,20 @@ type deptEnv struct {
 // consoleMembers is the WeCom membership check of the test console: a fixed
 // answer per userid, or the WeCom usecase once delegate is set.
 type consoleMembers struct {
-	active   map[string]bool
+	active map[string]bool
+	// down: WeCom cannot be reached for these userids
+	down     map[string]bool
 	delegate middleware.ConsoleMemberChecker
 }
 
-func (m *consoleMembers) ConsoleMemberActive(ctx context.Context, id string) bool {
+func (m *consoleMembers) ConsoleMemberActive(ctx context.Context, id string) (bool, error) {
 	if m.delegate != nil {
 		return m.delegate.ConsoleMemberActive(ctx, id)
 	}
-	return m.active[id]
+	if m.down[id] {
+		return false, errors.New("wecom unreachable")
+	}
+	return m.active[id], nil
 }
 
 const (
@@ -473,6 +478,13 @@ func TestIntegrationDeptKBAccountRecheck(t *testing.T) {
 	if r := env.do("wecom", "GET", "/api/v1/knowledge_base/detail?id="+A, ""); !r.Success {
 		t.Fatalf("active WeCom member: %s", r.Body)
 	}
+	// WeCom unreachable: 503, not 401 (the console keeps its token)
+	env.members.down = map[string]bool{wid: true}
+	if r := env.do("wecom", "GET", "/api/v1/knowledge_base/detail?id="+A, ""); r.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(r.Body, "稍后再试") {
+		t.Errorf("WeCom unreachable: status %d (%s)", r.Code, r.Body)
+	}
+	env.members.down = nil
 	env.members.active[wid] = false
 	for _, target := range []string{"/api/v1/user", "/api/v1/knowledge_base/detail?id=" + A} {
 		if r := env.do("wecom", "GET", target, ""); r.Code != http.StatusUnauthorized {

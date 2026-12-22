@@ -68,7 +68,9 @@ func createApp() (*App, error) {
 		return nil, err
 	}
 	wecomAuthUsecase := usecase.NewWecomAuthUsecase(configConfig, logger, cacheCache, wecomAuthRepo, knowledgeBaseRepository, userUsecase)
-	authMiddleware, err := middleware.NewAuthMiddleware(configConfig, logger, userAccessRepository, apiTokenRepo, wecomAuthUsecase)
+	mcpTokenRepo := pg2.NewMCPTokenRepo(db, logger)
+	mcpTokenUsecase := usecase.NewMCPTokenUsecase(mcpTokenRepo, knowledgeBaseRepository, userAccessRepository, logger)
+	authMiddleware, err := middleware.NewAuthMiddleware(configConfig, logger, userAccessRepository, apiTokenRepo, wecomAuthUsecase, mcpTokenUsecase)
 	if err != nil {
 		return nil, err
 	}
@@ -147,6 +149,7 @@ func createApp() (*App, error) {
 	navUsecase := usecase.NewNavUsecase(navRepository, nodeRepository, ragRepository, knowledgeBaseRepository, ragService, logger)
 	navHandler := v1.NewNavHandler(baseHandler, echo, navUsecase, authMiddleware, logger)
 	wecomLoginHandler := v1.NewWecomLoginHandler(echo, baseHandler, logger, wecomAuthUsecase, cacheCache)
+	mcpTokenHandler := v1.NewMCPTokenHandler(echo, baseHandler, logger, authMiddleware, mcpTokenUsecase)
 	apiHandlers := &v1.APIHandlers{
 		UserHandler:          userHandler,
 		KnowledgeBaseHandler: knowledgeBaseHandler,
@@ -162,6 +165,7 @@ func createApp() (*App, error) {
 		AuthV1Handler:        authV1Handler,
 		NavHandler:           navHandler,
 		WecomLoginHandler:    wecomLoginHandler,
+		MCPTokenHandler:      mcpTokenHandler,
 	}
 	shareNodeHandler := share.NewShareNodeHandler(baseHandler, echo, nodeUsecase, logger)
 	shareNavHandler := share.NewShareNavHandler(baseHandler, echo, navUsecase, logger)

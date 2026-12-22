@@ -117,6 +117,9 @@ var kbRoutes = map[string]kbRoute{
 	"POST /api/v1/file/upload/url":               {req: func() any { return &domain.UploadByUrlReq{} }, scope: middleware.KBScope{Optional: true}},
 	"POST /api/v1/crawler/parse":                 {req: func() any { return &crawlerv1.CrawlerParseReq{} }},
 	"POST /api/v1/crawler/export":                {req: func() any { return &crawlerv1.CrawlerExportReq{} }},
+	"POST /api/v1/mcp_token":                     {req: func() any { return &domain.MCPTokenCreateReq{} }},
+	"GET /api/v1/mcp_token/kb/list":              {req: func() any { return &domain.MCPTokenKBListReq{} }},
+	"POST /api/v1/mcp_token/kb/revoke":           {req: func() any { return &domain.MCPTokenKBRevokeReq{} }},
 }
 
 // recordingAuth stands in for the auth middleware: the knowledge base check
@@ -124,7 +127,8 @@ var kbRoutes = map[string]kbRoute{
 // handler, so each route's configuration can be read back.
 type recordingAuth struct{}
 
-func (recordingAuth) Authorize(next echo.HandlerFunc) echo.HandlerFunc { return next }
+func (recordingAuth) Authorize(next echo.HandlerFunc) echo.HandlerFunc    { return next }
+func (recordingAuth) AuthorizeMCP(next echo.HandlerFunc) echo.HandlerFunc { return next }
 func (recordingAuth) ValidateUserRole(consts.UserRole) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc { return next }
 }
@@ -165,6 +169,7 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewNodeHandler(base, e, nil, auth, logger)
 	v1.NewFileHandler(e, base, logger, auth, nil, &config.Config{}, nil)
 	v1.NewCrawlerHandler(e, base, auth, logger, &config.Config{}, nil, nil)
+	v1.NewMCPTokenHandler(e, base, logger, auth, nil)
 }
 
 // kbField is the name the handler reads the knowledge base id under, from

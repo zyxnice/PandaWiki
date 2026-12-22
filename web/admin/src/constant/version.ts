@@ -289,14 +289,23 @@ export const FEATURE_STATUS_LABELS: Record<FeatureStatus, string> = {
  * baseEditionLimitationDefault。历史版本、水印等做完后也加到这里。
  */
 export const IMPLEMENTED_FEATURES: ReadonlyArray<
-  keyof VersionInfo['features']
+  keyof VersionInfo['features'] | ForkFeature
 > = [
   // 知识库成员的三档权限：完全控制、文档管理、数据运营
   'adminPermissionControl',
+  // 'mcpToken'：MCP 服务上线时再加入
 ];
 
-export const isFeatureImplemented = (key: keyof VersionInfo['features']) =>
-  IMPLEMENTED_FEATURES.includes(key);
+/**
+ * 本仓库新增、商业版没有对应项的功能入口，同样由 IMPLEMENTED_FEATURES 控制。
+ * - mcpToken：侧边栏个人区域的“我的 MCP 密钥”。页面 /mcp-keys 和后端接口
+ *   一直可用（便于测试），入口在 MCP 服务上线前隐藏。
+ */
+export type ForkFeature = 'mcpToken';
+
+export const isFeatureImplemented = (
+  key: keyof VersionInfo['features'] | ForkFeature,
+) => IMPLEMENTED_FEATURES.includes(key);
 
 /**
  * 获取功能特性值。本仓库已实现的功能（IMPLEMENTED_FEATURES）在任何版本都视为

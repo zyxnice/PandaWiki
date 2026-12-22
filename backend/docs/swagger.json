@@ -1295,7 +1295,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "Remove user from knowledge base",
+                "description": "Remove user from knowledge base; the member's MCP tokens of it are revoked",
                 "consumes": [
                     "application/json"
                 ],
@@ -1538,7 +1538,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "Update user permission in knowledge base",
+                "description": "Update user permission in knowledge base; the member's MCP tokens of it that the new permission does not cover are revoked",
                 "consumes": [
                     "application/json"
                 ],
@@ -1557,6 +1557,224 @@
                         "required": true,
                         "schema": {
                             "$ref": "#/definitions/v1.KBUserUpdateReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/mcp_token": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Creates a personal MCP token of the caller for one knowledge base (doc_manage or full_control, at most the caller's own permission; 1 to 90 days, default 30). The token is in the response only and cannot be shown again. Admin-console sessions only (no API token).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_token"
+                ],
+                "summary": "Create an MCP token",
+                "parameters": [
+                    {
+                        "description": "token",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.MCPTokenCreateReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.MCPTokenCreateResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/mcp_token/kb/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Every member's MCP tokens on the knowledge base, newest first (at most 200), with the creator's account and WeCom name; never the token itself. Full control of the knowledge base or system administrators.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_token"
+                ],
+                "summary": "List the MCP tokens of a knowledge base",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "knowledge base id",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/domain.MCPTokenListItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/mcp_token/kb/revoke": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Revokes any member's MCP token on the knowledge base. Full control of the knowledge base or system administrators.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_token"
+                ],
+                "summary": "Revoke an MCP token of a knowledge base",
+                "parameters": [
+                    {
+                        "description": "token",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.MCPTokenKBRevokeReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/mcp_token/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "The caller's MCP tokens on every knowledge base, newest first (at most 200), including revoked and expired ones; never the token itself.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_token"
+                ],
+                "summary": "List my MCP tokens",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/domain.MCPTokenListItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/mcp_token/revoke": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Revokes one of the caller's own MCP tokens; revoking a revoked token succeeds.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_token"
+                ],
+                "summary": "Revoke my MCP token",
+                "parameters": [
+                    {
+                        "description": "token",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.MCPTokenRevokeReq"
                         }
                     }
                 ],
@@ -7202,6 +7420,238 @@
                     "$ref": "#/definitions/domain.SimpleAuth"
                 }
             }
+        },
+        "domain.MCPTokenCreateReq": {
+            "type": "object",
+            "required": [
+                "kb_id",
+                "name",
+                "permission"
+            ],
+            "properties": {
+                "expires_in_days": {
+                    "description": "ExpiresInDays: 1 to 90; 0 or absent means 30",
+                    "type": "integer",
+                    "maximum": 90,
+                    "minimum": 0
+                },
+                "kb_id": {
+                    "description": "KBID: the knowledge base; the caller needs at least Permission on it",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: 1 to 64 characters",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "permission": {
+                    "description": "Permission: doc_manage or full_control, at most the caller's own",
+                    "enum": [
+                        "doc_manage",
+                        "full_control"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                }
+            }
+        },
+        "domain.MCPTokenCreateResp": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "description": "ExpiresAt: the token is refused from this moment on",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID: uuid",
+                    "type": "string"
+                },
+                "kb_id": {
+                    "description": "KBID: the only knowledge base the token is valid for",
+                    "type": "string"
+                },
+                "kb_name": {
+                    "description": "KBName: name of the knowledge base (\"\" once it was deleted)",
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "description": "LastUsedAt / LastUsedIP: the last accepted request, written at most\nonce a minute; nil when never used",
+                    "type": "string"
+                },
+                "last_used_ip": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: what the creator called it, e.g. \"Claude Code 笔记本\"",
+                    "type": "string"
+                },
+                "permission": {
+                    "description": "Permission: doc_manage or full_control; never more than the creator\nhas on the knowledge base at the time of each request",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                },
+                "revoked_at": {
+                    "description": "RevokedAt: when it was revoked; nil while not revoked",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status: active, expired or revoked at the time of the list",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.MCPTokenStatus"
+                        }
+                    ]
+                },
+                "token": {
+                    "description": "Token: the secret, e.g. \"pwmcp_...\"; sent as \"Authorization: Bearer\"",
+                    "type": "string"
+                },
+                "token_prefix": {
+                    "description": "TokenPrefix: the first characters of the token, to tell tokens apart",
+                    "type": "string"
+                },
+                "user_account": {
+                    "description": "UserAccount: the creator's account (\"\" once it was deleted); WeCom\naccounts are \"wecom:\u003cuserid\u003e\"",
+                    "type": "string"
+                },
+                "user_id": {
+                    "description": "UserID: the account the token acts for (its creator)",
+                    "type": "string"
+                },
+                "user_name": {
+                    "description": "UserName: the creator's WeCom name (\"\" for local accounts)",
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MCPTokenKBRevokeReq": {
+            "type": "object",
+            "required": [
+                "id",
+                "kb_id"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MCPTokenListItem": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "description": "ExpiresAt: the token is refused from this moment on",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID: uuid",
+                    "type": "string"
+                },
+                "kb_id": {
+                    "description": "KBID: the only knowledge base the token is valid for",
+                    "type": "string"
+                },
+                "kb_name": {
+                    "description": "KBName: name of the knowledge base (\"\" once it was deleted)",
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "description": "LastUsedAt / LastUsedIP: the last accepted request, written at most\nonce a minute; nil when never used",
+                    "type": "string"
+                },
+                "last_used_ip": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: what the creator called it, e.g. \"Claude Code 笔记本\"",
+                    "type": "string"
+                },
+                "permission": {
+                    "description": "Permission: doc_manage or full_control; never more than the creator\nhas on the knowledge base at the time of each request",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                },
+                "revoked_at": {
+                    "description": "RevokedAt: when it was revoked; nil while not revoked",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status: active, expired or revoked at the time of the list",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.MCPTokenStatus"
+                        }
+                    ]
+                },
+                "token_prefix": {
+                    "description": "TokenPrefix: the first characters of the token, to tell tokens apart",
+                    "type": "string"
+                },
+                "user_account": {
+                    "description": "UserAccount: the creator's account (\"\" once it was deleted); WeCom\naccounts are \"wecom:\u003cuserid\u003e\"",
+                    "type": "string"
+                },
+                "user_id": {
+                    "description": "UserID: the account the token acts for (its creator)",
+                    "type": "string"
+                },
+                "user_name": {
+                    "description": "UserName: the creator's WeCom name (\"\" for local accounts)",
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MCPTokenRevokeReq": {
+            "type": "object",
+            "required": [
+                "id"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MCPTokenStatus": {
+            "type": "string",
+            "enum": [
+                "active",
+                "expired",
+                "revoked"
+            ],
+            "x-enum-comments": {
+                "MCPTokenStatusActive": "neither revoked nor expired",
+                "MCPTokenStatusExpired": "past expires_at, not revoked",
+                "MCPTokenStatusRevoked": "revoked (whether expired or not)"
+            },
+            "x-enum-descriptions": [
+                "neither revoked nor expired",
+                "past expires_at, not revoked",
+                "revoked (whether expired or not)"
+            ],
+            "x-enum-varnames": [
+                "MCPTokenStatusActive",
+                "MCPTokenStatusExpired",
+                "MCPTokenStatusRevoked"
+            ]
         },
         "domain.MCPToolSettings": {
             "type": "object",

@@ -65,6 +65,9 @@ type deptEnv struct {
 	users    map[string]string // role name -> user id
 	// members: whether a WeCom member is still active in the corp
 	members *consoleMembers
+	// mcp: personal MCP tokens (AuthorizeMCP of auth uses it)
+	mcp *usecase.MCPTokenUsecase
+	mr  *miniredis.Miniredis
 }
 
 // consoleMembers is the WeCom membership check of the test console: a fixed
@@ -129,7 +132,7 @@ func newDeptEnv(t *testing.T) *deptEnv {
 	cfg := &config.Config{CaddyAPI: fakeCaddySock(t)}
 	cfg.Auth.JWT.Secret = "it-secret-" + uuid.NewString()
 
-	env := &deptEnv{t: t, db: db, rdb: rdb, cfg: cfg, logger: logger,
+	env := &deptEnv{t: t, db: db, rdb: rdb, cfg: cfg, logger: logger, mr: mr,
 		kbA: "kb-a-" + uuid.NewString(), kbB: "kb-b-" + uuid.NewString(), users: map[string]string{}, members: &consoleMembers{active: map[string]bool{}}}
 	for _, r := range []string{roleAdmin, roleFull, roleFull2, roleDoc, roleData, roleFullB, roleNoKB} {
 		env.users[r] = uuid.NewString()
@@ -145,6 +148,7 @@ func newDeptEnv(t *testing.T) *deptEnv {
 		db.Where("kb_id IN ?", kbs).Delete(&domain.KBUsers{})
 		db.Where("id IN ?", kbs).Delete(&domain.KnowledgeBase{})
 		db.Where("kb_id IN ?", kbs).Delete(&domain.App{})
+		db.Where("user_id IN ?", ids).Delete(&domain.MCPToken{})
 	})
 	must := env.must
 	for r, id := range env.users {
@@ -176,8 +180,10 @@ func newDeptEnv(t *testing.T) *deptEnv {
 			Settings: domain.AppSettings{DingTalkBotIsEnabled: &off, DingTalkBotClientID: "it-client", DingTalkBotClientSecret: dingSecret}}).Error)
 	}
 
-	env.auth = middleware.NewJWTMiddleware(cfg, logger, pgrepo.NewUserAccessRepository(db, logger), pgrepo.NewAPITokenRepo(db, logger, rdb)).
-		WithConsoleMemberChecker(env.members)
+	userAccess := pgrepo.NewUserAccessRepository(db, logger)
+	env.mcp = usecase.NewMCPTokenUsecase(pgrepo.NewMCPTokenRepo(db, logger), pgrepo.NewKnowledgeBaseRepository(db, cfg, logger, nil), userAccess, logger)
+	env.auth = middleware.NewJWTMiddleware(cfg, logger, userAccess, pgrepo.NewAPITokenRepo(db, logger, rdb)).
+		WithConsoleMemberChecker(env.members).WithMCPTokens(env.mcp)
 	e := echo.New()
 	e.Binder = &pwhttp.MyBinder{}
 	e.Validator = testValidator{v: validator.New()}
@@ -943,6 +949,9 @@ const (
 	needMember = "member" // any permission on A
 	needAnyDoc = "anydoc" // document management or full control of some knowledge base
 	needLogin  = "login"  // any signed-in account
+	// needSession, appended to another need: and only with an admin-console
+	// session (API tokens are refused)
+	needSession = "+session"
 )
 
 // allowedOnA reports whether role passes need for knowledge base A in the
@@ -973,6 +982,9 @@ func allowedOnA(role, need string) bool {
 // system administrator. The handlers are built without their usecases: a
 // request the permission checks let through panics in the handler (500 by
 // Recover) or fails validation, a refused one gets 401/403.
+// asNobody: a caller no admin route may let through (an MCP token).
+const asNobody = "nobody"
+
 func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	env := newDeptEnv(t)
 	A := env.kbA
@@ -996,6 +1008,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewStatHandler(base, e, nil, env.logger, env.auth)
 	v1.NewUserHandler(e, base, env.logger, nil, env.auth, env.cfg, env.rdb)
 	v1.NewWecomLoginHandler(e, base, env.logger, nil, nil)
+	v1.NewMCPTokenHandler(e, base, env.logger, env.auth, nil)
 
 	kbBody := `{"kb_id":"` + A + `"}`
 	q := "?kb_id=" + A
@@ -1074,13 +1087,21 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"POST", "/api/v1/user/create", "{}", needAdmin},
 		{"PUT", "/api/v1/user/reset_password", "{}", needAdmin},
 		{"DELETE", "/api/v1/user/delete?id=x", "", needAdmin},
+		{"POST", "/api/v1/mcp_token", kbBody, needDoc + needSession},
+		{"GET", "/api/v1/mcp_token/list", "", needLogin + needSession},
+		{"POST", "/api/v1/mcp_token/revoke", `{"id":"x"}`, needLogin + needSession},
+		{"GET", "/api/v1/mcp_token/kb/list" + q, "", needFull + needSession},
+		{"POST", "/api/v1/mcp_token/kb/revoke", `{"kb_id":"` + A + `","id":"x"}`, needFull + needSession},
 	}
 	// callers: the accounts, and API tokens of A (created by a member with
 	// full control) that may do what a member with their permission may
-	type caller struct{ name, bearer, as string }
+	type caller struct {
+		name, bearer, as string
+		token            bool // an API token: refused where needSession
+	}
 	var callers []caller
 	for _, role := range []string{roleAdmin, roleFull, roleDoc, roleData, roleFullB, roleNoKB} {
-		callers = append(callers, caller{role, env.jwt(role), role})
+		callers = append(callers, caller{name: role, bearer: env.jwt(role), as: role})
 	}
 	for as, perm := range map[string]consts.UserKBPermission{roleFull: consts.UserKBPermissionFullControl,
 		roleDoc: consts.UserKBPermissionDocManage, roleData: consts.UserKBPermissionDataOperate} {
@@ -1088,8 +1109,13 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		env.must(env.db.Create(&domain.APIToken{ID: uuid.NewString(), Name: "it", UserID: env.users[roleFull], Token: token, KbId: A,
 			Permission: perm, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
 		t.Cleanup(func() { env.db.Where("token = ?", token).Delete(&domain.APIToken{}) })
-		callers = append(callers, caller{"token(" + string(perm) + ")", token, as})
+		callers = append(callers, caller{name: "token(" + string(perm) + ")", bearer: token, as: as, token: true})
 	}
+	// an MCP token (full control of A, created by a full-control member):
+	// refused by every admin route
+	mcpTok, err := env.mcp.Create(context.Background(), env.users[roleFull], &domain.MCPTokenCreateReq{KBID: A, Name: "it", Permission: consts.UserKBPermissionFullControl})
+	env.must(err)
+	callers = append(callers, caller{name: "mcp token", bearer: mcpTok.Token, as: asNobody})
 	serve := func(req *http.Request) int {
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
@@ -1097,7 +1123,9 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	}
 	check := func(name string, who caller, need string, code int) {
 		refused := code == http.StatusUnauthorized || code == http.StatusForbidden
-		if want := allowedOnA(who.as, need); want == refused {
+		need, sessionOnly := strings.CutSuffix(need, needSession)
+		want := who.as != asNobody && allowedOnA(who.as, need) && (!sessionOnly || !who.token)
+		if want == refused {
 			t.Errorf("%s as %s: status %d, want allowed=%v", name, who.name, code, want)
 		}
 	}

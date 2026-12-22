@@ -42,3 +42,24 @@ export const isWecomClient = () => {
   const ua = navigator.userAgent.toLowerCase();
   return ua.includes('wxwork') || ua.includes('wecom');
 };
+
+export type WecomMemberInviteReq = {
+  kb_id: string;
+  /** the member's WeCom userid (shown to them on the login page) */
+  wecom_userid: string;
+  perm: 'full_control' | 'doc_manage' | 'data_operate';
+};
+
+/**
+ * adds a WeCom member to a knowledge base (system administrators, or full
+ * control of that knowledge base); the account is created as a normal user
+ * on the first addition
+ */
+export const postKBWecomMemberInvite = (body: WecomMemberInviteReq) =>
+  httpRequest<{ user_id: string; account: string }>({
+    path: '/api/v1/knowledge_base/user/invite/wecom',
+    method: 'POST',
+    body,
+    type: ContentType.Json,
+    format: 'json',
+  });

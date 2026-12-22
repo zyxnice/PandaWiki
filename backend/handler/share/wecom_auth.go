@@ -197,7 +197,13 @@ func (h *ShareWecomAuthHandler) AdminCallback(c echo.Context) error {
 	loginCode, err := h.usecase.AdminCallback(ctx, c.QueryParam("code"), c.QueryParam("state"))
 	if err != nil {
 		h.logger.Warn("wecom admin login failed", log.Error(err))
-		return c.Redirect(http.StatusFound, target+"?wecom_error="+errorCode(err))
+		q := "?wecom_error=" + errorCode(err)
+		var np *usecase.WecomNotProvisionedError
+		if errors.As(err, &np) {
+			// shown to the member so they can send it to whoever adds them
+			q += "&wecom_userid=" + url.QueryEscape(np.UserID)
+		}
+		return c.Redirect(http.StatusFound, target+q)
 	}
 	return c.Redirect(http.StatusFound, target+"?wecom_code="+url.QueryEscape(loginCode))
 }
@@ -232,6 +238,8 @@ func errorCode(err error) string {
 	switch {
 	case errors.Is(err, usecase.ErrWecomForbidden):
 		return "forbidden"
+	case errors.Is(err, usecase.ErrWecomNotProvisioned):
+		return "not_provisioned"
 	case errors.Is(err, usecase.ErrWecomNotMember):
 		return "not_member"
 	case errors.Is(err, usecase.ErrWecomInvalidState):

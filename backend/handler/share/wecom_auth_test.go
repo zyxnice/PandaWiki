@@ -125,7 +125,7 @@ func (m kbMap) GetKnowledgeBaseByID(_ context.Context, id string) (*domain.Knowl
 	return nil, errors.New("not found")
 }
 
-func newWecomTestServer(t *testing.T) (*echo.Echo, *memStore) {
+func newWecomTestServer(t *testing.T, opts ...func(*usecase.WecomAuthUsecase)) (*echo.Echo, *memStore) {
 	t.Helper()
 	wecomSrv := newFakeWecomServer(t)
 	cfg := &config.Config{Wecom: config.WecomConfig{
@@ -139,6 +139,9 @@ func newWecomTestServer(t *testing.T) (*echo.Echo, *memStore) {
 	uc := usecase.NewWecomAuthUsecaseWith(cfg.Wecom,
 		wecomauth.New("ww1", "1000002", "s", wecomSrv.URL, wecomSrv.Client()),
 		store, &memKV{}, kbs, func(id string) (string, error) { return "jwt-" + id, nil }, logger)
+	for _, opt := range opts {
+		opt(uc)
+	}
 
 	e := echo.New()
 	e.Use(session.Middleware(sessions.NewCookieStore([]byte("0123456789abcdef0123456789abcdef"))))
@@ -332,6 +335,35 @@ func TestWecomAdminLoginHandlers(t *testing.T) {
 	var tok v1.WecomLoginExchangeResp
 	if resp := decodeData(t, rec, &tok); !resp.Success || tok.Token != "jwt-u-boss" {
 		t.Fatalf("exchange = %s", rec.Body.String())
+	}
+}
+
+// noConsoleMembers: no WeCom member has been added to a knowledge base
+type noConsoleMembers struct{}
+
+func (noConsoleMembers) LoginConsoleMember(context.Context, string, string) (*domain.User, int64, error) {
+	return nil, 0, nil
+}
+
+func (noConsoleMembers) AddConsoleMember(context.Context, string, string, string, consts.UserKBPermission) (*domain.User, error) {
+	return nil, errors.New("not used")
+}
+
+// A member who signs in before being added is sent back with their userid,
+// which they give to whoever adds them.
+func TestWecomAdminLoginNotProvisioned(t *testing.T) {
+	e, _ := newWecomTestServer(t, func(uc *usecase.WecomAuthUsecase) {
+		usecase.SetConsoleMemberStoreForTest(uc, noConsoleMembers{})
+	})
+	rec := do(e, http.MethodPost, "/api/v1/user/login/wecom", `{"is_app":false}`, nil, nil)
+	var resp v1.WecomLoginResp
+	decodeData(t, rec, &resp)
+	rec = do(e, http.MethodGet, usecase.WecomAdminCallbackPath+"?code=c-zhangsan&state="+stateFrom(t, resp.URL), "", nil, nil)
+	loc, _ := url.Parse(rec.Header().Get("Location"))
+	q := loc.Query()
+	if rec.Code != http.StatusFound || loc.Host != "wiki-admin.example.com" || q.Get("wecom_code") != "" ||
+		q.Get("wecom_error") != "not_provisioned" || q.Get("wecom_userid") != "zhangsan" {
+		t.Fatalf("callback = %d %s", rec.Code, loc)
 	}
 }
 

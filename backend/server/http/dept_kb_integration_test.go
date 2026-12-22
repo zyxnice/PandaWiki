@@ -7,13 +7,16 @@ import (
 	"context"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,6 +35,7 @@ import (
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/middleware"
 	"github.com/chaitin/panda-wiki/pkg/captcha"
+	"github.com/chaitin/panda-wiki/pkg/wecomauth"
 	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
 	pwhttp "github.com/chaitin/panda-wiki/server/http"
@@ -56,13 +60,23 @@ type deptEnv struct {
 
 	kbA, kbB string
 	users    map[string]string // role name -> user id
-	// members: WeCom userid -> still active in the corp
-	members fakeMembers
+	// members: whether a WeCom member is still active in the corp
+	members *consoleMembers
 }
 
-type fakeMembers map[string]bool
+// consoleMembers is the WeCom membership check of the test console: a fixed
+// answer per userid, or the WeCom usecase once delegate is set.
+type consoleMembers struct {
+	active   map[string]bool
+	delegate middleware.ConsoleMemberChecker
+}
 
-func (f fakeMembers) ConsoleMemberActive(_ context.Context, id string) bool { return f[id] }
+func (m *consoleMembers) ConsoleMemberActive(ctx context.Context, id string) bool {
+	if m.delegate != nil {
+		return m.delegate.ConsoleMemberActive(ctx, id)
+	}
+	return m.active[id]
+}
 
 const (
 	roleAdmin  = "admin"
@@ -108,7 +122,7 @@ func newDeptEnv(t *testing.T) *deptEnv {
 	cfg.Auth.JWT.Secret = "it-secret-" + uuid.NewString()
 
 	env := &deptEnv{t: t, db: db, rdb: rdb, cfg: cfg, logger: logger,
-		kbA: "kb-a-" + uuid.NewString(), kbB: "kb-b-" + uuid.NewString(), users: map[string]string{}, members: fakeMembers{}}
+		kbA: "kb-a-" + uuid.NewString(), kbB: "kb-b-" + uuid.NewString(), users: map[string]string{}, members: &consoleMembers{active: map[string]bool{}}}
 	for _, r := range []string{roleAdmin, roleFull, roleFull2, roleDoc, roleData, roleFullB, roleNoKB} {
 		env.users[r] = uuid.NewString()
 	}
@@ -447,11 +461,11 @@ func TestIntegrationDeptKBAccountRecheck(t *testing.T) {
 	uid := env.addWecomUser(wid)
 	env.must(env.db.Create(&domain.KBUsers{KBId: A, UserId: uid, Perm: consts.UserKBPermissionDocManage, CreatedAt: time.Now()}).Error)
 	env.users["wecom"] = uid
-	env.members[wid] = true
+	env.members.active[wid] = true
 	if r := env.do("wecom", "GET", "/api/v1/knowledge_base/detail?id="+A, ""); !r.Success {
 		t.Fatalf("active WeCom member: %s", r.Body)
 	}
-	env.members[wid] = false
+	env.members.active[wid] = false
 	for _, target := range []string{"/api/v1/user", "/api/v1/knowledge_base/detail?id=" + A} {
 		if r := env.do("wecom", "GET", target, ""); r.Code != http.StatusUnauthorized {
 			t.Errorf("WeCom member who left %s: status %d (%s)", target, r.Code, r.Body)
@@ -550,5 +564,255 @@ func TestIntegrationDeptKBThreePermissions(t *testing.T) {
 	// unknown permissions are refused
 	if r := env.do(roleFull, "PATCH", "/api/v1/knowledge_base/user/update", `{"kb_id":"`+A+`","user_id":"`+env.users[roleNoKB]+`","perm":"admin"}`); r.Success {
 		t.Fatal("unknown permission accepted")
+	}
+}
+
+// fakeWecom is the WeCom API: code "c-<userid>" signs in <userid>; members
+// have a status (1 active, 5 left) or do not exist (60111).
+type fakeWecom struct {
+	mu     sync.Mutex
+	status map[string]int
+}
+
+func (f *fakeWecom) set(id string, status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status[id] = status
+}
+
+func (f *fakeWecom) serve(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		enc := json.NewEncoder(w)
+		switch r.URL.Path {
+		case "/cgi-bin/gettoken":
+			_ = enc.Encode(map[string]any{"errcode": 0, "access_token": "tok", "expires_in": 7200})
+		case "/cgi-bin/auth/getuserinfo":
+			_ = enc.Encode(map[string]any{"errcode": 0, "userid": strings.TrimPrefix(q.Get("code"), "c-")})
+		case "/cgi-bin/user/get":
+			f.mu.Lock()
+			st, ok := f.status[q.Get("userid")]
+			f.mu.Unlock()
+			if !ok {
+				_ = enc.Encode(map[string]any{"errcode": 60111, "errmsg": "userid not found"})
+				return
+			}
+			_ = enc.Encode(map[string]any{"errcode": 0, "userid": q.Get("userid"), "name": "成员" + q.Get("userid"), "department": []int{1}, "status": st})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+type deptKV struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+func (m *deptKV) Put(_ context.Context, k, v string, _ time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.m[k] = v
+	return nil
+}
+
+func (m *deptKV) Take(_ context.Context, k string) (string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.m[k]
+	delete(m.m, k)
+	return v, ok, nil
+}
+
+// TestIntegrationDeptKBWecomLogin: WeCom login to the admin console for the
+// administrators of WECOM_ADMIN_USERIDS (unchanged), members added to a
+// knowledge base (normal users, only their knowledge bases), members not
+// added (refused, no account), removed members, members who left the corp,
+// and an administrator removed from the list.
+func TestIntegrationDeptKBWecomLogin(t *testing.T) {
+	env := newDeptEnv(t)
+	A, B := env.kbA, env.kbB
+	suffix := strings.ToLower(uuid.NewString()[:8])
+	boss, zhang, li, ghost := "itboss"+suffix, "itzhang"+suffix, "itli"+suffix, "itghost"+suffix
+	wc := &fakeWecom{status: map[string]int{boss: 1, zhang: 1, li: 1}}
+	srv := wc.serve(t)
+	t.Cleanup(func() {
+		var ids []string
+		env.db.Model(&domain.User{}).Where("account IN ?", []string{"wecom:" + boss, "wecom:" + zhang, "wecom:" + li, "wecom:" + ghost}).Pluck("id", &ids)
+		env.db.Where("user_id IN ?", ids).Delete(&domain.KBUsers{})
+		env.db.Where("user_id IN ?", ids).Delete(&domain.UserIdentity{})
+		env.db.Where("id IN ?", ids).Delete(&domain.User{})
+	})
+
+	wcfg := config.WecomConfig{CorpID: "ww1", AgentID: "1000002", Secret: "s", CallbackBaseURL: "https://wiki.it.example",
+		AdminConsoleURL: "https://admin.it.example", AdminUserIDs: []string{boss}}
+	userUsecase, err := usecase.NewUserUsecase(pgrepo.NewUserRepository(env.db, env.logger), env.logger, env.cfg)
+	env.must(err)
+	newUC := func(cfg config.WecomConfig) *usecase.WecomAuthUsecase {
+		repo := pgrepo.NewWecomAuthRepo(env.db, env.logger)
+		uc := usecase.NewWecomAuthUsecaseWith(cfg, wecomauth.New("ww1", "1000002", "s", srv.URL, srv.Client()),
+			repo, &deptKV{m: map[string]string{}}, pgrepo.NewKnowledgeBaseRepository(env.db, env.cfg, env.logger, nil),
+			userUsecase.GenerateToken, env.logger)
+		usecase.SetConsoleMemberStoreForTest(uc, repo)
+		return uc
+	}
+	uc := newUC(wcfg)
+	env.members.delegate = uc
+	v1.NewWecomLoginHandler(env.e, env.base, env.logger, uc)
+
+	ctx := context.Background()
+	login := func(uc *usecase.WecomAuthUsecase, id string) (string, error) {
+		u, err := uc.AdminAuthURL(ctx, "nonce", false)
+		env.must(err)
+		pu, err := url.Parse(u)
+		env.must(err)
+		code, err := uc.AdminCallback(ctx, "c-"+id, pu.Query().Get("state"))
+		if err != nil {
+			return "", err
+		}
+		return uc.AdminExchange(ctx, code, "nonce")
+	}
+	account := func(id string) *domain.User {
+		var u domain.User
+		if err := env.db.Where("account = ?", "wecom:"+id).First(&u).Error; err != nil {
+			return nil
+		}
+		return &u
+	}
+	kbIDs := func(tok string) []string {
+		r := env.doBearer(tok, "GET", "/api/v1/knowledge_base/list", "")
+		if !r.Success {
+			t.Fatalf("list: %s", r.Body)
+		}
+		var items []domain.KnowledgeBaseListItem
+		env.must(json.Unmarshal(r.Data, &items))
+		var ids []string
+		for _, it := range items {
+			if it.ID == A || it.ID == B {
+				ids = append(ids, it.ID)
+			}
+		}
+		return ids
+	}
+	invite := func(by, kb, id, perm string) deptResp {
+		return env.do(by, "POST", "/api/v1/knowledge_base/user/invite/wecom", `{"kb_id":"`+kb+`","wecom_userid":"`+id+`","perm":"`+perm+`"}`)
+	}
+
+	// administrator in the list: unchanged, sees everything
+	tok, err := login(uc, boss)
+	if err != nil {
+		t.Fatalf("admin login: %v", err)
+	}
+	if u := account(boss); u == nil || u.Role != consts.UserRoleAdmin {
+		t.Fatalf("admin account: %+v", u)
+	}
+	if got := kbIDs(tok); len(got) != 2 {
+		t.Fatalf("admin sees %v", got)
+	}
+
+	// not added: refused with the userid, no account
+	_, err = login(uc, zhang)
+	var np *usecase.WecomNotProvisionedError
+	if !errors.As(err, &np) || np.UserID != zhang {
+		t.Fatalf("member not added: %v", err)
+	}
+	if account(zhang) != nil {
+		t.Fatal("account created for a member who was not added")
+	}
+
+	// who may add whom
+	for _, c := range []struct {
+		by, kb, id, perm string
+		code             int
+		ok               bool
+	}{
+		{roleDoc, A, zhang, "doc_manage", http.StatusForbidden, false},   // not full control
+		{roleData, A, zhang, "doc_manage", http.StatusForbidden, false},  // not full control
+		{roleFullB, A, zhang, "doc_manage", http.StatusForbidden, false}, // another knowledge base
+		{roleFull, B, zhang, "doc_manage", http.StatusForbidden, false},  // another knowledge base
+		{roleFull, A, boss, "doc_manage", http.StatusOK, false},          // a system administrator
+		{roleFull, A, ghost, "doc_manage", http.StatusOK, false},         // not in the corp
+		{roleFull, A, "bad id", "doc_manage", http.StatusOK, false},      // not a userid
+		{roleFull, A, zhang, "admin", http.StatusOK, false},              // not a permission
+		{roleFull, A, strings.ToUpper(zhang), "doc_manage", http.StatusOK, true},
+		{roleFull, A, zhang, "doc_manage", http.StatusOK, false}, // already a member
+	} {
+		r := invite(c.by, c.kb, c.id, c.perm)
+		if r.Code != c.code || r.Success != c.ok {
+			t.Errorf("%s adds %s to %s: status %d success %v (%s)", c.by, c.id, c.kb, r.Code, r.Success, r.Body)
+		}
+	}
+	if account(ghost) != nil {
+		t.Fatal("account created for a userid not in the corp")
+	}
+	if u := account(boss); u == nil || u.Role != consts.UserRoleAdmin {
+		t.Fatalf("admin account after invitation attempt: %+v", u)
+	}
+
+	// added: a normal user who sees only A
+	tok, err = login(uc, zhang)
+	if err != nil {
+		t.Fatalf("added member login: %v", err)
+	}
+	if u := account(zhang); u == nil || u.Role != consts.UserRoleUser {
+		t.Fatalf("member account: %+v", u)
+	}
+	if got := kbIDs(tok); len(got) != 1 || got[0] != A {
+		t.Fatalf("member sees %v", got)
+	}
+	if r := env.doBearer(tok, "GET", "/api/v1/app/detail?kb_id="+A+"&type=1", ""); !r.Success {
+		t.Errorf("member reading A: %s", r.Body)
+	}
+	if r := env.doBearer(tok, "GET", "/api/v1/app/detail?kb_id="+B+"&type=1", ""); r.Code != http.StatusForbidden {
+		t.Errorf("member reading B: status %d", r.Code)
+	}
+	if r := env.doBearer(tok, "GET", "/api/v1/knowledge_base/user/list?kb_id="+A, ""); r.Code != http.StatusForbidden {
+		t.Errorf("document manager listing members: status %d", r.Code)
+	}
+
+	// removed from A: the token loses A at once, a new login is refused
+	zid := account(zhang).ID
+	if r := env.do(roleFull, "DELETE", "/api/v1/knowledge_base/user/delete?kb_id="+A+"&user_id="+zid, ""); !r.Success {
+		t.Fatalf("remove: %s", r.Body)
+	}
+	if got := kbIDs(tok); len(got) != 0 {
+		t.Errorf("removed member sees %v", got)
+	}
+	if r := env.doBearer(tok, "GET", "/api/v1/app/detail?kb_id="+A+"&type=1", ""); r.Code != http.StatusForbidden {
+		t.Errorf("removed member reading A: status %d", r.Code)
+	}
+	if _, err := login(uc, zhang); !errors.Is(err, usecase.ErrWecomNotProvisioned) {
+		t.Errorf("removed member login: %v", err)
+	}
+
+	// left the corp: the token stops working, a new login is refused
+	if r := invite(roleFull, A, li, "data_operate"); !r.Success {
+		t.Fatalf("add li: %s", r.Body)
+	}
+	tokLi, err := login(uc, li)
+	if err != nil {
+		t.Fatalf("li login: %v", err)
+	}
+	wc.set(li, 5)
+	if r := env.doBearer(tokLi, "GET", "/api/v1/user", ""); r.Code != http.StatusUnauthorized {
+		t.Errorf("member who left: status %d", r.Code)
+	}
+	if _, err := login(uc, li); !errors.Is(err, usecase.ErrWecomForbidden) {
+		t.Errorf("login of a member who left: %v", err)
+	}
+
+	// administrator removed from the list: demoted, and refused without a
+	// knowledge base
+	cfg2 := wcfg
+	cfg2.AdminUserIDs = []string{"someone-else"}
+	uc2 := newUC(cfg2)
+	if _, err := login(uc2, boss); !errors.Is(err, usecase.ErrWecomNotProvisioned) {
+		t.Errorf("former admin login: %v", err)
+	}
+	if u := account(boss); u == nil || u.Role != consts.UserRoleUser {
+		t.Errorf("former admin account: %+v", u)
 	}
 }

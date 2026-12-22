@@ -1,8 +1,20 @@
-import { Box, Tooltip, Stack, Select, MenuItem, Radio } from '@mui/material';
+import {
+  Box,
+  Tooltip,
+  Stack,
+  Select,
+  MenuItem,
+  Radio,
+  RadioGroup,
+  FormControlLabel,
+  TextField,
+} from '@mui/material';
 import { getApiV1UserList } from '@/request/User';
 import { postApiV1KnowledgeBaseUserInvite } from '@/request/KnowledgeBase';
+import { getWecomLoginConfig, postKBWecomMemberInvite } from '@/request/wecom';
 import {
   ConstsUserKBPermission,
+  ConstsUserRole,
   V1KBUserInviteReq,
   V1UserListItemResp,
 } from '@/request/types';
@@ -25,8 +37,18 @@ interface AddRoleProps {
   selectedIds: string[];
 }
 
+// "企业微信成员": the member's WeCom userid, which the login page shows to a
+// member who signed in before being added; "已有账号": the account list,
+// which only system administrators can read
+type AddMode = 'wecom' | 'account';
+
 const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
-  const { kb_id } = useAppSelector(state => state.config);
+  const { kb_id, user } = useAppSelector(state => state.config);
+  const isAdmin = user.role === ConstsUserRole.UserRoleAdmin;
+  const [wecomEnabled, setWecomEnabled] = useState(false);
+  const [mode, setMode] = useState<AddMode>('account');
+  const [wecomUserId, setWecomUserId] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [list, setList] = useState<V1UserListItemResp[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<string>('');
@@ -93,6 +115,21 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
   };
 
   const onSubmit = () => {
+    if (mode === 'wecom') {
+      const id = wecomUserId.trim();
+      if (!id) {
+        message.error('请填写企业微信账号');
+        return;
+      }
+      setSubmitting(true);
+      postKBWecomMemberInvite({ kb_id, wecom_userid: id, perm })
+        .then(() => {
+          onOk();
+          message.success('添加成功，对方用企业微信登录后台即可');
+        })
+        .finally(() => setSubmitting(false));
+      return;
+    }
     if (!selectedRowKeys) {
       message.error('请选择用户');
       return;
@@ -109,14 +146,23 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
 
   useEffect(() => {
     if (open) {
-      getData();
+      if (isAdmin) getData();
+      getWecomLoginConfig()
+        .then(res => {
+          const enabled = !!res?.admin_enabled;
+          setWecomEnabled(enabled);
+          if (enabled) setMode('wecom');
+        })
+        .catch(() => setWecomEnabled(false));
     } else {
       setSelectedRowKeys('');
+      setWecomUserId('');
+      setMode('account');
       setPerm(
         ConstsUserKBPermission.UserKBPermissionFullControl as V1KBUserInviteReq['perm'],
       );
     }
-  }, [open]);
+  }, [open, isAdmin]);
 
   // three member permissions: implemented by this repository (see
   // IMPLEMENTED_FEATURES), not tied to the license edition
@@ -128,73 +174,112 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
       open={open}
       onCancel={onCancel}
       onOk={onSubmit}
+      okButtonProps={{ loading: submitting }}
       width={800}
     >
-      <Card
-        sx={{
-          py: 2,
-          border: '1px solid',
-          borderColor: 'divider',
-        }}
-      >
-        <Table
-          columns={columns}
-          dataSource={list}
-          rowKey='id'
-          size='small'
-          updateScrollTop={false}
+      {isAdmin && wecomEnabled && (
+        <RadioGroup
+          row
+          value={mode}
+          onChange={e => setMode(e.target.value as AddMode)}
+          sx={{ mb: 2 }}
+        >
+          <FormControlLabel
+            value='wecom'
+            control={<Radio size='small' />}
+            label='企业微信成员'
+          />
+          <FormControlLabel
+            value='account'
+            control={<Radio size='small' />}
+            label='已有账号'
+          />
+        </RadioGroup>
+      )}
+      {mode === 'wecom' && (
+        <FormItem label='企业微信账号'>
+          <TextField
+            fullWidth
+            autoFocus
+            value={wecomUserId}
+            onChange={e => setWecomUserId(e.target.value)}
+            placeholder='例如 zhangsan'
+            helperText='即企业微信通讯录里的“账号”。对方用企业微信登录后台被拒时，页面上会显示这个账号，让对方发给你即可。添加后对方以普通用户身份登录，只能看到被添加的知识库。'
+          />
+        </FormItem>
+      )}
+      {mode === 'account' && !isAdmin && (
+        <Box sx={{ fontSize: 14, color: 'text.secondary', py: 2 }}>
+          企业微信登录未开启，请联系系统管理员添加成员。
+        </Box>
+      )}
+      {mode === 'account' && isAdmin && (
+        <Card
           sx={{
-            '.MuiTableContainer-root': {
-              maxHeight: 'calc(100vh - 370px)',
-              minHeight: 200,
-            },
-            '& .MuiTableCell-root': {
-              height: 40,
-              '&:first-of-type': {
-                pl: 2,
-              },
-            },
-            '.MuiTableHead-root .cx-selection-column .MuiCheckbox-root': {
-              visibility: 'hidden',
-            },
+            py: 2,
+            border: '1px solid',
+            borderColor: 'divider',
           }}
-          pagination={false}
-          // rowSelection={{
-          //   hideSelectAll: true,
-          //   selectedRowKeys: selectedRowKeys,
-          //   getCheckboxProps: (record: V1UserListItemResp) => {
-          //     return {
-          //       disabled:
-          //         selectedRowKeys.length > 0
-          //           ? !selectedRowKeys.includes(record.id!)
-          //           : false,
-          //     };
-          //   },
-          //   // @ts-expect-error 类型错误
-          //   onChange: (selectedRowKeys: string[]) => {
-          //     setSelectedRowKeys(selectedRowKeys);
-          //   },
-          // }}
-          renderEmpty={
-            loading ? (
-              <Box></Box>
-            ) : (
-              <Stack alignItems={'center'}>
-                <img src={NoData} width={150} />
-                <Box
-                  sx={{
-                    fontSize: 12,
-                    lineHeight: '20px',
-                    color: 'text.tertiary',
-                  }}
-                >
-                  暂无数据
-                </Box>
-              </Stack>
-            )
-          }
-        />
-      </Card>
+        >
+          <Table
+            columns={columns}
+            dataSource={list}
+            rowKey='id'
+            size='small'
+            updateScrollTop={false}
+            sx={{
+              '.MuiTableContainer-root': {
+                maxHeight: 'calc(100vh - 370px)',
+                minHeight: 200,
+              },
+              '& .MuiTableCell-root': {
+                height: 40,
+                '&:first-of-type': {
+                  pl: 2,
+                },
+              },
+              '.MuiTableHead-root .cx-selection-column .MuiCheckbox-root': {
+                visibility: 'hidden',
+              },
+            }}
+            pagination={false}
+            // rowSelection={{
+            //   hideSelectAll: true,
+            //   selectedRowKeys: selectedRowKeys,
+            //   getCheckboxProps: (record: V1UserListItemResp) => {
+            //     return {
+            //       disabled:
+            //         selectedRowKeys.length > 0
+            //           ? !selectedRowKeys.includes(record.id!)
+            //           : false,
+            //     };
+            //   },
+            //   // @ts-expect-error 类型错误
+            //   onChange: (selectedRowKeys: string[]) => {
+            //     setSelectedRowKeys(selectedRowKeys);
+            //   },
+            // }}
+            renderEmpty={
+              loading ? (
+                <Box></Box>
+              ) : (
+                <Stack alignItems={'center'}>
+                  <img src={NoData} width={150} />
+                  <Box
+                    sx={{
+                      fontSize: 12,
+                      lineHeight: '20px',
+                      color: 'text.tertiary',
+                    }}
+                  >
+                    暂无数据
+                  </Box>
+                </Stack>
+              )
+            }
+          />
+        </Card>
+      )}
       <FormItem
         label={
           <Stack

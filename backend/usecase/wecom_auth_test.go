@@ -14,6 +14,7 @@ import (
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/pkg/wecomauth"
+	"github.com/chaitin/panda-wiki/repo/pg"
 )
 
 // ---- fakes ----
@@ -596,5 +597,159 @@ func TestWecomConsoleMemberActive(t *testing.T) {
 	off, _, _ := newTestWecomUsecase(t, config.WecomConfig{})
 	if off.ConsoleMemberActive(ctx, "boss") {
 		t.Fatal("accepted with WeCom switched off")
+	}
+}
+
+// fakeMembers keeps console accounts of members who are not administrators.
+type fakeMembers struct {
+	users map[string]*domain.User            // wecom userid -> account
+	kbs   map[string]consts.UserKBPermission // account id|kb -> perm
+}
+
+func newFakeMembers() *fakeMembers {
+	return &fakeMembers{users: map[string]*domain.User{}, kbs: map[string]consts.UserKBPermission{}}
+}
+
+func (f *fakeMembers) LoginConsoleMember(_ context.Context, id, _ string) (*domain.User, int64, error) {
+	u, ok := f.users[id]
+	if !ok {
+		return nil, 0, nil
+	}
+	u.Role = consts.UserRoleUser
+	var n int64
+	for k := range f.kbs {
+		if strings.HasPrefix(k, u.ID+"|") {
+			n++
+		}
+	}
+	return u, n, nil
+}
+
+func (f *fakeMembers) AddConsoleMember(_ context.Context, id, _, kbID string, perm consts.UserKBPermission) (*domain.User, error) {
+	u, ok := f.users[id]
+	if !ok {
+		u = &domain.User{ID: "uid-" + id, Account: "wecom:" + id, Role: consts.UserRoleUser}
+		f.users[id] = u
+	}
+	if u.Role == consts.UserRoleAdmin {
+		return nil, pg.ErrConsoleUserIsAdmin
+	}
+	if _, ok := f.kbs[u.ID+"|"+kbID]; ok {
+		return nil, pg.ErrKBMemberExists
+	}
+	f.kbs[u.ID+"|"+kbID] = perm
+	return u, nil
+}
+
+func adminLogin(t *testing.T, u *WecomAuthUsecase, code string) (string, error) {
+	t.Helper()
+	ctx := context.Background()
+	authURL, err := u.AdminAuthURL(ctx, "nonce", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc, err := u.AdminCallback(ctx, code, stateOf(t, authURL))
+	if err != nil {
+		return "", err
+	}
+	return u.AdminExchange(ctx, lc, "nonce")
+}
+
+// Members outside WECOM_ADMIN_USERIDS sign in only after being added to a
+// knowledge base, as normal users; nobody else gets an account.
+func TestWecomConsoleMemberLogin(t *testing.T) {
+	u, api, store := newTestWecomUsecase(t, testWecomConfig())
+	members := newFakeMembers()
+	SetConsoleMemberStoreForTest(u, members)
+	ctx := context.Background()
+
+	// not added yet: refused with the userid, nothing created
+	_, err := adminLogin(t, u, "c-zhang")
+	var np *WecomNotProvisionedError
+	if !errors.As(err, &np) || np.UserID != "zhangsan" || !errors.Is(err, ErrWecomNotProvisioned) {
+		t.Fatalf("not added: err = %v", err)
+	}
+	if len(members.users) != 0 || len(store.users) != 0 {
+		t.Fatal("account created for a member who was not added")
+	}
+
+	// added by a knowledge base owner: signs in as a normal user
+	user, err := u.InviteConsoleMember(ctx, "kb-a", "ZhangSan", consts.UserKBPermissionDocManage)
+	if err != nil || user.Role != consts.UserRoleUser || user.Account != "wecom:zhangsan" {
+		t.Fatalf("invite: %+v, %v", user, err)
+	}
+	tok, err := adminLogin(t, u, "c-zhang")
+	if err != nil || tok != "jwt-for-uid-zhangsan" {
+		t.Fatalf("added member login: %q, %v", tok, err)
+	}
+	if store.users["zhangsan"] != nil {
+		t.Fatal("the administrator path was used for a normal member")
+	}
+
+	// an account that was an administrator is demoted on login
+	members.users["zhangsan"].Role = consts.UserRoleAdmin
+	if _, err := adminLogin(t, u, "c-zhang"); err != nil || members.users["zhangsan"].Role != consts.UserRoleUser {
+		t.Fatalf("demotion on login: role %q, %v", members.users["zhangsan"].Role, err)
+	}
+
+	// removed from every knowledge base: refused again
+	delete(members.kbs, "uid-zhangsan|kb-a")
+	if _, err := adminLogin(t, u, "c-zhang"); !errors.Is(err, ErrWecomNotProvisioned) {
+		t.Fatalf("removed member: %v", err)
+	}
+
+	// left the corp: refused before anything else
+	if _, err := adminLogin(t, u, "c-quit"); !errors.Is(err, ErrWecomForbidden) {
+		t.Fatalf("member who left: %v", err)
+	}
+
+	// administrators keep their path and role
+	if tok, err := adminLogin(t, u, "c-boss"); err != nil || tok != "jwt-for-uid-boss" || store.users["boss"].Role != consts.UserRoleAdmin {
+		t.Fatalf("admin login: %q, %v", tok, err)
+	}
+	_ = api
+}
+
+func TestWecomInviteConsoleMember(t *testing.T) {
+	u, _, _ := newTestWecomUsecase(t, testWecomConfig())
+	members := newFakeMembers()
+	SetConsoleMemberStoreForTest(u, members)
+	ctx := context.Background()
+	full := consts.UserKBPermissionFullControl
+
+	for _, tc := range []struct {
+		id   string
+		want error
+	}{
+		{"", ErrWecomInvalidUserID},
+		{"bad id", ErrWecomInvalidUserID},
+		{"boss", ErrWecomMemberIsAdmin},
+		{"quit", ErrWecomMemberInactive},
+		{"ghost", ErrWecomMemberInactive},
+	} {
+		if _, err := u.InviteConsoleMember(ctx, "kb-a", tc.id, full); !errors.Is(err, tc.want) {
+			t.Errorf("%q: err = %v, want %v", tc.id, err, tc.want)
+		}
+	}
+	if len(members.users) != 0 {
+		t.Fatal("account created by a refused invitation")
+	}
+	if _, err := u.InviteConsoleMember(ctx, "kb-a", "lisi", full); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.InviteConsoleMember(ctx, "kb-a", "lisi", full); !errors.Is(err, ErrWecomMemberExists) {
+		t.Fatalf("second invitation: %v", err)
+	}
+	if _, err := u.InviteConsoleMember(ctx, "kb-b", "lisi", full); err != nil {
+		t.Fatalf("second knowledge base: %v", err)
+	}
+
+	// without WeCom login to the admin console there is nothing to invite to
+	cfg := testWecomConfig()
+	cfg.AdminUserIDs = nil
+	off, _, _ := newTestWecomUsecase(t, cfg)
+	SetConsoleMemberStoreForTest(off, newFakeMembers())
+	if _, err := off.InviteConsoleMember(ctx, "kb-a", "lisi", full); !errors.Is(err, ErrWecomAdminDisabled) {
+		t.Fatalf("admin login disabled: %v", err)
 	}
 }

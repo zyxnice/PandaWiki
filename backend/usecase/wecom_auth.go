@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -51,7 +52,35 @@ var (
 	ErrWecomInvalidState    = errors.New("登录已过期，请重新登录")
 	ErrWecomForbidden       = errors.New("你没有访问权限，请联系管理员")
 	ErrWecomNotMember       = errors.New("仅限本企业成员登录")
+	// ErrWecomNotProvisioned: a member of the corp who is neither a system
+	// administrator nor a member of any knowledge base (see
+	// WecomNotProvisionedError for the userid)
+	ErrWecomNotProvisioned = errors.New("你还没有被添加到任何知识库，请联系系统管理员或知识库负责人开通")
+	// errors of InviteConsoleMember
+	ErrWecomInvalidUserID  = errors.New("企业微信账号格式不对，应为成员在企业微信里的“账号”（userid）")
+	ErrWecomMemberInactive = errors.New("企业微信里找不到这个账号，或该成员已离职、被禁用")
+	ErrWecomMemberIsAdmin  = errors.New("该成员是系统管理员，已能管理所有知识库，无需添加")
+	ErrWecomMemberExists   = errors.New("该成员已经在这个知识库里")
 )
+
+// WecomNotProvisionedError is ErrWecomNotProvisioned with the WeCom userid of
+// the member, which the login page shows so they can send it to whoever adds
+// them.
+type WecomNotProvisionedError struct{ UserID string }
+
+func (e *WecomNotProvisionedError) Error() string { return ErrWecomNotProvisioned.Error() }
+func (e *WecomNotProvisionedError) Unwrap() error { return ErrWecomNotProvisioned }
+
+// consoleMemberStore keeps the admin-console accounts of WeCom members who
+// are not system administrators (repo.pg.WecomAuthRepo).
+type consoleMemberStore interface {
+	LoginConsoleMember(ctx context.Context, wecomUserID, name string) (*domain.User, int64, error)
+	AddConsoleMember(ctx context.Context, wecomUserID, name, kbID string, perm consts.UserKBPermission) (*domain.User, error)
+}
+
+// wecomUserIDRe: what a WeCom userid may contain (letters, digits, and
+// _ - . @; at most 64 characters).
+var wecomUserIDRe = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
 
 type wecomAPI interface {
 	AuthorizeURL(redirectURI, state string, inApp bool) string
@@ -114,14 +143,17 @@ type wecomLoginCode struct {
 // WecomAuthUsecase implements WeCom (企业微信) OAuth login for knowledge-base
 // access and for the admin console.
 type WecomAuthUsecase struct {
-	cfg    config.WecomConfig
-	api    wecomAPI
-	store  wecomAuthStore
-	kv     oneTimeStore
-	kbs    knowledgeBaseLookup
-	sign   func(userID string) (string, error)
-	logger *log.Logger
-	now    func() time.Time
+	cfg   config.WecomConfig
+	api   wecomAPI
+	store wecomAuthStore
+	kv    oneTimeStore
+	kbs   knowledgeBaseLookup
+	// members: accounts of members who are not system administrators; nil
+	// refuses them (only WECOM_ADMIN_USERIDS can sign in)
+	members consoleMemberStore
+	sign    func(userID string) (string, error)
+	logger  *log.Logger
+	now     func() time.Time
 	// passwordLogin: account/password login to the admin console is on
 	// (ADMIN_PASSWORD_LOGIN)
 	passwordLogin bool
@@ -167,6 +199,7 @@ func NewWecomAuthUsecase(
 	u := newWecomAuthUsecase(w, wecomauth.New(w.CorpID, w.AgentID, w.Secret, "", nil),
 		repo, redisOneTimeStore{c: cache}, kbRepo, userUsecase.GenerateToken, logger)
 	u.passwordLogin = !cfg.Auth.PasswordLoginDisabled
+	u.members = repo
 	if w.Enabled() {
 		u.logger.Info("wecom sso enabled",
 			log.String("corp_id", w.CorpID), log.String("agent_id", w.AgentID),
@@ -350,17 +383,24 @@ func (u *WecomAuthUsecase) AdminCallback(ctx context.Context, code, state string
 		return "", err
 	}
 	userID := member.UserID
-	if !slices.Contains(u.cfg.AdminUserIDs, userID) {
-		u.logger.Warn("wecom admin login rejected: not in WECOM_ADMIN_USERIDS", log.String("userid", userID))
-		return "", ErrWecomForbidden
-	}
 	name := member.Name
 	if name == "" {
 		name = userID
 	}
-	user, err := u.store.UpsertConsoleUser(ctx, userID, name, consts.UserRoleAdmin)
-	if err != nil {
-		return "", fmt.Errorf("upsert console user: %w", err)
+	var user *domain.User
+	if slices.Contains(u.cfg.AdminUserIDs, userID) {
+		// WECOM_ADMIN_USERIDS alone makes system administrators
+		user, err = u.store.UpsertConsoleUser(ctx, userID, name, consts.UserRoleAdmin)
+		if err != nil {
+			return "", fmt.Errorf("upsert console user: %w", err)
+		}
+	} else {
+		// everybody else signs in only after being added to a knowledge
+		// base (InviteConsoleMember), always as role "user"
+		user, err = u.loginMember(ctx, userID, name)
+		if err != nil {
+			return "", err
+		}
 	}
 	loginCode, err := randomToken()
 	if err != nil {
@@ -372,6 +412,66 @@ func (u *WecomAuthUsecase) AdminCallback(ctx context.Context, code, state string
 	}
 	u.logger.Info("wecom admin login", log.String("userid", userID), log.String("user_id", user.ID))
 	return loginCode, nil
+}
+
+// loginMember returns the account of a member who is not a system
+// administrator: one added to a knowledge base before. Nothing is created.
+func (u *WecomAuthUsecase) loginMember(ctx context.Context, userID, name string) (*domain.User, error) {
+	if u.members == nil {
+		u.logger.Warn("wecom admin login rejected: not in WECOM_ADMIN_USERIDS", log.String("userid", userID))
+		return nil, ErrWecomForbidden
+	}
+	user, kbs, err := u.members.LoginConsoleMember(ctx, userID, name)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil || kbs == 0 {
+		u.logger.Warn("wecom console login rejected: not a member of any knowledge base", log.String("userid", userID))
+		return nil, &WecomNotProvisionedError{UserID: userID}
+	}
+	return user, nil
+}
+
+// InviteConsoleMember adds a member of the corp, by WeCom userid, to a
+// knowledge base with perm; they can then sign in to the admin console with
+// WeCom and see only the knowledge bases they are a member of. The caller
+// has full control of the knowledge base (checked by the route). The
+// member must be active in WeCom; system administrators (WECOM_ADMIN_USERIDS)
+// are refused, they manage every knowledge base already. The account
+// "wecom:<userid>" is created with role "user" when it does not exist yet.
+func (u *WecomAuthUsecase) InviteConsoleMember(ctx context.Context, kbID, wecomUserID string, perm consts.UserKBPermission) (*domain.User, error) {
+	if !u.AdminEnabled() || u.members == nil {
+		return nil, ErrWecomAdminDisabled
+	}
+	userID := normalizeUserID(wecomUserID)
+	if !wecomUserIDRe.MatchString(userID) {
+		return nil, ErrWecomInvalidUserID
+	}
+	if slices.Contains(u.cfg.AdminUserIDs, userID) {
+		return nil, ErrWecomMemberIsAdmin
+	}
+	member, err := u.activeMember(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("get wecom user: %w", err)
+	}
+	if member == nil {
+		return nil, ErrWecomMemberInactive
+	}
+	name := member.Name
+	if name == "" {
+		name = userID
+	}
+	user, err := u.members.AddConsoleMember(ctx, userID, name, kbID, perm)
+	switch {
+	case errors.Is(err, pg.ErrConsoleUserIsAdmin):
+		return nil, ErrWecomMemberIsAdmin
+	case errors.Is(err, pg.ErrKBMemberExists):
+		return nil, ErrWecomMemberExists
+	case err != nil:
+		return nil, err
+	}
+	u.logger.Info("wecom member added to knowledge base", log.String("kb_id", kbID), log.String("userid", userID), log.String("perm", string(perm)))
+	return user, nil
 }
 
 // AdminExchange trades a single-use login code for an admin-console JWT.

@@ -51,6 +51,18 @@ var mcpTokenLen = len(MCPTokenPrefix) + base64.RawURLEncoding.EncodedLen(mcpToke
 // permission). The reason is logged, not returned.
 var ErrMCPTokenRefused = errors.New("mcp token refused")
 
+// MCPTokenRefusedError is ErrMCPTokenRefused for a token that exists: whose
+// it is and why it was refused (for the audit log).
+type MCPTokenRefusedError struct {
+	Refusal domain.MCPKeyRefusal
+}
+
+func (e *MCPTokenRefusedError) Error() string {
+	return ErrMCPTokenRefused.Error() + ": " + e.Refusal.Reason
+}
+
+func (e *MCPTokenRefusedError) Is(target error) bool { return target == ErrMCPTokenRefused }
+
 // IsMCPToken reports whether s looks like an MCP token (by its prefix).
 func IsMCPToken(s string) bool { return strings.HasPrefix(s, MCPTokenPrefix) }
 
@@ -216,34 +228,32 @@ func (u *MCPTokenUsecase) Authenticate(ctx context.Context, raw string) (*domain
 	if err != nil {
 		return nil, err
 	}
-	refuse := func(reason string) (*domain.MCPToken, error) {
-		attrs := []any{log.String("reason", reason)}
-		if row != nil {
-			attrs = append(attrs, log.String("id", row.ID), log.String("user_id", row.UserID), log.String("kb_id", row.KBID))
-		}
-		u.logger.Info("mcp token refused", attrs...)
+	if row == nil {
+		u.logger.Info("mcp token refused", log.String("reason", "unknown token"))
 		return nil, ErrMCPTokenRefused
 	}
-	if row == nil {
-		return refuse("unknown token")
+	refuse := func(reason, code string) (*domain.MCPToken, error) {
+		u.logger.Info("mcp token refused", log.String("reason", reason),
+			log.String("id", row.ID), log.String("user_id", row.UserID), log.String("kb_id", row.KBID))
+		return nil, &MCPTokenRefusedError{Refusal: domain.MCPKeyRefusal{TokenID: row.ID, UserID: row.UserID, KBID: row.KBID, Reason: code}}
 	}
 	switch row.Status(u.now()) {
 	case domain.MCPTokenStatusRevoked:
-		return refuse("revoked")
+		return refuse("revoked", domain.MCPAuditReasonTokenRevoked)
 	case domain.MCPTokenStatusExpired:
-		return refuse("expired")
+		return refuse("expired", domain.MCPAuditReasonTokenExpired)
 	}
 	if !row.UserFound {
-		return refuse("account deleted")
+		return refuse("account deleted", domain.MCPAuditReasonAccountInactive)
 	}
 	if !row.KBFound {
-		return refuse("knowledge base deleted")
+		return refuse("knowledge base deleted", domain.MCPAuditReasonKBDeleted)
 	}
 	if !domain.MCPTokenGrantable(row.Permission) {
-		return refuse("permission not grantable")
+		return refuse("permission not grantable", domain.MCPAuditReasonNoPermission)
 	}
 	if row.UserRole != consts.UserRoleAdmin && !domain.KBPermCovers(row.KBPerm, row.Permission) {
-		return refuse("creator lacks the permission")
+		return refuse("creator lacks the permission", domain.MCPAuditReasonNoPermission)
 	}
 	t := row.MCPToken
 	return &t, nil

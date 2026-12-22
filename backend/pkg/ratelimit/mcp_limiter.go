@@ -44,14 +44,26 @@ type MCPLimiter struct {
 	limits MCPLimits
 	logger *log.Logger
 	now    func() time.Time
+	// timeout bounds each Redis call (MCPRedisTimeout)
+	timeout time.Duration
 }
 
+// MCPRedisTimeout bounds each Redis call of the limiter. The Redis client
+// is shared with every other feature and waits seconds for an answer
+// (read timeout, retries); a request of the MCP endpoint holds a
+// concurrency slot meanwhile, so the limiter gives up much sooner: a call
+// then goes through, a write is refused.
+const MCPRedisTimeout = 500 * time.Millisecond
+
 func NewMCPLimiter(c *cache.Cache, limits MCPLimits, logger *log.Logger) *MCPLimiter {
-	return &MCPLimiter{cache: c, limits: limits, logger: logger.WithModule("ratelimit.mcp"), now: time.Now}
+	return &MCPLimiter{cache: c, limits: limits, logger: logger.WithModule("ratelimit.mcp"), now: time.Now, timeout: MCPRedisTimeout}
 }
 
 // SetClock replaces the clock (tests).
 func (l *MCPLimiter) SetClock(now func() time.Time) { l.now = now }
+
+// SetTimeout replaces MCPRedisTimeout (tests).
+func (l *MCPLimiter) SetTimeout(d time.Duration) { l.timeout = d }
 
 // incrWindow counts one hit in key and gives the key a lifetime on its
 // first hit, atomically, so a key can never be left without expiry.
@@ -64,7 +76,46 @@ return n
 `)
 
 func (l *MCPLimiter) hit(ctx context.Context, key string, ttl time.Duration) (int64, error) {
-	return l.cache.RunScript(ctx, incrWindow, key, ttl.Milliseconds()).Int64()
+	return withTimeout(ctx, l.timeout, func(ctx context.Context) (int64, error) {
+		return l.cache.RunScript(ctx, incrWindow, key, ttl.Milliseconds()).Int64()
+	})
+}
+
+// withTimeout runs fn (a Redis call) and waits at most timeout for it. The
+// client does not apply context deadlines to its socket reads, so fn runs
+// in its own goroutine and is left to finish (within the client's own
+// timeouts) when it is too slow.
+func withTimeout[T any](ctx context.Context, timeout time.Duration, fn func(context.Context) (T, error)) (T, error) {
+	type result struct {
+		v   T
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		v, err := fn(context.WithoutCancel(ctx))
+		done <- result{v, err}
+	}()
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	var zero T
+	select {
+	case r := <-done:
+		return r.v, r.err
+	case <-t.C:
+		return zero, fmt.Errorf("redis did not answer within %s", timeout)
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+}
+
+// FirstThisMinute reports whether key (any text) is seen for the first
+// time in this calendar minute by any api replica. On a Redis failure it
+// returns an error and the caller decides on its own.
+func (l *MCPLimiter) FirstThisMinute(ctx context.Context, key string) (bool, error) {
+	minute := l.now().Unix() / 60
+	return withTimeout(ctx, l.timeout, func(ctx context.Context) (bool, error) {
+		return l.cache.SetNX(ctx, fmt.Sprintf("mcp_once:%s:%d", key, minute), 1, 2*time.Minute).Result()
+	})
 }
 
 // AllowCall counts one request of token tokenID. When Redis fails the

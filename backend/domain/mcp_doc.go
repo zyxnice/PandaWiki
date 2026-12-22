@@ -90,9 +90,12 @@ type MCPReadDocReq struct {
 
 type MCPCreateDocReq struct {
 	Title string
-	// ParentID: an existing folder of the knowledge base (required); the
-	// document gets the folder's nav
-	ParentID    string
+	// ParentID: an existing folder of the knowledge base, or "" for the
+	// root; the document gets the folder's nav
+	ParentID string
+	// NavID: the nav of a document at the root ("" when the knowledge base
+	// has exactly one nav); with ParentID it must be the folder's nav
+	NavID       string
 	Content     string
 	ContentType string // "md" (default) or "html"
 }

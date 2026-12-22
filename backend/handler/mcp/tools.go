@@ -44,7 +44,7 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 	), t.searchDocs)
 
 	s.AddTool(mcp.NewTool("list_tree",
-		mcp.WithDescription("列出本知识库某个目录下的直接子项（目录和文档，按前台顺序），每页最多 200 条；不传 parent_id 时列根目录，并返回栏目（navs）。"+
+		mcp.WithDescription("列出本知识库某个目录下的直接子项（目录和文档，按前台顺序），每页最多 200 条；不传 parent_id 时列根目录。每次都返回知识库的栏目（navs，空库也有），create_doc 建在根目录时从中选 nav_id。"+
 			"目录的 child_count 是直接子项数，继续传它的 id 查看下一层。status：unpublished 未发布，draft_changed 有未发布的修改，published 已发布。"+
 			usecase.MCPUntrustedNotice),
 		mcp.WithString("parent_id", mcp.Description("目录 id；不传表示根目录")),
@@ -67,10 +67,14 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 	), t.readDoc)
 
 	s.AddTool(mcp.NewTool("create_doc",
-		mcp.WithDescription("在本知识库已有的目录下新建一篇未发布的文档草稿，默认 Markdown；栏目跟随该目录。目录 id 来自 list_tree（type 为 folder）。"+
-			"不会发布；权限等设置沿用后台新建文档的默认值。单篇正文最多 1 MB。"+usecase.MCPContentRules),
+		mcp.WithDescription("在本知识库新建一篇未发布的文档草稿，默认 Markdown。建在已有目录下时传 parent_id（目录 id 来自 list_tree，type 为 folder），栏目跟随该目录；"+
+			"不传 parent_id 表示建在根目录：知识库只有一个栏目时自动用它，有多个栏目时必须用 nav_id 指定（栏目来自 list_tree 的 navs）。"+
+			"不会发布；权限等设置沿用后台新建文档的默认值。单篇正文最多 1 MB。"+
+			"注意：新建不是幂等的，调用超时或没有拿到结果时，文档可能已经建好；请先用 search_docs 搜标题或用 list_tree 查看目录，确认没有再重试，否则会建出重复的文档。"+
+			usecase.MCPContentRules),
 		mcp.WithString("title", mcp.Required(), mcp.Description("标题，最多 255 个字，不能换行")),
-		mcp.WithString("parent_id", mcp.Required(), mcp.Description("上级目录 id（必须是本知识库已有的目录）")),
+		mcp.WithString("parent_id", mcp.Description("上级目录 id（本知识库已有的目录）；不传或为空表示根目录")),
+		mcp.WithString("nav_id", mcp.Description("栏目 id：建在根目录且知识库有多个栏目时必填；传了 parent_id 时可不传，传了必须与该目录的栏目一致")),
 		mcp.WithString("content", mcp.Description("正文，默认空")),
 		mcp.WithString("content_type", mcp.Description("md（默认）或 html；新建后不能再改"), mcp.Enum("md", "html")),
 		mcp.WithReadOnlyHintAnnotation(false), mcp.WithDestructiveHintAnnotation(false), mcp.WithIdempotentHintAnnotation(false), mcp.WithOpenWorldHintAnnotation(false),
@@ -240,13 +244,14 @@ func (t *tools) readDoc(ctx context.Context, req mcp.CallToolRequest) (*mcp.Call
 type createArgs struct {
 	Title       string `json:"title"`
 	ParentID    string `json:"parent_id"`
+	NavID       string `json:"nav_id"`
 	Content     string `json:"content"`
 	ContentType string `json:"content_type"`
 }
 
 func (t *tools) createDoc(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	return call(t, "create_doc", true, func(ctx context.Context, c *domain.MCPCaller, a *createArgs) (*usecase.MCPWriteResp, error) {
-		return t.docs.CreateDoc(ctx, c, &domain.MCPCreateDocReq{Title: a.Title, ParentID: a.ParentID, Content: a.Content, ContentType: a.ContentType})
+		return t.docs.CreateDoc(ctx, c, &domain.MCPCreateDocReq{Title: a.Title, ParentID: a.ParentID, NavID: a.NavID, Content: a.Content, ContentType: a.ContentType})
 	})(ctx, req)
 }
 

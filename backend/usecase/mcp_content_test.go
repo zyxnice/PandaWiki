@@ -144,6 +144,26 @@ func TestMCPContentRefusesMarkdown(t *testing.T) {
 		{"html link", `<a href="javascript:alert(1)">x</a>`, "javascript:"},
 		{"script after a closed fence", "```\ncode\n```\n<script>alert(1)</script>\n", "<script>"},
 		{"fence of other char does not close", "~~~\n```\n~~~\n<script>x</script>", "<script>"},
+		// the review's cases: lone backticks in two paragraphs, a backtick
+		// in an attribute, a fence inside <pre>, a reference address on
+		// the next line
+		{"lone backticks", "说明：反引号 ` 用来标记代码\n\n<iframe src=\"data:text/html,<script>alert(1)</script>\"></iframe>\n\n再来一个 ` 结束", "data:"},
+		{"backtick in attribute", "<p title=\"`\">\n<iframe src=\"javascript:alert(1)\"></iframe>\n<img src=x onerror=alert(1)>\n</p><p title=\"`\">x</p>", "onerror"},
+		{"fence in pre", "<pre>\n```\n<img src=y onerror=alert(1)>\n```\n</pre>", "onerror"},
+		{"reference on next line", "[x][id]\n\n[id]:\n  javascript:alert(1)", "javascript:"},
+		// code the editor does not show as code
+		{"sub over backtick", "~a`~ <iframe src=\"data:text/html,x\"></iframe> `", "同一段前面的 ~ 可能在这段代码里结束"},
+		{"later span after a broken one", "~a `b~ c` `<script>x</script>`", "同一段前面的行内代码"},
+		{"tag before span", "<a_b title=\"`\"> <script>x</script> `", "<script>"},
+		{"pipe in table code", "| a |\n| - |\n| `x|<script>x</script>` |", "<script>"},
+		{"pipe in code of a table to marked", "a | b\n- | -\n`x | <script>x</script>`", "行内代码里有 |"},
+		{"code in image description", "![ `<script>x</script>` ](https://example.com/a.png)", "在图片说明里"},
+		{"alert container", ":::alert\n```\n<script>x</script>\n```\n:::", "::: 开头的行"},
+		{"math block around fence", "$$\n```\n$$\n<script>x</script>\n```", "$$ 公式标记"},
+		{"closer marked accepts", "```\nx\n```~\n<script>x</script>\n```", "像结束标记的行"},
+		{"unclosed fence", "```\n<script>x</script>", "没有结束标记"},
+		{"indented code in list", "- a\n\n      <script>x</script>", "<script>"},
+		{"unclosed quote hides nothing", "<b title='\n\n<iframe src=\"data:text/html,x\"></iframe>", "data:"},
 	} {
 		f := CheckMCPContent(true, "", c.body)
 		if len(f) == 0 {
@@ -162,6 +182,26 @@ func TestMCPContentRefusesMarkdown(t *testing.T) {
 	// Markdown (no masking of backticks there)
 	if f := CheckMCPContent(false, "", "`<script>alert(1)</script>`"); len(f) == 0 {
 		t.Error("HTML body: backticks hid a script")
+	}
+}
+
+// Code examples stay writable: code spans, fenced blocks (also in lists
+// and quotes), indented blocks at the top level, code in tables.
+func TestMCPContentAllowsMarkdownCode(t *testing.T) {
+	for _, body := range []string{
+		"用 `<script>` 和 `<iframe src=\"data:text/html,x\">` 演示。",
+		"**注意**：不要写 `<a href=\"javascript:x\">`。链接 [文档](https://example.com) 之后的 `<svg onload=x>`",
+		"**注意** `<script>` 和 ~~删除~~ 以及 **另一处**",
+		"示例：\n\n    <script>alert(1)</script>\n    <iframe src=\"javascript:alert(1)\"></iframe>\n\n结束",
+		"1. 第一步\n\n   ```html\n   <script src=\"a.js\"></script>\n   ```\n\n2. 第二步",
+		"> 引用：\n>\n> ```\n> <script>x</script>\n> ```",
+		"| 标签 | 说明 |\n| --- | --- |\n| `<script>` | 脚本 |",
+		"````md\n```\n<script>x</script>\n```\n````",
+		"$$E=mc^2$$\n\n```html\n<script>x</script>\n```\n\n$$a$$",
+	} {
+		if f := CheckMCPContent(true, "", body); len(f) > 0 {
+			t.Errorf("%q refused: %v", body, f)
+		}
 	}
 }
 
@@ -202,19 +242,5 @@ func TestMCPContentErrorNamesPlaces(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message %q lacks %q", msg, want)
 		}
-	}
-}
-
-func TestMarkdownCodeMasking(t *testing.T) {
-	in := "a `x<b>` c\n```\n<s>\n```\nd ``y ` z`` e"
-	out := maskMarkdownCode(in)
-	if len(out) != len(in) || strings.Count(out, "\n") != strings.Count(in, "\n") {
-		t.Fatalf("offsets changed: %q", out)
-	}
-	if strings.ContainsAny(out, "<>`") {
-		t.Fatalf("code left: %q", out)
-	}
-	if !strings.HasPrefix(out, "a ") || !strings.Contains(out, " c\n") || !strings.Contains(out, "d ") {
-		t.Fatalf("text masked: %q", out)
 	}
 }

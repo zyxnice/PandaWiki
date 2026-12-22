@@ -1,13 +1,18 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,7 +28,8 @@ import (
 
 func newGuardHandler(cfg config.MCPConfig, hosts ...string) *Handler {
 	h := &Handler{cfg: cfg, hosts: map[string]bool{}, origins: map[string]bool{}, logger: log.NewLogger(&config.Config{}),
-		slots: make(chan struct{}, 1), slotWait: 50 * time.Millisecond}
+		slots: make(chan struct{}, 1), slotWait: 50 * time.Millisecond,
+		readers: make(chan struct{}, 4), tokenReader: map[string]int{}, bodyTimeout: defaultBodyTimeout}
 	for _, host := range hosts {
 		h.hosts[host] = true
 	}
@@ -193,10 +199,6 @@ func TestAdmit(t *testing.T) {
 	if rec := do(httptest.NewRequest("POST", Path, strings.NewReader("{}"))); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("without auth: %d", rec.Code)
 	}
-	// body over the limit
-	if rec := do(admitReq(strings.Repeat("x", MaxBodyBytes+1))); rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("large body: %d", rec.Code)
-	}
 	mr.FlushAll()
 	if rec := do(admitReq(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); rec.Code != 200 || got == nil || got.TokenID != "tok" || got.KBID != "kb" ||
 		got.UserAgent != "claude-code/test" || gotBody != `{"jsonrpc":"2.0","id":1,"method":"ping"}` {
@@ -227,5 +229,233 @@ func TestAdmit(t *testing.T) {
 	mr.Close()
 	if rec := do(admitReq(`{}`)); rec.Code != 200 {
 		t.Fatalf("redis down: %d", rec.Code)
+	}
+}
+
+// fakeAuth admits a request with "Authorization: Bearer <token id>" as that
+// token (no database).
+func fakeAuth(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		tok, ok := strings.CutPrefix(c.Request().Header.Get("Authorization"), "Bearer ")
+		if !ok {
+			return c.NoContent(http.StatusUnauthorized)
+		}
+		c.SetRequest(c.Request().WithContext(context.WithValue(c.Request().Context(), domain.CtxMCPAuthInfoKey,
+			&domain.MCPAuthInfo{TokenID: tok, UserID: "u", KBID: "kb"})))
+		return next(c)
+	}
+}
+
+// bodyServer serves the endpoint's chain (with fakeAuth) and, on the same
+// server, /other: a plain endpoint reading its body, as every other API.
+func bodyServer(t *testing.T, h *Handler, handle func(c echo.Context) error) *httptest.Server {
+	e := echo.New()
+	e.Any(Path, handle, h.chain(fakeAuth)...)
+	e.POST("/other", func(c echo.Context) error {
+		b, err := io.ReadAll(c.Request().Body)
+		if err != nil {
+			return c.String(http.StatusBadRequest, err.Error())
+		}
+		return c.String(http.StatusOK, strconv.Itoa(len(b)))
+	})
+	srv := httptest.NewServer(e)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// rawRequest writes a request with headers saying the body has size bytes
+// and sends the first part of it.
+func rawRequest(t *testing.T, conn net.Conn, path, token string, size int, part string) {
+	t.Helper()
+	_, err := fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\n"+
+		"Accept: application/json, text/event-stream\r\nContent-Length: %d\r\n\r\n%s", path, token, size, part)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readStatus(t *testing.T, conn net.Conn) (int, string) {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no response: %v", err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode, string(b)
+}
+
+// The body is read, within a deadline that really ends a slow upload,
+// before a slot is taken: clients that stall in the middle of their bodies
+// hold no slot, and are answered 408. The deadline is this request's
+// only: another endpoint on the same server, the next request on the same
+// connection and a long handling after the body is read have none.
+func TestReadBodyDeadline(t *testing.T) {
+	h, _ := newAdmitHandler(t)
+	h.slots = make(chan struct{}, 1)
+	h.readers = make(chan struct{}, 8)
+	h.bodyTimeout = 400 * time.Millisecond
+	h.slotWait = 100 * time.Millisecond
+	var slow atomic.Bool
+	srv := bodyServer(t, h, func(c echo.Context) error {
+		if slow.Load() {
+			time.Sleep(2 * h.bodyTimeout)
+			if err := c.Request().Context().Err(); err != nil {
+				return c.String(http.StatusInternalServerError, err.Error())
+			}
+		}
+		b, _ := io.ReadAll(c.Request().Body)
+		return c.String(http.StatusOK, string(b))
+	})
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	dial := func() net.Conn {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+
+	// two clients (two tokens) stall in their bodies; the one slot stays
+	// free for others meanwhile
+	start := time.Now()
+	stalled := []net.Conn{dial(), dial()}
+	for i, conn := range stalled {
+		rawRequest(t, conn, Path, fmt.Sprintf("slow%d", i), 1000, "0123456789")
+	}
+	time.Sleep(100 * time.Millisecond)
+	ok := dial()
+	rawRequest(t, ok, Path, "fast", 2, "{}")
+	if code, body := readStatus(t, ok); code != http.StatusOK || body != "{}" {
+		t.Fatalf("request beside stalled uploads: %d %s", code, body)
+	}
+	for _, conn := range stalled {
+		if code, body := readStatus(t, conn); code != http.StatusRequestTimeout || !strings.Contains(body, "秒内发完") {
+			t.Fatalf("stalled upload: %d %s", code, body)
+		}
+	}
+	if d := time.Since(start); d > 3*h.bodyTimeout {
+		t.Fatalf("stalled uploads answered after %s", d)
+	}
+
+	// another endpoint: a body sent slower than the deadline is read
+	other := dial()
+	rawRequest(t, other, "/other", "x", 4, "ab")
+	time.Sleep(2 * h.bodyTimeout)
+	_, _ = other.Write([]byte("cd"))
+	if code, body := readStatus(t, other); code != http.StatusOK || body != "4" {
+		t.Fatalf("other endpoint: %d %s", code, body)
+	}
+
+	// the same connection after an MCP request: no deadline left
+	conn := dial()
+	rawRequest(t, conn, Path, "keep", 2, "{}")
+	if code, _ := readStatus(t, conn); code != http.StatusOK {
+		t.Fatalf("first request: %d", code)
+	}
+	time.Sleep(2 * h.bodyTimeout)
+	rawRequest(t, conn, "/other", "x", 4, "ab")
+	time.Sleep(2 * h.bodyTimeout)
+	_, _ = conn.Write([]byte("cd"))
+	if code, body := readStatus(t, conn); code != http.StatusOK || body != "4" {
+		t.Fatalf("next request on the connection: %d %s", code, body)
+	}
+
+	// handling longer than the body deadline is not cut
+	slow.Store(true)
+	long := dial()
+	rawRequest(t, long, Path, "long", 2, "{}")
+	if code, body := readStatus(t, long); code != http.StatusOK || body != "{}" {
+		t.Fatalf("long handling: %d %s", code, body)
+	}
+}
+
+// Where the connection takes no deadline (here a recorder), reading is
+// abandoned at the deadline all the same.
+func TestReadBodyDeadlineWithoutConnection(t *testing.T) {
+	h := newGuardHandler(config.MCPConfig{Enabled: true})
+	h.bodyTimeout = 200 * time.Millisecond
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	go func() { _, _ = pw.Write([]byte("{")) }()
+	r := httptest.NewRequest("POST", Path, pr)
+	r = r.WithContext(context.WithValue(r.Context(), domain.CtxMCPAuthInfoKey, &domain.MCPAuthInfo{TokenID: "t"}))
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	reached := false
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = h.readBody(func(echo.Context) error { reached = true; return nil })(echo.New().NewContext(r, rec))
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reading not abandoned")
+	}
+	if rec.Code != http.StatusRequestTimeout || reached || time.Since(start) > time.Second {
+		t.Fatalf("got %d after %s", rec.Code, time.Since(start))
+	}
+	if len(h.readers) != 0 || len(h.tokenReader) != 0 {
+		t.Fatal("reader not released")
+	}
+}
+
+// Bodies up to 3 MB are read; larger ones are 413. A token reads at most
+// two bodies at once, all tokens bodyReadersPerSlot per slot.
+func TestReadBodyLimits(t *testing.T) {
+	if MaxBodyBytes != 3*1024*1024 {
+		t.Fatalf("MaxBodyBytes %d, want 3 MB", MaxBodyBytes)
+	}
+	h := newGuardHandler(config.MCPConfig{Enabled: true})
+	read := func(token string, body io.Reader) (*httptest.ResponseRecorder, int) {
+		r := httptest.NewRequest("POST", Path, body)
+		r = r.WithContext(context.WithValue(r.Context(), domain.CtxMCPAuthInfoKey, &domain.MCPAuthInfo{TokenID: token}))
+		rec := httptest.NewRecorder()
+		n := -1
+		_ = h.readBody(func(c echo.Context) error {
+			b, _ := io.ReadAll(c.Request().Body)
+			n = len(b)
+			return c.NoContent(http.StatusOK)
+		})(echo.New().NewContext(r, rec))
+		return rec, n
+	}
+	if rec, n := read("t", strings.NewReader(strings.Repeat("x", 3*1024*1024))); rec.Code != http.StatusOK || n != 3*1024*1024 {
+		t.Fatalf("3 MB: %d %d", rec.Code, n)
+	}
+	if rec, _ := read("t", strings.NewReader(strings.Repeat("x", 3*1024*1024+1))); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("3 MB + 1: %d", rec.Code)
+	}
+	if rec, _ := read("", strings.NewReader("{}")); rec.Code != http.StatusOK {
+		t.Fatalf("plain: %d", rec.Code)
+	}
+	r := httptest.NewRequest("POST", Path, strings.NewReader("{}"))
+	rec := httptest.NewRecorder()
+	_ = h.readBody(func(echo.Context) error { return nil })(echo.New().NewContext(r, rec))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("without a token: %d", rec.Code)
+	}
+
+	// readers: per token and in all
+	for i, want := range []bool{true, true, false} {
+		if h.startReading("a") != want {
+			t.Fatalf("per token: reader %d", i+1)
+		}
+	}
+	for i, tok := range []string{"b", "c", "d"} {
+		if h.startReading(tok) != (i < 2) {
+			t.Fatalf("in all: reader %s", tok)
+		}
+	}
+	if rec, _ := read("e", strings.NewReader("{}")); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("no reader free: %d", rec.Code)
+	}
+	for _, tok := range []string{"a", "a", "b", "c"} {
+		h.doneReading(tok)
+	}
+	if len(h.readers) != 0 || len(h.tokenReader) != 0 {
+		t.Fatal("readers left")
 	}
 }

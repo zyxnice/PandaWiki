@@ -9,6 +9,7 @@ import (
 	"html"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -43,6 +44,10 @@ type MCPDocUsecase struct {
 	limiter mcpWriteLimiter
 	md      func(html string) (string, error)
 	logger  *log.Logger
+	// refusals: which key refusals this process recorded this minute
+	// (used when Redis cannot tell)
+	refusals mcpMinuteSet
+	now      func() time.Time
 }
 
 type mcpNodeStore interface {
@@ -69,6 +74,7 @@ type mcpAuditStore interface {
 
 type mcpWriteLimiter interface {
 	AllowWrite(ctx context.Context, tokenID string) (ratelimit.MCPDecision, error)
+	FirstThisMinute(ctx context.Context, key string) (bool, error)
 }
 
 // Limits of the MCP tools.
@@ -123,6 +129,7 @@ func newMCPDocUsecase(nodes mcpNodeStore, navs mcpNavStore, audit mcpAuditStore,
 		nodes: nodes, navs: navs, audit: audit, limiter: limiter,
 		md:     func(h string) (string, error) { return conv.ConvertString(h) },
 		logger: logger.WithModule("usecase.mcp_doc"),
+		now:    time.Now,
 	}
 }
 
@@ -175,9 +182,10 @@ type MCPNav struct {
 }
 
 type MCPListTreeResp struct {
-	ParentID string        `json:"parent_id"`
-	Navs     []MCPNav      `json:"navs,omitempty"`
-	Items    []MCPTreeItem `json:"items"`
+	ParentID string `json:"parent_id"`
+	// Navs: the navs of the knowledge base (every page, possibly empty)
+	Navs  []MCPNav      `json:"navs"`
+	Items []MCPTreeItem `json:"items"`
 	// NextCursor: pass as cursor for the next page; "" on the last page
 	NextCursor string `json:"next_cursor"`
 	Notice     string `json:"notice"`
@@ -295,6 +303,50 @@ func (u *MCPDocUsecase) auditDone(ctx context.Context, row *domain.MCPAuditLog, 
 // that are not valid JSON for the tool, read-only mode).
 func (u *MCPDocUsecase) AuditRefusal(ctx context.Context, c *domain.MCPCaller, tool, reason, msg string) {
 	u.auditDone(ctx, u.row(c, tool, ""), &MCPToolError{Reason: reason, Msg: msg})
+}
+
+// AuditKeyRefusal records a request of a known token refused before it
+// reached a tool (the token is revoked, expired, its creator lost the
+// permission or the account; over the call limit), at most once a minute
+// per token and reason: a client retrying in a loop does not fill the
+// table. Whether this minute's row was written is asked of Redis (shared
+// by the api replicas); when Redis does not answer, each process keeps
+// its own count, so the rows stay bounded.
+func (u *MCPDocUsecase) AuditKeyRefusal(ctx context.Context, c *domain.MCPCaller, tool, reason string) {
+	key := c.TokenID + ":" + reason
+	first, err := u.limiter.FirstThisMinute(ctx, key)
+	if err != nil {
+		first = u.refusals.add(u.now().Unix()/60, key)
+	}
+	if !first {
+		return
+	}
+	u.auditDone(ctx, u.row(c, tool, ""), &MCPToolError{Reason: reason})
+}
+
+// mcpMinuteSetMax bounds mcpMinuteSet: past it nothing more is recorded
+// in that minute (only logged).
+const mcpMinuteSetMax = 10000
+
+// mcpMinuteSet: keys seen in the current minute.
+type mcpMinuteSet struct {
+	mu     sync.Mutex
+	minute int64
+	seen   map[string]bool
+}
+
+// add reports whether key is new in minute (false also when full).
+func (s *mcpMinuteSet) add(minute int64, key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.minute != minute || s.seen == nil {
+		s.minute, s.seen = minute, map[string]bool{}
+	}
+	if s.seen[key] || len(s.seen) >= mcpMinuteSetMax {
+		return false
+	}
+	s.seen[key] = true
+	return true
 }
 
 // mcpAuditFinishTries: attempts to set the result of a pending row
@@ -544,14 +596,15 @@ func (u *MCPDocUsecase) ListTree(ctx context.Context, c *domain.MCPCaller, req *
 		resp.Items = append(resp.Items, MCPTreeItem{ID: r.ID, Title: r.Name, Type: mcpNodeType(r.Type), Status: MCPDocStatus(r.Status),
 			NavID: r.NavID, ParentID: r.ParentID, ChildCount: r.ChildCount, UpdatedAt: r.EditTime})
 	}
-	if req.ParentID == "" && req.Cursor == "" {
-		navs, err := u.navs.GetList(ctx, c.KBID)
-		if err != nil {
-			return nil, fmt.Errorf("list navs: %w", err)
-		}
-		for _, n := range navs {
-			resp.Navs = append(resp.Navs, MCPNav{ID: n.ID, Name: n.Name})
-		}
+	// the navs, also for an empty knowledge base: create_doc at the root
+	// needs one
+	navs, err := u.navs.GetList(ctx, c.KBID)
+	if err != nil {
+		return nil, fmt.Errorf("list navs: %w", err)
+	}
+	resp.Navs = make([]MCPNav, 0, len(navs))
+	for _, n := range navs {
+		resp.Navs = append(resp.Navs, MCPNav{ID: n.ID, Name: n.Name})
 	}
 	return resp, nil
 }
@@ -672,7 +725,10 @@ func (u *MCPDocUsecase) CreateDoc(ctx context.Context, c *domain.MCPCaller, req 
 	if ct != domain.ContentTypeMD && ct != domain.ContentTypeHTML {
 		return nil, refuse(domain.MCPAuditReasonInvalid, "content_type 只能是 md 或 html")
 	}
-	if err := checkID("parent_id", req.ParentID, true); err != nil {
+	if err := checkID("parent_id", req.ParentID, false); err != nil {
+		return nil, err
+	}
+	if err := checkID("nav_id", req.NavID, false); err != nil {
 		return nil, err
 	}
 	if err := checkBodySize(req.Content); err != nil {
@@ -681,15 +737,10 @@ func (u *MCPDocUsecase) CreateDoc(ctx context.Context, c *domain.MCPCaller, req 
 	if f := CheckMCPContent(ct == domain.ContentTypeMD, "", req.Content); len(f) > 0 {
 		return nil, mcpContentError(f)
 	}
-	b, err := u.nodes.GetNodeBriefs(ctx, c.KBID, []string{req.ParentID})
+	navID, err := u.createNav(ctx, c.KBID, req.ParentID, req.NavID)
 	if err != nil {
 		return nil, err
 	}
-	p := b[req.ParentID]
-	if p == nil || p.Type != domain.NodeTypeFolder {
-		return nil, refuse(domain.MCPAuditReasonInvalidMove, "上级目录不存在、不是目录，或不属于这个密钥的知识库；新文档只能建在本知识库已有的目录下")
-	}
-	navID := p.NavID
 	if err := u.allowWrite(ctx, c); err != nil {
 		return nil, err
 	}
@@ -721,6 +772,57 @@ func (u *MCPDocUsecase) CreateDoc(ctx context.Context, c *domain.MCPCaller, req 
 	}
 	return &MCPWriteResp{ID: id, Version: newVersion, Changed: true, Status: MCPDocStatus(domain.NodeStatusUnreleased),
 		Message: "已新建未发布的草稿，发布需要在后台操作"}, nil
+}
+
+// createNav is the nav of a new document: the folder's under a folder (a
+// nav_id given too must match it); at the root the given one, which must
+// be a nav of the knowledge base, or the only nav there is.
+func (u *MCPDocUsecase) createNav(ctx context.Context, kbID, parentID, navID string) (string, error) {
+	if parentID != "" {
+		b, err := u.nodes.GetNodeBriefs(ctx, kbID, []string{parentID})
+		if err != nil {
+			return "", err
+		}
+		p := b[parentID]
+		if p == nil || p.Type != domain.NodeTypeFolder {
+			return "", refuse(domain.MCPAuditReasonInvalidMove, "上级目录不存在、不是目录，或不属于这个密钥的知识库；不传 parent_id 表示建在根目录")
+		}
+		if navID != "" && navID != p.NavID {
+			return "", refuse(domain.MCPAuditReasonInvalid, "nav_id 和上级目录所在的栏目不一致；建在目录下时不用传 nav_id")
+		}
+		return p.NavID, nil
+	}
+	navs, err := u.navs.GetList(ctx, kbID)
+	if err != nil {
+		return "", fmt.Errorf("list navs: %w", err)
+	}
+	if navID != "" {
+		for _, n := range navs {
+			if n.ID == navID {
+				return navID, nil
+			}
+		}
+		return "", refuse(domain.MCPAuditReasonInvalid, "栏目不存在，或不属于这个密钥的知识库；%s", navChoices(navs))
+	}
+	switch len(navs) {
+	case 1:
+		return navs[0].ID, nil
+	case 0:
+		return "", refuse(domain.MCPAuditReasonInvalid, "知识库还没有栏目，请先在后台建一个栏目")
+	}
+	return "", refuse(domain.MCPAuditReasonInvalid, "知识库有多个栏目，建在根目录时要用 nav_id 指定栏目；%s", navChoices(navs))
+}
+
+// navChoices names the navs of a knowledge base for an error message.
+func navChoices(navs []navv1.NavListResp) string {
+	if len(navs) == 0 {
+		return "知识库还没有栏目"
+	}
+	parts := make([]string, 0, len(navs))
+	for _, n := range navs {
+		parts = append(parts, fmt.Sprintf("%s（nav_id=%s）", n.Name, n.ID))
+	}
+	return "可选的栏目：" + strings.Join(parts, "、")
 }
 
 // UpdateDoc replaces the title and/or body of a draft, wholly or by exact

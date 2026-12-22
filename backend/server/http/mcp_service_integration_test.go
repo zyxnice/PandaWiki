@@ -385,12 +385,17 @@ func TestIntegrationMCPServiceTokenChanges(t *testing.T) {
 			t.Fatalf("%s: refused (%d) before the change", name, c)
 		}
 	}
+	// refused requests (three each) leave one audit row per token and reason
+	// in a minute
 	refusedNow := func(name, tok string, want int) {
 		t.Helper()
-		if c := read(tok); c != want {
-			t.Errorf("%s: next request answered %d, want %d", name, c, want)
+		for i := 0; i < 3; i++ {
+			if c := read(tok); c != want {
+				t.Errorf("%s: next request answered %d, want %d", name, c, want)
+			}
 		}
 	}
+	waitMinuteStart()
 
 	exp := env.mustCreate(roleDoc, A, consts.UserKBPermissionDocManage)
 	works("expiry", exp.Token)
@@ -430,11 +435,130 @@ func TestIntegrationMCPServiceTokenChanges(t *testing.T) {
 	env.members.active[wid] = false
 	refusedNow("left the company", w.Token, http.StatusUnauthorized)
 
-	// none of the refused requests reached a tool: no audit rows
+	// each token: its accepted read, then one refusal row with the reason;
+	// none of the refused requests reached a tool
+	for _, want := range []struct {
+		id, user, reason string
+	}{
+		{exp.ID, env.users[roleDoc], domain.MCPAuditReasonTokenExpired},
+		{rev.ID, env.users[roleDoc], domain.MCPAuditReasonTokenRevoked},
+		// demotion and removal revoke the creator's tokens in the knowledge base
+		{full.ID, env.users[roleFull2], domain.MCPAuditReasonTokenRevoked},
+		{rm.ID, env.users[roleDoc], domain.MCPAuditReasonTokenRevoked},
+		{w.ID, uid, domain.MCPAuditReasonAccountInactive},
+	} {
+		var rows []domain.MCPAuditLog
+		env.must(env.db.Where("token_id = ?", want.id).Order("id").Find(&rows).Error)
+		if len(rows) != 2 || rows[0].Tool != "read_doc" || rows[0].Result != domain.MCPAuditSuccess ||
+			rows[1].Tool != domain.MCPAuditToolRequest || rows[1].Result != domain.MCPAuditRefused || rows[1].Reason != want.reason ||
+			rows[1].UserID != want.user || rows[1].KBID != A || rows[1].NodeID != "" || rows[1].IP == "" {
+			t.Errorf("audit rows of %s (want a refusal %s): %+v", want.id, want.reason, rows)
+		}
+	}
+	// unknown tokens and broken JSON are only logged
+	if c := read(usecase.MCPTokenPrefix + strings.Repeat("0", 40)); c != http.StatusUnauthorized {
+		t.Errorf("unknown token: %d", c)
+	}
+	bad := env.mustCreate(roleFull, A, consts.UserKBPermissionDocManage)
+	if r := env.post(bad.Token, http.MethodPost, `{"jsonrpc":`); r.Code == http.StatusOK && r.Error == nil {
+		t.Errorf("broken JSON answered: %s", r.Body)
+	}
 	var n int64
-	env.must(env.db.Model(&domain.MCPAuditLog{}).Where("token_id IN ?", []string{exp.ID, rev.ID, full.ID, rm.ID, w.ID}).Count(&n).Error)
+	env.must(env.db.Model(&domain.MCPAuditLog{}).Where("kb_id = ? AND tool = ?", A, domain.MCPAuditToolRequest).Count(&n).Error)
 	if n != 5 {
-		t.Errorf("%d audit rows, want the 5 accepted reads", n)
+		t.Errorf("%d refusal rows, want 5", n)
+	}
+	env.must(env.db.Model(&domain.MCPAuditLog{}).Where("token_id = ?", bad.ID).Count(&n).Error)
+	if n != 0 {
+		t.Errorf("broken JSON audited: %d rows", n)
+	}
+}
+
+// TestIntegrationMCPServiceNavs: the first document of an empty knowledge
+// base goes to the root, in its only nav or the one named; a folder decides
+// the nav; nothing moves to another nav.
+func TestIntegrationMCPServiceNavs(t *testing.T) {
+	env := newSvcEnv(t)
+	A := env.kbA
+	tok := env.mustCreate(roleDoc, A, consts.UserKBPermissionDocManage).Token
+	navs := func(o toolOut) string {
+		var ids []string
+		for _, n := range o.JSON["navs"].([]any) {
+			ids = append(ids, n.(map[string]any)["id"].(string))
+		}
+		return strings.Join(ids, ",")
+	}
+
+	// an empty knowledge base: no items, its nav
+	root := env.ok(tok, "list_tree", map[string]any{})
+	if items := root.JSON["items"].([]any); len(items) != 0 || navs(root) != env.navA {
+		t.Fatalf("empty root: %s", root.Text)
+	}
+	// one nav: used without asking
+	first := env.ok(tok, "create_doc", map[string]any{"title": "第一篇", "content": "正文"})
+	if n := env.stored(first.str("id")); n.KBID != A || n.NavId != env.navA || n.ParentID != "" || n.Status != domain.NodeStatusUnreleased {
+		t.Fatalf("first: %+v", n)
+	}
+	second := env.ok(tok, "create_doc", map[string]any{"title": "第二篇", "parent_id": "", "nav_id": env.navA})
+	if n := env.stored(second.str("id")); n.NavId != env.navA || n.ParentID != "" {
+		t.Fatalf("second: %+v", n)
+	}
+	// a nav of another knowledge base is not there
+	o := env.refused(tok, "create_doc", map[string]any{"title": "x", "nav_id": env.navB}, domain.MCPAuditReasonInvalid)
+	if !strings.Contains(o.Text, "nav A") || !strings.Contains(o.Text, env.navA) || strings.Contains(o.Text, env.navB+"）") {
+		t.Fatalf("other knowledge base's nav: %s", o.Text)
+	}
+
+	// several navs: the root needs nav_id, the error names them
+	navA2 := uuid.NewString()
+	env.must(env.db.Create(&domain.Nav{ID: navA2, KbID: A, Name: "nav A2", Position: 2}).Error)
+	o = env.refused(tok, "create_doc", map[string]any{"title": "x"}, domain.MCPAuditReasonInvalid)
+	for _, want := range []string{"nav_id", "nav A（nav_id=" + env.navA + "）", "nav A2（nav_id=" + navA2 + "）"} {
+		if !strings.Contains(o.Text, want) {
+			t.Fatalf("several navs: %s lacks %s", o.Text, want)
+		}
+	}
+	inA2 := env.ok(tok, "create_doc", map[string]any{"title": "A2", "nav_id": navA2})
+	if n := env.stored(inA2.str("id")); n.NavId != navA2 || n.ParentID != "" {
+		t.Fatalf("in nav A2: %+v", n)
+	}
+	if got := navs(env.ok(tok, "list_tree", map[string]any{})); got != env.navA+","+navA2 {
+		t.Fatalf("navs: %s", got)
+	}
+
+	// under a folder: the folder's nav; a different nav_id is refused
+	folder := env.node(A, env.navA, "", domain.NodeTypeFolder, "folder", "", "", 10)
+	if got := navs(env.ok(tok, "list_tree", map[string]any{"parent_id": folder})); got != env.navA+","+navA2 {
+		t.Fatalf("navs under a folder: %s", got)
+	}
+	env.refused(tok, "create_doc", map[string]any{"title": "x", "parent_id": folder, "nav_id": navA2}, domain.MCPAuditReasonInvalid)
+	under := env.ok(tok, "create_doc", map[string]any{"title": "y", "parent_id": folder, "nav_id": env.navA})
+	if n := env.stored(under.str("id")); n.NavId != env.navA || n.ParentID != folder {
+		t.Fatalf("under the folder: %+v", n)
+	}
+	var count int64
+	env.must(env.db.Model(&domain.Node{}).Where("kb_id = ?", A).Count(&count).Error)
+	if count != 5 {
+		t.Fatalf("%d nodes", count)
+	}
+
+	// moves stay in the nav: not into a folder of another nav of the same
+	// knowledge base, neither for a document nor for a folder
+	folderA2 := env.node(A, navA2, "", domain.NodeTypeFolder, "folder A2", "", "", 11)
+	for _, id := range []string{first.str("id"), folder} {
+		before := env.stored(id)
+		o := env.refused(tok, "move_doc", map[string]any{"doc_id": id, "parent_id": folderA2}, domain.MCPAuditReasonInvalidMove)
+		if !strings.Contains(o.Text, "另一个栏目") {
+			t.Fatalf("cross-nav move: %s", o.Text)
+		}
+		if after := env.stored(id); after.ParentID != before.ParentID || after.NavId != before.NavId {
+			t.Fatalf("moved: %+v", after)
+		}
+	}
+	// within the nav it moves
+	env.ok(tok, "move_doc", map[string]any{"doc_id": inA2.str("id"), "parent_id": folderA2})
+	if n := env.stored(inA2.str("id")); n.ParentID != folderA2 || n.NavId != navA2 {
+		t.Fatalf("moved in nav A2: %+v", n)
 	}
 }
 
@@ -459,9 +583,6 @@ func TestIntegrationMCPServiceEditing(t *testing.T) {
 	env.refused(tok.Token, "create_doc", map[string]any{"title": "x", "parent_id": id}, domain.MCPAuditReasonInvalidMove) // not a folder
 	env.refused(tok.Token, "create_doc", map[string]any{"title": "a\nb"}, domain.MCPAuditReasonInvalid)                   // title
 	env.refused(tok.Token, "create_doc", map[string]any{"title": "x", "parent_id": folder, "content": "<script>1</script>"}, domain.MCPAuditReasonHTMLForbidden)
-	// only under an existing folder: never at the root
-	env.refused(tok.Token, "create_doc", map[string]any{"title": "根目录"}, domain.MCPAuditReasonInvalid)
-	env.refused(tok.Token, "create_doc", map[string]any{"title": "根目录", "parent_id": ""}, domain.MCPAuditReasonInvalid)
 	env.refused(tok.Token, "create_doc", map[string]any{"title": "x", "parent_id": "missing"}, domain.MCPAuditReasonInvalidMove)
 	var count int64
 	env.must(env.db.Model(&domain.Node{}).Where("kb_id = ?", A).Count(&count).Error)
@@ -781,6 +902,15 @@ func TestIntegrationMCPServiceLimits(t *testing.T) {
 	}
 	if r := env.rpc(tok.Token, "tools/list", map[string]any{}); r.Code != http.StatusTooManyRequests || r.Header.Get("Retry-After") == "" {
 		t.Fatalf("61st list: %d", r.Code)
+	}
+	env.tool(tok.Token, "read_doc", map[string]any{"doc_id": doc})
+	// calls over the limit leave one row a minute (the write refused by
+	// its own limit has its row)
+	var limited []domain.MCPAuditLog
+	env.must(env.db.Where("token_id = ? AND reason = ?", tok.ID, domain.MCPAuditReasonRateLimited).Order("id").Find(&limited).Error)
+	if len(limited) != 2 || limited[0].Tool != "update_doc" || limited[1].Tool != "read_doc" || limited[1].Result != domain.MCPAuditRefused ||
+		limited[1].UserID != env.users[roleDoc] || limited[1].NodeID != "" {
+		t.Fatalf("rate limit audit rows: %+v", limited)
 	}
 	// another token has its own count
 	other := env.mustCreate(roleDoc, A, consts.UserKBPermissionDocManage)

@@ -3,6 +3,10 @@ package ratelimit
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,6 +124,117 @@ func TestMCPLimiterRedisError(t *testing.T) {
 		t.Fatalf("after recovery: %+v %v", d, err)
 	}
 }
+
+// stallingRedis is a proxy to a miniredis that stops answering when
+// stall is set (a Redis paused or stuck: the client then waits its own read
+// timeout and retries, seconds).
+func stallingRedis(t *testing.T) (addr string, stall *atomic.Bool) {
+	mr := miniredis.RunT(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stall = &atomic.Bool{}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			up, err := net.Dial("tcp", mr.Addr())
+			if err != nil {
+				_ = c.Close()
+				return
+			}
+			go func() {
+				buf := make([]byte, 4096)
+				for {
+					n, err := c.Read(buf)
+					if err != nil {
+						_ = up.Close()
+						return
+					}
+					if !stall.Load() {
+						_, _ = up.Write(buf[:n])
+					}
+				}
+			}()
+			go func() { _, _ = io.Copy(c, up); _ = c.Close() }()
+		}
+	}()
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln.Addr().String(), stall
+}
+
+// A Redis that does not answer costs a call MCPRedisTimeout, not the
+// client's seconds: calls go through, writes are refused.
+func TestMCPLimiterRedisHangs(t *testing.T) {
+	if MCPRedisTimeout != 500*time.Millisecond {
+		t.Fatalf("MCPRedisTimeout %s, want 500ms", MCPRedisTimeout)
+	}
+	addr, stall := stallingRedis(t)
+	cfg := &config.Config{Redis: config.RedisConfig{Addr: addr, KeyPrefix: "pandawiki:"}}
+	c, err := cache.NewCache(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	l := NewMCPLimiter(c, DefaultMCPLimits, log.NewLogger(cfg))
+	stall.Store(true)
+	ctx := context.Background()
+	for name, f := range map[string]func() error{
+		"call": func() error {
+			d, err := l.AllowCall(ctx, "tok")
+			if !d.Allowed {
+				t.Error("call refused")
+			}
+			return err
+		},
+		"write": func() error {
+			d, err := l.AllowWrite(ctx, "tok")
+			if d.Allowed {
+				t.Error("write allowed")
+			}
+			return err
+		},
+		"once": func() error {
+			_, err := l.FirstThisMinute(ctx, "tok:x")
+			return err
+		},
+	} {
+		start := time.Now()
+		err := f()
+		if d := time.Since(start); d > MCPRedisTimeout+300*time.Millisecond {
+			t.Errorf("%s took %s", name, d)
+		}
+		if err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+// FirstThisMinute: true once per key and minute.
+func TestMCPLimiterFirstThisMinute(t *testing.T) {
+	l, mr, now := newTestMCPLimiter(t, DefaultMCPLimits)
+	ctx := context.Background()
+	for i, want := range []bool{true, false, false} {
+		if got, err := l.FirstThisMinute(ctx, "tok:revoked"); err != nil || got != want {
+			t.Fatalf("%d: %v %v", i, got, err)
+		}
+	}
+	if got, _ := l.FirstThisMinute(ctx, "tok:expired"); !got {
+		t.Fatal("another key")
+	}
+	*now = now.Add(time.Minute)
+	if got, _ := l.FirstThisMinute(ctx, "tok:revoked"); !got {
+		t.Fatal("next minute")
+	}
+	if ttl := mr.TTL("pandawiki:mcp_once:tok:revoked:" + itoa(now.Unix()/60)); ttl <= 0 || ttl > 2*time.Minute {
+		t.Fatalf("ttl %s", ttl)
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 func TestRetryRoundsUp(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 59, 900e6, time.UTC)

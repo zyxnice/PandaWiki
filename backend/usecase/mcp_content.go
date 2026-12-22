@@ -1,10 +1,7 @@
 package usecase
 
 import (
-	"bytes"
 	"fmt"
-	"html"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -18,7 +15,8 @@ import (
 // Bodies are rendered by the TipTap editor (@ctzhian/tiptap) both in the
 // admin console and on the public site: HTML is parsed into the editor's
 // schema, Markdown is turned into HTML by the editor's Markdown extension
-// first, so HTML inside Markdown takes the same path. The schema drops
+// first, so HTML inside Markdown takes the same path (Markdown:
+// mcp_content_markdown.go). The schema drops
 // unknown tags and attributes, but some of its nodes copy attribute values
 // as they are into the page (iframe src, link href, image src, video and
 // audio src, style), so a body written by a model is checked before it is
@@ -87,7 +85,8 @@ const MCPContentRules = "正文写入检查（发现不允许的内容时整次�
 	"链接和资源地址不能用 javascript:、vbscript:，data: 只允许 png/jpeg/gif/webp/bmp/avif 图片；" +
 	"style 属性只能是普通样式，不能含 url()、expression()、@import、反斜杠或注释；" +
 	"iframe 只能是编辑器生成的形式（src 为 http/https，属性限 width、height、class、data-type、data-align、align、frameborder、allowfullscreen、autoplay、loop）；" +
-	"input 只能是任务列表的 checkbox。Markdown 里的 HTML 和链接按同一套规则检查（代码块和行内代码除外）。" +
+	"input 只能是任务列表的 checkbox。Markdown 里的 HTML 和链接按同一套规则检查；代码块和行内代码里的内容不检查，" +
+	"但编辑器可能不按代码显示的写法除外（如 ::: 容器或 $$ 公式之后的代码、前面有未闭合 ~ ^ == ++ $ * _ [ < 标记的行内代码、没有结束标记的代码块），示例代码请放进前后空行隔开的 ``` 代码块。" +
 	"原文里已有、这次没有改动的内容不受影响。"
 
 // MCPContentFinding is one thing not allowed in a body.
@@ -98,6 +97,12 @@ type MCPContentFinding struct {
 	What string
 	// key identifies the finding in an old and a new body
 	key string
+	// rawText: found on an element whose content is raw text (script,
+	// style...); the content is added to key
+	rawText bool
+	// always: reported even if the old body had it too (the body could
+	// not be checked at all)
+	always bool
 }
 
 func (f MCPContentFinding) String() string { return fmt.Sprintf("第 %d 行：%s", f.Line, f.What) }
@@ -109,6 +114,11 @@ func CheckMCPContent(markdown bool, oldBody, newBody string) []MCPContentFinding
 	found := scanMCPContent(markdown, newBody)
 	if len(found) == 0 {
 		return nil
+	}
+	for _, f := range found {
+		if f.always {
+			return []MCPContentFinding{f}
+		}
 	}
 	had := map[string]int{}
 	for _, f := range scanMCPContent(markdown, oldBody) {
@@ -130,134 +140,10 @@ func scanMCPContent(markdown bool, body string) []MCPContentFinding {
 	if body == "" {
 		return nil
 	}
-	if !markdown {
-		return scanMCPHTML(body)
+	if markdown {
+		return scanMCPMarkdown(body)
 	}
-	masked := maskMarkdownCode(body)
-	var out []MCPContentFinding
-	lines := newLineIndex(body)
-	// links and images: [text](dest), reference definitions [id]: dest
-	for _, re := range []*regexp.Regexp{mdInlineDest, mdRefDest} {
-		for _, m := range re.FindAllStringSubmatchIndex(masked, -1) {
-			dest := strings.TrimSuffix(strings.TrimPrefix(masked[m[2]:m[3]], "<"), ">")
-			if why := badURL(markdownDest(dest)); why != "" {
-				out = append(out, MCPContentFinding{Line: lines.line(m[0]), What: "链接地址" + why, key: "md:" + masked[m[0]:m[1]]})
-			}
-		}
-	}
-	// autolinks <scheme:...> and <user@host>: links, not tags
-	for _, m := range mdURLAutolink.FindAllStringSubmatchIndex(masked, -1) {
-		if why := badURL(markdownDest(masked[m[2]:m[3]])); why != "" {
-			out = append(out, MCPContentFinding{Line: lines.line(m[0]), What: "链接地址" + why, key: "md:" + masked[m[0]:m[1]]})
-		}
-	}
-	blank := func(s string) string { return strings.Repeat(" ", len(s)) }
-	masked = mdURLAutolink.ReplaceAllStringFunc(masked, blank)
-	masked = mdEmailAutolink.ReplaceAllStringFunc(masked, blank)
-	out = append(out, scanMCPHTMLWith(masked, lines)...)
-	return out
-}
-
-var (
-	// "](dest" of an inline link or image; the destination ends at
-	// whitespace or ")" (or is enclosed in <>)
-	mdInlineDest = regexp.MustCompile(`\]\(\s*(<[^>\n]*>|[^\s)]+)`)
-	mdRefDest    = regexp.MustCompile(`(?m)^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*(<[^>\n]*>|\S+)`)
-	// CommonMark autolinks: a scheme of 2 to 32 characters, or an email
-	mdURLAutolink   = regexp.MustCompile(`<([A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\s<>]*)>`)
-	mdEmailAutolink = regexp.MustCompile(`<[A-Za-z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*>`)
-	mdBackslashEsc  = regexp.MustCompile(`\\([!-/:-@\[-` + "`" + `{-~])`)
-)
-
-// markdownDest is a link destination as the Markdown parser reads it:
-// entities decoded, backslash escapes removed.
-func markdownDest(dest string) string {
-	return mdBackslashEsc.ReplaceAllString(html.UnescapeString(dest), "$1")
-}
-
-// maskMarkdownCode replaces fenced code blocks and inline code spans with
-// spaces (keeping line breaks and byte offsets): their content is shown as
-// text, never parsed as HTML or links.
-func maskMarkdownCode(s string) string {
-	b := []byte(s)
-	blank := func(from, to int) {
-		for i := from; i < to; i++ {
-			if b[i] != '\n' {
-				b[i] = ' '
-			}
-		}
-	}
-	// fenced blocks: a line starting (up to 3 spaces) with ``` or ~~~ opens
-	// a block that a line with at least as many of the same character closes
-	lineStart := 0
-	inFence := false
-	var fenceChar byte
-	fenceLen := 0
-	fenceStart := 0
-	for lineStart < len(b) {
-		lineEnd := bytes.IndexByte(b[lineStart:], '\n')
-		if lineEnd < 0 {
-			lineEnd = len(b)
-		} else {
-			lineEnd += lineStart
-		}
-		line := b[lineStart:lineEnd]
-		trimmed := bytes.TrimLeft(line, " ")
-		indent := len(line) - len(trimmed)
-		if indent <= 3 && len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
-			c := trimmed[0]
-			n := 0
-			for n < len(trimmed) && trimmed[n] == c {
-				n++
-			}
-			switch {
-			case !inFence && n >= 3:
-				inFence, fenceChar, fenceLen, fenceStart = true, c, n, lineStart
-			case inFence && c == fenceChar && n >= fenceLen && len(bytes.TrimSpace(trimmed[n:])) == 0:
-				blank(fenceStart, lineEnd)
-				inFence = false
-			}
-		}
-		lineStart = lineEnd + 1
-	}
-	if inFence {
-		// an unclosed fence runs to the end of the document
-		blank(fenceStart, len(b))
-	}
-	// inline code: a run of n backticks up to the next run of exactly n
-	for i := 0; i < len(b); {
-		if b[i] != '`' {
-			i++
-			continue
-		}
-		n := 0
-		for i+n < len(b) && b[i+n] == '`' {
-			n++
-		}
-		closeAt := -1
-		for j := i + n; j < len(b); {
-			if b[j] != '`' {
-				j++
-				continue
-			}
-			m := 0
-			for j+m < len(b) && b[j+m] == '`' {
-				m++
-			}
-			if m == n {
-				closeAt = j + m
-				break
-			}
-			j += m
-		}
-		if closeAt < 0 {
-			i += n
-			continue
-		}
-		blank(i, closeAt)
-		i = closeAt
-	}
-	return string(b)
+	return scanMCPHTML(body)
 }
 
 type lineIndex []int // byte offsets of the line breaks
@@ -276,13 +162,10 @@ func (l lineIndex) line(offset int) int {
 	return sort.SearchInts(l, offset) + 1
 }
 
+// scanMCPHTML tokenizes body as a browser would (case, entities, unquoted
+// attributes) and reports every tag or attribute not allowed.
 func scanMCPHTML(body string) []MCPContentFinding {
-	return scanMCPHTMLWith(body, newLineIndex(body))
-}
-
-// scanMCPHTMLWith tokenizes body as a browser would (case, entities,
-// unquoted attributes) and reports every tag or attribute not allowed.
-func scanMCPHTMLWith(body string, lines lineIndex) []MCPContentFinding {
+	lines := newLineIndex(body)
 	z := xhtml.NewTokenizer(strings.NewReader(body))
 	var out []MCPContentFinding
 	offset := 0
@@ -303,56 +186,64 @@ func scanMCPHTMLWith(body string, lines lineIndex) []MCPContentFinding {
 		if tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
 			continue
 		}
-		name, hasAttr := z.TagName()
-		tag := string(name)
-		var attrs [][2]string
-		for hasAttr {
-			var k, v []byte
-			k, v, hasAttr = z.TagAttr()
-			attrs = append(attrs, [2]string{string(k), string(v)})
+		fs := checkTag(z, raw, lines.line(at))
+		out = append(out, fs...)
+		if len(fs) > 0 && fs[len(fs)-1].rawText {
+			rawFinding = len(out) - 1
 		}
-		line := lines.line(at)
-		add := func(what string) {
-			out = append(out, MCPContentFinding{Line: line, What: what, key: "tag:" + raw})
-			if mcpRawTextTags[tag] {
-				rawFinding = len(out) - 1
-			}
-		}
-		if !mcpAllowedTags[tag] {
-			add(fmt.Sprintf("不允许 <%s> 标签", tag))
-			continue
-		}
-		for _, a := range attrs {
-			k, v := a[0], a[1]
-			switch {
-			case strings.HasPrefix(k, "on"):
-				add(fmt.Sprintf("<%s> 不允许事件属性 %s", tag, k))
-			case k == "srcdoc":
-				add(fmt.Sprintf("<%s> 不允许 srcdoc 属性", tag))
-			case k == "style" && badStyle(v) != "":
-				add(fmt.Sprintf("<%s> 的 style 不允许%s", tag, badStyle(v)))
-			case tag == "iframe" && !mcpIframeAttrs[k]:
-				add(fmt.Sprintf("<iframe> 不允许 %s 属性（只允许编辑器生成的形式）", k))
-			case tag == "input" && !mcpInputAttrs[k]:
-				add(fmt.Sprintf("<input> 不允许 %s 属性（只允许任务列表的勾选框）", k))
-			default:
-				if why := badURL(v); why != "" {
-					add(fmt.Sprintf("<%s> 的 %s %s", tag, k, why))
-				}
-			}
-		}
-		switch tag {
-		case "iframe":
-			src, ok := attrValue(attrs, "src")
-			if !ok || !httpURL(src) {
-				add("<iframe> 的 src 必须是 http 或 https 地址")
-			}
-		case "input":
-			if typ, _ := attrValue(attrs, "type"); !strings.EqualFold(strings.TrimSpace(typ), "checkbox") {
-				add("<input> 只允许任务列表的勾选框（type=\"checkbox\"）")
+	}
+}
+
+// checkTag reports what is not allowed in the start tag z has just read
+// (raw: its source).
+func checkTag(z *xhtml.Tokenizer, raw string, line int) []MCPContentFinding {
+	name, hasAttr := z.TagName()
+	tag := string(name)
+	var attrs [][2]string
+	for hasAttr {
+		var k, v []byte
+		k, v, hasAttr = z.TagAttr()
+		attrs = append(attrs, [2]string{string(k), string(v)})
+	}
+	var out []MCPContentFinding
+	add := func(what string) {
+		out = append(out, MCPContentFinding{Line: line, What: what, key: "tag:" + raw, rawText: mcpRawTextTags[tag]})
+	}
+	if !mcpAllowedTags[tag] {
+		add(fmt.Sprintf("不允许 <%s> 标签", tag))
+		return out
+	}
+	for _, a := range attrs {
+		k, v := a[0], a[1]
+		switch {
+		case strings.HasPrefix(k, "on"):
+			add(fmt.Sprintf("<%s> 不允许事件属性 %s", tag, k))
+		case k == "srcdoc":
+			add(fmt.Sprintf("<%s> 不允许 srcdoc 属性", tag))
+		case k == "style" && badStyle(v) != "":
+			add(fmt.Sprintf("<%s> 的 style 不允许%s", tag, badStyle(v)))
+		case tag == "iframe" && !mcpIframeAttrs[k]:
+			add(fmt.Sprintf("<iframe> 不允许 %s 属性（只允许编辑器生成的形式）", k))
+		case tag == "input" && !mcpInputAttrs[k]:
+			add(fmt.Sprintf("<input> 不允许 %s 属性（只允许任务列表的勾选框）", k))
+		default:
+			if why := badURL(v); why != "" {
+				add(fmt.Sprintf("<%s> 的 %s %s", tag, k, why))
 			}
 		}
 	}
+	switch tag {
+	case "iframe":
+		src, ok := attrValue(attrs, "src")
+		if !ok || !httpURL(src) {
+			add("<iframe> 的 src 必须是 http 或 https 地址")
+		}
+	case "input":
+		if typ, _ := attrValue(attrs, "type"); !strings.EqualFold(strings.TrimSpace(typ), "checkbox") {
+			add("<input> 只允许任务列表的勾选框（type=\"checkbox\"）")
+		}
+	}
+	return out
 }
 
 func attrValue(attrs [][2]string, name string) (string, bool) {

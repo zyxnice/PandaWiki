@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -93,10 +94,25 @@ func (a *fakeMCPAudit) FinishMCPAuditLog(_ context.Context, id int64, f domain.M
 type fakeMCPLimiter struct {
 	d   ratelimit.MCPDecision
 	err error
+	// once: keys FirstThisMinute has seen; onceErr: Redis down
+	once    map[string]bool
+	onceErr error
 }
 
 func (l *fakeMCPLimiter) AllowWrite(context.Context, string) (ratelimit.MCPDecision, error) {
 	return l.d, l.err
+}
+
+func (l *fakeMCPLimiter) FirstThisMinute(_ context.Context, key string) (bool, error) {
+	if l.onceErr != nil {
+		return false, l.onceErr
+	}
+	if l.once == nil {
+		l.once = map[string]bool{}
+	}
+	first := !l.once[key]
+	l.once[key] = true
+	return first, nil
 }
 
 type fakeMCPNavs struct{}
@@ -347,5 +363,55 @@ func TestMCPReadMarkdownView(t *testing.T) {
 	}
 	if r.Version != env.version() {
 		t.Fatal("version of the view, not of the stored body")
+	}
+}
+
+// Refusals of a known token are recorded once a minute per token and
+// reason, also when Redis cannot tell (then per process, bounded).
+func TestMCPAuditKeyRefusalOncePerMinute(t *testing.T) {
+	env := newMCPDocEnv("")
+	ctx := context.Background()
+	now := time.Date(2026, 12, 23, 10, 0, 5, 0, time.UTC)
+	env.uc.now = func() time.Time { return now }
+	refuse := func(token, reason string) {
+		env.uc.AuditKeyRefusal(ctx, &domain.MCPCaller{TokenID: token, UserID: "u", KBID: "kb", IP: "10.0.0.2", UserAgent: "ua"},
+			domain.MCPAuditToolRequest, reason)
+	}
+	for i := 0; i < 5; i++ {
+		refuse("t1", domain.MCPAuditReasonTokenRevoked)
+		refuse("t1", domain.MCPAuditReasonRateLimited)
+		refuse("t2", domain.MCPAuditReasonTokenRevoked)
+	}
+	if len(env.audit.rows) != 3 {
+		t.Fatalf("%d rows", len(env.audit.rows))
+	}
+	r := env.audit.rows[0]
+	if r.TokenID != "t1" || r.UserID != "u" || r.KBID != "kb" || r.Tool != domain.MCPAuditToolRequest || r.Result != domain.MCPAuditRefused ||
+		r.Reason != domain.MCPAuditReasonTokenRevoked || r.IP != "10.0.0.2" || r.UserAgent != "ua" {
+		t.Fatalf("row %+v", r)
+	}
+
+	// Redis down: once per minute in this process
+	env.lim.onceErr = ratelimit.ErrMCPLimiterUnavailable
+	env.audit.rows = nil
+	for i := 0; i < 5; i++ {
+		refuse("t1", domain.MCPAuditReasonTokenRevoked)
+	}
+	if len(env.audit.rows) != 1 {
+		t.Fatalf("redis down: %d rows", len(env.audit.rows))
+	}
+	now = now.Add(time.Minute)
+	refuse("t1", domain.MCPAuditReasonTokenRevoked)
+	refuse("t1", domain.MCPAuditReasonTokenRevoked)
+	if len(env.audit.rows) != 2 {
+		t.Fatalf("next minute: %d rows", len(env.audit.rows))
+	}
+	// and at most mcpMinuteSetMax keys a minute
+	env.audit.rows = nil
+	for i := 0; i < mcpMinuteSetMax+50; i++ {
+		refuse(fmt.Sprintf("k%d", i), domain.MCPAuditReasonTokenExpired)
+	}
+	if len(env.audit.rows) != mcpMinuteSetMax-1 {
+		t.Fatalf("bounded: %d rows", len(env.audit.rows))
 	}
 }

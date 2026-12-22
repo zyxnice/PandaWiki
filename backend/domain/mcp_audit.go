@@ -67,7 +67,35 @@ const (
 	MCPAuditReasonInvalidMove   = "invalid_parent"
 	MCPAuditReasonNodeLimit     = "node_limit"
 	MCPAuditReasonServerError   = "server_error"
+	// a token refused before its request was read (Tool
+	// MCPAuditToolRequest): revoked, expired, its creator no longer has
+	// the token's permission in the knowledge base (removed, demoted),
+	// the account or the knowledge base is gone
+	MCPAuditReasonTokenRevoked    = "token_revoked"
+	MCPAuditReasonTokenExpired    = "token_expired"
+	MCPAuditReasonNoPermission    = "no_permission"
+	MCPAuditReasonAccountInactive = "account_inactive"
+	MCPAuditReasonKBDeleted       = "kb_deleted"
 )
+
+// MCPAuditToolRequest is the Tool of a request refused before its message
+// was read (the token was refused).
+const MCPAuditToolRequest = "request"
+
+// MCPKeyRefusal is a refused request whose MCP token is known (an existing
+// token row): who it was, for the audit log. Refusals of unknown tokens and
+// of malformed requests are only logged.
+type MCPKeyRefusal struct {
+	TokenID string
+	UserID  string
+	KBID    string
+	// Reason: an MCPAuditReason* code
+	Reason string
+}
+
+// MCPKeyRefusalKey is the echo context key under which AuthorizeMCP leaves
+// an MCPKeyRefusal when it refuses a known token.
+const MCPKeyRefusalKey = "mcp_key_refusal"
 
 const (
 	// MCPAuditRetention: rows older than this are deleted by the daily

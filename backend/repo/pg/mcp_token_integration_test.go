@@ -4,6 +4,7 @@ package pg
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -152,6 +153,32 @@ func TestIntegrationMCPTokenRepo(t *testing.T) {
 		must(t, e.db.Where("id = ?", id).First(&tok).Error)
 		return tok.RevokedAt != nil && tok.RevokedBy == nil
 	}
+	// demoted: tokens the new permission does not cover, on that knowledge
+	// base only; given the permission back, they stay revoked
+	must(t, kbRepo.UpdateKBUserPerm(ctx, kbA, member.ID, consts.UserKBPermissionFullControl))
+	dFull := newToken(member.ID, kbA, consts.UserKBPermissionFullControl)
+	must(t, r.Create(ctx, dFull, 5, now))
+	dDoc := newToken(member.ID, kbA, consts.UserKBPermissionDocManage)
+	must(t, r.Create(ctx, dDoc, 5, now))
+	must(t, kbRepo.UpdateKBUserPerm(ctx, kbA, member.ID, consts.UserKBPermissionFullControl)) // unchanged: nothing revoked
+	if revoked(dFull.ID) || revoked(dDoc.ID) {
+		t.Fatal("token revoked while the member keeps full control")
+	}
+	must(t, kbRepo.UpdateKBUserPerm(ctx, kbA, member.ID, consts.UserKBPermissionDocManage))
+	if !revoked(dFull.ID) || revoked(dDoc.ID) || revoked(tB.ID) {
+		t.Fatalf("demoted to document management: full=%v doc=%v B=%v", revoked(dFull.ID), revoked(dDoc.ID), revoked(tB.ID))
+	}
+	if kbu := mustRet[*domain.KBUsers](t)(kbRepo.GetKBUser(ctx, kbA, member.ID)); kbu.Perm != consts.UserKBPermissionDocManage {
+		t.Fatalf("permission not changed: %s", kbu.Perm)
+	}
+	must(t, kbRepo.UpdateKBUserPerm(ctx, kbA, member.ID, consts.UserKBPermissionDataOperate))
+	if !revoked(dDoc.ID) || revoked(tB.ID) {
+		t.Fatalf("demoted to data operation: doc=%v B=%v", revoked(dDoc.ID), revoked(tB.ID))
+	}
+	must(t, kbRepo.UpdateKBUserPerm(ctx, kbA, member.ID, consts.UserKBPermissionFullControl))
+	if row := mustRet[*domain.MCPTokenAuthRow](t)(r.GetAuthRow(ctx, dFull.TokenHash)); row.RevokedAt == nil {
+		t.Fatal("token revived when the permission came back")
+	}
 	// removed from a knowledge base: its tokens there only
 	t4 := newToken(member.ID, kbA, consts.UserKBPermissionDocManage)
 	must(t, r.Create(ctx, t4, 5, now))
@@ -184,5 +211,108 @@ func TestIntegrationMCPTokenRepo(t *testing.T) {
 	}
 	if row := mustRet[*domain.MCPTokenAuthRow](t)(r.GetAuthRow(ctx, t5.TokenHash)); row.UserFound {
 		t.Fatalf("deleted account found: %+v", row)
+	}
+}
+
+// TestIntegrationMCPTokenCreateConcurrent: the per-account limit holds when
+// tokens are created at the same time. Create takes the account row for
+// update while it counts; with a shared lock two creations could both count
+// below the limit and both insert.
+func TestIntegrationMCPTokenCreateConcurrent(t *testing.T) {
+	e := newITEnv(t)
+	ctx := e.ctx
+	sock, _ := fakeCaddyAdmin(t)
+	users := NewUserRepository(e.db, e.logger)
+	kbRepo := NewKnowledgeBaseRepository(e.db, &config.Config{CaddyAPI: sock}, e.logger, nil)
+	r := NewMCPTokenRepo(e.db, e.logger)
+	kbID, _, _ := e.newKB(t, kbRepo, users, "mcp-conc")
+	member := &domain.User{ID: uuid.NewString(), Account: e.id("mcp-conc-member"), Password: "Passw0rd!", Role: consts.UserRoleUser}
+	must(t, users.CreateUser(ctx, member, consts.LicenseEditionEnterprise))
+	t.Cleanup(func() { e.db.Where("user_id = ?", member.ID).Delete(&domain.MCPToken{}) })
+
+	now := time.Now()
+	newToken := func() *domain.MCPToken {
+		id := uuid.NewString()
+		return &domain.MCPToken{ID: id, UserID: member.ID, KBID: kbID, Name: "it " + id[:4], TokenHash: e.id(id), TokenPrefix: "pwmcp_" + id[:8],
+			Permission: consts.UserKBPermissionDocManage, ExpiresAt: now.Add(24 * time.Hour), CreatedAt: now}
+	}
+	active := func() int64 {
+		var n int64
+		must(t, e.db.Model(&domain.MCPToken{}).Where("user_id = ? AND kb_id = ? AND revoked_at IS NULL", member.ID, kbID).Count(&n).Error)
+		return n
+	}
+	const limit = 3
+
+	// Two tokens exist; a concurrent creation has counted them while holding
+	// the account row shared (what Create itself would do with a shared lock)
+	// and has not inserted yet. Create must wait for it, then see its token
+	// and refuse.
+	must(t, r.Create(ctx, newToken(), limit, now))
+	must(t, r.Create(ctx, newToken(), limit, now))
+	tx := e.db.WithContext(ctx).Begin()
+	must(t, tx.Error)
+	defer tx.Rollback()
+	shareLock := "SELECT id FROM users WHERE id = ? FOR SHARE"
+	if e.db.IsMySQL() {
+		shareLock = "SELECT id FROM users WHERE id = ? LOCK IN SHARE MODE"
+	}
+	var locked []string
+	must(t, tx.Raw(shareLock, member.ID).Scan(&locked).Error)
+	var counted int64
+	must(t, tx.Model(&domain.MCPToken{}).Where("user_id = ? AND kb_id = ? AND revoked_at IS NULL", member.ID, kbID).Count(&counted).Error)
+	if len(locked) != 1 || counted != limit-1 {
+		t.Fatalf("competing creation: locked %v, counted %d", locked, counted)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.Create(ctx, newToken(), limit, now) }()
+	select {
+	case err := <-done:
+		t.Fatalf("Create did not wait for the account row held by a concurrent creation (err %v)", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	must(t, tx.Create(newToken()).Error)
+	must(t, tx.Commit().Error)
+	select {
+	case err := <-done:
+		if !errors.Is(err, domain.ErrMCPTokenLimit) {
+			t.Fatalf("creation after the concurrent one: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Create still waiting after the concurrent creation committed")
+	}
+	if n := active(); n != limit {
+		t.Fatalf("active tokens: %d, limit %d", n, limit)
+	}
+
+	// Many creations at once: exactly the free places are taken.
+	must(t, e.db.Where("user_id = ?", member.ID).Delete(&domain.MCPToken{}).Error)
+	const workers = 8
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs <- r.Create(ctx, newToken(), limit, now)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	var ok, refused int
+	for err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, domain.ErrMCPTokenLimit):
+			refused++
+		default:
+			t.Fatalf("concurrent creation: %v", err)
+		}
+	}
+	if ok != limit || refused != workers-limit || active() != limit {
+		t.Fatalf("concurrent creations: %d created, %d refused, %d active; limit %d", ok, refused, active(), limit)
 	}
 }

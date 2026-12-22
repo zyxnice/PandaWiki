@@ -283,16 +283,22 @@ const McpKeys = () => {
           direction={'row'}
           alignItems={'center'}
           justifyContent={'space-between'}
+          gap={2}
           sx={{ p: 2, pl: 3 }}
         >
           <Box>
             <Box sx={{ fontWeight: 'bold' }}>我的 MCP 密钥</Box>
             <Box sx={{ fontSize: 12, color: 'text.tertiary', mt: 0.5 }}>
               让 Claude Code、Codex
-              等工具以你的身份维护一个知识库的文档。密钥只对一个知识库有效，权限不超过你在该库的当前权限；被移出知识库、降权或离职后立即失效。
+              等工具以你的身份维护一个知识库的文档。密钥只对一个知识库有效，权限不超过你在该库的当前权限。被移出知识库或离职后，你的密钥自动吊销；降权后，超出新权限的密钥自动吊销（降为数据运营时全部吊销），恢复权限后也不会再生效。
             </Box>
           </Box>
-          <Button variant='contained' size='small' onClick={openCreate}>
+          <Button
+            variant='contained'
+            size='small'
+            onClick={openCreate}
+            sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+          >
             创建密钥
           </Button>
         </Stack>

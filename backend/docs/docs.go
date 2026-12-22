@@ -1302,7 +1302,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "Remove user from knowledge base",
+                "description": "Remove user from knowledge base; the member's MCP tokens of it are revoked",
                 "consumes": [
                     "application/json"
                 ],
@@ -1545,7 +1545,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "Update user permission in knowledge base",
+                "description": "Update user permission in knowledge base; the member's MCP tokens of it that the new permission does not cover are revoked",
                 "consumes": [
                     "application/json"
                 ],

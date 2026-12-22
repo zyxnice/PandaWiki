@@ -337,28 +337,65 @@ func TestIntegrationMCPTokenAuthorize(t *testing.T) {
 		t.Errorf("expired token: status %d", r.Code)
 	}
 
-	// demoted: a full-control token stops when its creator becomes a
-	// document manager; a document token of the same creator keeps working
+	// demoted: a full-control token is revoked when its creator becomes a
+	// document manager and stays revoked when full control comes back; a
+	// document token of the same creator keeps working
 	fullTok := env.mustCreate(roleFull2, A, consts.UserKBPermissionFullControl)
 	docTok := env.mustCreate(roleFull2, A, consts.UserKBPermissionDocManage)
 	if !env.accepted(fullTok.Token, A, consts.UserKBPermissionFullControl) {
 		t.Fatal("full-control token refused")
 	}
-	if r := env.do(roleAdmin, "PATCH", "/api/v1/knowledge_base/user/update",
-		`{"kb_id":"`+A+`","user_id":"`+env.users[roleFull2]+`","perm":"doc_manage"}`); !r.Success {
-		t.Fatalf("demote: %s", r.Body)
+	setPerm := func(perm consts.UserKBPermission) {
+		t.Helper()
+		if r := env.do(roleAdmin, "PATCH", "/api/v1/knowledge_base/user/update",
+			`{"kb_id":"`+A+`","user_id":"`+env.users[roleFull2]+`","perm":"`+string(perm)+`"}`); !r.Success {
+			t.Fatalf("set permission %s: %s", perm, r.Body)
+		}
 	}
+	status := func(id string) domain.MCPTokenStatus {
+		t.Helper()
+		for _, it := range env.list(roleFull2, "/api/v1/mcp_token/list") {
+			if it.ID == id {
+				return it.Status
+			}
+		}
+		t.Fatalf("token %s not listed", id)
+		return ""
+	}
+	setPerm(consts.UserKBPermissionDocManage)
 	if r := env.call(fullTok.Token); r.Code != http.StatusUnauthorized {
 		t.Errorf("full-control token of a demoted member: status %d", r.Code)
+	}
+	if s := status(fullTok.ID); s != domain.MCPTokenStatusRevoked {
+		t.Errorf("full-control token of a demoted member listed as %s", s)
 	}
 	if !env.accepted(docTok.Token, A, consts.UserKBPermissionDocManage) {
 		t.Error("document token of a demoted member refused")
 	}
-	// demoted to data operation: no token of the member works
+	setPerm(consts.UserKBPermissionFullControl)
+	if r := env.call(fullTok.Token); r.Code != http.StatusUnauthorized {
+		t.Errorf("full-control token revived with the permission: status %d", r.Code)
+	}
+	// demoted to data operation behind the console's back (no revocation):
+	// refused on every request all the same
 	env.must(env.db.Model(&domain.KBUsers{}).Where("kb_id = ? AND user_id = ?", A, env.users[roleFull2]).
 		Update("perm", consts.UserKBPermissionDataOperate).Error)
 	if r := env.call(docTok.Token); r.Code != http.StatusUnauthorized {
 		t.Errorf("document token of a data operator: status %d", r.Code)
+	}
+	env.must(env.db.Model(&domain.KBUsers{}).Where("kb_id = ? AND user_id = ?", A, env.users[roleFull2]).
+		Update("perm", consts.UserKBPermissionDocManage).Error)
+	if !env.accepted(docTok.Token, A, consts.UserKBPermissionDocManage) {
+		t.Fatal("document token refused after the permission came back (it was never revoked)")
+	}
+	// demoted to data operation through the console: every token revoked
+	setPerm(consts.UserKBPermissionDataOperate)
+	if s := status(docTok.ID); s != domain.MCPTokenStatusRevoked {
+		t.Errorf("document token of a data operator listed as %s", s)
+	}
+	setPerm(consts.UserKBPermissionDocManage)
+	if r := env.call(docTok.Token); r.Code != http.StatusUnauthorized {
+		t.Errorf("document token revived with the permission: status %d", r.Code)
 	}
 
 	// removed from the knowledge base: refused at once even without the

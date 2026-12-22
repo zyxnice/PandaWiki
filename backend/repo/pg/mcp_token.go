@@ -175,9 +175,10 @@ func (r *MCPTokenRepo) TouchLastUsed(ctx context.Context, id, ip string, now, no
 
 // revokeMCPTokensTx revokes, on behalf of the system (revoked_by NULL), the
 // tokens matching query that are not revoked yet: their creator left the
-// knowledge base or the corp, was deleted, or the knowledge base was. Such
-// tokens are refused anyway (every request re-checks the creator), but a
-// token revoked here stays dead if its creator is added again later.
+// knowledge base or the corp, lost the permission the token carries, was
+// deleted, or the knowledge base was. Such tokens are refused anyway (every
+// request re-checks the creator), but a token revoked here stays dead if its
+// creator is added again or given the permission back later.
 func revokeMCPTokensTx(tx *gorm.DB, query string, args ...any) error {
 	if err := tx.Model(&domain.MCPToken{}).Where("revoked_at IS NULL").Where(query, args...).
 		Update("revoked_at", time.Now()).Error; err != nil {

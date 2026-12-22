@@ -822,11 +822,24 @@ func (r *KnowledgeBaseRepository) CreateKBUser(ctx context.Context, kbUser *doma
 	return r.db.WithContext(ctx).Create(kbUser).Error
 }
 
+// UpdateKBUserPerm sets the member's permission on the knowledge base and,
+// in the same transaction, revokes their MCP tokens of it that the new
+// permission no longer covers: full control keeps every token, document
+// management keeps document tokens only, anything else (data operation
+// cannot use MCP) keeps none. A token revoked here stays dead when the
+// member is given the permission back.
 func (r *KnowledgeBaseRepository) UpdateKBUserPerm(ctx context.Context, kbId, userId string, perm consts.UserKBPermission) error {
-	return r.db.WithContext(ctx).
-		Model(&domain.KBUsers{}).
-		Where("kb_id = ? AND user_id = ?", kbId, userId).
-		Update("perm", perm).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&domain.KBUsers{}).
+			Where("kb_id = ? AND user_id = ?", kbId, userId).
+			Update("perm", perm).Error; err != nil {
+			return err
+		}
+		if perm == consts.UserKBPermissionFullControl {
+			return nil
+		}
+		return revokeMCPTokensTx(tx, "kb_id = ? AND user_id = ? AND permission <> ?", kbId, userId, perm)
+	})
 }
 
 // DeleteKBUser removes the member from the knowledge base and revokes their

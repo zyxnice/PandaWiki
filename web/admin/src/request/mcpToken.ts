@@ -1,7 +1,11 @@
 // Hand-written wrapper for the fork's personal MCP token endpoints
-// ("我的 MCP 密钥"). They are documented in the backend swagger; the types
-// are repeated here instead of regenerating the client. Every endpoint needs
-// an admin-console session (API tokens are refused).
+// ("我的 MCP 密钥"). Kept by hand on purpose: the generated clients in this
+// folder come from `pnpm api` (swagger.api.config.ts), which regenerates them
+// as a whole from two swagger documents, and the second one (/api/pro, the
+// pro part) is not in this repository, so the client cannot be regenerated
+// here. The endpoints are documented in backend/docs; keep the types below in
+// step with domain/mcp_token.go. Every endpoint needs an admin-console
+// session (API tokens are refused).
 import httpRequest, { ContentType } from './httpClient';
 
 /** permission of an MCP token: never data operation */

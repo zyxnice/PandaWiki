@@ -73,7 +73,7 @@ func (h *KnowledgeBaseHandler) KBUserInvite(c echo.Context) error {
 // KBUserUpdate
 //
 //	@Summary		KBUserUpdate
-//	@Description	Update user permission in knowledge base
+//	@Description	Update user permission in knowledge base; the member's MCP tokens of it that the new permission does not cover are revoked
 //	@Tags			knowledge_base
 //	@Accept			json
 //	@Produce		json
@@ -108,7 +108,7 @@ func (h *KnowledgeBaseHandler) KBUserUpdate(c echo.Context) error {
 // KBUserDelete
 //
 //	@Summary		KBUserDelete
-//	@Description	Remove user from knowledge base
+//	@Description	Remove user from knowledge base; the member's MCP tokens of it are revoked
 //	@Tags			knowledge_base
 //	@Accept			json
 //	@Produce		json

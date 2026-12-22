@@ -213,7 +213,8 @@ func (u *WecomAuthUsecase) reconcileToday() {
 	ctx := context.Background()
 	key := wecomReconcileKeyPrefix + u.now().Format("2006-01-02")
 	if err := u.kv.Put(ctx, key, "1", wecomReconcileClaimTTL); err != nil {
-		u.logger.Info("wecom member reconcile skipped: already claimed today", log.Error(err))
+		// claimed by another replica, or Redis unreachable: skipped today
+		u.logger.Info("wecom member reconcile skipped: today's run not claimed", log.Error(err))
 		return
 	}
 	_ = u.ReconcileConsoleMembers(ctx)

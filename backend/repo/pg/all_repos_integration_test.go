@@ -383,6 +383,35 @@ func TestIntegrationAllRepos(t *testing.T) {
 		if ok := mustRet[bool](t)(nodes.IsLatestNodeRelease(ctx, docA, relIDs2[0])); !ok {
 			t.Fatal("is latest")
 		}
+		if ok := mustRet[bool](t)(nodes.NodeReleaseExists(ctx, relIDs2[0])); !ok {
+			t.Fatal("release exists")
+		}
+		if ok := mustRet[bool](t)(nodes.NodeReleaseExists(ctx, "no-such-release")); ok {
+			t.Fatal("missing release exists")
+		}
+		// newest release per document (folders excluded), paged by node_id
+		var pages [][]*domain.NodeRelease
+		for after := ""; ; {
+			page, next, err := nodes.ListLatestDocumentReleases(ctx, kbID, after, 1)
+			must(t, err)
+			if len(page) > 0 {
+				pages = append(pages, page)
+			}
+			if next == "" {
+				break
+			}
+			after = next
+		}
+		latestByNode := map[string]string{}
+		for _, p := range pages {
+			if len(p) != 1 {
+				t.Fatalf("page size %d", len(p))
+			}
+			latestByNode[p[0].NodeID] = p[0].ID
+		}
+		if len(pages) != 2 || latestByNode[docA] != relIDs2[0] || latestByNode[docB] != relIDs[2] {
+			t.Fatalf("latest document releases: %v", latestByNode)
+		}
 		must(t, nodes.UpdateNodeReleaseDocID(ctx, relIDs2[0], "doc-a2-"+e.tag))
 		must(t, nodes.UpdateNodeReleaseDocID(ctx, relByNode[folder], "doc-f-"+e.tag))
 		must(t, nodes.UpdateNodeReleaseDocID(ctx, relByNode[docA], "doc-"+e.tag+"-a"))

@@ -3,10 +3,13 @@ package http
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -65,6 +68,10 @@ func NewEcho(
 	e.HidePort = true
 
 	e.Binder = &MyBinder{}
+	e.IPExtractor = warnMissingProxy(ClientIPExtractor(config.HTTP.TrustedProxyCIDRs), logger)
+	if len(config.HTTP.TrustedProxyCIDRs) == 0 {
+		logger.Warn("TRUSTED_PROXY_CIDRS is empty: X-Forwarded-For is only believed from loopback; behind other proxies every client looks like the proxy (login limits and statistics then share one address)")
+	}
 
 	if os.Getenv("ENV") == "local" {
 		e.Debug = true
@@ -172,4 +179,54 @@ func (b *MyBinder) Bind(i interface{}, c echo.Context) (err error) {
 		return nil
 	}
 	return b.BindBody(c, i)
+}
+
+// ClientIPExtractor returns the client address for c.RealIP() (login
+// limits, chat rate limits, statistics, comments, logs). X-Forwarded-For
+// is believed only as far as it was written by proxies in trusted (from
+// TRUSTED_PROXY_CIDRS, plus loopback): walking from the right, the first
+// address outside trusted is the client. A peer outside trusted is the
+// client itself, whatever headers it sent. Private networks as such are
+// not trusted: any pod or host in the VPC could otherwise claim to be
+// anyone.
+func ClientIPExtractor(trusted []netip.Prefix) echo.IPExtractor {
+	opts := []echo.TrustOption{
+		echo.TrustLoopback(true),
+		echo.TrustLinkLocal(false),
+		echo.TrustPrivateNet(false),
+	}
+	for _, p := range trusted {
+		opts = append(opts, echo.TrustIPRange(prefixToIPNet(p)))
+	}
+	return echo.ExtractIPFromXFFHeader(opts...)
+}
+
+// warnMissingProxy logs (at most every 10 minutes) when a request that
+// came through proxies (it carries X-Forwarded-For) resolves to a private
+// address: a proxy in front of the api is then missing from
+// TRUSTED_PROXY_CIDRS (for example the ALB got new addresses, or a Caddy
+// site lacks its trusted proxies), and every client behind it shares that
+// one address for the login and chat limits.
+func warnMissingProxy(next echo.IPExtractor, logger *log.Logger) echo.IPExtractor {
+	var last atomic.Int64
+	return func(r *http.Request) string {
+		ip := next(r)
+		if len(r.Header.Values(echo.HeaderXForwardedFor)) == 0 {
+			return ip
+		}
+		a, err := netip.ParseAddr(ip)
+		if err != nil || (!a.IsPrivate() && !a.IsLoopback() && !a.IsLinkLocalUnicast()) {
+			return ip
+		}
+		now := time.Now().Unix()
+		if prev := last.Load(); now-prev >= 600 && last.CompareAndSwap(prev, now) {
+			logger.Warn("request came through a proxy but its client address is private: add the proxy to TRUSTED_PROXY_CIDRS (or the ALB addresses to the knowledge base's trusted proxies for Caddy)",
+				log.String("client_ip", ip), log.String("peer", r.RemoteAddr), log.String("x_forwarded_for", strings.Join(r.Header.Values(echo.HeaderXForwardedFor), ", ")))
+		}
+		return ip
+	}
+}
+
+func prefixToIPNet(p netip.Prefix) *net.IPNet {
+	return &net.IPNet{IP: p.Addr().AsSlice(), Mask: net.CIDRMask(p.Bits(), p.Addr().BitLen())}
 }

@@ -9,6 +9,8 @@ import (
 	handler "github.com/chaitin/panda-wiki/handler/mq"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/mq"
+	"github.com/chaitin/panda-wiki/store/rag"
+	"github.com/chaitin/panda-wiki/usecase"
 )
 
 func createApp() (*App, error) {
@@ -28,4 +30,7 @@ type App struct {
 	Config          *config.Config
 	MQHandlers      *handler.MQHandlers
 	StatCronHandler *handler.CronHandler
+	RAG             rag.RAGService
+	NodeUsecase     *usecase.NodeUsecase
+	Logger          *log.Logger
 }

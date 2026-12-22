@@ -112,6 +112,13 @@ func (cache *Cache) HIncrBy(ctx context.Context, key, field string, incr int64) 
 	return cache.client.HIncrBy(ctx, cache.Key(key), field, incr)
 }
 
+// RunScript runs a Lua script on one key (prefixed like every other key;
+// one key per script keeps it valid on cluster-mode Redis). Redis 5.0 has
+// EVAL/EVALSHA.
+func (cache *Cache) RunScript(ctx context.Context, script *redis.Script, key string, args ...any) *redis.Cmd {
+	return script.Run(ctx, cache.client, []string{cache.Key(key)}, args...)
+}
+
 func (cache *Cache) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
 	return cache.client.HGetAll(ctx, cache.Key(key))
 }

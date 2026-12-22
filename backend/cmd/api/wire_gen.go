@@ -60,7 +60,7 @@ func createApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	ragService, err := rag.NewRAGService(configConfig, logger)
+	ragService, err := rag.NewRAGService(configConfig, logger, db)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +143,7 @@ func createApp() (*App, error) {
 		return nil, err
 	}
 	authV1Handler := v1.NewAuthV1Handler(echo, baseHandler, logger, authUsecase)
-	navUsecase := usecase.NewNavUsecase(navRepository, nodeRepository, ragRepository, logger)
+	navUsecase := usecase.NewNavUsecase(navRepository, nodeRepository, ragRepository, knowledgeBaseRepository, ragService, logger)
 	navHandler := v1.NewNavHandler(baseHandler, echo, navUsecase, authMiddleware, logger)
 	wecomLoginHandler := v1.NewWecomLoginHandler(echo, baseHandler, logger, wecomAuthUsecase)
 	apiHandlers := &v1.APIHandlers{
@@ -165,7 +165,7 @@ func createApp() (*App, error) {
 	shareNodeHandler := share.NewShareNodeHandler(baseHandler, echo, nodeUsecase, logger)
 	shareNavHandler := share.NewShareNavHandler(baseHandler, echo, navUsecase, logger)
 	shareAppHandler := share.NewShareAppHandler(echo, baseHandler, logger, appUsecase)
-	shareChatHandler := share.NewShareChatHandler(echo, baseHandler, logger, appUsecase, chatUsecase, authUsecase, conversationUsecase, modelUsecase)
+	shareChatHandler := share.NewShareChatHandler(echo, baseHandler, logger, appUsecase, chatUsecase, authUsecase, conversationUsecase, modelUsecase, cacheCache, configConfig)
 	sitemapUsecase := usecase.NewSitemapUsecase(nodeRepository, knowledgeBaseRepository, logger)
 	shareSitemapHandler := share.NewShareSitemapHandler(echo, baseHandler, sitemapUsecase, appUsecase, logger)
 	shareStatHandler := share.NewShareStatHandler(baseHandler, echo, statUseCase, logger)
@@ -209,6 +209,7 @@ func createApp() (*App, error) {
 		Config:        configConfig,
 		Logger:        logger,
 		Telemetry:     client,
+		RAG:           ragService,
 	}
 	return app, nil
 }
@@ -222,4 +223,5 @@ type App struct {
 	Config        *config.Config
 	Logger        *log.Logger
 	Telemetry     *telemetry.Client
+	RAG           rag.RAGService
 }

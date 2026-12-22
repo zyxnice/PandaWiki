@@ -1,4 +1,5 @@
 import { postApiV1UserLogin } from '@/request/User';
+import { V1LoginReq } from '@/request/types';
 import {
   getWecomLoginConfig,
   isWecomClient,
@@ -31,6 +32,21 @@ const WECOM_ERRORS: Record<string, string> = {
   disabled: '企业微信登录未配置',
 };
 
+// the backend answers with this code once the account has failed too
+// often: every further attempt needs a solved captcha
+const CAPTCHA_REQUIRED = 40029;
+
+type LoginBody = V1LoginReq & { captcha_token?: string };
+
+const solveCaptcha = async (): Promise<string> => {
+  const Cap = (await import('@cap.js/widget')).default;
+  const cap = new Cap({
+    apiEndpoint: `${window.__BASENAME__ || ''}/api/v1/user/login/captcha/`,
+  });
+  const solution = await cap.solve();
+  return solution.token;
+};
+
 // only same-origin paths are allowed as the post-login target
 const safeRedirect = (target: string | null) => {
   if (!target) return '/';
@@ -52,8 +68,17 @@ const Login = () => {
   const [see, setSee] = useState(false);
   const [loading, setLoading] = useState(false);
   const [wecomEnabled, setWecomEnabled] = useState(false);
+  // shown until the config says otherwise (the backend enforces it anyway)
+  const [passwordLogin, setPasswordLogin] = useState(true);
   const [wecomLoading, setWecomLoading] = useState(false);
   const exchanged = useRef(false);
+  const needCaptcha = useRef(false);
+
+  useEffect(() => {
+    window.CAP_CUSTOM_WASM_URL =
+      window.location.origin +
+      `${window.__BASENAME__ || ''}/cap@0.0.6/cap_wasm.min.js`;
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -78,7 +103,10 @@ const Login = () => {
         .finally(() => setWecomLoading(false));
     }
     getWecomLoginConfig()
-      .then(res => setWecomEnabled(!!res?.admin_enabled))
+      .then(res => {
+        setWecomEnabled(!!res?.admin_enabled);
+        setPasswordLogin(res?.password_login !== false);
+      })
       .catch(() => setWecomEnabled(false));
   }, []);
 
@@ -92,16 +120,30 @@ const Login = () => {
       .catch(() => setWecomLoading(false));
   };
 
-  const submit = () => {
-    postApiV1UserLogin({ account, password })
-      .then(res => {
-        localStorage.setItem('panda_wiki_token', res.token!);
-        navigate(redirect);
-        message.success('登录成功');
-      })
-      .finally(() => {
-        setLoading(false);
-      });
+  const submit = async () => {
+    try {
+      const body: LoginBody = { account, password };
+      if (needCaptcha.current) {
+        try {
+          body.captcha_token = await solveCaptcha();
+        } catch {
+          message.error('人机验证失败，请重试');
+          return;
+        }
+      }
+      const res = await postApiV1UserLogin(body);
+      needCaptcha.current = false;
+      localStorage.setItem('panda_wiki_token', res.token!);
+      navigate(redirect);
+      message.success('登录成功');
+    } catch (err) {
+      // the error message is shown by the request interceptor
+      if ((err as { code?: number })?.code === CAPTCHA_REQUIRED) {
+        needCaptcha.current = true;
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -153,102 +195,108 @@ const Login = () => {
             >
               PandaWiki
             </Stack>
-            <TextField
-              value={account}
-              fullWidth
-              sx={{ mb: 4 }}
-              onChange={e => setAccount(e.target.value)}
-              placeholder='账号'
-              autoFocus
-              tabIndex={1}
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <IconZhanghao sx={{ fontSize: 16, mr: 2, flexShrink: 0 }} />
-                  ),
-                  endAdornment: account ? (
-                    <IconButton
-                      onClick={() => setAccount('')}
-                      size='small'
-                      tabIndex={-1}
-                    >
-                      <IconIcon_tool_close
-                        sx={{ fontSize: 14, color: 'text.tertiary' }}
-                      />
-                    </IconButton>
-                  ) : null,
-                },
-              }}
-            />
-            <TextField
-              value={password}
-              fullWidth
-              sx={{ mb: 4 }}
-              onChange={e => setPassword(e.target.value)}
-              tabIndex={2}
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  if (!account || !password) return;
-                  setLoading(true);
-                  submit();
-                }
-              }}
-              placeholder='密码'
-              type={see ? 'text' : 'password'}
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <IconMima sx={{ fontSize: 16, mr: 2, flexShrink: 0 }} />
-                  ),
-                  endAdornment: password ? (
-                    <Stack direction={'row'} alignItems={'center'}>
-                      <IconButton
-                        onClick={() => setSee(!see)}
-                        size='small'
-                        tabIndex={-1}
-                      >
-                        {see ? (
-                          <IconKejian
-                            sx={{ fontSize: 18, color: 'text.tertiary' }}
-                          />
-                        ) : (
-                          <IconBukejian
-                            sx={{ fontSize: 18, color: 'text.tertiary' }}
-                          />
-                        )}
-                      </IconButton>
-                      <IconButton
-                        onClick={() => setPassword('')}
-                        size='small'
-                        tabIndex={-1}
-                      >
-                        <IconIcon_tool_close
-                          sx={{ fontSize: 14, color: 'text.tertiary' }}
+            {passwordLogin && (
+              <>
+                <TextField
+                  value={account}
+                  fullWidth
+                  sx={{ mb: 4 }}
+                  onChange={e => setAccount(e.target.value)}
+                  placeholder='账号'
+                  autoFocus
+                  tabIndex={1}
+                  slotProps={{
+                    input: {
+                      startAdornment: (
+                        <IconZhanghao
+                          sx={{ fontSize: 16, mr: 2, flexShrink: 0 }}
                         />
-                      </IconButton>
-                    </Stack>
-                  ) : null,
-                },
-              }}
-            />
-            <Button
-              fullWidth
-              variant='contained'
-              sx={{ height: 48 }}
-              onClick={() => {
-                if (!account || !password) return;
-                setLoading(true);
-                submit();
-              }}
-              loading={loading}
-            >
-              登录
-            </Button>
+                      ),
+                      endAdornment: account ? (
+                        <IconButton
+                          onClick={() => setAccount('')}
+                          size='small'
+                          tabIndex={-1}
+                        >
+                          <IconIcon_tool_close
+                            sx={{ fontSize: 14, color: 'text.tertiary' }}
+                          />
+                        </IconButton>
+                      ) : null,
+                    },
+                  }}
+                />
+                <TextField
+                  value={password}
+                  fullWidth
+                  sx={{ mb: 4 }}
+                  onChange={e => setPassword(e.target.value)}
+                  tabIndex={2}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      if (!account || !password) return;
+                      setLoading(true);
+                      submit();
+                    }
+                  }}
+                  placeholder='密码'
+                  type={see ? 'text' : 'password'}
+                  slotProps={{
+                    input: {
+                      startAdornment: (
+                        <IconMima sx={{ fontSize: 16, mr: 2, flexShrink: 0 }} />
+                      ),
+                      endAdornment: password ? (
+                        <Stack direction={'row'} alignItems={'center'}>
+                          <IconButton
+                            onClick={() => setSee(!see)}
+                            size='small'
+                            tabIndex={-1}
+                          >
+                            {see ? (
+                              <IconKejian
+                                sx={{ fontSize: 18, color: 'text.tertiary' }}
+                              />
+                            ) : (
+                              <IconBukejian
+                                sx={{ fontSize: 18, color: 'text.tertiary' }}
+                              />
+                            )}
+                          </IconButton>
+                          <IconButton
+                            onClick={() => setPassword('')}
+                            size='small'
+                            tabIndex={-1}
+                          >
+                            <IconIcon_tool_close
+                              sx={{ fontSize: 14, color: 'text.tertiary' }}
+                            />
+                          </IconButton>
+                        </Stack>
+                      ) : null,
+                    },
+                  }}
+                />
+                <Button
+                  fullWidth
+                  variant='contained'
+                  sx={{ height: 48 }}
+                  onClick={() => {
+                    if (!account || !password) return;
+                    setLoading(true);
+                    submit();
+                  }}
+                  loading={loading}
+                >
+                  登录
+                </Button>
+              </>
+            )}
             {wecomEnabled && (
               <Button
                 fullWidth
-                variant='outlined'
-                sx={{ height: 48, mt: 2 }}
+                variant={passwordLogin ? 'outlined' : 'contained'}
+                sx={{ height: 48, mt: passwordLogin ? 2 : 0 }}
                 onClick={wecomLogin}
                 loading={wecomLoading}
               >

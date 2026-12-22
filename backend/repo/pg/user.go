@@ -78,11 +78,14 @@ func (r *UserRepository) CreateUser(ctx context.Context, user *domain.User, edit
 func (r *UserRepository) VerifyUser(ctx context.Context, account string, password string) (*domain.User, error) {
 	var user domain.User
 	err := r.db.WithContext(ctx).Where("account = ?", account).First(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrInvalidCredentials
+	}
 	if err != nil {
 		return nil, err
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)); err != nil {
-		return nil, errors.New("invalid password")
+		return nil, domain.ErrInvalidCredentials
 	}
 	return &user, nil
 }

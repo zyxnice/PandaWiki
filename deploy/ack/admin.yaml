@@ -1,45 +1,17 @@
-# Admin console (official panda-wiki-nginx image). server.conf is replaced by
-# nginx-configmap.yaml: plain HTTP (TLS ends at the ALB) and /static-file/*
-# proxied to the api instead of the bundled MinIO.
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: panda-wiki-nginx
-  labels: {app: panda-wiki-nginx}
-spec:
-  replicas: 1
-  selector:
-    matchLabels: {app: panda-wiki-nginx}
-  template:
-    metadata:
-      labels: {app: panda-wiki-nginx}
-      annotations:
-        # bump to roll the pod after editing nginx-configmap.yaml
-        panda-wiki/nginx-conf-rev: "1"
-    spec:
-      containers:
-        - name: nginx
-          image: panda-wiki-nginx
-          ports:
-            - {name: http, containerPort: 8080}
-          readinessProbe:
-            tcpSocket: {port: 8080}
-            periodSeconds: 10
-          resources:
-            requests: {cpu: 50m, memory: 64Mi}
-            limits: {memory: 256Mi}
-          volumeMounts:
-            - {name: conf, mountPath: /etc/nginx/conf.d}
-      volumes:
-        - name: conf
-          configMap: {name: panda-wiki-nginx-conf}
----
+# Admin console entry. The admin nginx container (official panda-wiki-nginx
+# image, server.conf from nginx-configmap.yaml) runs in the api pod
+# (api.yaml) and reaches the api over loopback, so TRUSTED_PROXY_CIDRS only
+# has to list the ALB, not the whole pod network (README 6).
 apiVersion: v1
 kind: Service
 metadata:
   name: panda-wiki-nginx
 spec:
   type: NodePort # ALB Instance (NodePort) backend, see panda-wiki-caddy in api.yaml
-  selector: {app: panda-wiki-nginx}
+  # Local: kube-proxy does not SNAT, so nginx sees the ALB's address (a
+  # trusted proxy) instead of a node's. Only the node running the pod
+  # serves the NodePort; the ALB Ingress controller follows the pod.
+  externalTrafficPolicy: Local
+  selector: {app: panda-wiki-api}
   ports:
     - {name: http, port: 8080, targetPort: 8080}

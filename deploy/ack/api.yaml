@@ -1,7 +1,11 @@
-# api + Caddy. Caddy must share a pod with the api: the api pushes the site
-# config to Caddy's admin unix socket (/app/run/caddy-admin.sock) at startup and
-# whenever knowledge-base access settings change. Keep replicas: 1 (each api
-# replica only updates its own Caddy).
+# api + Caddy + admin nginx. Caddy must share a pod with the api: the api
+# pushes the site config to Caddy's admin unix socket
+# (/app/run/caddy-admin.sock) at startup and whenever knowledge-base access
+# settings change. The admin nginx is here too so that both proxies reach
+# the api over loopback and no pod address has to be trusted (README 6).
+# Keep replicas: 1: each api replica only updates its own Caddy, and the
+# captchas (login and public pages) keep their challenges in process memory,
+# so a second replica would fail about half of the captcha checks.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,6 +19,9 @@ spec:
   template:
     metadata:
       labels: {app: panda-wiki-api}
+      annotations:
+        # bump to roll the pod after editing nginx-configmap.yaml
+        panda-wiki/nginx-conf-rev: "2"
     spec:
       initContainers:
         # Native sidecar (K8s >= 1.29): starts, and passes its startupProbe,
@@ -50,7 +57,7 @@ spec:
           env:
             # DB_DRIVER=mysql (default): MYSQL_DSN is required, so a missing key
             # fails the Pod (CreateContainerConfigError) instead of starting
-            # half-configured. components/postgres flips both.
+            # half-configured.
             - {name: MYSQL_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: MYSQL_DSN, optional: false}}}
             - {name: PG_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: PG_DSN, optional: true}}}
             - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: S3_ACCESS_KEY}}}
@@ -71,20 +78,37 @@ spec:
             tcpSocket: {port: 8000}
             initialDelaySeconds: 60
             periodSeconds: 20
+          # The retrieval index lives in this process: about 2 KiB per chunk
+          # at 1024 dimensions (100k chunks ~ 200 MiB, README 14).
           resources:
-            requests: {cpu: 200m, memory: 256Mi}
+            requests: {cpu: 200m, memory: 512Mi}
             limits: {memory: 2Gi}
           volumeMounts:
             - {name: caddy-run, mountPath: /app/run}
             - {name: api-data, mountPath: /data} # telemetry machine id
+        # Admin console (official panda-wiki-nginx image), proxies /api,
+        # /share and /static-file to 127.0.0.1:8000.
+        - name: nginx
+          image: panda-wiki-nginx
+          ports:
+            - {name: admin, containerPort: 8080}
+          readinessProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: nginx-conf, mountPath: /etc/nginx/conf.d}
       volumes:
+        - {name: nginx-conf, configMap: {name: panda-wiki-nginx-conf}}
         - {name: caddy-run, emptyDir: {}}
         - {name: caddy-config, emptyDir: {}}
         - {name: caddy-data, emptyDir: {}}
         - {name: api-data, emptyDir: {}}
 ---
-# Used by the app (TARGET is baked as http://panda-wiki-api:8000), the admin
-# nginx, the crawler upload callback and S3_INTERNAL_BASE_URL. Keep this name.
+# Used by the app (TARGET is baked as http://panda-wiki-api:8000), the
+# crawler upload callback and S3_INTERNAL_BASE_URL. Keep this name.
 apiVersion: v1
 kind: Service
 metadata:
@@ -105,6 +129,8 @@ metadata:
   name: panda-wiki-caddy
 spec:
   type: NodePort
+  # Local: no SNAT to a node address, Caddy sees the ALB's address (README 6)
+  externalTrafficPolicy: Local
   selector: {app: panda-wiki-api}
   ports:
     - {name: web, port: 80, targetPort: 80}

@@ -15,3 +15,7 @@ var ErrPermissionDenied = errors.New("permission denied")
 var ErrInternalServerError = errors.New("internal server error")
 
 var ErrMaxNodeLimitReached = errors.New("max node limit reached")
+
+// ErrInvalidCredentials: unknown account or wrong password (a login
+// failure, as opposed to a database error).
+var ErrInvalidCredentials = errors.New("invalid account or password")

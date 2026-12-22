@@ -14,4 +14,7 @@ var (
 	ErrCodePermissionDenied = PWResponseErrCode{"Permission Denied", false, nil, 40003}
 	ErrCodeNotFound         = PWResponseErrCode{"Not Found", false, nil, 40004}
 	ErrCodeInternalError    = PWResponseErrCode{"Internal Error", false, nil, 50001}
+	// ErrCodeCaptchaRequired: the login needs a solved captcha
+	// (LoginReq.CaptchaToken) because the account failed too often.
+	ErrCodeCaptchaRequired = PWResponseErrCode{"请完成人机验证后再登录", false, nil, 40029}
 )

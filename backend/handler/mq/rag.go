@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -109,6 +111,12 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 			return err
 		}
 
+		// Providers that index synchronously send no status events; report
+		// the document's progress here instead.
+		syncStatus := isSyncIndexer(h.rag)
+		if syncStatus {
+			h.setRagStatus(ctx, nodeRelease.NodeID, consts.NodeRagStatusRunning, "")
+		}
 		// upsert node content chunks
 		docID, err := h.rag.UpsertRecords(ctx, &rag.UpsertRecordsRequest{
 			ID:        nodeRelease.ID,
@@ -120,7 +128,20 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 		})
 		if err != nil {
 			h.logger.Error("upsert node content vector failed", log.Error(err))
+			if syncStatus {
+				return h.reportIndexFailure(ctx, msg, nodeRelease.NodeID, err)
+			}
 			return err
+		}
+		// The node may have been deleted or republished while indexing ran;
+		// the delete message of an in-flight release carries no doc_id, so
+		// nothing else would remove this document.
+		// The newer release (if any) reports its own status.
+		if keep, err := h.keepIndexedDocument(ctx, nodeRelease, kb.DatasetID, docID); err != nil {
+			h.logger.Error("recheck node release after indexing failed", log.String("node_release_id", nodeRelease.ID), log.Error(err))
+			return err
+		} else if !keep {
+			return nil
 		}
 		// update node doc_id
 		if err := h.nodeRepo.UpdateNodeReleaseDocID(ctx, request.NodeReleaseID, docID); err != nil {
@@ -146,6 +167,9 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 			return err
 		}
 
+		if syncStatus {
+			h.setRagStatus(ctx, nodeRelease.NodeID, consts.NodeRagStatusSucceeded, "")
+		}
 		h.logger.Info("upsert node content vector success",
 			log.Any("updated_ids", request.NodeReleaseID),
 			log.String("request_id", request.RequestID),
@@ -216,6 +240,29 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 	}
 
 	return nil
+}
+
+// keepIndexedDocument checks, after indexing, that the release is still
+// the node's latest. If not, the new document is deleted at once. A
+// document the release already had (re-indexing) is kept while the release
+// exists: the newer release removes it once indexed, like any old version.
+func (h *RAGMQHandler) keepIndexedDocument(ctx context.Context, nodeRelease *domain.NodeReleaseWithDirPath, datasetID, docID string) (bool, error) {
+	latest, err := h.nodeRepo.IsLatestNodeRelease(ctx, nodeRelease.NodeID, nodeRelease.ID)
+	if err != nil || latest {
+		return latest, err
+	}
+	if docID == nodeRelease.DocID {
+		exists, err := h.nodeRepo.NodeReleaseExists(ctx, nodeRelease.ID)
+		if err != nil || exists {
+			return false, err
+		}
+	}
+	h.logger.Info("node release deleted or superseded during indexing, removing its document",
+		log.String("node_id", nodeRelease.NodeID), log.String("node_release_id", nodeRelease.ID), log.String("doc_id", docID))
+	if err := h.rag.DeleteRecords(ctx, datasetID, []string{docID}); err != nil {
+		return false, fmt.Errorf("delete superseded document: %w", err)
+	}
+	return false, nil
 }
 
 // syncDocumentGroupIDs 在消费时读取当前权限，避免延迟重投的旧消息覆盖后续权限变更。
@@ -291,4 +338,42 @@ func nodeReleaseVectorKey(nodeReleaseID, content string) string {
 func summaryContentKey(node *domain.Node) string {
 	sum := sha256.Sum256([]byte(node.ID + ":" + node.Content))
 	return fmt.Sprintf("summary:%x", sum)
+}
+
+func isSyncIndexer(s rag.RAGService) bool {
+	si, ok := s.(rag.SyncIndexer)
+	return ok && si.IndexesSynchronously()
+}
+
+func (h *RAGMQHandler) setRagStatus(ctx context.Context, nodeID string, status consts.NodeRagInfoStatus, message string) {
+	if err := h.nodeRepo.Update(ctx, nodeID, map[string]interface{}{
+		"rag_info": domain.RagInfo{Status: status, Message: message, SyncedAt: time.Now()},
+	}); err != nil {
+		h.logger.Error("update node rag status failed", log.String("node_id", nodeID), log.String("status", string(status)), log.Error(err))
+	}
+}
+
+// reportIndexFailure maps a failed attempt to the statuses the admin UI
+// shows: while the broker will redeliver, the document stays "正在学习"
+// with the reason; after the last attempt, or when retrying cannot help, it
+// becomes "学习失败" and the user can trigger 重新学习.
+func (h *RAGMQHandler) reportIndexFailure(ctx context.Context, msg types.Message, nodeID string, err error) error {
+	reason := err.Error()
+	if r := []rune(reason); len(r) > 300 {
+		reason = string(r[:300]) + "…"
+	}
+	if errors.Is(err, rag.ErrPermanent) {
+		h.setRagStatus(ctx, nodeID, consts.NodeRagStatusFailed, reason)
+		return nil // redelivering cannot fix it
+	}
+	attempt, maxAttempts := 1, 0
+	if rd, ok := msg.(types.Redelivery); ok {
+		attempt, maxAttempts = rd.Attempt(), rd.MaxAttempts()
+	}
+	if maxAttempts > 0 && attempt >= maxAttempts {
+		h.setRagStatus(ctx, nodeID, consts.NodeRagStatusFailed, fmt.Sprintf("已重试 %d 次仍失败：%s", attempt, reason))
+		return err
+	}
+	h.setRagStatus(ctx, nodeID, consts.NodeRagStatusRunning, fmt.Sprintf("第 %d 次学习失败，稍后自动重试：%s", attempt, reason))
+	return err
 }

@@ -71,9 +71,15 @@ var mysqlLengthTypes = map[string]bool{"varchar": true, "char": true, "varbinary
 var mysqlTextTypes = map[string]bool{"varchar": true, "char": true, "tinytext": true, "text": true, "mediumtext": true, "longtext": true}
 
 func expectedMySQLSchema(migrations []mysqlMigration) (*mysqlSchema, error) {
+	return expectedMySQLSchemaRange(migrations, 0, 100)
+}
+
+// expectedMySQLSchemaRange is the schema created by migrations with
+// from <= version < to.
+func expectedMySQLSchemaRange(migrations []mysqlMigration, from, to int) (*mysqlSchema, error) {
 	s := &mysqlSchema{}
 	for _, m := range migrations {
-		if m.version >= 100 {
+		if m.version < from || m.version >= to {
 			continue
 		}
 		for _, stmt := range m.statements {

@@ -11,26 +11,24 @@ resources:
   - consumer.yaml
   - app.yaml
   - admin.yaml
-  - raglite.yaml
   - crawler.yaml
-  - qdrant.yaml
   - minio.yaml
   - nats.yaml
   - ingress.yaml
   - networkpolicy.yaml
   # secret.example.yaml is a template only; never commit real values.
 
-# Defaults: external (shared) Redis and RDS PostgreSQL. Optional in-cluster
-# replacements, off by default - uncomment to enable (README 13 / 14):
+# Defaults: the company's RDS MySQL (business data, chunks, vectors), the
+# shared Redis, OSS. No PersistentVolumeClaim anywhere: MinIO (crawler
+# scratch) and NATS use emptyDir. Optional, off by default (README 13):
 # components:
 #   - components/redis     # cache-only Redis, emptyDir, ClusterIP
-#   - components/postgres  # PostgreSQL + daily pg_dump to a private OSS bucket
 
 # Pin every image here. Baseline: upstream v3.88.0 (main). panda-wiki-app is the
 # official v3.88.0 image; the other official images keep the versions of the
 # official compose (https://release.baizhi.cloud/panda-wiki/docker-compose.yml,
-# still v3.87.9 there): v3.87.9 -> v3.88.0 changed no raglite/anydoc client,
-# migration or /share API (README 1).
+# still v3.87.9 there): v3.87.9 -> v3.88.0 changed no anydoc client or /share
+# API (README 1).
 # After syncing to ACR, change newName to the ACR repository.
 images:
   - name: panda-wiki-api
@@ -57,15 +55,9 @@ images:
   - name: panda-wiki-caddy
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-caddy
     newTag: 2.10-alpine
-  - name: raglite
-    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/raglite
-    newTag: v2.17.0
   - name: anydoc
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/anydoc
     newTag: v0.10.2
-  - name: panda-wiki-qdrant
-    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-qdrant
-    newTag: v1.14.1
   - name: panda-wiki-minio
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-minio
     newTag: RELEASE.2025-04-22T22-12-26Z-cpuv1

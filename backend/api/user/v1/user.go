@@ -39,6 +39,10 @@ type UserListItemResp struct {
 type LoginReq struct {
 	Account  string `json:"account" validate:"required"`
 	Password string `json:"password" validate:"required"`
+	// CaptchaToken is required once the account has failed too often
+	// (the response then has code 40029); solve it through
+	// /api/v1/user/login/captcha/.
+	CaptchaToken string `json:"captcha_token"`
 }
 
 type LoginResp struct {

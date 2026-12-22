@@ -122,6 +122,9 @@ type WecomAuthUsecase struct {
 	sign   func(userID string) (string, error)
 	logger *log.Logger
 	now    func() time.Time
+	// passwordLogin: account/password login to the admin console is on
+	// (ADMIN_PASSWORD_LOGIN)
+	passwordLogin bool
 
 	deptMu      sync.Mutex
 	deptAllowed map[int64]struct{}
@@ -157,6 +160,7 @@ func NewWecomAuthUsecase(
 	w := cfg.Wecom
 	u := newWecomAuthUsecase(w, wecomauth.New(w.CorpID, w.AgentID, w.Secret, "", nil),
 		repo, redisOneTimeStore{c: cache}, kbRepo, userUsecase.GenerateToken, logger)
+	u.passwordLogin = !cfg.Auth.PasswordLoginDisabled
 	if w.Enabled() {
 		u.logger.Info("wecom sso enabled",
 			log.String("corp_id", w.CorpID), log.String("agent_id", w.AgentID),
@@ -178,12 +182,17 @@ func newWecomAuthUsecase(cfg config.WecomConfig, api wecomAPI, store wecomAuthSt
 		logger: logger.WithModule("usecase.wecom_auth"),
 		now:    time.Now,
 
-		memberCache: map[string]memberCheck{},
+		passwordLogin: true,
+		memberCache:   map[string]memberCheck{},
 	}
 }
 
 func (u *WecomAuthUsecase) Enabled() bool      { return u.cfg.Enabled() }
 func (u *WecomAuthUsecase) AdminEnabled() bool { return u.cfg.AdminEnabled() }
+
+// PasswordLoginEnabled reports whether the admin console offers
+// account/password login next to WeCom (ADMIN_PASSWORD_LOGIN).
+func (u *WecomAuthUsecase) PasswordLoginEnabled() bool { return u.passwordLogin }
 
 // AdminConsoleURL is where admin-console login results are sent.
 func (u *WecomAuthUsecase) AdminConsoleURL() string { return u.cfg.AdminConsoleURL }

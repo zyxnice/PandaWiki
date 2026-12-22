@@ -1,6 +1,6 @@
-# PandaWiki on 阿里云 ACK（OSS + RDS + 外部 Redis）部署手册
+# PandaWiki on 阿里云 ACK（OSS + MySQL + 外部 Redis）部署手册
 
-目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.meiquc.cn`。用户上传的文件存阿里云 OSS（私有桶），业务数据库默认用公司现有的 MySQL，缓存默认复用公司现有的 Redis。集群内 PostgreSQL（第 14 节）和集群内 Redis（第 13 节）是可选的 kustomize component，默认不启用，两种方案都能部署。
+目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.meiquc.cn`。用户上传的文件存阿里云 OSS（私有桶），业务数据、文档分片和向量都存公司现有的 MySQL（只用自己的库），缓存复用公司现有的 Redis。检索用本仓库内置的检索组件（第 14 节），不再部署闭源的 raglite、Qdrant 和集群内 PostgreSQL。**整套清单没有 PVC，不需要云盘**。集群内 Redis（第 13 节）是可选的 kustomize component，默认不启用。
 
 本目录是 Kustomize 清单，直接用 `kubectl apply -k deploy/ack` 部署。所有 `CHANGE_ME` 都要替换。
 
@@ -8,7 +8,7 @@
 
 ## 1. 组件与版本
 
-基线是上游 **v3.88.0**（main = 上游 v3.88.0 + 本仓库的改动）。api、consumer、admin 由本仓库从 main 构建；app 用官方 `panda-wiki-app:v3.88.0`；caddy、raglite、anydoc、qdrant、minio、nats（以及可选的 redis、postgres-zhparser）用官方 compose（<https://release.baizhi.cloud/panda-wiki/docker-compose.yml>）里的版本。官方 compose 目前还停在 v3.87.9，但 v3.87.9 → v3.88.0 只有两个上游提交（[#1856](https://github.com/chaitin/PandaWiki/pull/1856) 自动模式下切换 LLM 不再触发全量重新学习，只改 `backend/usecase/model.go`、`backend/store/rag` 和 admin 的模型配置页；[#1857](https://github.com/chaitin/PandaWiki/pull/1857) vite 升级到 6.4.6），没有数据库迁移，`go.mod`（含 raglite SDK）、anydoc 调用、`/share` 接口、`web/app` 都没变，所以这些组件不用跟着升。版本集中写在 `kustomization.yaml` 的 `images:` 里。
+基线是上游 **v3.88.0**（main = 上游 v3.88.0 + 本仓库的改动）。api、consumer、admin 由本仓库从 main 构建；app 用官方 `panda-wiki-app:v3.88.0`；caddy、anydoc、minio、nats（以及可选的 redis）用官方 compose（<https://release.baizhi.cloud/panda-wiki/docker-compose.yml>）里的版本。官方 compose 目前还停在 v3.87.9，但 v3.87.9 → v3.88.0 只有两个上游提交（[#1856](https://github.com/chaitin/PandaWiki/pull/1856) 自动模式下切换 LLM 不再触发全量重新学习，只改 `backend/usecase/model.go`、`backend/store/rag` 和 admin 的模型配置页；[#1857](https://github.com/chaitin/PandaWiki/pull/1857) vite 升级到 6.4.6），没有数据库迁移，anydoc 调用、`/share` 接口、`web/app` 都没变，所以这些组件不用跟着升。版本集中写在 `kustomization.yaml` 的 `images:` 里。
 
 | 组件 | 镜像 | 版本 | 存储 | Service（名字不能改） |
 |---|---|---|---|---|
@@ -16,13 +16,11 @@
 | consumer | `ghcr.io/zyxnice/panda-wiki-consumer` | 本仓库构建（基于 v3.88.0） | 无 | 无 |
 | app（前台 Next.js） | 官方 `panda-wiki-app` | `v3.88.0` | 无 | `panda-wiki-app:3010` |
 | admin（后台 nginx） | `ghcr.io/zyxnice/panda-wiki-nginx` | 本仓库构建（基于 v3.88.0 前端，加了企业微信登录按钮，去掉了开源版数量上限） | 无 | `panda-wiki-nginx:8080`（NodePort） |
-| raglite（RAG） | 官方 `raglite` | `v2.17.0` | 云盘 20Gi | `panda-wiki-raglite:5050` |
 | crawler（文档导入） | 官方 `anydoc` | `v0.10.2` | 无 | `panda-wiki-crawler:8080` |
-| qdrant | 官方 `panda-wiki-qdrant` | `v1.14.1` | 云盘 20Gi | `panda-wiki-qdrant:6333` |
-| minio（集群内，只给 raglite / crawler 用） | 官方 `panda-wiki-minio` | `RELEASE.2025-04-22T22-12-26Z-cpuv1` | 云盘 20Gi | `panda-wiki-minio:9000` |
-| nats | 官方 `panda-wiki-nats` | `2.11.3-alpine` | 云盘 20Gi | `panda-wiki-nats:4222` |
+| minio（集群内，只给 crawler 放导入中间文件） | 官方 `panda-wiki-minio` | `RELEASE.2025-04-22T22-12-26Z-cpuv1` | emptyDir（上限 10Gi） | `panda-wiki-minio:9000` |
+| nats | 官方 `panda-wiki-nats` | `2.11.3-alpine` | emptyDir（上限 2Gi） | `panda-wiki-nats:4222` |
 | Redis | **外部 Redis**（默认，复用公司现有实例，见 4.1 节）；可选集群内 `panda-wiki-redis:7.4.2-alpine`（`components/redis`，第 13 节） | — | 外部 / 集群内用 emptyDir | 外部地址 / `panda-wiki-redis:6379` |
-| 业务数据库 | **公司现有 MySQL**（默认，5.7.44 / 8.0，见第 4 节）；可选集群内 `postgres-zhparser:17.6-bookworm`（`components/postgres`，第 14 节） | — | 外部 / 云盘 20Gi | 外部地址 / `panda-wiki-postgres:5432` |
+| MySQL（业务数据 + 检索分片和向量） | **公司现有 MySQL**（5.7.44 / 8.0，见第 4 节） | — | 外部 | 外部地址 |
 
 Service 类型：只有 `panda-wiki-caddy` 和 `panda-wiki-nginx` 是 **NodePort**（公司 ALB 的后端是 Instance/NodePort 模式，集群网络是 Flannel），其他都是 ClusterIP。NodePort 端口由集群自动分配，`kubectl -n panda-wiki get svc` 可以看到；ALB Ingress Controller 会自动把节点挂成后端，不用手工填端口。
 
@@ -44,9 +42,9 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 
 1. **ACK 集群 ≥ 1.29**。Caddy 用的是 native sidecar（`initContainers` 加 `restartPolicy: Always`），保证 Caddy 先于 api 启动。集群低于 1.29 时，把 caddy 挪到 `containers` 里，并在 caddy 就绪后重启一次 api 容器。
 2. 集群已经装好 **ALB Ingress Controller**，并且有绑定到现有 ALB 实例的 AlbConfig 和 IngressClass。
-3. **StorageClass**：清单里用的是 `alicloud-disk-topology-alltype`。如果集群里叫别的名字（比如 `alicloud-disk-essd`），全局替换。ESSD 最小 20GiB。
+3. **不需要 StorageClass 和云盘**：清单里没有 PVC。MinIO、NATS（以及可选的 Redis）用 emptyDir，Pod 重建会清空，丢什么见第 9 节第 4 条。
 4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。admin（`panda-wiki-nginx`）由 `.github/workflows/meicet-admin-image.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-nginx`。**请用 digest 固定的镜像**（api/consumer 当前是 `sha-69b05dc`，admin 是 `sha-0f16ac7`，digest 已写在 `kustomization.yaml`），镜像从 main 或 `meicet/*` 分支构建，main 就是上游 v3.88.0 加本仓库的改动，和官方 `panda-wiki-app:v3.88.0` 配套。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
-5. 准备好 OSS、MySQL（第 4 节；或第 14 节的集群内 PostgreSQL）和 Redis（4.1 节的外部 Redis 或第 13 节的集群内 Redis）。
+5. 准备好 OSS、MySQL（第 4 节）和 Redis（4.1 节的外部 Redis 或第 13 节的集群内 Redis）。
 
 ## 3. OSS
 
@@ -104,9 +102,23 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - 用户组查询（`auth_groups.auth_ids` 里找某个用户）用 `FIND_IN_SET`，用不上索引，每次扫描 `auth_groups` 全表。这张表通常只有几十到几百行，保持现状；如果以后到了万级，再改成加 `kb_id` 条件或拆出关联表。
    - **事务隔离级别**：会话固定用 READ COMMITTED，不依赖实例默认值。这和生产实例一致，也是上游代码针对的 PostgreSQL 默认级别，不加间隙锁，在共享实例上锁等待和死锁更少。按 READ COMMITTED 复查后，删除节点（删除发布版本并返回 `doc_id`）和清理旧版本 `doc_id` 这两处改成先 `SELECT ... FOR UPDATE` 锁住行，再只删、只改已锁定的主键。其他先读后写的地方（例如移动节点、知识库端口冲突检查、收集子节点）仍是普通读之后再写，并发行为和上游 PostgreSQL（READ COMMITTED）相同，没有为 MySQL 另外加锁。删除节点时，删完会再查一遍，把这期间别的事务新插入的发布版本也删掉并返回它的 `doc_id`（最多 10 轮，超过就回滚）。READ COMMITTED 下 InnoDB 不能按 STATEMENT 格式记 binlog，所以实例开了 binlog 且 `binlog_format=STATEMENT` 时，启动会直接报错退出；ROW 和 MIXED 都可以。
    - 连接的排序规则是 `utf8mb4_bin`；`UPDATE` 的影响行数按匹配行数计算（`CLIENT_FOUND_ROWS`），和 PostgreSQL 一致。
-7. 用 PostgreSQL 时设 `DB_DRIVER=postgres`，在 Secret 里填 `PG_DSN`。这条路径的行为和上游一致（包括启动时 `CREATE DATABASE raglite`）；集群内 PostgreSQL 见第 14 节。
-8. **升级注意（破坏性变更）**：从这个版本起，`configmap.yaml` 默认 `DB_DRIVER: "mysql"`，`MYSQL_DSN` 必填，`PG_DSN` 变为可选。已经按旧版本用 RDS PostgreSQL 部署、但没有启用 `components/postgres` 的环境，直接升级后会改连 MySQL：`MYSQL_DSN` 没配时 Pod 报 `CreateContainerConfigError`，PostgreSQL 里的数据也**不会**迁移过去。这类环境要么启用 `components/postgres`（它会切回 `postgres`，并把 `PG_DSN` 设为必填），要么在自己的 overlay 里把 `DB_DRIVER` 设回 `postgres`，同时把 `PG_DSN` 设为必填、`MYSQL_DSN` 设为可选。`check.sh` 会检查每种组合下驱动和对应的 DSN 是否一致。
-9. `DB_DRIVER=mysql` 时 api 不再创建 `raglite` 库。闭源的 raglite 只支持 PostgreSQL，它由内置检索组件替换（另一个 PR）；在那之前如果还要跑 raglite，它的 PostgreSQL 另行准备。
+7. **检索数据也在这个库里**：内置检索（`RAG_PROVIDER=builtin`，第 14 节）的迁移编号从 `000100` 开始，只建 5 张 `rag_` 开头的新表（`rag_datasets`、`rag_documents`、`rag_chunks`、`rag_changes`、`rag_models`）。这几张表不在上面的业务表结构校验范围内，`RAG_PROVIDER=builtin` 启动时自己做同样的校验（列类型、长度、可空、`utf8mb4_bin`、主键 / 唯一键 / 普通索引），手工改过就拒绝启动。**不用 FULLTEXT 索引**（关键词召回在进程内做，不给实例增加分词和索引维护开销），向量只存 int8 量化后的一份（`BLOB`，1024 维约 1 KB），不存 float32 原始向量。写入和删除共用一个限速（默认每进程每秒 200 行、2 MB，`RAG_WRITE_ROWS_PER_SEC` / `RAG_WRITE_BYTES_PER_SEC`），每批 50 行写入、按主键每批 100 行删除，不产生大事务，也不用 `DELETE … LIMIT`（与 binlog 格式无关）。每条 SELECT 带 `MAX_EXECUTION_TIME` 提示（5 秒，比公共层的会话级 10 秒更短；锁等待超时沿用公共层会话设置的 `innodb_lock_wait_timeout=10`，不重复设置）。检索时只按主键取十几行分片原文，不扫表。
+   请 DBA 确认实例的 `auto_increment_increment` 是 1（阿里云 RDS 默认就是 1）：检索变更日志按自增 ID 顺序读取，步长大于 1 时会出现永远补不上的“空洞”，引擎会在等待 10 分钟后跳过并在日志里计数告警（`skipped`）。
+8. 这套部署不再需要 PostgreSQL，也不再提供 `components/postgres`：内置检索要求 `DB_DRIVER=mysql`。代码里仍保留 `DB_DRIVER=postgres`（上游行为，包括启动时 `CREATE DATABASE raglite`），但本目录不提供 PostgreSQL 清单。**升级注意**：已经按旧版本用 RDS PostgreSQL 部署的环境，升级后会改连 MySQL：`MYSQL_DSN` 没配时 Pod 报 `CreateContainerConfigError`，PostgreSQL 里的数据也**不会**迁移过去（第 10 节）。
+
+最小权限的完整示例（DBA 执行，`<...>` 换成实际值；建议账号的 host 限制到 ACK 网段）：
+
+```sql
+CREATE DATABASE IF NOT EXISTS pandawiki DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+CREATE USER 'pandawiki'@'<ACK Pod/vSwitch 网段，如 10.0.%>' IDENTIFIED BY '<openssl rand -hex 24 生成的密码>';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES
+  ON pandawiki.* TO 'pandawiki'@'<同上>';
+-- 核对：只应看到 USAGE ON *.* 和 pandawiki.* 上的这几项
+SHOW GRANTS FOR 'pandawiki'@'<同上>';
+```
+
+- `CREATE`、`ALTER`、`INDEX`、`DROP`、`REFERENCES` 只给迁移用（建表、加索引和外键），`DROP` 只作用于 `pandawiki` 库里的表。不需要 `SUPER`、`PROCESS`、`RELOAD`、`CREATE USER`、`CREATE TEMPORARY TABLES`、`LOCK TABLES`，也不需要任何 `*.*` 上的权限。
+- `GET_LOCK`（迁移串行化）不需要额外权限。
 
 ## 4.1 外部 Redis（默认）
 
@@ -125,9 +137,9 @@ PandaWiki 的缓存默认复用公司现有的 Redis，集群里不再部署 Red
 ```bash
 # 1) 填配置
 cp deploy/ack/secret.example.yaml deploy/ack/secret.yaml   # 填真实值，不要提交
-vi deploy/ack/configmap.yaml          # OSS endpoint/region/bucket、RDS_HOST、REDIS_*
-vi deploy/ack/kustomization.yaml      # 镜像 digest，ACR 地址；要用集群内 Redis/PostgreSQL 时打开 components
-vi deploy/ack/ingress.yaml            # IngressClass、admin 域名、【必做】admin 来源 IP 白名单
+vi deploy/ack/configmap.yaml          # OSS endpoint/region/bucket、REDIS_*、【必填】TRUSTED_PROXY_CIDRS；DB_*、RAG_* 一般不用改
+vi deploy/ack/kustomization.yaml      # 镜像 digest，ACR 地址；要用集群内 Redis 时打开 components
+vi deploy/ack/ingress.yaml            # IngressClass、admin 域名（来源 IP 白名单可选，见第 6 节）
 vi deploy/ack/networkpolicy.yaml      # 【必做】CHANGE_ME_VPC_CIDR 换成 ALB 所在网段
 
 # 2) 部署
@@ -139,24 +151,57 @@ kubectl apply -k deploy/ack
 kubectl -n panda-wiki get pods -w
 kubectl -n panda-wiki logs deploy/panda-wiki-api -c api
 kubectl -n panda-wiki logs deploy/panda-wiki-api -c caddy
-kubectl -n panda-wiki logs sts/panda-wiki-raglite
+kubectl -n panda-wiki logs deploy/panda-wiki-api -c nginx   # admin console (same pod as the api)
+kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 ```
 
-**两个必做的安全步骤**（不做的话部署会失败，或者 admin 打不开）：
+**必做的安全步骤**（不做的话部署会失败，或者后台有被撞库、客户端地址被伪造的风险）：
 
-1. **admin 来源 IP 白名单**：`ingress.yaml` 里 `panda-wiki-admin` 的 `conditions.panda-wiki-nginx` 注解默认开启，`CHANGE_ME_OFFICE_EGRESS_IP/32` 要换成办公网出口 IP 或 VPN 网段（多个用逗号分隔写进 `values`）。也可以改用 ALB 访问控制（ACL）白名单，但两者至少要有一个，**admin 控制台不能对公网开放**。
-2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio、qdrant、nats 以及可选的 redis、postgres 只对用到它们的组件开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条），admin 靠 Ingress 来源 IP 白名单。`CHANGE_ME_VPC_CIDR` 仍然要替换，否则 `kubectl apply` 会报错。
+1. **后台管理员强密码**：后台（admin）**对公网开放**，默认不限制来源 IP（第 6 节）。Secret 里的 `ADMIN_PASSWORD` 必须是长随机密码（`openssl rand -base64 24`），不要用任何能猜到的密码；之后在后台新建的管理员账号同样要用强密码。
+2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio 只对 crawler 开放，nats 只对 api/consumer/crawler 开放，可选的 redis 只对 api/consumer 开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条）。ALB 的来源网段已按运维核实的 vSwitch（`172.19.64.0/20`、`172.19.128.0/20`）写好。
+3. **NodePort 不能对公网放行**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 是 NodePort，节点上的端口（30000–32767）任何能连到节点的人都能直接访问、绕过 ALB。在 ACK 节点的**安全组**里，NodePort 端口范围只允许 **ALB 所在 vSwitch 网段**访问，不要放行 `0.0.0.0/0`，也不要放行办公网或其他 VPC 网段。否则外部可以不经过 ALB 直接打到后台（绕过 ALB 的 TLS 和访问控制）。它伪造的 `X-Forwarded-For` 不起作用（只有 ALB 的地址是可信代理），但这个口子仍然要关。
+4. **`TRUSTED_PROXY_CIDRS`**（configmap）：**只填 ALB 的内网地址**，现在是 `172.19.66.29,172.19.66.30,172.19.136.27,172.19.136.28`（已写在 configmap）。Caddy 和 admin nginx 都和 api 在同一个 Pod，经回环地址转发，回环始终可信，所以**不需要、也不要**填 Pod 网段（`10.86.0.0/16`）或节点所在的 vSwitch：填了之后集群里任何 Pod、任何节点都能伪造客户端地址。为什么这样取值见第 6 节「真实地址不能伪造」。
+   - `DB_DRIVER=mysql`（也就是本部署）下留空时 **api 拒绝启动**；格式写错同样启动失败。
+   - **ALB 的地址会变**（扩容、重建）。在 ALB 控制台看到地址变了，要同时改这里和每个知识库「访问设置」里的可信代理，然后重启 api。漏改时 api 每 10 分钟最多打一条告警 `request came through a proxy but its client address is private`，这时所有用户会共用 ALB 的地址计数（登录不会被锁，见第 6 节；前台问答限流会被大家共享）。
+5. **NodePort 保留来源地址**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 两个 Service 设了 `externalTrafficPolicy: Local`，kube-proxy 不做 SNAT，Pod 看到的来源是 ALB 的地址，而不是节点地址。代价是只有运行 api Pod 的那个节点响应这两个 NodePort。ACK 的 ALB Ingress Controller 支持 Instance（NodePort）模式下的 `Local`：它会跟随 Pod 所在节点更新服务器组（控制器的更新记录里专门修过 Local 模式下节点变化后的调谐问题，确认集群里的 ALB Ingress Controller 是较新的版本）。部署后在 ALB 控制台看这两个服务器组：只应该有 api Pod 所在的节点，或者其他节点健康检查不通过；api Pod 换节点后服务器组要跟着变。
+6. **部署后验证真实地址**（第 7 节第 14～16 条）：外部访问后台登录，api 日志里记录的是真实公网地址；集群内另一个 Pod 伪造请求头不生效。
 
-起不来先看依赖：api 依赖 PostgreSQL、NATS、Redis、raglite、Caddy；raglite 依赖 PostgreSQL、qdrant、minio、nats。api 连不上依赖会退出重启，依赖就绪后会自己恢复。
+起不来先看依赖：api 依赖 MySQL、NATS、Redis、Caddy；consumer 依赖 MySQL、NATS、Redis。api 连不上 MySQL 会在 10 秒内退出，由 K8s 重启，依赖就绪后会自己恢复；不会无限重试、堆积连接。
 
 ## 6. 初始化（后台）
 
 1. 打开 `https://wiki-admin.meiquc.cn`（以 Ingress 里实际配置的域名为准），用 `admin` 和 Secret 里的 `ADMIN_PASSWORD` 登录。
+
+   **后台对公网开放**（老板的决定）：`ingress.yaml` 默认不再带来源 IP 白名单，任何人都能打开后台登录页。安全靠：
+   - **强密码**（第 5 节必做第 1 条）。这是唯一不能省的一条。
+   - **不锁账号，也不锁地址，只要求验证码**：同事共用一个出口地址，一个人输错不能把整个办公室（包括管理员）锁在外面，所以登录失败**从不锁定**，只会让后续登录先通过人机验证（Cap 工作量证明，登录页自动完成，不需要用户操作）：
+     - 同一个**账号** 24 小时内累计失败 3 次（不论来自哪个地址），这个账号之后的每次登录都要先通过验证；登录成功清零。没带验证的尝试直接被拒，不检查密码，也不再计数，所以一个人反复输错只影响他自己的账号。
+     - 同一个**地址**（IPv6 按 /64）1 小时内在 **3 个不同账号**上失败，或者总共失败 10 次（典型的撞库），这个地址上所有账号的登录都要先通过验证，1 小时后自动解除。同事输错一两次不会触发。
+     - 次数在检查密码**之前**原子地记上（Redis Lua 脚本，每条只用一个 key），用记上之后的值判断是否要验证码，所以同时打来几百个不带验证码的请求，也只有前 3 个（地址维度同理）会去检查密码，其余直接要求验证码。因缺验证码被拒、或登录成功的那一次会退回；检查密码时出错（数据库故障、请求被取消）的那一次不退回，按失败算，到期自动消失。每个 api 进程同时最多做 2～8 次密码校验（bcrypt，按 CPU 核数），其余最多等 10 秒，客户端断开就不再等，超时返回「登录请求过多，请稍后重试」。
+     - 后台登录的验证码比前台分享页难得多：256 个难度 4 的 SHA-256 题，平均约 1700 万次哈希，约是前台的 80 倍。登录页把它分给浏览器的多个核：本机（Apple M 系列）单线程 WASM 实测约 1.9 秒，普通办公电脑（2～4 个较慢的核）大约 1～3 秒。前台分享页的验证码难度不变。
+   - **Redis 不可用时拒绝登录**：计数依赖 Redis，Redis 出错时登录接口返回 503「登录服务暂时不可用」，不会在没有限制的情况下放行。
+   - 以上都只能拖慢猜测（每猜一次要花一两秒的计算），挡不住大量地址的分布式猜测，所以不能代替强密码。
+   - **可以关闭后台密码登录**：企业微信登录配好（第 12 节）并确认能用后，在 configmap 的 `panda-wiki-wecom` 里加 `ADMIN_PASSWORD_LOGIN: "false"`，重启 api。之后登录页只显示「企业微信登录」，`/api/v1/user/login` 一律返回 403，不检查密码。默认开启。企业微信没配全（`WECOM_CORP_ID`、`WECOM_AGENT_ID`、`WECOM_SECRET`、`WECOM_CALLBACK_BASE_URL`、`WECOM_ADMIN_CONSOLE_URL`、`WECOM_ADMIN_USERIDS` 缺任何一个）时 api **拒绝启动**，不会把所有人锁在外面。企业微信出故障时的应急办法：把它改回 `"true"`（或删掉）并重启 api，用 `admin` 密码登录。
+   - **真实地址不能伪造**：api 从右往左跳过 `TRUSTED_PROXY_CIDRS`（和回环）里的代理地址，取第一个不在里面的条目（`backend/server/http/http.go` 的 `ClientIPExtractor`）。每一跳看到的来源：
+
+     | 链路 | 这一跳 | 看到的来源地址 | `X-Forwarded-For` |
+     |---|---|---|---|
+     | 后台 | 用户 → ALB | 用户公网地址 P | ALB 在末尾追加 P（ALB 只有 IPv4） |
+     | 后台 | ALB → 节点 NodePort → nginx | ALB 内网地址 A（`Local`，不 SNAT） | nginx 追加 A：`…, P, A` |
+     | 后台 | nginx → api（同一个 Pod，`127.0.0.1:8000`） | `127.0.0.1` | 不变 |
+     | 前台 | ALB → 节点 NodePort → Caddy | A | Caddy 信任 A（知识库「可信代理」里填了 ALB 地址）时保留原头并追加 A |
+     | 前台 | Caddy → api（同一个 Pod） | `127.0.0.1` | 不变 |
+
+     api 依次跳过 `127.0.0.1`（回环）、A（ALB），得到 P。客户端自己写的 `X-Forwarded-For` 在 P 左边，`X-Real-IP` 被忽略。集群里其他 Pod 直连 `panda-wiki-api:8000` 时，来源是它自己的 Pod 地址（不可信），伪造的头不起作用；节点上的进程同理（`backend/server/http/client_ip_test.go` 的 `TestClientIPACKTopology`）。
+     选择把 admin nginx 和 api 放进同一个 Pod，而不是在 nginx 和 api 之间加密钥头：改动只是部署文件（nginx 的 upstream 改成 `127.0.0.1:8000`），不改代码、没有新的密钥要管理；api 和 nginx 本来就一起重启（api 是单副本、Recreate）。
+     剩余风险：Flannel 下 NetworkPolicy 不生效，其他 Pod 仍然能直连 api:8000 调用接口，只是不能冒充别人的地址了。
+   - **可选的来源 IP 白名单**：要限制到办公网/VPN 出口，在 `ingress.yaml` 里打开注释掉的 `alb.ingress.kubernetes.io/conditions.panda-wiki-nginx`（`SourceIp`），或者用 ALB 访问控制（ACL）。
+   - 也可以只用企业微信登录后台（第 12 节），把 `admin` 密码保管好仅作应急。
 2. 新建知识库，在「访问设置」里：
    - 域名：`wiki.meiquc.cn`
    - HTTP 端口：**80**（Caddy 在 Pod 里监听这个端口，`panda-wiki-caddy` Service 指向 80）
    - HTTPS：**不要开**（TLS 在 ALB 终止）
-   - 可信代理（trusted proxies）：填 ALB 所在 VPC 的网段（例如 `172.16.0.0/12` 或者实际的 vSwitch 网段）。不填的话，访客 IP 会全部显示成 ALB 的地址。NodePort + Flannel 下请求经过节点转发，Caddy 看到的来源是节点 IP，所以要填**整个 VPC 网段**（同时覆盖 ALB 和节点），只填 ALB vSwitch 不够。
+   - 可信代理（trusted proxies）：填 ALB 的地址 `172.19.66.29/32`、`172.19.66.30/32`、`172.19.136.27/32`、`172.19.136.28/32`（和 `TRUSTED_PROXY_CIDRS` 一致；`panda-wiki-caddy` 是 `externalTrafficPolicy: Local`，Caddy 看到的来源就是 ALB）。不填的话 Caddy 会丢掉 ALB 追加的客户端地址，前台访客全部显示成 ALB 的地址、共用一个问答限流，api 日志会出现上面那条告警。不要填整个 VPC 网段。
 3. 保存后 api 会把站点配置推给 Caddy。访问 `https://wiki.meiquc.cn` 验证。
 4. 后台模型配置：按需配置大模型和向量模型。
 5. 再建知识库（本 fork 去掉了开源版「最多 1 个知识库、每个知识库最多 300 篇文档、最多 1 个管理员」的限制）：每个知识库用**不同的域名**、端口同样填 80、同样不开 HTTPS。Caddy 在 :80 上按 Host 分流，第一个知识库同时兜底未匹配的 Host。新域名还要：
@@ -178,6 +223,12 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 | 8 | 后台「导入」：URL 或 Sitemap 导入带图片的网页 | 成功，图片进了 OSS。验证 crawler 回调的 token 鉴权 |
 | 9 | 前台 AI 问答，问一个长问题 | 流式输出完整，中途不断（受 ALB 空闲超时影响，见第 9 节） |
 | 10 | `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api` | 重启后站点照常访问（Caddy 配置重新推送） |
+| 11 | 后台配好向量模型，发布一篇文档 | 文档状态从「学习中」变成「成功」；`rag_chunks` 里有这篇文档的分片 |
+| 12 | 前台 AI 问答问这篇文档里的内容；再把文档设成只对某个权限组可见，用组外的访客问同样的问题 | 第一次能引用到这篇文档；第二次引用不到 |
+| 13 | 连续发布几篇文档后马上 `kubectl -n panda-wiki delete pod -l app=panda-wiki-nats`，再 `rollout restart deploy/panda-wiki-consumer` | consumer 日志有 `re-enqueued unfinished documents`，这几篇最终都是「成功」 |
+| 14 | **真实地址（外部）**：在办公网以外（例如手机流量）打开后台登录页，故意输错一次密码；同时在 <https://ip.sb> 之类的网站看自己的公网地址。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep 'login failed'` | 日志里 `ip=` 是刚才看到的公网地址，不是 `172.19.*`、`10.86.*` 或 `127.0.0.1`。再带一个伪造头试一次：`curl -s https://wiki-admin.meiquc.cn/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4' -d '{"account":"nobody","password":"x"}'`，日志里仍然是真实公网地址，不是 `1.2.3.4`。前台同理：访问知识库后看 `REQUEST` 日志的 `remote_ip` |
+| 15 | **伪造无效（集群内）**：`kubectl -n panda-wiki run xff-test --rm -i --restart=Never --image=curlimages/curl -- curl -s http://panda-wiki-api:8000/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4, 172.19.66.29' -d '{"account":"nobody","password":"x"}'`（镜像拉不到时换成 ACR 里任意带 curl 的镜像） | api 日志里这次的 `ip=` 是 xff-test 这个 Pod 的地址（`10.86.*`），不是 `1.2.3.4`；冒充 ALB 地址也没用。测完 Pod 会自动删除 |
+| 16 | ALB 控制台看 `panda-wiki-caddy`、`panda-wiki-nginx` 对应的服务器组 | 只有 api Pod 所在节点健康；`kubectl delete pod -l app=panda-wiki-api` 让 Pod 换节点后服务器组跟着变，站点恢复访问 |
 
 第 8 步如果失败，并且 api 日志里有 `/api/v1/file/upload/anydoc` 返回 401（日志里的 token 会显示成 `token=***`）：说明 crawler 没有带上 `?token=` 参数。这时**只能**把 crawler Pod 自己的固定 IP 以 `/32` 填进 `CRAWLER_UPLOAD_ALLOWED_CIDRS`（例如用 Terway 给 crawler 固定 IP，或者把 crawler 放到单独的 vSwitch 并只填这个 vSwitch），再重启 api。**不要填整个 Pod 网段或 vSwitch 网段**：admin nginx 也在里面，会让外部请求经 admin 转发后命中放行。
 
@@ -204,7 +255,14 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 | `UPSTREAM_STATIC_FILE` | `S3_EXTERNAL` 为 true 时等于 `UPSTREAM_API`，否则 `<SUBNET_PREFIX>.12:9000` | `127.0.0.1:8000` | Caddy 处理 `/static-file/*` 的上游 |
 | `CADDY_API` | `/app/run/caddy-admin.sock` | 同默认 | Caddy admin socket |
 | `MQ_NATS_SERVER` | `nats://<SUBNET_PREFIX>.13:4222` | `nats://panda-wiki-nats:4222` | 原来就支持 |
-| `RAG_CT_RAG_BASE_URL` | `http://<SUBNET_PREFIX>.18:5050` | `http://panda-wiki-raglite:5050` | 原来就支持 |
+| `RAG_PROVIDER` | `ct`（上游的 raglite） | `builtin` | 检索组件。`builtin` = 本仓库内置检索，分片和向量存 MySQL，要求 `DB_DRIVER=mysql`（第 14 节）；写错时启动失败 |
+| `RAG_WRITE_ROWS_PER_SEC` / `RAG_WRITE_BYTES_PER_SEC` | `200` / `2097152` | 同默认 | 内置检索写入和删除检索表的限速（每进程） |
+| `RAG_SEARCH_CONCURRENCY` | `4` | 同默认 | 每个 api 进程同时进行的检索数，超出的最多等 3 秒，然后返回「检索请求过多，请稍后再试」 |
+| `RAG_MAX_INDEX_CHUNKS` | `500000` | 同默认 | api 内存索引的分片上限（1024 维约 2 KB/片），到 70% 时日志告警，超过时该知识库拒绝加载并报错，不会撑爆内存反复重启；调大时同时调大 api 内存上限 |
+| `RAG_RECONCILE_INTERVAL_MINUTES` | `30` | 同默认 | consumer 按知识库数据对账检索表的间隔（残留分片清理不跟这个间隔，固定是启动时一次、之后每天一次） |
+| `TRUSTED_PROXY_CIDRS` | 空（只信任回环） | ALB 的 4 个地址，见第 5 节必做第 4 条 | 可信代理（地址或网段），逗号分隔；写错时启动失败；`DB_DRIVER=mysql` 时留空也启动失败（只有本机代理时填 `127.0.0.1/32`） |
+| `ADMIN_PASSWORD_LOGIN` | `true` | `true`，企业微信登录验证可用后可改 `false` | `false` 关闭后台账号密码登录；企业微信后台登录没配全时拒绝启动（第 6 节） |
+| `SHARE_CHAT_RATE_PER_MIN` | `120` | 同默认 | 前台问答和搜索每个客户端地址每分钟的请求数（IPv6 按 /64），`0` 关闭 |
 | `REDIS_ADDR` | `panda-wiki-redis:6379` | 外部 Redis 的 VPC 地址（`components/redis` 时为 `panda-wiki-redis:6379`） | 原来就支持 |
 | `REDIS_USERNAME` | 空 | 空 | Redis 6+ ACL 用户名。阿里云 5.0 自定义账号不要填这里，把 `账号:密码` 填进 `REDIS_PASSWORD` |
 | `REDIS_PASSWORD` | 空 | Secret | 原来就支持 |
@@ -216,7 +274,7 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 | `DB_MAX_OPEN_CONNS` | mysql: `10` | `10` | 每个进程的最大连接数 |
 | `DB_MAX_IDLE_CONNS` | mysql: `2` | `2` | 最多保留的空闲连接，空闲 1 分钟后关闭 |
 | `DB_QUERY_TIMEOUT_SECONDS` | mysql: `10` | `10` | 单条语句超时，同时作为 SELECT 的 `max_execution_time` |
-| `PG_DSN` | 内置 compose DSN | 不设（`components/postgres` 时为 Secret） | 原来就支持，优先级高于 `POSTGRES_PASSWORD`，只在 `DB_DRIVER=postgres` 时使用 |
+| `PG_DSN` | 内置 compose DSN | 不设 | 原来就支持，只在 `DB_DRIVER=postgres` 时使用（本部署不用） |
 | `CRAWLER_BASE_URL` | `http://panda-wiki-crawler:8080` | 同默认 | crawler 地址 |
 | `CRAWLER_UPLOAD_URL` | `http://panda-wiki-api:8000/api/v1/file/upload/anydoc` | 同默认 | crawler 回传文件的地址 |
 | `CRAWLER_UPLOAD_TOKEN` | 空 | Secret | 设置后作为 `?token=` 拼在回调 URL 上，回调接口校验它（也接受 `X-Upload-Token` 头） |
@@ -233,25 +291,33 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 ## 9. 已知限制和注意事项
 
 1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（企业微信登录用到的 `/share/pro/v1/auth/wecom|info|logout` 和回调除外，见第 12 节，是本仓库自己实现的）（授权、API Token、评论审核、贡献审核、文档反馈、发布历史等）。官方前端调用这些接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
-2. **Caddy 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy，所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时会有短暂中断。
+2. **api 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy；后台登录和前台分享页的验证码题目存在进程内存里，多副本时大约一半的验证会失败。所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时后台和前台都会有短暂中断（admin nginx 也在这个 Pod 里）。
 3. **前端 Sentry**：官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，Next.js 服务端的上报连不出去。浏览器端的上报不受影响，只能在网关层（或办公网 DNS）拦截。
-4. **raglite、crawler 仍然用集群内 MinIO**：这两个闭源镜像只接受 MinIO 配置，接 OSS 没有验证过。MinIO 只存它们的中间数据，用户文件都在 OSS。
+4. **MinIO 和 NATS 用 emptyDir**（Pod 重建或节点故障时清空，容器重启不清空）：
+   - emptyDir 占用节点的临时存储（MinIO `sizeLimit` 10Gi、NATS 2Gi），超过 `sizeLimit` 时 Pod 会被驱逐；上线前确认节点系统盘余量够用，避免触发节点磁盘压力驱逐。
+   - **MinIO** 只给 crawler（anydoc）放导入过程中的中间文件。核对过 PandaWiki 的代码（`backend/usecase/crawler.go`、`backend/pkg/anydoc`）：导入结果以文档内容返回给后台，图片和附件由 crawler 通过 `/api/v1/file/upload/anydoc` 回调写进 OSS，数据库和文档里都不保存指向 MinIO 的地址。所以 MinIO 清空**只影响正在进行的导入**（重新导入一次即可），已导入的文档和文件不受影响。
+   - **NATS** 是向量化任务队列。Pod 重建后 stream 和消费者都没了，还没处理的任务也丢了，处理方式：
+     - api 和 consumer 一直重连 NATS（每 2 秒一次，不会像客户端默认那样 2 分钟后放弃）；
+     - api 发消息时发现 stream 不存在，会自己重建 stream 再发；
+     - consumer 重连后（以及每 30 秒）检查自己的 JetStream 消费者，发现没了就退出，由 K8s 重启。重启时重建订阅，并扫描所有知识库的最新发布版本，把**没有学习完成**（没有学习记录、学习中、等待中）的文档重新入队，所以丢掉的任务会自动补上。日志里会有 `nats lost its state` 和 `re-enqueued unfinished documents`。
+     - 学习失败的文档不会自动重新入队，在后台点「重新学习」。
+   - 向量化失败会自动重试：每个任务最多投递 5 次，期间文档显示「学习中」，消息里写第几次失败；最后一次仍失败（或者是没配向量模型、模型维度不一致这类重试也没用的错误）显示「学习失败」并附原因。
 5. **ALB 空闲超时**：AI 问答是 SSE 长连接。在 AlbConfig 里把 HTTPS 监听的 `idleTimeout` 调大（例如 600 秒），并把后端读超时调到对应的值，否则长回答会被截断。
 6. **上传大小**：admin nginx 的上传上限是 1000m；ALB 本身没有更小的限制。
 7. **`/static-file/*` 不需要登录**：和官方 MinIO 公共读的行为一致，靠对象 key 里的 UUID 防止被猜到。所以 **OSS 桶只能给 PandaWiki 用，不要放任何其他数据**，RAM 用户的权限也只限这个桶。
-8. **镜像按 digest 固定**：`kustomization.yaml` 里 api、consumer、admin、可选的 redis 和 postgres 用 `digest:` 固定，tag 被覆盖也不影响。同步到 ACR 后 digest 不变（`skopeo copy --all` 或 ACR 的镜像同步会保留 manifest），只需改 `newName`。
+8. **镜像按 digest 固定**：`kustomization.yaml` 里 api、consumer、admin、可选的 redis 用 `digest:` 固定，tag 被覆盖也不影响。同步到 ACR 后 digest 不变（`skopeo copy --all` 或 ACR 的镜像同步会保留 manifest），只需改 `newName`。
 
 ## 10. 从现有 docker-compose 实例迁移（可选）
 
-1. 停写，然后执行 `pg_dump -Fc` 导出 `panda-wiki` 库，再 `pg_restore` 到 RDS。raglite 如果用了别的库，也一起迁。
+1. 旧实例的业务数据在 PostgreSQL 里，本仓库**没有**提供 PostgreSQL → MySQL 的数据迁移工具。数据量不大时建议在新部署里重新导入文档；确实要迁移，需要按 `backend/store/pg/migration_mysql/` 的表结构另做导出导入，并先在测试库上验证。
 2. 用 `mc mirror` 或 `ossutil cp -r` 把旧 MinIO `static-file` 桶里的对象原样拷到 OSS 桶，**key 不变**（文档里的 `/static-file/<key>` 链接不用改）。
-3. raglite 的 `/data`、qdrant 的存储可以拷到对应的 PVC。也可以不拷，部署后在后台触发「重新学习」，重建向量。
+3. 旧的 raglite / qdrant 数据不用迁：内置检索的数据格式不同，部署后在后台对每个知识库触发「重新学习」。
 4. 切 DNS。
 
 ## 11. 升级
 
 1. 官方发了新版本（比如 v3.89.x）时：把上游新版本合并进 main，CI 会构建新的 api、consumer、admin 镜像。
-2. 在 `kustomization.yaml` 里**同时**升级 app（改 tag）和 admin（rebase 后由 CI 重新构建 `panda-wiki-nginx`，再改 digest），保持同一版本；raglite、anydoc 等其他镜像按新版官方 compose 的版本更新。
+2. 在 `kustomization.yaml` 里**同时**升级 app（改 tag）和 admin（rebase 后由 CI 重新构建 `panda-wiki-nginx`，再改 digest），保持同一版本；anydoc 等其他官方镜像按新版官方 compose 的版本更新。
 3. api 和 consumer 的版本必须和 app、admin 前端一致，不要只升其中一边。
 
 ## 12. 企业微信单点登录（可选）
@@ -259,7 +325,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 本仓库自己实现（开源，AGPL），不依赖商业版。覆盖两处：
 
 - **知识库前台**：知识库「访问设置 → 需要认证 → 企业微信登录」。只有本企业成员能登录，可以再按成员或部门限制。和「密码认证」二选一，每个知识库单独开关。桌面浏览器显示企业微信扫码页；在企业微信里打开时直接静默授权，不用扫码。
-- **管理后台**：登录页多一个「企业微信登录」按钮。只有 `WECOM_ADMIN_USERIDS` 里的人能用。原来的 `admin` 账号密码登录照常可用，留作应急。
+- **管理后台**：登录页多一个「企业微信登录」按钮。只有 `WECOM_ADMIN_USERIDS` 里的人能用。原来的 `admin` 账号密码登录照常可用，留作应急；确认企业微信登录可用后可以用 `ADMIN_PASSWORD_LOGIN: "false"` 关掉密码登录（第 6 节）。
 
 前台用的是官方 `panda-wiki-app` 镜像本来就会调用的接口，app 镜像不用换。管理后台的登录按钮和认证设置是改过的前端，所以 admin 要用本仓库构建的 `ghcr.io/zyxnice/panda-wiki-nginx`（`.github/workflows/meicet-admin-image.yml`，已写在 `kustomization.yaml`）。
 
@@ -346,74 +412,72 @@ components:
 | 数据 | 影响 |
 |---|---|
 | 前台登录会话 `session_*`，以及会话 cookie 的签名密钥 `SessionKey` | 所有访客要重新登录（密码访问、GitHub、企业微信都一样）。管理后台用的是 JWT，不受影响 |
-| 访客地域统计 `geo:<kb>:<小时>` | 后台统计页「访客地域」**最近 24 小时**的数据清零；更早的数据每小时已汇总进 PostgreSQL（`stat_page_hours`），不受影响。重启前最后一小时还没汇总的部分会丢 |
+| 访客地域统计 `geo:<kb>:<小时>` | 后台统计页「访客地域」**最近 24 小时**的数据清零；更早的数据每小时已汇总进 MySQL（`stat_page_hours`），不受影响。重启前最后一小时还没汇总的部分会丢 |
 | 进行中的 OAuth / 企业微信登录 state 和一次性登录码 | 正在登录的人这一次会失败，重新点登录即可 |
 | 企业微信智能机器人的会话映射 `wecom-aibot-*`（15 分钟） | 正在流式回复的那条消息可能接不上 |
-| 后台登录失败计数和 IP 锁定、分布式锁 | 计数清零、锁释放 |
+| 后台登录失败计数（按账号、按地址的验证码门槛）、分布式锁 | 计数清零（验证码要求解除）、锁释放 |
 | 知识库缓存、钉钉/企业微信 access_token、API Token 缓存 | 只是缓存，下次访问时从数据库或接口重新获取 |
 
-文档、知识库、用户、配置等业务数据都在 PostgreSQL，Redis 里没有只存在 Redis 的业务数据。
+文档、知识库、用户、配置等业务数据都在 MySQL，Redis 里没有只存在 Redis 的业务数据。
 
-## 14. 可选：集群内 PostgreSQL（`components/postgres`）
+## 14. 内置检索（`RAG_PROVIDER=builtin`）
 
-默认用公司现有的 MySQL（第 4 节）。改用集群内 PostgreSQL（同时会把 `DB_DRIVER` 切成 `postgres`）：
+替换闭源的 raglite 和 Qdrant，代码在 `backend/store/rag/builtin`（引擎）和 `backend/store/rag/builtin.go`（接入 PandaWiki 的 RAG 接口）。分片和向量存 MySQL，检索在 api 进程内存里算。
 
-1. `kustomization.yaml` 里打开：
-   ```yaml
-   components:
-     - components/postgres
-   ```
-2. Secret：`PG_DSN` 改成 `host=panda-wiki-postgres port=5432 user=panda-wiki password=<POSTGRES_PASSWORD> dbname=panda-wiki sslmode=disable TimeZone=Asia/Shanghai`；`POSTGRES_PASSWORD` 用 `openssl rand -hex 24` 生成（它会写进 DSN，避免特殊字符）；再加上备份用的 `BACKUP_S3_ACCESS_KEY`、`BACKUP_S3_SECRET_KEY`。
-3. `components/postgres/backup.yaml` 里的 ConfigMap `panda-wiki-pg-backup`：`BACKUP_S3_ENDPOINT`（备份桶所在地域的 `s3.oss-<region>-internal.aliyuncs.com`）、`BACKUP_S3_BUCKET`、`BACKUP_S3_PREFIX`（默认 `panda-wiki/`）。
+**学习（consumer）**
 
-它包含：
+1. 文档按 Markdown 结构切分：标题层级作为分片路径，代码块不拆开，过短的小节并入下一节，单片约 600 字、最多 1000 字；超长的段落硬切时相邻两片重叠 80 字。每篇文档最多索引 1000 个分片，超出时文档仍算成功，消息里写明只索引了前多少个。
+2. 调用后台配置的向量模型（OpenAI 兼容接口）生成向量，每批 10 条，失败退避重试 3 次；检查维度一致、不全为零、没有 NaN。
+3. 分片写入 `rag_chunks`：只存 int8 量化向量和关键词 Bloom 过滤器（检索和启动加载只用这两样），不存 float32 原始向量。新分片用新的版本号（gen）每批 50 行写入，写完后一个小事务切换文档的当前版本、写一条 `rag_changes` 变更记录，再按主键每批 100 行删除旧分片。所有写入和删除经过同一个限速（默认每进程每秒 200 行、2 MB）：全量重新学习 10 万分片至少要 8～9 分钟，换来对共用实例的写入压力有上限。失败的半成品不会被检索到，由每天的残留分片清理删掉（同一文档下一次学习也会清掉超过 1 小时的半成品）。
+   - 同一篇文档被两个进程同时学习（消息重投）时，切换版本用比较并交换（`UPDATE … WHERE gen = 读到的旧版本`）：先切换的生效，后一个丢掉自己写的分片、不报失败；学习时也不会把别的进程不到 1 小时的分片当成半成品删掉。所以当前版本的分片总是完整的。
+   - 文档 ID 就是发布版本（node_release）的 ID，同一个版本重复投递、失败重试都覆盖同一篇，不会留下随机 ID 的孤儿；`rag_documents` 的主键是 (数据集, 文档 ID)，换向量模型时新旧数据集互不干扰。
+   - 学习完成后再查一次这个版本是否仍存在、是否仍是该文档的最新版本（按 `updated_at, id`）；文档在学习期间被删除或重新发布，就立即删掉刚写入的数据，不写回 doc_id。
+4. 文档状态和前端对应：学习中（`RUNNING`，含自动重试中）、成功（`SUCCEEDED`）、失败（`FAILED`，附原因）。
 
-- `panda-wiki-postgres` StatefulSet：官方 compose 里的 `postgres-zhparser:17.6-bookworm`（带中文分词 zhparser），按 digest 固定；云盘 20Gi；Service 只有 ClusterIP；`POSTGRES_USER`/`POSTGRES_DB` 都是 `panda-wiki`，和官方 compose 一致。这个账号是超级用户，所以 api 启动时 `CREATE DATABASE raglite` 没问题。configmap 里 raglite 用的 `RDS_HOST` 会被改成 `panda-wiki-postgres`。
-- `panda-wiki-pg-backup` CronJob：每天 03:30（Asia/Shanghai）`pg_dump -Fc` 导出 `panda-wiki` 和 `raglite` 两个库，外加 `pg_dumpall --globals-only`（不含密码），上传到 `oss://<BACKUP_S3_BUCKET>/<BACKUP_S3_PREFIX><时间>/`，文件是 `globals.sql`、`panda-wiki.dump`、`raglite.dump`。导出在 postgres 镜像里做（版本和服务端一致），上传用官方 MinIO 镜像自带的 `mc`（集群里已经在用这个镜像）。
+**检索（api）**
 
-**备份桶的要求**：
+1. 有对话历史时，先用对话模型把问题改写成独立的问题（最近 6 轮，15 秒超时，失败用原问题）。
+2. 两路召回，在进程内存里扫描当前知识库的全部分片：
+   - 向量：问题向量和 int8 量化的分片向量算余弦相似度。
+   - 关键词：中文按相邻两字切词，**单个汉字也单独建索引**，所以只搜一个字也能命中（MySQL ngram 分词下单字搜不到，这里不受影响）；英文和数字按单词，不区分大小写。先用 Bloom 过滤器选候选，再从 MySQL 取候选原文按 BM25 精确打分。
+   - **不使用 MySQL FULLTEXT 索引**，避免给共用的生产实例增加分词和索引维护开销。
+3. 两路结果用 RRF 合并。相似度阈值：余弦相似度达到阈值，或者问题里的关键词覆盖率达到 80%，才保留。每篇文档最多返回的分片数受限。配置了重排模型时对前 30 条重排，重排失败用合并后的顺序。
+4. **返回前按权威数据复核**：内存索引先按文档的权限组和标签过滤；返回前再从 MySQL 读这些文档在检索表里的当前版本，并且**直接查业务表** `node_releases`、`nodes`、`node_auth_groups`：文档对应的发布版本必须还在、必须是该文档最新的已学习版本，当前用户必须在「可被问答」的权限范围内（开放 / 部分开放的权限组 / 不开放，和 PandaWiki 自己的判断一致）。检索表里的副本靠消息同步，消息丢了也不会把已删除、已撤回或权限收紧的文档答出去。任何一步读失败就什么都不返回（宁可查不到，不会越权）。
+5. 每次检索对 MySQL 有 4～5 条按主键或索引的小查询（取原文、检索表权限、知识库、发布版本、权限组），不扫表。同时进行的检索数有上限（`RAG_SEARCH_CONCURRENCY`，默认每进程 4 个），超出的最多等 3 秒，否则返回「检索请求过多，请稍后再试」，不会把连接池占满。
 
-- **单独的私有桶**，不能是 PandaWiki 的上传桶 `S3_BUCKET`：上传桶里的任何对象都能通过 `/static-file/<key>` 不登录直接读到，放在那里等于公开数据库。CronJob 发现 `BACKUP_S3_BUCKET` 等于 `S3_BUCKET` 会直接报错退出。
-- 单独的 RAM 用户，只授权这个桶的 `oss:PutObject`、`oss:GetObject`、`oss:ListObjects`，**不给删除权限**（本地用 MinIO 按同样的权限验证过上传能成功、删除被拒）。
-- 保留期用 OSS 生命周期规则（例如前缀 `panda-wiki/` 30 天后删除），而不是让任务自己删。建议开版本控制，防止误删。
-- 手动触发一次并看日志：`kubectl -n panda-wiki create job --from=cronjob/panda-wiki-pg-backup pg-backup-manual` 然后 `kubectl -n panda-wiki logs job/pg-backup-manual -c pg-dump` / `-c upload`。
+**和业务数据对账（consumer）**
 
-**恢复步骤**（会覆盖现有数据。下面的 drop/create/pg_restore 命令已在本地 PostgreSQL 17.6 上用真实迁移出来的库按顺序跑通）：
+- consumer 启动时和之后每 30 分钟（`RAG_RECONCILE_INTERVAL_MINUTES`）把检索表和业务表逐批核对：已删除、已被新版本取代、或不属于任何知识库的文档删掉（写入不到 10 分钟的先不动，可能还在学习）；权限和业务表不一致的改正（比较并交换：核对期间权限又被改过的不覆盖）。读写都走同一个限速，批之间暂停。
+- 不会误删正在用的文档，有反向测试覆盖（`backend/store/rag/builtin_authority_integration_test.go` 的 `TestIntegrationReconcileKeepsLiveDocuments`）：刚发布、新版本还没学习完时，旧版本的文档保留；学习了很久、还没写回 doc_id 的文档按版本 ID 认定为有效；换向量模型后新数据集里沿用旧 doc_id 的文档保留。
+- **残留分片清理**（不再跟着 30 分钟的对账）：consumer 启动时一次，之后每天一次。按 `idx_rag_chunks_dataset (dataset_id, id, doc_id, gen, created_at)` 覆盖索引分批扫，每条语句 1000 行，只读索引、不回表读原文和向量（`EXPLAIN` 断言见 `TestIntegrationMySQLStaleChunkSweepIsCovering`），文档按主键查；只删超过 1 小时、不属于任何文档当前版本的分片。
+- **事务隔离级别**：生产库是 `READ-COMMITTED`、`binlog_format=ROW`（检索部分的集成测试在本地按这个配置跑过；CI 的配置由 PR #6 统一）。检索部分在这个级别下正确，原因：
+  - 读都是单条自动提交语句，不依赖可重复读的快照；加载时文档和分片分两次读，靠版本号（gen）匹配和随后重放变更记录对齐，任何隔离级别下都一样。
+  - 版本切换是单行 `UPDATE … WHERE gen = 旧版本` 加写变更记录，在一个事务里；READ-COMMITTED 没有间隙锁也不影响，因为不靠锁范围，而靠比较并交换。
+  - 变更记录按自增 ID 读：ID 在插入时分配、提交时才可见，可能先看到 11 再看到 10（`innodb_autoinc_lock_mode=2` 时同一条语句的 ID 也可能不连续）。读到的空洞会按 ID 再查，等 10 分钟；启动时读 `MAX(id)` 之前最近 200 个里还没出现的 ID 也会等，加载知识库时从最小的未出现 ID 之前开始重放，索引对 sync 可见后再重放一次，晚提交的变更不会丢。
+  - 对账改权限用比较并交换，删除只删 10 分钟没更新、业务表里也找不到的文档。
+- 删除节点、删除导航、修改权限时，如果消息发不出去（NATS 不可用），直接同步删除或改权限，不只是报错。
 
-```bash
-NS=panda-wiki
-TS=20261222T033000            # 要恢复的备份时间（OSS 里的目录名）
+**多进程和内存索引**
 
-# 1) 停掉备份任务和所有写库的组件
-kubectl -n $NS patch cronjob panda-wiki-pg-backup -p '{"spec":{"suspend":true}}'
-kubectl -n $NS scale deploy/panda-wiki-api deploy/panda-wiki-consumer --replicas=0
-kubectl -n $NS scale sts/panda-wiki-raglite --replicas=0
+- api 启动后在后台分批加载：每批 500 行（按主键翻页），批之间停 10 ms，不读原文；加载失败 10 秒内不再重试，期间检索直接报错，不堆积连接。
+- api 和 consumer 是两个进程：consumer 每改一篇文档写一条 `rag_changes`，api 在**后台**定时（每秒）读新增的变更，只重新加载变了的文档，不占用检索请求。加载期间发生的变更在加载完成后补上。每轮最多读 20 页，读到的位置没有前进就停止，不会空转。按自增 ID 读时遇到的空洞等待 10 分钟后跳过并计数告警。变更记录保留 72 小时（按数据库时间清理）；api 超过 36 小时没同步时整份索引重新加载。
+- 内存上限：所有知识库加起来最多 `RAG_MAX_INDEX_CHUNKS`（默认 50 万）个分片，到 70% 时日志告警。加载前先 `COUNT` 一次，超过上限的知识库直接拒绝加载并报错（检索提示联系管理员），已加载的不受影响；增量更新会让总数超过上限时，保留文档的旧版本并报错。不会因为内存不够被 OOM 杀掉后反复重启、反复重载。
+- 内存：1024 维时约 **2 KiB/分片**（int8 向量 1 KiB + Bloom 过滤器 + 元数据），1 万篇 / 10 万分片约 200 MiB。api 的 `requests.memory` 是 512Mi、`limits.memory` 是 2Gi，按这个估算大约能放 60 万分片。consumer 不加载索引。
 
-# 2) 从备份桶下载（ossutil，或在 OSS 控制台下载 oss://<BACKUP_S3_BUCKET>/panda-wiki/$TS/ 下的文件）
-ossutil cp -r oss://<BACKUP_S3_BUCKET>/panda-wiki/$TS/ ./restore/
+**换向量模型**：后台换了向量模型（提供商、模型名、地址或维度任一变化）后，和上游一样给每个知识库建新的数据集、删除旧数据集、全量重新学习；重新学习完成之前问答检索不到内容。同一个数据集只认第一次写入时的模型和维度，混入不同模型或维度的向量会直接判为失败（不会混用）；检索时问题向量和数据集的模型不一致就只走关键词召回。**换模型或「全部重新学习」会把所有文档重写一遍**（10 万分片约 400 MiB 行数据和同等规模的 binlog，受写入限速约束至少 8～9 分钟），请放在业务低峰做，并提前通知 DBA。
 
-# 3) 拷进 postgres Pod，重建两个库并导入
-kubectl -n $NS cp ./restore panda-wiki-postgres-0:/tmp/restore
-kubectl -n $NS exec panda-wiki-postgres-0 -- sh -c '
-  set -e
-  export PGUSER=panda-wiki
-  for db in panda-wiki raglite; do
-    [ -f "/tmp/restore/$db.dump" ] || continue
-    psql -d postgres -v ON_ERROR_STOP=1 \
-      -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" \
-      -c "CREATE DATABASE \"$db\" OWNER \"panda-wiki\""
-    pg_restore -d "$db" --exit-on-error --no-owner --role=panda-wiki "/tmp/restore/$db.dump"
-  done
-  rm -rf /tmp/restore'
+**压测（1 万篇 / 10 万分片 / 1024 维）**：以下数字是加写入限速、去掉 float32 列**之前**测的；检索部分不受影响，写入现在受限速约束（见上文），表大小每行少 4 KiB。`backend/store/rag/builtin/bench_integration_test.go`（`PW_IT_BENCH=1` 开启），本机 MySQL 8.0.44（参数同生产：`sql_mode=''`、`lower_case_table_names=1` 等），向量接口是本机 mock。
 
-# 4) 恢复服务和备份任务
-kubectl -n $NS scale sts/panda-wiki-raglite --replicas=1
-kubectl -n $NS scale deploy/panda-wiki-api deploy/panda-wiki-consumer --replicas=1
-kubectl -n $NS patch cronjob panda-wiki-pg-backup -p '{"spec":{"suspend":false}}'
-```
+| 项目 | 2 核（`GOMAXPROCS=2`，模拟 Pod） | 12 核 |
+|---|---|---|
+| 启动加载 10 万分片 | 3.7 秒，226 条 SQL，从 MySQL 读 196 MiB；Go 堆 +206 MiB | 3.6 秒 |
+| 单次进程内扫描（向量 + 关键词） | p50 13.5 ms，p99 18 ms | p50 5.0 ms，p99 6.0 ms |
+| 检索（8 并发，含 mock 向量接口） | 57 次/秒，p50 136 ms，p95 203 ms（CPU 排队） | 197 次/秒，p50 40 ms，p95 55 ms |
+| 检索时 MySQL | 每次 3.3 条 SQL，186 条/秒，连接数峰值 8（上限 10） | 每次 2.8 条，555 条/秒，连接数峰值 6 |
+| 全量写入 10 万分片 | 32 秒，80001 条 SQL（约 2500 条/秒） | 25 秒（约 3200 条/秒） |
 
-- 只想验证备份能用（不动线上库）：把上面第 3 步的库名换成 `restore_check`（`CREATE DATABASE restore_check` 后 `pg_restore -d restore_check .../panda-wiki.dump`），检查完 `DROP DATABASE restore_check`。建议每季度做一次。
-- 恢复到 RDS：同样的 dump 文件，在能连到 RDS 的机器上用 17 版的 `pg_restore -h <rds> -U panda-wiki -d panda-wiki --no-owner --role=panda-wiki` 导入；RDS 上要先在插件管理里装好 `zhparser`。
-- 恢复后向量库（qdrant）和数据库可能不一致：如果问答找不到刚恢复的文档，在后台触发「重新学习」。
+- 服务端慢日志（阈值 5 ms，覆盖整个压测）：**没有一条 SELECT 超过 5 ms**；业务语句里最慢的是 55 ms 的分片批量 INSERT（50 行一批，约 400 KB）。启动加载的单条 SELECT 最慢 2.1 ms（客户端计时）。
+- 表大小：当时 `rag_chunks` 10 万行约 790 MiB（每行 float32 向量 4 KiB + int8 向量 1 KiB + Bloom + 原文）；去掉 float32 列后按列宽估算约 400 MiB（未重新实测）。
+- 实际检索耗时主要取决于向量模型接口的响应时间（每次检索调一次）和重排模型（如果配了）。全量重新学习时写入速度主要受向量接口限制。
 
-集群内 PostgreSQL 是单副本、单盘，没有 RDS 的高可用和时间点恢复；只能恢复到最近一次每日备份。
+**中文问答样例**：`backend/store/rag/builtin/testdata/zh_qa.json`，12 篇文档、20 个问题，另有 3 个权限用例（无权限的人不能检索到工资、未开放的报销制度）。用 mock 向量接口（字符级哈希向量，没有语义能力，相当于下限）在 MySQL 上跑：第 1 条命中 19/20，前 3 条命中 20/20，3 个权限用例全部拦住。

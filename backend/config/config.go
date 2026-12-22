@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -142,6 +143,16 @@ type LogConfig struct {
 
 type HTTPConfig struct {
 	Port int `mapstructure:"port"`
+	// TrustedProxyCIDRs lists the networks of the proxies in front of the
+	// api (TRUSTED_PROXY_CIDRS, comma separated): X-Forwarded-For entries
+	// added by them are believed, anything else is the client. Loopback is
+	// always trusted. Empty means only loopback: behind a proxy every
+	// client then looks like the proxy.
+	TrustedProxyCIDRs []netip.Prefix `mapstructure:"-"`
+	// ShareChatPerMinute limits public chat/search requests per client IP
+	// (IPv6 per /64) and minute (SHARE_CHAT_RATE_PER_MIN, default 120,
+	// 0 turns it off). An office behind one NAT address shares it.
+	ShareChatPerMinute int `mapstructure:"-"`
 }
 
 type PGConfig struct {
@@ -189,8 +200,25 @@ type NATSConfig struct {
 }
 
 type RAGConfig struct {
-	Provider string      `mapstructure:"provider"`
-	CTRAG    CTRAGConfig `mapstructure:"ct_rag"`
+	Provider string        `mapstructure:"provider"`
+	CTRAG    CTRAGConfig   `mapstructure:"ct_rag"`
+	Builtin  BuiltinConfig `mapstructure:"builtin"`
+}
+
+// BuiltinConfig tunes RAG_PROVIDER=builtin. Zero values take the defaults.
+type BuiltinConfig struct {
+	// WriteRowsPerSec / WriteBytesPerSec cap the rows written to and deleted
+	// from the retrieval tables per process (default 200 rows/s, 2 MiB/s).
+	WriteRowsPerSec  int `mapstructure:"write_rows_per_sec"`
+	WriteBytesPerSec int `mapstructure:"write_bytes_per_sec"`
+	// SearchConcurrency bounds concurrent searches per process (default 4).
+	SearchConcurrency int `mapstructure:"search_concurrency"`
+	// MaxIndexChunks caps the chunks held in memory (default 500000, about
+	// 1 GiB at 1024 dimensions).
+	MaxIndexChunks int `mapstructure:"max_index_chunks"`
+	// ReconcileIntervalMinutes: how often the consumer checks the retrieval
+	// tables against the knowledge bases (default 30).
+	ReconcileIntervalMinutes int `mapstructure:"reconcile_interval_minutes"`
 }
 
 type CTRAGConfig struct {
@@ -211,6 +239,10 @@ type RedisConfig struct {
 type AuthConfig struct {
 	Type string    `mapstructure:"type"`
 	JWT  JWTConfig `mapstructure:"jwt"`
+	// PasswordLoginDisabled turns off account/password login to the admin
+	// console (ADMIN_PASSWORD_LOGIN=false; default on). Only allowed when
+	// WeCom admin login is configured, so the console stays reachable.
+	PasswordLoginDisabled bool `mapstructure:"-"`
 }
 
 type JWTConfig struct {
@@ -425,6 +457,24 @@ func overrideWithEnv(c *Config) error {
 	if env := os.Getenv("RAG_CT_RAG_BASE_URL"); env != "" {
 		c.RAG.CTRAG.BaseURL = env
 	}
+	if env := strings.TrimSpace(os.Getenv("RAG_PROVIDER")); env != "" {
+		c.RAG.Provider = strings.ToLower(env)
+	}
+	intEnv("RAG_WRITE_ROWS_PER_SEC", &c.RAG.Builtin.WriteRowsPerSec)
+	intEnv("RAG_WRITE_BYTES_PER_SEC", &c.RAG.Builtin.WriteBytesPerSec)
+	intEnv("RAG_SEARCH_CONCURRENCY", &c.RAG.Builtin.SearchConcurrency)
+	intEnv("RAG_MAX_INDEX_CHUNKS", &c.RAG.Builtin.MaxIndexChunks)
+	intEnv("RAG_RECONCILE_INTERVAL_MINUTES", &c.RAG.Builtin.ReconcileIntervalMinutes)
+	switch c.RAG.Provider {
+	case "", "ct":
+		c.RAG.Provider = "ct"
+	case "builtin":
+		if !c.DB.IsMySQL() {
+			errs = append(errs, errors.New("RAG_PROVIDER=builtin requires DB_DRIVER=mysql"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("invalid RAG_PROVIDER=%q: use ct or builtin", c.RAG.Provider))
+	}
 	// redis
 	if env := os.Getenv("REDIS_ADDR"); env != "" {
 		c.Redis.Addr = env
@@ -511,6 +561,18 @@ func overrideWithEnv(c *Config) error {
 	// WeCom userids are case-insensitive; compare them in lower case
 	c.Wecom.AdminUserIDs = lowerAll(c.Wecom.AdminUserIDs)
 	c.Wecom.AllowedUserIDs = lowerAll(c.Wecom.AllowedUserIDs)
+	if env := os.Getenv("TRUSTED_PROXY_CIDRS"); env != "" {
+		for _, p := range splitList(env) {
+			prefix, err := parseCIDROrIP(p)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("invalid entry in TRUSTED_PROXY_CIDRS: %q (want CIDRs such as 10.0.0.0/8)", p))
+				continue
+			}
+			c.HTTP.TrustedProxyCIDRs = append(c.HTTP.TrustedProxyCIDRs, prefix)
+		}
+	}
+	c.HTTP.ShareChatPerMinute = 120
+	intEnv("SHARE_CHAT_RATE_PER_MIN", &c.HTTP.ShareChatPerMinute)
 	if env := os.Getenv("WECOM_ALLOWED_DEPARTMENTS"); env != "" {
 		c.Wecom.AllowedDepartments = nil
 		for _, p := range splitList(env) {
@@ -526,6 +588,10 @@ func overrideWithEnv(c *Config) error {
 	c.Wecom.AdminConsoleURL = strings.TrimRight(c.Wecom.AdminConsoleURL, "/")
 	if err := c.Wecom.validate(); err != nil {
 		errs = append(errs, err)
+	}
+	boolEnv("ADMIN_PASSWORD_LOGIN", &c.Auth.PasswordLoginDisabled, true)
+	if c.Auth.PasswordLoginDisabled && !c.Wecom.AdminEnabled() {
+		errs = append(errs, errors.New("ADMIN_PASSWORD_LOGIN=false needs WeCom admin login (WECOM_CORP_ID, WECOM_AGENT_ID, WECOM_SECRET, WECOM_CALLBACK_BASE_URL, WECOM_ADMIN_CONSOLE_URL and WECOM_ADMIN_USERIDS): refusing to leave the admin console without any way in"))
 	}
 	// sentry
 	if env := os.Getenv("SENTRY_ENABLED"); env != "" {
@@ -569,6 +635,18 @@ func lowerAll(in []string) []string {
 	return out
 }
 
+func parseCIDROrIP(v string) (netip.Prefix, error) {
+	if strings.Contains(v, "/") {
+		p, err := netip.ParsePrefix(v)
+		return p.Masked(), err
+	}
+	a, err := netip.ParseAddr(v)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.PrefixFrom(a, a.BitLen()), nil
+}
+
 func splitList(v string) []string {
 	parts := strings.Split(v, ",")
 	out := make([]string, 0, len(parts))
@@ -587,6 +665,18 @@ func (c *Config) legacyUpstream(suffix string) string {
 		prefix = "169.254.15"
 	}
 	return fmt.Sprintf("%s.%s", prefix, suffix)
+}
+
+// CheckAPIServer checks settings only the HTTP api needs. With
+// DB_DRIVER=mysql (the deploy/ack setup: ALB -> NodePort -> proxies -> api)
+// TRUSTED_PROXY_CIDRS must be set, or every client would look like the
+// proxy and share one login and chat limit; set it to 127.0.0.1/32 to say
+// that nothing but the in-pod proxies stands in front of the api.
+func (c *Config) CheckAPIServer() error {
+	if c.DB.IsMySQL() && len(c.HTTP.TrustedProxyCIDRs) == 0 {
+		return errors.New("TRUSTED_PROXY_CIDRS is required with DB_DRIVER=mysql (deploy/ack): list the addresses of the proxies in front of the api (the ALB), see deploy/ack/README.md")
+	}
+	return nil
 }
 
 // APIUpstream is the dial address Caddy uses to reach the API.

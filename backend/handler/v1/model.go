@@ -13,6 +13,7 @@ import (
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/middleware"
 	"github.com/chaitin/panda-wiki/usecase"
+	"github.com/chaitin/panda-wiki/utils"
 )
 
 type ModelHandler struct {
@@ -84,6 +85,9 @@ func (h *ModelHandler) CreateModel(c echo.Context) error {
 	if err := c.Validate(&req); err != nil {
 		return h.NewResponseWithError(c, "invalid request", err)
 	}
+	if err := utils.CheckModelBaseURL(c.Request().Context(), req.BaseURL); err != nil {
+		return h.NewResponseWithError(c, err.Error(), err)
+	}
 
 	ctx := c.Request().Context()
 
@@ -126,6 +130,9 @@ func (h *ModelHandler) UpdateModel(c echo.Context) error {
 	if err := c.Validate(&req); err != nil {
 		return h.NewResponseWithError(c, "invalid request", err)
 	}
+	if err := utils.CheckModelBaseURL(c.Request().Context(), req.BaseURL); err != nil {
+		return h.NewResponseWithError(c, err.Error(), err)
+	}
 
 	// 不支持修改非视觉模型的启用状态
 	if req.IsActive != nil && req.Type != domain.ModelTypeAnalysisVL {
@@ -156,6 +163,9 @@ func (h *ModelHandler) CheckModel(c echo.Context) error {
 	}
 	if err := c.Validate(&req); err != nil {
 		return h.NewResponseWithError(c, "invalid request", err)
+	}
+	if err := utils.CheckModelBaseURL(c.Request().Context(), req.BaseURL); err != nil {
+		return h.NewResponseWithError(c, err.Error(), err)
 	}
 	ctx := c.Request().Context()
 	modelType := req.Type
@@ -197,6 +207,9 @@ func (h *ModelHandler) GetProviderSupportedModelList(c echo.Context) error {
 	}
 	if err := c.Validate(&req); err != nil {
 		return h.NewResponseWithError(c, "validate request failed", err)
+	}
+	if err := utils.CheckModelBaseURL(c.Request().Context(), req.BaseURL); err != nil {
+		return h.NewResponseWithError(c, err.Error(), err)
 	}
 	ctx := c.Request().Context()
 

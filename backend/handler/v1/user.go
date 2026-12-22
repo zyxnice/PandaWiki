@@ -2,7 +2,12 @@ package v1
 
 import (
 	"context"
-	"fmt"
+	"errors"
+	"net/http"
+	"runtime"
+	"time"
+
+	gocap "github.com/ackcoder/go-cap"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -14,6 +19,7 @@ import (
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/middleware"
+	"github.com/chaitin/panda-wiki/pkg/captcha"
 	"github.com/chaitin/panda-wiki/pkg/ratelimit"
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/usecase"
@@ -26,20 +32,59 @@ type UserHandler struct {
 	config      *config.Config
 	auth        middleware.AuthMiddleware
 	rateLimiter *ratelimit.RateLimiter
+	verifier    loginVerifier
+	// loginCaptcha is harder than the public pages' captcha (BaseHandler.Captcha)
+	loginCaptcha *captcha.Captcha
+	// verifySlots bounds concurrent password checks (bcrypt)
+	verifySlots chan struct{}
+}
+
+// Concurrent password checks per process, and how long a login waits for one.
+const verifySlotWait = 10 * time.Second
+
+func newVerifySlots() chan struct{} {
+	return make(chan struct{}, min(max(runtime.NumCPU(), 2), 8))
+}
+
+func (h *UserHandler) acquireVerifySlot(ctx context.Context) error {
+	t := time.NewTimer(verifySlotWait)
+	defer t.Stop()
+	select {
+	case h.verifySlots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return errors.New("timed out waiting for a password check slot")
+	}
+}
+
+func (h *UserHandler) releaseVerifySlot() { <-h.verifySlots }
+
+// loginVerifier checks the credentials of a login (UserUsecase).
+type loginVerifier interface {
+	VerifyUserAndGenerateToken(ctx context.Context, req v1.LoginReq) (string, error)
 }
 
 func NewUserHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, usecase *usecase.UserUsecase, auth middleware.AuthMiddleware, config *config.Config, cache *cache.Cache) *UserHandler {
 	handlerLogger := logger.WithModule("handler.v1.user")
 	h := &UserHandler{
-		BaseHandler: baseHandler,
-		logger:      handlerLogger,
-		usecase:     usecase,
-		auth:        auth,
-		config:      config,
-		rateLimiter: ratelimit.NewRateLimiter(handlerLogger, cache),
+		BaseHandler:  baseHandler,
+		logger:       handlerLogger,
+		usecase:      usecase,
+		auth:         auth,
+		config:       config,
+		rateLimiter:  ratelimit.NewRateLimiter(handlerLogger, cache),
+		verifier:     usecase,
+		loginCaptcha: captcha.NewLoginCaptcha(),
+		verifySlots:  newVerifySlots(),
 	}
 	group := e.Group("/api/v1/user")
 	group.POST("/login", h.Login)
+	// captcha for logins of accounts that failed too often; the Cap widget
+	// calls <endpoint>challenge and <endpoint>redeem
+	group.POST("/login/captcha/challenge", h.LoginCaptchaChallenge)
+	group.POST("/login/captcha/redeem", h.LoginCaptchaRedeem)
 
 	group.GET("", h.GetUserInfo, h.auth.Authorize)
 	group.GET("/list", h.ListUsers, h.auth.Authorize)
@@ -104,27 +149,105 @@ func (h *UserHandler) Login(c echo.Context) error {
 		return h.NewResponseWithError(c, "invalid request", err)
 	}
 
+	if h.config.Auth.PasswordLoginDisabled {
+		return c.JSON(http.StatusForbidden, domain.PWResponse{Success: false, Message: "后台已关闭密码登录，请使用企业微信登录"})
+	}
 	ctx := c.Request().Context()
 	ip := c.RealIP()
-	locked, remaining := h.rateLimiter.CheckIPLocked(ctx, ip)
-	if locked {
-		h.logger.Warn("IP is locked", "ip", ip, "remaining", remaining)
-		return h.NewResponseWithError(c, fmt.Sprintf("账号已被锁定，请 %s 后重试", remaining.String()), nil)
+	// Without Redis the limits cannot be enforced: refuse instead of
+	// letting unlimited attempts through.
+	unavailable := func(err error) error {
+		h.logger.Error("login limiter unavailable", log.Error(err))
+		return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{Success: false, Message: "登录服务暂时不可用，请稍后重试"})
 	}
-
-	token, err := h.usecase.VerifyUserAndGenerateToken(ctx, req)
+	// Count the attempt before anything else (see ratelimit.Reserve):
+	// concurrent requests cannot all slip through on the same old count.
+	attempt, err := h.rateLimiter.Reserve(ctx, ip, req.Account)
 	if err != nil {
-		h.rateLimiter.LockAttempt(ctx, ip)
-		return h.NewResponseWithError(c, "用户名或密码错误", err)
+		return unavailable(err)
+	}
+	// releases must not depend on the request still being alive
+	release := func(f func(context.Context) error) {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if err := f(rctx); err != nil {
+			h.logger.Error("release login attempt failed", log.Error(err))
+		}
+	}
+	if attempt.NeedsCaptcha() && (req.CaptchaToken == "" || !h.loginCaptcha.ValidateToken(ctx, req.CaptchaToken)) {
+		release(attempt.Release) // refused before the password was checked
+		return c.JSON(http.StatusOK, domain.ErrCodeCaptchaRequired)
 	}
 
-	go func() {
-		if err := h.rateLimiter.ResetLoginAttempts(context.Background(), ip); err != nil {
-			h.logger.Error("failed to reset login attempts", "error", err, "ip", ip)
+	// bcrypt is CPU heavy: only a few checks run at once; the others wait
+	// a bounded time, and stop waiting when the request is cancelled.
+	if err := h.acquireVerifySlot(ctx); err != nil {
+		release(attempt.Release) // the password was not checked
+		h.logger.Warn("login refused: password checks busy", "ip", ip, log.Error(err))
+		return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{Success: false, Message: "登录请求过多，请稍后重试"})
+	}
+	token, err := h.verifier.VerifyUserAndGenerateToken(ctx, req)
+	h.releaseVerifySlot()
+	if err != nil {
+		// The attempt stays counted for every error, not only a wrong
+		// password: a database failure or a cancelled request may have
+		// happened after the password was compared, and taking the attempt
+		// back would let a client that cancels on purpose guess for free.
+		// The counters expire on their own (1 h / 24 h); the worst case is
+		// a captcha for the next attempt, never a lockout.
+		if !errors.Is(err, domain.ErrInvalidCredentials) {
+			h.logger.Error("login check failed", "ip", ip, log.Error(err))
+			return unavailable(err)
 		}
-	}()
+		h.logger.Info("login failed", "ip", ip, log.Error(err))
+		attempt.LogIfAddressNeedsCaptcha()
+		resp := domain.PWResponse{Success: false, Message: "用户名或密码错误"}
+		if attempt.NextNeedsCaptcha() {
+			resp.Code = domain.ErrCodeCaptchaRequired.Code // the next attempt needs the captcha
+		}
+		return c.JSON(http.StatusOK, resp)
+	}
+	release(attempt.Succeeded)
 
 	return h.NewResponseWithData(c, v1.LoginResp{Token: token})
+}
+
+// LoginCaptchaChallenge
+//
+//	@Summary		LoginCaptchaChallenge
+//	@Description	captcha challenge for the admin login
+//	@Tags			user
+//	@Produce		json
+//	@Success		201	{object}	gocap.ChallengeData
+//	@Router			/api/v1/user/login/captcha/challenge [post]
+func (h *UserHandler) LoginCaptchaChallenge(c echo.Context) error {
+	data, err := h.loginCaptcha.CreateChallenge(c.Request().Context())
+	if err != nil {
+		return h.NewResponseWithError(c, "create captcha failed", err)
+	}
+	return c.JSON(http.StatusCreated, data)
+}
+
+// LoginCaptchaRedeem
+//
+//	@Summary		LoginCaptchaRedeem
+//	@Description	redeem the captcha challenge of the admin login
+//	@Tags			user
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		consts.RedeemCaptchaReq	true	"request"
+//	@Success		201		{object}	gocap.VerificationResult
+//	@Router			/api/v1/user/login/captcha/redeem [post]
+func (h *UserHandler) LoginCaptchaRedeem(c echo.Context) error {
+	var req consts.RedeemCaptchaReq
+	if err := c.Bind(&req); err != nil {
+		return h.NewResponseWithError(c, "request is invalid", err)
+	}
+	data, err := h.loginCaptcha.RedeemChallenge(c.Request().Context(), req.Token, req.Solutions)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, gocap.VerificationResult{Success: false, Message: err.Error()})
+	}
+	return c.JSON(http.StatusCreated, gocap.VerificationResult{Success: true, TokenData: data})
 }
 
 // GetUserInfo

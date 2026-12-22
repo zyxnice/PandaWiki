@@ -5,7 +5,7 @@ metadata:
   name: panda-wiki-config
 data:
   # --- business database: the company MySQL (5.7/8.0) by default; README 4 ---
-  # MYSQL_DSN comes from the Secret. components/postgres switches to postgres.
+  # MYSQL_DSN comes from the Secret.
   DB_DRIVER: "mysql"
   # The database PandaWiki owns (lowercase on lower_case_table_names=1).
   # Must equal the database in MYSQL_DSN, otherwise api/consumer refuse to
@@ -40,9 +40,38 @@ data:
   UPSTREAM_STATIC_FILE: "127.0.0.1:8000" # /static-file/* -> api -> OSS
   CADDY_API: "/app/run/caddy-admin.sock"
 
+  # --- retrieval: built-in engine, chunks and vectors in MySQL (README 14) ---
+  RAG_PROVIDER: "builtin"
+  # Writes and deletes of the retrieval tables, per process (rows / bytes
+  # per second); keeps indexing from loading the shared MySQL.
+  RAG_WRITE_ROWS_PER_SEC: "200"
+  RAG_WRITE_BYTES_PER_SEC: "2097152"
+  # Concurrent searches per api process; more wait up to 3 s, then "busy".
+  RAG_SEARCH_CONCURRENCY: "4"
+  # Chunks held in memory by the api (about 2 KiB each at 1024 dims, so
+  # 500000 = ~1 GiB). Raise together with the api memory limit.
+  RAG_MAX_INDEX_CHUNKS: "500000"
+  # Consumer: check the retrieval tables against the knowledge bases.
+  RAG_RECONCILE_INTERVAL_MINUTES: "30"
+
+  # --- client addresses (README 6) ---
+  # 【必填】Proxies whose X-Forwarded-For entries are believed: only the
+  # ALB's private addresses (Caddy and the admin nginx reach the api over
+  # loopback, which is always trusted; the NodePorts use
+  # externalTrafficPolicy: Local, so no node address shows up). Values from
+  # the ALB console; they change when the ALB scales or is rebuilt: update
+  # them here and in each knowledge base's trusted proxies (README 6), the
+  # api logs a warning when a proxied request resolves to a private address.
+  # Required with DB_DRIVER=mysql (the api refuses to start without it); a
+  # malformed entry also stops it. Never list the pod network or the node
+  # vSwitch: any pod or node could then forge client addresses.
+  TRUSTED_PROXY_CIDRS: "172.19.66.29,172.19.66.30,172.19.136.27,172.19.136.28"
+  # Public Q&A / search requests per client address and minute (an office
+  # behind one NAT address shares it; 0 = off).
+  SHARE_CHAT_RATE_PER_MIN: "120"
+
   # --- in-cluster services by K8s Service name ---
   MQ_NATS_SERVER: "nats://panda-wiki-nats:4222"
-  RAG_CT_RAG_BASE_URL: "http://panda-wiki-raglite:5050"
   CRAWLER_BASE_URL: "http://panda-wiki-crawler:8080"
   CRAWLER_UPLOAD_URL: "http://panda-wiki-api:8000/api/v1/file/upload/anydoc"
   # Keep empty: the token is required. Only if the crawler is proven to drop
@@ -64,11 +93,6 @@ data:
   # --- outbound reporting off ---
   SENTRY_ENABLED: "false"
   TELEMETRY_ENABLED: "false"
-
-  # --- raglite: PostgreSQL host (raglite only takes host/user/password env) ---
-  # RDS: the RDS host. components/postgres sets panda-wiki-postgres.
-  RDS_HOST: "pgm-CHANGE_ME.pg.rds.aliyuncs.com"
-  RDS_USER: "panda-wiki"
 ---
 # WeCom (企业微信) SSO - api only (README section 12). Leave WECOM_CORP_ID
 # empty to keep WeCom login off. WECOM_SECRET comes from the Secret, never here.

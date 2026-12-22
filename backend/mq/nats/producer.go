@@ -2,6 +2,7 @@ package nats
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -67,17 +68,7 @@ func (p *MQProducer) EnsureStreams() error {
 }
 
 func NewMQProducer(config *config.Config, logger *log.Logger) (*MQProducer, error) {
-	opts := []nats.Option{
-		nats.Name("panda-wiki"),
-	}
-
-	if user := config.MQ.NATS.User; user != "" {
-		opts = append(opts, nats.UserInfo(user, config.MQ.NATS.Password))
-	}
-
-	server := config.MQ.NATS.Server
-
-	conn, err := nats.Connect(server, opts...)
+	conn, err := nats.Connect(config.MQ.NATS.Server, connectOptions(config, logger, nil)...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to NATS: %w", err)
 	}
@@ -114,6 +105,15 @@ func (p *MQProducer) Produce(ctx context.Context, topic string, key string, valu
 		opts = append(opts, nats.MsgId(key))
 	}
 	_, err := p.js.Publish(topic, value, opts...)
+	if errors.Is(err, nats.ErrNoStreamResponse) || errors.Is(err, nats.ErrNoResponders) {
+		// NATS keeps its streams on emptyDir: after its pod is recreated the
+		// streams are gone until someone creates them again.
+		p.logger.Warn("no stream for topic, re-creating streams", log.String("topic", topic))
+		if ensureErr := p.EnsureStreams(); ensureErr != nil {
+			return fmt.Errorf("failed to publish message: %w (re-create streams: %v)", err, ensureErr)
+		}
+		_, err = p.js.Publish(topic, value, opts...)
+	}
 	if err != nil {
 		p.logger.Error("failed to publish message",
 			log.String("topic", topic),

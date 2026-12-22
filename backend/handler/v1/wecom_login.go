@@ -22,6 +22,9 @@ type WecomLoginConfigResp struct {
 	Enabled bool `json:"enabled"`
 	// AdminEnabled: the admin console offers "企业微信登录".
 	AdminEnabled bool `json:"admin_enabled"`
+	// PasswordLogin: the admin console offers account/password login
+	// (false once ADMIN_PASSWORD_LOGIN=false).
+	PasswordLogin bool `json:"password_login"`
 }
 
 type WecomLoginReq struct {
@@ -63,8 +66,9 @@ func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger
 // Config tells the admin console which WeCom features are configured.
 func (h *WecomLoginHandler) Config(c echo.Context) error {
 	return h.NewResponseWithData(c, WecomLoginConfigResp{
-		Enabled:      h.usecase.Enabled(),
-		AdminEnabled: h.usecase.AdminEnabled(),
+		Enabled:       h.usecase.Enabled(),
+		AdminEnabled:  h.usecase.AdminEnabled(),
+		PasswordLogin: h.usecase.PasswordLoginEnabled(),
 	})
 }
 

@@ -1,12 +1,16 @@
-# In-cluster MinIO for raglite and the crawler only (their closed-source
-# images only take MinIO settings). PandaWiki uploads go to OSS. Not exposed.
+# In-cluster MinIO for the crawler (anydoc) only: its closed-source image
+# only takes MinIO settings and keeps intermediate import files here. Nothing
+# PandaWiki keeps lives in it - imported documents are saved to MySQL and
+# their files to OSS - so it runs on emptyDir: a restart only fails imports
+# that are in progress (README 9). Not exposed.
 apiVersion: apps/v1
-kind: StatefulSet
+kind: Deployment
 metadata:
   name: panda-wiki-minio
+  labels: {app: panda-wiki-minio}
 spec:
-  serviceName: panda-wiki-minio
   replicas: 1
+  strategy: {type: Recreate}
   selector:
     matchLabels: {app: panda-wiki-minio}
   template:
@@ -30,12 +34,9 @@ spec:
             limits: {memory: 1Gi}
           volumeMounts:
             - {name: data, mountPath: /data}
-  volumeClaimTemplates:
-    - metadata: {name: data}
-      spec:
-        accessModes: [ReadWriteOnce]
-        storageClassName: alicloud-disk-topology-alltype
-        resources: {requests: {storage: 20Gi}}
+      volumes:
+        # node-local scratch space; the pod is evicted if it grows past this
+        - {name: data, emptyDir: {sizeLimit: 10Gi}}
 ---
 apiVersion: v1
 kind: Service

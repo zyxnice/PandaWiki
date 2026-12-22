@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/gomarkdown/markdown"
 	"github.com/gomarkdown/markdown/html"
 	"github.com/gomarkdown/markdown/parser"
+	"github.com/google/uuid"
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/samber/lo"
 	"gorm.io/gorm"
@@ -40,6 +42,7 @@ type NodeUsecase struct {
 	s3Client     *s3.MinioClient
 	rAGService   rag.RAGService
 	modelUsecase *ModelUsecase
+	fallback     ragFallback
 }
 
 func NewNodeUsecase(
@@ -71,6 +74,7 @@ func NewNodeUsecase(
 		logger:       logger.WithModule("usecase.node"),
 		s3Client:     s3Client,
 		modelUsecase: modelUsecase,
+		fallback:     ragFallback{nodeRepo: nodeRepo, kbRepo: kbRepo, rag: ragService, logger: logger.WithModule("usecase.node")},
 	}
 }
 
@@ -155,7 +159,7 @@ func (u *NodeUsecase) NodeAction(ctx context.Context, req *domain.NodeActionReq)
 			})
 		}
 		if err := u.ragRepo.AsyncUpdateNodeReleaseVector(ctx, nodeVectorContentRequests); err != nil {
-			return err
+			return u.fallback.deleteDocs(ctx, req.KBID, docIDs, err)
 		}
 	}
 	return nil
@@ -651,7 +655,7 @@ func (u *NodeUsecase) NodePermissionsEdit(ctx context.Context, req v1.NodePermis
 
 		if len(nodeVectorContentRequests) != 0 {
 			if err := u.ragRepo.AsyncUpdateNodeReleaseVector(ctx, nodeVectorContentRequests); err != nil {
-				return err
+				return u.fallback.syncGroups(ctx, req.KbId, nodeReleases, err)
 			}
 		}
 	}
@@ -868,3 +872,81 @@ func (u *NodeUsecase) GetNodeListGroupByNav(ctx context.Context, req v1.NodeList
 
 	return result, nil
 }
+
+// RequeueUnfinishedVectors re-enqueues the newest release of every
+// document that is not searchable yet: never indexed, still pending or
+// running in the retrieval store, or missing from it (e.g. after the
+// embedding model changed). It exists because the message queue may lose
+// its queue on restart (NATS on emptyDir). Failed documents are left for
+// the user to re-learn. Returns how many releases were enqueued.
+func (u *NodeUsecase) RequeueUnfinishedVectors(ctx context.Context) (int, error) {
+	kbs, err := u.kbRepo.GetKnowledgeBaseList(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list knowledge bases: %w", err)
+	}
+	requestID := "requeue-" + uuid.NewString()
+	total := 0
+	for _, kb := range kbs {
+		for after := ""; ; {
+			releases, next, err := u.nodeRepo.ListLatestDocumentReleases(ctx, kb.ID, after, ragSyncChunkSize)
+			if err != nil {
+				return total, fmt.Errorf("list latest releases: %w", err)
+			}
+			docIDs := make([]string, 0, len(releases))
+			for _, r := range releases {
+				if r.DocID != "" {
+					docIDs = append(docIDs, r.DocID)
+				}
+			}
+			status := map[string]string{}
+			if len(docIDs) > 0 {
+				docs, err := u.rAGService.ListDocuments(ctx, kb.DatasetID, docIDs)
+				if err != nil {
+					return total, fmt.Errorf("list rag documents: %w", err)
+				}
+				for _, d := range docs {
+					status[d.ID] = d.Status
+				}
+			}
+			var reqs []*domain.NodeReleaseVectorRequest
+			seen := map[string]bool{}
+			for _, r := range releases {
+				if seen[r.NodeID] {
+					continue // two releases with the same timestamp
+				}
+				seen[r.NodeID] = true
+				req := &domain.NodeReleaseVectorRequest{KBID: kb.ID, NodeID: r.NodeID, NodeReleaseID: r.ID, Action: "upsert", RequestID: requestID}
+				switch st, ok := status[r.DocID]; {
+				case r.DocID == "":
+					// never indexed: the normal idempotency check applies
+				case !ok, st == string(consts.NodeRagStatusPending), st == string(consts.NodeRagStatusRunning):
+					// recorded as indexed, but the store does not have it
+					req.Force = true
+				default:
+					continue
+				}
+				reqs = append(reqs, req)
+			}
+			if len(reqs) > 0 {
+				if err := u.ragRepo.AsyncUpdateNodeReleaseVector(ctx, reqs); err != nil {
+					return total, fmt.Errorf("enqueue vector requests: %w", err)
+				}
+				total += len(reqs)
+			}
+			if next == "" {
+				break
+			}
+			after = next
+			// a short pause keeps this start-up scan from competing with
+			// interactive queries on the shared database
+			select {
+			case <-ctx.Done():
+				return total, ctx.Err()
+			case <-time.After(requeuePagePause):
+			}
+		}
+	}
+	return total, nil
+}
+
+const requeuePagePause = 50 * time.Millisecond

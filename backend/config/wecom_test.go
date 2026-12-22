@@ -110,3 +110,42 @@ func TestWecomSecretNotReadFromConfigFile(t *testing.T) {
 		t.Fatalf("wecom = %+v", c.Wecom)
 	}
 }
+
+// N2: password login to the admin console can be turned off only when
+// WeCom admin login is fully configured.
+func TestAdminPasswordLoginSwitch(t *testing.T) {
+	t.Run("default on", func(t *testing.T) {
+		c := &Config{}
+		if err := overrideWithEnv(c); err != nil || c.Auth.PasswordLoginDisabled {
+			t.Fatalf("disabled=%v err=%v", c.Auth.PasswordLoginDisabled, err)
+		}
+	})
+	t.Run("off with wecom admins", func(t *testing.T) {
+		setWecomEnv(t)
+		t.Setenv("ADMIN_PASSWORD_LOGIN", "false")
+		c := &Config{}
+		if err := overrideWithEnv(c); err != nil || !c.Auth.PasswordLoginDisabled {
+			t.Fatalf("disabled=%v err=%v", c.Auth.PasswordLoginDisabled, err)
+		}
+	})
+	for name, unset := range map[string]string{
+		"off without wecom":         "WECOM_CORP_ID",
+		"off without admin userids": "WECOM_ADMIN_USERIDS",
+		"off without console url":   "WECOM_ADMIN_CONSOLE_URL",
+	} {
+		t.Run(name, func(t *testing.T) {
+			setWecomEnv(t)
+			if unset == "WECOM_CORP_ID" {
+				for _, k := range []string{"WECOM_CORP_ID", "WECOM_AGENT_ID", "WECOM_SECRET", "WECOM_CALLBACK_BASE_URL"} {
+					t.Setenv(k, "")
+				}
+			} else {
+				t.Setenv(unset, "")
+			}
+			t.Setenv("ADMIN_PASSWORD_LOGIN", "false")
+			if err := overrideWithEnv(&Config{}); err == nil || !strings.Contains(err.Error(), "ADMIN_PASSWORD_LOGIN") {
+				t.Fatalf("want refusal, got %v", err)
+			}
+		})
+	}
+}

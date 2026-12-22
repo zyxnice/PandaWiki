@@ -1,0 +1,25 @@
+# Optional in-cluster Redis (README 13). Off by default: the base uses an
+# external Redis (REDIS_ADDR in configmap.yaml). Enable by listing
+# components/redis under `components:` in ../../kustomization.yaml.
+#
+# Cache only: no disk (emptyDir, no RDB/AOF), ClusterIP only, password from
+# the Secret's REDIS_PASSWORD, ~256Mi. A restart logs every wiki visitor out
+# and drops the last 24h of the visitor-region statistics (README 13).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - redis.yaml
+
+patches:
+  - target: {kind: ConfigMap, name: panda-wiki-config}
+    patch: |-
+      - op: replace
+        path: /data/REDIS_ADDR
+        value: "panda-wiki-redis:6379"
+      - op: replace
+        path: /data/REDIS_DB
+        value: "0"
+      - op: replace
+        path: /data/REDIS_USERNAME
+        value: ""

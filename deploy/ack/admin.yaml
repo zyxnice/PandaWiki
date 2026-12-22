@@ -39,6 +39,7 @@ kind: Service
 metadata:
   name: panda-wiki-nginx
 spec:
+  type: NodePort # ALB Instance (NodePort) backend, see panda-wiki-caddy in api.yaml
   selector: {app: panda-wiki-nginx}
   ports:
     - {name: http, port: 8080, targetPort: 8080}

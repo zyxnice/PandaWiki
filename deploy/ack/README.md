@@ -1,6 +1,6 @@
-# PandaWiki on 阿里云 ACK（OSS + RDS）部署手册
+# PandaWiki on 阿里云 ACK（OSS + RDS + 外部 Redis）部署手册
 
-目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.meiquc.cn`。用户上传的文件存阿里云 OSS（私有桶），数据库用 RDS PostgreSQL。
+目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.meiquc.cn`。用户上传的文件存阿里云 OSS（私有桶），数据库默认用 RDS PostgreSQL，缓存默认复用公司现有的 Redis。集群内 PostgreSQL（第 14 节）和集群内 Redis（第 13 节）是可选的 kustomize component，默认不启用，两种方案都能部署。
 
 本目录是 Kustomize 清单，直接用 `kubectl apply -k deploy/ack` 部署。所有 `CHANGE_ME` 都要替换。
 
@@ -8,21 +8,23 @@
 
 ## 1. 组件与版本
 
-基线是上游 **v3.88.0**（main = 上游 v3.88.0 + 本仓库的改动）。api、consumer、admin 由本仓库从 main 构建；app 用官方 `panda-wiki-app:v3.88.0`；caddy、raglite、anydoc、qdrant、minio、nats、redis 用官方 compose（<https://release.baizhi.cloud/panda-wiki/docker-compose.yml>）里的版本。官方 compose 目前还停在 v3.87.9，但 v3.87.9 → v3.88.0 只有两个上游提交（[#1856](https://github.com/chaitin/PandaWiki/pull/1856) 自动模式下切换 LLM 不再触发全量重新学习，只改 `backend/usecase/model.go`、`backend/store/rag` 和 admin 的模型配置页；[#1857](https://github.com/chaitin/PandaWiki/pull/1857) vite 升级到 6.4.6），没有数据库迁移，`go.mod`（含 raglite SDK）、anydoc 调用、`/share` 接口、`web/app` 都没变，所以这些组件不用跟着升。版本集中写在 `kustomization.yaml` 的 `images:` 里。
+基线是上游 **v3.88.0**（main = 上游 v3.88.0 + 本仓库的改动）。api、consumer、admin 由本仓库从 main 构建；app 用官方 `panda-wiki-app:v3.88.0`；caddy、raglite、anydoc、qdrant、minio、nats（以及可选的 redis、postgres-zhparser）用官方 compose（<https://release.baizhi.cloud/panda-wiki/docker-compose.yml>）里的版本。官方 compose 目前还停在 v3.87.9，但 v3.87.9 → v3.88.0 只有两个上游提交（[#1856](https://github.com/chaitin/PandaWiki/pull/1856) 自动模式下切换 LLM 不再触发全量重新学习，只改 `backend/usecase/model.go`、`backend/store/rag` 和 admin 的模型配置页；[#1857](https://github.com/chaitin/PandaWiki/pull/1857) vite 升级到 6.4.6），没有数据库迁移，`go.mod`（含 raglite SDK）、anydoc 调用、`/share` 接口、`web/app` 都没变，所以这些组件不用跟着升。版本集中写在 `kustomization.yaml` 的 `images:` 里。
 
 | 组件 | 镜像 | 版本 | 存储 | Service（名字不能改） |
 |---|---|---|---|---|
-| api + caddy（同一个 Pod） | `ghcr.io/zyxnice/panda-wiki-api` / 官方 `panda-wiki-caddy` | 本仓库构建（基于 v3.88.0）/ `2.10-alpine` | emptyDir | `panda-wiki-api:8000`、`panda-wiki-caddy:80` |
+| api + caddy（同一个 Pod） | `ghcr.io/zyxnice/panda-wiki-api` / 官方 `panda-wiki-caddy` | 本仓库构建（基于 v3.88.0）/ `2.10-alpine` | emptyDir | `panda-wiki-api:8000`、`panda-wiki-caddy:80`（NodePort） |
 | consumer | `ghcr.io/zyxnice/panda-wiki-consumer` | 本仓库构建（基于 v3.88.0） | 无 | 无 |
 | app（前台 Next.js） | 官方 `panda-wiki-app` | `v3.88.0` | 无 | `panda-wiki-app:3010` |
-| admin（后台 nginx） | `ghcr.io/zyxnice/panda-wiki-nginx` | 本仓库构建（基于 v3.88.0 前端，加了企业微信登录按钮，去掉了开源版数量上限） | 无 | `panda-wiki-nginx:8080` |
+| admin（后台 nginx） | `ghcr.io/zyxnice/panda-wiki-nginx` | 本仓库构建（基于 v3.88.0 前端，加了企业微信登录按钮，去掉了开源版数量上限） | 无 | `panda-wiki-nginx:8080`（NodePort） |
 | raglite（RAG） | 官方 `raglite` | `v2.17.0` | 云盘 20Gi | `panda-wiki-raglite:5050` |
 | crawler（文档导入） | 官方 `anydoc` | `v0.10.2` | 无 | `panda-wiki-crawler:8080` |
 | qdrant | 官方 `panda-wiki-qdrant` | `v1.14.1` | 云盘 20Gi | `panda-wiki-qdrant:6333` |
 | minio（集群内，只给 raglite / crawler 用） | 官方 `panda-wiki-minio` | `RELEASE.2025-04-22T22-12-26Z-cpuv1` | 云盘 20Gi | `panda-wiki-minio:9000` |
 | nats | 官方 `panda-wiki-nats` | `2.11.3-alpine` | 云盘 20Gi | `panda-wiki-nats:4222` |
-| redis | 官方 `panda-wiki-redis` | `7.4.2-alpine` | 云盘 20Gi | `panda-wiki-redis:6379` |
-| PostgreSQL | **RDS PostgreSQL**（建议 17） | 无 | RDS | 无 |
+| Redis | **外部 Redis**（默认，复用公司现有实例，见 4.1 节）；可选集群内 `panda-wiki-redis:7.4.2-alpine`（`components/redis`，第 13 节） | — | 外部 / 集群内用 emptyDir | 外部地址 / `panda-wiki-redis:6379` |
+| PostgreSQL | **RDS PostgreSQL**（默认，建议 17）；可选集群内 `postgres-zhparser:17.6-bookworm`（`components/postgres`，第 14 节） | — | RDS / 云盘 20Gi | 无 / `panda-wiki-postgres:5432` |
+
+Service 类型：只有 `panda-wiki-caddy` 和 `panda-wiki-nginx` 是 **NodePort**（公司 ALB 的后端是 Instance/NodePort 模式，集群网络是 Flannel），其他都是 ClusterIP。NodePort 端口由集群自动分配，`kubectl -n panda-wiki get svc` 可以看到；ALB Ingress Controller 会自动把节点挂成后端，不用手工填端口。
 
 官方镜像仓库前缀：`chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/`。
 
@@ -44,7 +46,7 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 2. 集群已经装好 **ALB Ingress Controller**，并且有绑定到现有 ALB 实例的 AlbConfig 和 IngressClass。
 3. **StorageClass**：清单里用的是 `alicloud-disk-topology-alltype`。如果集群里叫别的名字（比如 `alicloud-disk-essd`），全局替换。ESSD 最小 20GiB。
 4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。admin（`panda-wiki-nginx`）由 `.github/workflows/meicet-admin-image.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-nginx`。**请用 digest 固定的镜像**（当前是 `sha-0f16ac7`，digest 已写在 `kustomization.yaml`），镜像从 main 或 `meicet/*` 分支构建，main 就是上游 v3.88.0 加本仓库的改动，和官方 `panda-wiki-app:v3.88.0` 配套。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
-5. 准备好 OSS 和 RDS（见下面两节）。
+5. 准备好 OSS、PostgreSQL（RDS 或第 14 节的集群内 PostgreSQL）和 Redis（4.1 节的外部 Redis 或第 13 节的集群内 Redis）。
 
 ## 3. OSS
 
@@ -73,19 +75,32 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 
 1. 建议 PostgreSQL 17（和官方 `postgres-zhparser:17.6` 一致）。
 2. 新建账号 `panda-wiki` 和数据库 `panda-wiki`，账号要是这个库的 owner。api 启动时会自动跑迁移。
+   **账号还需要建库权限（`CREATEDB`）**：api 每次启动都会检查，库 `raglite` 不存在时执行 `CREATE DATABASE raglite`（`backend/store/pg/pg.go`），没有权限 api 会启动失败。在 RDS 控制台建账号时给 `CREATEDB`，或者用高权限账号执行 `ALTER ROLE "panda-wiki" CREATEDB;`。也可以先用高权限账号手工建好 `raglite` 库（owner 设为 `panda-wiki`），这样就不需要建库权限。
 3. 白名单加上 ACK 的 Pod 网段或 vSwitch 网段。
 4. 把 DSN 填进 Secret 的 `PG_DSN`。RDS 强制 SSL 时用 `sslmode=require`。
 5. **raglite**（闭源）只认 `DATABASE_POSTGRESQL_HOST/USER/PASSWORD` 三个环境变量，端口应该是 5432。它会不会用自己的库、要不要建库权限、要不要 `zhparser` 中文分词扩展，在官方 compose 里看不出来（官方用的是带 zhparser 的 PG 镜像）。**首次启动后看 raglite 日志**：
    - 报库不存在：按报错里的库名建库，再授权给 `panda-wiki`。
    - 报 `zhparser` 或 text search 相关错误：在 RDS 控制台的插件管理里装 `zhparser`，然后执行 `CREATE EXTENSION zhparser;`。
 
+## 4.1 外部 Redis（默认）
+
+PandaWiki 的缓存默认复用公司现有的 Redis，集群里不再部署 Redis。共享实例上 PandaWiki 只碰自己的 key：
+
+- `REDIS_KEY_PREFIX`（默认 `pandawiki:`）会加到 PandaWiki 读、写、扫描、删除的**每一个** key 上，包括前台登录会话（`pandawiki:session_*`）、限流、分布式锁、OAuth/企业微信 state、各处 access_token 缓存、知识库缓存和访客地域统计。「清空会话」只扫描 `pandawiki:session_*`，不会删到别的系统的 `session_*`。**集群版 Redis 只有 DB 0，所以前缀必须配**，不要留空（留空就是上游原来的行为：裸 key，清会话会删掉整个库里所有 `session_*`）。
+- `REDIS_DB`：标准版可以给 PandaWiki 单独一个 DB；集群版只能是 `0`。写错（不是非负整数）api/consumer 直接启动失败。
+- 账号：阿里云 **标准版 5.0 没有 Redis 6 的 ACL**。用默认账号时 `REDIS_PASSWORD` 填密码；用自定义账号时 `REDIS_PASSWORD` 填 `账号:密码`，`REDIS_USERNAME` 留空。`REDIS_USERNAME` 只用于 Redis 6 及以上的 ACL 用户（会发 `AUTH 用户名 密码`）。
+- 兼容 Redis 5.0：代码不使用 Redis 6 才有的命令（原来企业微信登录用的 `GETDEL` 已改成 `MULTI/GET/DEL/EXEC`），连接握手只用 `AUTH`/`SELECT`（RESP2，不发 `HELLO`、`CLIENT SETINFO`）。CI 在 Redis 5.0 和 7.4 上都跑了隔离测试。
+- 白名单：把 ACK 节点 / Pod 所在网段加进 Redis 实例的白名单。
+
+要填的配置：`configmap.yaml` 里的 `REDIS_ADDR`（VPC 地址:端口）、`REDIS_DB`、`REDIS_KEY_PREFIX`、`REDIS_USERNAME`，Secret 里的 `REDIS_PASSWORD`。
+
 ## 5. 部署步骤
 
 ```bash
 # 1) 填配置
 cp deploy/ack/secret.example.yaml deploy/ack/secret.yaml   # 填真实值，不要提交
-vi deploy/ack/configmap.yaml          # OSS endpoint/region/bucket、RDS_HOST
-vi deploy/ack/kustomization.yaml      # api/consumer 镜像 digest，ACR 地址
+vi deploy/ack/configmap.yaml          # OSS endpoint/region/bucket、RDS_HOST、REDIS_*
+vi deploy/ack/kustomization.yaml      # 镜像 digest，ACR 地址；要用集群内 Redis/PostgreSQL 时打开 components
 vi deploy/ack/ingress.yaml            # IngressClass、admin 域名、【必做】admin 来源 IP 白名单
 vi deploy/ack/networkpolicy.yaml      # 【必做】CHANGE_ME_VPC_CIDR 换成 ALB 所在网段
 
@@ -104,9 +119,9 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 **两个必做的安全步骤**（不做的话部署会失败，或者 admin 打不开）：
 
 1. **admin 来源 IP 白名单**：`ingress.yaml` 里 `panda-wiki-admin` 的 `conditions.panda-wiki-nginx` 注解默认开启，`CHANGE_ME_OFFICE_EGRESS_IP/32` 要换成办公网出口 IP 或 VPN 网段（多个用逗号分隔写进 `values`）。也可以改用 ALB 访问控制（ACL）白名单，但两者至少要有一个，**admin 控制台不能对公网开放**。
-2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量。ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio、redis、qdrant、nats 只对用到它们的组件开放，app 只能出站访问 api 和 DNS（这同时挡住了 Next.js 服务端的 Sentry 上报）。前提是集群 CNI 支持 NetworkPolicy（Terway 需开启 NetworkPolicy 支持，或者用 Calico），否则这些对象不生效。`CHANGE_ME_VPC_CIDR` 不替换的话 `kubectl apply` 会报错。
+2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio、qdrant、nats 以及可选的 redis、postgres 只对用到它们的组件开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条），admin 靠 Ingress 来源 IP 白名单。`CHANGE_ME_VPC_CIDR` 仍然要替换，否则 `kubectl apply` 会报错。
 
-起不来先看依赖：api 依赖 RDS、NATS、Redis、raglite、Caddy；raglite 依赖 RDS、qdrant、minio、nats。api 连不上依赖会退出重启，依赖就绪后会自己恢复。
+起不来先看依赖：api 依赖 PostgreSQL、NATS、Redis、raglite、Caddy；raglite 依赖 PostgreSQL、qdrant、minio、nats。api 连不上依赖会退出重启，依赖就绪后会自己恢复。
 
 ## 6. 初始化（后台）
 
@@ -115,7 +130,7 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
    - 域名：`wiki.meiquc.cn`
    - HTTP 端口：**80**（Caddy 在 Pod 里监听这个端口，`panda-wiki-caddy` Service 指向 80）
    - HTTPS：**不要开**（TLS 在 ALB 终止）
-   - 可信代理（trusted proxies）：填 ALB 所在 VPC 的网段（例如 `172.16.0.0/12` 或者实际的 vSwitch 网段）。不填的话，访客 IP 会全部显示成 ALB 的地址。
+   - 可信代理（trusted proxies）：填 ALB 所在 VPC 的网段（例如 `172.16.0.0/12` 或者实际的 vSwitch 网段）。不填的话，访客 IP 会全部显示成 ALB 的地址。NodePort + Flannel 下请求经过节点转发，Caddy 看到的来源是节点 IP，所以要填**整个 VPC 网段**（同时覆盖 ALB 和节点），只填 ALB vSwitch 不够。
 3. 保存后 api 会把站点配置推给 Caddy。访问 `https://wiki.meiquc.cn` 验证。
 4. 后台模型配置：按需配置大模型和向量模型。
 5. 再建知识库（本 fork 去掉了开源版「最多 1 个知识库、每个知识库最多 300 篇文档、最多 1 个管理员」的限制）：每个知识库用**不同的域名**、端口同样填 80、同样不开 HTTPS。Caddy 在 :80 上按 Host 分流，第一个知识库同时兜底未匹配的 Host。新域名还要：
@@ -164,7 +179,11 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 | `CADDY_API` | `/app/run/caddy-admin.sock` | 同默认 | Caddy admin socket |
 | `MQ_NATS_SERVER` | `nats://<SUBNET_PREFIX>.13:4222` | `nats://panda-wiki-nats:4222` | 原来就支持 |
 | `RAG_CT_RAG_BASE_URL` | `http://<SUBNET_PREFIX>.18:5050` | `http://panda-wiki-raglite:5050` | 原来就支持 |
-| `REDIS_ADDR` | `panda-wiki-redis:6379` | 同默认 | 原来就支持 |
+| `REDIS_ADDR` | `panda-wiki-redis:6379` | 外部 Redis 的 VPC 地址（`components/redis` 时为 `panda-wiki-redis:6379`） | 原来就支持 |
+| `REDIS_USERNAME` | 空 | 空 | Redis 6+ ACL 用户名。阿里云 5.0 自定义账号不要填这里，把 `账号:密码` 填进 `REDIS_PASSWORD` |
+| `REDIS_PASSWORD` | 空 | Secret | 原来就支持 |
+| `REDIS_DB` | `0` | `0` | 非负整数，写错启动失败。集群版 Redis 只能是 0 |
+| `REDIS_KEY_PREFIX` | 空（裸 key，和上游一样） | `pandawiki:` | 加在 PandaWiki 所有 Redis key 前（会话、限流、锁、state、token 缓存、统计），清会话只删 `<前缀>session_*` |
 | `PG_DSN` | 内置 compose DSN | Secret | 原来就支持，优先级高于 `POSTGRES_PASSWORD` |
 | `CRAWLER_BASE_URL` | `http://panda-wiki-crawler:8080` | 同默认 | crawler 地址 |
 | `CRAWLER_UPLOAD_URL` | `http://panda-wiki-api:8000/api/v1/file/upload/anydoc` | 同默认 | crawler 回传文件的地址 |
@@ -173,7 +192,7 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 | `SENTRY_ENABLED` | `true` | `false` | 关闭后端 Sentry 上报（sentry.baizhi.cloud）。和上游一样，只有值为 `true` 时开启 |
 | `TELEMETRY_ENABLED` | `true` | `false` | 关闭后端到 baizhi.cloud 的安装和使用统计上报 |
 
-布尔类型的变量（`S3_EXTERNAL`、`S3_USE_SSL`、`S3_ALLOW_PUBLIC_POLICY`、`S3_SEND_CONTENT_MD5`、`TELEMETRY_ENABLED`）只接受 `true/false/1/0` 这类值，写错（比如 `yes`）时 api 直接启动失败，不会静默回退。
+布尔类型的变量（`S3_EXTERNAL`、`S3_USE_SSL`、`S3_ALLOW_PUBLIC_POLICY`、`S3_SEND_CONTENT_MD5`、`TELEMETRY_ENABLED`）只接受 `true/false/1/0` 这类值，写错（比如 `yes`）时 api 直接启动失败，不会静默回退。`REDIS_DB` 同理，必须是非负整数。
 
 请求日志里 `token`、`code`、`secret`、`password`、`access_token` 这些查询参数的值会被替换成 `***`。
 
@@ -183,12 +202,12 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（企业微信登录用到的 `/share/pro/v1/auth/wecom|info|logout` 和回调除外，见第 12 节，是本仓库自己实现的）（授权、API Token、评论审核、贡献审核、文档反馈、发布历史等）。官方前端调用这些接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
 2. **Caddy 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy，所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时会有短暂中断。
-3. **前端 Sentry**：官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉。`networkpolicy.yaml` 已经禁止 app Pod 出站（只放行 api 和 DNS），挡住了服务端上报；浏览器端的上报只能在网关层拦截。
+3. **前端 Sentry**：官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，Next.js 服务端的上报连不出去。浏览器端的上报不受影响，只能在网关层（或办公网 DNS）拦截。
 4. **raglite、crawler 仍然用集群内 MinIO**：这两个闭源镜像只接受 MinIO 配置，接 OSS 没有验证过。MinIO 只存它们的中间数据，用户文件都在 OSS。
 5. **ALB 空闲超时**：AI 问答是 SSE 长连接。在 AlbConfig 里把 HTTPS 监听的 `idleTimeout` 调大（例如 600 秒），并把后端读超时调到对应的值，否则长回答会被截断。
 6. **上传大小**：admin nginx 的上传上限是 1000m；ALB 本身没有更小的限制。
 7. **`/static-file/*` 不需要登录**：和官方 MinIO 公共读的行为一致，靠对象 key 里的 UUID 防止被猜到。所以 **OSS 桶只能给 PandaWiki 用，不要放任何其他数据**，RAM 用户的权限也只限这个桶。
-8. **镜像按 digest 固定**：`kustomization.yaml` 里 api、consumer 用 `digest:` 固定，tag 被覆盖也不影响。同步到 ACR 后 digest 不变（`skopeo copy --all` 或 ACR 的镜像同步会保留 manifest），只需改 `newName`。
+8. **镜像按 digest 固定**：`kustomization.yaml` 里 api、consumer、admin、可选的 redis 和 postgres 用 `digest:` 固定，tag 被覆盖也不影响。同步到 ACR 后 digest 不变（`skopeo copy --all` 或 ACR 的镜像同步会保留 manifest），只需改 `newName`。
 
 ## 10. 从现有 docker-compose 实例迁移（可选）
 
@@ -269,9 +288,100 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
   - 企业微信接口暂时不可用时，24 小时内校验通过过的成员可以继续访问，其他人会被拒绝。
   - 如果要把所有人的前台会话都清掉（密码认证的会话也会一起清掉，所有人都要重新登录）：
     ```bash
-    kubectl -n panda-wiki exec sts/panda-wiki-redis -- sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --scan --pattern "session_*" | REDISCLI_AUTH="$REDIS_PASSWORD" xargs -r redis-cli del'
+    # 在任意能连到 Redis 的地方执行（只删 PandaWiki 自己的会话：<REDIS_KEY_PREFIX>session_*）
+    export REDISCLI_AUTH='<REDIS_PASSWORD>'
+    redis-cli -h <host> -p 6379 -n <REDIS_DB> --scan --pattern 'pandawiki:session_*' | xargs -r -n 100 redis-cli -h <host> -p 6379 -n <REDIS_DB> del
     ```
+    **一定要带上前缀**：共享 Redis 上 `session_*` 还有别的系统的会话。也可以在后台随便改一下知识库的访问设置并保存，效果相同（只清 PandaWiki 的会话）。
 - **头像和邮箱可能为空**：2022-06-20 之后新建的自建应用，企业微信接口不再返回头像和邮箱。所以成员列表里通常只有姓名，这不影响登录和白名单。
 - **授权数量**：开源版对「SSO 用户数」和「管理员数」的限制不作用于企业微信登录（走的是本仓库自己的代码）。知识库、文档数量的限制和本功能无关。
 - 一个企业微信应用只能配一个授权回调域，所以**前台只能通过 `wiki.meiquc.cn` 访问时才能用企业微信登录**。管理后台的登录回调也走这个域名，登录完成后再跳回后台。
 
+
+## 13. 可选：集群内 Redis（`components/redis`）
+
+默认用 4.1 节的外部 Redis。要改用集群内 Redis，在 `kustomization.yaml` 里打开：
+
+```yaml
+components:
+  - components/redis
+```
+
+它会部署一个只做缓存的 Redis：`panda-wiki-redis` Deployment，emptyDir（**不挂云盘，不开 RDB/AOF**），Service 只有 ClusterIP，密码取 Secret 的 `REDIS_PASSWORD`（请用 `openssl rand -hex 24` 生成强密码），容器内存上限 256Mi（`maxmemory 200mb`，`volatile-lru` 只淘汰有过期时间的 key，不会淘汰 cookie 密钥和知识库缓存）。同时把 configmap 里的 `REDIS_ADDR` 改成 `panda-wiki-redis:6379`、`REDIS_DB` 改成 `0`、`REDIS_USERNAME` 清空；`REDIS_KEY_PREFIX` 保持 `pandawiki:`，不影响使用。
+
+**Redis 重启（或 Pod 重建）会丢什么**（逐个核对过代码里所有 Redis 访问）：
+
+| 数据 | 影响 |
+|---|---|
+| 前台登录会话 `session_*`，以及会话 cookie 的签名密钥 `SessionKey` | 所有访客要重新登录（密码访问、GitHub、企业微信都一样）。管理后台用的是 JWT，不受影响 |
+| 访客地域统计 `geo:<kb>:<小时>` | 后台统计页「访客地域」**最近 24 小时**的数据清零；更早的数据每小时已汇总进 PostgreSQL（`stat_page_hours`），不受影响。重启前最后一小时还没汇总的部分会丢 |
+| 进行中的 OAuth / 企业微信登录 state 和一次性登录码 | 正在登录的人这一次会失败，重新点登录即可 |
+| 企业微信智能机器人的会话映射 `wecom-aibot-*`（15 分钟） | 正在流式回复的那条消息可能接不上 |
+| 后台登录失败计数和 IP 锁定、分布式锁 | 计数清零、锁释放 |
+| 知识库缓存、钉钉/企业微信 access_token、API Token 缓存 | 只是缓存，下次访问时从数据库或接口重新获取 |
+
+文档、知识库、用户、配置等业务数据都在 PostgreSQL，Redis 里没有只存在 Redis 的业务数据。
+
+## 14. 可选：集群内 PostgreSQL（`components/postgres`）
+
+默认用 RDS（第 4 节）。老板还没在 RDS 和集群内 PostgreSQL 之间定下来，两种都能部署。改用集群内 PostgreSQL：
+
+1. `kustomization.yaml` 里打开：
+   ```yaml
+   components:
+     - components/postgres
+   ```
+2. Secret：`PG_DSN` 改成 `host=panda-wiki-postgres port=5432 user=panda-wiki password=<POSTGRES_PASSWORD> dbname=panda-wiki sslmode=disable TimeZone=Asia/Shanghai`；`POSTGRES_PASSWORD` 用 `openssl rand -hex 24` 生成（它会写进 DSN，避免特殊字符）；再加上备份用的 `BACKUP_S3_ACCESS_KEY`、`BACKUP_S3_SECRET_KEY`。
+3. `components/postgres/backup.yaml` 里的 ConfigMap `panda-wiki-pg-backup`：`BACKUP_S3_ENDPOINT`（备份桶所在地域的 `s3.oss-<region>-internal.aliyuncs.com`）、`BACKUP_S3_BUCKET`、`BACKUP_S3_PREFIX`（默认 `panda-wiki/`）。
+
+它包含：
+
+- `panda-wiki-postgres` StatefulSet：官方 compose 里的 `postgres-zhparser:17.6-bookworm`（带中文分词 zhparser），按 digest 固定；云盘 20Gi；Service 只有 ClusterIP；`POSTGRES_USER`/`POSTGRES_DB` 都是 `panda-wiki`，和官方 compose 一致。这个账号是超级用户，所以 api 启动时 `CREATE DATABASE raglite` 没问题。configmap 里 raglite 用的 `RDS_HOST` 会被改成 `panda-wiki-postgres`。
+- `panda-wiki-pg-backup` CronJob：每天 03:30（Asia/Shanghai）`pg_dump -Fc` 导出 `panda-wiki` 和 `raglite` 两个库，外加 `pg_dumpall --globals-only`（不含密码），上传到 `oss://<BACKUP_S3_BUCKET>/<BACKUP_S3_PREFIX><时间>/`，文件是 `globals.sql`、`panda-wiki.dump`、`raglite.dump`。导出在 postgres 镜像里做（版本和服务端一致），上传用官方 MinIO 镜像自带的 `mc`（集群里已经在用这个镜像）。
+
+**备份桶的要求**：
+
+- **单独的私有桶**，不能是 PandaWiki 的上传桶 `S3_BUCKET`：上传桶里的任何对象都能通过 `/static-file/<key>` 不登录直接读到，放在那里等于公开数据库。CronJob 发现 `BACKUP_S3_BUCKET` 等于 `S3_BUCKET` 会直接报错退出。
+- 单独的 RAM 用户，只授权这个桶的 `oss:PutObject`、`oss:GetObject`、`oss:ListObjects`，**不给删除权限**（本地用 MinIO 按同样的权限验证过上传能成功、删除被拒）。
+- 保留期用 OSS 生命周期规则（例如前缀 `panda-wiki/` 30 天后删除），而不是让任务自己删。建议开版本控制，防止误删。
+- 手动触发一次并看日志：`kubectl -n panda-wiki create job --from=cronjob/panda-wiki-pg-backup pg-backup-manual` 然后 `kubectl -n panda-wiki logs job/pg-backup-manual -c pg-dump` / `-c upload`。
+
+**恢复步骤**（会覆盖现有数据。下面的 drop/create/pg_restore 命令已在本地 PostgreSQL 17.6 上用真实迁移出来的库按顺序跑通）：
+
+```bash
+NS=panda-wiki
+TS=20261222T033000            # 要恢复的备份时间（OSS 里的目录名）
+
+# 1) 停掉备份任务和所有写库的组件
+kubectl -n $NS patch cronjob panda-wiki-pg-backup -p '{"spec":{"suspend":true}}'
+kubectl -n $NS scale deploy/panda-wiki-api deploy/panda-wiki-consumer --replicas=0
+kubectl -n $NS scale sts/panda-wiki-raglite --replicas=0
+
+# 2) 从备份桶下载（ossutil，或在 OSS 控制台下载 oss://<BACKUP_S3_BUCKET>/panda-wiki/$TS/ 下的文件）
+ossutil cp -r oss://<BACKUP_S3_BUCKET>/panda-wiki/$TS/ ./restore/
+
+# 3) 拷进 postgres Pod，重建两个库并导入
+kubectl -n $NS cp ./restore panda-wiki-postgres-0:/tmp/restore
+kubectl -n $NS exec panda-wiki-postgres-0 -- sh -c '
+  set -e
+  export PGUSER=panda-wiki
+  for db in panda-wiki raglite; do
+    [ -f "/tmp/restore/$db.dump" ] || continue
+    psql -d postgres -v ON_ERROR_STOP=1 \
+      -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" \
+      -c "CREATE DATABASE \"$db\" OWNER \"panda-wiki\""
+    pg_restore -d "$db" --exit-on-error --no-owner --role=panda-wiki "/tmp/restore/$db.dump"
+  done
+  rm -rf /tmp/restore'
+
+# 4) 恢复服务和备份任务
+kubectl -n $NS scale sts/panda-wiki-raglite --replicas=1
+kubectl -n $NS scale deploy/panda-wiki-api deploy/panda-wiki-consumer --replicas=1
+kubectl -n $NS patch cronjob panda-wiki-pg-backup -p '{"spec":{"suspend":false}}'
+```
+
+- 只想验证备份能用（不动线上库）：把上面第 3 步的库名换成 `restore_check`（`CREATE DATABASE restore_check` 后 `pg_restore -d restore_check .../panda-wiki.dump`），检查完 `DROP DATABASE restore_check`。建议每季度做一次。
+- 恢复到 RDS：同样的 dump 文件，在能连到 RDS 的机器上用 17 版的 `pg_restore -h <rds> -U panda-wiki -d panda-wiki --no-owner --role=panda-wiki` 导入；RDS 上要先在插件管理里装好 `zhparser`。
+- 恢复后向量库（qdrant）和数据库可能不一致：如果问答找不到刚恢复的文档，在后台触发「重新学习」。
+
+集群内 PostgreSQL 是单副本、单盘，没有 RDS 的高可用和时间点恢复；只能恢复到最近一次每日备份。

@@ -16,10 +16,15 @@ resources:
   - qdrant.yaml
   - minio.yaml
   - nats.yaml
-  - redis.yaml
   - ingress.yaml
   - networkpolicy.yaml
   # secret.example.yaml is a template only; never commit real values.
+
+# Defaults: external (shared) Redis and RDS PostgreSQL. Optional in-cluster
+# replacements, off by default - uncomment to enable (README 13 / 14):
+# components:
+#   - components/redis     # cache-only Redis, emptyDir, ClusterIP
+#   - components/postgres  # PostgreSQL + daily pg_dump to a private OSS bucket
 
 # Pin every image here. Baseline: upstream v3.88.0 (main). panda-wiki-app is the
 # official v3.88.0 image; the other official images keep the versions of the
@@ -67,6 +72,7 @@ images:
   - name: panda-wiki-nats
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-nats
     newTag: 2.11.3-alpine
-  - name: panda-wiki-redis
+  - name: panda-wiki-redis # components/redis only
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-redis
-    newTag: 7.4.2-alpine
+    # 7.4.2-alpine (official compose), amd64 + arm64
+    digest: sha256:b690d5915b09ce92aefb968503f4a6590d17afaa8d7856d4fc9549d96543adaf

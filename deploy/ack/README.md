@@ -8,14 +8,14 @@
 
 ## 1. 组件与版本
 
-基线是官方 **v3.87.9**（官方 compose：<https://release.baizhi.cloud/panda-wiki/docker-compose.yml>）。api、consumer、admin 由本仓库构建，其余组件都用官方镜像，版本和官方 v3.87.9 compose 完全一致。版本集中写在 `kustomization.yaml` 的 `images:` 里。
+基线是上游 **v3.88.0**（main = 上游 v3.88.0 + 本仓库的改动）。api、consumer、admin 由本仓库从 main 构建；app 用官方 `panda-wiki-app:v3.88.0`；caddy、raglite、anydoc、qdrant、minio、nats、redis 用官方 compose（<https://release.baizhi.cloud/panda-wiki/docker-compose.yml>）里的版本。官方 compose 目前还停在 v3.87.9，但 v3.87.9 → v3.88.0 只有两个上游提交（[#1856](https://github.com/chaitin/PandaWiki/pull/1856) 自动模式下切换 LLM 不再触发全量重新学习，只改 `backend/usecase/model.go`、`backend/store/rag` 和 admin 的模型配置页；[#1857](https://github.com/chaitin/PandaWiki/pull/1857) vite 升级到 6.4.6），没有数据库迁移，`go.mod`（含 raglite SDK）、anydoc 调用、`/share` 接口、`web/app` 都没变，所以这些组件不用跟着升。版本集中写在 `kustomization.yaml` 的 `images:` 里。
 
 | 组件 | 镜像 | 版本 | 存储 | Service（名字不能改） |
 |---|---|---|---|---|
-| api + caddy（同一个 Pod） | `ghcr.io/zyxnice/panda-wiki-api` / 官方 `panda-wiki-caddy` | 本仓库构建（基于 v3.87.9）/ `2.10-alpine` | emptyDir | `panda-wiki-api:8000`、`panda-wiki-caddy:80` |
-| consumer | `ghcr.io/zyxnice/panda-wiki-consumer` | 本仓库构建（基于 v3.87.9） | 无 | 无 |
-| app（前台 Next.js） | 官方 `panda-wiki-app` | `v3.87.9` | 无 | `panda-wiki-app:3010` |
-| admin（后台 nginx） | `ghcr.io/zyxnice/panda-wiki-nginx` | 本仓库构建（基于 v3.87.9 前端，加了企业微信登录按钮） | 无 | `panda-wiki-nginx:8080` |
+| api + caddy（同一个 Pod） | `ghcr.io/zyxnice/panda-wiki-api` / 官方 `panda-wiki-caddy` | 本仓库构建（基于 v3.88.0）/ `2.10-alpine` | emptyDir | `panda-wiki-api:8000`、`panda-wiki-caddy:80` |
+| consumer | `ghcr.io/zyxnice/panda-wiki-consumer` | 本仓库构建（基于 v3.88.0） | 无 | 无 |
+| app（前台 Next.js） | 官方 `panda-wiki-app` | `v3.88.0` | 无 | `panda-wiki-app:3010` |
+| admin（后台 nginx） | `ghcr.io/zyxnice/panda-wiki-nginx` | 本仓库构建（基于 v3.88.0 前端，加了企业微信登录按钮，去掉了开源版数量上限） | 无 | `panda-wiki-nginx:8080` |
 | raglite（RAG） | 官方 `raglite` | `v2.17.0` | 云盘 20Gi | `panda-wiki-raglite:5050` |
 | crawler（文档导入） | 官方 `anydoc` | `v0.10.2` | 无 | `panda-wiki-crawler:8080` |
 | qdrant | 官方 `panda-wiki-qdrant` | `v1.14.1` | 云盘 20Gi | `panda-wiki-qdrant:6333` |
@@ -43,7 +43,7 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 1. **ACK 集群 ≥ 1.29**。Caddy 用的是 native sidecar（`initContainers` 加 `restartPolicy: Always`），保证 Caddy 先于 api 启动。集群低于 1.29 时，把 caddy 挪到 `containers` 里，并在 caddy 就绪后重启一次 api 容器。
 2. 集群已经装好 **ALB Ingress Controller**，并且有绑定到现有 ALB 实例的 AlbConfig 和 IngressClass。
 3. **StorageClass**：清单里用的是 `alicloud-disk-topology-alltype`。如果集群里叫别的名字（比如 `alicloud-disk-essd`），全局替换。ESSD 最小 20GiB。
-4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。admin（`panda-wiki-nginx`）由 `.github/workflows/meicet-admin-image.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-nginx`。**请用 digest 固定的镜像**（当前是 `sha-da81d7b`，digest 已写在 `kustomization.yaml`），现在的镜像从 main 构建。main 是 v3.87.9 加上之后的两项上游修复：embedding 切换时自动重新学习，以及 vite 升级。这两项都不涉及 app 前端调用的接口，所以和官方 v3.87.9 的 app 镜像配套。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
+4. **镜像**：api 和 consumer 由 `.github/workflows/meicet-images.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-{api,consumer}`，tag 是 `sha-<提交>`，有 amd64 和 arm64 两个版本，包是 public 的。admin（`panda-wiki-nginx`）由 `.github/workflows/meicet-admin-image.yml` 构建，推到 `ghcr.io/zyxnice/panda-wiki-nginx`。**请用 digest 固定的镜像**（当前是 `sha-0f16ac7`，digest 已写在 `kustomization.yaml`），镜像从 main 或 `meicet/*` 分支构建，main 就是上游 v3.88.0 加本仓库的改动，和官方 `panda-wiki-app:v3.88.0` 配套。ACK 从 ghcr.io 拉镜像可能不稳定或者拉不到，建议同步到 ACR，再改 `kustomization.yaml` 的 `newName`。官方镜像也建议一并同步到自己的 ACR。
 5. 准备好 OSS 和 RDS（见下面两节）。
 
 ## 3. OSS
@@ -118,6 +118,10 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
    - 可信代理（trusted proxies）：填 ALB 所在 VPC 的网段（例如 `172.16.0.0/12` 或者实际的 vSwitch 网段）。不填的话，访客 IP 会全部显示成 ALB 的地址。
 3. 保存后 api 会把站点配置推给 Caddy。访问 `https://wiki.meiquc.cn` 验证。
 4. 后台模型配置：按需配置大模型和向量模型。
+5. 再建知识库（本 fork 去掉了开源版「最多 1 个知识库、每个知识库最多 300 篇文档、最多 1 个管理员」的限制）：每个知识库用**不同的域名**、端口同样填 80、同样不开 HTTPS。Caddy 在 :80 上按 Host 分流，第一个知识库同时兜底未匹配的 Host。新域名还要：
+   - 在 `ingress.yaml` 的 `panda-wiki` Ingress 里加一条同样指向 `panda-wiki-caddy:80` 的 `host` 规则，并加进 `tls.hosts`（文件里有注释掉的示例）；
+   - 解析到 ALB；证书要覆盖这个域名（`*.meiquc.cn` 只覆盖一级子域名）。
+   同一个域名+端口只能给一个知识库，重复会提示「端口或域名已被其他知识库占用」。
 
 ## 7. 验收清单（含 OSS 实测）
 
@@ -195,7 +199,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 ## 11. 升级
 
-1. 官方发了新版本（比如 v3.88.x）时：把上游新版本合并进 main，CI 会构建新的 api、consumer、admin 镜像。
+1. 官方发了新版本（比如 v3.89.x）时：把上游新版本合并进 main，CI 会构建新的 api、consumer、admin 镜像。
 2. 在 `kustomization.yaml` 里**同时**升级 app（改 tag）和 admin（rebase 后由 CI 重新构建 `panda-wiki-nginx`，再改 digest），保持同一版本；raglite、anydoc 等其他镜像按新版官方 compose 的版本更新。
 3. api 和 consumer 的版本必须和 app、admin 前端一致，不要只升其中一边。
 

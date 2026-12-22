@@ -20,6 +20,7 @@ spec:
   tls:
     - hosts:
         - wiki.meiquc.cn
+        # - wiki2.meiquc.cn # one entry per extra knowledge base host
   rules:
     # Public wiki -> Caddy sidecar (routes /share, /static-file, app, ...)
     - host: wiki.meiquc.cn
@@ -31,6 +32,18 @@ spec:
               service:
                 name: panda-wiki-caddy
                 port: {number: 80}
+    # Extra knowledge bases (no edition cap in this fork): give each its own
+    # host in the admin console (port 80, HTTPS off) and route that host to the
+    # same Caddy service; Caddy picks the knowledge base by Host.
+    # - host: wiki2.meiquc.cn
+    #   http:
+    #     paths:
+    #       - path: /
+    #         pathType: Prefix
+    #         backend:
+    #           service:
+    #             name: panda-wiki-caddy
+    #             port: {number: 80}
 ---
 # Admin console on its own host. The admin SPA cannot live under a sub-path of
 # wiki.meiquc.cn. Pick a host covered by the *.meiquc.cn certificate (one

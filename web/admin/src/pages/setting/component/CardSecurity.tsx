@@ -9,6 +9,7 @@ import {
 import { useAppSelector } from '@/store';
 import { message } from '@ctzhian/ui';
 import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
+import { useFeatureValueSupported } from '@/hooks';
 import {
   Autocomplete,
   Box,
@@ -26,6 +27,30 @@ const StyledRadioLabel = styled('div')(({ theme }) => ({
   width: 100,
 }));
 
+const StyledNote = styled('div')(({ theme }) => ({
+  fontSize: 12,
+  lineHeight: '20px',
+  color: theme.palette.text.tertiary,
+}));
+
+/** The three watermark values; a missing or unknown one is no watermark (as in the app). */
+const watermarkValue = (value?: string): ConstsWatermarkSetting =>
+  value === ConstsWatermarkSetting.WatermarkHidden ||
+  value === ConstsWatermarkSetting.WatermarkVisible
+    ? value
+    : ConstsWatermarkSetting.WatermarkDisabled;
+
+/** The three copy values; a missing or unknown one is no restriction (as in the app). */
+const copyValue = (value?: string): ConstsCopySetting =>
+  value === ConstsCopySetting.CopySettingAppend ||
+  value === ConstsCopySetting.CopySettingDisabled
+    ? value
+    : ConstsCopySetting.CopySettingNone;
+
+/** What watermark and copy protection cannot do (shown under both settings). */
+const PROTECTION_LIMITS =
+  '水印和限制复制只能增加复制、外传的难度，挡不住截图、拍照、浏览器开发者工具、关闭脚本或打印；敏感内容请用访问权限控制谁能看到。';
+
 const WatermarkForm = ({
   data,
   refresh,
@@ -34,10 +59,15 @@ const WatermarkForm = ({
   refresh: () => void;
 }) => {
   const { kb_id } = useAppSelector(state => state.config);
+  // implemented by this repository (IMPLEMENTED_FEATURES), not tied to the
+  // license edition
+  const enabled = useFeatureValueSupported('pageWatermark');
   const [watermarkIsEdit, setWatermarkIsEdit] = useState(false);
   const { control, handleSubmit, setValue, watch } = useForm({
     defaultValues: {
-      watermark_setting: data?.settings?.watermark_setting ?? null,
+      watermark_setting: data
+        ? watermarkValue(data.settings?.watermark_setting)
+        : null,
       watermark_content: data?.settings?.watermark_content ?? '',
     },
   });
@@ -65,7 +95,10 @@ const WatermarkForm = ({
 
   useEffect(() => {
     if (!data) return;
-    setValue('watermark_setting', data.settings?.watermark_setting ?? null);
+    setValue(
+      'watermark_setting',
+      watermarkValue(data.settings?.watermark_setting),
+    );
     setValue('watermark_content', data.settings?.watermark_content ?? '');
   }, [data]);
 
@@ -74,7 +107,7 @@ const WatermarkForm = ({
       title='水印'
       isEdit={watermarkIsEdit}
       onSubmit={handleSaveWatermark}
-      permission={BUSINESS_VERSION_PERMISSION}
+      permission={enabled ? undefined : BUSINESS_VERSION_PERMISSION}
     >
       <FormItem label='水印开关'>
         <Controller
@@ -118,7 +151,7 @@ const WatermarkForm = ({
               <TextField
                 fullWidth
                 {...field}
-                placeholder='请输入水印内容, 支持多行输入'
+                placeholder='可选，显示在“姓名 + 时间”下方，支持多行'
                 multiline
                 minRows={2}
                 onChange={e => {
@@ -130,6 +163,12 @@ const WatermarkForm = ({
           />
         </FormItem>
       )}
+      <StyledNote>
+        前台登录后的页面和问答窗口都会铺满水印，内容为“姓名 +
+        时间”：企业微信登录的访客显示姓名，其他情况显示“访客”，不显示手机号和邮箱；时间取自访客的电脑，可能不准。水印不影响点击和滚动。
+        隐形水印肉眼几乎看不出，图片经过压缩、缩放或拍照后很可能无法辨认。
+      </StyledNote>
+      <StyledNote>{PROTECTION_LIMITS}</StyledNote>
     </SettingCardItem>
   );
 };
@@ -224,10 +263,13 @@ const CopyForm = ({
   refresh: () => void;
 }) => {
   const { kb_id } = useAppSelector(state => state.config);
+  // implemented by this repository (IMPLEMENTED_FEATURES), not tied to the
+  // license edition
+  const enabled = useFeatureValueSupported('contentNoCopy');
   const [isEdit, setIsEdit] = useState(false);
   const { control, handleSubmit, setValue } = useForm({
     defaultValues: {
-      copy_setting: data?.settings?.copy_setting ?? null,
+      copy_setting: data ? copyValue(data.settings?.copy_setting) : null,
     },
   });
 
@@ -251,7 +293,7 @@ const CopyForm = ({
 
   useEffect(() => {
     if (!data) return;
-    setValue('copy_setting', data.settings?.copy_setting ?? null);
+    setValue('copy_setting', copyValue(data.settings?.copy_setting));
   }, [data]);
 
   return (
@@ -260,7 +302,10 @@ const CopyForm = ({
       isEdit={isEdit}
       onSubmit={handleSaveWatermark}
     >
-      <FormItem label='限制复制' permission={BUSINESS_VERSION_PERMISSION}>
+      <FormItem
+        label='限制复制'
+        permission={enabled ? undefined : BUSINESS_VERSION_PERMISSION}
+      >
         <Controller
           control={control}
           name='copy_setting'
@@ -281,18 +326,24 @@ const CopyForm = ({
               <FormControlLabel
                 value={ConstsCopySetting.CopySettingAppend}
                 control={<Radio size='small' />}
-                label={<StyledRadioLabel>增加内容尾巴</StyledRadioLabel>}
+                label={<StyledRadioLabel>追加来源</StyledRadioLabel>}
               />
 
               <FormControlLabel
                 value={ConstsCopySetting.CopySettingDisabled}
                 control={<Radio size='small' />}
-                label={<StyledRadioLabel>禁止复制内容</StyledRadioLabel>}
+                label={<StyledRadioLabel>禁止复制</StyledRadioLabel>}
               />
             </RadioGroup>
           )}
         />
       </FormItem>
+      <StyledNote>
+        只作用于前台的文档正文和 AI
+        回答（文档页、问答窗口、网页挂件、移动端问答页），不影响访客在评论框、提问框里复制自己的输入。“追加来源”会在复制的内容末尾附上页面地址；“禁止复制”同时隐藏
+        AI 回答和代码块的复制按钮。
+      </StyledNote>
+      <StyledNote>{PROTECTION_LIMITS}</StyledNote>
     </SettingCardItem>
   );
 };

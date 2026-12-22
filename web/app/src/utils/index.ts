@@ -41,13 +41,19 @@ export const copyText = (text: string, callback?: () => void) => {
     textArea.style.opacity = '0';
     textArea.style.left = '-9999px';
     textArea.style.top = '-9999px';
-    document.body.appendChild(textArea);
+    // 打开的弹窗（如问答弹窗）会把焦点拉回弹窗内容，放在 body 上的输入框选不中，
+    // HTTP 下就复制不到内容；所以焦点在弹窗里时放进弹窗内容里
+    const host =
+      document.activeElement?.closest<HTMLElement>(
+        '.MuiModal-root > [tabindex="-1"]',
+      ) || document.body;
+    host.appendChild(textArea);
     textArea.focus();
     textArea.select();
 
     try {
       const successful = document.execCommand('copy');
-      document.body.removeChild(textArea);
+      textArea.remove();
 
       if (successful) {
         message.success('复制成功');
@@ -56,7 +62,7 @@ export const copyText = (text: string, callback?: () => void) => {
         message.error('复制失败，请手动复制');
       }
     } catch (err) {
-      document.body.removeChild(textArea);
+      textArea.remove();
       console.error('复制失败:', err);
       message.error('复制失败，请手动复制');
     }

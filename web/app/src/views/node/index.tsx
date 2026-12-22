@@ -6,9 +6,7 @@ import ErrorComponent from '@/components/error';
 import ScrollToTopFab from '@/components/scrollToTopFab';
 import { useBasePath } from '@/hooks/useBasePath';
 import { getDocContentSx } from '@/utils/getDocContentSx';
-import useCopy from '@/hooks/useCopy';
 import { useStore } from '@/provider';
-import { ConstsCopySetting } from '@/request/types';
 import { TocList, useTiptap } from '@ctzhian/tiptap';
 import { Box } from '@mui/material';
 import { usePathname } from 'next/navigation';
@@ -53,18 +51,6 @@ const Doc = ({
   const docWidth = useMemo(() => {
     return kbDetail?.settings?.theme_and_style?.doc_width || 'full';
   }, [kbDetail]);
-
-  useCopy({
-    mode:
-      kbDetail?.settings?.copy_setting !== ConstsCopySetting.CopySettingDisabled
-        ? 'allow'
-        : 'disable',
-    blockContextMenuWhenDisabled: false,
-    suffix:
-      kbDetail?.settings?.copy_setting === ConstsCopySetting.CopySettingAppend
-        ? `\n\n-----------------------------------------\n内容来自 ${typeof window !== 'undefined' ? window.location.href : ''}`
-        : '',
-  });
 
   useEffect(() => {
     if (!node || !editorRef.editor) return;

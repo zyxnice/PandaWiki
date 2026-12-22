@@ -1,0 +1,174 @@
+package pg
+
+import (
+	"context"
+	"strings"
+
+	"github.com/samber/lo"
+	"gorm.io/gorm"
+
+	"github.com/chaitin/panda-wiki/domain"
+)
+
+// MySQL replacements for PostgreSQL-only queries (DISTINCT ON, RETURNING,
+// WITH RECURSIVE). They avoid CTEs and window functions so they run on
+// MySQL 5.7, and keep IN lists and result sets in small batches so no
+// statement holds the shared instance for long.
+
+// mysqlBatchSize bounds IN lists, multi-row INSERTs and DELETEs on MySQL.
+const mysqlBatchSize = 500
+
+// latestNodeReleasesMySQL is the MySQL form of
+//
+//	SELECT DISTINCT ON (node_id) <cols> FROM node_releases WHERE <scope>
+//	ORDER BY node_id, updated_at DESC
+//
+// cols are plain node_releases column names; scope adds conditions on
+// unqualified node_releases columns.
+func latestNodeReleasesMySQL(tx *gorm.DB, cols []string, scope func(*gorm.DB) *gorm.DB) ([]*domain.NodeRelease, error) {
+	db := tx.Session(&gorm.Session{NewDB: true})
+	latest := scope(db.Model(&domain.NodeRelease{})).
+		Select("node_id, MAX(updated_at) AS max_updated_at").
+		Group("node_id")
+	qualified := make([]string, len(cols))
+	for i, c := range cols {
+		qualified[i] = "nr." + c
+	}
+	var rows []*domain.NodeRelease
+	if err := db.Table("node_releases AS nr").
+		Joins("JOIN (?) AS latest ON latest.node_id = nr.node_id AND nr.updated_at <=> latest.max_updated_at", latest).
+		Select(strings.Join(qualified, ", ")).
+		Order("nr.node_id, nr.id").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	// several releases of one node can share updated_at; keep one
+	return lo.UniqBy(rows, func(nr *domain.NodeRelease) string { return nr.NodeID }), nil
+}
+
+// traverseLatestNodeReleasesMySQL walks the latest release of every node in
+// node_id order, one keyset page at a time instead of one long cursor.
+func traverseLatestNodeReleasesMySQL(ctx context.Context, db *gorm.DB, callback func(*domain.NodeRelease) error) error {
+	after := ""
+	for {
+		var nodeIDs []string
+		if err := db.WithContext(ctx).Model(&domain.NodeRelease{}).
+			Distinct("node_id").
+			Where("node_id > ?", after).
+			Order("node_id").
+			Limit(mysqlBatchSize).
+			Pluck("node_id", &nodeIDs).Error; err != nil {
+			return err
+		}
+		if len(nodeIDs) == 0 {
+			return nil
+		}
+		releases, err := latestNodeReleasesMySQL(db.WithContext(ctx), []string{"id", "node_id", "kb_id"}, func(q *gorm.DB) *gorm.DB {
+			return q.Where("node_id IN ?", nodeIDs)
+		})
+		if err != nil {
+			return err
+		}
+		for _, nr := range releases {
+			if err := callback(nr); err != nil {
+				return err
+			}
+		}
+		after = nodeIDs[len(nodeIDs)-1]
+	}
+}
+
+// nodePathsMySQL replaces the WITH RECURSIVE path query: starting from the
+// releases of docIDs it walks parent_id upwards one level per query, at
+// most 20 levels, and reports the paths that reach a root node.
+func nodePathsMySQL(ctx context.Context, db *gorm.DB, docIDs []string) (map[string]*NodePathInfo, error) {
+	type row struct {
+		NodeID   string `gorm:"column:node_id"`
+		ParentID string `gorm:"column:parent_id"`
+		Name     string `gorm:"column:name"`
+		DocID    string `gorm:"column:doc_id"`
+	}
+	type walk struct {
+		docID string
+		ids   []string
+		names []string
+		next  string // parent still to resolve
+	}
+
+	var walks []*walk
+	for _, chunk := range lo.Chunk(lo.Uniq(docIDs), mysqlBatchSize) {
+		var starts []row
+		if err := db.WithContext(ctx).Model(&domain.NodeRelease{}).
+			Select("node_id, COALESCE(parent_id, '') AS parent_id, COALESCE(name, '') AS name, doc_id").
+			Where("doc_id IN ?", chunk).
+			Order("updated_at").
+			Find(&starts).Error; err != nil {
+			return nil, err
+		}
+		for _, s := range starts {
+			walks = append(walks, &walk{docID: s.DocID, ids: []string{s.NodeID}, names: []string{s.Name}, next: s.ParentID})
+		}
+	}
+
+	result := make(map[string]*NodePathInfo, len(docIDs))
+	finish := func(w *walk) {
+		result[w.docID] = &NodePathInfo{DocID: w.docID, PathIDs: w.ids, PathNames: w.names, Depth: len(w.ids)}
+	}
+	for depth := 1; depth <= 20 && len(walks) > 0; depth++ {
+		pending := make([]*walk, 0, len(walks))
+		for _, w := range walks {
+			if w.next == "" {
+				finish(w)
+				continue
+			}
+			pending = append(pending, w)
+		}
+		if depth == 20 || len(pending) == 0 {
+			break
+		}
+		parentIDs := lo.Uniq(lo.Map(pending, func(w *walk, _ int) string { return w.next }))
+		parents := make(map[string]row, len(parentIDs))
+		for _, chunk := range lo.Chunk(parentIDs, mysqlBatchSize) {
+			var rows []row
+			if err := db.WithContext(ctx).Model(&domain.NodeRelease{}).
+				Select("node_id, COALESCE(parent_id, '') AS parent_id, COALESCE(name, '') AS name, doc_id").
+				Where("node_id IN ? AND doc_id != ''", chunk).
+				Order("updated_at").
+				Find(&rows).Error; err != nil {
+				return nil, err
+			}
+			for _, p := range rows {
+				parents[p.NodeID] = p // latest release wins
+			}
+		}
+		walks = walks[:0]
+		for _, w := range pending {
+			p, ok := parents[w.next]
+			if !ok {
+				continue // dangling parent: no complete path, as in the CTE
+			}
+			w.ids = append([]string{p.NodeID}, w.ids...)
+			w.names = append([]string{p.Name}, w.names...)
+			w.next = p.ParentID
+			walks = append(walks, w)
+		}
+	}
+	return result, nil
+}
+
+// deleteNodesReturningDocIDsMySQL replaces DELETE ... RETURNING doc_id: it
+// reads the doc_ids first and deletes in small batches.
+func deleteReturningDocIDsMySQL(tx *gorm.DB, model any, column string, ids []string, scope func(*gorm.DB) *gorm.DB) ([]string, error) {
+	var docIDs []string
+	for _, chunk := range lo.Chunk(ids, mysqlBatchSize) {
+		var got []string
+		if err := scope(tx.Model(model)).Where(column+" IN ?", chunk).Pluck("doc_id", &got).Error; err != nil {
+			return nil, err
+		}
+		docIDs = append(docIDs, got...)
+		if err := scope(tx.Model(model)).Where(column+" IN ?", chunk).Delete(model).Error; err != nil {
+			return nil, err
+		}
+	}
+	return docIDs, nil
+}

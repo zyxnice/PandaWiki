@@ -44,7 +44,7 @@ const (
 	CommentStatusAccepted CommentStatus = 1
 )
 
-func (d *CommentInfo) Value() (driver.Value, error) {
+func (d CommentInfo) Value() (driver.Value, error) {
 	return json.Marshal(d)
 }
 

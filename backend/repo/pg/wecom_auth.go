@@ -38,6 +38,25 @@ const WecomConsoleAccountPrefix = "wecom:"
 func (r *WecomAuthRepo) UpsertKBAuth(ctx context.Context, kbID, userID, ip string, info domain.AuthUserInfo) (*domain.Auth, error) {
 	now := time.Now()
 	var auth domain.Auth
+	if r.db.IsMySQL() {
+		// the unique key is (kb_id, wecom_union_id), a generated column that
+		// is union_id for source_type 'wecom' and NULL otherwise
+		err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(`
+INSERT INTO auths (kb_id, union_id, source_type, ip, user_info, last_login_time, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE ip = VALUES(ip), user_info = VALUES(user_info), last_login_time = VALUES(last_login_time), updated_at = VALUES(updated_at)`,
+				kbID, userID, consts.SourceTypeWeCom, ip, &info, now, now, now).Error; err != nil {
+				return err
+			}
+			return tx.Where("kb_id = ? AND union_id = ? AND source_type = ?", kbID, userID, consts.SourceTypeWeCom).
+				First(&auth).Error
+		})
+		if err != nil {
+			return nil, fmt.Errorf("upsert wecom auth: %w", err)
+		}
+		return &auth, nil
+	}
 	err := r.db.WithContext(ctx).Raw(`
 INSERT INTO auths (kb_id, union_id, source_type, ip, user_info, last_login_time, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)

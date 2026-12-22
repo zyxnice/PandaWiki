@@ -58,7 +58,7 @@ type FeedBackInfo struct {
 	FeedbackContent string       `json:"feedback_content"`
 }
 
-func (f *FeedBackInfo) Value() (driver.Value, error) {
+func (f FeedBackInfo) Value() (driver.Value, error) {
 	return json.Marshal(f)
 }
 

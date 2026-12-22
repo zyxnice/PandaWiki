@@ -55,7 +55,7 @@ func (r *AuthRepo) GetAuthUserinfoByIDs(ctx context.Context, authIDs []uint) (ma
 func (r *AuthRepo) GetAuthGroupByAuthId(ctx context.Context, authID uint) ([]domain.AuthGroup, error) {
 	authGroups := make([]domain.AuthGroup, 0)
 	err := r.db.WithContext(ctx).Model(&domain.AuthGroup{}).
-		Where("? = ANY(auth_ids)", authID).
+		Where(r.db.IntArrayContains("auth_ids"), authID).
 		Find(&authGroups).Error
 	if err != nil {
 		return nil, err
@@ -84,7 +84,7 @@ func (r *AuthRepo) getAuthGroupsWithParentsByAuthId(ctx context.Context, authID 
 	// Get user's direct auth groups
 	var directGroups []domain.AuthGroup
 	err := r.db.WithContext(ctx).Model(&domain.AuthGroup{}).
-		Where("? = ANY(auth_ids)", authID).
+		Where(r.db.IntArrayContains("auth_ids"), authID).
 		Find(&directGroups).Error
 	if err != nil {
 		return nil, err
@@ -150,7 +150,7 @@ func (r *AuthRepo) GetAuthGroupWithParentsByAuthId(ctx context.Context, authID u
 func (r *AuthRepo) GetAuthGroupIdsByAuthId(ctx context.Context, authID uint) ([]int, error) {
 	groupIds := make([]int, 0)
 	err := r.db.WithContext(ctx).Model(&domain.AuthGroup{}).
-		Where("? = ANY(auth_ids)", authID).
+		Where(r.db.IntArrayContains("auth_ids"), authID).
 		Pluck("id", &groupIds).Error
 	if err != nil {
 		return nil, err

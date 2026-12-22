@@ -648,7 +648,15 @@ func (r *KnowledgeBaseRepository) CreateKBRelease(ctx context.Context, release *
 		}
 		// create release node for all released nodes
 		var nodeReleases []*domain.NodeRelease
-		if err := tx.Where("kb_id = ?", release.KBID).
+		if r.db.IsMySQL() {
+			var err error
+			nodeReleases, err = latestNodeReleasesMySQL(tx, []string{"id", "node_id"}, func(q *gorm.DB) *gorm.DB {
+				return q.Where("kb_id = ?", release.KBID)
+			})
+			if err != nil {
+				return err
+			}
+		} else if err := tx.Where("kb_id = ?", release.KBID).
 			Select("DISTINCT ON (node_id) id, node_id").
 			Order("node_id, updated_at DESC").
 			Find(&nodeReleases).Error; err != nil {
@@ -691,7 +699,11 @@ func (r *KnowledgeBaseRepository) CreateKBRelease(ctx context.Context, release *
 				CreatedAt:     time.Now(),
 			}
 		}
-		if err := tx.CreateInBatches(&kbReleaseNodeReleases, 2000).Error; err != nil {
+		batch := 2000
+		if r.db.IsMySQL() {
+			batch = mysqlBatchSize
+		}
+		if err := tx.CreateInBatches(&kbReleaseNodeReleases, batch).Error; err != nil {
 			return err
 		}
 

@@ -2,6 +2,7 @@ package pg
 
 import (
 	"context"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -131,9 +132,13 @@ func (r *StatRepository) GetStatPageCount(ctx context.Context, kbID string) (*v1
 
 func (r *StatRepository) GetInstantCount(ctx context.Context, kbID string) ([]*domain.InstantCountResp, error) {
 	var instantCount []*domain.InstantCountResp
+	minute := "date_trunc('minute', created_at)"
+	if r.db.IsMySQL() {
+		minute = "CAST(DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:00') AS DATETIME)"
+	}
 	if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
-		Where("kb_id = ? AND created_at >= NOW() - INTERVAL '1h'", kbID).
-		Select("date_trunc('minute', created_at) as time, COUNT(*) as count").
+		Where("kb_id = ? AND created_at >= ?", kbID, time.Now().Add(-time.Hour)).
+		Select(minute + " as time, COUNT(*) as count").
 		Group("time").
 		Order("time ASC").
 		Find(&instantCount).Error; err != nil {

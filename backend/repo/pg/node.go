@@ -61,7 +61,7 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		}
 
 		if err := query.
-			Select("COALESCE(MAX(position::float), 0)").
+			Select("COALESCE(MAX(position), 0)").
 			Scan(&maxPos).Error; err != nil {
 			return err
 		}
@@ -133,7 +133,7 @@ func (r *NodeRepository) GetList(ctx context.Context, req *domain.GetNodeListReq
 		Joins("LEFT JOIN users cu ON nodes.creator_id = cu.id").
 		Joins("LEFT JOIN users eu ON nodes.editor_id = eu.id").
 		Where("nodes.kb_id = ?", req.KBID).
-		Select("cu.account AS creator, eu.account AS editor, nodes.editor_id, nodes.nav_id, nodes.rag_info, nodes.creator_id, nodes.id, nodes.permissions, nodes.type, nodes.status, nodes.name, nodes.parent_id, nodes.position, nodes.created_at, nodes.edit_time as updated_at, nodes.meta->>'summary' as summary, nodes.meta->>'emoji' as emoji, nodes.meta->>'content_type' as content_type")
+		Select("cu.account AS creator, eu.account AS editor, nodes.editor_id, nodes.nav_id, nodes.rag_info, nodes.creator_id, nodes.id, nodes.permissions, nodes.type, nodes.status, nodes.name, nodes.parent_id, nodes.position, nodes.created_at, nodes.edit_time as updated_at, " + r.db.JSONText("nodes.meta", "summary") + " as summary, " + r.db.JSONText("nodes.meta", "emoji") + " as emoji, " + r.db.JSONText("nodes.meta", "content_type") + " as content_type")
 	if req.Search != "" {
 		searchPattern := "%" + req.Search + "%"
 		query = query.Where("name LIKE ? OR content LIKE ?", searchPattern, searchPattern)
@@ -148,6 +148,11 @@ func (r *NodeRepository) GetList(ctx context.Context, req *domain.GetNodeListReq
 }
 
 func (r *NodeRepository) GetLatestNodeReleaseByNodeIDs(ctx context.Context, kbID string, ids []string) ([]*domain.NodeRelease, error) {
+	if r.db.IsMySQL() {
+		return latestNodeReleasesMySQL(r.db.WithContext(ctx), []string{"id", "node_id", "kb_id", "doc_id"}, func(q *gorm.DB) *gorm.DB {
+			return q.Where("node_id IN ?", ids).Where("kb_id = ?", kbID)
+		})
+	}
 	var nodeReleases []*domain.NodeRelease
 	if err := r.db.WithContext(ctx).
 		Model(&domain.NodeRelease{}).
@@ -239,16 +244,14 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 
 			// Compare and update Emoji
 			if req.Emoji != nil && *req.Emoji != currentNode.Meta.Emoji {
-				// First jsonb_set: jsonb_set(meta, '{emoji}', to_jsonb(?::text))
-				metaExpr = "jsonb_set(" + metaExpr + ", '{emoji}', to_jsonb(?::text))"
+				metaExpr = r.db.JSONSetText(metaExpr, "emoji")
 				args = append(args, *req.Emoji) // First parameter for emoji
 				metaUpdated = true
 			}
 
 			// Compare and update Summary
 			if req.Summary != nil && *req.Summary != currentNode.Meta.Summary {
-				// Second jsonb_set: jsonb_set(previous_expr, '{summary}', to_jsonb(?::text))
-				metaExpr = "jsonb_set(" + metaExpr + ", '{summary}', to_jsonb(?::text))"
+				metaExpr = r.db.JSONSetText(metaExpr, "summary")
 				args = append(args, *req.Summary) // Second parameter for summary
 				metaUpdated = true
 			}
@@ -256,8 +259,7 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 			// Compare and update ContentType
 			if currentNode.Meta.ContentType == "" { // can only modify content_type if it was empty before
 				if req.ContentType != nil && *req.ContentType != currentNode.Meta.ContentType {
-					// Second jsonb_set: jsonb_set(previous_expr, '{content_type}', to_jsonb(?::text))
-					metaExpr = "jsonb_set(" + metaExpr + ", '{content_type}', to_jsonb(?::text))"
+					metaExpr = r.db.JSONSetText(metaExpr, "content_type")
 					args = append(args, *req.ContentType) // Second parameter for content_type
 					metaUpdated = true
 				}
@@ -311,6 +313,28 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 		// recursively collect all child node IDs
 		allIDs := r.collectAllChildNodeIDs(tx, kbID, ids)
 
+		if r.db.IsMySQL() {
+			nodeDocIDs, err := deleteReturningDocIDsMySQL(tx, &domain.Node{}, "id", allIDs, func(q *gorm.DB) *gorm.DB {
+				return q.Where("kb_id = ?", kbID)
+			})
+			if err != nil {
+				return err
+			}
+			if err := r.backupNodeReleasesTx(tx, allIDs); err != nil {
+				return err
+			}
+			releaseDocIDs, err := deleteReturningDocIDsMySQL(tx, &domain.NodeRelease{}, "node_id", allIDs, func(q *gorm.DB) *gorm.DB { return q })
+			if err != nil {
+				return err
+			}
+			for _, docID := range append(nodeDocIDs, releaseDocIDs...) {
+				if docID != "" {
+					docIDs = append(docIDs, docID)
+				}
+			}
+			return nil
+		}
+
 		var nodes []*domain.Node
 		if err := tx.Model(&domain.Node{}).
 			Where("id IN ?", allIDs).
@@ -350,6 +374,19 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 }
 
 func (r *NodeRepository) backupNodeReleasesTx(tx *gorm.DB, nodeIDs []string) error {
+	if r.db.IsMySQL() {
+		// one small transaction step per batch of nodes (content is LONGTEXT)
+		for _, chunk := range lo.Chunk(nodeIDs, 50) {
+			if err := r.backupNodeReleasesBatchTx(tx, chunk, 20); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return r.backupNodeReleasesBatchTx(tx, nodeIDs, 500)
+}
+
+func (r *NodeRepository) backupNodeReleasesBatchTx(tx *gorm.DB, nodeIDs []string, batchSize int) error {
 	var nodeReleases []*domain.NodeRelease
 	if err := tx.Model(&domain.NodeRelease{}).
 		Where("node_id IN ?", nodeIDs).
@@ -380,7 +417,7 @@ func (r *NodeRepository) backupNodeReleasesTx(tx *gorm.DB, nodeIDs []string) err
 			UpdatedAt:   nr.UpdatedAt,
 		}
 	}
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&backups, 500).Error
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&backups, batchSize).Error
 }
 
 // collectAllChildNodeIDs recursively collects all child node IDs for the given parent IDs
@@ -654,6 +691,9 @@ func (r *NodeRepository) getNodePathsBatch(ctx context.Context, docIDs []string)
 		Depth     int            `gorm:"column:depth"`
 	}
 
+	if r.db.IsMySQL() {
+		return nodePathsMySQL(ctx, r.db.DB, docIDs)
+	}
 	var results []pathResult
 
 	query := `
@@ -722,7 +762,7 @@ func (r *NodeRepository) GetRecommendNodeListByIDs(ctx context.Context, kbID str
 		Where("node_releases.kb_id = ?", kbID).
 		Where("kb_release_node_releases.release_id = ?", releaseID).
 		Where("node_releases.node_id IN ?", ids).
-		Select("node_releases.node_id as id, node_releases.name, node_releases.type, node_releases.meta->>'summary' as summary, node_releases.meta->>'emoji' as emoji, node_releases.parent_id, node_releases.position, nodes.permissions").
+		Select("node_releases.node_id as id, node_releases.name, node_releases.type, " + r.db.JSONText("node_releases.meta", "summary") + " as summary, " + r.db.JSONText("node_releases.meta", "emoji") + " as emoji, node_releases.parent_id, node_releases.position, nodes.permissions").
 		Find(&nodes).Error; err != nil {
 		return nil, err
 	}
@@ -739,7 +779,7 @@ func (r *NodeRepository) GetRecommendNodeListByNavIDs(ctx context.Context, kbID 
 		Where("node_releases.kb_id = ?", kbID).
 		Where("kb_release_node_releases.release_id = ?", releaseID).
 		Where("nodes.nav_id IN ?", navIds).
-		Select("node_releases.node_id as id, node_releases.name, node_releases.type, node_releases.meta->>'summary' as summary, node_releases.meta->>'emoji' as emoji, node_releases.parent_id, node_releases.position, nodes.permissions, nodes.nav_id").
+		Select("node_releases.node_id as id, node_releases.name, node_releases.type, " + r.db.JSONText("node_releases.meta", "summary") + " as summary, " + r.db.JSONText("node_releases.meta", "emoji") + " as emoji, node_releases.parent_id, node_releases.position, nodes.permissions, nodes.nav_id").
 		Order("node_releases.position ASC").
 		Find(&nodes).Error; err != nil {
 		return nil, err
@@ -757,7 +797,7 @@ func (r *NodeRepository) GetRecommendNodeListByParentIDs(ctx context.Context, kb
 		Where("kb_release_node_releases.release_id = ?", releaseID).
 		Where("node_releases.parent_id IN ?", parentIDs).
 		Where("node_releases.type != ?", domain.NodeTypeFolder).
-		Select("node_releases.node_id as id, node_releases.name, node_releases.type, node_releases.meta->>'summary' as summary, node_releases.meta->>'emoji' as emoji, node_releases.parent_id, node_releases.position, nodes.permissions").
+		Select("node_releases.node_id as id, node_releases.name, node_releases.type, " + r.db.JSONText("node_releases.meta", "summary") + " as summary, " + r.db.JSONText("node_releases.meta", "emoji") + " as emoji, node_releases.parent_id, node_releases.position, nodes.permissions").
 		Find(&nodes).Error; err != nil {
 		return nil, err
 	}
@@ -793,8 +833,8 @@ func (r *NodeRepository) GetNodeReleaseListByKBID(ctx context.Context, kbID stri
 		Joins("LEFT JOIN nodes ON nodes.id = kb_release_node_releases.node_id").
 		Where("kb_release_node_releases.kb_id = ?", kbID).
 		Where("kb_release_node_releases.release_id = ?", kbRelease.ID).
-		Where("nodes.permissions->>'visible' != ?", consts.NodeAccessPermClosed).
-		Select("node_releases.node_id as id, node_releases.name, node_releases.type, node_releases.parent_id, nodes.position, node_releases.meta->>'emoji' as emoji, node_releases.updated_at, nodes.permissions, nodes.meta, kb_release_node_releases.nav_id")
+		Where(r.db.JSONText("nodes.permissions", "visible")+" != ?", consts.NodeAccessPermClosed).
+		Select("node_releases.node_id as id, node_releases.name, node_releases.type, node_releases.parent_id, nodes.position, " + r.db.JSONText("node_releases.meta", "emoji") + " as emoji, node_releases.updated_at, nodes.permissions, nodes.meta, kb_release_node_releases.nav_id")
 
 	if err := qs.Find(&nodes).Error; err != nil {
 		return nil, err
@@ -901,14 +941,14 @@ func (r *NodeRepository) UpdateNodeReleaseDocID(ctx context.Context, id, docID s
 }
 
 func (r *NodeRepository) UpdateNodeSummary(ctx context.Context, kbID, nodeID, summary, contentKey, requestID string) error {
-	metaExpr := "jsonb_set(COALESCE(meta, '{}'::jsonb), '{summary}', to_jsonb(?::text))"
+	metaExpr := r.db.JSONSetText(r.db.JSONOrEmpty("meta"), "summary")
 	args := []any{summary}
 	if contentKey != "" {
-		metaExpr = "jsonb_set(" + metaExpr + ", '{last_summary_content_key}', to_jsonb(?::text))"
+		metaExpr = r.db.JSONSetText(metaExpr, "last_summary_content_key")
 		args = append(args, contentKey)
 	}
 	if requestID != "" {
-		metaExpr = "jsonb_set(" + metaExpr + ", '{last_summary_request_id}', to_jsonb(?::text))"
+		metaExpr = r.db.JSONSetText(metaExpr, "last_summary_request_id")
 		args = append(args, requestID)
 	}
 	return r.db.WithContext(ctx).
@@ -921,14 +961,14 @@ func (r *NodeRepository) UpdateNodeSummary(ctx context.Context, kbID, nodeID, su
 }
 
 func (r *NodeRepository) UpdateNodeReleaseVectorState(ctx context.Context, id, contentKey, requestID string) error {
-	metaExpr := "COALESCE(meta, '{}'::jsonb)"
+	metaExpr := r.db.JSONOrEmpty("meta")
 	args := make([]any, 0, 2)
 	if contentKey != "" {
-		metaExpr = "jsonb_set(" + metaExpr + ", '{last_vector_content_key}', to_jsonb(?::text))"
+		metaExpr = r.db.JSONSetText(metaExpr, "last_vector_content_key")
 		args = append(args, contentKey)
 	}
 	if requestID != "" {
-		metaExpr = "jsonb_set(" + metaExpr + ", '{last_vector_request_id}', to_jsonb(?::text))"
+		metaExpr = r.db.JSONSetText(metaExpr, "last_vector_request_id")
 		args = append(args, requestID)
 	}
 	if len(args) == 0 {
@@ -967,6 +1007,9 @@ func (r *NodeRepository) UpdateNodeStatus(ctx context.Context, kbID, nodeID stri
 
 // traverse all nodes by pg cursor
 func (r *NodeRepository) TraverseNodesByCursor(ctx context.Context, callback func(*domain.NodeRelease) error) error {
+	if r.db.IsMySQL() {
+		return traverseLatestNodeReleasesMySQL(ctx, r.db.DB, callback)
+	}
 	rows, err := r.db.WithContext(ctx).
 		Model(&domain.NodeRelease{}).
 		Select("DISTINCT ON (node_id) id, node_id, kb_id").
@@ -1169,6 +1212,25 @@ func (r *NodeRepository) reorderPositions(tx *gorm.DB, nodes []*domain.Node) err
 		}
 		batch := updates[i:end]
 
+		if r.db.IsMySQL() {
+			// no UPDATE ... FROM (VALUES ...) in MySQL: CASE over bound params
+			var sb strings.Builder
+			args := make([]any, 0, len(batch)*3)
+			ids := make([]any, 0, len(batch))
+			sb.WriteString("UPDATE nodes SET position = CASE id")
+			for _, update := range batch {
+				sb.WriteString(" WHEN ? THEN ?")
+				args = append(args, update["id"], update["position"])
+				ids = append(ids, update["id"])
+			}
+			sb.WriteString(" ELSE position END WHERE id IN ?")
+			args = append(args, ids)
+			if err := tx.Exec(sb.String(), args...).Error; err != nil {
+				return err
+			}
+			continue
+		}
+
 		values := make([]string, 0, len(batch))
 		for _, update := range batch {
 			id := update["id"]
@@ -1317,7 +1379,7 @@ func (r *NodeRepository) GetNodeIdsWithoutStatusByKbId(ctx context.Context, kbId
 	if err := r.db.WithContext(ctx).
 		Model(&domain.Node{}).
 		Joins("left join node_releases on node_releases.node_id = nodes.id").
-		Where("(nodes.rag_info ->> 'status' IS NULL OR nodes.rag_info ->> 'status' = '')").
+		Where("("+r.db.JSONText("nodes.rag_info", "status")+" IS NULL OR "+r.db.JSONText("nodes.rag_info", "status")+" = '')").
 		Where("nodes.kb_id = ? ", kbId).
 		Where("nodes.type = ? ", domain.NodeTypeDocument).
 		Where("node_releases.doc_id != '' ").
@@ -1403,7 +1465,7 @@ func (r *NodeRepository) GetNodeListByStatus(ctx context.Context, kbId, status, 
 		Joins("LEFT JOIN users cu ON nodes.creator_id = cu.id").
 		Joins("LEFT JOIN users eu ON nodes.editor_id = eu.id").
 		Where("nodes.kb_id = ?", kbId).
-		Select("cu.account AS creator, eu.account AS editor, nodes.editor_id, nodes.nav_id, nodes.rag_info, nodes.creator_id, nodes.id, nodes.permissions, nodes.type, nodes.status, nodes.name, nodes.parent_id, nodes.position, nodes.created_at, nodes.edit_time as updated_at, nodes.meta->>'summary' as summary, nodes.meta->>'emoji' as emoji, nodes.meta->>'content_type' as content_type")
+		Select("cu.account AS creator, eu.account AS editor, nodes.editor_id, nodes.nav_id, nodes.rag_info, nodes.creator_id, nodes.id, nodes.permissions, nodes.type, nodes.status, nodes.name, nodes.parent_id, nodes.position, nodes.created_at, nodes.edit_time as updated_at, " + r.db.JSONText("nodes.meta", "summary") + " as summary, " + r.db.JSONText("nodes.meta", "emoji") + " as emoji, " + r.db.JSONText("nodes.meta", "content_type") + " as content_type")
 
 	if search != "" {
 		searchPattern := "%" + search + "%"
@@ -1418,7 +1480,7 @@ func (r *NodeRepository) GetNodeListByStatus(ctx context.Context, kbId, status, 
 		query = query.Where("nodes.status IN ?", []domain.NodeStatus{domain.NodeStatusUnreleased, domain.NodeStatusDraft})
 	case "unstudied":
 		query = query.Where("nodes.type = ?", domain.NodeTypeDocument).
-			Where("nodes.rag_info->>'status' NOT IN ? OR nodes.rag_info->>'status' IS NULL",
+			Where(r.db.JSONText("nodes.rag_info", "status")+" NOT IN ? OR "+r.db.JSONText("nodes.rag_info", "status")+" IS NULL",
 				[]string{string(consts.NodeRagStatusSucceeded), string(consts.NodeRagStatusRunning), string(consts.NodeRagStatusReindexing)})
 	}
 
@@ -1450,7 +1512,7 @@ func (r *NodeRepository) GetNodeStats(ctx context.Context, kbId string) (*v1.Nod
 		Model(&domain.Node{}).
 		Where("kb_id = ?", kbId).
 		Where("nodes.type = ?", domain.NodeTypeDocument).
-		Where("rag_info->>'status' NOT IN ? OR rag_info->>'status' IS NULL", studiedStatuses)
+		Where(r.db.JSONText("rag_info", "status")+" NOT IN ? OR "+r.db.JSONText("rag_info", "status")+" IS NULL", studiedStatuses)
 
 	if err := unstudiedQuery.Count(&stats.UnstudiedCount).Error; err != nil {
 		return nil, err

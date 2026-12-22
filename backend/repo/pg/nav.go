@@ -63,7 +63,7 @@ func (r *NavRepository) GetListByIds(ctx context.Context, kbId string, ids []str
 func (r *NavRepository) getMaxPosByKbId(tx *gorm.DB, kbId string) (float64, error) {
 	var maxPos float64
 	if err := tx.Model(&domain.Nav{}).
-		Select("COALESCE(MAX(position::float), 0)").
+		Select("COALESCE(MAX(position), 0)").
 		Where("kb_id = ?", kbId).
 		Scan(&maxPos).Error; err != nil {
 		return 0, err

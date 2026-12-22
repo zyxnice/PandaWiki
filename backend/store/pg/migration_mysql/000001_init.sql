@@ -493,3 +493,10 @@ INSERT IGNORE INTO migrations (name) VALUES
   ('0003_fix_group_ids'),
   ('0004_update_node_status_unreleased'),
   ('0005_create_first_navs');
+
+-- Seed row from PostgreSQL migration 000032 (a new database has no
+-- knowledge base, so the mode is 'auto').
+INSERT IGNORE INTO system_settings (`key`, value, description) VALUES
+  ('model_setting_mode',
+   JSON_OBJECT('mode', 'auto', 'auto_mode_api_key', '', 'chat_model', '', 'is_manual_embedding_updated', CAST('false' AS JSON)),
+   'Model setting mode configuration');

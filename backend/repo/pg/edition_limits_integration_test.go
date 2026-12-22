@@ -1,7 +1,8 @@
 //go:build integration
 
 // Community-edition quantity caps (knowledge bases, documents per knowledge
-// base, admins) are lifted in this fork. Run against a real Postgres:
+// base, admins) are lifted in this fork. Run against a real Postgres (or
+// MySQL with PW_IT_MYSQL_DSN, see newIntegrationDB):
 //
 //	PW_IT_PG_DSN="host=127.0.0.1 port=5432 user=pw password=pw dbname=pw sslmode=disable" \
 //	go test -tags integration ./repo/pg -run Integration -v
@@ -30,20 +31,7 @@ import (
 
 func newEditionLimitsDB(t *testing.T) *pg.DB {
 	t.Helper()
-	dsn := os.Getenv("PW_IT_PG_DSN")
-	if dsn == "" {
-		t.Skip("PW_IT_PG_DSN not set")
-	}
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(filepath.Join(wd, "..", "..", "store", "pg")) // migrations are loaded from ./migration
-	db, err := pg.NewDB(&config.Config{PG: config.PGConfig{DSN: dsn}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return db
+	return newIntegrationDB(t)
 }
 
 // fakeCaddyAdmin accepts every config push on a unix socket and counts them.

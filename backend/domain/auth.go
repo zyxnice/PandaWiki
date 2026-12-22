@@ -114,7 +114,7 @@ func (s *AuthUserInfo) Scan(value any) error {
 	return json.Unmarshal(bytes, s)
 }
 
-func (s *AuthUserInfo) Value() (driver.Value, error) {
+func (s AuthUserInfo) Value() (driver.Value, error) {
 	return json.Marshal(s)
 }
 

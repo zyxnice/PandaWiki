@@ -178,7 +178,7 @@ func (r *StatRepository) CheckStatPageHourExists(ctx context.Context, kbID strin
 // CleanupOldHourlyStats 清理90天前的小时统计数据
 func (r *StatRepository) CleanupOldHourlyStats(ctx context.Context) error {
 	return r.db.WithContext(ctx).Model(&domain.StatPageHour{}).
-		Where("hour < NOW() - INTERVAL '90 days'").
+		Where("hour < ?", time.Now().AddDate(0, 0, -90)).
 		Delete(&domain.StatPageHour{}).Error
 }
 

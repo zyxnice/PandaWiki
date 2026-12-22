@@ -30,7 +30,7 @@ func (r *PromptRepo) GetPromptContent(ctx context.Context, kbID string) (string,
 	var setting domain.Setting
 	var prompt domain.Prompt
 	err := r.db.WithContext(ctx).Table("settings").
-		Where("kb_id = ? AND key = ?", kbID, domain.SettingKeySystemPrompt).
+		Where(map[string]any{"kb_id": kbID, "key": domain.SettingKeySystemPrompt}).
 		First(&setting).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -54,7 +54,7 @@ func (r *PromptRepo) GetSummaryPrompt(ctx context.Context, kbID string) (string,
 	var setting domain.Setting
 	var prompt domain.Prompt
 	err := r.db.WithContext(ctx).Table("settings").
-		Where("kb_id = ? AND key = ?", kbID, domain.SettingKeySystemPrompt).
+		Where(map[string]any{"kb_id": kbID, "key": domain.SettingKeySystemPrompt}).
 		First(&setting).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

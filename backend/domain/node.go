@@ -69,7 +69,7 @@ type RagInfo struct {
 	SyncedAt time.Time                `json:"synced_at"`
 }
 
-func (d *RagInfo) Value() (driver.Value, error) {
+func (d RagInfo) Value() (driver.Value, error) {
 	return json.Marshal(d)
 }
 
@@ -101,7 +101,7 @@ func (s *NodePermissions) Scan(value any) error {
 	return json.Unmarshal(bytes, s)
 }
 
-func (s *NodePermissions) Value() (driver.Value, error) {
+func (s NodePermissions) Value() (driver.Value, error) {
 	return json.Marshal(s)
 }
 
@@ -147,7 +147,7 @@ type nodeMetaFields struct {
 	LastVectorRequestID   string `json:"last_vector_request_id,omitempty"`
 }
 
-func (d *NodeMeta) Value() (driver.Value, error) {
+func (d NodeMeta) Value() (driver.Value, error) {
 	return json.Marshal(nodeMetaFields{
 		Summary:               d.Summary,
 		Emoji:                 d.Emoji,

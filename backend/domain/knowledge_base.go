@@ -69,7 +69,7 @@ func (s *AccessSettings) Scan(value any) error {
 	return json.Unmarshal(bytes, s)
 }
 
-func (s *AccessSettings) Value() (driver.Value, error) {
+func (s AccessSettings) Value() (driver.Value, error) {
 	return json.Marshal(s)
 }
 

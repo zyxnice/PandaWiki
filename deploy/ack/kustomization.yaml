@@ -45,6 +45,14 @@ images:
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-app
     # v3.88.0 = sha256:c89dbea27e3475cb6768437f2f31dea86bd52464c4b757a0393c230a6b8aca35
     newTag: v3.88.0
+    # Self-built app (same layout, port and command; no Sentry or other
+    # reporting to external services, README 9.3), from
+    # .github/workflows/meicet-app-image.yml. Once a build of main is pushed,
+    # replace newName/newTag above with
+    #   newName: ghcr.io/zyxnice/panda-wiki-app
+    #   # sha-<commit>, built from main (run <id>)
+    #   digest: sha256:<digest of that build>
+    # Rollback: put the official newName/newTag back.
   - name: panda-wiki-nginx
     # admin console = upstream v3.88.0 web/admin + WeCom login (README 12)
     # + no community-edition quantity caps,

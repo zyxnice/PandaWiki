@@ -48,7 +48,8 @@ func TestIntegrationCrossKBUsecaseChecks(t *testing.T) {
 	}
 
 	// share comments: X-KB-ID=A with B's node is refused, nothing written
-	cu := NewCommentUsecase(comments, logger, nodes, nil, nil)
+	access := NewShareAccessUsecase(nodes, pgrepo.NewAuthRepo(db, logger, nil), pgrepo.NewConversationRepository(db, logger), logger)
+	cu := NewCommentUsecase(comments, logger, nodes, nil, nil, access)
 	if _, err := cu.CreateComment(ctx, &domain.CommentReq{NodeID: nodeB, Content: "x"}, kbA, "127.0.0.1", domain.CommentStatusAccepted, 0); err == nil {
 		t.Fatal("commenting on another knowledge base's node succeeded")
 	}

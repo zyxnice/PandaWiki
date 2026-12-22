@@ -3,6 +3,7 @@ package share
 import (
 	"github.com/labstack/echo/v4"
 
+	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/usecase"
@@ -55,7 +56,7 @@ func (h *ShareConversationHandler) GetConversationDetail(c echo.Context) error {
 		return h.NewResponseWithError(c, "id is required", nil)
 	}
 
-	node, err := h.usecase.GetShareConversationDetail(c.Request().Context(), kbID, id)
+	node, err := h.usecase.GetShareConversationDetail(c.Request().Context(), kbID, id, domain.GetShareVisitor(c))
 	if err != nil {
 		return h.NewResponseWithError(c, "failed to get node detail", err)
 	}

@@ -91,3 +91,53 @@ func TestCaddyConfigLegacyUpstreams(t *testing.T) {
 		}
 	}
 }
+
+// 37: on the front-end domain the knowledge base of a request is the one
+// bound to the domain. Every route to the api or the app overwrites
+// ("set", not "add") X-KB-ID, so a client-supplied value never arrives.
+func TestCaddyConfigOverwritesClientKBID(t *testing.T) {
+	body := captureCaddyLoad(t, &config.Config{
+		Upstreams: config.UpstreamsConfig{API: "127.0.0.1:8000", App: "panda-wiki-app:3010"},
+		S3:        config.S3Config{External: true},
+	})
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	routes := parsed["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)[":80"].(map[string]any)["routes"].([]any)
+	proxied := 0
+	for _, r := range routes {
+		sub := r.(map[string]any)["handle"].([]any)[0].(map[string]any)["routes"].([]any)
+		for _, s := range sub {
+			handles := s.(map[string]any)["handle"].([]any)
+			setKB := false
+			for _, h := range handles {
+				h := h.(map[string]any)
+				if h["handler"] == "headers" {
+					if req, ok := h["request"].(map[string]any); ok {
+						if set, ok := req["set"].(map[string]any); ok {
+							if v, ok := set["X-KB-ID"].([]any); ok && len(v) == 1 && v[0] == "kb1" {
+								setKB = true
+							}
+						}
+					}
+				}
+				if h["handler"] != "reverse_proxy" {
+					continue
+				}
+				b, _ := json.Marshal(h["upstreams"])
+				if !strings.Contains(string(b), "127.0.0.1:8000") && !strings.Contains(string(b), "panda-wiki-app:3010") {
+					continue
+				}
+				proxied++
+				if !setKB {
+					m, _ := json.Marshal(s)
+					t.Errorf("route to the api / app does not set X-KB-ID: %s", m)
+				}
+			}
+		}
+	}
+	if proxied == 0 {
+		t.Fatal("no route to the api or the app found")
+	}
+}

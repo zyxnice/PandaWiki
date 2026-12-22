@@ -12,6 +12,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/sbzhu/weworkapi_golang/wxbizmsgcrypt"
+	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
@@ -101,25 +102,43 @@ func (h *ShareWechatHandler) GetWechatAnswer(c echo.Context) error {
 	c.Response().Header().Set("Connection", "keep-alive")
 	c.Response().Header().Set("Transfer-Encoding", "chunked")
 
+	// The answer page is served under the knowledge base's own domain, so
+	// X-KB-ID tells which knowledge base the link belongs to. Only
+	// conversations of that knowledge base's WeChat bots are served here.
+	kbID := c.Request().Header.Get("X-KB-ID")
+	if kbID == "" {
+		return h.sendErrMsg(c, "kb_id is required")
+	}
+
 	// checkout if the conversation exists in map
 	val, ok := domain.ConversationManager.Load(conversationID)
+	if ok && val.(*domain.ConversationState).KBID != kbID {
+		ok = false // another knowledge base's answer: look it up like any other id
+	}
 	if !ok { // not exist check db
-		conversation, err := h.conversationCase.GetConversationDetail(c.Request().Context(), "", conversationID)
+		messages, err := h.conversationCase.GetWechatAnswerMessages(c.Request().Context(), kbID, conversationID)
 		if err != nil {
-			return h.sendErrMsg(c, err.Error())
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return h.sendErrMsg(c, "conversation not found")
+			}
+			h.logger.Error("get wechat answer failed", log.Error(err), log.String("conversation_id", conversationID))
+			return h.sendErrMsg(c, "failed to get answer")
+		}
+		if len(messages) < 2 {
+			return h.sendErrMsg(c, "conversation not found")
 		}
 		// send answer and question
-		if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "question", Content: conversation.Messages[0].Content}); err != nil {
+		if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "question", Content: messages[0].Content}); err != nil {
 			return err
 		}
 		//2.answer
-		if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "feedback_score", Content: strconv.Itoa(int(conversation.Messages[1].Info.Score))}); err != nil {
+		if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "feedback_score", Content: strconv.Itoa(int(messages[1].Info.Score))}); err != nil {
 			return err
 		}
-		if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "message_id", Content: conversation.Messages[1].ID}); err != nil {
+		if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "message_id", Content: messages[1].ID}); err != nil {
 			return err
 		}
-		if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "answer", Content: conversation.Messages[1].Content}); err != nil {
+		if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "answer", Content: messages[1].Content}); err != nil {
 			return err
 		}
 		//3.

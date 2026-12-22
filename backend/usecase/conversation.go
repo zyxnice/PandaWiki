@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	"github.com/samber/lo"
+	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
@@ -15,6 +16,7 @@ import (
 )
 
 type ConversationUsecase struct {
+	access       *ShareAccessUsecase
 	repo         *pg.ConversationRepository
 	nodeRepo     *pg.NodeRepository
 	geoCacheRepo *cache.GeoRepo
@@ -30,8 +32,10 @@ func NewConversationUsecase(
 	logger *log.Logger,
 	ipRepo *ipdb.IPAddressRepo,
 	authRepo *pg.AuthRepo,
+	access *ShareAccessUsecase,
 ) *ConversationUsecase {
 	return &ConversationUsecase{
+		access:       access,
 		repo:         repo,
 		nodeRepo:     nodeRepo,
 		geoCacheRepo: geoCacheRepo,
@@ -44,6 +48,57 @@ func NewConversationUsecase(
 func (u *ConversationUsecase) CreateChatConversationMessage(ctx context.Context, kbID string, conversation *domain.ConversationMessage) error {
 	references := extractReferencesBlock(conversation.ID, conversation.AppID, conversation.Content)
 	return u.repo.CreateConversationMessage(ctx, conversation, references)
+}
+
+// CreateAnswerMessage saves an assistant answer with the documents it was
+// built from (see AnswerSources.Rows).
+func (u *ConversationUsecase) CreateAnswerMessage(ctx context.Context, answer *domain.ConversationMessage, sources *AnswerSources) error {
+	references := extractReferencesBlock(answer.ID, answer.AppID, answer.Content)
+	return u.repo.CreateAnswerMessage(ctx, answer, references, sources.Rows(answer.ID, answer.KBID))
+}
+
+// ownedByOther reports whether a conversation of the web app belongs to an
+// enterprise-login user other than authID. Such a conversation is treated
+// as missing: only its owner may read or continue it. Conversations
+// without an owner (public or password-protected knowledge base, widget,
+// bots) are reachable by whoever has their id, as before.
+func ownedByOther(conv *domain.Conversation, appType domain.AppType, authID uint) bool {
+	owner := conv.Info.UserInfo.AuthUserID
+	return appType == domain.AppTypeWeb && owner != 0 && owner != authID
+}
+
+// ValidateContinuation checks that a follow-up question may continue
+// conversationID: the nonce matches, the conversation belongs to the same
+// knowledge base and app, and a web conversation of an enterprise user is
+// continued by that user. Every failure returns the same error.
+func (u *ConversationUsecase) ValidateContinuation(ctx context.Context, kbID, appID, conversationID, nonce string, authID uint) error {
+	if err := u.repo.ValidateConversationNonce(ctx, conversationID, nonce); err != nil {
+		return err
+	}
+	conv, appType, err := u.repo.GetConversationWithAppType(ctx, kbID, conversationID)
+	if err != nil {
+		return err
+	}
+	if conv.AppID != appID || ownedByOther(conv, appType, authID) {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// hideUnusableAnswers replaces the content of answers the visitor may no
+// longer see (ShareAccessUsecase.UnusableAnswers) with
+// domain.UnavailableAnswerContent. msgs are modified in place.
+func (u *ConversationUsecase) hideUnusableAnswers(ctx context.Context, kbID string, visitor domain.ShareVisitor, msgs []*domain.ConversationMessage) error {
+	unusable, err := u.access.UnusableAnswers(ctx, kbID, visitor, msgs)
+	if err != nil {
+		return err
+	}
+	for _, m := range msgs {
+		if unusable[m.ID] {
+			m.Content = domain.UnavailableAnswerContent
+		}
+	}
+	return nil
 }
 
 func (u *ConversationUsecase) GetConversationList(ctx context.Context, request *domain.ConversationListReq) (*domain.PaginatedResult[[]*domain.ConversationListItem], error) {
@@ -259,14 +314,25 @@ func (u *ConversationUsecase) GetMessageDetail(ctx context.Context, kbId, messag
 	return message, nil
 }
 
-func (u *ConversationUsecase) GetShareConversationDetail(ctx context.Context, kbID, conversationID string) (*domain.ShareConversationDetailResp, error) {
-	conversation, err := u.repo.GetConversationDetail(ctx, kbID, conversationID)
+// GetShareConversationDetail returns a conversation of the web app or the
+// widget of kbID to a front-end visitor. A conversation of another
+// knowledge base or app, or a web conversation of another enterprise user,
+// gives gorm.ErrRecordNotFound like a missing one. Answers the visitor may
+// no longer see are replaced by domain.UnavailableAnswerContent.
+func (u *ConversationUsecase) GetShareConversationDetail(ctx context.Context, kbID, conversationID string, visitor domain.ShareVisitor) (*domain.ShareConversationDetailResp, error) {
+	conversation, appType, err := u.repo.GetConversationWithAppType(ctx, kbID, conversationID)
 	if err != nil {
 		return nil, err
+	}
+	if (appType != domain.AppTypeWeb && appType != domain.AppTypeWidget) || ownedByOther(conversation, appType, visitor.AuthID) {
+		return nil, gorm.ErrRecordNotFound
 	}
 	// get messages
 	messages, err := u.repo.GetConversationMessagesByID(ctx, conversationID)
 	if err != nil {
+		return nil, err
+	}
+	if err := u.hideUnusableAnswers(ctx, kbID, visitor, messages); err != nil {
 		return nil, err
 	}
 	var shareMessages []*domain.ShareConversationMessage
@@ -285,6 +351,32 @@ func (u *ConversationUsecase) GetShareConversationDetail(ctx context.Context, kb
 
 		Messages: shareMessages,
 	}
-	conversation.Messages = messages
 	return &shareConversationDetail, nil
+}
+
+// GetWechatAnswerMessages returns the messages of a conversation started
+// from a WeChat link channel (WeChat app or WeChat customer service) of
+// kbID, for the answer page those links open. Other conversations give
+// gorm.ErrRecordNotFound. Answers the channel's identity may no longer use
+// are replaced by domain.UnavailableAnswerContent.
+func (u *ConversationUsecase) GetWechatAnswerMessages(ctx context.Context, kbID, conversationID string) ([]*domain.ConversationMessage, error) {
+	_, appType, err := u.repo.GetConversationWithAppType(ctx, kbID, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	if appType != domain.AppTypeWechatBot && appType != domain.AppTypeWechatServiceBot {
+		return nil, gorm.ErrRecordNotFound
+	}
+	messages, err := u.repo.GetConversationMessagesByID(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	visitor, err := u.access.BotVisitor(ctx, kbID, appType.ToSourceType())
+	if err != nil {
+		return nil, err
+	}
+	if err := u.hideUnusableAnswers(ctx, kbID, visitor, messages); err != nil {
+		return nil, err
+	}
+	return messages, nil
 }

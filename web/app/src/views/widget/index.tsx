@@ -16,6 +16,7 @@ import { IconJinsousuo, IconZhinengwenda } from '@panda-wiki/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import AiQaContent from './AiQaContent';
 import SearchDocContent from './SearchDocContent';
+import SourceCodeLink from '@/components/sourceCodeLink';
 
 const StyledTabs = styled(Tabs)(({ theme }) => ({
   minHeight: 'auto',
@@ -191,33 +192,35 @@ const Widget = () => {
       >
         <SearchDocContent inputRef={inputRef} placeholder={placeholder} />
       </Box>
-      {!widget?.settings?.widget_bot_settings?.copyright_hide_enabled && (
-        <Box
+      {/* the source link stays when the copyright line is hidden (AGPL-3.0 section 13) */}
+      <Box
+        sx={{
+          px: 3,
+          pt: 2,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Typography
+          variant='caption'
           sx={{
-            px: 3,
-            pt: 2,
+            color: 'text.disabled',
+            fontSize: 12,
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
+            gap: 1,
           }}
         >
-          <Typography
-            variant='caption'
-            sx={{
-              color: 'text.disabled',
-              fontSize: 12,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1,
-            }}
-          >
+          {!widget?.settings?.widget_bot_settings?.copyright_hide_enabled && (
             <Box>
               {widget?.settings?.widget_bot_settings?.copyright_info ||
                 '本网站由 PandaWiki 提供技术支持'}
             </Box>
-          </Typography>
-        </Box>
-      )}
+          )}
+          <SourceCodeLink />
+        </Typography>
+      </Box>
     </Box>
   );
 };

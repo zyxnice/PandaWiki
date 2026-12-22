@@ -79,7 +79,9 @@ func (u *WechatAppUsecase) NewWechatConfig(ctx context.Context, appInfo *domain.
 
 func (u *WechatAppUsecase) getQAFunc(kbID string, appType domain.AppType) bot.GetQAFun {
 	return func(ctx context.Context, msg string, info domain.ConversationInfo, ConversationID string) (chan string, error) {
-		auth, err := u.authRepo.GetAuthBySourceType(ctx, domain.AppTypeWechatBot.ToSourceType())
+		// the knowledge base's own bot identity (0: none, open documents
+		// only); ChatUsecase.Chat resolves the same identity again
+		authID, err := u.authRepo.GetKBBotAuthID(ctx, kbID, domain.AppTypeWechatBot.ToSourceType())
 		if err != nil {
 			u.logger.Error("get auth failed", log.Error(err))
 			return nil, err
@@ -90,7 +92,7 @@ func (u *WechatAppUsecase) getQAFunc(kbID string, appType domain.AppType) bot.Ge
 			return nil, err
 		}
 
-		info.UserInfo.AuthUserID = auth.ID
+		info.UserInfo.AuthUserID = authID
 
 		eventCh, err := u.chatUsecase.Chat(ctx, &domain.ChatRequest{
 			Message:        msg,

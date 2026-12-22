@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | api + caddy（同一个 Pod） | `ghcr.io/zyxnice/panda-wiki-api` / 官方 `panda-wiki-caddy` | 本仓库构建（基于 v3.88.0）/ `2.10-alpine` | emptyDir | `panda-wiki-api:8000`、`panda-wiki-caddy:80`（NodePort） |
 | consumer | `ghcr.io/zyxnice/panda-wiki-consumer` | 本仓库构建（基于 v3.88.0） | 无 | 无 |
-| app（前台 Next.js） | 官方 `panda-wiki-app` | `v3.88.0` | 无 | `panda-wiki-app:3010` |
+| app（前台 Next.js） | 官方 `panda-wiki-app`（可换成本仓库构建的 `ghcr.io/zyxnice/panda-wiki-app`，见第 9 节第 3 条） | `v3.88.0` | 无 | `panda-wiki-app:3010` |
 | admin（后台 nginx） | `ghcr.io/zyxnice/panda-wiki-nginx` | 本仓库构建（基于 v3.88.0 前端，加了企业微信登录按钮，去掉了开源版数量上限） | 无 | `panda-wiki-nginx:8080`（NodePort） |
 | crawler（文档导入） | 官方 `anydoc` | `v0.10.2` | 无 | `panda-wiki-crawler:8080` |
 | minio（集群内，只给 crawler 放导入中间文件） | 官方 `panda-wiki-minio` | `RELEASE.2025-04-22T22-12-26Z-cpuv1` | emptyDir（上限 10Gi） | `panda-wiki-minio:9000` |
@@ -93,6 +93,7 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - 多个进程同时启动时用 `GET_LOCK` 串行执行，后来的进程最多等 300 秒。迁移用单独的连接，读超时比等锁时间长，不受业务查询超时的限制。
    - 执行记录在 `pw_schema_migrations` 表里。MySQL 的 DDL 不能回滚，中途失败的迁移下次启动时从头重跑，已经生效的语句会跳过。DDL 等元数据锁最多 30 秒，不会长时间排队。
    - 迁移完成后会按迁移文件逐项核对实际表结构：每一列的类型、长度、是否可空、`utf8mb4_bin` 排序规则、生成列表达式，以及主键、唯一键、普通索引和外键。手工建过或改过的表、半途补的表，只要有一处不一致就拒绝启动，并列出差异。
+   - `000002` 只新建 `conversation_message_sources`（每条新回答用到了哪些文档，包括从送进模型的历史回答继承来的，以及当时是否给过模型标题和链接，用于按当前权限复核历史回答），不改旧表、不补录旧数据。回退时先换回旧镜像（旧镜像不读这张表），需要时再手工执行 `backend/store/pg/migration_mysql_down/000002_create_conversation_message_sources.sql`（删表并删掉 `pw_schema_migrations` 里版本 2 的记录）。
 6. **对实例的影响**：
    - 连接池上限默认 api 和 consumer 各 10 个，空闲连接最多保留 2 个、1 分钟后关闭（`DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS`）。
    - 每条语句默认 10 秒超时（`DB_QUERY_TIMEOUT_SECONDS`），SELECT 还在服务端设了 `max_execution_time`。
@@ -292,7 +293,11 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（企业微信登录用到的 `/share/pro/v1/auth/wecom|info|logout` 和回调除外，见第 12 节，是本仓库自己实现的）（授权、API Token、评论审核、贡献审核、文档反馈、发布历史等）。官方前端调用这些接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
 2. **api 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy；后台登录和前台分享页的验证码题目存在进程内存里，多副本时大约一半的验证会失败。所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时后台和前台都会有短暂中断（admin nginx 也在这个 Pod 里）。
-3. **前端 Sentry**：官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，Next.js 服务端的上报连不出去。浏览器端的上报不受影响，只能在网关层（或办公网 DNS）拦截。
+3. **前台上报（Sentry）**：
+   - 官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉：访客浏览器会把错误和会话回放（10% 的会话、出错时 100%）直接发到 `sentry.baizhi.cloud`，Next.js 服务端出错时也会上报。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，只挡得住服务端；浏览器端只能在网关层（或办公网 DNS）拦截。官方镜像的页脚还会加载一张看不见的 `release.baizhi.cloud/panda-wiki/icon.png`（宽高为 0），每次打开页面都会请求一次。
+   - 本仓库构建的 app 镜像（`.github/workflows/meicet-app-image.yml`，推到 `ghcr.io/zyxnice/panda-wiki-app`，tag 是 `sha-<提交>`，amd64 和 arm64）去掉了 Sentry（浏览器端、服务端、edge 都不初始化，构建时也不再上传 sourcemap），也不再加载那张图片；CI 会检查构建产物里没有 `sentry.baizhi.cloud`。除此之外和官方 v3.88.0 一致：同一个 Dockerfile，端口 3010，启动命令 `node app/server.js`，环境变量只用 `TARGET`（镜像里默认 `http://panda-wiki-api:8000`），没有 HEALTHCHECK（就绪探针还是 TCP 3010）。
+   - 页脚多了一个「源代码」链接（AGPL-3.0 第 13 条），默认指向本仓库；挂件（`/widget`）和 `/h5-chat` 没有页脚，在底部放了一个小的「源代码」链接（挂件里隐藏版权信息时也保留）。部署修改过的版本时，用 app 的环境变量 `SOURCE_CODE_URL` 改成对应源码的地址（`app.yaml` 里有注释掉的示例）。只接受 `http://` 或 `https://` 开头的完整地址，其他值（`javascript:`、相对路径、`//host` 等）一律改用默认地址，并在 app 日志里警告一次。全局错误页拿不到这个配置，始终指向默认地址。
+   - 切换：CI 推送 main 的构建后，按 `kustomization.yaml` 里 `panda-wiki-app` 下的注释把 `newName`/`newTag` 换成 ghcr 的镜像和 digest。回退：改回官方的 `newName`/`newTag` 即可，两者互相替换不涉及数据和配置变化。`hostAliases` 保留，回退到官方镜像时仍能挡住服务端上报。
 4. **MinIO 和 NATS 用 emptyDir**（Pod 重建或节点故障时清空，容器重启不清空）：
    - emptyDir 占用节点的临时存储（MinIO `sizeLimit` 10Gi、NATS 2Gi），超过 `sizeLimit` 时 Pod 会被驱逐；上线前确认节点系统盘余量够用，避免触发节点磁盘压力驱逐。
    - **MinIO** 只给 crawler（anydoc）放导入过程中的中间文件。核对过 PandaWiki 的代码（`backend/usecase/crawler.go`、`backend/pkg/anydoc`）：导入结果以文档内容返回给后台，图片和附件由 crawler 通过 `/api/v1/file/upload/anydoc` 回调写进 OSS，数据库和文档里都不保存指向 MinIO 的地址。所以 MinIO 清空**只影响正在进行的导入**（重新导入一次即可），已导入的文档和文件不受影响。
@@ -317,7 +322,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 ## 11. 升级
 
 1. 官方发了新版本（比如 v3.89.x）时：把上游新版本合并进 main，CI 会构建新的 api、consumer、admin 镜像。
-2. 在 `kustomization.yaml` 里**同时**升级 app（改 tag）和 admin（rebase 后由 CI 重新构建 `panda-wiki-nginx`，再改 digest），保持同一版本；anydoc 等其他官方镜像按新版官方 compose 的版本更新。
+2. 在 `kustomization.yaml` 里**同时**升级 app（官方镜像改 tag；本仓库构建的 app 由 CI 重新构建后改 digest）和 admin（rebase 后由 CI 重新构建 `panda-wiki-nginx`，再改 digest），保持同一版本；anydoc 等其他官方镜像按新版官方 compose 的版本更新。
 3. api 和 consumer 的版本必须和 app、admin 前端一致，不要只升其中一边。
 
 ## 12. 企业微信单点登录（可选）

@@ -18,6 +18,7 @@ import { useStore } from '@/provider';
 import Feedback from '@/components/feedback';
 import { ConstsSourceType, V1WechatAppInfoResp } from '@/request/types';
 import { useBasePath } from '@/hooks';
+import SourceCodeLink from '@/components/sourceCodeLink';
 import {
   IconADiancaiWeixuanzhong2,
   IconDiancaiWeixuanzhong,
@@ -469,6 +470,17 @@ const H5Chat = () => {
           )}
         </StyledMessages>
       </StyledMessagesContainer>
+      <Box
+        sx={{
+          flexShrink: 0,
+          py: 1,
+          textAlign: 'center',
+          fontSize: 12,
+          color: 'text.disabled',
+        }}
+      >
+        <SourceCodeLink />
+      </Box>
       <Feedback
         open={open}
         onClose={() => setOpen(false)}

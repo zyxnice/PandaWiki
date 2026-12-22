@@ -62,84 +62,114 @@ func (h *ShareAuthMiddleware) CheckForbidden(next echo.HandlerFunc) echo.Handler
 
 func (h *ShareAuthMiddleware) Authorize(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		kbID := c.Request().Header.Get("X-KB-ID")
-		if kbID == "" {
-			h.logger.Error("kb_id is empty")
-			return c.JSON(http.StatusUnauthorized, domain.PWResponse{
-				Success: false,
-				Message: "Unauthorized",
-			})
-		}
-
-		kb, err := h.kbUsecase.GetKnowledgeBase(c.Request().Context(), kbID)
-		if err != nil {
-			h.logger.Error("get knowledge base failed", log.String("kb_id", kbID), log.Error(err))
-			return c.JSON(http.StatusUnauthorized, domain.PWResponse{
-				Success: false,
-				Message: "Unauthorized",
-			})
-		}
-
-		if kb.AccessSettings.IsForbidden {
-			h.logger.Warn("access forbidden", log.String("kb_id", kbID))
+		status, userID := h.checkSession(c, true)
+		switch status {
+		case http.StatusOK:
+		case http.StatusForbidden:
 			return c.JSON(http.StatusForbidden, domain.PWResponse{
 				Success: false,
 				Message: "access is forbidden",
 			})
-		}
-
-		// 未开启认证
-		if !kb.AccessSettings.EnterpriseAuth.Enabled && !kb.AccessSettings.SimpleAuth.Enabled {
-			return next(c)
-		}
-
-		sess, err := session.Get(domain.SessionName, c)
-		if err != nil {
-			h.logger.Error("session get failed", log.Error(err))
+		default:
 			return c.JSON(http.StatusUnauthorized, domain.PWResponse{
 				Success: false,
 				Message: "Unauthorized",
 			})
 		}
-
-		KbIDSess, ok := sess.Values["kb_id"].(string)
-		if !ok || kbID == "" || KbIDSess != kb.ID {
-			h.logger.Error("kb_id valid failed", log.Error(err))
-			return c.JSON(http.StatusUnauthorized, domain.PWResponse{
-				Success: false,
-				Message: "Unauthorized",
-			})
+		if userID != 0 {
+			c.Set("user_id", userID)
 		}
-
-		// 企业认证
-		if kb.AccessSettings.EnterpriseAuth.Enabled {
-			userId, ok := sess.Values["user_id"].(uint)
-			if !ok || userId == 0 {
-				h.logger.Error("session user_id get failed", log.Error(err))
-				return c.JSON(http.StatusUnauthorized, domain.PWResponse{
-					Success: false,
-					Message: "Unauthorized",
-				})
-			}
-			// a WeCom-protected knowledge base only accepts WeCom sessions, so
-			// sessions from a previously configured source stop working
-			if kb.AccessSettings.SourceType == consts.SourceTypeWeCom {
-				src, _ := sess.Values["source_type"].(string)
-				wecomUserID, _ := sess.Values[domain.SessionWecomUserIDKey].(string)
-				// re-check that the member is still active and still allowed
-				// (cached for a few minutes; reset by an api restart)
-				if src != string(consts.SourceTypeWeCom) || h.wecomUsecase == nil ||
-					!h.wecomUsecase.SessionMemberAllowed(c.Request().Context(), wecomUserID) {
-					return c.JSON(http.StatusUnauthorized, domain.PWResponse{
-						Success: false,
-						Message: "Unauthorized",
-					})
-				}
-			}
-			c.Set("user_id", userId)
-			return next(c)
-		}
-
 		return next(c)
 	}
+}
+
+// OptionalAuthorize runs the same checks as Authorize but never rejects:
+// a request that would get 401 or 403 continues as signed out
+// (domain.SetShareSignedOut), so pages every visitor needs (such as the
+// login page's site settings) keep working while document data is limited
+// to what a signed-out visitor may see.
+func (h *ShareAuthMiddleware) OptionalAuthorize(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		status, userID := h.checkSession(c, false)
+		if status != http.StatusOK {
+			domain.SetShareSignedOut(c)
+			return next(c)
+		}
+		if userID != 0 {
+			c.Set("user_id", userID)
+		}
+		return next(c)
+	}
+}
+
+// checkSession checks the knowledge base login of the request. It returns
+// http.StatusOK when the request may read the knowledge base (with the
+// enterprise-login user id, 0 for no login or a password login),
+// http.StatusForbidden when the knowledge base is closed, and
+// http.StatusUnauthorized otherwise. logMissing logs a missing or invalid
+// session (OptionalAuthorize does not: it is not an error there).
+func (h *ShareAuthMiddleware) checkSession(c echo.Context, logMissing bool) (int, uint) {
+	kbID := c.Request().Header.Get("X-KB-ID")
+	if kbID == "" {
+		h.logger.Error("kb_id is empty")
+		return http.StatusUnauthorized, 0
+	}
+
+	kb, err := h.kbUsecase.GetKnowledgeBase(c.Request().Context(), kbID)
+	if err != nil {
+		h.logger.Error("get knowledge base failed", log.String("kb_id", kbID), log.Error(err))
+		return http.StatusUnauthorized, 0
+	}
+
+	if kb.AccessSettings.IsForbidden {
+		h.logger.Warn("access forbidden", log.String("kb_id", kbID))
+		return http.StatusForbidden, 0
+	}
+
+	// 未开启认证
+	if !kb.AccessSettings.EnterpriseAuth.Enabled && !kb.AccessSettings.SimpleAuth.Enabled {
+		return http.StatusOK, 0
+	}
+
+	sess, err := session.Get(domain.SessionName, c)
+	if err != nil {
+		if logMissing {
+			h.logger.Error("session get failed", log.Error(err))
+		}
+		return http.StatusUnauthorized, 0
+	}
+
+	KbIDSess, ok := sess.Values["kb_id"].(string)
+	if !ok || kbID == "" || KbIDSess != kb.ID {
+		if logMissing {
+			h.logger.Error("kb_id valid failed", log.Error(err))
+		}
+		return http.StatusUnauthorized, 0
+	}
+
+	// 企业认证
+	if kb.AccessSettings.EnterpriseAuth.Enabled {
+		userId, ok := sess.Values["user_id"].(uint)
+		if !ok || userId == 0 {
+			if logMissing {
+				h.logger.Error("session user_id get failed", log.Error(err))
+			}
+			return http.StatusUnauthorized, 0
+		}
+		// a WeCom-protected knowledge base only accepts WeCom sessions, so
+		// sessions from a previously configured source stop working
+		if kb.AccessSettings.SourceType == consts.SourceTypeWeCom {
+			src, _ := sess.Values["source_type"].(string)
+			wecomUserID, _ := sess.Values[domain.SessionWecomUserIDKey].(string)
+			// re-check that the member is still active and still allowed
+			// (cached for a few minutes; reset by an api restart)
+			if src != string(consts.SourceTypeWeCom) || h.wecomUsecase == nil ||
+				!h.wecomUsecase.SessionMemberAllowed(c.Request().Context(), wecomUserID) {
+				return http.StatusUnauthorized, 0
+			}
+		}
+		return http.StatusOK, userId
+	}
+
+	return http.StatusOK, 0
 }

@@ -7,6 +7,9 @@ import (
 
 // ConversationState
 type ConversationState struct {
+	// KBID is the knowledge base the question was asked in; the answer page
+	// (share/v1/app/wechat/service/answer) only serves it for that one.
+	KBID             string
 	Mutex            sync.Mutex
 	Question         string
 	Buffer           bytes.Buffer

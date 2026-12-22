@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react';
 
 const Feedback = () => {
   const searchParams = useSearchParams();
-  const { kbDetail } = useStore();
+  const { kbDetail, sourceCodeUrl } = useStore();
   const message_id = searchParams.get('message_id') || '';
   const conversation_id = searchParams.get('conversation_id') || '';
   const score = parseInt(searchParams.get('score') || '-1') as -1 | 1;
@@ -49,8 +49,13 @@ const Feedback = () => {
       <Box
         sx={{
           width: '100vw',
-          height: 'calc(100vh - 40px)',
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
           p: 3,
+          // room for the fixed footer below (about 65px), so on short
+          // screens the submit button can be scrolled out from under it
+          pb: 12,
         }}
       >
         {success ? (
@@ -60,7 +65,7 @@ const Feedback = () => {
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              height: '100%',
+              flex: 1,
             }}
           >
             <Image src={feedback.src} alt='success' width={300} height={300} />
@@ -182,7 +187,8 @@ const Feedback = () => {
       </Box>
       <Box
         sx={{
-          height: 40,
+          // the footer is taller than 40px; a fixed height cut off its last row
+          minHeight: 40,
           position: 'fixed',
           bottom: 0,
           left: 0,
@@ -190,7 +196,7 @@ const Feedback = () => {
           zIndex: 1000,
         }}
       >
-        <Footer showBrand={false} />
+        <Footer showBrand={false} sourceCodeUrl={sourceCodeUrl} />
       </Box>
     </>
   );

@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-playground/validator"
@@ -28,14 +32,26 @@ type structValidator struct{ v *validator.Validate }
 
 func (s structValidator) Validate(i any) error { return s.v.Struct(i) }
 
-type fakeVerifier struct{ calls int }
+// fakeVerifier accepts the password "right". With a barrier set, every
+// check waits for it, so concurrent requests are all in flight together.
+type fakeVerifier struct {
+	calls   atomic.Int64
+	barrier chan struct{}
+	err     error // returned instead of a result when set
+}
 
 func (f *fakeVerifier) VerifyUserAndGenerateToken(_ context.Context, req v1.LoginReq) (string, error) {
-	f.calls++
+	f.calls.Add(1)
+	if f.barrier != nil {
+		<-f.barrier
+	}
+	if f.err != nil {
+		return "", f.err
+	}
 	if req.Password == "right" {
 		return "token", nil
 	}
-	return "", errors.New("wrong password")
+	return "", domain.ErrInvalidCredentials
 }
 
 type loginEnv struct {
@@ -66,6 +82,7 @@ func newLoginEnv(t *testing.T) *loginEnv {
 		rateLimiter:  ratelimit.NewRateLimiter(logger, c),
 		verifier:     f,
 		loginCaptcha: captcha.NewLoginCaptcha(),
+		verifySlots:  newVerifySlots(),
 	}
 	e.POST("/login", h.Login)
 	return &loginEnv{t: t, mr: mr, e: e, verifier: f, cfg: cfg}
@@ -93,7 +110,7 @@ func TestLoginRefusedWhenRedisIsDown(t *testing.T) {
 	if code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503", code)
 	}
-	if l.verifier.calls != 0 {
+	if l.verifier.calls.Load() != 0 {
 		t.Fatal("password was checked without the limiter")
 	}
 }
@@ -112,7 +129,7 @@ func TestLoginAccountFailuresRequireCaptchaNotLockout(t *testing.T) {
 			t.Fatalf("failure %d should announce the captcha: %+v", i+1, resp)
 		}
 	}
-	calls := l.verifier.calls
+	calls := l.verifier.calls.Load()
 	// the real administrator, from their own address, right password:
 	// asked for a captcha, not locked out
 	_, resp := l.login("203.0.113.50:1000", "admin", "right", "")
@@ -126,7 +143,7 @@ func TestLoginAccountFailuresRequireCaptchaNotLockout(t *testing.T) {
 	if resp.Success || resp.Code != domain.ErrCodeCaptchaRequired.Code {
 		t.Fatalf("forged captcha token accepted: %+v", resp)
 	}
-	if l.verifier.calls != calls {
+	if l.verifier.calls.Load() != calls {
 		t.Fatal("password checked without a captcha")
 	}
 	// other accounts are unaffected
@@ -199,7 +216,7 @@ func TestLoginPasswordLoginDisabled(t *testing.T) {
 	if code != http.StatusForbidden || resp.Success {
 		t.Fatalf("got %d %+v", code, resp)
 	}
-	if l.verifier.calls != 0 {
+	if l.verifier.calls.Load() != 0 {
 		t.Fatal("password checked although password login is off")
 	}
 }
@@ -219,5 +236,129 @@ func TestLoginCaptchaIsHarder(t *testing.T) {
 	lw, pw := work(login.Challenge.C, login.Challenge.D), work(public.Challenge.C, public.Challenge.D)
 	if lw < 50*pw || lw > 40e6 {
 		t.Fatalf("login captcha work %.0f hashes (public %.0f): want >= 50x the public one and <= 40M", lw, pw)
+	}
+}
+
+// M1: the attempt is counted before the password is checked, so a burst of
+// requests without a captcha gets the free attempts only, not one check per
+// request. The barrier keeps every admitted check in flight until all
+// requests have been answered or admitted.
+func TestLoginConcurrentRequestsCannotSkipCaptcha(t *testing.T) {
+	cases := map[string]struct {
+		account func(i int) string
+		limit   int64
+	}{
+		"same account":                     {func(int) string { return "admin" }, ratelimit.AccountCaptchaThreshold},
+		"same address, different accounts": {func(i int) string { return fmt.Sprintf("user%d", i) }, ratelimit.IPCaptchaAccounts},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			l := newLoginEnv(t)
+			l.verifier.barrier = make(chan struct{})
+			const n = 50
+			var answered atomic.Int64
+			var wg sync.WaitGroup
+			for i := 0; i < n; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					l.login("198.51.100.77:1000", tc.account(i), "guess", "")
+					answered.Add(1)
+				}()
+			}
+			// wait until every request is either answered or inside the check
+			deadline := time.Now().Add(3 * time.Second)
+			for answered.Load()+l.verifier.calls.Load() < n && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			close(l.verifier.barrier)
+			wg.Wait()
+			if got := l.verifier.calls.Load(); got > tc.limit {
+				t.Fatalf("%d of %d concurrent requests without a captcha had their password checked, want at most %d", got, n, tc.limit)
+			}
+		})
+	}
+}
+
+// M1: a request refused for a missing captcha is taken back: refusals do
+// not raise the counters (nobody gets "more locked" by retrying).
+func TestLoginRefusedAttemptIsReleased(t *testing.T) {
+	l := newLoginEnv(t)
+	for i := 0; i < ratelimit.AccountCaptchaThreshold; i++ {
+		l.login("203.0.113.5:1000", "admin", "guess", "")
+	}
+	before := l.counters("203.0.113.5")
+	for i := 0; i < 20; i++ {
+		if _, resp := l.login("203.0.113.5:1000", "admin", "guess", ""); resp.Code != domain.ErrCodeCaptchaRequired.Code {
+			t.Fatalf("want captcha requirement, got %+v", resp)
+		}
+	}
+	if after := l.counters("203.0.113.5"); after != before {
+		t.Fatalf("refused attempts changed the counters: %v -> %v", before, after)
+	}
+}
+
+// M1: a successful login takes its attempt back from the address and clears
+// only its own account; a colleague's failures on that address remain.
+func TestLoginSuccessReleasesAttempt(t *testing.T) {
+	l := newLoginEnv(t)
+	l.login("203.0.113.6:1000", "zhangsan", "guess", "")
+	before := l.counters("203.0.113.6")
+	if _, resp := l.login("203.0.113.6:1000", "admin", "right", ""); !resp.Success {
+		t.Fatalf("login: %+v", resp)
+	}
+	if after := l.counters("203.0.113.6"); after != before {
+		t.Fatalf("success left counters changed: %v -> %v", before, after)
+	}
+	for _, k := range l.mr.Keys() {
+		if ttl := l.mr.TTL(k); ttl <= 0 {
+			t.Fatalf("key %s has no expiry", k)
+		}
+	}
+}
+
+// A database error during the check is not reported as a wrong password,
+// and the attempt stays counted (see the handler) with an expiry.
+func TestLoginCheckErrorKeepsAttempt(t *testing.T) {
+	l := newLoginEnv(t)
+	l.verifier.err = errors.New("db down")
+	if code, _ := l.login("203.0.113.7:1000", "admin", "right", ""); code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", code)
+	}
+	if c := l.counters("203.0.113.7"); c[0] != "1" {
+		t.Fatalf("attempt not counted: %v", c)
+	}
+}
+
+// counters returns the address failure total and the number of accounts
+// with failures from ip.
+func (l *loginEnv) counters(ip string) [2]string {
+	l.t.Helper()
+	total, _ := l.mr.Get("login_fail_ip:" + ip)
+	fields, _ := l.mr.HKeys("login_fail_ip_accts:" + ip)
+	return [2]string{total, fmt.Sprint(len(fields))}
+}
+
+// Waiting for a password check slot stops when the request is cancelled.
+func TestVerifySlotWaitHonoursCancel(t *testing.T) {
+	h := &UserHandler{verifySlots: make(chan struct{}, 1)}
+	if err := h.acquireVerifySlot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.acquireVerifySlot(ctx) }()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("still waiting after the request was cancelled")
+	}
+	h.releaseVerifySlot()
+	if err := h.acquireVerifySlot(context.Background()); err != nil {
+		t.Fatal("slot not returned")
 	}
 }

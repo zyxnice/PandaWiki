@@ -119,26 +119,43 @@ func (a *app) exercise() {
 
 	// admin login: failures on several accounts from one address make it
 	// need a captcha; an account's success resets that account only
-	for _, acct := range []string{"a1", "a2", "a3"} {
-		if _, err := a.limit.RecordFailure(ctx, testIP, acct); err != nil {
+	fail := func(ip, acct string) {
+		t.Helper()
+		if _, err := a.limit.Reserve(ctx, ip, acct); err != nil { // counted, never released
 			t.Fatal(err)
 		}
 	}
-	if need, err := a.limit.NeedsCaptcha(ctx, testIP, "someone"); err != nil || !need {
-		t.Fatalf("address not asked for a captcha after spraying: %v %v", need, err)
+	needs := func(ip, acct string) bool {
+		t.Helper()
+		at, err := a.limit.Reserve(ctx, ip, acct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := at.Release(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return at.NeedsCaptcha()
+	}
+	for _, acct := range []string{"a1", "a2", "a3"} {
+		fail(testIP, acct)
+	}
+	if !needs(testIP, "someone") {
+		t.Fatal("address not asked for a captcha after spraying")
 	}
 	for range 3 {
-		if _, err := a.limit.RecordAccountFailure(ctx, "admin"); err != nil {
-			t.Fatal(err)
-		}
+		fail("198.51.100.201", "admin")
 	}
-	if need, _ := a.limit.NeedsCaptcha(ctx, "198.51.100.200", "admin"); !need {
+	if !needs("198.51.100.200", "admin") {
 		t.Fatal("account not asked for a captcha after 3 failures")
 	}
-	if err := a.limit.ResetAccount(ctx, "admin"); err != nil {
+	at, err := a.limit.Reserve(ctx, "198.51.100.200", "admin")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if need, _ := a.limit.NeedsCaptcha(ctx, "198.51.100.200", "admin"); need {
+	if err := at.Succeeded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if needs("198.51.100.200", "admin") {
 		t.Fatal("account still needs a captcha after a successful login")
 	}
 

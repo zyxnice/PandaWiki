@@ -13,21 +13,54 @@
 //   until the user overwrites or discards. Nothing is overwritten silently
 //   and nothing the user wrote is dropped without their choice.
 // - A failed save says why (failureOf): the login expired (401), the server
-//   could not be reached (network, 502/503/504: worth retrying later), or
-//   another error. After a 401 the saver stops: every further save fails at
+//   could not be reached (network, 502/503/504: worth retrying later), the
+//   server did not answer for a long time (no progress for
+//   DRAFT_SAVE_TIMEOUT: also retried), or another error. After a 401 the saver stops: every further save fails at
 //   once without a request, until the page is loaded again after login.
+// - A save whose answer never came (network down, no answer in time:
+//   'unavailable', 'timeout') may still have been written, maybe later. When a following save of the
+//   document is refused, the stored draft is read (getLatest): if its title,
+//   body and content type are exactly what one of those saves sent, it was
+//   ours. Its version is taken and the save is sent again on it, without a
+//   conflict. Anything else is a real conflict. (A late write never replaces
+//   a newer one: it carries the old base_version and the backend refuses it.)
 import type {
   DraftConflict,
   SaveNodeDraftReq,
   SaveNodeDraftResp,
 } from '@/request/nodeDraft';
 import { isDraftConflict } from '@/request/nodeDraft';
+import { isIdleTimeout } from './idleTimeout';
 
 /** The parts of a draft that carry its version. */
 export type DraftFields = { name?: string; content?: string };
 
 // nav_id is not sent: a draft save never moves the document
-export type DraftTarget = { nodeId: string; kbId: string };
+export type DraftTarget = {
+  nodeId: string;
+  kbId: string;
+  /** the document's content type (saves never change it), when known */
+  contentType?: string;
+};
+
+/** The stored draft (GET /api/v1/node/detail?format=raw). */
+export type LatestDraft = {
+  version: string;
+  name: string;
+  content: string;
+  contentType: string;
+};
+
+/** title, body and content type of a draft */
+type DraftState = { name: string; content: string; contentType: string };
+
+const sameDraft = (a: DraftState, b: DraftState) =>
+  a.name === b.name &&
+  a.content === b.content &&
+  a.contentType === b.contentType;
+
+/** saves whose answer never came, kept per document to recognise them */
+const MAX_UNCERTAIN = 5;
 
 export type PendingConflict = DraftTarget & {
   /** what the user tried to save (merged over held saves) */
@@ -36,7 +69,11 @@ export type PendingConflict = DraftTarget & {
 };
 
 /** Why a save failed: see failureOf. */
-export type SaveFailure = 'unauthorized' | 'unavailable' | 'error';
+export type SaveFailure = 'unauthorized' | 'unavailable' | 'timeout' | 'error';
+
+/** The save may have reached the server, or may later: worth retrying. */
+export const isRetryable = (failure: SaveFailure | null | undefined) =>
+  failure === 'unavailable' || failure === 'timeout';
 
 export type DraftSaveResult =
   | { status: 'saved'; version: string; changed: boolean }
@@ -46,10 +83,12 @@ export type DraftSaveResult =
 /**
  * The request clients reject with the HTTP response (status set), with the
  * response body for a business error (HTTP 200, success=false: code set), or
- * with undefined when no response came (network down, timeout, aborted).
+ * with undefined when no response came (network down, aborted). A save with
+ * no progress for too long rejects with IdleTimeoutError (utils/idleTimeout).
  */
 export const failureOf = (error: unknown): SaveFailure => {
   if (error === undefined || error === null) return 'unavailable';
+  if (isIdleTimeout(error)) return 'timeout';
   if (typeof error !== 'object') return 'error';
   const status = (error as { status?: unknown }).status;
   if (status === 401) return 'unauthorized';
@@ -67,12 +106,25 @@ const failed = (error: unknown): DraftSaveResult => ({
 
 export type DraftSaverOptions = {
   put: (req: SaveNodeDraftReq) => Promise<SaveNodeDraftResp>;
+  /** reads the stored draft; without it a save whose answer never came is
+   *  never recognised (its late write shows as a conflict) */
+  getLatest?: (target: DraftTarget) => Promise<LatestDraft>;
   /** a save was refused, or a held save joined a refused one */
   onConflict: (pending: PendingConflict) => void;
 };
 
-export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
+export const createDraftSaver = ({
+  put,
+  getLatest,
+  onConflict,
+}: DraftSaverOptions) => {
   const versions = new Map<string, string>();
+  // the stored draft at a version, as far as known (to tell what a save of
+  // the title alone leaves the draft at)
+  const known = new Map<string, { version: string } & Partial<DraftState>>();
+  // saves whose answer never came: the version they were based on and the
+  // draft they would leave
+  const uncertain = new Map<string, { base: string; draft: DraftState }[]>();
   const queues = new Map<string, Promise<unknown>>();
   const conflicts = new Map<string, PendingConflict>();
   let halted = false;
@@ -100,6 +152,83 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
     return next;
   };
 
+  /** a checked save of fields on base succeeded with version */
+  const learn = (
+    target: DraftTarget,
+    base: string,
+    version: string,
+    fields: DraftFields,
+  ) => {
+    const prev = known.get(target.nodeId);
+    known.set(target.nodeId, {
+      ...(prev?.version === base ? prev : {}),
+      contentType: prev?.contentType ?? target.contentType,
+      ...fields,
+      version,
+    });
+    uncertain.delete(target.nodeId);
+  };
+
+  /** no answer came to a save of fields on base: it may have been written */
+  const noteUncertain = (
+    target: DraftTarget,
+    base: string,
+    fields: DraftFields,
+  ) => {
+    const prev = known.get(target.nodeId);
+    const draft = {
+      ...(prev?.version === base ? prev : {}),
+      contentType: prev?.contentType ?? target.contentType,
+      ...fields,
+    };
+    // what the save leaves is not fully known: it can never be recognised
+    if (
+      draft.name === undefined ||
+      draft.content === undefined ||
+      draft.contentType === undefined
+    ) {
+      return;
+    }
+    const list = (uncertain.get(target.nodeId) ?? []).filter(
+      a => a.base === base,
+    );
+    list.push({
+      base,
+      draft: {
+        name: draft.name,
+        content: draft.content,
+        contentType: draft.contentType,
+      },
+    });
+    uncertain.set(target.nodeId, list.slice(-MAX_UNCERTAIN));
+  };
+
+  /**
+   * A save on base was refused. Was the draft changed by one of our own
+   * saves whose answer never came? The new version when it was (send again
+   * on it), null when it was not (a real conflict), or the failure when the
+   * stored draft could not be read.
+   */
+  const ownLateSave = async (
+    target: DraftTarget,
+    base: string,
+  ): Promise<string | null | DraftSaveResult> => {
+    const list = uncertain.get(target.nodeId)?.filter(a => a.base === base);
+    if (!getLatest || !list?.length) return null;
+    let latest: LatestDraft;
+    try {
+      latest = await getLatest(target);
+    } catch (error) {
+      return fail(error);
+    }
+    if (!latest.version || !list.some(a => sameDraft(a.draft, latest))) {
+      return null;
+    }
+    known.set(target.nodeId, { ...latest });
+    uncertain.delete(target.nodeId);
+    return latest.version;
+  };
+
   const refused = (
     target: DraftTarget,
     fields: DraftFields,
@@ -120,6 +249,9 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
     setVersion(nodeId: string, version: string | undefined) {
       if (version) versions.set(nodeId, version);
       else versions.delete(nodeId);
+      // the loaded body may be converted for display: not known exactly
+      known.delete(nodeId);
+      uncertain.delete(nodeId);
     },
     getVersion: (nodeId: string) => versions.get(nodeId),
     conflictOf: (nodeId: string) => conflicts.get(nodeId),
@@ -144,25 +276,42 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
           return { status: 'conflict', conflict: pending.conflict };
         }
         if (halted) return haltedResult;
-        const base = versions.get(target.nodeId);
-        try {
-          const res = await put({
-            kb_id: target.kbId,
-            id: target.nodeId,
-            ...fields,
-            ...(base ? { base_version: base } : {}),
-          });
-          if (base && res?.version) versions.set(target.nodeId, res.version);
-          return {
-            status: 'saved',
-            version: res?.version ?? '',
-            changed: !!res?.changed,
-          };
-        } catch (error) {
-          if (isDraftConflict(error)) {
-            return refused(target, fields, error.data);
+        // sent at most twice: again after recognising our own late write
+        for (let round = 0; ; round++) {
+          const base = versions.get(target.nodeId);
+          try {
+            const res = await put({
+              kb_id: target.kbId,
+              id: target.nodeId,
+              ...fields,
+              ...(base ? { base_version: base } : {}),
+            });
+            if (base && res?.version) {
+              versions.set(target.nodeId, res.version);
+              learn(target, base, res.version, fields);
+            }
+            return {
+              status: 'saved',
+              version: res?.version ?? '',
+              changed: !!res?.changed,
+            };
+          } catch (error) {
+            if (isDraftConflict(error)) {
+              if (round === 0 && base) {
+                const own = await ownLateSave(target, base);
+                if (typeof own === 'string') {
+                  versions.set(target.nodeId, own);
+                  continue;
+                }
+                if (own) return own;
+              }
+              return refused(target, fields, error.data);
+            }
+            if (base && isRetryable(failureOf(error))) {
+              noteUncertain(target, base, fields);
+            }
+            return fail(error);
           }
-          return fail(error);
         }
       });
     },
@@ -202,30 +351,48 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
         const pending = conflicts.get(nodeId);
         if (!pending) return failed(new Error('no conflict'));
         if (halted) return haltedResult;
-        try {
-          const res = await put({
-            kb_id: pending.kbId,
-            id: nodeId,
-            ...fields,
-            base_version: pending.conflict.current_version,
-            force: true,
-          });
-          conflicts.delete(nodeId);
-          versions.set(nodeId, res.version);
-          return {
-            status: 'saved',
-            version: res.version,
-            changed: res.changed,
-          };
-        } catch (error) {
-          if (isDraftConflict(error)) {
-            return refused(
-              pending,
-              { ...pending.fields, ...fields },
-              error.data,
-            );
+        for (let round = 0; ; round++) {
+          const base = pending.conflict.current_version;
+          try {
+            const res = await put({
+              kb_id: pending.kbId,
+              id: nodeId,
+              ...fields,
+              base_version: base,
+              force: true,
+            });
+            conflicts.delete(nodeId);
+            versions.set(nodeId, res.version);
+            learn(pending, base, res.version, fields);
+            return {
+              status: 'saved',
+              version: res.version,
+              changed: res.changed,
+            };
+          } catch (error) {
+            if (isDraftConflict(error)) {
+              if (round === 0) {
+                const own = await ownLateSave(pending, base);
+                if (typeof own === 'string') {
+                  pending.conflict = {
+                    ...pending.conflict,
+                    current_version: own,
+                  };
+                  continue;
+                }
+                if (own) return own;
+              }
+              return refused(
+                pending,
+                { ...pending.fields, ...fields },
+                error.data,
+              );
+            }
+            if (isRetryable(failureOf(error))) {
+              noteUncertain(pending, base, fields);
+            }
+            return fail(error);
           }
-          return fail(error);
         }
       });
     },
@@ -240,6 +407,8 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
     discard(nodeId: string) {
       conflicts.delete(nodeId);
       versions.delete(nodeId);
+      known.delete(nodeId);
+      uncertain.delete(nodeId);
     },
   };
 };

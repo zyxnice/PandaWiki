@@ -209,3 +209,201 @@ test('other errors are reported, not treated as conflicts', async () => {
   // the queue goes on after a failure
   await saver.flush('n1');
 });
+
+// saves whose answer never came ---------------------------------------------
+
+// a backend with the stored draft. mode: 'ok'; 'late' (written, but the
+// answer never comes, as after a timeout); 'lost' (not written, no answer).
+// An unchanged write never conflicts, as in the real one.
+const storedBackend = () => {
+  const be = {
+    draft: { name: 't', content: 'a', contentType: 'html' },
+    version: 'v0',
+    n: 0,
+    sent: [],
+    mode: 'ok',
+    reads: 0,
+    readFails: false,
+  };
+  const same = (a, b) =>
+    a.name === b.name &&
+    a.content === b.content &&
+    a.contentType === b.contentType;
+  be.put = async req => {
+    be.sent.push(req);
+    await new Promise(r => setTimeout(r, 2));
+    if (be.mode === 'lost') throw undefined;
+    const next = {
+      ...be.draft,
+      ...(req.name !== undefined ? { name: req.name } : {}),
+      ...(req.content !== undefined ? { content: req.content } : {}),
+    };
+    const changed = !same(next, be.draft);
+    if (req.base_version && req.base_version !== be.version && changed) {
+      throw conflictOf(be.version);
+    }
+    if (changed) {
+      be.draft = next;
+      be.version = `v${++be.n}`;
+    }
+    if (be.mode === 'late') throw undefined;
+    return { version: be.version, changed };
+  };
+  be.getLatest = async t => {
+    assert.equal(t.nodeId, 'n1');
+    be.reads++;
+    if (be.readFails) throw undefined;
+    return { ...be.draft, version: be.version };
+  };
+  /** someone else saves */
+  be.other = fields => {
+    be.draft = { ...be.draft, ...fields };
+    be.version = `v${++be.n}`;
+  };
+  return be;
+};
+
+const htmlTarget = { ...target, contentType: 'html' };
+
+const lateSetup = () => {
+  const be = storedBackend();
+  const conflicts = [];
+  const saver = m.createDraftSaver({
+    put: be.put,
+    getLatest: be.getLatest,
+    onConflict: p => conflicts.push(p),
+  });
+  saver.setVersion('n1', 'v0');
+  return { be, saver, conflicts };
+};
+
+test('a timed-out save written later is recognised: its version is taken, no conflict', async () => {
+  const { be, saver, conflicts } = lateSetup();
+  be.mode = 'late';
+  const r1 = await saver.save(htmlTarget, { name: 't', content: 'b' });
+  assert.equal(r1.status, 'failed');
+  assert.equal(r1.failure, 'unavailable');
+  assert.equal(be.version, 'v1'); // written all the same
+
+  // the user typed on; the next save is refused (v0 is old), the stored
+  // draft is exactly what the lost save sent: sent again on v1
+  be.mode = 'ok';
+  const r2 = await saver.save(htmlTarget, { name: 't', content: 'bc' });
+  assert.equal(r2.status, 'saved');
+  assert.equal(conflicts.length, 0);
+  assert.equal(be.reads, 1);
+  assert.deepEqual(
+    be.sent.map(s => s.base_version),
+    ['v0', 'v0', 'v1'],
+  );
+  assert.equal(be.draft.content, 'bc');
+  assert.equal(saver.getVersion('n1'), 'v2');
+
+  // a plain retry of the same text needs no read at all (unchanged write)
+  be.mode = 'late';
+  await saver.save(htmlTarget, { name: 't', content: 'bcd' });
+  be.mode = 'ok';
+  const r3 = await saver.save(htmlTarget, { name: 't', content: 'bcd' });
+  assert.equal(r3.status, 'saved');
+  assert.equal(be.reads, 1);
+});
+
+test('a timed-out save that was not written, then someone else saved: a conflict', async () => {
+  const { be, saver, conflicts } = lateSetup();
+  be.mode = 'lost';
+  assert.equal(
+    (await saver.save(htmlTarget, { name: 't', content: 'b' })).status,
+    'failed',
+  );
+  be.mode = 'ok';
+  be.other({ content: 'theirs' });
+  const r = await saver.save(htmlTarget, { name: 't', content: 'b' });
+  assert.equal(r.status, 'conflict');
+  assert.equal(be.reads, 1);
+  assert.equal(conflicts.length, 1);
+  assert.equal(be.draft.content, 'theirs');
+});
+
+test('the stored draft differs only in title or content type: still a conflict', async () => {
+  for (const change of [{ name: 'other title' }, { contentType: 'md' }]) {
+    const { be, saver, conflicts } = lateSetup();
+    be.mode = 'late';
+    await saver.save(htmlTarget, { name: 't', content: 'b' });
+    // someone changed the document after the late write
+    be.draft = { ...be.draft, ...change };
+    be.version = 'vX';
+    be.mode = 'ok';
+    const r = await saver.save(htmlTarget, { name: 't', content: 'bc' });
+    assert.equal(r.status, 'conflict', JSON.stringify(change));
+    assert.equal(conflicts.length, 1);
+    assert.equal(be.draft.content, 'b');
+  }
+});
+
+test('the stored draft cannot be read: the save fails (retried later), no conflict', async () => {
+  const { be, saver, conflicts } = lateSetup();
+  be.mode = 'late';
+  await saver.save(htmlTarget, { name: 't', content: 'b' });
+  be.mode = 'ok';
+  be.readFails = true;
+  const r = await saver.save(htmlTarget, { name: 't', content: 'bc' });
+  assert.equal(r.status, 'failed');
+  assert.equal(r.failure, 'unavailable');
+  assert.equal(conflicts.length, 0);
+  // once it can be read, the retry goes through
+  be.readFails = false;
+  assert.equal(
+    (await saver.save(htmlTarget, { name: 't', content: 'bc' })).status,
+    'saved',
+  );
+  assert.equal(be.draft.content, 'bc');
+  assert.equal(conflicts.length, 0);
+});
+
+test('a lost title-only save is recognised only when the body it kept is known', async () => {
+  // known: the previous save sent title and body
+  {
+    const { be, saver, conflicts } = lateSetup();
+    await saver.save(htmlTarget, { name: 't', content: 'b' });
+    be.mode = 'late';
+    await saver.save(htmlTarget, { name: 't2' });
+    be.mode = 'ok';
+    const r = await saver.save(htmlTarget, { name: 't2', content: 'bc' });
+    assert.equal(r.status, 'saved');
+    assert.equal(conflicts.length, 0);
+    assert.deepEqual(be.draft, {
+      name: 't2',
+      content: 'bc',
+      contentType: 'html',
+    });
+  }
+  // not known (nothing saved since the document was loaded): never taken
+  // for ours, the user decides
+  {
+    const { be, saver, conflicts } = lateSetup();
+    be.mode = 'late';
+    await saver.save(htmlTarget, { name: 't2' });
+    be.mode = 'ok';
+    const r = await saver.save(htmlTarget, { name: 't2', content: 'bc' });
+    assert.equal(r.status, 'conflict');
+    assert.equal(be.reads, 0);
+    assert.equal(conflicts.length, 1);
+  }
+});
+
+test('a timed-out overwrite written later is recognised too', async () => {
+  const { be, saver, conflicts } = lateSetup();
+  be.other({ content: 'theirs' });
+  await saver.save(htmlTarget, { name: 't', content: 'mine' });
+  assert.equal(conflicts.length, 1);
+  be.mode = 'late';
+  const r1 = await saver.overwrite('n1', { name: 't', content: 'mine' });
+  assert.equal(r1.status, 'failed');
+  assert.equal(be.draft.content, 'mine');
+  be.mode = 'ok';
+  const r2 = await saver.overwrite('n1', { name: 't', content: 'mine2' });
+  assert.equal(r2.status, 'saved');
+  assert.equal(conflicts.length, 1);
+  assert.equal(saver.conflictOf('n1'), undefined);
+  assert.equal(be.draft.content, 'mine2');
+});

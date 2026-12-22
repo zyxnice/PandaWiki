@@ -200,6 +200,80 @@ func TestIntegrationNodeDraftVersionOfStoredDraft(t *testing.T) {
 	}
 }
 
+// A save whose answer never reached the editor (it timed out) may still be
+// written later. The editor's retry on the same base then passes when the
+// draft is exactly what it sent, and the late write, arriving after a newer
+// save, is refused and changes nothing.
+func TestIntegrationNodeDraftLateSave(t *testing.T) {
+	env := newDeptEnv(t)
+	nodeRepo := pgrepo.NewNodeRepository(env.db, env.logger)
+	nodeUsecase := usecase.NewNodeUsecase(nodeRepo, pgrepo.NewNavRepository(env.db, env.logger), nil, nil, nil, nil, nil, nil, env.logger, nil, nil, nil, nil, nil)
+	v1.NewNodeHandler(env.base, env.e, nodeUsecase, env.auth, env.logger)
+
+	doc := uuid.NewString()
+	now := time.Now()
+	env.must(env.db.Create(&domain.Node{ID: doc, KBID: env.kbA, Name: "标题", Content: "<p>v0</p>", Type: domain.NodeTypeDocument,
+		Meta: domain.NodeMeta{ContentType: domain.ContentTypeHTML}, CreatorId: env.users[roleDoc], EditorId: env.users[roleDoc],
+		EditTime: now, CreatedAt: now, UpdatedAt: now}).Error)
+	t.Cleanup(func() {
+		env.db.Where("node_id = ?", doc).Delete(&domain.NodeDraftSnapshot{})
+		env.db.Where("id = ?", doc).Delete(&domain.Node{})
+	})
+	type saveResp struct {
+		Version string `json:"version"`
+		Changed bool   `json:"changed"`
+	}
+	put := func(content, base string) (deptResp, saveResp) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"kb_id": env.kbA, "id": doc, "content": content, "base_version": base})
+		r := env.do(roleDoc, http.MethodPut, "/api/v1/node/detail", string(b))
+		var v saveResp
+		if r.Success {
+			_ = json.Unmarshal(r.Data, &v)
+		}
+		return r, v
+	}
+	stored := func() nodev1.NodeDetailResp {
+		t.Helper()
+		r := env.do(roleDoc, http.MethodGet, "/api/v1/node/detail?format=raw&kb_id="+env.kbA+"&id="+doc, "")
+		var d nodev1.NodeDetailResp
+		if !r.Success || json.Unmarshal(r.Data, &d) != nil {
+			t.Fatalf("detail: %s", r.Body)
+		}
+		return d
+	}
+	v0 := domain.NodeDraftVersion("标题", "<p>v0</p>", domain.ContentTypeHTML)
+
+	// the first save of X timed out in the editor; its retry (X on v0) is
+	// written
+	r, x := put("<p>X</p>", v0)
+	if !r.Success || !x.Changed || x.Version != domain.NodeDraftVersion("标题", "<p>X</p>", domain.ContentTypeHTML) {
+		t.Fatalf("retry: %s", r.Body)
+	}
+	// the first save arrives now: the same draft, nothing changes
+	if r, late := put("<p>X</p>", v0); !r.Success || late.Changed || late.Version != x.Version {
+		t.Fatalf("late identical save: %s", r.Body)
+	}
+	// the editor saves Y on X
+	r, y := put("<p>Y</p>", x.Version)
+	if !r.Success || !y.Changed {
+		t.Fatalf("next save: %s", r.Body)
+	}
+	// the first save arrives only now, still based on v0: refused
+	r, _ = put("<p>X</p>", v0)
+	var refused struct {
+		Code int `json:"code"`
+	}
+	if r.Success || r.Code != http.StatusOK || json.Unmarshal([]byte(r.Body), &refused) != nil || refused.Code != domain.ErrCodeNodeDraftConflict.Code {
+		t.Fatalf("late save after a newer one: %d %s", r.Code, r.Body)
+	}
+	// Y stays; the stored draft as the editor reads it to recognise its own
+	// late save (format=raw: title, body and content type as stored)
+	if d := stored(); d.Content != "<p>Y</p>" || d.Name != "标题" || d.Meta.ContentType != domain.ContentTypeHTML || d.Version != y.Version {
+		t.Fatalf("stored draft after the late save: %+v", d)
+	}
+}
+
 // The release history's restore: version checked, the draft kept as a
 // snapshot even when it is the restorer's own recent draft, only the draft
 // changed.

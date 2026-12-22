@@ -73,9 +73,13 @@ const DraftConflictDialog = ({
   if (!pending) return null;
   const { conflict } = pending;
   const byMe = !!user?.id && conflict.editor_id === user.id;
+  // no editor_id: who last changed the title or body is not known (never
+  // guessed from the last editor of the summary or icon)
   const who = byMe
     ? '你（在其他窗口或标签页）'
-    : conflict.editor_account || '其他人';
+    : conflict.editor_id
+      ? conflict.editor_account || '其他人'
+      : '有人';
   const when = conflict.updated_at
     ? dayjs(conflict.updated_at).format('YYYY-MM-DD HH:mm:ss')
     : '';
@@ -90,10 +94,13 @@ const DraftConflictDialog = ({
       setMine(getMine());
       setLatest(res);
       if (res.version) {
+        // the detail's editor is whoever saved anything last (a summary
+        // too): it names the body's editor only if nothing changed since
+        const same = res.version === conflict.current_version;
         onSeen({
           current_version: res.version,
-          editor_id: res.editor_id || '',
-          editor_account: res.editor_account || '',
+          editor_id: same ? conflict.editor_id : '',
+          editor_account: same ? conflict.editor_account : '',
           updated_at: res.updated_at || '',
         });
       }

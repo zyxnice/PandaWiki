@@ -75,10 +75,10 @@ func TestNodeDraftSnapshotPolicy(t *testing.T) {
 }
 
 func TestNodeDraftContentEditor(t *testing.T) {
-	if got := NodeDraftContentEditor(nil, "n"); got != "n" {
-		t.Fatalf("no snapshot: %q", got)
+	if got := NodeDraftContentEditor(nil); got != "" {
+		t.Fatalf("no snapshot: %q, want unknown", got)
 	}
-	if got := NodeDraftContentEditor(&NodeDraftSnapshot{OperatorID: "a"}, "n"); got != "a" {
+	if got := NodeDraftContentEditor(&NodeDraftSnapshot{OperatorID: "a"}); got != "a" {
 		t.Fatalf("snapshot: %q", got)
 	}
 }

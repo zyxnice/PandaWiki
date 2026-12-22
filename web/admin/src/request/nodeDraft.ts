@@ -4,6 +4,7 @@
 // with the conflict answer (code 40009) returned to the caller instead of
 // shown as a toast. The snapshot types are written so that the release
 // history can reuse the same list / view / compare components later.
+import { withIdleTimeout } from '@/utils/idleTimeout';
 import httpRequest, { ContentType } from './httpClient';
 import type { V1NodeDetailResp } from './types';
 
@@ -61,15 +62,59 @@ export const isDraftConflict = (err: unknown): err is DraftConflictError =>
   (err as { code?: unknown }).code === DRAFT_CONFLICT_CODE &&
   !!(err as { data?: unknown }).data;
 
+/**
+ * How long a draft save may go without any progress (ms). A save left
+ * without an answer would hold every later save of the document and every
+ * leave check; after this it fails with IdleTimeoutError ('timeout': retried,
+ * the leave dialog). The wait starts again whenever the upload moves, so a
+ * large document on a slow connection is not cut off (no total limit; axios'
+ * timeout would be one). A save that timed out may still be written later:
+ * see utils/draftSaver.
+ */
+export const DRAFT_SAVE_TIMEOUT = 30000;
+
 export const saveNodeDraft = (body: SaveNodeDraftReq) =>
-  httpRequest<SaveNodeDraftResp>({
-    path: '/api/v1/node/detail',
-    method: 'PUT',
-    body,
-    type: ContentType.Json,
-    format: 'json',
-    silentErrorCodes: [DRAFT_CONFLICT_CODE],
-  });
+  withIdleTimeout(
+    hooks =>
+      httpRequest<SaveNodeDraftResp>({
+        path: '/api/v1/node/detail',
+        method: 'PUT',
+        body,
+        type: ContentType.Json,
+        format: 'json',
+        silentErrorCodes: [DRAFT_CONFLICT_CODE],
+        ...hooks,
+      }),
+    DRAFT_SAVE_TIMEOUT,
+  );
+
+/**
+ * The stored draft as saved (format=raw: the body is not converted for
+ * display), to tell whether a save whose answer never came was written.
+ */
+export const getStoredNodeDraft = async (target: {
+  nodeId: string;
+  kbId: string;
+}) => {
+  const res = await withIdleTimeout(
+    hooks =>
+      httpRequest<NodeDraftDetail>({
+        path: '/api/v1/node/detail',
+        method: 'GET',
+        query: { id: target.nodeId, kb_id: target.kbId, format: 'raw' },
+        type: ContentType.Json,
+        format: 'json',
+        ...hooks,
+      }),
+    DRAFT_SAVE_TIMEOUT,
+  );
+  return {
+    version: res?.version || '',
+    name: res?.name || '',
+    content: res?.content || '',
+    contentType: res?.meta?.content_type || '',
+  };
+};
 
 export type DraftSnapshotSource = 'admin' | 'mcp' | 'restore';
 

@@ -84,7 +84,7 @@ func (r *NodeRepository) prepareDraftWriteTx(tx *gorm.DB, cur *domain.Node, c dr
 	if len(last) > 0 {
 		lastSnap = &last[0]
 	}
-	contentEditor := domain.NodeDraftContentEditor(lastSnap, cur.EditorId)
+	contentEditor := domain.NodeDraftContentEditor(lastSnap)
 
 	// a write that leaves the draft as it is never conflicts (e.g. a retry
 	// of a save whose response was lost, or a summary-only update)

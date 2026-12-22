@@ -104,12 +104,14 @@ const conflictOf = current => ({
 });
 
 // a backend whose answer to the next saves can be set: 'ok', 401, 503,
-// 'network' (no response), 500, or 'conflict'
+// 'network' (no response), 500, or 'conflict'; gate: a promise the answer
+// waits for
 const fakeBackend = () => {
-  const be = { version: 'v0', n: 0, sent: [], answer: 'ok' };
+  const be = { version: 'v0', n: 0, sent: [], answer: 'ok', gate: null };
   be.put = async req => {
     be.sent.push(req);
     await tick();
+    if (be.gate) await be.gate;
     const a = be.answer;
     if (a === 'network') throw undefined;
     if (typeof a === 'number') {
@@ -316,6 +318,99 @@ test('backup: a removal after a save is not undone by a write that started befor
   assert.equal(store.records.size, 0);
 });
 
+test("backup: two tabs of one document: neither replaces nor removes the other one's text", async () => {
+  const mem = backupMod.createMemoryBackupStore();
+  const a = setup({ store: mem });
+  const b = setup({ store: mem });
+  a.ed.content = 'from A';
+  a.session.changed();
+  await a.timers.advance(1000);
+  assert.equal(a.session.getState().backup, 'saved');
+  // B's backup does not replace A's: B says its text is not kept
+  b.ed.content = 'from B';
+  b.session.changed();
+  await b.timers.advance(1000);
+  assert.equal((await a.backup.read(a.key)).content, 'from A');
+  assert.equal(b.session.getState().backup, 'failed');
+  assert.equal(b.session.getState().backupFailure, 'taken');
+  // B saves: A's backup stays
+  assert.equal((await b.session.save()).status, 'saved');
+  await settle();
+  assert.equal((await a.backup.read(a.key)).content, 'from A');
+  assert.equal(b.session.getState().backup, 'none');
+  // B types on: still not over A's
+  b.ed.content = 'B again';
+  b.session.changed();
+  await b.timers.advance(1000);
+  assert.equal((await a.backup.read(a.key)).content, 'from A');
+  // A gives up its changes: its backup goes, B can keep its text now
+  await a.session.discard();
+  assert.equal(mem.records.size, 0);
+  b.ed.content = 'B third';
+  b.session.changed();
+  await b.timers.advance(1000);
+  assert.equal((await b.backup.read(b.key)).content, 'B third');
+  assert.equal(b.session.getState().backup, 'saved');
+  // another editor giving up its own changes does not remove it either
+  const c = setup({ store: mem });
+  c.ed.content = 'C';
+  await c.session.discard();
+  assert.equal((await b.backup.read(b.key)).content, 'B third');
+});
+
+test('backup: an expired backup of another editor is replaced', async () => {
+  const mem = backupMod.createMemoryBackupStore();
+  const a = setup({ store: mem });
+  const b = setup({ store: mem });
+  a.ed.content = 'old';
+  a.session.changed();
+  await a.timers.advance(1000);
+  await b.timers.advance(backupMod.BACKUP_MAX_AGE + 5000);
+  b.ed.content = 'new';
+  b.session.changed();
+  await b.timers.advance(1000);
+  assert.equal(b.session.getState().backup, 'saved');
+  assert.equal(mem.records.size, 1);
+  assert.equal([...mem.records.values()][0].content, 'new');
+});
+
+test('backup: the editor restored from a backup removes it once saved', async () => {
+  const mem = backupMod.createMemoryBackupStore();
+  const backup = backupMod.createDraftBackup({ store: mem });
+  const key = { userId: 'u1', kbId: 'kb', nodeId: 'n1' };
+  await backup.write({
+    ...key,
+    name: 't',
+    content: 'kept',
+    contentType: 'html',
+    baseVersion: 'v0',
+    writer: 'old-tab',
+  });
+  const be = fakeBackend();
+  const saver = saverMod.createDraftSaver({
+    put: be.put,
+    onConflict: () => {},
+  });
+  saver.setVersion('n1', 'v0');
+  const ed = fakeEditor('t', 'kept');
+  ed.saved = { name: 't', content: 'a' };
+  const session = sessionMod.createDraftSession({
+    ...key,
+    contentType: 'html',
+    saver,
+    backup,
+    restoredWriter: 'old-tab',
+    getDraft: ed.getDraft,
+    isDirty: ed.isDirty,
+    onSaved: ed.onSaved,
+    timers: fakeTimers(),
+  });
+  assert.equal((await session.save()).status, 'saved');
+  await settle();
+  assert.equal(mem.records.size, 0);
+  session.dispose();
+});
+
 // failures of saves -------------------------------------------------------------
 
 test('saver: failures say why; after a 401 nothing is sent any more', async () => {
@@ -438,6 +533,81 @@ test('session: 503 / network keep the text, retry with waits and stop after the 
   assert.equal(st.retriesExhausted, false);
   assert.equal(s.ed.isDirty(), false);
   assert.equal(s.mem.records.size, 0);
+});
+
+test('session: an automatic retry in flight is saving, not stopped', async () => {
+  const s = setup({ answer: 'network' });
+  s.ed.content = 'b';
+  await s.session.save();
+  await settle();
+  assert.equal(s.session.getState().failure, 'unavailable');
+  let release;
+  s.be.gate = new Promise(r => {
+    release = r;
+  });
+  s.be.answer = 'ok';
+  await s.timers.advance(5000);
+  // the retry is running: no next retry planned, but it is not given up
+  let st = s.session.getState();
+  assert.equal(st.saving, true);
+  assert.equal(st.retryAt, null);
+  assert.equal(st.retriesExhausted, false);
+  release();
+  await settle();
+  st = s.session.getState();
+  assert.equal(st.saving, false);
+  assert.equal(st.failure, null);
+});
+
+test('session: a save with no answer for too long ("timeout") is retried like a lost one', async () => {
+  const idle = await vite.ssrLoadModule('/src/utils/idleTimeout.ts');
+  const s = setup();
+  const put = s.be.put;
+  let late = true;
+  // written, but the answer never came in time
+  const saver = saverMod.createDraftSaver({
+    put: async req => {
+      const res = await put(req);
+      if (late) throw new idle.IdleTimeoutError(30000);
+      return res;
+    },
+    getLatest: async () => ({
+      version: s.be.version,
+      name: 't',
+      content: 'b',
+      contentType: 'html',
+    }),
+    onConflict: () => assert.fail('conflict'),
+  });
+  saver.setVersion('n1', 'v0');
+  const session = sessionMod.createDraftSession({
+    userId: 'u1',
+    kbId: 'kb',
+    nodeId: 'n1',
+    contentType: 'html',
+    saver,
+    backup: s.backup,
+    getDraft: s.ed.getDraft,
+    isDirty: s.ed.isDirty,
+    onSaved: s.ed.onSaved,
+    timers: s.timers,
+    retryDelays: [5000],
+  });
+  s.ed.content = 'b';
+  const r = await session.save();
+  assert.equal(r.status, 'failed');
+  assert.equal(r.failure, 'timeout');
+  await settle();
+  assert.equal(session.getState().failure, 'timeout');
+  assert.equal(session.getState().retryAt, s.timers.now() + 5000);
+  // typed on; the retry is refused (v1 is there), recognised as ours
+  s.ed.content = 'bc';
+  late = false;
+  await s.timers.advance(5000);
+  assert.equal(session.getState().failure, null);
+  assert.equal(s.ed.isDirty(), false);
+  assert.equal(s.be.version, 'v2');
+  session.dispose();
 });
 
 test('session: other errors are not retried automatically', async () => {

@@ -29,6 +29,8 @@ const Edit = () => {
   const [restoredFrom, setRestoredFrom] = useState<{
     name: string;
     content: string;
+    /** who wrote the restored backup: the editor may remove it once saved */
+    writer?: string;
   } | null>(null);
   // one editor per load: the editor takes its content when it is created,
   // so a reload must create a new one (the loading state alone does not
@@ -94,7 +96,11 @@ const Edit = () => {
     // since, the save is refused and the conflict dialog compares them
     draftSaver.setVersion(id, backup.baseVersion || server.version);
     const restored = { ...server, name: backup.name, content: backup.content };
-    setRestoredFrom({ name: server.name || '', content: server.content || '' });
+    setRestoredFrom({
+      name: server.name || '',
+      content: server.content || '',
+      writer: backup.writer,
+    });
     setPendingBackup(null);
     setDetail(restored);
     setNodeDetail(restored);

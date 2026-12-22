@@ -2,7 +2,7 @@ import { ITreeItem } from '@/api';
 import { getApiV1AppDetail } from '@/request';
 import { getApiV1KnowledgeBaseList } from '@/request/KnowledgeBase';
 import { getApiV1NodeListGroupNav } from '@/request/Node';
-import { saveNodeDraft } from '@/request/nodeDraft';
+import { getStoredNodeDraft, saveNodeDraft } from '@/request/nodeDraft';
 import {
   GithubComChaitinPandaWikiApiNodeV1NodeListGroupNavResp,
   V1NodeDetailResp,
@@ -101,6 +101,7 @@ const DocEditor = () => {
     () =>
       createDraftSaver({
         put: saveNodeDraft,
+        getLatest: getStoredNodeDraft,
         onConflict: pending => setConflict({ ...pending }),
       }),
     [],
@@ -142,7 +143,13 @@ const DocEditor = () => {
   );
   const requestLeave = useCallback(
     (go: () => void) => {
-      void leaveGuard.request(go);
+      void leaveGuard.request(go).then(outcome => {
+        // the first leave is still saving (the header says so): it leaves
+        // when the save is done, or shows why it cannot
+        if (outcome === 'busy') {
+          message.info('正在保存当前文档，保存完成后才能离开，请稍候');
+        }
+      });
     },
     [leaveGuard],
   );

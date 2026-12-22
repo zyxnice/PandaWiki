@@ -88,8 +88,9 @@ type NodeDraftSnapshot struct {
 	ContentSize int64 `json:"content_size"`
 	// Version: NodeDraftVersion of the replaced draft
 	Version string `json:"version"`
-	// EditorID, EditedAt: who last wrote the replaced draft and when
-	// (nodes.editor_id / nodes.updated_at at the time); EditedAt is nil when
+	// EditorID, EditedAt: who last changed the title or body of the
+	// replaced draft (NodeDraftContentEditor; "" when not known) and when it
+	// was last written (nodes.updated_at at the time); EditedAt is nil when
 	// unknown
 	EditorID string     `json:"editor_id"`
 	EditedAt *time.Time `json:"edited_at"`
@@ -200,8 +201,9 @@ var ErrNodeDraftFolder = errors.New("folders have no draft")
 type NodeDraftConflict struct {
 	// CurrentVersion: the draft's version now
 	CurrentVersion string `json:"current_version"`
-	// EditorID, EditorAccount: the last editor (nodes.editor_id); the
-	// account is "" when it no longer exists
+	// EditorID, EditorAccount: who last changed the title or body
+	// (NodeDraftContentEditor); both "" when not known, the account also
+	// when it no longer exists
 	EditorID      string `json:"editor_id"`
 	EditorAccount string `json:"editor_account"`
 	// UpdatedAt: when the node was last written (nodes.updated_at)
@@ -254,13 +256,14 @@ func NodeDraftSnapshotPolicy(cur NodeDraftSnapshotCandidate, w NodeDraftSnapshot
 }
 
 // NodeDraftContentEditor is the user who last changed the title or body of
-// a draft: the operator of its newest snapshot (see NodeDraftSnapshotPolicy),
-// or nodeEditorID (nodes.editor_id) when it has no snapshot yet.
-func NodeDraftContentEditor(last *NodeDraftSnapshot, nodeEditorID string) string {
-	if last != nil && last.OperatorID != "" {
-		return last.OperatorID
+// a draft: the operator of its newest snapshot (see NodeDraftSnapshotPolicy).
+// Without a snapshot it is not known ("", shown without a name):
+// nodes.editor_id may name someone who only changed the summary or icon.
+func NodeDraftContentEditor(last *NodeDraftSnapshot) string {
+	if last == nil {
+		return ""
 	}
-	return nodeEditorID
+	return last.OperatorID
 }
 
 // NodeDraftSnapshotCandidate is the draft about to be replaced.

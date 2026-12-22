@@ -1,9 +1,10 @@
 # Replaces /etc/nginx/conf.d/server.conf of the official panda-wiki-nginx
 # image. Derived from web/admin/server.conf at v3.87.9 (unchanged in v3.88.0)
-# with three changes:
+# with four changes:
 #   1. listen 8080 without TLS (ALB terminates TLS)
-#   2. /static-file/ proxied to the api (panda-wiki-api:8000) instead of MinIO
+#   2. /static-file/ proxied to the api instead of MinIO
 #   3. /api/v1/file/upload/anydoc (internal crawler callback) returns 404
+#   4. the api is reached over loopback (nginx runs in the api pod)
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -24,8 +25,10 @@ data:
         inline "";
     }
 
+    # same pod as the api (api.yaml): loopback is a trusted proxy for the
+    # api, a pod address would not be (README 6)
     upstream backend {
-        server panda-wiki-api:8000;
+        server 127.0.0.1:8000;
     }
 
     server {

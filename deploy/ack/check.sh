@@ -23,6 +23,13 @@ for variant in base redis; do
   # only Caddy and the admin nginx are NodePort
   nodeports=$(awk '/^kind: Service$/{svc=1} /^---/{svc=0} svc && /^  name:/{name=$2} svc && /type: NodePort/{print name}' "$out" | sort | tr '\n' ' ')
   [ "$nodeports" = "panda-wiki-caddy panda-wiki-nginx " ] || fail "$variant" "NodePort services: $nodeports"
+  # both keep the ALB's source address (no SNAT to the node)
+  [ "$(grep -c 'externalTrafficPolicy: Local' "$out")" = 2 ] || fail "$variant" "NodePort services must use externalTrafficPolicy: Local"
+  # the admin nginx reaches the api over loopback, so no pod address is trusted
+  grep -q 'server 127.0.0.1:8000;' "$out" || fail "$variant" "admin nginx must proxy to 127.0.0.1:8000"
+  tp=$(awk '/TRUSTED_PROXY_CIDRS:/{print $2}' "$out")
+  [ -n "$tp" ] || fail "$variant" "TRUSTED_PROXY_CIDRS empty"
+  case "$tp" in *10.86.*|*/16*|*/20*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses: $tp";; esac
   grep -q 'sentry.baizhi.cloud' "$out" || fail "$variant" "app hostAliases for sentry.baizhi.cloud missing"
   grep -q "REDIS_KEY_PREFIX: 'pandawiki:'" "$out" || fail "$variant" "REDIS_KEY_PREFIX is not pandawiki:"
   grep -q 'key: MYSQL_DSN' "$out" || fail "$variant" "MYSQL_DSN not wired into api/consumer"

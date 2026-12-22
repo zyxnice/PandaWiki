@@ -151,15 +151,20 @@ kubectl apply -k deploy/ack
 kubectl -n panda-wiki get pods -w
 kubectl -n panda-wiki logs deploy/panda-wiki-api -c api
 kubectl -n panda-wiki logs deploy/panda-wiki-api -c caddy
+kubectl -n panda-wiki logs deploy/panda-wiki-api -c nginx   # admin console (same pod as the api)
 kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 ```
 
 **必做的安全步骤**（不做的话部署会失败，或者后台有被撞库、客户端地址被伪造的风险）：
 
 1. **后台管理员强密码**：后台（admin）**对公网开放**，默认不限制来源 IP（第 6 节）。Secret 里的 `ADMIN_PASSWORD` 必须是长随机密码（`openssl rand -base64 24`），不要用任何能猜到的密码；之后在后台新建的管理员账号同样要用强密码。
-2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio 只对 crawler 开放，nats 只对 api/consumer/crawler 开放，可选的 redis 只对 api/consumer 开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条）。`CHANGE_ME_VPC_CIDR` 仍然要替换，否则 `kubectl apply` 会报错。
-3. **NodePort 不能对公网放行**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 是 NodePort，节点上的端口（30000–32767）任何能连到节点的人都能直接访问、绕过 ALB。在 ACK 节点的**安全组**里，NodePort 端口范围只允许 **ALB 所在 vSwitch 网段**访问，不要放行 `0.0.0.0/0`，也不要放行办公网或其他 VPC 网段。否则外部可以不经过 ALB 直接打到后台，并在 `X-Forwarded-For` 里冒充任意地址（节点是可信代理）。
-4. **`TRUSTED_PROXY_CIDRS`**（configmap）：只填真正在 api 前面的代理所在网段，逗号分隔：Pod 网段（admin nginx → api）和 ALB、节点所在的 vSwitch 网段（NodePort 流量以节点地址到达）。api 只相信这些地址追加的 `X-Forwarded-For` 条目（回环地址始终可信，Caddy 和 api 在同一个 Pod）。填错格式 api 启动失败；不填时 api 启动日志会告警，所有经过代理的用户都会被记成代理的地址（登录限制和统计会共用一个地址）。不要填整个 `10.0.0.0/8` 这种包含其他主机的大网段。
+2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio 只对 crawler 开放，nats 只对 api/consumer/crawler 开放，可选的 redis 只对 api/consumer 开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条）。ALB 的来源网段已按运维核实的 vSwitch（`172.19.64.0/20`、`172.19.128.0/20`）写好。
+3. **NodePort 不能对公网放行**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 是 NodePort，节点上的端口（30000–32767）任何能连到节点的人都能直接访问、绕过 ALB。在 ACK 节点的**安全组**里，NodePort 端口范围只允许 **ALB 所在 vSwitch 网段**访问，不要放行 `0.0.0.0/0`，也不要放行办公网或其他 VPC 网段。否则外部可以不经过 ALB 直接打到后台（绕过 ALB 的 TLS 和访问控制）。它伪造的 `X-Forwarded-For` 不起作用（只有 ALB 的地址是可信代理），但这个口子仍然要关。
+4. **`TRUSTED_PROXY_CIDRS`**（configmap）：**只填 ALB 的内网地址**，现在是 `172.19.66.29,172.19.66.30,172.19.136.27,172.19.136.28`（已写在 configmap）。Caddy 和 admin nginx 都和 api 在同一个 Pod，经回环地址转发，回环始终可信，所以**不需要、也不要**填 Pod 网段（`10.86.0.0/16`）或节点所在的 vSwitch：填了之后集群里任何 Pod、任何节点都能伪造客户端地址。为什么这样取值见第 6 节「真实地址不能伪造」。
+   - `DB_DRIVER=mysql`（也就是本部署）下留空时 **api 拒绝启动**；格式写错同样启动失败。
+   - **ALB 的地址会变**（扩容、重建）。在 ALB 控制台看到地址变了，要同时改这里和每个知识库「访问设置」里的可信代理，然后重启 api。漏改时 api 每 10 分钟最多打一条告警 `request came through a proxy but its client address is private`，这时所有用户会共用 ALB 的地址计数（登录不会被锁，见第 6 节；前台问答限流会被大家共享）。
+5. **NodePort 保留来源地址**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 两个 Service 设了 `externalTrafficPolicy: Local`，kube-proxy 不做 SNAT，Pod 看到的来源是 ALB 的地址，而不是节点地址。代价是只有运行 api Pod 的那个节点响应这两个 NodePort。ACK 的 ALB Ingress Controller 支持 Instance（NodePort）模式下的 `Local`：它会跟随 Pod 所在节点更新服务器组（控制器的更新记录里专门修过 Local 模式下节点变化后的调谐问题，确认集群里的 ALB Ingress Controller 是较新的版本）。部署后在 ALB 控制台看这两个服务器组：只应该有 api Pod 所在的节点，或者其他节点健康检查不通过；api Pod 换节点后服务器组要跟着变。
+6. **部署后验证真实地址**（第 7 节第 14～16 条）：外部访问后台登录，api 日志里记录的是真实公网地址；集群内另一个 Pod 伪造请求头不生效。
 
 起不来先看依赖：api 依赖 MySQL、NATS、Redis、Caddy；consumer 依赖 MySQL、NATS、Redis。api 连不上 MySQL 会在 10 秒内退出，由 K8s 重启，依赖就绪后会自己恢复；不会无限重试、堆积连接。
 
@@ -169,19 +174,33 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 
    **后台对公网开放**（老板的决定）：`ingress.yaml` 默认不再带来源 IP 白名单，任何人都能打开后台登录页。安全靠：
    - **强密码**（第 5 节必做第 1 条）。这是唯一不能省的一条。
-   - **按地址限速**：按**真实客户端地址**计数（Redis，24 小时窗口；IPv6 按 /64 算一个地址），累计失败 5 次锁这个地址 1 分钟、10 次锁 15 分钟、15 次及以后每 5 次锁 1 小时；登录成功清零。
-   - **按账号要求验证码，不锁账号**：同一个账号 24 小时内累计失败 3 次（不论来自哪个地址）后，这个账号之后的每次登录都要先通过人机验证（Cap 工作量证明，登录页自动完成，不需要用户操作）；登录成功清零。账号本身**不会被锁**，所以外人故意输错密码也不能把管理员锁在外面，只能让他多等一两秒的验证。
-   - **Redis 不可用时拒绝登录**：限速依赖 Redis，Redis 出错时登录接口返回 503「登录服务暂时不可用」，不会在没有限速的情况下放行。
-   - 以上都只能拖慢猜测，挡不住大量地址的分布式猜测，所以不能代替强密码。
-   - **真实地址不能伪造**：链路是 用户 → ALB → NodePort（节点）→ admin nginx → api。每一跳都把上一跳的地址追加到 `X-Forwarded-For`。api 从右往左跳过 `TRUSTED_PROXY_CIDRS`（和回环）里的代理地址，取第一个不在里面的条目，也就是 ALB 看到的客户端地址（`backend/server/http/http.go` 的 `ClientIPExtractor`）。客户端自己写的 `X-Forwarded-For`、`X-Real-IP` 在这个条目左边或被忽略。**不再**把所有内网地址当作可信代理：直连 api 的、不在列表里的内网主机，它的地址就是它自己，伪造的头不起作用（`backend/server/http/client_ip_test.go`）。
-     剩余风险：集群是 Flannel，NetworkPolicy 不生效，同一集群里**其他命名空间的 Pod** 也在 Pod 网段里，能直连 `panda-wiki-api:8000` 并伪造 `X-Forwarded-For`。它们只能绕过按地址的限速，按账号的验证码仍然生效。要消除这一点需要换成执行 NetworkPolicy 的网络插件（Terway/Calico）。
+   - **不锁账号，也不锁地址，只要求验证码**：同事共用一个出口地址，一个人输错不能把整个办公室（包括管理员）锁在外面，所以登录失败**从不锁定**，只会让后续登录先通过人机验证（Cap 工作量证明，登录页自动完成，不需要用户操作）：
+     - 同一个**账号** 24 小时内累计失败 3 次（不论来自哪个地址），这个账号之后的每次登录都要先通过验证；登录成功清零。没带验证的尝试直接被拒，不检查密码，也不再计数，所以一个人反复输错只影响他自己的账号。
+     - 同一个**地址**（IPv6 按 /64）1 小时内在 **3 个不同账号**上失败，或者总共失败 10 次（典型的撞库），这个地址上所有账号的登录都要先通过验证，1 小时后自动解除。同事输错一两次不会触发。
+     - 后台登录的验证码比前台分享页难得多：256 个难度 4 的 SHA-256 题，平均约 1700 万次哈希，约是前台的 80 倍。登录页把它分给浏览器的多个核：本机（Apple M 系列）单线程 WASM 实测约 1.9 秒，普通办公电脑（2～4 个较慢的核）大约 1～3 秒。前台分享页的验证码难度不变。
+   - **Redis 不可用时拒绝登录**：计数依赖 Redis，Redis 出错时登录接口返回 503「登录服务暂时不可用」，不会在没有限制的情况下放行。
+   - 以上都只能拖慢猜测（每猜一次要花一两秒的计算），挡不住大量地址的分布式猜测，所以不能代替强密码。
+   - **可以关闭后台密码登录**：企业微信登录配好（第 12 节）并确认能用后，在 configmap 的 `panda-wiki-wecom` 里加 `ADMIN_PASSWORD_LOGIN: "false"`，重启 api。之后登录页只显示「企业微信登录」，`/api/v1/user/login` 一律返回 403，不检查密码。默认开启。企业微信没配全（`WECOM_CORP_ID`、`WECOM_AGENT_ID`、`WECOM_SECRET`、`WECOM_CALLBACK_BASE_URL`、`WECOM_ADMIN_CONSOLE_URL`、`WECOM_ADMIN_USERIDS` 缺任何一个）时 api **拒绝启动**，不会把所有人锁在外面。企业微信出故障时的应急办法：把它改回 `"true"`（或删掉）并重启 api，用 `admin` 密码登录。
+   - **真实地址不能伪造**：api 从右往左跳过 `TRUSTED_PROXY_CIDRS`（和回环）里的代理地址，取第一个不在里面的条目（`backend/server/http/http.go` 的 `ClientIPExtractor`）。每一跳看到的来源：
+
+     | 链路 | 这一跳 | 看到的来源地址 | `X-Forwarded-For` |
+     |---|---|---|---|
+     | 后台 | 用户 → ALB | 用户公网地址 P | ALB 在末尾追加 P（ALB 只有 IPv4） |
+     | 后台 | ALB → 节点 NodePort → nginx | ALB 内网地址 A（`Local`，不 SNAT） | nginx 追加 A：`…, P, A` |
+     | 后台 | nginx → api（同一个 Pod，`127.0.0.1:8000`） | `127.0.0.1` | 不变 |
+     | 前台 | ALB → 节点 NodePort → Caddy | A | Caddy 信任 A（知识库「可信代理」里填了 ALB 地址）时保留原头并追加 A |
+     | 前台 | Caddy → api（同一个 Pod） | `127.0.0.1` | 不变 |
+
+     api 依次跳过 `127.0.0.1`（回环）、A（ALB），得到 P。客户端自己写的 `X-Forwarded-For` 在 P 左边，`X-Real-IP` 被忽略。集群里其他 Pod 直连 `panda-wiki-api:8000` 时，来源是它自己的 Pod 地址（不可信），伪造的头不起作用；节点上的进程同理（`backend/server/http/client_ip_test.go` 的 `TestClientIPACKTopology`）。
+     选择把 admin nginx 和 api 放进同一个 Pod，而不是在 nginx 和 api 之间加密钥头：改动只是部署文件（nginx 的 upstream 改成 `127.0.0.1:8000`），不改代码、没有新的密钥要管理；api 和 nginx 本来就一起重启（api 是单副本、Recreate）。
+     剩余风险：Flannel 下 NetworkPolicy 不生效，其他 Pod 仍然能直连 api:8000 调用接口，只是不能冒充别人的地址了。
    - **可选的来源 IP 白名单**：要限制到办公网/VPN 出口，在 `ingress.yaml` 里打开注释掉的 `alb.ingress.kubernetes.io/conditions.panda-wiki-nginx`（`SourceIp`），或者用 ALB 访问控制（ACL）。
    - 也可以只用企业微信登录后台（第 12 节），把 `admin` 密码保管好仅作应急。
 2. 新建知识库，在「访问设置」里：
    - 域名：`wiki.meiquc.cn`
    - HTTP 端口：**80**（Caddy 在 Pod 里监听这个端口，`panda-wiki-caddy` Service 指向 80）
    - HTTPS：**不要开**（TLS 在 ALB 终止）
-   - 可信代理（trusted proxies）：填 ALB 所在 VPC 的网段（例如 `172.16.0.0/12` 或者实际的 vSwitch 网段）。不填的话，访客 IP 会全部显示成 ALB 的地址。NodePort + Flannel 下请求经过节点转发，Caddy 看到的来源是节点 IP，所以要填**整个 VPC 网段**（同时覆盖 ALB 和节点），只填 ALB vSwitch 不够。
+   - 可信代理（trusted proxies）：填 ALB 的地址 `172.19.66.29/32`、`172.19.66.30/32`、`172.19.136.27/32`、`172.19.136.28/32`（和 `TRUSTED_PROXY_CIDRS` 一致；`panda-wiki-caddy` 是 `externalTrafficPolicy: Local`，Caddy 看到的来源就是 ALB）。不填的话 Caddy 会丢掉 ALB 追加的客户端地址，前台访客全部显示成 ALB 的地址、共用一个问答限流，api 日志会出现上面那条告警。不要填整个 VPC 网段。
 3. 保存后 api 会把站点配置推给 Caddy。访问 `https://wiki.meiquc.cn` 验证。
 4. 后台模型配置：按需配置大模型和向量模型。
 5. 再建知识库（本 fork 去掉了开源版「最多 1 个知识库、每个知识库最多 300 篇文档、最多 1 个管理员」的限制）：每个知识库用**不同的域名**、端口同样填 80、同样不开 HTTPS。Caddy 在 :80 上按 Host 分流，第一个知识库同时兜底未匹配的 Host。新域名还要：
@@ -206,6 +225,9 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | 11 | 后台配好向量模型，发布一篇文档 | 文档状态从「学习中」变成「成功」；`rag_chunks` 里有这篇文档的分片 |
 | 12 | 前台 AI 问答问这篇文档里的内容；再把文档设成只对某个权限组可见，用组外的访客问同样的问题 | 第一次能引用到这篇文档；第二次引用不到 |
 | 13 | 连续发布几篇文档后马上 `kubectl -n panda-wiki delete pod -l app=panda-wiki-nats`，再 `rollout restart deploy/panda-wiki-consumer` | consumer 日志有 `re-enqueued unfinished documents`，这几篇最终都是「成功」 |
+| 14 | **真实地址（外部）**：在办公网以外（例如手机流量）打开后台登录页，故意输错一次密码；同时在 <https://ip.sb> 之类的网站看自己的公网地址。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep 'login failed'` | 日志里 `ip=` 是刚才看到的公网地址，不是 `172.19.*`、`10.86.*` 或 `127.0.0.1`。再带一个伪造头试一次：`curl -s https://wiki-admin.meiquc.cn/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4' -d '{"account":"nobody","password":"x"}'`，日志里仍然是真实公网地址，不是 `1.2.3.4`。前台同理：访问知识库后看 `REQUEST` 日志的 `remote_ip` |
+| 15 | **伪造无效（集群内）**：`kubectl -n panda-wiki run xff-test --rm -i --restart=Never --image=curlimages/curl -- curl -s http://panda-wiki-api:8000/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4, 172.19.66.29' -d '{"account":"nobody","password":"x"}'`（镜像拉不到时换成 ACR 里任意带 curl 的镜像） | api 日志里这次的 `ip=` 是 xff-test 这个 Pod 的地址（`10.86.*`），不是 `1.2.3.4`；冒充 ALB 地址也没用。测完 Pod 会自动删除 |
+| 16 | ALB 控制台看 `panda-wiki-caddy`、`panda-wiki-nginx` 对应的服务器组 | 只有 api Pod 所在节点健康；`kubectl delete pod -l app=panda-wiki-api` 让 Pod 换节点后服务器组跟着变，站点恢复访问 |
 
 第 8 步如果失败，并且 api 日志里有 `/api/v1/file/upload/anydoc` 返回 401（日志里的 token 会显示成 `token=***`）：说明 crawler 没有带上 `?token=` 参数。这时**只能**把 crawler Pod 自己的固定 IP 以 `/32` 填进 `CRAWLER_UPLOAD_ALLOWED_CIDRS`（例如用 Terway 给 crawler 固定 IP，或者把 crawler 放到单独的 vSwitch 并只填这个 vSwitch），再重启 api。**不要填整个 Pod 网段或 vSwitch 网段**：admin nginx 也在里面，会让外部请求经 admin 转发后命中放行。
 
@@ -236,8 +258,9 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | `RAG_WRITE_ROWS_PER_SEC` / `RAG_WRITE_BYTES_PER_SEC` | `200` / `2097152` | 同默认 | 内置检索写入和删除检索表的限速（每进程） |
 | `RAG_SEARCH_CONCURRENCY` | `4` | 同默认 | 每个 api 进程同时进行的检索数，超出的最多等 3 秒，然后返回「检索请求过多，请稍后再试」 |
 | `RAG_MAX_INDEX_CHUNKS` | `500000` | 同默认 | api 内存索引的分片上限（1024 维约 2 KB/片），到 70% 时日志告警，超过时该知识库拒绝加载并报错，不会撑爆内存反复重启；调大时同时调大 api 内存上限 |
-| `RAG_RECONCILE_INTERVAL_MINUTES` | `30` | 同默认 | consumer 按知识库数据对账检索表的间隔 |
-| `TRUSTED_PROXY_CIDRS` | 空（只信任回环） | **必填**，见第 5 节必做第 4 条 | 可信代理网段，逗号分隔；写错时启动失败 |
+| `RAG_RECONCILE_INTERVAL_MINUTES` | `30` | 同默认 | consumer 按知识库数据对账检索表的间隔（残留分片清理不跟这个间隔，固定是启动时一次、之后每天一次） |
+| `TRUSTED_PROXY_CIDRS` | 空（只信任回环） | ALB 的 4 个地址，见第 5 节必做第 4 条 | 可信代理（地址或网段），逗号分隔；写错时启动失败；`DB_DRIVER=mysql` 时留空也启动失败（只有本机代理时填 `127.0.0.1/32`） |
+| `ADMIN_PASSWORD_LOGIN` | `true` | `true`，企业微信登录验证可用后可改 `false` | `false` 关闭后台账号密码登录；企业微信后台登录没配全时拒绝启动（第 6 节） |
 | `SHARE_CHAT_RATE_PER_MIN` | `120` | 同默认 | 前台问答和搜索每个客户端地址每分钟的请求数（IPv6 按 /64），`0` 关闭 |
 | `REDIS_ADDR` | `panda-wiki-redis:6379` | 外部 Redis 的 VPC 地址（`components/redis` 时为 `panda-wiki-redis:6379`） | 原来就支持 |
 | `REDIS_USERNAME` | 空 | 空 | Redis 6+ ACL 用户名。阿里云 5.0 自定义账号不要填这里，把 `账号:密码` 填进 `REDIS_PASSWORD` |
@@ -267,7 +290,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 ## 9. 已知限制和注意事项
 
 1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（企业微信登录用到的 `/share/pro/v1/auth/wecom|info|logout` 和回调除外，见第 12 节，是本仓库自己实现的）（授权、API Token、评论审核、贡献审核、文档反馈、发布历史等）。官方前端调用这些接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
-2. **Caddy 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy，所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时会有短暂中断。
+2. **api 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy；后台登录和前台分享页的验证码题目存在进程内存里，多副本时大约一半的验证会失败。所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时后台和前台都会有短暂中断（admin nginx 也在这个 Pod 里）。
 3. **前端 Sentry**：官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，Next.js 服务端的上报连不出去。浏览器端的上报不受影响，只能在网关层（或办公网 DNS）拦截。
 4. **MinIO 和 NATS 用 emptyDir**（Pod 重建或节点故障时清空，容器重启不清空）：
    - emptyDir 占用节点的临时存储（MinIO `sizeLimit` 10Gi、NATS 2Gi），超过 `sizeLimit` 时 Pod 会被驱逐；上线前确认节点系统盘余量够用，避免触发节点磁盘压力驱逐。
@@ -301,7 +324,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 本仓库自己实现（开源，AGPL），不依赖商业版。覆盖两处：
 
 - **知识库前台**：知识库「访问设置 → 需要认证 → 企业微信登录」。只有本企业成员能登录，可以再按成员或部门限制。和「密码认证」二选一，每个知识库单独开关。桌面浏览器显示企业微信扫码页；在企业微信里打开时直接静默授权，不用扫码。
-- **管理后台**：登录页多一个「企业微信登录」按钮。只有 `WECOM_ADMIN_USERIDS` 里的人能用。原来的 `admin` 账号密码登录照常可用，留作应急。
+- **管理后台**：登录页多一个「企业微信登录」按钮。只有 `WECOM_ADMIN_USERIDS` 里的人能用。原来的 `admin` 账号密码登录照常可用，留作应急；确认企业微信登录可用后可以用 `ADMIN_PASSWORD_LOGIN: "false"` 关掉密码登录（第 6 节）。
 
 前台用的是官方 `panda-wiki-app` 镜像本来就会调用的接口，app 镜像不用换。管理后台的登录按钮和认证设置是改过的前端，所以 admin 要用本仓库构建的 `ghcr.io/zyxnice/panda-wiki-nginx`（`.github/workflows/meicet-admin-image.yml`，已写在 `kustomization.yaml`）。
 
@@ -391,7 +414,7 @@ components:
 | 访客地域统计 `geo:<kb>:<小时>` | 后台统计页「访客地域」**最近 24 小时**的数据清零；更早的数据每小时已汇总进 MySQL（`stat_page_hours`），不受影响。重启前最后一小时还没汇总的部分会丢 |
 | 进行中的 OAuth / 企业微信登录 state 和一次性登录码 | 正在登录的人这一次会失败，重新点登录即可 |
 | 企业微信智能机器人的会话映射 `wecom-aibot-*`（15 分钟） | 正在流式回复的那条消息可能接不上 |
-| 后台登录失败计数和 IP 锁定、分布式锁 | 计数清零、锁释放 |
+| 后台登录失败计数（按账号、按地址的验证码门槛）、分布式锁 | 计数清零（验证码要求解除）、锁释放 |
 | 知识库缓存、钉钉/企业微信 access_token、API Token 缓存 | 只是缓存，下次访问时从数据库或接口重新获取 |
 
 文档、知识库、用户、配置等业务数据都在 MySQL，Redis 里没有只存在 Redis 的业务数据。
@@ -404,7 +427,8 @@ components:
 
 1. 文档按 Markdown 结构切分：标题层级作为分片路径，代码块不拆开，过短的小节并入下一节，单片约 600 字、最多 1000 字；超长的段落硬切时相邻两片重叠 80 字。每篇文档最多索引 1000 个分片，超出时文档仍算成功，消息里写明只索引了前多少个。
 2. 调用后台配置的向量模型（OpenAI 兼容接口）生成向量，每批 10 条，失败退避重试 3 次；检查维度一致、不全为零、没有 NaN。
-3. 分片写入 `rag_chunks`：只存 int8 量化向量和关键词 Bloom 过滤器（检索和启动加载只用这两样），不存 float32 原始向量。新分片用新的版本号（gen）每批 50 行写入，写完后一个小事务切换文档的当前版本、写一条 `rag_changes` 变更记录，再按主键每批 100 行删除旧分片。所有写入和删除经过同一个限速（默认每进程每秒 200 行、2 MB）：全量重新学习 10 万分片至少要 8～9 分钟，换来对共用实例的写入压力有上限。失败的半成品不会被检索到，下次学习或对账时清掉。
+3. 分片写入 `rag_chunks`：只存 int8 量化向量和关键词 Bloom 过滤器（检索和启动加载只用这两样），不存 float32 原始向量。新分片用新的版本号（gen）每批 50 行写入，写完后一个小事务切换文档的当前版本、写一条 `rag_changes` 变更记录，再按主键每批 100 行删除旧分片。所有写入和删除经过同一个限速（默认每进程每秒 200 行、2 MB）：全量重新学习 10 万分片至少要 8～9 分钟，换来对共用实例的写入压力有上限。失败的半成品不会被检索到，由每天的残留分片清理删掉（同一文档下一次学习也会清掉超过 1 小时的半成品）。
+   - 同一篇文档被两个进程同时学习（消息重投）时，切换版本用比较并交换（`UPDATE … WHERE gen = 读到的旧版本`）：先切换的生效，后一个丢掉自己写的分片、不报失败；学习时也不会把别的进程不到 1 小时的分片当成半成品删掉。所以当前版本的分片总是完整的。
    - 文档 ID 就是发布版本（node_release）的 ID，同一个版本重复投递、失败重试都覆盖同一篇，不会留下随机 ID 的孤儿；`rag_documents` 的主键是 (数据集, 文档 ID)，换向量模型时新旧数据集互不干扰。
    - 学习完成后再查一次这个版本是否仍存在、是否仍是该文档的最新版本（按 `updated_at, id`）；文档在学习期间被删除或重新发布，就立即删掉刚写入的数据，不写回 doc_id。
 4. 文档状态和前端对应：学习中（`RUNNING`，含自动重试中）、成功（`SUCCEEDED`）、失败（`FAILED`，附原因）。
@@ -422,7 +446,14 @@ components:
 
 **和业务数据对账（consumer）**
 
-- consumer 启动时和之后每 30 分钟（`RAG_RECONCILE_INTERVAL_MINUTES`）把检索表和业务表逐批核对：已删除、已被新版本取代、或不属于任何知识库的文档删掉（写入不到 10 分钟的先不动，可能还在学习）；权限和业务表不一致的改正；残留的旧版本分片清掉。读写都走同一个限速，批之间暂停。
+- consumer 启动时和之后每 30 分钟（`RAG_RECONCILE_INTERVAL_MINUTES`）把检索表和业务表逐批核对：已删除、已被新版本取代、或不属于任何知识库的文档删掉（写入不到 10 分钟的先不动，可能还在学习）；权限和业务表不一致的改正（比较并交换：核对期间权限又被改过的不覆盖）。读写都走同一个限速，批之间暂停。
+- 不会误删正在用的文档，有反向测试覆盖（`backend/store/rag/builtin_authority_integration_test.go` 的 `TestIntegrationReconcileKeepsLiveDocuments`）：刚发布、新版本还没学习完时，旧版本的文档保留；学习了很久、还没写回 doc_id 的文档按版本 ID 认定为有效；换向量模型后新数据集里沿用旧 doc_id 的文档保留。
+- **残留分片清理**（不再跟着 30 分钟的对账）：consumer 启动时一次，之后每天一次。按 `idx_rag_chunks_dataset (dataset_id, id, doc_id, gen, created_at)` 覆盖索引分批扫，每条语句 1000 行，只读索引、不回表读原文和向量（`EXPLAIN` 断言见 `TestIntegrationMySQLStaleChunkSweepIsCovering`），文档按主键查；只删超过 1 小时、不属于任何文档当前版本的分片。
+- **事务隔离级别**：生产库是 `READ-COMMITTED`、`binlog_format=ROW`（本地和 CI 的 MySQL 也按这个配置跑测试）。检索部分在这个级别下正确，原因：
+  - 读都是单条自动提交语句，不依赖可重复读的快照；加载时文档和分片分两次读，靠版本号（gen）匹配和随后重放变更记录对齐，任何隔离级别下都一样。
+  - 版本切换是单行 `UPDATE … WHERE gen = 旧版本` 加写变更记录，在一个事务里；READ-COMMITTED 没有间隙锁也不影响，因为不靠锁范围，而靠比较并交换。
+  - 变更记录按自增 ID 读：ID 在插入时分配、提交时才可见，可能先看到 11 再看到 10（`innodb_autoinc_lock_mode=2` 时同一条语句的 ID 也可能不连续）。读到的空洞会按 ID 再查，等 10 分钟；启动时读 `MAX(id)` 之前最近 200 个里还没出现的 ID 也会等，加载知识库时从最小的未出现 ID 之前开始重放，索引对 sync 可见后再重放一次，晚提交的变更不会丢。
+  - 对账改权限用比较并交换，删除只删 10 分钟没更新、业务表里也找不到的文档。
 - 删除节点、删除导航、修改权限时，如果消息发不出去（NATS 不可用），直接同步删除或改权限，不只是报错。
 
 **多进程和内存索引**

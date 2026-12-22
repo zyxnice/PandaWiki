@@ -2,8 +2,9 @@
 # Requires a CNI that enforces NetworkPolicy (ACK Terway with NetworkPolicy
 # enabled, or Calico). Without enforcement these objects are no-ops.
 #
-# CHANGE_ME_VPC_CIDR: the CIDR the ALB reaches pods from (the ALB vSwitches,
-# or the whole VPC CIDR, e.g. 172.16.0.0/12). Only the two entry points accept it.
+# The ALB reaches pods from its vSwitches 172.19.64.0/20 and 172.19.128.0/20.
+# Only the two entry points (Caddy :80, admin nginx :8080, both in the api
+# pod) accept them.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -12,8 +13,9 @@ spec:
   podSelector: {}
   policyTypes: [Ingress]
 ---
-# Caddy (public wiki, port 80) is the only public entry of the api pod.
-# api:8000 is reachable only from in-namespace components that call it.
+# Caddy (public wiki, port 80) and the admin nginx (8080) are the public
+# entries of the api pod. api:8000 is reachable only from in-namespace
+# components that call it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -24,29 +26,16 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
-        - ipBlock: {cidr: CHANGE_ME_VPC_CIDR}
+        - ipBlock: {cidr: 172.19.64.0/20}
+        - ipBlock: {cidr: 172.19.128.0/20}
       ports:
         - {port: 80, protocol: TCP}
+        - {port: 8080, protocol: TCP}
     - from:
         - podSelector: {matchLabels: {app: panda-wiki-app}}     # TARGET=http://panda-wiki-api:8000
-        - podSelector: {matchLabels: {app: panda-wiki-nginx}}   # admin /api, /share, /static-file
         - podSelector: {matchLabels: {app: panda-wiki-crawler}} # upload callback + /static-file reads
       ports:
         - {port: 8000, protocol: TCP}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-admin-nginx
-spec:
-  podSelector:
-    matchLabels: {app: panda-wiki-nginx}
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - ipBlock: {cidr: CHANGE_ME_VPC_CIDR}
-      ports:
-        - {port: 8080, protocol: TCP}
 ---
 # The app only serves Caddy (api pod) and only talks to the api and DNS:
 # this also blocks the hardcoded frontend Sentry (sentry.baizhi.cloud) from the

@@ -55,12 +55,17 @@ data:
   RAG_RECONCILE_INTERVAL_MINUTES: "30"
 
   # --- client addresses (README 6) ---
-  # 【必填】Proxies whose X-Forwarded-For entries are believed: the pod
-  # network (admin nginx -> api) and the vSwitches of the ALB and the nodes
-  # (NodePort traffic arrives from the node). Comma separated CIDRs. A
-  # wrong value stops the api at start. Do not list networks with other
-  # hosts that could reach the api or the NodePorts directly.
-  TRUSTED_PROXY_CIDRS: "CHANGE_ME_POD_CIDR,CHANGE_ME_ALB_AND_NODE_VSWITCH_CIDRS"
+  # 【必填】Proxies whose X-Forwarded-For entries are believed: only the
+  # ALB's private addresses (Caddy and the admin nginx reach the api over
+  # loopback, which is always trusted; the NodePorts use
+  # externalTrafficPolicy: Local, so no node address shows up). Values from
+  # the ALB console; they change when the ALB scales or is rebuilt: update
+  # them here and in each knowledge base's trusted proxies (README 6), the
+  # api logs a warning when a proxied request resolves to a private address.
+  # Required with DB_DRIVER=mysql (the api refuses to start without it); a
+  # malformed entry also stops it. Never list the pod network or the node
+  # vSwitch: any pod or node could then forge client addresses.
+  TRUSTED_PROXY_CIDRS: "172.19.66.29,172.19.66.30,172.19.136.27,172.19.136.28"
   # Public Q&A / search requests per client address and minute (an office
   # behind one NAT address shares it; 0 = off).
   SHARE_CHAT_RATE_PER_MIN: "120"

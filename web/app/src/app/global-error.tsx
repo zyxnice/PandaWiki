@@ -1,9 +1,8 @@
 'use client';
-import * as Sentry from '@sentry/nextjs';
-import { useEffect } from 'react';
 import ErrorPng from '@/assets/images/500.png';
 import Footer from '@/components/footer';
 import { lightTheme } from '@/theme';
+import { DEFAULT_SOURCE_CODE_URL } from '@/utils/sourceCodeUrl';
 import { Box, Stack } from '@mui/material';
 import { ThemeProvider } from '@ctzhian/ui';
 import Image from 'next/image';
@@ -14,13 +13,6 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  useEffect(() => {
-    // 只在生产环境下上报错误到 Sentry
-    if (process.env.NODE_ENV === 'production') {
-      Sentry.captureException(error);
-    }
-  }, [error]);
-
   return (
     <html lang='en'>
       <body>
@@ -29,7 +21,9 @@ export default function GlobalError({
             sx={{
               position: 'relative',
               pt: 28,
-              height: '100vh',
+              minHeight: '100vh',
+              // room for the fixed footer below (about 65px)
+              pb: 12,
             }}
           >
             <Stack
@@ -60,7 +54,8 @@ export default function GlobalError({
 
             <Box
               sx={{
-                height: 40,
+                // the footer is taller than 40px; a fixed height cut off its last row
+                minHeight: 40,
                 position: 'fixed',
                 bottom: 0,
                 left: 0,
@@ -68,7 +63,11 @@ export default function GlobalError({
                 zIndex: 1000,
               }}
             >
-              <Footer showBrand={false} />
+              {/* replaces the root layout, so no store and no SOURCE_CODE_URL here */}
+              <Footer
+                showBrand={false}
+                sourceCodeUrl={DEFAULT_SOURCE_CODE_URL}
+              />
             </Box>
           </Box>
         </ThemeProvider>

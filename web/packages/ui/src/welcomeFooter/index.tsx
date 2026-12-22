@@ -51,6 +51,7 @@ const Footer = React.memo(
     customStyle,
     footerSetting,
     logo,
+    sourceCodeUrl,
   }: {
     mobile?: boolean;
     catalogWidth?: number;
@@ -60,6 +61,8 @@ const Footer = React.memo(
     customStyle?: CustomStyle;
     footerSetting?: FooterSetting;
     logo?: string;
+    /** Source code of this deployment (AGPL-3.0 section 13); no link when empty */
+    sourceCodeUrl?: string;
   }) => {
     const [curOverlayType, setCurOverlayType] = useState('');
     const [open, setOpen] = useState(false);
@@ -345,8 +348,28 @@ const Footer = React.memo(
                     }}
                   >
                     <Box>{decodeBase64(PROJECT_NAME)}</Box>
-                    <img src={logo} alt='PandaWiki' width={0} height={0} />
+                    {logo && (
+                      <img src={logo} alt='PandaWiki' width={0} height={0} />
+                    )}
                   </Stack>
+                </Link>
+              </Stack>
+            )}
+            {!!sourceCodeUrl && (
+              <Stack
+                direction={'row'}
+                alignItems={'center'}
+                sx={theme => ({
+                  minHeight: 40,
+                  color: alpha(theme.palette.text.primary, 0.3),
+                })}
+              >
+                <Link
+                  href={sourceCodeUrl}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                >
+                  源代码
                 </Link>
               </Stack>
             )}
@@ -773,10 +796,34 @@ const Footer = React.memo(
                           }}
                         >
                           <Box>{decodeBase64(PROJECT_NAME)}</Box>
-                          <img src={logo} alt='PandaWiki' width={0} />
+                          {logo && <img src={logo} alt='PandaWiki' width={0} />}
                         </Stack>
                       </Link>
                     </Stack>
+                  </>
+                )}
+                {!!sourceCodeUrl && (
+                  <>
+                    {(footerSetting?.corp_name ||
+                      footerSetting?.icp ||
+                      customStyle?.show_brand_info !== false) && (
+                      <Divider
+                        orientation='vertical'
+                        sx={theme => ({
+                          mx: 0.5,
+                          height: 16,
+                          borderColor: alpha(theme.palette.text.primary, 0.1),
+                        })}
+                      />
+                    )}
+                    <Link
+                      href={sourceCodeUrl}
+                      target='_blank'
+                      rel='noopener noreferrer'
+                      sx={{ '&:hover': { color: 'primary.main' } }}
+                    >
+                      源代码
+                    </Link>
                   </>
                 )}
               </Stack>

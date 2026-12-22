@@ -15,7 +15,9 @@ spec:
       # ACK uses Flannel here, which does not enforce NetworkPolicy, so the
       # egress rule in networkpolicy.yaml cannot stop the Next.js server from
       # reporting; resolving the host to loopback does. Browser-side reports
-      # are not affected by this (README 9).
+      # are not affected by this (README 9.3). The self-built image
+      # (ghcr.io/<owner>/panda-wiki-app) has no Sentry at all; this alias is
+      # kept so that rolling back to the official image stays safe.
       hostAliases:
         - ip: "127.0.0.1"
           hostnames: ["sentry.baizhi.cloud"]
@@ -24,6 +26,10 @@ spec:
           image: panda-wiki-app
           env:
             - {name: TARGET, value: "http://panda-wiki-api:8000"}
+            # Self-built image only: where the footer "源代码" link points
+            # (AGPL-3.0 section 13). Unset, empty or not an absolute http(s)
+            # URL = this repository.
+            # - {name: SOURCE_CODE_URL, value: "https://github.com/<owner>/PandaWiki"}
           ports:
             - {name: http, containerPort: 3010}
           readinessProbe:

@@ -284,18 +284,79 @@ func TestIntegrationNodeDraftSnapshotPolicy(t *testing.T) {
 	must(t, err)
 	_, err = f.save(t, g, "g0", f.userA, nil) // merged
 	must(t, err)
-	_, err = f.save(t, g, "g2", f.userB, nil)
+	_, err = f.repo.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: g, KBID: f.kb, Content: ptr("g1"), Force: true}, f.userA)
 	must(t, err)
 	if s := f.snaps(t, g); len(s) != 1 {
 		t.Fatalf("duplicate snapshot: %d", len(s))
 	}
+	// ... unless someone else replaces it: the snapshot records who did
+	_, err = f.save(t, g, "g2", f.userB, nil)
+	must(t, err)
+	if s := f.snaps(t, g); len(s) != 2 || s[1].Content != "g1" || s[1].OperatorID != f.userB || s[1].EditorID != f.userA {
+		t.Fatalf("replaced by another person: %+v", s)
+	}
 
-	// an empty new document has nothing to keep; folders have no draft
+	// the last editor of the title or body is the newest snapshot's
+	// operator, not nodes.editor_id (a summary or emoji save rewrites it)
+	h := f.doc(t, f.kb, "h", "h0", "html", f.userA, domain.NodeStatusUnreleased)
+	_, err = f.save(t, h, "h1", f.userA, nil)
+	must(t, err)
+	_, err = f.repo.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: h, KBID: f.kb, Summary: ptr("by B")}, f.userB)
+	must(t, err)
+	if f.node(t, h).EditorId != f.userB {
+		t.Fatal("summary save did not set editor_id (test premise)")
+	}
+	_, err = f.save(t, h, "h2", f.userA, nil)
+	must(t, err)
+	if s := f.snaps(t, h); len(s) != 1 {
+		t.Fatalf("A editing on after B's summary save: %d snapshots, want 1 (merged)", len(s))
+	}
+	// B's summary save is the last write: nodes.editor_id is B again
+	_, err = f.repo.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: h, KBID: f.kb, Summary: ptr("by B again")}, f.userB)
+	must(t, err)
+	stale := domain.NodeDraftVersion("h", "h0", "html")
+	_, err = f.save(t, h, "h3", f.userB, &stale)
+	if c := conflictOf(t, "stale save", err); c.Conflict.EditorID != f.userA || c.Conflict.EditorAccount != f.accountA {
+		t.Fatalf("conflict names %s/%s, want the body's last editor A", c.Conflict.EditorID, c.Conflict.EditorAccount)
+	}
+	// B writes the body: kept with A as its author
+	_, err = f.save(t, h, "h3", f.userB, nil)
+	must(t, err)
+	if s := f.snaps(t, h); len(s) != 2 || s[1].Content != "h2" || s[1].EditorID != f.userA {
+		t.Fatalf("snapshot of A's body: %+v", s)
+	}
+
+	// restoring twice in a row (same person and source, within the
+	// interval): both replaced drafts are kept
+	r := f.doc(t, f.kb, "r", "r0", "html", f.userA, domain.NodeStatusUnreleased)
+	_, err = f.save(t, r, "r1", f.userA, nil)
+	must(t, err)
+	r0 := f.snaps(t, r)[0].ID
+	_, err = f.repo.RestoreNodeDraftSnapshot(ctx, &domain.NodeDraftRestore{KBID: f.kb, NodeID: r, SnapshotID: r0, UserID: f.userA, BaseVersion: f.version(t, r)})
+	must(t, err)
+	s = f.snaps(t, r)
+	if len(s) != 2 || s[1].Content != "r1" {
+		t.Fatalf("first restore: %+v", s)
+	}
+	_, err = f.repo.RestoreNodeDraftSnapshot(ctx, &domain.NodeDraftRestore{KBID: f.kb, NodeID: r, SnapshotID: s[1].ID, UserID: f.userA, BaseVersion: f.version(t, r)})
+	must(t, err)
+	if s := f.snaps(t, r); len(s) != 3 || s[2].Content != "r0" || s[2].Source != domain.NodeDraftSourceRestore {
+		t.Fatalf("second restore: %+v", s)
+	}
+
+	// an empty new document has nothing to keep, unless its title changes;
+	// folders have no draft
 	e := f.doc(t, f.kb, "e", "", "html", f.userA, domain.NodeStatusUnreleased)
 	_, err = f.save(t, e, "first text", f.userB, nil)
 	must(t, err)
 	if s := f.snaps(t, e); len(s) != 0 {
 		t.Fatalf("empty document kept: %d", len(s))
+	}
+	et := f.doc(t, f.kb, "old title", "", "html", f.userA, domain.NodeStatusUnreleased)
+	_, err = f.repo.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: et, KBID: f.kb, Name: ptr("new title")}, f.userA)
+	must(t, err)
+	if s := f.snaps(t, et); len(s) != 1 || s[0].Name != "old title" || s[0].Content != "" {
+		t.Fatalf("title change of an empty document: %+v", s)
 	}
 	folder := f.treeFixture.node(t, f.kb, "", domain.NodeTypeFolder)
 	_, err = f.repo.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: folder, KBID: f.kb, Name: ptr("renamed")}, f.userB)
@@ -533,7 +594,8 @@ func TestIntegrationUpdateNodeDraft(t *testing.T) {
 	}
 }
 
-// Deleting documents or a knowledge base deletes their snapshots.
+// Deleting documents or a knowledge base deletes their snapshots in the
+// background: the delete does not wait, and the batches are paused.
 func TestIntegrationNodeDraftSnapshotsDeletedWithNodes(t *testing.T) {
 	f := newDraftFixture(t)
 	ctx := context.Background()
@@ -545,8 +607,29 @@ func TestIntegrationNodeDraftSnapshotsDeletedWithNodes(t *testing.T) {
 		_, err := f.save(t, id, "x", f.userB, nil)
 		must(t, err)
 	}
-	_, err := f.repo.Delete(ctx, f.kb, []string{folder})
-	must(t, err)
+
+	// the delete returns while the cleanup has not run yet
+	release := make(chan struct{})
+	nodeDraftCleanupHook = func() { <-release }
+	t.Cleanup(func() { nodeDraftCleanupHook = nil })
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.repo.Delete(ctx, f.kb, []string{folder})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		must(t, err)
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the delete waited for the snapshot cleanup")
+	}
+	if s := f.snaps(t, inFolder); len(s) != 1 {
+		t.Fatalf("snapshots before the background cleanup: %d", len(s))
+	}
+	close(release)
+	draftSnapshotCleanups.Wait()
+	nodeDraftCleanupHook = nil
 	if s := f.snaps(t, inFolder); len(s) != 0 {
 		t.Fatalf("snapshots of a deleted document: %d", len(s))
 	}
@@ -554,12 +637,24 @@ func TestIntegrationNodeDraftSnapshotsDeletedWithNodes(t *testing.T) {
 		t.Fatalf("snapshots of another document: %d", len(s))
 	}
 
+	// a knowledge base: batches of draftSnapshotDeleteRows, paused
 	sock, _ := fakeCaddyAdmin(t)
 	kbRepo := &KnowledgeBaseRepository{db: f.db, config: &config.Config{CaddyAPI: sock}, logger: &log.Logger{Logger: slog.Default()}}
 	doomed := newTreeKB(t, f.db)
 	gone := f.doc(t, doomed, "c", "c0", "html", f.userA, domain.NodeStatusUnreleased)
-	must(t, f.db.Create(&domain.NodeDraftSnapshot{KBID: doomed, NodeID: gone, Content: "c", ContentSize: 1, Version: "v", Source: domain.NodeDraftSourceAdmin, CreatedAt: time.Now()}).Error)
+	for i := 0; i < 2*draftSnapshotDeleteRows+1; i++ {
+		must(t, f.db.Create(&domain.NodeDraftSnapshot{KBID: doomed, NodeID: gone, Content: "c", ContentSize: 1, Version: "v", Source: domain.NodeDraftSourceAdmin, CreatedAt: time.Now()}).Error)
+	}
+	pause := draftSnapshotCleanupPause
+	draftSnapshotCleanupPause = 300 * time.Millisecond
+	t.Cleanup(func() { draftSnapshotCleanupPause = pause })
+	start := time.Now()
 	must(t, kbRepo.DeleteKnowledgeBase(ctx, doomed))
+	draftSnapshotCleanups.Wait()
+	// three batches, each followed by a pause
+	if elapsed := time.Since(start); elapsed < 2*draftSnapshotCleanupPause {
+		t.Fatalf("cleanup of 3 batches took %v: not paused", elapsed)
+	}
 	var left int64
 	must(t, f.db.Model(&domain.NodeDraftSnapshot{}).Where("kb_id = ?", doomed).Count(&left).Error)
 	if left != 0 {
@@ -567,5 +662,91 @@ func TestIntegrationNodeDraftSnapshotsDeletedWithNodes(t *testing.T) {
 	}
 	if s := f.snaps(t, kept); len(s) != 1 {
 		t.Fatalf("snapshots of another knowledge base: %d", len(s))
+	}
+}
+
+// The daily job deletes snapshots whose node is gone (a cleanup after a
+// delete that did not finish), and keeps the others.
+func TestIntegrationDeleteOrphanNodeDraftSnapshots(t *testing.T) {
+	f := newDraftFixture(t)
+	ctx := context.Background()
+	live := f.doc(t, f.kb, "a", "a0", "html", f.userA, domain.NodeStatusUnreleased)
+	otherKB := newTreeKB(t, f.db)
+	snap := func(kb, node string) int64 {
+		t.Helper()
+		s := &domain.NodeDraftSnapshot{KBID: kb, NodeID: node, Content: "c", ContentSize: 1, Version: "v", Source: domain.NodeDraftSourceAdmin, CreatedAt: time.Now()}
+		must(t, f.db.Create(s).Error)
+		return s.ID
+	}
+	keep := snap(f.kb, live)
+	gone := snap(f.kb, uuid.NewString())
+	wrongKB := snap(otherKB, live)
+	n, err := f.repo.DeleteOrphanNodeDraftSnapshots(ctx, 0, 0)
+	must(t, err)
+	if n < 2 {
+		t.Fatalf("deleted %d", n)
+	}
+	var ids []int64
+	must(t, f.db.Model(&domain.NodeDraftSnapshot{}).Where("id IN ?", []int64{keep, gone, wrongKB}).Pluck("id", &ids).Error)
+	if len(ids) != 1 || ids[0] != keep {
+		t.Fatalf("left %v, want only %d", ids, keep)
+	}
+}
+
+// Restoring a published version (the release history's "restore") works like
+// a snapshot restore: version checked, the replaced draft always kept, only
+// the draft changes, and only releases of this node of this knowledge base.
+func TestIntegrationRestoreNodeDraftFromRelease(t *testing.T) {
+	f := newDraftFixture(t)
+	ctx := context.Background()
+	d := f.doc(t, f.kb, "标题", "v0", "html", f.userA, domain.NodeStatusPublished)
+	release := func(node, kb, name, content, contentType string) string {
+		t.Helper()
+		id := uuid.NewString()
+		must(t, f.db.Create(&domain.NodeRelease{ID: id, KBID: kb, NodeID: node, Name: name, Content: content,
+			Meta: domain.NodeMeta{ContentType: contentType}, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+		t.Cleanup(func() { f.db.Where("id = ?", id).Delete(&domain.NodeRelease{}) })
+		return id
+	}
+	rel := release(d, f.kb, "发布标题", "# released", "md")
+	other := f.doc(t, f.kb, "o", "o0", "html", f.userA, domain.NodeStatusUnreleased)
+	otherRel := release(other, f.kb, "o", "o", "html")
+
+	// the same person's recent edits: a plain save would merge, the restore
+	// keeps the replaced draft anyway
+	_, err := f.save(t, d, "v1", f.userA, nil)
+	must(t, err)
+	_, err = f.save(t, d, "v2", f.userA, nil)
+	must(t, err)
+	if s := f.snaps(t, d); len(s) != 1 {
+		t.Fatalf("premise: %d snapshots", len(s))
+	}
+	restore := func(r domain.NodeDraftReleaseRestore) (*domain.NodeDraftWriteResult, error) {
+		return f.repo.RestoreNodeDraftFromRelease(ctx, &r)
+	}
+	base := f.version(t, d)
+	_, err = restore(domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: d, ReleaseID: rel, UserID: f.userA, BaseVersion: domain.NodeDraftVersion("标题", "v1", "html")})
+	wantConflict(t, "stale base", err)
+	if _, err := restore(domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: d, ReleaseID: rel, UserID: f.userA}); !errors.Is(err, domain.ErrNodeDraftBaseVersionRequired) {
+		t.Fatalf("without base: %v", err)
+	}
+	if _, err := restore(domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: d, ReleaseID: otherRel, UserID: f.userA, BaseVersion: base}); !errors.Is(err, domain.ErrNodeReleaseNotFound) {
+		t.Fatalf("another node's release: %v", err)
+	}
+	if _, err := restore(domain.NodeDraftReleaseRestore{KBID: newTreeKB(t, f.db), NodeID: d, ReleaseID: rel, UserID: f.userA, BaseVersion: base}); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("via another knowledge base: %v", err)
+	}
+	before := f.node(t, d)
+	res, err := restore(domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: d, ReleaseID: rel, UserID: f.userA, BaseVersion: base})
+	must(t, err)
+	after := f.node(t, d)
+	if after.Name != "发布标题" || after.Content != "# released" || after.Meta.ContentType != "md" || after.Status != domain.NodeStatusDraft ||
+		after.Meta.Summary != before.Meta.Summary || after.Meta.Emoji != before.Meta.Emoji || after.Position != before.Position || after.NavId != before.NavId ||
+		res.Version != domain.NodeDraftVersion("发布标题", "# released", "md") {
+		t.Fatalf("restored %+v (result %+v)", after, res)
+	}
+	s := f.snaps(t, d)
+	if len(s) != 2 || s[1].Content != "v2" || s[1].Source != domain.NodeDraftSourceRestore || res.SnapshotID != s[1].ID {
+		t.Fatalf("v2 not kept: %+v", s)
 	}
 }

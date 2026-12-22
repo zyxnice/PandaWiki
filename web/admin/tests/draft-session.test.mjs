@@ -1,0 +1,660 @@
+// Unsaved changes of the editor: local backup (src/utils/draftBackup.ts),
+// save failures and retries (src/utils/draftSession.ts), the expired login
+// (src/utils/authRedirect.ts) and leaving the document
+// (src/utils/draftLeave.ts). Run: pnpm test (modules are loaded through
+// Vite, as in request-errors.test.mjs).
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let vite;
+let backupMod;
+let saverMod;
+let sessionMod;
+let leaveMod;
+let auth;
+const removed = [];
+
+before(async () => {
+  globalThis.window = { __BASENAME__: '', location: { href: '' } };
+  globalThis.localStorage = {
+    getItem: () => 'token',
+    removeItem: key => removed.push(key),
+  };
+  vite = await createServer({
+    root,
+    configFile: false,
+    logLevel: 'error',
+    appType: 'custom',
+    server: { middlewareMode: true, hmr: false, ws: false },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    resolve: {
+      alias: [
+        {
+          find: /^@ctzhian\/ui$/,
+          replacement: path.join(root, 'tests/ui-stub.mjs'),
+        },
+        { find: /^@\//, replacement: path.join(root, 'src') + '/' },
+      ],
+    },
+  });
+  backupMod = await vite.ssrLoadModule('/src/utils/draftBackup.ts');
+  saverMod = await vite.ssrLoadModule('/src/utils/draftSaver.ts');
+  sessionMod = await vite.ssrLoadModule('/src/utils/draftSession.ts');
+  leaveMod = await vite.ssrLoadModule('/src/utils/draftLeave.ts');
+  auth = await vite.ssrLoadModule('/src/utils/authRedirect.ts');
+});
+
+after(async () => {
+  await vite?.close();
+});
+
+beforeEach(() => {
+  auth.resetLoginRedirect();
+  window.location.href = '';
+  removed.length = 0;
+});
+
+const tick = () => new Promise(r => setTimeout(r, 0));
+const settle = async (n = 5) => {
+  for (let i = 0; i < n; i++) await tick();
+};
+
+// timers driven by the test
+const fakeTimers = () => {
+  let now = 1_000_000;
+  let seq = 0;
+  const pending = new Map();
+  return {
+    pending,
+    setTimeout: (fn, ms) => {
+      const id = ++seq;
+      pending.set(id, { fn, at: now + ms });
+      return id;
+    },
+    clearTimeout: id => pending.delete(id),
+    now: () => now,
+    /** moves the clock and runs what is due */
+    async advance(ms) {
+      now += ms;
+      for (const [id, t] of [...pending]) {
+        if (t.at <= now) {
+          pending.delete(id);
+          t.fn();
+        }
+      }
+      await settle();
+    },
+  };
+};
+
+const conflictOf = current => ({
+  success: false,
+  code: 40009,
+  message: '文档已被其他人修改',
+  data: {
+    current_version: current,
+    editor_id: 'u2',
+    editor_account: 'li',
+    updated_at: '2026-12-22T10:00:00Z',
+  },
+});
+
+// a backend whose answer to the next saves can be set: 'ok', 401, 503,
+// 'network' (no response), 500, or 'conflict'
+const fakeBackend = () => {
+  const be = { version: 'v0', n: 0, sent: [], answer: 'ok' };
+  be.put = async req => {
+    be.sent.push(req);
+    await tick();
+    const a = be.answer;
+    if (a === 'network') throw undefined;
+    if (typeof a === 'number') {
+      if (a === 401) auth.redirectToLogin();
+      throw { status: a, data: { message: 'x' } };
+    }
+    if (
+      a === 'conflict' ||
+      (req.base_version && req.base_version !== be.version)
+    ) {
+      throw conflictOf(be.version);
+    }
+    be.version = `v${++be.n}`;
+    return { version: be.version, changed: true };
+  };
+  return be;
+};
+
+// an editor: title and body, and what was saved last
+const fakeEditor = (name = 't', content = 'a') => {
+  const ed = { name, content, saved: { name, content } };
+  ed.getDraft = () => ({ name: ed.name, content: ed.content });
+  ed.isDirty = () =>
+    ed.name !== ed.saved.name || ed.content !== ed.saved.content;
+  ed.onSaved = d => {
+    ed.saved = { ...d };
+  };
+  return ed;
+};
+
+const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
+  const be = fakeBackend();
+  be.answer = answer;
+  const conflicts = [];
+  const saver = saverMod.createDraftSaver({
+    put: be.put,
+    onConflict: p => conflicts.push(p),
+  });
+  saver.setVersion('n1', 'v0');
+  const mem = store ?? backupMod.createMemoryBackupStore();
+  const timers = fakeTimers();
+  const backup = backupMod.createDraftBackup({ store: mem, now: timers.now });
+  const ed = fakeEditor();
+  const states = [];
+  const session = sessionMod.createDraftSession({
+    userId: user,
+    kbId: 'kb',
+    nodeId: 'n1',
+    contentType: 'html',
+    saver,
+    backup,
+    getDraft: ed.getDraft,
+    isDirty: ed.isDirty,
+    onSaved: ed.onSaved,
+    onState: s => states.push(s),
+    onBeforeLoginRedirect: auth.onBeforeLoginRedirect,
+    timers,
+    backupDelay: 1000,
+    retryDelays: [5000, 15000],
+  });
+  const key = { userId: user, kbId: 'kb', nodeId: 'n1' };
+  return {
+    be,
+    saver,
+    mem,
+    backup,
+    timers,
+    ed,
+    session,
+    states,
+    key,
+    conflicts,
+  };
+};
+
+// local backup ---------------------------------------------------------------
+
+test('backup: kept per user, knowledge base and document; others never see it', async () => {
+  const store = backupMod.createMemoryBackupStore();
+  const b = backupMod.createDraftBackup({ store });
+  const w = {
+    kbId: 'kb',
+    nodeId: 'n1',
+    name: 't',
+    contentType: 'html',
+    baseVersion: 'v0',
+  };
+  assert.equal(
+    (await b.write({ ...w, userId: 'alice', content: 'A' })).ok,
+    true,
+  );
+  assert.equal((await b.write({ ...w, userId: 'bob', content: 'B' })).ok, true);
+  assert.equal(
+    (await b.write({ ...w, userId: 'alice', kbId: 'kb2', content: 'A2' })).ok,
+    true,
+  );
+
+  assert.equal(
+    (await b.read({ userId: 'alice', kbId: 'kb', nodeId: 'n1' })).content,
+    'A',
+  );
+  assert.equal(
+    (await b.read({ userId: 'bob', kbId: 'kb', nodeId: 'n1' })).content,
+    'B',
+  );
+  assert.equal(
+    await b.read({ userId: 'carol', kbId: 'kb', nodeId: 'n1' }),
+    null,
+  );
+  assert.equal(await b.read({ userId: '', kbId: 'kb', nodeId: 'n1' }), null);
+  assert.deepEqual((await b.listForUser('alice')).map(x => x.content).sort(), [
+    'A',
+    'A2',
+  ]);
+  assert.deepEqual(await b.listForUser('carol'), []);
+  assert.deepEqual(await b.listForUser(''), []);
+
+  await b.removeForUser('alice');
+  assert.deepEqual(await b.listForUser('alice'), []);
+  assert.equal((await b.listForUser('bob')).length, 1);
+});
+
+test('backup: dropped after 7 days', async () => {
+  let now = 0;
+  const store = backupMod.createMemoryBackupStore();
+  const b = backupMod.createDraftBackup({ store, now: () => now });
+  const k = { userId: 'u', kbId: 'kb', nodeId: 'n' };
+  await b.write({
+    ...k,
+    name: 't',
+    content: 'x',
+    contentType: '',
+    baseVersion: '',
+  });
+  await b.write({
+    ...k,
+    nodeId: 'm',
+    name: 't',
+    content: 'y',
+    contentType: '',
+    baseVersion: '',
+  });
+  now = backupMod.BACKUP_MAX_AGE;
+  assert.ok(await b.read(k));
+  now = backupMod.BACKUP_MAX_AGE + 1;
+  assert.equal(await b.read(k), null);
+  assert.equal(store.records.size, 1);
+  assert.deepEqual(await b.listForUser('u'), []);
+  assert.equal(await b.purgeExpired(), 1);
+  assert.equal(store.records.size, 0);
+});
+
+test('backup: a full or unusable storage is reported, never taken as kept', async () => {
+  const k = {
+    userId: 'u',
+    kbId: 'kb',
+    nodeId: 'n',
+    name: 't',
+    contentType: '',
+    baseVersion: '',
+  };
+  const full = backupMod.createDraftBackup({
+    store: backupMod.createMemoryBackupStore({ quota: 10 }),
+  });
+  assert.deepEqual(await full.write({ ...k, content: 'x'.repeat(50) }), {
+    ok: false,
+    reason: 'quota',
+  });
+  assert.equal(await full.read(k), null);
+  const none = backupMod.createDraftBackup({
+    store: backupMod.createIndexedDBBackupStore(undefined),
+  });
+  assert.deepEqual(await none.write({ ...k, content: 'x' }), {
+    ok: false,
+    reason: 'unavailable',
+  });
+  assert.equal(backupMod.backupFailureOf(new Error('x')), 'error');
+});
+
+test('backup: a removal after a save is not undone by a write that started before', async () => {
+  let release;
+  const store = backupMod.createMemoryBackupStore();
+  const slowPut = store.put;
+  store.put = async r => {
+    await new Promise(res => {
+      release = res;
+    });
+    return slowPut(r);
+  };
+  const b = backupMod.createDraftBackup({ store });
+  const k = { userId: 'u', kbId: 'kb', nodeId: 'n' };
+  const w = b.write({
+    ...k,
+    name: 't',
+    content: 'x',
+    contentType: '',
+    baseVersion: '',
+  });
+  const r = b.remove(k);
+  await tick();
+  release();
+  await w;
+  await r;
+  assert.equal(store.records.size, 0);
+});
+
+// failures of saves -------------------------------------------------------------
+
+test('saver: failures say why; after a 401 nothing is sent any more', async () => {
+  assert.equal(saverMod.failureOf(undefined), 'unavailable');
+  assert.equal(saverMod.failureOf({ status: 503 }), 'unavailable');
+  assert.equal(saverMod.failureOf({ status: 502 }), 'unavailable');
+  assert.equal(saverMod.failureOf({ status: 504 }), 'unavailable');
+  assert.equal(saverMod.failureOf({ status: 401 }), 'unauthorized');
+  assert.equal(saverMod.failureOf({ status: 500 }), 'error');
+  assert.equal(saverMod.failureOf({ success: false, code: 400 }), 'error');
+
+  const be = fakeBackend();
+  be.answer = 401;
+  const saver = saverMod.createDraftSaver({
+    put: be.put,
+    onConflict: () => {},
+  });
+  saver.setVersion('n1', 'v0');
+  const r = await saver.save({ nodeId: 'n1', kbId: 'kb' }, { content: 'x' });
+  assert.equal(r.status, 'failed');
+  assert.equal(r.failure, 'unauthorized');
+  assert.equal(saver.isHalted(), true);
+  be.answer = 'ok';
+  for (const p of [
+    saver.save({ nodeId: 'n1', kbId: 'kb' }, { content: 'y' }),
+    saver.saveMeta({ nodeId: 'n1', kbId: 'kb' }, { summary: 's' }),
+    saver.save({ nodeId: 'n2', kbId: 'kb' }, { content: 'z' }),
+  ]) {
+    const res = await p;
+    assert.equal(res.status, 'failed');
+    assert.equal(res.failure, 'unauthorized');
+  }
+  assert.equal(be.sent.length, 1);
+});
+
+// the editor's session -----------------------------------------------------------
+
+test('session: unsaved changes are backed up (throttled) and the backup goes when saved', async () => {
+  const s = setup();
+  s.ed.content = 'b';
+  s.session.changed();
+  s.session.changed();
+  s.ed.content = 'bc';
+  s.session.changed();
+  assert.equal(s.mem.records.size, 0);
+  await s.timers.advance(1000);
+  const kept = await s.backup.read(s.key);
+  assert.equal(kept.content, 'bc');
+  assert.equal(kept.baseVersion, 'v0');
+  assert.equal(kept.contentType, 'html');
+  assert.equal(s.session.getState().backup, 'saved');
+
+  const r = await s.session.save();
+  assert.equal(r.status, 'saved');
+  await settle();
+  assert.equal(s.mem.records.size, 0);
+  assert.equal(s.session.getState().backup, 'none');
+  assert.equal(s.ed.isDirty(), false);
+});
+
+test('session: typing on while saving keeps the backup of the newer text', async () => {
+  const s = setup();
+  s.ed.content = 'b';
+  const saving = s.session.save();
+  s.ed.content = 'bc'; // typed while the request runs
+  s.session.changed();
+  await saving;
+  await s.timers.advance(1000);
+  assert.equal((await s.backup.read(s.key)).content, 'bc');
+});
+
+test('session: a failed backup write is reported', async () => {
+  const s = setup({ store: backupMod.createMemoryBackupStore({ quota: 3 }) });
+  s.ed.content = 'much more than three';
+  s.session.changed();
+  await s.timers.advance(1000);
+  assert.equal(s.session.getState().backup, 'failed');
+  assert.equal(s.session.getState().backupFailure, 'quota');
+  assert.equal(s.mem.records.size, 0);
+});
+
+test('session: 503 / network keep the text, retry with waits and stop after the limit', async () => {
+  const s = setup({ answer: 503 });
+  s.ed.content = 'b';
+  const r = await s.session.save();
+  assert.equal(r.status, 'failed');
+  await settle();
+  let st = s.session.getState();
+  assert.equal(st.failure, 'unavailable');
+  assert.equal(st.retryAt, s.timers.now() + 5000);
+  assert.equal((await s.backup.read(s.key)).content, 'b');
+  assert.equal(s.be.sent.length, 1);
+
+  await s.timers.advance(4999);
+  assert.equal(s.be.sent.length, 1);
+  s.be.answer = 'network';
+  await s.timers.advance(1);
+  assert.equal(s.be.sent.length, 2);
+  st = s.session.getState();
+  assert.equal(st.retryAt, s.timers.now() + 15000);
+
+  await s.timers.advance(15000);
+  assert.equal(s.be.sent.length, 3);
+  st = s.session.getState();
+  assert.equal(st.retryAt, null);
+  assert.equal(st.retriesExhausted, true);
+  // no more automatic retries
+  await s.timers.advance(10 * 60 * 1000);
+  assert.equal(s.be.sent.length, 3);
+  assert.equal(s.ed.isDirty(), true);
+  assert.equal((await s.backup.read(s.key)).content, 'b');
+
+  // back online: saved, backup gone
+  s.be.answer = 'ok';
+  s.session.online();
+  await settle();
+  assert.equal(s.be.sent.length, 4);
+  st = s.session.getState();
+  assert.equal(st.failure, null);
+  assert.equal(st.retriesExhausted, false);
+  assert.equal(s.ed.isDirty(), false);
+  assert.equal(s.mem.records.size, 0);
+});
+
+test('session: other errors are not retried automatically', async () => {
+  const s = setup({ answer: 500 });
+  s.ed.content = 'b';
+  await s.session.save();
+  await settle();
+  assert.equal(s.session.getState().failure, 'error');
+  assert.equal(s.session.getState().retryAt, null);
+  await s.timers.advance(10 * 60 * 1000);
+  assert.equal(s.be.sent.length, 1);
+  assert.equal((await s.backup.read(s.key)).content, 'b');
+});
+
+test('session: a 401 writes the backup before the one login redirect, then saves nothing', async () => {
+  const s = setup({ answer: 401 });
+  // the backup write is slow: the redirect waits for it
+  const put = s.mem.put;
+  const hrefAtWrite = [];
+  s.mem.put = async r => {
+    await new Promise(res => setTimeout(res, 20));
+    await put(r);
+    hrefAtWrite.push(window.location.href);
+  };
+  s.ed.content = 'mine';
+  const r = await s.session.save();
+  assert.equal(r.failure, 'unauthorized');
+  await new Promise(res => setTimeout(res, 60));
+  // kept before navigating
+  assert.equal(hrefAtWrite[0], '');
+  assert.match(window.location.href, /\/login$/);
+  assert.deepEqual(removed, ['panda_wiki_token']);
+
+  // what used to loop (H2): more saves, retries, leave checks, other 401s
+  window.location.href = '';
+  for (let i = 0; i < 5; i++) await s.session.save();
+  s.session.online();
+  await s.timers.advance(10 * 60 * 1000);
+  await auth.redirectToLogin();
+  assert.equal(s.be.sent.length, 1);
+  assert.equal(window.location.href, '');
+  assert.deepEqual(removed, ['panda_wiki_token']);
+  assert.equal(s.session.getState().retryAt, null);
+  assert.equal(auth.isRedirectingToLogin(), true);
+
+  // after logging in again (same user, new page): the text is there
+  const again = backupMod.createDraftBackup({
+    store: s.mem,
+    now: s.timers.now,
+  });
+  assert.equal((await again.read(s.key)).content, 'mine');
+});
+
+test('login redirect: a stuck hook does not keep the user on the page', async () => {
+  auth.onBeforeLoginRedirect(() => new Promise(() => {}));
+  const started = Date.now();
+  await auth.redirectToLogin();
+  assert.ok(Date.now() - started >= auth.LOGIN_REDIRECT_HOOK_TIMEOUT - 50);
+  assert.match(window.location.href, /\/login$/);
+});
+
+test('session: a refused save keeps the text in the backup until the user decides', async () => {
+  const s = setup({ answer: 'conflict' });
+  s.ed.content = 'mine';
+  const r = await s.session.save();
+  assert.equal(r.status, 'conflict');
+  await settle();
+  assert.equal(s.session.getState().conflict, true);
+  assert.equal(s.conflicts.length, 1);
+  assert.equal((await s.backup.read(s.key)).content, 'mine');
+  // a refresh now: the backup is still there for the next page
+  const next = backupMod.createDraftBackup({ store: s.mem, now: s.timers.now });
+  assert.equal((await next.read(s.key)).content, 'mine');
+
+  await s.session.discard();
+  assert.equal(s.mem.records.size, 0);
+  assert.equal(s.saver.conflictOf('n1'), undefined);
+});
+
+test('session: leaving without the check (browser back) backs up and saves once', async () => {
+  const s = setup({ answer: 503 });
+  s.ed.content = 'mine';
+  await s.session.leave();
+  assert.equal(s.be.sent.length, 1);
+  assert.equal((await s.backup.read(s.key)).content, 'mine');
+  // no retries once the editor is gone
+  await s.timers.advance(10 * 60 * 1000);
+  assert.equal(s.be.sent.length, 1);
+
+  const ok = setup();
+  ok.ed.content = 'mine';
+  await ok.session.leave();
+  assert.equal(ok.be.sent.length, 1);
+  assert.equal(ok.mem.records.size, 0);
+
+  const clean = setup();
+  await clean.session.leave();
+  assert.equal(clean.be.sent.length, 0);
+});
+
+// leaving the document -----------------------------------------------------------
+
+const leaveSetup = answer => {
+  const s = setup({ answer });
+  const blocks = [];
+  let leftTo = null;
+  const guard = leaveMod.createLeaveGuard({
+    current: () => ({
+      isDirty: s.ed.isDirty,
+      hasConflict: () => !!s.saver.conflictOf('n1'),
+      save: s.session.save,
+      discard: s.session.discard,
+    }),
+    onBlocked: (block, choice) => blocks.push({ block, choice }),
+  });
+  const go = to => () => {
+    leftTo = to;
+  };
+  return { ...s, guard, blocks, go, left: () => leftTo };
+};
+
+test('leave: nothing unsaved leaves at once, without a request', async () => {
+  const l = leaveSetup();
+  assert.equal(await l.guard.request(l.go('B')), 'left');
+  assert.equal(l.left(), 'B');
+  assert.equal(l.be.sent.length, 0);
+  const none = leaveMod.createLeaveGuard({
+    current: () => null,
+    onBlocked: assert.fail,
+  });
+  let went = false;
+  assert.equal(await none.request(() => (went = true)), 'left');
+  assert.equal(went, true);
+});
+
+test('leave: unsaved changes are saved first, then it leaves', async () => {
+  const l = leaveSetup();
+  l.ed.content = 'mine';
+  assert.equal(await l.guard.request(l.go('B')), 'left');
+  assert.equal(l.left(), 'B');
+  assert.equal(l.be.sent.length, 1);
+  assert.equal(l.be.sent[0].content, 'mine');
+  assert.equal(l.ed.isDirty(), false);
+});
+
+test('leave: a failed save stays on the page; retry leaves once it works (H1)', async () => {
+  for (const answer of [503, 'network', 500]) {
+    const l = leaveSetup(answer);
+    l.ed.content = 'mine';
+    assert.equal(await l.guard.request(l.go('B')), 'blocked');
+    assert.equal(l.left(), null);
+    assert.equal(l.ed.content, 'mine');
+    assert.equal(l.blocks.length, 1);
+    assert.equal(l.blocks[0].block.kind, 'failed');
+    assert.equal(
+      l.blocks[0].block.failure,
+      answer === 500 ? 'error' : 'unavailable',
+    );
+    await settle();
+    assert.equal((await l.backup.read(l.key)).content, 'mine');
+
+    // retry, still failing: still here
+    assert.equal(await l.blocks[0].choice.retry(), 'blocked');
+    assert.equal(l.left(), null);
+    // retry once the server is back: saved and left, backup gone
+    l.be.answer = 'ok';
+    assert.equal(await l.blocks[0].choice.retry(), 'left');
+    assert.equal(l.left(), 'B');
+    await settle();
+    assert.equal(l.mem.records.size, 0);
+  }
+});
+
+test('leave: giving up the changes leaves without saving and drops the backup', async () => {
+  const l = leaveSetup(503);
+  l.ed.content = 'mine';
+  await l.guard.request(l.go('B'));
+  await settle();
+  assert.equal(l.mem.records.size, 1);
+  await l.blocks[0].choice.discardAndLeave();
+  assert.equal(l.left(), 'B');
+  assert.equal(l.mem.records.size, 0);
+  // the editor going away saves nothing more
+  await l.session.leave();
+  assert.equal(l.be.sent.length, 1);
+});
+
+test('leave: a refused save or a waiting conflict stays on the page', async () => {
+  const l = leaveSetup('conflict');
+  l.ed.content = 'mine';
+  assert.equal(await l.guard.request(l.go('B')), 'blocked');
+  assert.equal(l.blocks[0].block.kind, 'conflict');
+  assert.equal(l.left(), null);
+  // asked again: no second refused request, the conflict is still waiting
+  l.be.answer = 'ok';
+  assert.equal(await l.guard.request(l.go('C')), 'blocked');
+  assert.equal(l.blocks[1].block.kind, 'conflict');
+  assert.equal(l.be.sent.length, 1);
+  assert.equal(l.left(), null);
+});
+
+test('leave: after a 401 nothing more happens (the login redirect runs)', async () => {
+  const l = leaveSetup(401);
+  l.ed.content = 'mine';
+  assert.equal(await l.guard.request(l.go('B')), 'halted');
+  assert.equal(l.left(), null);
+  assert.equal(l.blocks.length, 0);
+  assert.equal(await l.guard.request(l.go('B')), 'halted');
+  assert.equal(l.be.sent.length, 1);
+});
+
+test('leave: a second click while saving does not start another save', async () => {
+  const l = leaveSetup();
+  l.ed.content = 'mine';
+  const first = l.guard.request(l.go('B'));
+  assert.equal(await l.guard.request(l.go('C')), 'busy');
+  assert.equal(await first, 'left');
+  assert.equal(l.left(), 'B');
+  assert.equal(l.be.sent.length, 1);
+});

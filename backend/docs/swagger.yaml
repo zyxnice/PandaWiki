@@ -3536,6 +3536,26 @@ definitions:
           (domain.NodeDraftVersion); send it back as base_version when saving
         type: string
     type: object
+  v1.NodeDraftReleaseRestoreReq:
+    properties:
+      base_version:
+        description: |-
+          BaseVersion: the draft version the caller last read; the restore is
+          refused with a conflict when the draft changed since
+        type: string
+      kb_id:
+        type: string
+      node_id:
+        type: string
+      release_id:
+        description: 'ReleaseID: id of the published version (node release) to restore'
+        type: string
+    required:
+    - base_version
+    - kb_id
+    - node_id
+    - release_id
+    type: object
   v1.NodeDraftSnapshotRestoreReq:
     properties:
       base_version:
@@ -5418,6 +5438,40 @@ paths:
       security:
       - bearerAuth: []
       summary: Update Node Detail
+      tags:
+      - node
+  /api/v1/node/draft/release/restore:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Copies the title, body and content type of a published version of the
+        document (node release) into its draft, like a draft snapshot restore:
+        nothing is published, the current draft is kept as a snapshot first, and
+        the restore is refused with code 40009 (data=v1.NodeDraftConflictResp)
+        when the draft is no longer base_version.
+      parameters:
+      - description: restore
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.NodeDraftReleaseRestoreReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.NodeDraftSnapshotRestoreResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: Restore a published version into the draft
       tags:
       - node
   /api/v1/node/draft/snapshot/detail:

@@ -19,6 +19,7 @@ import type {
 } from "axios";
 import axios from "axios";
 import { businessErrorToastText, errorToastText } from "@/request/httpError";
+import { redirectToLogin as redirectToLoginOnce } from "@/utils/authRedirect";
 
 export type QueryParamsType = Record<string | number, any>;
 
@@ -109,8 +110,8 @@ export class HttpClient<SecurityDataType = unknown> {
       },
       (error) => {
         if (error.response?.status === 401) {
-          window.location.href = window.__BASENAME__ + "/login";
-          localStorage.removeItem("panda_wiki_token");
+          // once, after the editor kept what is not saved (utils/authRedirect)
+          redirectToLoginOnce();
         }
         const text = errorToastText(error);
         if (text) {

@@ -1,8 +1,17 @@
 import { getApiV1KnowledgeBaseDetail } from '@/request/KnowledgeBase';
 import { useAppSelector, useAppDispatch } from '@/store';
 import { setKbDetail } from '@/store/slices/config';
+import { DraftBackup, getBrowserDraftBackup } from '@/utils/draftBackup';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
-import { Button, IconButton, Stack, Tooltip } from '@mui/material';
+import {
+  Box,
+  Button,
+  Checkbox,
+  FormControlLabel,
+  IconButton,
+  Stack,
+  Tooltip,
+} from '@mui/material';
 import { message, Modal } from '@ctzhian/ui';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -12,10 +21,22 @@ import { IconDengchu } from '@panda-wiki/icons';
 
 const Header = () => {
   const navigate = useNavigate();
-  const { kb_id } = useAppSelector(state => state.config);
+  const { kb_id, user } = useAppSelector(state => state.config);
   const dispatch = useAppDispatch();
   const [wikiUrl, setWikiUrl] = useState<string>('');
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  // documents with changes of this user never saved, kept in this browser
+  const [unsavedBackups, setUnsavedBackups] = useState<DraftBackup[]>([]);
+  const [clearBackups, setClearBackups] = useState(false);
+
+  useEffect(() => {
+    if (!logoutConfirmOpen) return;
+    setClearBackups(false);
+    getBrowserDraftBackup()
+      .listForUser(user?.id || '')
+      .then(setUnsavedBackups)
+      .catch(() => setUnsavedBackups([]));
+  }, [logoutConfirmOpen, user?.id]);
 
   useEffect(() => {
     if (kb_id) {
@@ -102,7 +123,12 @@ const Header = () => {
       <Modal
         open={logoutConfirmOpen}
         onCancel={() => setLogoutConfirmOpen(false)}
-        onOk={() => {
+        onOk={async () => {
+          if (clearBackups && user?.id) {
+            await getBrowserDraftBackup()
+              .removeForUser(user.id)
+              .catch(() => undefined);
+          }
           message.success('退出登录成功，请重新登录');
           setTimeout(() => {
             localStorage.removeItem('panda_wiki_token');
@@ -129,7 +155,37 @@ const Header = () => {
           </Stack>
         }
         transitionDuration={300}
-      />
+      >
+        {unsavedBackups.length > 0 && (
+          <Box sx={{ fontSize: 14, lineHeight: 1.8 }}>
+            <Box sx={{ color: 'warning.main' }}>
+              这个浏览器里还有你 {unsavedBackups.length}{' '}
+              篇文档的修改没有保存到服务器：
+              {unsavedBackups
+                .slice(0, 3)
+                .map(b => `「${b.name || '无标题'}」`)
+                .join('、')}
+              {unsavedBackups.length > 3 ? ' 等' : ''}。
+            </Box>
+            退出后其他账号看不到这些内容；你重新登录并打开这些文档时可以恢复。
+            <FormControlLabel
+              sx={{ display: 'flex', mt: 1 }}
+              control={
+                <Checkbox
+                  size='small'
+                  checked={clearBackups}
+                  onChange={e => setClearBackups(e.target.checked)}
+                />
+              }
+              label={
+                <Box sx={{ fontSize: 14 }}>
+                  同时从这个浏览器清除（清除后无法找回）
+                </Box>
+              }
+            />
+          </Box>
+        )}
+      </Modal>
     </Stack>
   );
 };

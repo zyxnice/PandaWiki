@@ -63,7 +63,8 @@ interface CatalogProps {
   onRefresh: () => Promise<
     GithubComChaitinPandaWikiApiNodeV1NodeListGroupNavResp[]
   >;
-  onSaveCurrentDoc?: () => Promise<void>;
+  /** leaves the open document (saved first, see WrapContext.requestLeave) */
+  onLeave: (go: () => void) => void;
 }
 
 const Catalog = ({
@@ -74,7 +75,7 @@ const Catalog = ({
   nav_id,
   loading = false,
   onRefresh,
-  onSaveCurrentDoc,
+  onLeave,
 }: CatalogProps) => {
   const theme = useTheme();
   const dispatch = useAppDispatch();
@@ -119,21 +120,24 @@ const Catalog = ({
         setNavPopoverAnchor(null);
         return;
       }
-      dispatch(setNavId(targetNavId));
       setNavPopoverAnchor(null);
       const targetGroup = groups.find(g => g.nav_id === targetNavId);
       const firstDocId = getFirstDocId(targetGroup?.list);
-      if (firstDocId) {
-        if (isHistory) {
-          navigate(`/doc/editor/history/${firstDocId}`);
+      // the section changes only once the open document could be left
+      onLeave(() => {
+        dispatch(setNavId(targetNavId));
+        if (firstDocId) {
+          if (isHistory) {
+            navigate(`/doc/editor/history/${firstDocId}`);
+          } else {
+            navigate(`/doc/editor/${firstDocId}`);
+          }
         } else {
-          navigate(`/doc/editor/${firstDocId}`);
+          navigate('/doc/editor/space');
         }
-      } else {
-        navigate('/doc/editor/space');
-      }
+      });
     },
-    [nav_id, groups, dispatch, navigate, isHistory],
+    [nav_id, groups, dispatch, navigate, isHistory, onLeave],
   );
 
   const ImportContentWays = {
@@ -318,12 +322,13 @@ const Catalog = ({
             if (item.type === 1) {
               toggleFolder(item.id);
             } else {
-              // if (edited) await save(true);
-              if (isHistory) {
-                navigate(`/doc/editor/history/${item.id}`);
-              } else {
-                navigate(`/doc/editor/${item.id}`);
-              }
+              onLeave(() => {
+                if (isHistory) {
+                  navigate(`/doc/editor/history/${item.id}`);
+                } else {
+                  navigate(`/doc/editor/${item.id}`);
+                }
+              });
             }
           }}
         >
@@ -425,7 +430,7 @@ const Catalog = ({
         sx={{ p: 2 }}
         gap={1}
       >
-        <KBSwitch />
+        <KBSwitch onLeave={onLeave} />
         {data.length > 0 && (
           <Stack
             alignItems='center'
@@ -582,13 +587,15 @@ const Catalog = ({
         parentId={opraParentId}
         onCreated={async node => {
           if (node.type === 2) {
-            await onSaveCurrentDoc?.();
             await onRefresh();
-            if (isHistory) {
-              navigate(`/doc/editor/history/${node.id}`);
-            } else {
-              navigate(`/doc/editor/${node.id}`);
-            }
+            // the new document opens once the current one could be left
+            onLeave(() => {
+              if (isHistory) {
+                navigate(`/doc/editor/history/${node.id}`);
+              } else {
+                navigate(`/doc/editor/${node.id}`);
+              }
+            });
           } else {
             await onRefresh();
           }

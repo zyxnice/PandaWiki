@@ -155,6 +155,16 @@ type NodeDraftRestore struct {
 	BaseVersion string // required, as in NodeDraftWrite
 }
 
+// NodeDraftReleaseRestore restores published version ReleaseID of a node
+// (node_releases) into its draft, like a snapshot restore.
+type NodeDraftReleaseRestore struct {
+	KBID        string
+	NodeID      string
+	ReleaseID   string
+	UserID      string
+	BaseVersion string
+}
+
 // NodeDraftWriteResult describes the draft after a successful write.
 type NodeDraftWriteResult struct {
 	// Version of the draft after the write
@@ -177,6 +187,10 @@ var ErrNodeDraftBaseVersionRequired = errors.New("base_version is required")
 // ErrNodeDraftSnapshotNotFound: no such snapshot of this node of this
 // knowledge base.
 var ErrNodeDraftSnapshotNotFound = errors.New("draft snapshot not found")
+
+// ErrNodeReleaseNotFound: no such published version of this node of this
+// knowledge base.
+var ErrNodeReleaseNotFound = errors.New("node release not found")
 
 // ErrNodeDraftFolder: folders have no draft body to snapshot or restore.
 var ErrNodeDraftFolder = errors.New("folders have no draft")
@@ -207,34 +221,53 @@ func (e *NodeDraftConflictError) Is(target error) bool { return target == ErrNod
 // NodeDraftSnapshotPolicy decides whether replacing a draft takes a
 // snapshot of it. last is the node's newest snapshot (nil when it has none).
 //
-// A snapshot is taken unless the replaced draft is already the newest
-// snapshot, or the writer is merely continuing their own recent edit: same
-// person as the draft's last editor and as the newest snapshot's operator,
-// same source, and the newest snapshot is younger than
-// NodeDraftSnapshotInterval. Forced overwrites and restores always take one.
+// Every write that changes the title or body either takes a snapshot whose
+// operator is the writer, or continues the writer's own edit (the newest
+// snapshot was taken by the same person through the same source). So the
+// newest snapshot's operator is always the last person who changed the
+// draft's title or body (see NodeDraftContentEditor); nodes.editor_id is
+// not used, since summary and emoji saves rewrite it.
+//
+// A snapshot is taken unless:
+//   - the writer continues their own edit within NodeDraftSnapshotInterval
+//     (forced overwrites and restores always take one), or
+//   - the replaced draft already is the newest snapshot, taken by this writer
+//     through this source, or
+//   - there is nothing worth keeping: the node has no snapshot yet, its body
+//     is empty and the write keeps the title.
 func NodeDraftSnapshotPolicy(cur NodeDraftSnapshotCandidate, w NodeDraftSnapshotWriter, last *NodeDraftSnapshot, now time.Time) bool {
-	if cur.Content == "" {
-		// nothing worth keeping (a new document)
+	same := last != nil && last.OperatorID == w.UserID && last.Source == w.Source
+	if same && last.Version == cur.Version {
+		// already kept, and kept by this writer
 		return false
 	}
-	if last != nil && last.Version == cur.Version {
-		// already kept
-		return false
-	}
-	if w.Force || w.Source == NodeDraftSourceRestore || last == nil {
+	if w.Force || w.Source == NodeDraftSourceRestore {
 		return true
 	}
-	if cur.EditorID != w.UserID || last.OperatorID != w.UserID || last.Source != w.Source {
+	if last == nil {
+		return cur.Content != "" || cur.Name != w.Name
+	}
+	if !same {
 		return true
 	}
 	return now.Sub(last.CreatedAt) >= NodeDraftSnapshotInterval
 }
 
+// NodeDraftContentEditor is the user who last changed the title or body of
+// a draft: the operator of its newest snapshot (see NodeDraftSnapshotPolicy),
+// or nodeEditorID (nodes.editor_id) when it has no snapshot yet.
+func NodeDraftContentEditor(last *NodeDraftSnapshot, nodeEditorID string) string {
+	if last != nil && last.OperatorID != "" {
+		return last.OperatorID
+	}
+	return nodeEditorID
+}
+
 // NodeDraftSnapshotCandidate is the draft about to be replaced.
 type NodeDraftSnapshotCandidate struct {
-	Version  string
-	Content  string
-	EditorID string
+	Version string
+	Name    string
+	Content string
 }
 
 // NodeDraftSnapshotWriter is the write replacing it.
@@ -243,6 +276,8 @@ type NodeDraftSnapshotWriter struct {
 	Source NodeDraftSource
 	// Force: the writer saw a conflict and chose to overwrite
 	Force bool
+	// Name: the title after the write
+	Name string
 }
 
 // NodeDraftSnapshotsToPrune returns the ids to delete so that at most

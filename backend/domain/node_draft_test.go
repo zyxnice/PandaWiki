@@ -32,10 +32,12 @@ func TestNodeDraftVersion(t *testing.T) {
 
 func TestNodeDraftSnapshotPolicy(t *testing.T) {
 	now := time.Now()
-	cur := NodeDraftSnapshotCandidate{Version: "v2", Content: "body", EditorID: "a"}
+	cur := NodeDraftSnapshotCandidate{Version: "v2", Name: "t", Content: "body"}
 	recent := &NodeDraftSnapshot{Version: "v1", Source: NodeDraftSourceAdmin, OperatorID: "a", CreatedAt: now.Add(-time.Minute)}
-	same := NodeDraftSnapshotWriter{UserID: "a", Source: NodeDraftSourceAdmin}
+	same := NodeDraftSnapshotWriter{UserID: "a", Source: NodeDraftSourceAdmin, Name: "t"}
 	with := func(f func(*NodeDraftSnapshot)) *NodeDraftSnapshot { s := *recent; f(&s); return &s }
+	writer := func(f func(*NodeDraftSnapshotWriter)) NodeDraftSnapshotWriter { w := same; f(&w); return w }
+	empty := NodeDraftSnapshotCandidate{Version: "v0", Name: "t"}
 
 	cases := []struct {
 		name string
@@ -46,20 +48,38 @@ func TestNodeDraftSnapshotPolicy(t *testing.T) {
 	}{
 		{"same person, source, within interval: merged", cur, same, recent, false},
 		{"first snapshot", cur, same, nil, true},
-		{"another person writes", cur, NodeDraftSnapshotWriter{UserID: "b", Source: NodeDraftSourceAdmin}, recent, true},
-		{"draft last edited by someone else", NodeDraftSnapshotCandidate{Version: "v2", Content: "body", EditorID: "b"}, same, recent, true},
+		{"another person writes", cur, writer(func(w *NodeDraftSnapshotWriter) { w.UserID = "b" }), recent, true},
 		{"newest snapshot taken by someone else", cur, same, with(func(s *NodeDraftSnapshot) { s.OperatorID = "b" }), true},
-		{"another source", cur, NodeDraftSnapshotWriter{UserID: "a", Source: NodeDraftSourceMCP}, recent, true},
+		{"another source", cur, writer(func(w *NodeDraftSnapshotWriter) { w.Source = NodeDraftSourceMCP }), recent, true},
 		{"interval passed", cur, same, with(func(s *NodeDraftSnapshot) { s.CreatedAt = now.Add(-NodeDraftSnapshotInterval) }), true},
-		{"forced overwrite", cur, NodeDraftSnapshotWriter{UserID: "a", Source: NodeDraftSourceAdmin, Force: true}, recent, true},
-		{"restore", cur, NodeDraftSnapshotWriter{UserID: "a", Source: NodeDraftSourceRestore}, recent, true},
-		{"already the newest snapshot", NodeDraftSnapshotCandidate{Version: "v1", Content: "body", EditorID: "b"}, NodeDraftSnapshotWriter{UserID: "c", Force: true}, recent, false},
-		{"empty body", NodeDraftSnapshotCandidate{Version: "v2", EditorID: "b"}, NodeDraftSnapshotWriter{UserID: "c", Force: true}, nil, false},
+		{"forced overwrite", cur, writer(func(w *NodeDraftSnapshotWriter) { w.Force = true }), recent, true},
+		{"restore", cur, writer(func(w *NodeDraftSnapshotWriter) { w.Source = NodeDraftSourceRestore }), recent, true},
+		// restoring twice in a row: the newest snapshot is the same person's
+		// restore, within the interval
+		{"restore after own restore", cur, writer(func(w *NodeDraftSnapshotWriter) { w.Source = NodeDraftSourceRestore }),
+			with(func(s *NodeDraftSnapshot) { s.Source = NodeDraftSourceRestore }), true},
+		{"already kept by this writer", NodeDraftSnapshotCandidate{Version: "v1", Content: "body"}, writer(func(w *NodeDraftSnapshotWriter) { w.Force = true }), recent, false},
+		// the same draft kept by someone else: the snapshot records who
+		// replaces it now
+		{"already kept by someone else", NodeDraftSnapshotCandidate{Version: "v1", Content: "body"}, writer(func(w *NodeDraftSnapshotWriter) { w.UserID = "c" }), recent, true},
+		{"new document, empty body, title kept", empty, same, nil, false},
+		{"empty body, title changed", empty, writer(func(w *NodeDraftSnapshotWriter) { w.Name = "t2" }), nil, true},
+		{"empty body, someone else writes", empty, writer(func(w *NodeDraftSnapshotWriter) { w.UserID = "b" }), recent, true},
+		{"empty body, forced", empty, writer(func(w *NodeDraftSnapshotWriter) { w.Force = true }), nil, true},
 	}
 	for _, c := range cases {
 		if got := NodeDraftSnapshotPolicy(c.cur, c.w, c.last, now); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestNodeDraftContentEditor(t *testing.T) {
+	if got := NodeDraftContentEditor(nil, "n"); got != "n" {
+		t.Fatalf("no snapshot: %q", got)
+	}
+	if got := NodeDraftContentEditor(&NodeDraftSnapshot{OperatorID: "a"}, "n"); got != "a" {
+		t.Fatalf("snapshot: %q", got)
 	}
 }
 

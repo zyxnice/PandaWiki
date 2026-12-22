@@ -162,3 +162,124 @@ func TestIntegrationNodeDraftAPI(t *testing.T) {
 		t.Fatalf("after restore: %s", r.Body)
 	}
 }
+
+// The version in the detail is the one of the stored draft: an html document
+// whose stored body is still markdown is converted for the editor, and a
+// save on that version must pass while a version of the converted body
+// would never match.
+func TestIntegrationNodeDraftVersionOfStoredDraft(t *testing.T) {
+	env := newDeptEnv(t)
+	nodeRepo := pgrepo.NewNodeRepository(env.db, env.logger)
+	nodeUsecase := usecase.NewNodeUsecase(nodeRepo, pgrepo.NewNavRepository(env.db, env.logger), nil, nil, nil, nil, nil, nil, env.logger, nil, nil, nil, nil, nil)
+	v1.NewNodeHandler(env.base, env.e, nodeUsecase, env.auth, env.logger)
+
+	doc := uuid.NewString()
+	now := time.Now()
+	env.must(env.db.Create(&domain.Node{ID: doc, KBID: env.kbA, Name: "旧文档", Content: "# 标题\n\n正文", Type: domain.NodeTypeDocument,
+		Meta: domain.NodeMeta{ContentType: domain.ContentTypeHTML}, CreatorId: env.users[roleFull], EditorId: env.users[roleFull],
+		EditTime: now, CreatedAt: now, UpdatedAt: now}).Error)
+	t.Cleanup(func() {
+		env.db.Where("node_id = ?", doc).Delete(&domain.NodeDraftSnapshot{})
+		env.db.Where("id = ?", doc).Delete(&domain.Node{})
+	})
+
+	r := env.do(roleDoc, http.MethodGet, "/api/v1/node/detail?kb_id="+env.kbA+"&id="+doc, "")
+	var got nodev1.NodeDetailResp
+	if !r.Success || json.Unmarshal(r.Data, &got) != nil {
+		t.Fatalf("detail: %s", r.Body)
+	}
+	if got.Content == "# 标题\n\n正文" {
+		t.Fatalf("the body was not converted for the editor: %q", got.Content)
+	}
+	if got.Version != domain.NodeDraftVersion("旧文档", "# 标题\n\n正文", domain.ContentTypeHTML) {
+		t.Fatalf("version %s is not the one of the stored draft", got.Version)
+	}
+	b, _ := json.Marshal(map[string]any{"kb_id": env.kbA, "id": doc, "content": got.Content + "<p>补充</p>", "base_version": got.Version})
+	if r := env.do(roleDoc, http.MethodPut, "/api/v1/node/detail", string(b)); !r.Success {
+		t.Fatalf("save on the detail version: %s", r.Body)
+	}
+}
+
+// The release history's restore: version checked, the draft kept as a
+// snapshot even when it is the restorer's own recent draft, only the draft
+// changed.
+func TestIntegrationNodeDraftRestoreFromReleaseAPI(t *testing.T) {
+	env := newDeptEnv(t)
+	nodeRepo := pgrepo.NewNodeRepository(env.db, env.logger)
+	nodeUsecase := usecase.NewNodeUsecase(nodeRepo, pgrepo.NewNavRepository(env.db, env.logger), nil, nil, nil, nil, nil, nil, env.logger, nil, nil, nil, nil, nil)
+	v1.NewNodeHandler(env.base, env.e, nodeUsecase, env.auth, env.logger)
+
+	doc := uuid.NewString()
+	rel := uuid.NewString()
+	now := time.Now()
+	env.must(env.db.Create(&domain.Node{ID: doc, KBID: env.kbA, Name: "标题", Content: "# 草稿", Type: domain.NodeTypeDocument,
+		Meta: domain.NodeMeta{ContentType: domain.ContentTypeMD, Summary: "摘要"}, CreatorId: env.users[roleDoc], EditorId: env.users[roleDoc],
+		EditTime: now, CreatedAt: now, UpdatedAt: now}).Error)
+	env.must(env.db.Create(&domain.NodeRelease{ID: rel, KBID: env.kbA, NodeID: doc, Type: domain.NodeTypeDocument, Name: "发布标题", Content: "# 发布版",
+		Meta: domain.NodeMeta{ContentType: domain.ContentTypeMD}, CreatedAt: now, UpdatedAt: now}).Error)
+	t.Cleanup(func() {
+		env.db.Where("node_id = ?", doc).Delete(&domain.NodeDraftSnapshot{})
+		env.db.Where("id = ?", rel).Delete(&domain.NodeRelease{})
+		env.db.Where("id = ?", doc).Delete(&domain.Node{})
+	})
+
+	detail := func() nodev1.NodeDetailResp {
+		t.Helper()
+		r := env.do(roleDoc, http.MethodGet, "/api/v1/node/detail?kb_id="+env.kbA+"&id="+doc, "")
+		var d nodev1.NodeDetailResp
+		if !r.Success || json.Unmarshal(r.Data, &d) != nil {
+			t.Fatalf("detail: %s", r.Body)
+		}
+		return d
+	}
+	restore := func(role, kb, base string) deptResp {
+		b, _ := json.Marshal(nodev1.NodeDraftReleaseRestoreReq{KbID: kb, NodeID: doc, ReleaseID: rel, BaseVersion: base})
+		return env.do(role, http.MethodPost, "/api/v1/node/draft/release/restore", string(b))
+	}
+	// the restorer's own draft, saved just now
+	base := detail().Version
+	b, _ := json.Marshal(map[string]any{"kb_id": env.kbA, "id": doc, "content": "# 我刚写的", "base_version": base})
+	r := env.do(roleDoc, http.MethodPut, "/api/v1/node/detail", string(b))
+	if !r.Success {
+		t.Fatalf("save: %s", r.Body)
+	}
+	mine := detail().Version
+
+	// without a version or on a stale one: refused
+	if r := restore(roleDoc, env.kbA, ""); r.Success {
+		t.Fatalf("restore without a version: %s", r.Body)
+	}
+	var c struct {
+		Code int                      `json:"code"`
+		Data domain.NodeDraftConflict `json:"data"`
+	}
+	r = restore(roleDoc, env.kbA, base)
+	if json.Unmarshal([]byte(r.Body), &c) != nil || r.Success || c.Code != domain.ErrCodeNodeDraftConflict.Code || c.Data.CurrentVersion != mine {
+		t.Fatalf("restore on a stale version: %s", r.Body)
+	}
+	// who may: document management of this knowledge base only
+	for _, role := range []string{roleData, roleFullB, roleNoKB} {
+		if r := restore(role, env.kbA, mine); r.Code != http.StatusForbidden {
+			t.Fatalf("%s restore: %d %s", role, r.Code, r.Body)
+		}
+	}
+	if r := restore(roleFullB, env.kbB, mine); r.Success {
+		t.Fatalf("restore via B: %s", r.Body)
+	}
+
+	r = restore(roleDoc, env.kbA, mine)
+	var res nodev1.NodeDraftSnapshotRestoreResp
+	if !r.Success || json.Unmarshal(r.Data, &res) != nil || res.SnapshotID == 0 ||
+		res.Version != domain.NodeDraftVersion("发布标题", "# 发布版", domain.ContentTypeMD) {
+		t.Fatalf("restore: %s", r.Body)
+	}
+	after := detail()
+	if after.Name != "发布标题" || after.Content != "# 发布版" || after.Status != domain.NodeStatusUnreleased || after.Meta.Summary != "摘要" {
+		t.Fatalf("after restore: %+v", after)
+	}
+	var kept domain.NodeDraftSnapshot
+	env.must(env.db.Where("id = ?", res.SnapshotID).First(&kept).Error)
+	if kept.Content != "# 我刚写的" || kept.Version != mine {
+		t.Fatalf("the replaced draft was not kept: %+v", kept)
+	}
+}

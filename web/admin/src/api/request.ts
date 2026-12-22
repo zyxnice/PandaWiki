@@ -7,6 +7,7 @@ import axios, {
 import { message } from '@ctzhian/ui';
 
 import { errorToastText } from '@/request/httpError';
+import { redirectToLogin } from '@/utils/authRedirect';
 
 type BasicResponse<T> = {
   data: T;
@@ -50,8 +51,8 @@ const request = <T>(options: AxiosRequestConfig): Promise<T> => {
     },
     (error: AxiosError) => {
       if (error.response?.status === 401) {
-        window.location.href = window.__BASENAME__ + '/login';
-        localStorage.removeItem('panda_wiki_token');
+        // once, after the editor kept what is not saved (utils/authRedirect)
+        redirectToLogin();
       }
       const text = errorToastText(error);
       if (text) {

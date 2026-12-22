@@ -41,6 +41,7 @@ const removed = []; // localStorage keys removed
 let vite;
 let api;
 let legacyRequest;
+let authRedirect;
 
 before(async () => {
   await new Promise(resolve => backend.listen(0, '127.0.0.1', resolve));
@@ -80,6 +81,7 @@ before(async () => {
     ...(await load('/src/request/Node.ts')),
   };
   legacyRequest = (await load('/src/api/request.ts')).default;
+  authRedirect = await load('/src/utils/authRedirect.ts');
 });
 
 after(async () => {
@@ -92,6 +94,8 @@ beforeEach(() => {
   toasts.length = 0;
   removed.length = 0;
   window.location.href = '';
+  // each test is a fresh page: the login redirect runs once per page
+  authRedirect.resetLoginRedirect();
 });
 
 const errors = () => toasts.filter(([t]) => t === 'error').map(([, m]) => m);
@@ -247,6 +251,24 @@ test('401: an expired login still clears the token and goes to login', async () 
   assert.deepEqual(errors(), ['登录已失效，请重新登录']);
   assert.deepEqual(removed, ['panda_wiki_token']);
   assert.match(window.location.href, /\/login$/);
+});
+
+test('401: only the first expired request goes to login; later ones do nothing more', async () => {
+  routes['GET /api/v1/node/detail'] = {
+    status: 401,
+    reason: 'Unauthorized',
+    body: { success: false, message: '登录已失效，请重新登录' },
+  };
+  routes['PUT /api/v1/node/detail'] = routes['GET /api/v1/node/detail'];
+  await assert.rejects(api.getApiV1NodeDetail({ id: 'n', kb_id: 'kb' }));
+  assert.match(window.location.href, /\/login$/);
+  window.location.href = '';
+  await assert.rejects(api.putApiV1NodeDetail({ id: 'n', kb_id: 'kb' }));
+  await assert.rejects(
+    legacyRequest({ url: '/api/v1/node/detail', method: 'get' }),
+  );
+  assert.equal(window.location.href, '');
+  assert.deepEqual(removed, ['panda_wiki_token']);
 });
 
 // draft conflicts ------------------------------------------------------------

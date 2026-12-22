@@ -2,19 +2,34 @@ import { getApiV1NodeDetail } from '@/request/Node';
 import { NodeDraftDetail } from '@/request/nodeDraft';
 import { V1NodeDetailResp } from '@/request/types';
 import { useAppSelector } from '@/store';
+import { DraftBackup } from '@/utils/draftBackup';
 import { Box } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { useOutletContext, useParams } from 'react-router-dom';
 import { WrapContext } from '..';
+import DraftBackupDialog from '../component/DraftBackupDialog';
 import LoadingEditorWrap from './Loading';
 import EditorWrap from './Wrap';
 
 const Edit = () => {
   const { id = '' } = useParams();
-  const { kb_id = '' } = useAppSelector(state => state.config);
-  const { setNodeDetail, draftSaver } = useOutletContext<WrapContext>();
+  const { kb_id = '', user } = useAppSelector(state => state.config);
+  const userId = user?.id || '';
+  const { setNodeDetail, draftSaver, draftBackup } =
+    useOutletContext<WrapContext>();
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<V1NodeDetailResp | null>(null);
+  // unsaved changes of this user kept in this browser, waiting for the
+  // user's choice (the editor is not shown until then)
+  const [pendingBackup, setPendingBackup] = useState<{
+    backup: DraftBackup;
+    server: NodeDraftDetail;
+  } | null>(null);
+  // the editor holds the restored backup; this is the server's draft
+  const [restoredFrom, setRestoredFrom] = useState<{
+    name: string;
+    content: string;
+  } | null>(null);
   // one editor per load: the editor takes its content when it is created,
   // so a reload must create a new one (the loading state alone does not
   // always unmount it: React may render both state changes at once)
@@ -30,9 +45,29 @@ const Edit = () => {
       id,
       kb_id,
     })
-      .then((res: NodeDraftDetail) => {
+      .then(async (res: NodeDraftDetail) => {
         // saves are checked against the version loaded here
         draftSaver.setVersion(id, res.version);
+        setRestoredFrom(null);
+        const backup = await draftBackup
+          .read({ userId, kbId: kb_id, nodeId: id })
+          .catch(() => null);
+        if (backup) {
+          if (
+            backup.name === (res.name || '') &&
+            backup.content === (res.content || '')
+          ) {
+            // it was saved after all
+            draftBackup
+              .remove({ userId, kbId: kb_id, nodeId: id })
+              .catch(() => undefined);
+          } else {
+            setPendingBackup({ backup, server: res });
+            setDetail(null);
+            return;
+          }
+        }
+        setPendingBackup(null);
         setDetail(res);
         setNodeDetail(res);
         setLoadKey(key => key + 1);
@@ -45,11 +80,38 @@ const Edit = () => {
       });
   };
 
+  // the user is needed to find their backup
   useEffect(() => {
-    if (id && kb_id) {
+    if (id && kb_id && userId) {
       getDetail();
     }
-  }, [id, kb_id]);
+  }, [id, kb_id, userId]);
+
+  const restoreBackup = () => {
+    if (!pendingBackup) return;
+    const { backup, server } = pendingBackup;
+    // saved on the version the changes were made on: if the draft changed
+    // since, the save is refused and the conflict dialog compares them
+    draftSaver.setVersion(id, backup.baseVersion || server.version);
+    const restored = { ...server, name: backup.name, content: backup.content };
+    setRestoredFrom({ name: server.name || '', content: server.content || '' });
+    setPendingBackup(null);
+    setDetail(restored);
+    setNodeDetail(restored);
+    setLoadKey(key => key + 1);
+  };
+
+  const discardBackup = () => {
+    if (!pendingBackup) return;
+    const { server } = pendingBackup;
+    draftBackup
+      .remove({ userId, kbId: kb_id, nodeId: id })
+      .catch(() => undefined);
+    setPendingBackup(null);
+    setDetail(server);
+    setNodeDetail(server);
+    setLoadKey(key => key + 1);
+  };
 
   return (
     <Box
@@ -83,12 +145,25 @@ const Edit = () => {
         },
       }}
     >
-      {loading ? (
+      {loading || pendingBackup ? (
         <LoadingEditorWrap />
       ) : (
         detail && (
-          <EditorWrap key={loadKey} detail={detail} onReload={getDetail} />
+          <EditorWrap
+            key={loadKey}
+            detail={detail}
+            onReload={getDetail}
+            restoredFrom={restoredFrom}
+          />
         )
+      )}
+      {pendingBackup && !loading && (
+        <DraftBackupDialog
+          backup={pendingBackup.backup}
+          server={pendingBackup.server}
+          onRestore={restoreBackup}
+          onDiscard={discardBackup}
+        />
       )}
     </Box>
   );

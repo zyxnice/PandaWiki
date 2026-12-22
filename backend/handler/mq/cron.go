@@ -70,7 +70,7 @@ func NewCronHandler(logger *log.Logger, statRepo *pg.StatRepository, nodeRepo *p
 	}
 	h.logger.Info("add cron job", log.String("cron_id", "cleanup_old_node_release_backups"))
 
-	// 每天2点10分清理30天前的草稿快照（小批按主键删除）
+	// 每天2点10分清理30天前的草稿快照和已删除文档残留的草稿快照（小批按主键删除）
 	if _, err := cron.AddFunc("10 2 * * *", h.CleanupExpiredNodeDraftSnapshots); err != nil {
 		h.logger.Error("failed to add cron job for cleaning up expired node draft snapshots", log.Error(err))
 		return nil, err
@@ -147,6 +147,8 @@ func (h *CronHandler) CleanupOldNodeReleaseBackups() {
 const (
 	draftSnapshotCleanupBatches = 2000
 	draftSnapshotCleanupPause   = 100 * time.Millisecond
+	// pages of the orphan scan (500 snapshots each) per run
+	draftSnapshotOrphanPages = 10000
 )
 
 func (h *CronHandler) CleanupExpiredNodeDraftSnapshots() {
@@ -158,4 +160,13 @@ func (h *CronHandler) CleanupExpiredNodeDraftSnapshots() {
 		return
 	}
 	h.logger.Info("cleanup expired node draft snapshots successful", log.Int64("deleted", n))
+
+	// snapshots of deleted nodes left over when the cleanup after the delete
+	// did not finish
+	n, err = h.nodeRepo.DeleteOrphanNodeDraftSnapshots(context.Background(), draftSnapshotOrphanPages, draftSnapshotCleanupPause)
+	if err != nil {
+		h.logger.Error("cleanup orphan node draft snapshots failed", log.Int64("deleted", n), log.Error(err))
+		return
+	}
+	h.logger.Info("cleanup orphan node draft snapshots successful", log.Int64("deleted", n))
 }

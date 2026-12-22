@@ -2526,6 +2526,57 @@
                 }
             }
         },
+        "/api/v1/node/draft/release/restore": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Copies the title, body and content type of a published version of the\ndocument (node release) into its draft, like a draft snapshot restore:\nnothing is published, the current draft is kept as a snapshot first, and\nthe restore is refused with code 40009 (data=v1.NodeDraftConflictResp)\nwhen the draft is no longer base_version.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "node"
+                ],
+                "summary": "Restore a published version into the draft",
+                "parameters": [
+                    {
+                        "description": "restore",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.NodeDraftReleaseRestoreReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.NodeDraftSnapshotRestoreResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/node/draft/snapshot/detail": {
             "get": {
                 "security": [
@@ -10354,6 +10405,31 @@
                 },
                 "version": {
                     "description": "Version: draft version of name, content and content type as stored\n(domain.NodeDraftVersion); send it back as base_version when saving",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.NodeDraftReleaseRestoreReq": {
+            "type": "object",
+            "required": [
+                "base_version",
+                "kb_id",
+                "node_id",
+                "release_id"
+            ],
+            "properties": {
+                "base_version": {
+                    "description": "BaseVersion: the draft version the caller last read; the restore is\nrefused with a conflict when the draft changed since",
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "release_id": {
+                    "description": "ReleaseID: id of the published version (node release) to restore",
                     "type": "string"
                 }
             }

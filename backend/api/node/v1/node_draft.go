@@ -39,6 +39,16 @@ type NodeDraftSnapshotRestoreReq struct {
 	BaseVersion string `json:"base_version" validate:"required"`
 }
 
+type NodeDraftReleaseRestoreReq struct {
+	KbID   string `json:"kb_id" validate:"required"`
+	NodeID string `json:"node_id" validate:"required"`
+	// ReleaseID: id of the published version (node release) to restore
+	ReleaseID string `json:"release_id" validate:"required"`
+	// BaseVersion: the draft version the caller last read; the restore is
+	// refused with a conflict when the draft changed since
+	BaseVersion string `json:"base_version" validate:"required"`
+}
+
 // NodeDraftSnapshotRestoreResp is the draft after a restore.
 type NodeDraftSnapshotRestoreResp struct {
 	// Version: draft version after the restore

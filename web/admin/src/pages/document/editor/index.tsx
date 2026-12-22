@@ -14,22 +14,35 @@ import {
   setKbList,
   setNavId,
 } from '@/store/slices/config';
+import {
+  isRedirectingToLogin,
+  onBeforeLoginRedirect,
+} from '@/utils/authRedirect';
 import { convertToTree } from '@/utils/drag';
+import { DraftBackupApi, getBrowserDraftBackup } from '@/utils/draftBackup';
+import {
+  createLeaveGuard,
+  LeaveBlock,
+  LeaveChoice,
+  LeaveDoc,
+} from '@/utils/draftLeave';
 import {
   createDraftSaver,
   DraftFields,
   DraftSaver,
   PendingConflict,
 } from '@/utils/draftSaver';
+import { DraftSessionState } from '@/utils/draftSession';
 import { message } from '@ctzhian/ui';
 import { Box, Drawer, Stack, useMediaQuery } from '@mui/material';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import Catalog from './Catalog';
 import DraftConflictDialog from './component/DraftConflictDialog';
+import LeaveBlockedDialog from './component/LeaveBlockedDialog';
 
 /** The document open in the editor, registered by the editor (edit/Wrap). */
-export interface CurrentDocHandle {
+export interface CurrentDocHandle extends LeaveDoc {
   id: string;
   /** title and body as they are in the editor now */
   getDraft: () => Required<DraftFields> & { contentType?: string };
@@ -37,6 +50,9 @@ export interface CurrentDocHandle {
   markSaved: (fields: DraftFields) => void;
   /** drops what is in the editor and loads the latest draft */
   reload: () => void;
+  /** writes the unsaved changes to the local backup now */
+  flushBackup: () => Promise<unknown>;
+  sessionState: () => DraftSessionState;
 }
 
 export interface WrapContext {
@@ -47,6 +63,13 @@ export interface WrapContext {
   /** saves of drafts with the version check (one queue per document) */
   draftSaver: DraftSaver;
   currentDocRef: React.MutableRefObject<CurrentDocHandle | null>;
+  /** local backups of unsaved changes (this browser) */
+  draftBackup: DraftBackupApi;
+  /**
+   * Every way out of the open document goes through here: go runs only
+   * once its unsaved changes are saved, or the user gave them up.
+   */
+  requestLeave: (go: () => void) => void;
   docWidth: string;
   catalogData: ITreeItem[];
   groups: GithubComChaitinPandaWikiApiNodeV1NodeListGroupNavResp[];
@@ -54,14 +77,14 @@ export interface WrapContext {
   refreshCatalog: () => Promise<
     GithubComChaitinPandaWikiApiNodeV1NodeListGroupNavResp[]
   >;
-  saveCurrentDocRef: React.MutableRefObject<(() => Promise<void>) | null>;
 }
 
 const DocEditor = () => {
   const catalogWidth = 292;
   const isWideScreen = useMediaQuery('(min-width:1400px)');
   const dispatch = useAppDispatch();
-  const { kb_id = '' } = useAppSelector(state => state.config);
+  const { kb_id = '', user } = useAppSelector(state => state.config);
+  const userId = user?.id || '';
   const [nodeDetail, setNodeDetail] = useState<V1NodeDetailResp>({});
   const [catalogOpen, setCatalogOpen] = useState(true);
   const [groups, setGroups] = useState<
@@ -71,7 +94,6 @@ const DocEditor = () => {
   const nav_id = useAppSelector(state => state.config.nav_id) || '';
 
   const [docWidth, setDocWidth] = useState<string>('full');
-  const saveCurrentDocRef = useRef<(() => Promise<void>) | null>(null);
   const currentDocRef = useRef<CurrentDocHandle | null>(null);
   // a save refused because someone else changed the draft meanwhile
   const [conflict, setConflict] = useState<PendingConflict | null>(null);
@@ -82,6 +104,47 @@ const DocEditor = () => {
         onConflict: pending => setConflict({ ...pending }),
       }),
     [],
+  );
+  const draftBackup = useMemo(() => getBrowserDraftBackup(), []);
+
+  // leaving the open document: blocked by a failed save (dialog), or by a
+  // conflict (the conflict dialog, then leaving once it is settled)
+  const [leaveBlock, setLeaveBlock] = useState<{
+    block: LeaveBlock;
+    choice: LeaveChoice;
+    backup: DraftSessionState['backup'];
+    backupFailure: DraftSessionState['backupFailure'];
+  } | null>(null);
+  const [conflictLeave, setConflictLeave] = useState<LeaveChoice | null>(null);
+  const leaveGuard = useMemo(
+    () =>
+      createLeaveGuard({
+        current: () => currentDocRef.current,
+        onBlocked: (block, choice) => {
+          const doc = currentDocRef.current;
+          if (block.kind === 'conflict') {
+            const pending = doc && draftSaver.conflictOf(doc.id);
+            if (pending) setConflict({ ...pending });
+            setConflictLeave(() => choice);
+            setLeaveBlock(null);
+            return;
+          }
+          const st = doc?.sessionState();
+          setLeaveBlock({
+            block,
+            choice,
+            backup: st?.backup || 'none',
+            backupFailure: st?.backupFailure || null,
+          });
+        },
+      }),
+    [draftSaver],
+  );
+  const requestLeave = useCallback(
+    (go: () => void) => {
+      void leaveGuard.request(go);
+    },
+    [leaveGuard],
   );
 
   const catalogData = useMemo(() => {
@@ -147,6 +210,13 @@ const DocEditor = () => {
     return doc ? doc.getDraft() : conflict?.fields || {};
   };
 
+  // the local backup of a document already left (the open one's backup is
+  // handled by its editor)
+  const removeLeftBackup = (pending: PendingConflict) =>
+    draftBackup
+      .remove({ userId, kbId: pending.kbId, nodeId: pending.nodeId })
+      .catch(() => undefined);
+
   const overwriteConflict = async () => {
     if (!conflict) return;
     const doc = openConflictDoc();
@@ -154,20 +224,77 @@ const DocEditor = () => {
     const fields = { name: mine.name, content: mine.content };
     const res = await draftSaver.overwrite(conflict.nodeId, fields);
     if (res.status === 'saved') {
-      doc?.markSaved(fields);
+      if (doc) doc.markSaved(fields);
+      else removeLeftBackup(conflict);
       setConflict(null);
       message.success('已用你的内容保存，被覆盖的内容可在“草稿记录”中找回');
+      // the user was leaving: go on now that it is saved
+      const leaving = conflictLeave;
+      setConflictLeave(null);
+      if (leaving && doc) void leaving.retry();
     }
     // refused again: onConflict already shows the newer state
   };
 
-  const discardConflict = () => {
+  const discardConflict = async () => {
     if (!conflict) return;
     const doc = openConflictDoc();
+    const leaving = conflictLeave;
+    setConflictLeave(null);
+    if (leaving && doc) {
+      setConflict(null);
+      await leaving.discardAndLeave();
+      return;
+    }
     draftSaver.discard(conflict.nodeId);
     setConflict(null);
-    doc?.reload();
+    if (doc) doc.reload();
+    else removeLeftBackup(conflict);
   };
+
+  // stays on the document with the conflict still waiting; the next save
+  // (or leaving again) shows the dialog again
+  const stayWithConflict = () => {
+    setConflict(null);
+    setConflictLeave(null);
+  };
+
+  // the login expired: nothing is saved any more (the editor writes the
+  // local backup before the redirect)
+  useEffect(() => onBeforeLoginRedirect(() => draftSaver.halt()), [draftSaver]);
+
+  useEffect(() => {
+    draftBackup.purgeExpired().catch(() => undefined);
+  }, [draftBackup]);
+
+  // closing or reloading the page with unsaved changes (the open document,
+  // or a refused save of a document already left) asks the browser to
+  // confirm; nothing is saved here (the local backup keeps the text). Not
+  // when the login expired: that redirect is on purpose.
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (isRedirectingToLogin()) return;
+      const doc = currentDocRef.current;
+      const st = doc?.sessionState();
+      const unsaved =
+        !!doc?.isDirty() ||
+        !!st?.failure ||
+        draftSaver.pendingConflicts().length > 0;
+      if (!unsaved) return;
+      void doc?.flushBackup();
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    const onPageHide = () => {
+      void currentDocRef.current?.flushBackup();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [draftSaver]);
 
   useEffect(() => {
     setCatalogOpen(isWideScreen);
@@ -221,9 +348,7 @@ const DocEditor = () => {
           nav_id={nav_id}
           loading={catalogLoading}
           onRefresh={refreshCatalog}
-          onSaveCurrentDoc={() =>
-            saveCurrentDocRef.current?.() ?? Promise.resolve()
-          }
+          onLeave={requestLeave}
         />
       </Drawer>
       <Box sx={{ flexGrow: 1 }}>
@@ -235,12 +360,13 @@ const DocEditor = () => {
             setNodeDetail,
             draftSaver,
             currentDocRef,
+            draftBackup,
+            requestLeave,
             docWidth,
             catalogData,
             groups,
             nav_id,
             refreshCatalog,
-            saveCurrentDocRef,
           }}
         />
       </Box>
@@ -255,6 +381,27 @@ const DocEditor = () => {
         }}
         onOverwrite={overwriteConflict}
         onDiscard={discardConflict}
+        leaving={!!conflictLeave}
+        onStay={
+          conflictLeave && openConflictDoc() ? stayWithConflict : undefined
+        }
+      />
+      <LeaveBlockedDialog
+        block={leaveBlock?.block || null}
+        backup={leaveBlock?.backup || 'none'}
+        backupFailure={leaveBlock?.backupFailure || null}
+        onStay={() => setLeaveBlock(null)}
+        onRetry={async () => {
+          if (!leaveBlock) return;
+          const outcome = await leaveBlock.choice.retry();
+          // blocked again: onBlocked has shown the new state
+          if (outcome !== 'blocked') setLeaveBlock(null);
+        }}
+        onDiscard={async () => {
+          if (!leaveBlock) return;
+          setLeaveBlock(null);
+          await leaveBlock.choice.discardAndLeave();
+        }}
       />
     </Stack>
   );

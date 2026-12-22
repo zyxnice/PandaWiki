@@ -12,6 +12,10 @@
 //   further saves of that document are held (their fields merged into it)
 //   until the user overwrites or discards. Nothing is overwritten silently
 //   and nothing the user wrote is dropped without their choice.
+// - A failed save says why (failureOf): the login expired (401), the server
+//   could not be reached (network, 502/503/504: worth retrying later), or
+//   another error. After a 401 the saver stops: every further save fails at
+//   once without a request, until the page is loaded again after login.
 import type {
   DraftConflict,
   SaveNodeDraftReq,
@@ -31,10 +35,35 @@ export type PendingConflict = DraftTarget & {
   conflict: DraftConflict;
 };
 
+/** Why a save failed: see failureOf. */
+export type SaveFailure = 'unauthorized' | 'unavailable' | 'error';
+
 export type DraftSaveResult =
   | { status: 'saved'; version: string; changed: boolean }
   | { status: 'conflict'; conflict: DraftConflict }
-  | { status: 'failed'; error: unknown };
+  | { status: 'failed'; failure: SaveFailure; error: unknown };
+
+/**
+ * The request clients reject with the HTTP response (status set), with the
+ * response body for a business error (HTTP 200, success=false: code set), or
+ * with undefined when no response came (network down, timeout, aborted).
+ */
+export const failureOf = (error: unknown): SaveFailure => {
+  if (error === undefined || error === null) return 'unavailable';
+  if (typeof error !== 'object') return 'error';
+  const status = (error as { status?: unknown }).status;
+  if (status === 401) return 'unauthorized';
+  if (status === 0 || status === 502 || status === 503 || status === 504) {
+    return 'unavailable';
+  }
+  return 'error';
+};
+
+const failed = (error: unknown): DraftSaveResult => ({
+  status: 'failed',
+  failure: failureOf(error),
+  error,
+});
 
 export type DraftSaverOptions = {
   put: (req: SaveNodeDraftReq) => Promise<SaveNodeDraftResp>;
@@ -46,6 +75,20 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
   const versions = new Map<string, string>();
   const queues = new Map<string, Promise<unknown>>();
   const conflicts = new Map<string, PendingConflict>();
+  let halted = false;
+  const haltedResult: DraftSaveResult = {
+    status: 'failed',
+    failure: 'unauthorized',
+    error: new Error('login expired'),
+  };
+  // a 401 stops every further save
+  const fail = (error: unknown): DraftSaveResult => {
+    const res = failed(error);
+    if (res.status === 'failed' && res.failure === 'unauthorized') {
+      halted = true;
+    }
+    return res;
+  };
 
   const enqueue = <T>(nodeId: string, task: () => Promise<T>): Promise<T> => {
     const prev = queues.get(nodeId) ?? Promise.resolve();
@@ -80,6 +123,13 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
     },
     getVersion: (nodeId: string) => versions.get(nodeId),
     conflictOf: (nodeId: string) => conflicts.get(nodeId),
+    /** refused saves kept until the user decides (any document) */
+    pendingConflicts: () => [...conflicts.values()],
+    /** the login expired: no more saves */
+    isHalted: () => halted,
+    halt() {
+      halted = true;
+    },
     /** resolves when every save of the document queued so far is done */
     flush: (nodeId: string): Promise<unknown> =>
       queues.get(nodeId) ?? Promise.resolve(),
@@ -93,6 +143,7 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
           onConflict(pending);
           return { status: 'conflict', conflict: pending.conflict };
         }
+        if (halted) return haltedResult;
         const base = versions.get(target.nodeId);
         try {
           const res = await put({
@@ -111,7 +162,7 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
           if (isDraftConflict(error)) {
             return refused(target, fields, error.data);
           }
-          return { status: 'failed', error };
+          return fail(error);
         }
       });
     },
@@ -122,6 +173,7 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
       meta: { summary?: string; emoji?: string },
     ): Promise<DraftSaveResult> {
       return enqueue(target.nodeId, async () => {
+        if (halted) return haltedResult;
         try {
           const res = await put({
             kb_id: target.kbId,
@@ -134,7 +186,7 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
             changed: !!res?.changed,
           };
         } catch (error) {
-          return { status: 'failed', error };
+          return fail(error);
         }
       });
     },
@@ -148,8 +200,8 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
     overwrite(nodeId: string, fields: DraftFields): Promise<DraftSaveResult> {
       return enqueue(nodeId, async () => {
         const pending = conflicts.get(nodeId);
-        if (!pending)
-          return { status: 'failed', error: new Error('no conflict') };
+        if (!pending) return failed(new Error('no conflict'));
+        if (halted) return haltedResult;
         try {
           const res = await put({
             kb_id: pending.kbId,
@@ -173,7 +225,7 @@ export const createDraftSaver = ({ put, onConflict }: DraftSaverOptions) => {
               error.data,
             );
           }
-          return { status: 'failed', error };
+          return fail(error);
         }
       });
     },

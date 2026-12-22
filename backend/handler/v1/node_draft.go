@@ -25,6 +25,8 @@ func (h *NodeHandler) draftErrorResponse(c echo.Context, err error) (bool, error
 		return true, h.NewResponseWithError(c, "文档不存在或已被删除", nil)
 	case errors.Is(err, domain.ErrNodeDraftSnapshotNotFound):
 		return true, h.NewResponseWithError(c, "草稿记录不存在或已过期", nil)
+	case errors.Is(err, domain.ErrNodeReleaseNotFound):
+		return true, h.NewResponseWithError(c, "该发布版本不存在", nil)
 	case errors.Is(err, domain.ErrNodeDraftFolder):
 		return true, h.NewResponseWithError(c, "文件夹没有草稿", nil)
 	}
@@ -123,6 +125,44 @@ func (h *NodeHandler) RestoreDraftSnapshot(c echo.Context) error {
 			return respErr
 		}
 		return h.NewResponseWithError(c, "restore draft snapshot failed", err)
+	}
+	return h.NewResponseWithData(c, res)
+}
+
+// RestoreDraftFromRelease
+//
+//	@Summary		Restore a published version into the draft
+//	@Description	Copies the title, body and content type of a published version of the
+//	@Description	document (node release) into its draft, like a draft snapshot restore:
+//	@Description	nothing is published, the current draft is kept as a snapshot first, and
+//	@Description	the restore is refused with code 40009 (data=v1.NodeDraftConflictResp)
+//	@Description	when the draft is no longer base_version.
+//	@Tags			node
+//	@Accept			json
+//	@Produce		json
+//	@Security		bearerAuth
+//	@Param			body	body		v1.NodeDraftReleaseRestoreReq	true	"restore"
+//	@Success		200		{object}	domain.PWResponse{data=v1.NodeDraftSnapshotRestoreResp}
+//	@Router			/api/v1/node/draft/release/restore [post]
+func (h *NodeHandler) RestoreDraftFromRelease(c echo.Context) error {
+	ctx := c.Request().Context()
+	authInfo := domain.GetAuthInfoFromCtx(ctx)
+	if authInfo == nil {
+		return h.NewResponseWithError(c, "authInfo not found in context", nil)
+	}
+	var req v1.NodeDraftReleaseRestoreReq
+	if err := c.Bind(&req); err != nil {
+		return h.NewResponseWithError(c, "invalid request", err)
+	}
+	if err := c.Validate(&req); err != nil {
+		return h.NewResponseWithError(c, "validate request failed", err)
+	}
+	res, err := h.usecase.RestoreDraftFromRelease(ctx, &req, authInfo.UserId)
+	if err != nil {
+		if handled, respErr := h.draftErrorResponse(c, err); handled {
+			return respErr
+		}
+		return h.NewResponseWithError(c, "restore release into draft failed", err)
 	}
 	return h.NewResponseWithData(c, res)
 }

@@ -50,6 +50,7 @@ func NewNodeHandler(
 	group.GET("/draft/snapshot/list", h.ListDraftSnapshots)
 	group.GET("/draft/snapshot/detail", h.GetDraftSnapshot)
 	group.POST("/draft/snapshot/restore", h.RestoreDraftSnapshot)
+	group.POST("/draft/release/restore", h.RestoreDraftFromRelease)
 	group.POST("/summary", h.SummaryNode)
 	group.POST("/summary/stream", h.SummaryNodeStream)
 

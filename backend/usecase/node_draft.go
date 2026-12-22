@@ -38,3 +38,20 @@ func (u *NodeUsecase) RestoreDraftSnapshot(ctx context.Context, req *v1.NodeDraf
 	}
 	return &v1.NodeDraftSnapshotRestoreResp{Version: res.Version, SnapshotID: res.SnapshotID}, nil
 }
+
+// RestoreDraftFromRelease copies a published version into the draft (not
+// published), with the same version check and snapshot as a snapshot
+// restore.
+func (u *NodeUsecase) RestoreDraftFromRelease(ctx context.Context, req *v1.NodeDraftReleaseRestoreReq, userID string) (*v1.NodeDraftSnapshotRestoreResp, error) {
+	res, err := u.nodeRepo.RestoreNodeDraftFromRelease(ctx, &domain.NodeDraftReleaseRestore{
+		KBID:        req.KbID,
+		NodeID:      req.NodeID,
+		ReleaseID:   req.ReleaseID,
+		UserID:      userID,
+		BaseVersion: req.BaseVersion,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &v1.NodeDraftSnapshotRestoreResp{Version: res.Version, SnapshotID: res.SnapshotID}, nil
+}

@@ -106,6 +106,7 @@ var kbRoutes = map[string]kbRoute{
 	"GET /api/v1/node/draft/snapshot/list":       {req: func() any { return &nodev1.NodeDraftSnapshotListReq{} }},
 	"GET /api/v1/node/draft/snapshot/detail":     {req: func() any { return &nodev1.NodeDraftSnapshotDetailReq{} }},
 	"POST /api/v1/node/draft/snapshot/restore":   {req: func() any { return &nodev1.NodeDraftSnapshotRestoreReq{} }},
+	"POST /api/v1/node/draft/release/restore":    {req: func() any { return &nodev1.NodeDraftReleaseRestoreReq{} }},
 	"POST /api/v1/node/summary":                  {req: func() any { return &domain.NodeSummaryReq{} }},
 	"POST /api/v1/node/summary/stream":           {req: func() any { return &domain.NodeSummaryReq{} }},
 	"POST /api/v1/node/action":                   {req: func() any { return &domain.NodeActionReq{} }},

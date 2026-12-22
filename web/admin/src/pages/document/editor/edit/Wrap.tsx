@@ -6,6 +6,13 @@ import { NodeDraftDetail } from '@/request/nodeDraft';
 import { V1NodeDetailResp } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { completeIncompleteLinks } from '@/utils';
+import { onBeforeLoginRedirect } from '@/utils/authRedirect';
+import { BACKUP_FAILURE_TEXT } from '@/utils/draftBackup';
+import {
+  createDraftSession,
+  DraftSession,
+  DraftSessionState,
+} from '@/utils/draftSession';
 import {
   EditorMarkdown,
   MarkdownEditorRef,
@@ -25,12 +32,7 @@ import IconPageview1 from '@panda-wiki/icons/IconPageview1';
 import dayjs from 'dayjs';
 import { debounce } from 'lodash-es';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  useLocation,
-  useNavigate,
-  useOutletContext,
-  useParams,
-} from 'react-router-dom';
+import { useNavigate, useOutletContext } from 'react-router-dom';
 import { WrapContext } from '..';
 import AIGenerate from './AIGenerate';
 import FullTextEditor from './FullTextEditor';
@@ -43,14 +45,21 @@ interface WrapProps {
   detail: V1NodeDetailResp;
   /** loads the latest draft again (remounts the editor) */
   onReload: () => void;
+  /**
+   * detail holds the title and body of the local backup the user chose to
+   * restore; this is the draft on the server. Unsaved until saved.
+   */
+  restoredFrom?: { name: string; content: string } | null;
 }
 
-const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
-  const { id = '' } = useParams();
+const Wrap = ({
+  detail: defaultDetail,
+  onReload,
+  restoredFrom = null,
+}: WrapProps) => {
   const navigate = useNavigate();
-  const { license } = useAppSelector(state => state.config);
+  const { license, user } = useAppSelector(state => state.config);
 
-  const state = useLocation().state as { node?: V1NodeDetailResp };
   const {
     catalogOpen,
     setCatalogOpen,
@@ -58,8 +67,8 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
     setNodeDetail,
     draftSaver,
     currentDocRef,
-    catalogData,
-    saveCurrentDocRef,
+    draftBackup,
+    requestLeave,
   } = useOutletContext<WrapContext>();
 
   const storageTocOpen = localStorage.getItem('toc-open');
@@ -93,12 +102,20 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
   );
   // title and body as last loaded or saved. The rich-text body is taken
   // from the editor once it has normalised the loaded HTML (null until
-  // then), so that opening a document and leaving it saves nothing.
-  const savedRef = useRef<{ name: string; content: string | null }>({
-    name: defaultDetail.name || '',
-    content: isMarkdown ? defaultDetail.content || '' : null,
-  });
-  const touchedRef = useRef(false);
+  // then), so that opening a document and leaving it saves nothing. A body
+  // restored from the local backup counts as changed until it is saved.
+  const savedRef = useRef<{ name: string; content: string | null }>(
+    restoredFrom
+      ? {
+          name: restoredFrom.name,
+          content: isMarkdown ? restoredFrom.content : null,
+        }
+      : {
+          name: defaultDetail.name || '',
+          content: isMarkdown ? defaultDetail.content || '' : null,
+        },
+  );
+  const touchedRef = useRef(!!restoredFrom);
   // the user typed, pasted or dropped into the rich-text editor: its updates
   // are edits even before the body baseline was taken
   const userInputRef = useRef(false);
@@ -107,6 +124,14 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
   titleRef.current = title;
   const nodeDetailRef = useRef(nodeDetail);
   nodeDetailRef.current = nodeDetail;
+  // local backup, failed saves and retries of this document (one per load)
+  const sessionRef = useRef<DraftSession | null>(null);
+  const [sessionState, setSessionState] = useState<DraftSessionState | null>(
+    null,
+  );
+  const mountedRef = useRef(true);
+  // the restored backup is not saved yet (header)
+  const [restoredUnsaved, setRestoredUnsaved] = useState(!!restoredFrom);
 
   const isBusiness = useMemo(() => {
     return BUSINESS_VERSION_PERMISSION.includes(license.edition!);
@@ -132,6 +157,8 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
     const res = await draftSaver.save(draftTarget, { name: newTitle });
     if (res.status === 'saved') {
       savedRef.current = { ...savedRef.current, name: newTitle };
+      // nothing else unsaved: drops the backup and a failed state
+      if (!isDirtyRef.current()) void sessionRef.current?.save();
     }
     return res.status === 'saved';
   };
@@ -182,6 +209,7 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
     if (savedRef.current.content !== null || userInputRef.current) {
       touchedRef.current = true;
       setIsEditing(true);
+      sessionRef.current?.changed();
     }
   };
 
@@ -238,6 +266,7 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
           if (
             savedRef.current.content === null &&
             !userInputRef.current &&
+            !restoredFrom &&
             !tiptapEditor.isDestroyed
           ) {
             savedRef.current.content = tiptapEditor.getHTML() || '';
@@ -312,36 +341,52 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
     return draft.content !== saved.content;
   }, [currentDraft]);
 
+  // the session lives as long as the editor: it reads the latest callbacks
+  const currentDraftRef = useRef(currentDraft);
+  currentDraftRef.current = currentDraft;
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+  const onSavedRef = useRef((draft: { name: string; content: string }) => {
+    savedRef.current = { ...draft };
+  });
+  onSavedRef.current = (draft: { name: string; content: string }) => {
+    savedRef.current = { ...draft };
+    touchedRef.current = false;
+    // saved after the editor was left: only the baseline (the layout
+    // shows another document now)
+    if (!mountedRef.current) return;
+    setRestoredUnsaved(false);
+    setIsEditing(isDirty());
+    if (!isMarkdown) {
+      updateDetail({ content: draft.content });
+    } else {
+      updateDetail({});
+    }
+  };
+
   /**
    * Saves title and body if they changed. explicit: the user asked (button,
    * Ctrl+S): confirm it. Resolves false when the save was refused (the
-   * conflict dialog is shown) or failed.
+   * conflict dialog is shown) or failed (the header shows it; the text is
+   * kept in the editor and in the local backup).
    */
   const saveDraft = useCallback(
     async (explicit: boolean) => {
-      if (!editorRef?.editor) return true;
-      if (!isDirty()) {
+      const session = sessionRef.current;
+      if (!editorRef?.editor || !session) return true;
+      if (!isDirty() && !draftSaver.conflictOf(draftTarget.nodeId)) {
         if (explicit) message.success('保存成功');
         return true;
       }
       // the full save includes the title
       debouncedUpdateTitle.cancel();
-      const draft = currentDraft();
-      const res = await draftSaver.save(draftTarget, draft);
+      const res = await session.save();
       if (res.status !== 'saved') return false;
-      savedRef.current = { ...draft };
-      touchedRef.current = false;
-      setIsEditing(isDirty());
-      if (!isMarkdown) {
-        updateDetail({ content: draft.content });
-      } else {
-        updateDetail({});
-      }
       if (explicit) message.success('保存成功');
       return true;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [editorRef, isDirty, currentDraft, draftSaver, draftTarget, isMarkdown],
+    [editorRef, isDirty, draftSaver, draftTarget],
   );
 
   const handleRename = async (name: string, emoji: string) => {
@@ -439,6 +484,7 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
               updateDetail({
                 name: e.target.value,
               });
+              sessionRef.current?.changed();
               debouncedUpdateTitle(e.target.value);
             }}
           />
@@ -490,7 +536,9 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
               }}
               onClick={() => {
                 if (isBusiness) {
-                  navigate(`/doc/editor/history/${defaultDetail.id}`);
+                  requestLeave(() =>
+                    navigate(`/doc/editor/history/${defaultDetail.id}`),
+                  );
                 }
               }}
             >
@@ -626,46 +674,45 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
     };
   }, [handleGlobalKeydown]);
 
-  // back from the release history's "restore": the draft was written there
+  // local backup, failed saves and retries (utils/draftSession). Leaving
+  // without the leave check (browser back/forward) backs up and saves what
+  // is unsaved; the editor is destroyed after its content was read.
   useEffect(() => {
-    if (state && state.node && editorRef.editor) {
-      const newContent = state.node.content || nodeDetail?.content || '';
-      const newSummary =
-        state.node.meta?.summary || nodeDetail?.meta?.summary || '';
-      const newEmoji = state.node.meta?.emoji || nodeDetail?.meta?.emoji || '';
-      updateDetail({
-        name: state.node.name || nodeDetail?.name || '',
-        meta: {
-          summary: newSummary,
-          emoji: newEmoji,
-        },
-        content: newContent,
-      });
-      editorRef.setContent(newContent);
-      savedRef.current = {
-        ...savedRef.current,
-        content: isMarkdown ? newContent : editorRef.getContent(),
-      };
-      touchedRef.current = false;
-      setIsEditing(false);
-      navigate(`/doc/editor/${defaultDetail.id}`);
-    }
-  }, [state, editorRef.editor]);
-
-  // closing the page or switching to another tab saves what changed. A
-  // refused save shows the conflict dialog (when the user comes back);
-  // closing with unsaved changes asks the browser to confirm first, so a
-  // save that cannot finish never loses them silently.
-  useEffect(() => {
-    const handleTabClose = (event: BeforeUnloadEvent) => {
-      if (!isDirty() && !draftSaver.conflictOf(draftTarget.nodeId)) return;
-      event.preventDefault();
-      event.returnValue = '';
-      if (isDirty()) saveDraft(false);
+    mountedRef.current = true;
+    const session = createDraftSession({
+      userId: user?.id || '',
+      kbId: draftTarget.kbId,
+      nodeId: draftTarget.nodeId,
+      contentType: defaultDetail.meta?.content_type || '',
+      saver: draftSaver,
+      backup: draftBackup,
+      getDraft: () => currentDraftRef.current(),
+      isDirty: () => isDirtyRef.current(),
+      onSaved: draft => onSavedRef.current(draft),
+      onState: setSessionState,
+      onBeforeLoginRedirect,
+    });
+    sessionRef.current = session;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current = null;
+      // saved together with the body by the leave
+      debouncedUpdateTitle.cancel();
+      void session.leave();
+      if (editorRef) editorRef.editor.destroy();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // switching to another tab saves what changed. A refused save shows the
+  // conflict dialog (when the user comes back). Closing the page is
+  // handled by the layout (editor/index.tsx): it asks to confirm and never
+  // saves on the way out.
+  useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        if (isDirty()) saveDraft(false);
+        if (isDirty() && !draftSaver.isHalted()) saveDraft(false);
+        else void sessionRef.current?.flushBackup();
         return;
       }
       // back to this tab: if the draft was changed elsewhere (another tab,
@@ -688,33 +735,22 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
         })
         .catch(() => undefined);
     };
-    window.addEventListener('beforeunload', handleTabClose);
+    // the network is back: a save that could not get through goes again
+    const handleOnline = () => sessionRef.current?.online();
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
     return () => {
-      window.removeEventListener('beforeunload', handleTabClose);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
     };
   }, [isDirty, saveDraft, draftSaver, draftTarget, onReload]);
 
+  // the layout's leave check and conflict dialog read and reset this editor
   useEffect(() => {
-    return () => {
-      // a pending title save still goes out (switching documents)
-      debouncedUpdateTitle.flush();
-      if (editorRef) editorRef.editor.destroy();
+    const markClean = () => {
+      savedRef.current = { ...currentDraft() };
+      touchedRef.current = false;
     };
-  }, []);
-
-  useEffect(() => {
-    saveCurrentDocRef.current = async () => {
-      await saveDraft(false);
-    };
-    return () => {
-      saveCurrentDocRef.current = null;
-    };
-  }, [saveDraft, saveCurrentDocRef]);
-
-  // the conflict dialog (editor/index.tsx) reads and resets this editor
-  useEffect(() => {
     const handle = {
       id: draftTarget.nodeId,
       getDraft: () => ({
@@ -728,39 +764,110 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
         };
         touchedRef.current = false;
         setIsEditing(isDirty());
+        // nothing unsaved any more: drops the backup and the failed state
+        void sessionRef.current?.save();
       },
       reload: () => {
         // the user gave up their changes: nothing may be saved on the way
         debouncedUpdateTitle.cancel();
         debouncedUpdateSummary.cancel();
-        savedRef.current = { ...currentDraft() };
+        markClean();
+        void sessionRef.current?.discard();
         onReload();
       },
+      isDirty,
+      hasConflict: () => !!draftSaver.conflictOf(draftTarget.nodeId),
+      save: () => {
+        debouncedUpdateTitle.cancel();
+        return (
+          sessionRef.current?.save() ??
+          Promise.resolve({
+            status: 'saved' as const,
+            version: '',
+            changed: false,
+          })
+        );
+      },
+      discard: async () => {
+        debouncedUpdateTitle.cancel();
+        markClean();
+        await sessionRef.current?.discard();
+      },
+      flushBackup: () =>
+        sessionRef.current?.flushBackup() ?? Promise.resolve(true),
+      sessionState: () =>
+        sessionRef.current?.getState() ?? {
+          saving: false,
+          failure: null,
+          conflict: false,
+          retryAt: null,
+          retriesExhausted: false,
+          backup: 'none' as const,
+          backupFailure: null,
+        },
     };
     currentDocRef.current = handle;
     return () => {
       if (currentDocRef.current === handle) currentDocRef.current = null;
     };
-  }, [currentDraft, isDirty, draftTarget, onReload]);
+  }, [currentDraft, isDirty, draftSaver, draftTarget, onReload]);
 
-  // switching to another document saves this one first, only if it changed
+  // a failed local backup is said once (the header keeps showing it)
+  const backupFailedRef = useRef(false);
   useEffect(() => {
-    if (id !== defaultDetail.id) {
-      // 检查当前文档是否存在于目录数据中（避免保存已删除的文档）
-      const checkDocExists = (items: typeof catalogData): boolean => {
-        for (const item of items) {
-          if (item.id === defaultDetail.id) return true;
-          if (item.children && checkDocExists(item.children)) return true;
-        }
-        return false;
-      };
-
-      // 只有文档存在且有修改时才执行保存
-      if (checkDocExists(catalogData) && isDirty()) {
-        saveDraft(false);
-      }
+    const failed = sessionState?.backup === 'failed';
+    if (failed && !backupFailedRef.current) {
+      message.warning(
+        `本机暂存失败（${BACKUP_FAILURE_TEXT[sessionState?.backupFailure || 'error']}），未保存的修改只在当前页面中，请尽快保存或复制`,
+      );
     }
-  }, [id, catalogData, defaultDetail.id, isDirty, saveDraft]);
+    backupFailedRef.current = failed;
+  }, [sessionState?.backup, sessionState?.backupFailure]);
+
+  const saveStatus = useMemo((): {
+    text: string;
+    level: 'warning' | 'error';
+  } | null => {
+    const st = sessionState;
+    if (!st) {
+      return restoredUnsaved
+        ? { text: '未保存：已从本机恢复，保存后生效', level: 'warning' }
+        : null;
+    }
+    const kept =
+      st.backup === 'saved'
+        ? '，已在本机暂存'
+        : st.backup === 'failed'
+          ? `，本机暂存失败（${BACKUP_FAILURE_TEXT[st.backupFailure || 'error']}）`
+          : '';
+    if (st.failure === 'unauthorized') {
+      return { text: `未保存：登录已失效${kept}`, level: 'error' };
+    }
+    if (st.conflict) {
+      return { text: `未保存：文档已在别处被修改${kept}`, level: 'warning' };
+    }
+    if (st.failure === 'unavailable') {
+      return {
+        text: st.retryAt
+          ? `未保存：无法连接服务器，${dayjs(st.retryAt).format('HH:mm:ss')} 自动重试${kept}`
+          : `未保存：无法连接服务器，自动重试已停止，请稍后手动保存${kept}`,
+        level: 'error',
+      };
+    }
+    if (st.failure === 'error') {
+      return { text: `未保存：保存失败，请重试${kept}`, level: 'error' };
+    }
+    if (st.backup === 'failed') {
+      return {
+        text: `本机暂存失败（${BACKUP_FAILURE_TEXT[st.backupFailure || 'error']}），请及时保存`,
+        level: 'warning',
+      };
+    }
+    if (restoredUnsaved) {
+      return { text: '未保存：已从本机恢复，保存后生效', level: 'warning' };
+    }
+    return null;
+  }, [sessionState, restoredUnsaved]);
 
   return (
     <>
@@ -782,6 +889,7 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
           handleSave={saveDraft}
           handleRename={handleRename}
           handleExport={handleExport}
+          saveStatus={saveStatus}
         />
         {!isMarkdown && (
           <Toolbar editorRef={editorRef} handleAiGenerate={handleAiGenerate} />
@@ -826,6 +934,7 @@ const Wrap = ({ detail: defaultDetail, onReload }: WrapProps) => {
                 updateDetail({
                   content: value,
                 });
+                sessionRef.current?.changed();
               }}
               height='calc(100vh - 127px)'
             />

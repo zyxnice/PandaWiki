@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -64,13 +65,34 @@ func (r *NodeRepository) prepareDraftWriteTx(tx *gorm.DB, cur *domain.Node, c dr
 	curVersion := domain.NodeDraftVersion(cur.Name, cur.Content, cur.Meta.ContentType)
 	newVersion := domain.NodeDraftVersion(c.name, c.content, c.contentType)
 	res := &domain.NodeDraftWriteResult{Version: newVersion, Changed: newVersion != curVersion}
+	if !res.Changed && c.baseVersion == nil {
+		return res, nil
+	}
+
+	// the newest snapshot: who last changed the title or body (see
+	// domain.NodeDraftSnapshotPolicy), and the snapshot policy
+	var last []domain.NodeDraftSnapshot
+	if err := tx.Model(&domain.NodeDraftSnapshot{}).
+		Select("id, version, source, operator_id, created_at").
+		Where("node_id = ?", cur.ID).
+		Order("id DESC").
+		Limit(1).
+		Find(&last).Error; err != nil {
+		return nil, err
+	}
+	var lastSnap *domain.NodeDraftSnapshot
+	if len(last) > 0 {
+		lastSnap = &last[0]
+	}
+	contentEditor := domain.NodeDraftContentEditor(lastSnap, cur.EditorId)
+
 	// a write that leaves the draft as it is never conflicts (e.g. a retry
 	// of a save whose response was lost, or a summary-only update)
 	if c.baseVersion != nil && *c.baseVersion != curVersion && res.Changed {
-		conflict := domain.NodeDraftConflict{CurrentVersion: curVersion, EditorID: cur.EditorId, UpdatedAt: cur.UpdatedAt}
-		if cur.EditorId != "" {
+		conflict := domain.NodeDraftConflict{CurrentVersion: curVersion, EditorID: contentEditor, UpdatedAt: cur.UpdatedAt}
+		if contentEditor != "" {
 			var accounts []string
-			if err := tx.Model(&domain.User{}).Where("id = ?", cur.EditorId).Limit(1).Pluck("account", &accounts).Error; err != nil {
+			if err := tx.Model(&domain.User{}).Where("id = ?", contentEditor).Limit(1).Pluck("account", &accounts).Error; err != nil {
 				return nil, err
 			}
 			if len(accounts) > 0 {
@@ -86,22 +108,11 @@ func (r *NodeRepository) prepareDraftWriteTx(tx *gorm.DB, cur *domain.Node, c dr
 		return res, nil
 	}
 
-	var last []domain.NodeDraftSnapshot
-	if err := tx.Model(&domain.NodeDraftSnapshot{}).
-		Select("id, version, source, operator_id, created_at").
-		Where("node_id = ?", cur.ID).
-		Order("id DESC").
-		Limit(1).
-		Find(&last).Error; err != nil {
-		return nil, err
-	}
-	var lastSnap *domain.NodeDraftSnapshot
-	if len(last) > 0 {
-		lastSnap = &last[0]
-	}
 	now := time.Now()
-	candidate := domain.NodeDraftSnapshotCandidate{Version: curVersion, Content: cur.Content, EditorID: cur.EditorId}
-	if !domain.NodeDraftSnapshotPolicy(candidate, c.writer, lastSnap, now) {
+	candidate := domain.NodeDraftSnapshotCandidate{Version: curVersion, Name: cur.Name, Content: cur.Content}
+	writer := c.writer
+	writer.Name = c.name
+	if !domain.NodeDraftSnapshotPolicy(candidate, writer, lastSnap, now) {
 		return res, nil
 	}
 
@@ -113,7 +124,7 @@ func (r *NodeRepository) prepareDraftWriteTx(tx *gorm.DB, cur *domain.Node, c dr
 		ContentType: cur.Meta.ContentType,
 		ContentSize: int64(len(cur.Content)),
 		Version:     curVersion,
-		EditorID:    cur.EditorId,
+		EditorID:    contentEditor,
 		Source:      c.writer.Source,
 		OperatorID:  c.writer.UserID,
 		CreatedAt:   now,
@@ -204,14 +215,63 @@ func (r *NodeRepository) UpdateNodeDraft(ctx context.Context, w *domain.NodeDraf
 }
 
 // RestoreNodeDraftSnapshot copies snapshot r.SnapshotID of the node back
-// into its draft (title, body, and the content type when the snapshot has
-// one) after checking r.BaseVersion; the replaced draft is kept as a
-// snapshot first. Nothing is published; nav, position, permissions, emoji
-// and summary stay. Errors: gorm.ErrRecordNotFound (no such node in
-// r.KBID), domain.ErrNodeDraftSnapshotNotFound, a
+// into its draft (see restoreDraftTx). Errors: gorm.ErrRecordNotFound (no
+// such node in r.KBID), domain.ErrNodeDraftSnapshotNotFound, a
 // *domain.NodeDraftConflictError, domain.ErrNodeDraftFolder,
 // domain.ErrNodeDraftBaseVersionRequired.
 func (r *NodeRepository) RestoreNodeDraftSnapshot(ctx context.Context, req *domain.NodeDraftRestore) (*domain.NodeDraftWriteResult, error) {
+	return r.restoreDraft(ctx, req, func(tx *gorm.DB) (*draftContent, error) {
+		var snaps []domain.NodeDraftSnapshot
+		if err := tx.Model(&domain.NodeDraftSnapshot{}).
+			Where("id = ?", req.SnapshotID).
+			Where("node_id = ?", req.NodeID).
+			Where("kb_id = ?", req.KBID).
+			Limit(1).
+			Find(&snaps).Error; err != nil {
+			return nil, err
+		}
+		if len(snaps) == 0 {
+			return nil, domain.ErrNodeDraftSnapshotNotFound
+		}
+		return &draftContent{name: snaps[0].Name, content: snaps[0].Content, contentType: snaps[0].ContentType}, nil
+	})
+}
+
+// RestoreNodeDraftFromRelease copies published version req.ReleaseID of
+// the node (node_releases) into its draft, the same way as a snapshot
+// restore (see restoreDraftTx). Errors: as RestoreNodeDraftSnapshot, with
+// domain.ErrNodeReleaseNotFound for a release that is not one of the node.
+func (r *NodeRepository) RestoreNodeDraftFromRelease(ctx context.Context, req *domain.NodeDraftReleaseRestore) (*domain.NodeDraftWriteResult, error) {
+	restore := &domain.NodeDraftRestore{KBID: req.KBID, NodeID: req.NodeID, UserID: req.UserID, BaseVersion: req.BaseVersion}
+	return r.restoreDraft(ctx, restore, func(tx *gorm.DB) (*draftContent, error) {
+		var releases []domain.NodeRelease
+		if err := tx.Model(&domain.NodeRelease{}).
+			Select("name, content, meta").
+			Where("id = ?", req.ReleaseID).
+			Where("node_id = ?", req.NodeID).
+			Where("kb_id = ?", req.KBID).
+			Limit(1).
+			Find(&releases).Error; err != nil {
+			return nil, err
+		}
+		if len(releases) == 0 {
+			return nil, domain.ErrNodeReleaseNotFound
+		}
+		return &draftContent{name: releases[0].Name, content: releases[0].Content, contentType: releases[0].Meta.ContentType}, nil
+	})
+}
+
+// draftContent is a title and body to restore, with their content type
+// ("" when unknown: the current one stays).
+type draftContent struct {
+	name, content, contentType string
+}
+
+// restoreDraft writes the title, body and (when set) content type loaded by
+// load into the node's draft after checking req.BaseVersion. The replaced
+// draft is always kept as a snapshot (source restore). Nothing is
+// published; nav, position, permissions, emoji and summary stay.
+func (r *NodeRepository) restoreDraft(ctx context.Context, req *domain.NodeDraftRestore, load func(tx *gorm.DB) (*draftContent, error)) (*domain.NodeDraftWriteResult, error) {
 	if req.BaseVersion == "" {
 		return nil, domain.ErrNodeDraftBaseVersionRequired
 	}
@@ -224,28 +284,19 @@ func (r *NodeRepository) RestoreNodeDraftSnapshot(ctx context.Context, req *doma
 		if cur.Type == domain.NodeTypeFolder {
 			return domain.ErrNodeDraftFolder
 		}
-		var snaps []domain.NodeDraftSnapshot
-		if err := tx.Model(&domain.NodeDraftSnapshot{}).
-			Where("id = ?", req.SnapshotID).
-			Where("node_id = ?", req.NodeID).
-			Where("kb_id = ?", req.KBID).
-			Limit(1).
-			Find(&snaps).Error; err != nil {
+		src, err := load(tx)
+		if err != nil {
 			return err
 		}
-		if len(snaps) == 0 {
-			return domain.ErrNodeDraftSnapshotNotFound
-		}
-		snap := snaps[0]
 		contentType := cur.Meta.ContentType
-		if snap.ContentType != "" {
+		if src.contentType != "" {
 			// body and content type go together, or Markdown would be
 			// read as HTML
-			contentType = snap.ContentType
+			contentType = src.contentType
 		}
 		c := draftChange{
-			name:        snap.Name,
-			content:     snap.Content,
+			name:        src.name,
+			content:     src.content,
 			contentType: contentType,
 			baseVersion: &req.BaseVersion,
 			writer:      domain.NodeDraftSnapshotWriter{UserID: req.UserID, Source: domain.NodeDraftSourceRestore},
@@ -383,41 +434,128 @@ func deleteNodeDraftSnapshots(ctx context.Context, db *gorm.DB, scope func(*gorm
 	return deleted, nil
 }
 
-// draftSnapshotCleanupTimeout bounds the cleanup after a node or knowledge
-// base was deleted. Whatever is left (or fails) is unreachable, since the
-// snapshot APIs join the live node, and expires with the retention period.
+// After a node or knowledge base was deleted, its draft snapshots are
+// deleted in the background (the delete request does not wait), in the
+// same small batches as the expiry, draftSnapshotCleanupPause apart. Snapshots
+// left over (the process stopped, the database failed) are unreachable,
+// since the snapshot APIs join the live node, and are deleted by the daily
+// job (DeleteOrphanNodeDraftSnapshots).
 const draftSnapshotCleanupTimeout = 10 * time.Minute
 
-// cleanupNodeDraftSnapshots deletes the snapshots of nodes nodeIDs of kbID
-// after their deletion committed. Errors are logged: the deletion itself
-// succeeded.
+// draftSnapshotCleanupPause: pause between two batches of a background
+// cleanup (a variable for tests)
+var draftSnapshotCleanupPause = 100 * time.Millisecond
+
+// draftSnapshotCleanups tracks the background cleanups (tests wait for them).
+var draftSnapshotCleanups sync.WaitGroup
+
+// nodeDraftCleanupHook (tests only, nil in production) runs at the start of
+// a background cleanup.
+var nodeDraftCleanupHook func()
+
+func cleanupDraftSnapshotsInBackground(ctx context.Context, run func(ctx context.Context)) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), draftSnapshotCleanupTimeout)
+	draftSnapshotCleanups.Add(1)
+	go func() {
+		defer draftSnapshotCleanups.Done()
+		defer cancel()
+		if nodeDraftCleanupHook != nil {
+			nodeDraftCleanupHook()
+		}
+		run(ctx)
+	}()
+}
+
+// cleanupNodeDraftSnapshots deletes, in the background, the snapshots of
+// nodes nodeIDs of kbID after their deletion committed. Errors are logged:
+// the deletion itself succeeded.
 func cleanupNodeDraftSnapshots(ctx context.Context, db *gorm.DB, logger *log.Logger, kbID string, nodeIDs []string) {
 	if len(nodeIDs) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), draftSnapshotCleanupTimeout)
-	defer cancel()
-	for _, chunk := range lo.Chunk(nodeIDs, 200) {
-		if _, err := deleteNodeDraftSnapshots(ctx, db, func(q *gorm.DB) *gorm.DB {
-			return q.Where("node_id IN ?", chunk).Where("kb_id = ?", kbID).Order("id")
-		}, 0, 0); err != nil {
-			logger.Error("delete draft snapshots of deleted nodes failed", log.String("kb_id", kbID), log.Int("nodes", len(nodeIDs)), log.Error(err))
-			return
+	cleanupDraftSnapshotsInBackground(ctx, func(ctx context.Context) {
+		for _, chunk := range lo.Chunk(nodeIDs, 200) {
+			if _, err := deleteNodeDraftSnapshots(ctx, db, func(q *gorm.DB) *gorm.DB {
+				return q.Where("node_id IN ?", chunk).Where("kb_id = ?", kbID).Order("id")
+			}, 0, draftSnapshotCleanupPause); err != nil {
+				logger.Error("delete draft snapshots of deleted nodes failed", log.String("kb_id", kbID), log.Int("nodes", len(nodeIDs)), log.Error(err))
+				return
+			}
 		}
-	}
+	})
 }
 
-// cleanupKBDraftSnapshots deletes the snapshots of knowledge base kbID after
-// its deletion committed. Errors are logged.
+// cleanupKBDraftSnapshots deletes, in the background, the snapshots of
+// knowledge base kbID after its deletion committed. Errors are logged.
 func cleanupKBDraftSnapshots(ctx context.Context, db *gorm.DB, logger *log.Logger, kbID string) {
 	if kbID == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), draftSnapshotCleanupTimeout)
-	defer cancel()
-	if _, err := deleteNodeDraftSnapshots(ctx, db, func(q *gorm.DB) *gorm.DB {
-		return q.Where("kb_id = ?", kbID).Order("id")
-	}, 0, 0); err != nil {
-		logger.Error("delete draft snapshots of deleted knowledge base failed", log.String("kb_id", kbID), log.Error(err))
+	cleanupDraftSnapshotsInBackground(ctx, func(ctx context.Context) {
+		if _, err := deleteNodeDraftSnapshots(ctx, db, func(q *gorm.DB) *gorm.DB {
+			return q.Where("kb_id = ?", kbID).Order("id")
+		}, 0, draftSnapshotCleanupPause); err != nil {
+			logger.Error("delete draft snapshots of deleted knowledge base failed", log.String("kb_id", kbID), log.Error(err))
+		}
+	})
+}
+
+// DeleteOrphanNodeDraftSnapshots deletes the snapshots whose node no longer
+// exists in their knowledge base (left over when the cleanup after a delete
+// did not finish). It walks the table by primary key, draftSnapshotScanRows
+// rows per page, at most maxPages pages (<= 0: all), pausing pause after
+// each page; the orphans found are deleted in small batches.
+func (r *NodeRepository) DeleteOrphanNodeDraftSnapshots(ctx context.Context, maxPages int, pause time.Duration) (int64, error) {
+	var deleted int64
+	var afterID int64
+	for page := 0; maxPages <= 0 || page < maxPages; page++ {
+		var rows []domain.NodeDraftSnapshot
+		if err := r.db.WithContext(ctx).Model(&domain.NodeDraftSnapshot{}).
+			Select("id, kb_id, node_id").
+			Where("id > ?", afterID).
+			Order("id").
+			Limit(draftSnapshotScanRows).
+			Find(&rows).Error; err != nil {
+			return deleted, err
+		}
+		if len(rows) == 0 {
+			return deleted, nil
+		}
+		afterID = rows[len(rows)-1].ID
+		nodeIDs := lo.Uniq(lo.Map(rows, func(s domain.NodeDraftSnapshot, _ int) string { return s.NodeID }))
+		var live []domain.Node
+		if err := r.db.WithContext(ctx).Model(&domain.Node{}).
+			Select("id, kb_id").
+			Where("id IN ?", nodeIDs).
+			Find(&live).Error; err != nil {
+			return deleted, err
+		}
+		alive := make(map[string]bool, len(live))
+		for _, n := range live {
+			alive[n.KBID+"/"+n.ID] = true
+		}
+		var orphans []int64
+		for _, s := range rows {
+			if !alive[s.KBID+"/"+s.NodeID] {
+				orphans = append(orphans, s.ID)
+			}
+		}
+		if len(orphans) > 0 {
+			n, err := deleteNodeDraftSnapshots(ctx, r.db.DB, func(q *gorm.DB) *gorm.DB {
+				return q.Where("id IN ?", orphans).Order("id")
+			}, 0, pause)
+			deleted += n
+			if err != nil {
+				return deleted, err
+			}
+		}
+		if pause > 0 {
+			select {
+			case <-ctx.Done():
+				return deleted, ctx.Err()
+			case <-time.After(pause):
+			}
+		}
 	}
+	return deleted, nil
 }

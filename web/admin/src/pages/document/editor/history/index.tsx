@@ -2,7 +2,12 @@ import EmojiPicker from '@/components/Emoji';
 import VersionDiff from '@/components/VersionDiff';
 import { DocWidth } from '@/constant/enums';
 import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
-import { getApiV1NodeDetail, putApiV1NodeDetail } from '@/request';
+import { getApiV1NodeDetail } from '@/request';
+import {
+  isDraftConflict,
+  NodeDraftDetail,
+  restoreDraftFromRelease,
+} from '@/request/nodeDraft';
 import {
   DomainGetNodeReleaseDetailResp,
   DomainNodeReleaseListItem,
@@ -12,7 +17,7 @@ import {
 import { DomainNodeStatus, V1NodeDetailResp } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { Editor, useTiptap } from '@ctzhian/tiptap';
-import { Ellipsis } from '@ctzhian/ui';
+import { Ellipsis, message } from '@ctzhian/ui';
 import {
   alpha,
   Box,
@@ -44,7 +49,7 @@ const CATALOG_WIDTH = 292;
 const History = () => {
   const { id = '' } = useParams();
   const navigate = useNavigate();
-  const { kb_id, nav_id, license } = useAppSelector(state => state.config);
+  const { kb_id, license } = useAppSelector(state => state.config);
   // 历史版本接口只有商业版后端提供；入口已按版本禁用，这里防止直接打开链接时请求
   const isBusiness = BUSINESS_VERSION_PERMISSION.includes(license.edition!);
   const { catalogOpen, setCatalogOpen, docWidth } =
@@ -52,6 +57,10 @@ const History = () => {
   const theme = useTheme();
 
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // version of the draft when this page loaded it: a restore is refused if
+  // the draft changed since (someone saved meanwhile)
+  const [draftVersion, setDraftVersion] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [list, setList] = useState<
     (DomainNodeReleaseListItem & V1NodeDetailResp)[]
   >([]);
@@ -220,6 +229,7 @@ const History = () => {
       }),
     ])
       .then(([node, releases]) => {
+        setDraftVersion((node as NodeDraftDetail).version || '');
         const releaseList = releases.map(item => ({
           ...item,
           status: DomainNodeStatus.NodeStatusPublished,
@@ -247,7 +257,7 @@ const History = () => {
       .catch(() => {
         // 接口失败时保持初始状态
       });
-  }, [id, kb_id, isBusiness]);
+  }, [id, kb_id, isBusiness, reloadKey]);
 
   return (
     <Box sx={{ minHeight: '100vh' }}>
@@ -594,17 +604,29 @@ const History = () => {
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         onOk={async () => {
-          await putApiV1NodeDetail({
-            id: id,
-            kb_id: kb_id,
-            nav_id: nav_id || '',
-            content: curNode?.content,
-          });
-          navigate(`/doc/editor/${id}`, {
-            state: {
-              node: curNode,
-            },
-          });
+          const releaseId = curVersion?.id;
+          if (!releaseId || !kb_id) return;
+          // like restoring a draft snapshot: version-checked, the current
+          // draft kept in the draft records, nothing published
+          try {
+            await restoreDraftFromRelease({
+              kb_id,
+              node_id: id,
+              release_id: releaseId,
+              base_version: draftVersion,
+            });
+          } catch (err) {
+            if (isDraftConflict(err)) {
+              setConfirmOpen(false);
+              setReloadKey(key => key + 1);
+              message.warning(
+                '打开历史版本后草稿已被修改，已刷新，请确认后再还原',
+              );
+            }
+            return;
+          }
+          message.success('已还原到草稿，原草稿已存入“草稿记录”');
+          navigate(`/doc/editor/${id}`);
         }}
         data={curVersion}
       />

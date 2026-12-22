@@ -134,6 +134,27 @@ export const restoreDraftSnapshot = (body: {
     silentErrorCodes: [DRAFT_CONFLICT_CODE],
   });
 
+/**
+ * Copies a published version (node release) into the draft with the same
+ * semantics as a snapshot restore: version-checked (code 40009 on a stale
+ * base_version), the current draft kept as a snapshot, nothing published.
+ */
+export const restoreDraftFromRelease = (body: {
+  kb_id: string;
+  node_id: string;
+  release_id: string;
+  /** the draft version the page last read */
+  base_version: string;
+}) =>
+  httpRequest<{ version: string; snapshot_id: number }>({
+    path: '/api/v1/node/draft/release/restore',
+    method: 'POST',
+    body,
+    type: ContentType.Json,
+    format: 'json',
+    silentErrorCodes: [DRAFT_CONFLICT_CODE],
+  });
+
 export const DRAFT_SOURCE_LABEL: Record<DraftSnapshotSource, string> = {
   admin: '后台编辑',
   mcp: 'MCP',

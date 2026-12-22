@@ -2,7 +2,9 @@
 // loaded it. The user's own text stays in the editor (or, for a document
 // already left, in the pending save) until they choose: look at the latest
 // draft, overwrite it with their own (the overwritten draft is kept as a
-// draft snapshot by the backend), or give up their changes.
+// draft snapshot by the backend), or give up their changes. When it shows
+// because the user wanted to leave the document, overwriting goes on
+// leaving, giving up leaves, and the user may also stay.
 import VersionDiff from '@/components/VersionDiff';
 import { getApiV1NodeDetail } from '@/request/Node';
 import { DraftConflict, NodeDraftDetail } from '@/request/nodeDraft';
@@ -31,7 +33,11 @@ interface DraftConflictDialogProps {
   /** the user looked at this latest draft (an overwrite is based on it) */
   onSeen: (latest: DraftConflict) => void;
   onOverwrite: () => Promise<void>;
-  onDiscard: () => void;
+  onDiscard: () => void | Promise<void>;
+  /** shown because the user wanted to leave the document */
+  leaving?: boolean;
+  /** stay on the document, the conflict still waiting (when leaving) */
+  onStay?: () => void;
 }
 
 const DraftConflictDialog = ({
@@ -41,6 +47,8 @@ const DraftConflictDialog = ({
   onSeen,
   onOverwrite,
   onDiscard,
+  leaving = false,
+  onStay,
 }: DraftConflictDialogProps) => {
   const { user } = useAppSelector(state => state.config);
   const [latest, setLatest] = useState<NodeDraftDetail | null>(null);
@@ -126,7 +134,9 @@ const DraftConflictDialog = ({
       onClose={() => undefined}
     >
       <DialogTitle sx={{ fontSize: 16 }}>
-        文档已在别处被修改，你的修改尚未保存
+        {leaving
+          ? '还不能离开：文档已在别处被修改，你的修改尚未保存'
+          : '文档已在别处被修改，你的修改尚未保存'}
       </DialogTitle>
       <DialogContent>
         <Box sx={{ fontSize: 14, lineHeight: 1.8 }}>
@@ -206,16 +216,23 @@ const DraftConflictDialog = ({
             >
               {confirmDiscard
                 ? '确认放弃（你的修改将丢失）'
-                : '放弃我的修改，使用最新内容'}
+                : leaving
+                  ? '放弃我的修改并离开'
+                  : '放弃我的修改，使用最新内容'}
             </Button>
           </>
+        )}
+        {onStay && (
+          <Button variant='outlined' disabled={busy} onClick={onStay}>
+            留下
+          </Button>
         )}
         <Button
           variant='contained'
           disabled={loading || busy}
           onClick={overwrite}
         >
-          用我的内容覆盖
+          {leaving ? '用我的内容覆盖并离开' : '用我的内容覆盖'}
         </Button>
       </DialogActions>
     </Dialog>

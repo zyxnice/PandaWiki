@@ -48,10 +48,10 @@ images:
   - name: panda-wiki-nginx
     # admin console = upstream v3.88.0 web/admin + WeCom login (README 12)
     # + no community-edition quantity caps,
-    # sha-840c5ef, built from main by .github/workflows/meicet-admin-image.yml
-    # (run 51051586047)
+    # sha-e358827, built from main by .github/workflows/meicet-admin-image.yml
+    # (run 51058157151)
     newName: ghcr.io/zyxnice/panda-wiki-nginx
-    digest: sha256:a9ad85895f090a6d7486e6f8919bbc934bec2262fe9edfd60ca290e89715581f
+    digest: sha256:c72cc8f9ff47434ca5f94c160b5659534ae6c55596c75a65167c6696f8649093
   - name: panda-wiki-caddy
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-caddy
     newTag: 2.10-alpine

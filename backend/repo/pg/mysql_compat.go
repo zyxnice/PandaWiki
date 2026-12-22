@@ -33,7 +33,9 @@ var contentSearchSlots = make(chan struct{}, 2)
 const contentSearchWait = 10 * time.Second
 
 // findWithContentSearch runs query.Find(dest). When search is set on MySQL it
-// first takes a contentSearchSlot; PostgreSQL behaves exactly as before.
+// first takes a contentSearchSlot, waiting at most until ctx is done (or
+// contentSearchWait if ctx has no deadline). PostgreSQL behaves exactly as
+// before.
 func (r *NodeRepository) findWithContentSearch(ctx context.Context, query *gorm.DB, search string, dest any) error {
 	if search != "" && r.db.IsMySQL() {
 		if _, ok := ctx.Deadline(); !ok {
@@ -47,6 +49,11 @@ func (r *NodeRepository) findWithContentSearch(ctx context.Context, query *gorm.
 		case <-ctx.Done():
 			return fmt.Errorf("wait for document search slot: %w", ctx.Err())
 		}
+		// Once started, the scan runs under the statement timeout (equal to
+		// the server's max_execution_time) rather than the caller's context:
+		// cancelling mid-query would drop the connection while the server
+		// keeps scanning, and the pool would open another one.
+		query = query.WithContext(context.WithoutCancel(ctx))
 	}
 	return query.Find(dest).Error
 }

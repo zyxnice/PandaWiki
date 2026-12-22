@@ -11,6 +11,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/chaitin/panda-wiki/config"
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
@@ -37,8 +38,14 @@ func NewFileHandler(echo *echo.Echo, baseHandler *handler.BaseHandler, logger *l
 		fileUsecase: fileUsecase,
 	}
 	group := echo.Group("/api/v1/file")
-	group.POST("/upload", h.Upload, h.auth.Authorize)
-	group.POST("/upload/url", h.UploadByUrl, h.auth.Authorize)
+	// kb_id is optional: without it the file is stored under a random
+	// prefix (images in the editor, icons in settings); with it the caller
+	// needs the same permission as for editing documents of that
+	// knowledge base
+	group.POST("/upload", h.Upload, h.auth.Authorize,
+		h.auth.ValidateKBUserPermScope(consts.UserKBPermissionDocManage, middleware.KBScope{Field: middleware.KBFieldKBID, Multipart: true, Optional: true}))
+	group.POST("/upload/url", h.UploadByUrl, h.auth.Authorize,
+		h.auth.ValidateKBUserPermScope(consts.UserKBPermissionDocManage, middleware.KBScope{Field: middleware.KBFieldKBID, Optional: true}))
 	group.POST("/upload/anydoc", h.UploadAnydoc)
 	echo.GET("/static-file/*", h.StaticFile)
 	echo.HEAD("/static-file/*", h.StaticFile)
@@ -57,7 +64,7 @@ func NewFileHandler(echo *echo.Echo, baseHandler *handler.BaseHandler, logger *l
 //	@Router			/api/v1/file/upload [post]
 func (h *FileHandler) Upload(c echo.Context) error {
 	cxt := c.Request().Context()
-	kbID := c.FormValue("kb_id")
+	kbID := middleware.CheckedKBID(c)
 	if kbID == "" {
 		kbID = uuid.New().String()
 	}
@@ -98,7 +105,7 @@ func (h *FileHandler) UploadByUrl(c echo.Context) error {
 		return h.NewResponseWithError(c, "validate request body failed", err)
 	}
 
-	kbID := req.KbId
+	kbID := middleware.CheckedKBID(c)
 	if kbID == "" {
 		kbID = uuid.New().String()
 	}

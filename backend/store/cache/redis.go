@@ -92,6 +92,10 @@ func (cache *Cache) SetNX(ctx context.Context, key string, value any, expiration
 	return cache.client.SetNX(ctx, cache.Key(key), value, expiration)
 }
 
+func (cache *Cache) Exists(ctx context.Context, keys ...string) *redis.IntCmd {
+	return cache.client.Exists(ctx, cache.keys(keys)...)
+}
+
 func (cache *Cache) Del(ctx context.Context, keys ...string) *redis.IntCmd {
 	return cache.client.Del(ctx, cache.keys(keys)...)
 }

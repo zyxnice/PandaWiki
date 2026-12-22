@@ -4,6 +4,7 @@ package pg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -40,9 +42,14 @@ func newCrossKB(t *testing.T, ctx context.Context, repo *NodeRepository) *crossK
 			db.Where("kb_id = ?", kb).Delete(&domain.NodeReleaseBackup{})
 			db.Where("kb_id = ?", kb).Delete(&domain.Node{})
 			db.Where("kb_id = ?", kb).Delete(&domain.Comment{})
+			db.Where("id = ?", kb).Delete(&domain.KnowledgeBase{})
 		}
 		db.Where("node_id IN ?", []string{c.nodeA, c.nodeB, c.childB}).Delete(&domain.NodeAuthGroup{})
 	})
+	// knowledge base rows: moves lock them
+	for _, kb := range []string{c.kbA, c.kbB} {
+		must(t, db.WithContext(ctx).Create(&domain.KnowledgeBase{ID: kb, Name: "cross", CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+	}
 	node := func(kb, id, parent, docID string, pos float64) *domain.Node {
 		return &domain.Node{ID: id, KBID: kb, ParentID: parent, Name: "n-" + docID, Type: domain.NodeTypeDocument, DocID: docID,
 			Position: pos, Status: domain.NodeStatusPublished, EditTime: time.Now()}
@@ -119,13 +126,26 @@ func TestIntegrationCrossKBNodeGroupsAndNames(t *testing.T) {
 	ctx := context.Background()
 	repo := NewNodeRepository(db, &log.Logger{Logger: slog.Default()})
 	c := newCrossKB(t, ctx, repo)
-	must(t, db.WithContext(ctx).Create(&domain.NodeAuthGroup{NodeID: c.nodeB, AuthGroupID: 7, Perm: consts.NodePermNameVisitable}).Error)
+	groupA := &domain.AuthGroup{Name: "ga-" + c.kbA, KbID: c.kbA, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	groupB := &domain.AuthGroup{Name: "gb-" + c.kbB, KbID: c.kbB, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	must(t, db.WithContext(ctx).Create(groupA).Error)
+	must(t, db.WithContext(ctx).Create(groupB).Error)
+	t.Cleanup(func() {
+		db.Where("id IN ?", []uint{groupA.ID, groupB.ID}).Delete(&domain.AuthGroup{})
+		db.Where("node_id IN ?", []string{c.nodeA, c.nodeB}).Delete(&domain.NodeAuthGroup{})
+	})
+	gA, gB := int(groupA.ID), int(groupB.ID)
+	must(t, db.WithContext(ctx).Create(&domain.NodeAuthGroup{NodeID: c.nodeB, AuthGroupID: gB, Perm: consts.NodePermNameVisitable}).Error)
 
 	// permission groups: B's node keeps its group, gets none of A's
-	must(t, repo.UpdateNodeGroupByKbIDAndNodeIds(ctx, c.kbA, []string{c.nodeA, c.nodeB}, []int{9}, consts.NodePermNameVisitable))
+	must(t, repo.UpdateNodeGroupByKbIDAndNodeIds(ctx, c.kbA, []string{c.nodeA, c.nodeB}, []int{gA}, consts.NodePermNameVisitable))
 	var groups []domain.NodeAuthGroup
-	must(t, db.Where("node_id IN ?", []string{c.nodeA, c.nodeB}).Order("auth_group_id").Find(&groups).Error)
-	if len(groups) != 2 || groups[0].NodeID != c.nodeB || groups[0].AuthGroupID != 7 || groups[1].NodeID != c.nodeA || groups[1].AuthGroupID != 9 {
+	must(t, db.Where("node_id IN ?", []string{c.nodeA, c.nodeB}).Order("node_id").Find(&groups).Error)
+	byNode := map[string]int{}
+	for _, g := range groups {
+		byNode[g.NodeID] = g.AuthGroupID
+	}
+	if len(groups) != 2 || byNode[c.nodeB] != gB || byNode[c.nodeA] != gA {
 		t.Fatalf("node groups after editing A: %+v", groups)
 	}
 	// clearing A's groups does not clear B's either
@@ -134,6 +154,42 @@ func TestIntegrationCrossKBNodeGroupsAndNames(t *testing.T) {
 	must(t, db.Model(&domain.NodeAuthGroup{}).Where("node_id = ?", c.nodeB).Count(&n).Error)
 	if n != 1 {
 		t.Fatalf("B's node has %d groups left, want 1", n)
+	}
+
+	// B's group cannot be given to A's node (write), and a row linking them
+	// written before the check grants nothing (reads)
+	if err := repo.UpdateNodeGroupByKbIDAndNodeIds(ctx, c.kbA, []string{c.nodeA}, []int{gA, gB}, consts.NodePermNameVisitable); !errors.Is(err, domain.ErrInvalidAuthGroup) {
+		t.Fatalf("giving B's group to A's node: %v, want ErrInvalidAuthGroup", err)
+	}
+	if err := repo.ValidateAuthGroups(ctx, c.kbA, []int{gA, 0}); err != nil {
+		t.Fatalf("A's group refused: %v", err)
+	}
+	if err := repo.ValidateAuthGroups(ctx, c.kbA, []int{gB}); !errors.Is(err, domain.ErrInvalidAuthGroup) {
+		t.Fatalf("B's group accepted for A: %v", err)
+	}
+	if byNode := func() map[string]int {
+		var g []domain.NodeAuthGroup
+		must(t, db.Where("node_id = ?", c.nodeA).Find(&g).Error)
+		m := map[string]int{}
+		for _, x := range g {
+			m[x.NodeID] = x.AuthGroupID
+		}
+		return m
+	}(); byNode[c.nodeA] != gA {
+		t.Fatalf("refused edit changed A's groups: %v", byNode)
+	}
+	must(t, db.WithContext(ctx).Create(&domain.NodeAuthGroup{NodeID: c.nodeA, AuthGroupID: gB, Perm: consts.NodePermNameVisitable}).Error)
+	visitable, err := repo.GetNodeGroupsByGroupIdsPerm(ctx, []uint{groupB.ID}, consts.NodePermNameVisitable)
+	must(t, err)
+	for _, g := range visitable {
+		if g.NodeID == c.nodeA {
+			t.Fatal("B's group grants A's node")
+		}
+	}
+	details, err := repo.GetNodeGroupByNodeId(ctx, c.nodeA)
+	must(t, err)
+	if len(details) != 1 || details[0].AuthGroupId != gA {
+		t.Fatalf("groups shown for A's node: %+v", details)
 	}
 
 	// node names (page-view records carry unchecked node ids)
@@ -218,5 +274,42 @@ func TestIntegrationLatestReleaseTieLargestID(t *testing.T) {
 	must(t, db.Model(&domain.KBReleaseNodeRelease{}).Where("release_id = ?", rel.ID).Pluck("node_release_id", &inRelease).Error)
 	if fmt.Sprint(inRelease) != "["+want+"]" {
 		t.Fatalf("CreateKBRelease picked %v, want %s", inRelease, want)
+	}
+}
+
+// PUT /api/v1/app: an app is found and updated only within its knowledge
+// base; saving unchanged values matches the row (RowsAffected counts
+// matched rows on MySQL too: clientFoundRows).
+func TestIntegrationCrossKBApp(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx := context.Background()
+	apps := NewAppRepository(db, &log.Logger{Logger: slog.Default()})
+	kbA, kbB := uuid.NewString(), uuid.NewString()
+	t.Cleanup(func() { db.Where("kb_id IN ?", []string{kbA, kbB}).Delete(&domain.App{}) })
+	appA := &domain.App{ID: uuid.NewString(), KBID: kbA, Name: "a", Type: domain.AppTypeWeb}
+	appB := &domain.App{ID: uuid.NewString(), KBID: kbB, Name: "b", Type: domain.AppTypeWeb}
+	must(t, db.Create(appA).Error)
+	must(t, db.Create(appB).Error)
+
+	if _, err := apps.GetAppDetailByKBID(ctx, appB.ID, kbA); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("B's app found under A: %v", err)
+	}
+	if got, err := apps.GetAppDetailByKBID(ctx, appA.ID, kbA); err != nil || got.ID != appA.ID {
+		t.Fatalf("own app: %v %v", got, err)
+	}
+	name := "x"
+	if err := apps.UpdateApp(ctx, appB.ID, kbA, &domain.UpdateAppReq{Name: &name}); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("update of B's app under A: %v", err)
+	}
+	settings := &domain.AppSettings{Title: "t"}
+	for i := 0; i < 2; i++ {
+		if err := apps.UpdateApp(ctx, appA.ID, kbA, &domain.UpdateAppReq{Name: &name, Settings: settings}); err != nil {
+			t.Fatalf("save %d of unchanged values: %v", i+1, err)
+		}
+	}
+	var b domain.App
+	must(t, db.Where("id = ?", appB.ID).First(&b).Error)
+	if b.Name != "b" {
+		t.Fatalf("B's app renamed to %q", b.Name)
 	}
 }

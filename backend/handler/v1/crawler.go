@@ -1,11 +1,15 @@
 package v1
 
 import (
+	"errors"
+	"net/http"
+
 	"github.com/labstack/echo/v4"
 
 	v1 "github.com/chaitin/panda-wiki/api/crawler/v1"
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
+	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/middleware"
@@ -14,6 +18,7 @@ import (
 
 type CrawlerHandler struct {
 	*handler.BaseHandler
+	auth        middleware.AuthMiddleware
 	logger      *log.Logger
 	usecase     *usecase.CrawlerUsecase
 	config      *config.Config
@@ -30,14 +35,18 @@ func NewCrawlerHandler(echo *echo.Echo,
 ) *CrawlerHandler {
 	h := &CrawlerHandler{
 		BaseHandler: baseHandler,
+		auth:        auth,
 		logger:      logger.WithModule("handler.v1.crawler"),
 		config:      config,
 		usecase:     usecase,
 		fileUsecase: fileUsecase,
 	}
 	group := echo.Group("/api/v1/crawler", auth.Authorize)
-	group.POST("/parse", h.CrawlerParse)
-	group.POST("/export", h.CrawlerExport)
+	// parse and export run for a knowledge base: the same permission as
+	// creating documents in it; results are checked against the knowledge
+	// base their task was started for (taskScope)
+	group.POST("/parse", h.CrawlerParse, auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage))
+	group.POST("/export", h.CrawlerExport, auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage))
 	group.GET("/result", h.CrawlerResult)
 	group.POST("/results", h.CrawlerResults)
 
@@ -106,6 +115,9 @@ func (h *CrawlerHandler) CrawlerExport(c echo.Context) error {
 	}
 	resp, err := h.usecase.ExportDoc(c.Request().Context(), &req)
 	if err != nil {
+		if errors.Is(err, usecase.ErrCrawlerParseNotFound) {
+			return h.NewResponseWithError(c, "解析结果已失效或不属于该知识库，请重新解析", nil)
+		}
 		return h.NewResponseWithError(c, "scrape url failed", err)
 	}
 	return h.NewResponseWithData(c, resp)
@@ -128,6 +140,9 @@ func (h *CrawlerHandler) CrawlerResult(c echo.Context) error {
 	}
 	if err := c.Validate(req); err != nil {
 		return h.NewResponseWithError(c, "validate request body failed", err)
+	}
+	if ok, err := h.taskScope(c, []string{req.TaskId}); !ok {
+		return err
 	}
 	resp, err := h.usecase.ScrapeGetResult(c.Request().Context(), req.TaskId)
 	if err != nil {
@@ -155,10 +170,32 @@ func (h *CrawlerHandler) CrawlerResults(c echo.Context) error {
 	if err := c.Validate(req); err != nil {
 		return h.NewResponseWithError(c, "validate request body failed", err)
 	}
+	if ok, err := h.taskScope(c, req.TaskIds); !ok {
+		return err
+	}
 	resp, err := h.usecase.ScrapeGetResults(c.Request().Context(), req.TaskIds)
 	if err != nil {
 		h.logger.Error("get scrape results failed", log.Error(err))
 		return h.NewResponseWithError(c, "get scrape results failed", err)
 	}
 	return h.NewResponseWithData(c, resp)
+}
+
+// taskScope reports whether every task is known and the caller may manage
+// documents of the knowledge base it was started for; if not, it has
+// written the response, and err is the result of writing it.
+func (h *CrawlerHandler) taskScope(c echo.Context, taskIDs []string) (ok bool, err error) {
+	kbIDs, lerr := h.usecase.TaskKBIDs(c.Request().Context(), taskIDs)
+	if errors.Is(lerr, usecase.ErrCrawlerTaskNotFound) {
+		return false, h.NewResponseWithError(c, "导入任务不存在或已过期，请重新导入", nil)
+	}
+	if lerr != nil {
+		return false, h.NewResponseWithError(c, "get scrape results failed", lerr)
+	}
+	for _, kbID := range kbIDs {
+		if perr := h.auth.CheckKBPerm(c, kbID, consts.UserKBPermissionDocManage); perr != nil {
+			return false, c.JSON(http.StatusForbidden, domain.PWResponse{Success: false, Message: perr.Error()})
+		}
+	}
+	return true, nil
 }

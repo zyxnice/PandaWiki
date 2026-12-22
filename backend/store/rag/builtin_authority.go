@@ -81,8 +81,12 @@ WHERE r.kb_id = ? AND (r.doc_id IN ? OR r.id IN ?)
 		groups := map[string][]int{}
 		if len(partial) > 0 {
 			var ag []domain.NodeAuthGroup
+			// only groups of this knowledge base (a row linking another
+			// knowledge base's group grants nothing)
 			if err := a.db.WithContext(ctx).Model(&domain.NodeAuthGroup{}).
-				Where("node_id IN ? AND perm = ?", partial, consts.NodePermNameAnswerable).
+				Select("node_auth_groups.*").
+				Joins("JOIN auth_groups ON auth_groups.id = node_auth_groups.auth_group_id AND auth_groups.kb_id = ?", kb).
+				Where("node_auth_groups.node_id IN ? AND node_auth_groups.perm = ?", partial, consts.NodePermNameAnswerable).
 				Find(&ag).Error; err != nil {
 				return nil, fmt.Errorf("read node groups: %w", err)
 			}

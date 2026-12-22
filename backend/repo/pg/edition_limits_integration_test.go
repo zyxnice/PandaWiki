@@ -92,6 +92,7 @@ func TestIntegrationEditionLimitsLifted(t *testing.T) {
 	kbIDs := make([]string, 0, 3)
 	t.Cleanup(func() {
 		db.Exec("DELETE FROM nodes WHERE kb_id IN ?", kbIDs)
+		db.Exec("DELETE FROM navs WHERE kb_id IN ?", kbIDs)
 		db.Exec("DELETE FROM apps WHERE kb_id IN ?", kbIDs)
 		db.Exec("DELETE FROM knowledge_bases WHERE id IN ?", kbIDs)
 	})
@@ -125,10 +126,17 @@ func TestIntegrationEditionLimitsLifted(t *testing.T) {
 
 	// --- documents: upstream community edition allows 300 per knowledge base ---
 	nodes := NewNodeRepository(db, logger)
+	navOf := map[string]string{} // documents need a nav of their knowledge base
+	for _, kbID := range kbIDs {
+		navOf[kbID] = uuid.NewString()
+		if err := db.Create(&domain.Nav{ID: navOf[kbID], KbID: kbID, Name: "nav-it"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	newNode := func(kbID string, i, maxNode int) error {
 		_, err := nodes.Create(ctx, &domain.CreateNodeReq{
 			KBID:    kbID,
-			NavId:   "nav-it",
+			NavId:   navOf[kbID],
 			Type:    domain.NodeTypeDocument,
 			Name:    fmt.Sprintf("doc-%d", i),
 			MaxNode: maxNode,

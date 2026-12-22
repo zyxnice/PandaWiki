@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"errors"
 	"strconv"
 
 	"github.com/labstack/echo/v4"
@@ -103,12 +104,16 @@ func (h *AppHandler) UpdateApp(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
-	if err := h.usecase.ValidateUpdateApp(ctx, id, &appRequest); err != nil {
+	app, err := h.usecase.ValidateUpdateApp(ctx, id, &appRequest)
+	if err != nil {
+		if errors.Is(err, domain.ErrAppNotFound) {
+			return h.NewResponseWithError(c, "app not found", nil)
+		}
 		h.logger.Error("UpdateApp", log.Any("req:", appRequest.Settings), log.Any("err:", err))
 		return h.NewResponseWithErrCode(c, domain.ErrCodePermissionDenied)
 	}
 
-	if err := h.usecase.UpdateApp(ctx, id, &appRequest); err != nil {
+	if err := h.usecase.UpdateApp(ctx, app, &appRequest); err != nil {
 		return h.NewResponseWithError(c, "update app failed", err)
 	}
 

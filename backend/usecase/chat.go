@@ -4,17 +4,14 @@ import (
 	"context"
 	"fmt"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"time"
 
 	modelkit "github.com/chaitin/ModelKit/v2/usecase"
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
-	"github.com/samber/lo"
 	"gorm.io/gorm"
 
-	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/repo/pg"
@@ -30,12 +27,13 @@ type ChatUsecase struct {
 	kbRepo              *pg.KnowledgeBaseRepository
 	nodeRepo            *pg.NodeRepository
 	AuthRepo            *pg.AuthRepo
+	access              *ShareAccessUsecase
 	logger              *log.Logger
 	modelkit            *modelkit.ModelKit
 }
 
 func NewChatUsecase(llmUsecase *LLMUsecase, kbRepo *pg.KnowledgeBaseRepository, conversationUsecase *ConversationUsecase, modelUsecase *ModelUsecase, appRepo *pg.AppRepository,
-	blockWordRepo *pg.BlockWordRepo, nodeRepo *pg.NodeRepository, authRepo *pg.AuthRepo, logger *log.Logger) (*ChatUsecase, error) {
+	blockWordRepo *pg.BlockWordRepo, nodeRepo *pg.NodeRepository, authRepo *pg.AuthRepo, logger *log.Logger, access *ShareAccessUsecase) (*ChatUsecase, error) {
 	modelkit := modelkit.NewModelKit(logger.Logger)
 	u := &ChatUsecase{
 		llmUsecase:          llmUsecase,
@@ -46,6 +44,7 @@ func NewChatUsecase(llmUsecase *LLMUsecase, kbRepo *pg.KnowledgeBaseRepository, 
 		kbRepo:              kbRepo,
 		nodeRepo:            nodeRepo,
 		AuthRepo:            authRepo,
+		access:              access,
 		logger:              logger.WithModule("usecase.chat"),
 		modelkit:            modelkit,
 	}
@@ -102,6 +101,20 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			return
 		}
 		req.ModelInfo = model
+		// the asker: web readers are who the share session says they are;
+		// widgets and bots act as their knowledge base's own bot identity
+		// (open documents only when it has none), never as a bot of another
+		// knowledge base
+		if req.AppType != domain.AppTypeWeb {
+			visitor, err := u.access.BotVisitor(ctx, req.KBID, req.AppType.ToSourceType())
+			if err != nil {
+				u.logger.Error("failed to get bot identity", log.Error(err))
+				eventCh <- domain.SSEEvent{Type: "error", Content: "failed to get auth groupIds"}
+				return
+			}
+			req.Info.UserInfo.AuthUserID = visitor.AuthID
+		}
+		scope := u.access.AnswerScope(req.KBID, domain.ShareVisitor{AuthID: req.Info.UserInfo.AuthUserID})
 		// 3. conversation management
 		if req.AppType == domain.AppTypeWechatServiceBot || req.AppType == domain.AppTypeWechatBot || req.AppType == domain.AppTypeWecomAIBot { // wechat service has its own id
 			nonce := uuid.New().String()
@@ -153,7 +166,9 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 				eventCh <- domain.SSEEvent{Type: "error", Content: "nonce is required"}
 				return
 			}
-			err := u.conversationUsecase.ValidateConversationNonce(ctx, req.ConversationID, req.Nonce)
+			// the conversation must be one of this knowledge base's app and,
+			// for a signed-in reader's conversation, the reader's own
+			err := u.conversationUsecase.ValidateContinuation(ctx, req.KBID, req.AppID, req.ConversationID, req.Nonce, req.Info.UserInfo.AuthUserID)
 			if err != nil {
 				u.logger.Error("failed to validate chat conversation nonce", log.Error(err))
 				eventCh <- domain.SSEEvent{Type: "error", Content: "validate chat conversation nonce failed"}
@@ -192,7 +207,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 				answer := "**您的问题包含敏感词, AI 无法回答您的问题。**"
 				eventCh <- domain.SSEEvent{Type: "error", Content: answer}
 				// save ai answer and set it err
-				if err := u.conversationUsecase.CreateChatConversationMessage(context.Background(), req.KBID, &domain.ConversationMessage{
+				if err := u.conversationUsecase.CreateAnswerMessage(context.Background(), &domain.ConversationMessage{
 					ID:             messageId,
 					ConversationID: req.ConversationID,
 					KBID:           req.KBID,
@@ -203,7 +218,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 					Model:          string(req.ModelInfo.Model),
 					RemoteIP:       req.RemoteIP,
 					ParentID:       userMessageId,
-				}); err != nil {
+				}, nil); err != nil {
 					u.logger.Error("failed to save assistant answer to conversation message", log.Error(err))
 					eventCh <- domain.SSEEvent{Type: "error", Content: "failed to save assistant answer to conversation message"}
 					return
@@ -212,21 +227,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			}
 		}
 
-		if req.Info.UserInfo.AuthUserID == 0 {
-			auth, _ := u.AuthRepo.GetAuthBySourceType(ctx, req.AppType.ToSourceType())
-			if auth != nil {
-				req.Info.UserInfo.AuthUserID = auth.ID
-			}
-		}
-
-		groupIds, err := u.AuthRepo.GetAuthGroupIdsWithParentsByAuthId(ctx, req.Info.UserInfo.AuthUserID)
-		if err != nil {
-			u.logger.Error("failed to get auth groupIds", log.Error(err))
-			eventCh <- domain.SSEEvent{Type: "error", Content: "failed to get auth groupIds"}
-			return
-		}
-
-		messages, rankedNodes, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, req.KBID, groupIds, req.Prompt)
+		messages, rankedNodes, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, req.KBID, scope, req.Prompt)
 		if err != nil {
 			u.logger.Error("build messages failed", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: err.Error()}
@@ -235,6 +236,9 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 
 		u.logger.Debug("message:", log.Any("schema", messages))
 		for _, node := range rankedNodes {
+			if node.HideSource {
+				continue
+			}
 			chunkResult := domain.NodeContentChunkSSE{
 				NodeID:        node.NodeID,
 				Name:          node.NodeName,
@@ -272,7 +276,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 
 		// save assistant answer to conversation message
 
-		if err := u.conversationUsecase.CreateChatConversationMessage(ctx, req.KBID, &domain.ConversationMessage{
+		if err := u.conversationUsecase.CreateAnswerMessage(ctx, &domain.ConversationMessage{
 			ID:               messageId,
 			ConversationID:   req.ConversationID,
 			KBID:             req.KBID,
@@ -286,7 +290,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			TotalTokens:      usage.TotalTokens,
 			RemoteIP:         req.RemoteIP,
 			ParentID:         userMessageId,
-		}); err != nil {
+		}, SourceNodeIDs(rankedNodes)); err != nil {
 			u.logger.Error("failed to save assistant answer to conversation message", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: "failed to save assistant answer to conversation message"}
 			return
@@ -330,14 +334,17 @@ func (u *ChatUsecase) ChatRagOnly(ctx context.Context, req *domain.ChatRagOnlyRe
 			}
 		}
 
-		if req.UserInfo.AuthUserID == 0 {
-			auth, _ := u.AuthRepo.GetAuthBySourceType(ctx, req.AppType.ToSourceType())
-			if auth != nil {
-				req.UserInfo.AuthUserID = auth.ID
+		if req.AppType != domain.AppTypeWeb {
+			visitor, err := u.access.BotVisitor(ctx, req.KBID, req.AppType.ToSourceType())
+			if err != nil {
+				u.logger.Error("failed to get bot identity", log.Error(err))
+				eventCh <- domain.SSEEvent{Type: "error", Content: "failed to get auth groupIds"}
+				return
 			}
+			req.UserInfo.AuthUserID = visitor.AuthID
 		}
-
-		groupIds, err := u.AuthRepo.GetAuthGroupIdsWithParentsByAuthId(ctx, req.UserInfo.AuthUserID)
+		scope := u.access.AnswerScope(req.KBID, domain.ShareVisitor{AuthID: req.UserInfo.AuthUserID})
+		groupIds, err := scope.GroupIDs(ctx)
 		if err != nil {
 			u.logger.Error("failed to get auth groupIds", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: "failed to get auth groupIds"}
@@ -359,6 +366,9 @@ func (u *ChatUsecase) ChatRagOnly(ctx context.Context, req *domain.ChatRagOnlyRe
 			SimilarityThreshold: 0,
 			MaxChunksPerDoc:     1,
 		})
+		if err == nil {
+			rankedNodes, err = scope.RankedNodes(ctx, rankedNodes)
+		}
 		if err != nil {
 			u.logger.Error("failed to get rank nodes", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: "failed to get rank nodes"}
@@ -461,8 +471,12 @@ func (u *ChatUsecase) replaceWithSimpleString(content string, filter *utils.DFA)
 	return r1
 }
 
+// Search returns the documents matching the question that the asker may
+// open (visitable); the asker is req.AuthUserID (0: anonymous, open
+// documents only).
 func (u *ChatUsecase) Search(ctx context.Context, req *domain.ChatSearchReq) (*domain.ChatSearchResp, error) {
-	groupIds, err := u.AuthRepo.GetAuthGroupIdsWithParentsByAuthId(ctx, req.AuthUserID)
+	scope := u.access.AnswerScope(req.KBID, domain.ShareVisitor{AuthID: req.AuthUserID})
+	groupIds, err := scope.GroupIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -480,46 +494,16 @@ func (u *ChatUsecase) Search(ctx context.Context, req *domain.ChatSearchReq) (*d
 	if err != nil {
 		return nil, err
 	}
-
-	// Get node IDs from ranked nodes for permission check
-	nodeIDs := lo.Map(rankedNodes, func(node *domain.RankedNodeChunks, _ int) string {
-		return node.NodeID
-	})
-
-	// Get nodes with permissions
-	nodesMap, err := u.nodeRepo.GetNodesByIDs(ctx, nodeIDs)
+	rankedNodes, err = scope.RankedNodes(ctx, rankedNodes)
 	if err != nil {
 		return nil, err
 	}
-
-	// Get user's visitable node IDs (for partial permission check)
-	userGroupIds := lo.Map(groupIds, func(id int, _ int) uint {
-		return uint(id)
-	})
-	visitableNodeGroups, err := u.nodeRepo.GetNodeGroupsByGroupIdsPerm(ctx, userGroupIds, consts.NodePermNameVisitable)
-	if err != nil {
-		return nil, err
-	}
-	visitableNodeIds := lo.Map(visitableNodeGroups, func(v domain.NodeAuthGroup, _ int) string {
-		return v.NodeID
-	})
 
 	resp := domain.ChatSearchResp{}
 	for _, node := range rankedNodes {
-		// Check visitable permission
-		if nodeInfo, ok := nodesMap[node.NodeID]; ok {
-			switch nodeInfo.Permissions.Visitable {
-			case consts.NodeAccessPermClosed:
-				// Skip nodes with closed visitable permission
-				continue
-			case consts.NodeAccessPermPartial:
-				// Skip if user doesn't have visitable permission for this node
-				if !slices.Contains(visitableNodeIds, node.NodeID) {
-					continue
-				}
-			}
+		if node.HideSource { // not visitable
+			continue
 		}
-
 		chunkResult := domain.NodeContentChunkSSE{
 			NodeID:        node.NodeID,
 			Name:          node.NodeName,

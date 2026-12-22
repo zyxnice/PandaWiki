@@ -70,9 +70,10 @@ func TestIntegrationChatWithUnusableIPDB(t *testing.T) {
 	ipRepo := ipdbrepo.NewIPAddressRepo(ipdb.NewFromBytes([]byte("version https://git-lfs.github.com/spec/v1\noid sha256:867b619b567f51bb9dd3c384a4cbf7c33e71a178aa58f13201499aadaf2cf78e\nsize 11070083\n"), logger), logger)
 	convRepo := pgrepo.NewConversationRepository(db, logger)
 	nodeRepo := pgrepo.NewNodeRepository(db, logger)
-	conversations := NewConversationUsecase(convRepo, nodeRepo, cacherepo.NewGeoCache(rdb, db, logger), logger, ipRepo, authRepo)
+	access := NewShareAccessUsecase(nodeRepo, authRepo, convRepo, logger)
+	conversations := NewConversationUsecase(convRepo, nodeRepo, cacherepo.NewGeoCache(rdb, db, logger), logger, ipRepo, authRepo, access)
 	models := NewModelUsecase(modelRepo, nodeRepo, nil, nil, logger, &config.Config{}, kbRepo, pgrepo.NewSystemSettingRepo(db, logger))
-	chat, err := NewChatUsecase(nil, kbRepo, conversations, models, pgrepo.NewAppRepository(db, logger), pgrepo.NewBlockWordRepo(db, logger), nodeRepo, authRepo, logger)
+	chat, err := NewChatUsecase(nil, kbRepo, conversations, models, pgrepo.NewAppRepository(db, logger), pgrepo.NewBlockWordRepo(db, logger), nodeRepo, authRepo, logger, access)
 	must(err)
 
 	ch, err := chat.Chat(ctx, &domain.ChatRequest{KBID: kb.ID, AppType: domain.AppTypeWeb, Message: "这里有禁止词吗", RemoteIP: "8.8.8.8"})

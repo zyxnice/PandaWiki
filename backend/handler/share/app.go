@@ -47,7 +47,9 @@ func NewShareAppHandler(
 				return next(c)
 			}
 		})
-	share.GET("/web/info", h.GetWebAppInfo)
+	// every page (also the login page) needs the site settings: the login
+	// is optional here and only limits the recommended documents
+	share.GET("/web/info", h.GetWebAppInfo, h.ShareAuthMiddleware.OptionalAuthorize)
 	share.GET("/widget/info", h.GetWidgetAppInfo)
 	share.GET("/wechat/info", h.WechatAppInfo)
 
@@ -73,7 +75,7 @@ func (h *ShareAppHandler) GetWebAppInfo(c echo.Context) error {
 		return h.NewResponseWithError(c, "kb_id is required", nil)
 	}
 	ctx := context.WithValue(c.Request().Context(), consts.ContextKeyEdition, consts.GetLicenseEdition(c))
-	appInfo, err := h.usecase.ShareGetWebAppInfo(ctx, kbID, domain.GetAuthID(c))
+	appInfo, err := h.usecase.ShareGetWebAppInfo(ctx, kbID, domain.GetShareVisitor(c))
 	if err != nil {
 		return h.NewResponseWithError(c, err.Error(), err)
 	}

@@ -62,7 +62,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 	ctx context.Context,
 	conversationID string,
 	kbID string,
-	groupIDs []int,
+	scope *AnswerScope,
 	systemPrompt string,
 ) ([]*schema.Message, []*domain.RankedNodeChunks, error) {
 	messages := make([]*schema.Message, 0)
@@ -74,11 +74,27 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 		return nil, nil, errors.New("get conversation messages failed")
 	}
 	if len(msgs) > 0 {
+		// earlier answers built from documents the asker may no longer use
+		// (or whose sources are unknown) are not fed back to the model
+		unusable, err := scope.UnusableAnswers(ctx, msgs)
+		if err != nil {
+			u.logger.Error("check history answers failed", log.Error(err))
+			return nil, nil, errors.New("check history answers failed")
+		}
+		groupIDs, err := scope.GroupIDs(ctx)
+		if err != nil {
+			u.logger.Error("get auth groupIds failed", log.Error(err))
+			return nil, nil, errors.New("failed to get auth groupIds")
+		}
 		historyMessages := make([]*schema.Message, 0)
 		for _, msg := range msgs {
 			switch msg.Role {
 			case schema.Assistant:
-				historyMessages = append(historyMessages, schema.AssistantMessage(msg.Content, nil))
+				content := msg.Content
+				if unusable[msg.ID] {
+					content = domain.UnavailableAnswerContent
+				}
+				historyMessages = append(historyMessages, schema.AssistantMessage(content, nil))
 			case schema.User:
 				content := u.formatMessageWithImages(msg.Content, msg.ImagePaths)
 				historyMessages = append(historyMessages, schema.UserMessage(content))
@@ -119,6 +135,11 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 			})
 			if err != nil {
 				u.logger.Error("get rank nodes failed", log.Error(err))
+				return nil, nil, errors.New("get rank nodes failed")
+			}
+			rankedNodes, err = scope.RankedNodes(ctx, rankedNodes)
+			if err != nil {
+				u.logger.Error("check rank nodes access failed", log.Error(err))
 				return nil, nil, errors.New("get rank nodes failed")
 			}
 			documents := domain.FormatNodeChunks(rankedNodes, kb.AccessSettings.BaseURL)
@@ -499,6 +520,7 @@ func (u *LLMUsecase) GetRankNodes(ctx context.Context, req GetRankNodesRequest) 
 						NodeSummary:   docNode.Meta.Summary,
 						NodeEmoji:     docNode.Meta.Emoji,
 						NodePathNames: docNode.PathNames,
+						NodePathIDs:   docNode.PathIDs,
 						Chunks:        []*domain.NodeContentChunk{record},
 					}
 					rankedNodes = append(rankedNodes, rankNodeChunk)

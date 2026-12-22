@@ -1,6 +1,7 @@
 package share
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -323,7 +324,9 @@ func (h *ShareChatHandler) ChatCompletions(c echo.Context) error {
 	if secretKey, found := strings.CutPrefix(secretKeyHeader, "Bearer "); !found {
 		return h.sendOpenAIError(c, "Invalid Authorization key format", "invalid_request_error")
 	} else {
-		if appBot.Settings.OpenAIAPIBotSettings.SecretKey != secretKey {
+		// constant-time comparison; an empty configured key never matches
+		want := appBot.Settings.OpenAIAPIBotSettings.SecretKey
+		if want == "" || subtle.ConstantTimeCompare([]byte(want), []byte(secretKey)) != 1 {
 			return h.sendOpenAIError(c, "Invalid Authorization key", "unauthorized")
 		}
 	}

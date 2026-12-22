@@ -15,22 +15,34 @@ import (
 type SitemapUsecase struct {
 	nodeUsecase *pg.NodeRepository
 	appUsecase  *pg.KnowledgeBaseRepository
+	access      *ShareAccessUsecase
 	logger      *log.Logger
 }
 
-func NewSitemapUsecase(nodeUsecase *pg.NodeRepository, appUsecase *pg.KnowledgeBaseRepository, logger *log.Logger) *SitemapUsecase {
-	return &SitemapUsecase{nodeUsecase: nodeUsecase, appUsecase: appUsecase, logger: logger.WithModule("usecase.sitemap")}
+func NewSitemapUsecase(nodeUsecase *pg.NodeRepository, appUsecase *pg.KnowledgeBaseRepository, access *ShareAccessUsecase, logger *log.Logger) *SitemapUsecase {
+	return &SitemapUsecase{nodeUsecase: nodeUsecase, appUsecase: appUsecase, access: access, logger: logger.WithModule("usecase.sitemap")}
 }
 
+// GetSitemap lists the documents an anonymous crawler may find and open:
+// none for a knowledge base that requires login (or is closed), otherwise
+// the documents that are visible and visitable for everyone.
 func (u *SitemapUsecase) GetSitemap(ctx context.Context, kbID string) (string, error) {
-	nodes, err := u.nodeUsecase.GetNodeReleaseListByKBID(ctx, kbID)
-	if err != nil {
-		return "", fmt.Errorf("failed to get node release list: %w", err)
-	}
-
 	kb, err := u.appUsecase.GetKnowledgeBaseByID(ctx, kbID)
 	if err != nil {
 		return "", fmt.Errorf("failed to get knowledge base: %w", err)
+	}
+
+	var nodes []*domain.ShareNodeListItemResp
+	as := kb.AccessSettings
+	if !as.IsForbidden && !as.EnterpriseAuth.Enabled && !as.SimpleAuth.Enabled {
+		nodes, err = u.nodeUsecase.GetNodeReleaseListByKBID(ctx, kbID)
+		if err != nil {
+			return "", fmt.Errorf("failed to get node release list: %w", err)
+		}
+	}
+	e, err := u.access.Evaluator(ctx, kbID, domain.ShareVisitor{})
+	if err != nil {
+		return "", err
 	}
 
 	sb := strings.Builder{}
@@ -42,7 +54,8 @@ func (u *SitemapUsecase) GetSitemap(ctx context.Context, kbID string) (string, e
 
 	// add nodes
 	for _, node := range nodes {
-		if node.Type == domain.NodeTypeDocument {
+		access := e.Access(node.ID, node.Permissions)
+		if node.Type == domain.NodeTypeDocument && access.Visible && access.Visitable {
 			writeSitemapURL(&sb, node.GetURL(kb.AccessSettings.BaseURL), node.UpdatedAt)
 		}
 	}

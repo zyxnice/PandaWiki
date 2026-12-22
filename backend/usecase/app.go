@@ -30,6 +30,7 @@ const defaultWebAppCopyright = "本回答由 PandaWiki 基于 AI 生成，仅供
 type AppUsecase struct {
 	repo          *pg.AppRepository
 	authRepo      *pg.AuthRepo
+	access        *ShareAccessUsecase
 	nodeRepo      *pg.NodeRepository
 	navRepo       *pg.NavRepository
 	kbRepo        *pg.KnowledgeBaseRepository
@@ -59,9 +60,11 @@ func NewAppUsecase(
 	config *config.Config,
 	chatUsecase *ChatUsecase,
 	cache *cache.Cache,
+	access *ShareAccessUsecase,
 ) *AppUsecase {
 	u := &AppUsecase{
 		repo:         repo,
+		access:       access,
 		nodeUsecase:  nodeUsecase,
 		chatUsecase:  chatUsecase,
 		authRepo:     authRepo,
@@ -663,7 +666,11 @@ func (u *AppUsecase) GetMCPServerAppInfo(ctx context.Context, kbID string) (*dom
 	return appInfo, nil
 }
 
-func (u *AppUsecase) ShareGetWebAppInfo(ctx context.Context, kbID string, authId uint) (*domain.AppInfoResp, error) {
+// ShareGetWebAppInfo returns the web app settings the front end needs on
+// every page, including the login page. Recommended documents (and their
+// ids) are limited to what visitor may see; a visitor without the
+// knowledge base's required login gets none.
+func (u *AppUsecase) ShareGetWebAppInfo(ctx context.Context, kbID string, visitor domain.ShareVisitor) (*domain.AppInfoResp, error) {
 	kb, err := u.kbRepo.GetKnowledgeBaseByID(ctx, kbID)
 	if err != nil {
 		u.logger.Error("get kb failed", log.Error(err), log.String("kb_id", kbID))
@@ -698,18 +705,19 @@ func (u *AppUsecase) ShareGetWebAppInfo(ctx context.Context, kbID string, authId
 			NodeIds:         app.Settings.WebAppLandingConfigs[i].NodeIds,
 		}
 		if app.Settings.WebAppLandingConfigs[i].NavDocConfig != nil {
-			navNodes, err := u.GetRecommendNodesByNavIds(ctx, kbID, app.Settings.WebAppLandingConfigs[i].NavDocConfig.NavIds, authId)
+			navNodes, err := u.GetRecommendNodesByNavIds(ctx, kbID, app.Settings.WebAppLandingConfigs[i].NavDocConfig.NavIds, visitor)
 			if err != nil {
 				return nil, err
 			}
 			webAppLandingConfigResp.Nodes = navNodes
 		} else {
-			nodes, err := u.GetRecommendNodesByIds(ctx, kbID, app.Settings.WebAppLandingConfigs[i].NodeIds, authId)
+			nodes, err := u.GetRecommendNodesByIds(ctx, kbID, app.Settings.WebAppLandingConfigs[i].NodeIds, visitor)
 			if err != nil {
 				return nil, err
 			}
 			webAppLandingConfigResp.Nodes = nodes
 		}
+		webAppLandingConfigResp.NodeIds = recommendedIDs(webAppLandingConfigResp.NodeIds, webAppLandingConfigResp.Nodes)
 		webAppLandingConfigs = append(webAppLandingConfigs, webAppLandingConfigResp)
 	}
 	appInfo := &domain.AppInfoResp{
@@ -722,7 +730,7 @@ func (u *AppUsecase) ShareGetWebAppInfo(ctx context.Context, kbID string, authId
 			WelcomeStr:         app.Settings.WelcomeStr,
 			SearchPlaceholder:  app.Settings.SearchPlaceholder,
 			RecommendQuestions: app.Settings.RecommendQuestions,
-			RecommendNodeIDs:   app.Settings.RecommendNodeIDs,
+			RecommendNodeIDs:   nil, // set below: only documents the visitor may see
 			Desc:               app.Settings.Desc,
 			Keyword:            app.Settings.Keyword,
 			HeadCode:           app.Settings.HeadCode,
@@ -756,6 +764,13 @@ func (u *AppUsecase) ShareGetWebAppInfo(ctx context.Context, kbID string, authId
 			ConversationSetting: app.Settings.ConversationSetting,
 			StatsSetting:        app.Settings.StatsSetting,
 		},
+	}
+	if len(app.Settings.RecommendNodeIDs) > 0 {
+		shown, err := u.GetRecommendNodesByIds(ctx, kbID, app.Settings.RecommendNodeIDs, visitor)
+		if err != nil {
+			return nil, err
+		}
+		appInfo.Settings.RecommendNodeIDs = recommendedIDs(app.Settings.RecommendNodeIDs, shown)
 	}
 	// init ai feedback string
 	if app.Settings.AIFeedbackSettings.AIFeedbackType == nil {
@@ -822,15 +837,22 @@ func (u *AppUsecase) GetWidgetAppInfo(ctx context.Context, kbID string) (*domain
 			WidgetBotSettings:  widgetApp.Settings.WidgetBotSettings,
 		},
 	}
-	if len(widgetApp.Settings.WidgetBotSettings.RecommendNodeIDs) > 0 {
-		nodes, err := u.nodeUsecase.GetRecommendNodeList(ctx, &domain.GetRecommendNodeListReq{
-			KBID:    kbID,
-			NodeIDs: widgetApp.Settings.WidgetBotSettings.RecommendNodeIDs,
-		})
+	// The widget has no login: it shows what the widget identity of this
+	// knowledge base may see (open documents unless an administrator added
+	// that identity to a group), and nothing while the widget is off.
+	recommendIDs := widgetApp.Settings.WidgetBotSettings.RecommendNodeIDs
+	appInfo.Settings.WidgetBotSettings.RecommendNodeIDs = nil
+	if widgetApp.Settings.WidgetBotSettings.IsOpen && len(recommendIDs) > 0 {
+		visitor, err := u.access.BotVisitor(ctx, kbID, consts.SourceTypeWidget)
+		if err != nil {
+			return nil, err
+		}
+		nodes, err := u.GetRecommendNodesByIds(ctx, kbID, recommendIDs, visitor)
 		if err != nil {
 			return nil, err
 		}
 		appInfo.RecommendNodes = nodes
+		appInfo.Settings.WidgetBotSettings.RecommendNodeIDs = recommendedIDs(recommendIDs, nodes)
 	}
 
 	if !domain.GetBaseEditionLimitation(ctx).AllowCustomCopyright {
@@ -997,54 +1019,55 @@ func (u *AppUsecase) GetOpenAIAPIAppInfo(ctx context.Context, kbID string) (*dom
 	return appInfo, nil
 }
 
-// filterNodesByPermissions 对节点列表进行权限过滤
-func (u *AppUsecase) filterNodesByPermissions(nodes []*domain.RecommendNodeListResp, nodeVisibleGroupIds, nodeVisitableGroupIds []string) []*domain.RecommendNodeListResp {
-	filteredNodes := make([]*domain.RecommendNodeListResp, 0)
-
-	for i, node := range nodes {
-		// 处理 Visitable 权限
-		switch node.Permissions.Visitable {
-		case consts.NodeAccessPermClosed:
-			nodes[i].Summary = ""
-		case consts.NodeAccessPermPartial:
-			if !slices.Contains(nodeVisitableGroupIds, node.ID) {
-				nodes[i].Summary = ""
-			}
+// filterNodesByPermissions keeps the recommended nodes the visitor may
+// see (visible) and clears the summary of those it may not open
+// (visitable). Children of a recommended folder are filtered the same way
+// and never carry a summary.
+func filterNodesByPermissions(nodes []*domain.RecommendNodeListResp, e *NodeAccessEvaluator) []*domain.RecommendNodeListResp {
+	filteredNodes := make([]*domain.RecommendNodeListResp, 0, len(nodes))
+	for _, node := range nodes {
+		access := e.Access(node.ID, node.Permissions)
+		if !access.Visible {
+			continue
 		}
-
-		// 处理 Visible 权限
-		switch node.Permissions.Visible {
-		case consts.NodeAccessPermOpen:
-			filteredNodes = append(filteredNodes, nodes[i])
-		case consts.NodeAccessPermPartial:
-			if slices.Contains(nodeVisibleGroupIds, node.ID) {
-				filteredNodes = append(filteredNodes, nodes[i])
-			}
+		if !access.Visitable {
+			node.Summary = ""
 		}
-
-		// 如果是文件夹类型，处理其子节点的权限
 		if node.Type == domain.NodeTypeFolder {
-			newFileNodes := make([]*domain.RecommendNodeListResp, 0)
-
-			for i2, recommendNode := range node.RecommendNodes {
-				node.RecommendNodes[i2].Summary = ""
-				switch recommendNode.Permissions.Visible {
-				case consts.NodeAccessPermOpen:
-					newFileNodes = append(newFileNodes, node.RecommendNodes[i2])
-				case consts.NodeAccessPermPartial:
-					if slices.Contains(nodeVisibleGroupIds, node.RecommendNodes[i2].ID) {
-						newFileNodes = append(newFileNodes, node.RecommendNodes[i2])
-					}
+			children := make([]*domain.RecommendNodeListResp, 0, len(node.RecommendNodes))
+			for _, child := range node.RecommendNodes {
+				child.Summary = ""
+				if e.Access(child.ID, child.Permissions).Visible {
+					children = append(children, child)
 				}
 			}
-			node.RecommendNodes = newFileNodes
+			node.RecommendNodes = children
 		}
+		filteredNodes = append(filteredNodes, node)
 	}
-
 	return filteredNodes
 }
 
-func (u *AppUsecase) GetRecommendNodesByIds(ctx context.Context, kbId string, nodeIds []string, authId uint) ([]*domain.RecommendNodeListResp, error) {
+// recommendedIDs keeps the ids of nodes that survived filtering, so the
+// raw ids saved in the settings do not reveal hidden documents.
+func recommendedIDs(ids []string, nodes []*domain.RecommendNodeListResp) []string {
+	shown := make(map[string]struct{}, len(nodes))
+	for _, n := range nodes {
+		shown[n.ID] = struct{}{}
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := shown[id]; ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (u *AppUsecase) GetRecommendNodesByIds(ctx context.Context, kbId string, nodeIds []string, visitor domain.ShareVisitor) ([]*domain.RecommendNodeListResp, error) {
+	if visitor.SignedOut || len(nodeIds) == 0 {
+		return []*domain.RecommendNodeListResp{}, nil
+	}
 	nodes, err := u.nodeUsecase.GetRecommendNodeList(ctx, &domain.GetRecommendNodeListReq{
 		KBID:    kbId,
 		NodeIDs: nodeIds,
@@ -1052,29 +1075,19 @@ func (u *AppUsecase) GetRecommendNodesByIds(ctx context.Context, kbId string, no
 	if err != nil {
 		return nil, err
 	}
-
-	nodeVisibleGroupIds, err := u.nodeUsecase.GetNodeIdsByAuthId(ctx, authId, consts.NodePermNameVisible)
+	e, err := u.access.Evaluator(ctx, kbId, visitor)
 	if err != nil {
 		return nil, err
 	}
-
-	nodeVisitableGroupIds, err := u.nodeUsecase.GetNodeIdsByAuthId(ctx, authId, consts.NodePermNameVisitable)
-	if err != nil {
-		return nil, err
-	}
-
-	// 使用抽象的权限过滤方法
-	return u.filterNodesByPermissions(nodes, nodeVisibleGroupIds, nodeVisitableGroupIds), nil
+	return filterNodesByPermissions(nodes, e), nil
 }
 
-func (u *AppUsecase) GetRecommendNodesByNavIds(ctx context.Context, kbId string, navIds []string, authId uint) ([]*domain.RecommendNodeListResp, error) {
-	// 获取用户的可见和可访问权限节点列表
-	nodeVisibleGroupIds, err := u.nodeUsecase.GetNodeIdsByAuthId(ctx, authId, consts.NodePermNameVisible)
-	if err != nil {
-		return nil, err
+func (u *AppUsecase) GetRecommendNodesByNavIds(ctx context.Context, kbId string, navIds []string, visitor domain.ShareVisitor) ([]*domain.RecommendNodeListResp, error) {
+	// a visitor without the knowledge base's login sees no catalog names
+	if visitor.SignedOut || len(navIds) == 0 {
+		return []*domain.RecommendNodeListResp{}, nil
 	}
-
-	nodeVisitableGroupIds, err := u.nodeUsecase.GetNodeIdsByAuthId(ctx, authId, consts.NodePermNameVisitable)
+	e, err := u.access.Evaluator(ctx, kbId, visitor)
 	if err != nil {
 		return nil, err
 	}
@@ -1098,7 +1111,7 @@ func (u *AppUsecase) GetRecommendNodesByNavIds(ctx context.Context, kbId string,
 		return nil, err
 	}
 
-	filteredAll := u.filterNodesByPermissions(allNodes, nodeVisibleGroupIds, nodeVisitableGroupIds)
+	filteredAll := filterNodesByPermissions(allNodes, e)
 
 	// 按 navId 分组，保持 navIds 的原始顺序
 	nodesByNav := make(map[string][]*domain.RecommendNodeListResp, len(navIds))

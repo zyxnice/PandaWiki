@@ -28,6 +28,7 @@ var ProviderSet = wire.NewSet(
 	usecase.NewStatUseCase,
 	usecase.NewNodeUsecase,
 	usecase.NewModelUsecase,
+	usecase.NewShareAccessUsecase,
 
 	NewRAGMQHandler,
 	NewRagDocUpdateHandler,

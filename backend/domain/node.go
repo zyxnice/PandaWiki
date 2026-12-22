@@ -225,7 +225,14 @@ type RankedNodeChunks struct {
 	NodeSummary   string
 	NodeEmoji     string
 	NodePathNames []string
-	Chunks        []*NodeContentChunk
+	// NodePathIDs are the node ids of NodePathNames (root first, the
+	// document itself last).
+	NodePathIDs []string
+	Chunks      []*NodeContentChunk
+	// HideSource: the asker may use the content but may not open the
+	// document, so its id, title and link stay out of the prompt and it is
+	// not cited.
+	HideSource bool
 }
 
 func (n *RankedNodeChunks) GetURL(baseURL string) string {

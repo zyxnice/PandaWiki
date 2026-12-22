@@ -19,3 +19,7 @@ var ErrMaxNodeLimitReached = errors.New("max node limit reached")
 // ErrInvalidCredentials: unknown account or wrong password (a login
 // failure, as opposed to a database error).
 var ErrInvalidCredentials = errors.New("invalid account or password")
+
+// ErrInvalidParentNode: the parent must be empty (root) or a folder of the
+// same knowledge base that is not the node itself or one of its descendants.
+var ErrInvalidParentNode = errors.New("invalid parent node")

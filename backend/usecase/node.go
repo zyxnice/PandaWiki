@@ -500,17 +500,23 @@ func (u *NodeUsecase) GetNodeReleaseListByParentID(ctx context.Context, kbID, pa
 	}
 
 	// 构建树结构
-	result := u.buildNodeTree(parentID, childrenMap)
+	result := u.buildNodeTree(parentID, childrenMap, map[string]struct{}{})
 
 	return result, nil
 }
 
 // buildNodeTree 递归构建节点树结构
-func (u *NodeUsecase) buildNodeTree(parentID string, childrenMap map[string][]*domain.ShareNodeListItemResp) []*domain.ShareNodeDetailItem {
+// visited holds the nodes already placed in the tree, so a parent_id loop in
+// existing data cannot recurse forever.
+func (u *NodeUsecase) buildNodeTree(parentID string, childrenMap map[string][]*domain.ShareNodeListItemResp, visited map[string]struct{}) []*domain.ShareNodeDetailItem {
 	children := childrenMap[parentID]
 	result := make([]*domain.ShareNodeDetailItem, 0, len(children))
 
 	for _, child := range children {
+		if _, ok := visited[child.ID]; ok {
+			continue
+		}
+		visited[child.ID] = struct{}{}
 		node := &domain.ShareNodeDetailItem{
 			ID:        child.ID,
 			Name:      child.Name,
@@ -525,7 +531,7 @@ func (u *NodeUsecase) buildNodeTree(parentID string, childrenMap map[string][]*d
 
 		// 如果是文件夹，递归构建其子节点
 		if child.Type == domain.NodeTypeFolder {
-			childNodes := u.buildNodeTree(child.ID, childrenMap)
+			childNodes := u.buildNodeTree(child.ID, childrenMap, visited)
 			if len(childNodes) > 0 {
 				node.Children = append(node.Children, childNodes...)
 			}

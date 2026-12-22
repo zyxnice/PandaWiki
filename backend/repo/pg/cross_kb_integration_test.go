@@ -40,9 +40,14 @@ func newCrossKB(t *testing.T, ctx context.Context, repo *NodeRepository) *crossK
 			db.Where("kb_id = ?", kb).Delete(&domain.NodeReleaseBackup{})
 			db.Where("kb_id = ?", kb).Delete(&domain.Node{})
 			db.Where("kb_id = ?", kb).Delete(&domain.Comment{})
+			db.Where("id = ?", kb).Delete(&domain.KnowledgeBase{})
 		}
 		db.Where("node_id IN ?", []string{c.nodeA, c.nodeB, c.childB}).Delete(&domain.NodeAuthGroup{})
 	})
+	// knowledge base rows: moves lock them
+	for _, kb := range []string{c.kbA, c.kbB} {
+		must(t, db.WithContext(ctx).Create(&domain.KnowledgeBase{ID: kb, Name: "cross", CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+	}
 	node := func(kb, id, parent, docID string, pos float64) *domain.Node {
 		return &domain.Node{ID: id, KBID: kb, ParentID: parent, Name: "n-" + docID, Type: domain.NodeTypeDocument, DocID: docID,
 			Position: pos, Status: domain.NodeStatusPublished, EditTime: time.Now()}

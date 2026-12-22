@@ -49,6 +49,10 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		if count >= int64(req.MaxNode) {
 			return domain.ErrMaxNodeLimitReached
 		}
+		// a new node has no descendants: only the parent itself is checked
+		if err := validateParentTx(tx, req.KBID, req.ParentID, nil); err != nil {
+			return err
+		}
 		var maxPos float64
 		query := tx.WithContext(ctx).
 			Model(&domain.Node{}).
@@ -426,10 +430,91 @@ func (r *NodeRepository) backupNodeReleasesBatchTx(tx *gorm.DB, kbID, column str
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&backups, batchSize).Error
 }
 
+// nodeTreeValidatedHook, when set (tests only), runs in a move transaction
+// after the parent has been validated and before the move is written.
+var nodeTreeValidatedHook func()
+
+// lockNodeTreeTx serializes changes of the parent_id tree of one knowledge
+// base by locking its knowledge_bases row until the transaction ends. Under
+// READ COMMITTED a read-only cycle check is not enough: "X under Y" and
+// "Y under X" could both pass against the old tree and both commit. Every
+// move takes this one lock first, so movers cannot deadlock each other.
+func lockNodeTreeTx(tx *gorm.DB, kbID string) error {
+	var ids []string
+	if err := tx.Model(&domain.KnowledgeBase{}).
+		Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+		Where("id = ?", kbID).
+		Limit(1).
+		Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return fmt.Errorf("knowledge base %s: %w", kbID, gorm.ErrRecordNotFound)
+	}
+	return nil
+}
+
+// validateParentTx checks that parentID is empty (root) or a folder of kbID
+// that is none of moved and not inside any of their subtrees, i.e. none of
+// moved is parentID or one of its ancestors.
+func validateParentTx(tx *gorm.DB, kbID, parentID string, moved []string) error {
+	if parentID == "" {
+		return nil
+	}
+	isMoved := make(map[string]struct{}, len(moved))
+	for _, id := range moved {
+		isMoved[id] = struct{}{}
+	}
+	var parent domain.Node
+	if err := tx.Model(&domain.Node{}).
+		Where("id = ? AND kb_id = ?", parentID, kbID).
+		Select("id", "parent_id", "type").
+		First(&parent).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.ErrInvalidParentNode
+		}
+		return err
+	}
+	if parent.Type != domain.NodeTypeFolder {
+		return domain.ErrInvalidParentNode
+	}
+	seen := map[string]struct{}{}
+	for cur := parent; ; {
+		if _, ok := isMoved[cur.ID]; ok {
+			return domain.ErrInvalidParentNode
+		}
+		if _, ok := seen[cur.ID]; ok {
+			// the ancestors already form a loop (existing data)
+			return domain.ErrInvalidParentNode
+		}
+		seen[cur.ID] = struct{}{}
+		if cur.ParentID == "" {
+			return nil
+		}
+		var next domain.Node
+		if err := tx.Model(&domain.Node{}).
+			Where("id = ? AND kb_id = ?", cur.ParentID, kbID).
+			Select("id", "parent_id").
+			First(&next).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil // dangling parent_id: the chain ends here
+			}
+			return err
+		}
+		cur = next
+	}
+}
+
 // collectAllChildNodeIDs recursively collects all child node IDs for the given parent IDs
 func (r *NodeRepository) collectAllChildNodeIDs(tx *gorm.DB, kbID string, parentIDs []string) []string {
 	allIDs := make([]string, 0)
 	allIDs = append(allIDs, parentIDs...)
+	// visited guards against parent_id loops left in existing data: each
+	// node is expanded once, so the walk always ends
+	visited := make(map[string]struct{}, len(parentIDs))
+	for _, id := range parentIDs {
+		visited[id] = struct{}{}
+	}
 
 	currentParentIDs := parentIDs
 	for len(currentParentIDs) > 0 {
@@ -442,12 +527,16 @@ func (r *NodeRepository) collectAllChildNodeIDs(tx *gorm.DB, kbID string, parent
 			break
 		}
 
-		if len(childIDs) == 0 {
-			break
+		next := make([]string, 0, len(childIDs))
+		for _, id := range childIDs {
+			if _, seen := visited[id]; seen {
+				continue
+			}
+			visited[id] = struct{}{}
+			next = append(next, id)
 		}
-
-		allIDs = append(allIDs, childIDs...)
-		currentParentIDs = childIDs
+		allIDs = append(allIDs, next...)
+		currentParentIDs = next
 	}
 
 	return lo.Uniq(allIDs)
@@ -878,7 +967,16 @@ func (r *NodeRepository) GetNodeReleaseDetailByKBIDAndID(ctx context.Context, kb
 }
 
 func (r *NodeRepository) MoveNodeBetween(ctx context.Context, id, parentID, prevID, nextID, kbId string) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockNodeTreeTx(tx, kbId); err != nil {
+			return err
+		}
+		if err := validateParentTx(tx, kbId, parentID, []string{id}); err != nil {
+			return err
+		}
+		if nodeTreeValidatedHook != nil {
+			nodeTreeValidatedHook()
+		}
 		var prevPos, maxPos float64 = 0, domain.MaxPosition
 		if prevID != "" {
 			var prevNode *domain.Node
@@ -1216,7 +1314,18 @@ func (r *NodeRepository) MoveNodeNav(ctx context.Context, kbID, navID string, no
 }
 
 func (r *NodeRepository) BatchMove(ctx context.Context, req *domain.BatchMoveReq) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockNodeTreeTx(tx, req.KBID); err != nil {
+			return err
+		}
+		// the parent must not be any of the moved nodes or inside any of
+		// their subtrees
+		if err := validateParentTx(tx, req.KBID, req.ParentID, req.IDs); err != nil {
+			return err
+		}
+		if nodeTreeValidatedHook != nil {
+			nodeTreeValidatedHook()
+		}
 		// update node parent_id
 		if err := tx.WithContext(ctx).Model(&domain.Node{}).
 			Where("kb_id = ?", req.KBID).

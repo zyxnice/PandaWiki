@@ -51,8 +51,10 @@ spec:
 #
 # The admin console is open to the internet (decision: no source-IP allow
 # list). It is protected by the admin password (use a long random one) and
-# the login lockout, which counts failures per real client IP taken from the
-# X-Forwarded-For entry the ALB appends (README 6). To restrict it to the
+# the login captcha: after repeated failures of an account, or from one real
+# client IP (the X-Forwarded-For entry the ALB appends), further logins must
+# solve a proof-of-work captcha; nothing is ever locked (README 6). To
+# restrict it to the
 # office / VPN egress after all, add this annotation (optional):
 #    alb.ingress.kubernetes.io/conditions.panda-wiki-nginx: |
 #      [{"type":"SourceIp","sourceIpConfig":{"values":["<office egress IP>/32"]}}]

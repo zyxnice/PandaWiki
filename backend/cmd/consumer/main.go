@@ -33,21 +33,26 @@ func main() {
 	}
 }
 
-// recoverRetrieval runs once at start: it removes data of deleted datasets
-// and re-enqueues documents whose indexing never finished, because the
-// queue itself does not survive a NATS restart (emptyDir).
+// recoverRetrieval runs once at start: it re-enqueues documents whose
+// indexing never finished, because the queue itself does not survive a NATS
+// restart (emptyDir), and then does the retrieval housekeeping (data of
+// deleted datasets, reconcile, stale-chunk sweep). Re-enqueueing goes first
+// and each step has its own time limit: a long sweep (rate limited, about
+// 200 rows/s) must not leave the re-enqueue with an expired context.
 func recoverRetrieval(app *App) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
+	requeueCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	n, err := app.NodeUsecase.RequeueUnfinishedVectors(requeueCtx)
+	cancel()
+	if err != nil {
+		app.Logger.Error("re-enqueue unfinished documents failed", log.Error(err))
+	} else {
+		app.Logger.Info("re-enqueued unfinished documents", log.Int("count", n))
+	}
 	if m, ok := app.RAG.(rag.Maintainer); ok {
-		if err := m.Maintain(ctx); err != nil {
+		maintainCtx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
+		defer cancel()
+		if err := m.Maintain(maintainCtx); err != nil {
 			app.Logger.Warn("retrieval housekeeping failed", log.Error(err))
 		}
 	}
-	n, err := app.NodeUsecase.RequeueUnfinishedVectors(ctx)
-	if err != nil {
-		app.Logger.Error("re-enqueue unfinished documents failed", log.Error(err))
-		return
-	}
-	app.Logger.Info("re-enqueued unfinished documents", log.Int("count", n))
 }

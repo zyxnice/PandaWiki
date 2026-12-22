@@ -76,3 +76,14 @@ test('add member: the confirmation names the member', () => {
     '已添加：张三（zhangsan），对方用企业微信登录后台即可',
   );
 });
+
+test('member list: WeCom name first, account next to it', () => {
+  assert.deepEqual(m.memberLabel({ name: '张三', account: 'wecom:zhangsan' }), {
+    primary: '张三',
+    secondary: 'wecom:zhangsan',
+  });
+  assert.deepEqual(m.memberLabel({ name: '', account: 'admin' }), {
+    primary: 'admin',
+    secondary: '',
+  });
+});

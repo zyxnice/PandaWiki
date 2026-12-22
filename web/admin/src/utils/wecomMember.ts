@@ -35,3 +35,16 @@ export const wecomMemberShown = (
 /** the confirmation after adding, e.g. "已添加：张三（zhangsan）…" */
 export const wecomAddedText = (m: WecomMemberName) =>
   `已添加：${m.name}（${m.wecom_userid}），对方用企业微信登录后台即可`;
+
+/**
+ * how a knowledge-base member is shown: an account created by WeCom login
+ * by its WeCom name, with the account ("wecom:<userid>") next to it; a
+ * local account by the account alone
+ */
+export const memberLabel = (m: {
+  name?: string;
+  account?: string;
+}): { primary: string; secondary: string } =>
+  m.name
+    ? { primary: m.name, secondary: m.account || '' }
+    : { primary: m.account || '', secondary: '' };

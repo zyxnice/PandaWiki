@@ -232,10 +232,9 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
               setWecomMember(null);
             }}
             placeholder='例如 zhangsan'
-            helperText='即企业微信通讯录里的“账号”。对方用企业微信登录后台被拒时，页面上会显示这个账号，让对方发给你即可。添加后对方以普通用户身份登录，只能看到被添加的知识库。'
           />
           {wecomMember && (
-            <Box sx={{ fontSize: 14, mt: 1 }}>
+            <Box sx={{ fontSize: 14, mt: 1.5 }}>
               企业微信里的姓名：
               <b>
                 {wecomMember.name}（{wecomMember.wecom_userid}）
@@ -243,6 +242,16 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
               。确认是这个人后，点「确认添加」。
             </Box>
           )}
+          <Box
+            sx={{
+              fontSize: 12,
+              lineHeight: '20px',
+              color: 'text.secondary',
+              mt: wecomMember ? 2 : 1,
+            }}
+          >
+            即企业微信通讯录里的“账号”。对方用企业微信登录后台被拒时，页面上会显示这个账号，让对方发给你即可。添加后对方以普通用户身份登录，只能看到被添加的知识库。
+          </Box>
         </FormItem>
       )}
       {mode === 'account' && !isAdmin && (

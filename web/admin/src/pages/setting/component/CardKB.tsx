@@ -23,6 +23,7 @@ import { useAppSelector } from '@/store';
 import { useFeatureValueSupported } from '@/hooks';
 import { setRefreshAdminRequest } from '@/store/slices/config';
 import { copyText } from '@/utils';
+import { memberLabel } from '@/utils/wecomMember';
 import { Ellipsis, message, Modal } from '@ctzhian/ui';
 import { IconIcon_tool_close, IconTianjiachengyuan } from '@panda-wiki/icons';
 import { IconFuzhi } from '@panda-wiki/icons';
@@ -387,7 +388,11 @@ const CardKB = () => {
   const dispatch = useDispatch();
 
   const [addOpen, setAddOpen] = useState(false);
-  const [adminList, setAdminList] = useState<V1KBUserListItemResp[]>([]);
+  // name: the WeCom name of an account created by WeCom login (not in the
+  // generated types yet)
+  const [adminList, setAdminList] = useState<
+    (V1KBUserListItemResp & { name?: string })[]
+  >([]);
 
   const getUserList = () => {
     getApiV1KnowledgeBaseUserList({
@@ -497,7 +502,14 @@ const CardKB = () => {
                 sx={{ flex: 1, minWidth: 0 }}
               >
                 {/* <Avatar sx={{ width: 20, height: 20 }} /> */}
-                <Ellipsis sx={{ fontSize: 14 }}>{it.account}</Ellipsis>
+                <Ellipsis sx={{ fontSize: 14, flexShrink: 0, maxWidth: '50%' }}>
+                  {memberLabel(it).primary}
+                </Ellipsis>
+                {memberLabel(it).secondary && (
+                  <Ellipsis sx={{ fontSize: 12, color: 'text.tertiary' }}>
+                    {memberLabel(it).secondary}
+                  </Ellipsis>
+                )}
               </Stack>
 
               <Stack direction={'row'} alignItems={'center'}>

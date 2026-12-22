@@ -8,7 +8,7 @@
     "build:dev": "vite build --m development",
     "build": "tsc -b && vite build",
     "generate-routes": "node scripts/generate-routes.js",
-    "test": "node --test tests/request-errors.test.mjs tests/wecom-member.test.mjs",
+    "test": "node --test tests/request-errors.test.mjs tests/wecom-member.test.mjs tests/startup.test.mjs",
     "build:analyze": "tsc -b && vite build -- --analyze",
     "api": "cx-swagger-api"
   },

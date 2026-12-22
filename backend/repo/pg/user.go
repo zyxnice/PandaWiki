@@ -137,13 +137,16 @@ func (r *UserRepository) UpdateUserPassword(ctx context.Context, userID string, 
 	return r.db.WithContext(ctx).Model(&domain.User{}).Where("id = ?", userID).Update("password", string(hashedPassword)).Error
 }
 
+// DeleteUser deletes the account, its knowledge base memberships and
+// revokes its MCP tokens, in one transaction.
 func (r *UserRepository) DeleteUser(ctx context.Context, userID string) error {
-	if err := r.db.WithContext(ctx).Model(&domain.User{}).Where("id = ?", userID).Delete(&domain.User{}).Error; err != nil {
-		return err
-	}
-
-	if err := r.db.WithContext(ctx).Model(&domain.KBUsers{}).Where("user_id = ?", userID).Delete(&domain.KBUsers{}).Error; err != nil {
-		return err
-	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&domain.User{}).Where("id = ?", userID).Delete(&domain.User{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&domain.KBUsers{}).Where("user_id = ?", userID).Delete(&domain.KBUsers{}).Error; err != nil {
+			return err
+		}
+		return revokeMCPTokensTx(tx, "user_id = ?", userID)
+	})
 }

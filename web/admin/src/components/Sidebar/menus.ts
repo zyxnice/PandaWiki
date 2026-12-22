@@ -83,6 +83,20 @@ export const MENUS = [
   },
 ];
 
+/**
+ * pages of the account rather than of the current knowledge base, linked
+ * from the personal area at the bottom of the sidebar: open whatever the
+ * permission on the current knowledge base (each page shows only what the
+ * account may see). feature: the entry is shown only once the feature is in
+ * IMPLEMENTED_FEATURES; the page itself can always be opened.
+ */
+export const PERSONAL_PAGES = [
+  { label: '我的 MCP 密钥', value: '/mcp-keys', feature: 'mcpToken' as const },
+];
+
+export const isPersonalPath = (pathname: string) =>
+  PERSONAL_PAGES.some(it => pathname.startsWith(it.value));
+
 // isMenuPath: pathname belongs to menu (the document menu is exactly "/")
 export const isMenuPath = (menu: (typeof MENUS)[number], pathname: string) =>
   menu.value === '/' ? pathname === '/' : pathname.startsWith(menu.value);

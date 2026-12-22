@@ -20,8 +20,8 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 		tables[c.table] = true
 		cols[c.table+"."+c.name] = c
 	}
-	if len(tables) != 33 {
-		t.Fatalf("%d tables parsed, want 33", len(tables))
+	if len(tables) != 34 {
+		t.Fatalf("%d tables parsed, want 34", len(tables))
 	}
 	primaries := 0
 	for _, idx := range s.indexes {
@@ -47,6 +47,21 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 	}
 	if c := cols["conversation_message_sources.node_id"]; c.dataType != "varbinary" || c.length != 191 || c.nullable {
 		t.Fatalf("conversation_message_sources.node_id: %+v", c)
+	}
+	if c := cols["mcp_tokens.token_hash"]; c.dataType != "varbinary" || c.length != 64 || c.nullable {
+		t.Fatalf("mcp_tokens.token_hash: %+v", c)
+	}
+	if c := cols["mcp_tokens.expires_at"]; c.dataType != "datetime" || c.precision != 6 || c.nullable {
+		t.Fatalf("mcp_tokens.expires_at: %+v", c)
+	}
+	hashUnique := false
+	for _, idx := range s.indexes {
+		if idx.table == "mcp_tokens" && idx.unique && strings.Join(idx.columns, ",") == "token_hash" {
+			hashUnique = true
+		}
+	}
+	if !hashUnique {
+		t.Fatal("mcp_tokens.token_hash is not unique")
 	}
 	found := false
 	for _, idx := range s.indexes {

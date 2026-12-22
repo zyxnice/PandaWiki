@@ -634,6 +634,9 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 		if err := tx.Where("id = ?", kbID).Delete(&domain.KnowledgeBase{}).Error; err != nil {
 			return err
 		}
+		if err := revokeMCPTokensTx(tx, "kb_id = ?", kbID); err != nil {
+			return err
+		}
 		// get all kb list
 		var kbs []*domain.KnowledgeBaseListItem
 		if err := tx.Model(&domain.KnowledgeBase{}).
@@ -826,10 +829,15 @@ func (r *KnowledgeBaseRepository) UpdateKBUserPerm(ctx context.Context, kbId, us
 		Update("perm", perm).Error
 }
 
+// DeleteKBUser removes the member from the knowledge base and revokes their
+// MCP tokens of it, in one transaction.
 func (r *KnowledgeBaseRepository) DeleteKBUser(ctx context.Context, kbId, userId string) error {
-	return r.db.WithContext(ctx).
-		Where("kb_id = ? AND user_id = ?", kbId, userId).
-		Delete(&domain.KBUsers{}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("kb_id = ? AND user_id = ?", kbId, userId).Delete(&domain.KBUsers{}).Error; err != nil {
+			return err
+		}
+		return revokeMCPTokensTx(tx, "kb_id = ? AND user_id = ?", kbId, userId)
+	})
 }
 
 func (r *KnowledgeBaseRepository) GetKBUser(ctx context.Context, kbId, userId string) (*domain.KBUsers, error) {

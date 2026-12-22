@@ -363,3 +363,45 @@ func openDSN(t *testing.T, dsn string) *sql.DB {
 	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
+
+// An image older than a migration still starts on a database that a newer
+// image already migrated (a rollback of the image): it applies nothing,
+// ignores the newer tables and versions, and finds its own schema intact.
+func TestIntegrationMySQLOlderImageStartsOnMigratedDatabase(t *testing.T) {
+	name, dsn := mysqlit.NewDatabase(t, "older")
+	all, err := loadMySQLMigrations(mysqlMigrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectAll, err := expectedMySQLSchema(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := runMySQLSetup(ctx, dsn, name, all, expectAll); err != nil {
+		t.Fatal(err)
+	}
+	newest := 0
+	for _, m := range all {
+		if m.version < 100 && m.version > newest {
+			newest = m.version
+		}
+	}
+	var older []mysqlMigration
+	for _, m := range all {
+		if m.version != newest {
+			older = append(older, m)
+		}
+	}
+	expectOlder, err := expectedMySQLSchema(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runMySQLSetup(ctx, dsn, name, older, expectOlder); err != nil {
+		t.Fatalf("image without migration %d refused a migrated database: %v", newest, err)
+	}
+	var tables int
+	if err := openDSN(t, dsn).QueryRow("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'mcp_tokens'").Scan(&tables); err != nil || tables != 1 {
+		t.Fatalf("mcp_tokens after the older start: %d (%v)", tables, err)
+	}
+}

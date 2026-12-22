@@ -14,6 +14,9 @@ import (
 
 type AuthMiddleware interface {
 	Authorize(next echo.HandlerFunc) echo.HandlerFunc
+	// AuthorizeMCP admits only personal MCP tokens (for the MCP endpoint);
+	// Authorize admits everything else and never an MCP token.
+	AuthorizeMCP(next echo.HandlerFunc) echo.HandlerFunc
 	ValidateUserRole(role consts.UserRole) echo.MiddlewareFunc
 	ValidateKBUserPerm(role consts.UserKBPermission) echo.MiddlewareFunc
 	ValidateKBUserPermField(role consts.UserKBPermission, field string) echo.MiddlewareFunc
@@ -28,10 +31,10 @@ type AuthMiddleware interface {
 	MustGetUserID(c echo.Context) (string, bool)
 }
 
-func NewAuthMiddleware(config *config.Config, logger *log.Logger, userAccessRepo *pg.UserAccessRepository, apiTokenRepo *pg.APITokenRepo, wecom *usecase.WecomAuthUsecase) (AuthMiddleware, error) {
+func NewAuthMiddleware(config *config.Config, logger *log.Logger, userAccessRepo *pg.UserAccessRepository, apiTokenRepo *pg.APITokenRepo, wecom *usecase.WecomAuthUsecase, mcpTokens *usecase.MCPTokenUsecase) (AuthMiddleware, error) {
 	switch config.Auth.Type {
 	case "jwt":
-		return NewJWTMiddleware(config, logger, userAccessRepo, apiTokenRepo).WithConsoleMemberChecker(wecom), nil
+		return NewJWTMiddleware(config, logger, userAccessRepo, apiTokenRepo).WithConsoleMemberChecker(wecom).WithMCPTokens(mcpTokens), nil
 	default:
 		return nil, fmt.Errorf("invalid auth type: %s", config.Auth.Type)
 	}

@@ -8,7 +8,8 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import Avatar from '../Avatar';
 import Version from './Version';
 import { useAppSelector } from '@/store';
-import { MENUS, isMenuPath } from './menus';
+import { MENUS, PERSONAL_PAGES, isMenuPath, isPersonalPath } from './menus';
+import { isFeatureImplemented } from '@/constant/version';
 import { IconBangzhuwendang1, IconGroup, IconGithub } from '@panda-wiki/icons';
 
 const Sidebar = () => {
@@ -26,7 +27,7 @@ const Sidebar = () => {
   useEffect(() => {
     const menu = menus.find(it => isMenuPath(it, pathname));
 
-    if (!menu && menus.length > 0) {
+    if (!menu && !isPersonalPath(pathname) && menus.length > 0) {
       navigate(menus[0].value);
     }
   }, [pathname, menus]);
@@ -119,6 +120,28 @@ const Sidebar = () => {
         })}
       </Stack>
       <Stack gap={1} sx={{ flexShrink: 0 }}>
+        {PERSONAL_PAGES.filter(it => isFeatureImplemented(it.feature)).map(
+          it => (
+            <Button
+              key={it.value}
+              variant={pathname.startsWith(it.value) ? 'contained' : 'outlined'}
+              color='dark'
+              // no icon: the label is the longest of the sidebar
+              sx={{
+                fontSize: 13,
+                flexShrink: 0,
+                fontWeight: 400,
+                px: 1,
+                whiteSpace: 'nowrap',
+                justifyContent: 'flex-start',
+                border: `1px solid ${theme.palette.divider}`,
+              }}
+              onClick={() => navigate(it.value)}
+            >
+              {it.label}
+            </Button>
+          ),
+        )}
         <Button
           variant='outlined'
           color='dark'

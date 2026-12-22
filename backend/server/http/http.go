@@ -65,6 +65,7 @@ func NewEcho(
 	e.HidePort = true
 
 	e.Binder = &MyBinder{}
+	e.IPExtractor = ClientIPExtractor()
 
 	if os.Getenv("ENV") == "local" {
 		e.Debug = true
@@ -172,4 +173,21 @@ func (b *MyBinder) Bind(i interface{}, c echo.Context) (err error) {
 		return nil
 	}
 	return b.BindBody(c, i)
+}
+
+// ClientIPExtractor returns the client address for c.RealIP() (login
+// lockout, statistics, comments, logs). Requests reach the api through
+// proxies on private addresses: ALB -> (NodePort) -> Caddy or the admin
+// nginx -> api. Each proxy appends the address it saw to X-Forwarded-For,
+// so the entry a client cannot forge is the right-most one that is not a
+// private, loopback or link-local address. Anything the client put into the
+// header itself sits further left and is ignored. Echo's default instead
+// takes the left-most entry, which lets a client pick its own "IP" and get
+// around the login lockout.
+func ClientIPExtractor() echo.IPExtractor {
+	return echo.ExtractIPFromXFFHeader(
+		echo.TrustLoopback(true),
+		echo.TrustLinkLocal(true),
+		echo.TrustPrivateNet(true),
+	)
 }

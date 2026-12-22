@@ -100,6 +100,9 @@ func (h *NodeHandler) CreateNode(c echo.Context) error {
 		if errors.Is(err, domain.ErrInvalidParentNode) {
 			return h.NewResponseWithError(c, "上级目录无效：必须是本知识库中的文件夹，且不能是被移动的文档或其子节点", nil)
 		}
+		if errors.Is(err, domain.ErrInvalidNav) {
+			return h.NewResponseWithError(c, "栏目无效：必须是本知识库的栏目", nil)
+		}
 		return h.NewResponseWithError(c, "create node failed", err)
 	}
 	return h.NewResponseWithData(c, map[string]any{
@@ -539,6 +542,9 @@ func (h *NodeHandler) NodePermissionEdit(c echo.Context) error {
 	ctx := c.Request().Context()
 	err := h.usecase.NodePermissionsEdit(ctx, req)
 	if err != nil {
+		if errors.Is(err, domain.ErrInvalidAuthGroup) {
+			return h.NewResponseWithError(c, "用户组无效：只能选择本知识库的用户组", nil)
+		}
 		return h.NewResponseWithError(c, "update node permission failed", err)
 	}
 	return h.NewResponseWithData(c, nil)

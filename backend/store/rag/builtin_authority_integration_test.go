@@ -14,10 +14,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"github.com/chaitin/panda-wiki/config"
+	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/store/pg"
 	"github.com/chaitin/panda-wiki/store/rag/builtin"
@@ -122,6 +124,17 @@ func newAuthorityEnv(t *testing.T) *authorityEnv {
 	return e
 }
 
+// group creates a user group of kbID and returns its id.
+func (e *authorityEnv) group(kbID string) int {
+	e.t.Helper()
+	g := &domain.AuthGroup{Name: "authority-" + kbID, KbID: kbID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := e.db.Create(g).Error; err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(func() { _ = e.db.Delete(&domain.AuthGroup{}, g.ID).Error })
+	return int(g.ID)
+}
+
 func (e *authorityEnv) exec(q string, args ...any) {
 	e.t.Helper()
 	if err := e.db.Exec(q, args...).Error; err != nil {
@@ -193,12 +206,18 @@ func TestIntegrationAuthorityLostMessages(t *testing.T) {
 		t.Error("closed node is still answerable")
 	}
 	e.exec(`UPDATE nodes SET permissions = '{"answerable":"partial"}' WHERE id = ?`, "partial"+e.ds)
-	e.exec("INSERT INTO node_auth_groups (node_id, auth_group_id, perm) VALUES (?, 7, 'answerable')", "partial"+e.ds)
-	if e.found("报销发票抬头", nil) || e.found("报销发票抬头", []int{8}) {
+	own, other := e.group(e.kb), e.group("other-"+e.kb)
+	e.exec("INSERT INTO node_auth_groups (node_id, auth_group_id, perm) VALUES (?, ?, 'answerable'), (?, ?, 'answerable')",
+		"partial"+e.ds, own, "partial"+e.ds, other)
+	if e.found("报销发票抬头", nil) || e.found("报销发票抬头", []int{own + other + 1}) {
 		t.Error("partial node is answerable outside its groups")
 	}
-	if !e.found("报销发票抬头", []int{7}) {
+	if !e.found("报销发票抬头", []int{own}) {
 		t.Error("partial node not answerable for its group")
+	}
+	// a group of another knowledge base linked to the node grants nothing
+	if e.found("报销发票抬头", []int{other}) {
+		t.Error("partial node answerable for another knowledge base's group")
 	}
 
 	// Maintain repairs the copy (documents written within the grace period

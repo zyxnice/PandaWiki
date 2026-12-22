@@ -612,6 +612,16 @@ func (u *NodeUsecase) ValidateNodePermissionsEdit(req v1.NodePermissionEditReq, 
 }
 
 func (u *NodeUsecase) NodePermissionsEdit(ctx context.Context, req v1.NodePermissionEditReq) error {
+	// every group must be one of the knowledge base: checked before any
+	// write (the repository checks again in its transaction)
+	for _, groups := range []*[]int{req.AnswerableGroups, req.VisibleGroups, req.VisitableGroups} {
+		if groups == nil {
+			continue
+		}
+		if err := u.nodeRepo.ValidateAuthGroups(ctx, req.KbId, *groups); err != nil {
+			return err
+		}
+	}
 	if req.Permissions != nil {
 		updateMap := map[string]interface{}{
 			"permissions": req.Permissions,

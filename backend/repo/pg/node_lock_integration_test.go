@@ -95,7 +95,7 @@ func TestIntegrationNodeDeleteConcurrent(t *testing.T) {
 		errDel, errCreate := pauseFirst(t, &nodeDeleteCollectedHook,
 			func() error { _, err := f.repo.Delete(ctx, f.kb, []string{p}); return err },
 			func() error {
-				id, err := f.repo.Create(ctx, &domain.CreateNodeReq{KBID: f.kb, ParentID: p, Type: doc, Name: "c", MaxNode: 1 << 30}, "u")
+				id, err := f.repo.Create(ctx, &domain.CreateNodeReq{KBID: f.kb, NavId: f.nav, ParentID: p, Type: doc, Name: "c", MaxNode: 1 << 30}, "u")
 				created = id
 				return err
 			})

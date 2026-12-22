@@ -56,6 +56,14 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		if count >= int64(req.MaxNode) {
 			return domain.ErrMaxNodeLimitReached
 		}
+		// the nav comes from the request: it must be one of the knowledge base
+		var navs int64
+		if err := tx.Model(&domain.Nav{}).Where("id = ? AND kb_id = ?", req.NavId, req.KBID).Count(&navs).Error; err != nil {
+			return err
+		}
+		if navs == 0 {
+			return domain.ErrInvalidNav
+		}
 		// a new node has no descendants: only the parent itself is checked
 		if err := validateParentTx(tx, req.KBID, req.ParentID, nil); err != nil {
 			return err
@@ -1523,6 +1531,10 @@ func (r *NodeRepository) UpdateNodeGroupByKbIDAndNodeIds(ctx context.Context, kb
 	const batchSize = 1000 // 批处理大小，避免IN子句过长
 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// group ids come from the request too: only groups of kbID
+		if err := authGroupsInKBTx(tx, kbID, groupIds); err != nil {
+			return err
+		}
 		// node ids come from the request: only touch nodes of kbID
 		var ownIDs []string
 		for _, chunk := range lo.Chunk(nodeIds, batchSize) {
@@ -1586,7 +1598,7 @@ func (r *NodeRepository) GetNodeGroupByNodeId(ctx context.Context, nodeId string
 	if err := r.db.WithContext(ctx).
 		Model(&domain.NodeAuthGroup{}).
 		Select("node_auth_groups.node_id, node_auth_groups.auth_group_id, node_auth_groups.perm, auth_groups.name, auth_groups.kb_id, auth_groups.auth_ids").
-		Joins("left join auth_groups on auth_groups.id = node_auth_groups.auth_group_id").
+		Joins(nodeGroupSameKBJoin).
 		Where("node_auth_groups.node_id = ?", nodeId).
 		Scan(&nodeGroup).Error; err != nil {
 		return nil, err

@@ -159,7 +159,7 @@ func TestIntegrationMySQLNodeDeleteBacksUpReleaseInsertedBeforeDelete(t *testing
 	}
 	ctx := context.Background()
 	repo := NewNodeRepository(db, &log.Logger{Logger: slog.Default()})
-	kbID, nodeID := uuid.NewString(), uuid.NewString()
+	kbID, nodeID := newTreeKB(t, db), uuid.NewString() // Delete locks the knowledge base row
 	t.Cleanup(func() {
 		db.Where("kb_id = ?", kbID).Delete(&domain.NodeRelease{})
 		db.Where("kb_id = ?", kbID).Delete(&domain.NodeReleaseBackup{})

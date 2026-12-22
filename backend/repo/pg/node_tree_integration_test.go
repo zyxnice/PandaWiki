@@ -21,6 +21,7 @@ type treeFixture struct {
 	db   *pg.DB
 	repo *NodeRepository
 	kb   string
+	nav  string // a nav of kb, for Create
 }
 
 // newTreeKB creates a knowledge base row (the move lock needs it) and
@@ -31,6 +32,7 @@ func newTreeKB(t *testing.T, db *pg.DB) string {
 	must(t, db.Create(&domain.KnowledgeBase{ID: kb, Name: "tree", CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
 	t.Cleanup(func() {
 		db.Where("kb_id = ?", kb).Delete(&domain.Node{})
+		db.Where("kb_id = ?", kb).Delete(&domain.Nav{})
 		db.Where("id = ?", kb).Delete(&domain.KnowledgeBase{})
 	})
 	return kb
@@ -38,7 +40,9 @@ func newTreeKB(t *testing.T, db *pg.DB) string {
 
 func newTreeFixture(t *testing.T) *treeFixture {
 	db := newIntegrationDB(t)
-	return &treeFixture{db: db, repo: NewNodeRepository(db, &log.Logger{Logger: slog.Default()}), kb: newTreeKB(t, db)}
+	f := &treeFixture{db: db, repo: NewNodeRepository(db, &log.Logger{Logger: slog.Default()}), kb: newTreeKB(t, db), nav: uuid.NewString()}
+	must(t, db.Create(&domain.Nav{ID: f.nav, KbID: f.kb, Name: "nav"}).Error)
+	return f
 }
 
 func (f *treeFixture) node(t *testing.T, kb, parent string, typ domain.NodeType) string {
@@ -94,7 +98,7 @@ func TestIntegrationNodeParentValidation(t *testing.T) {
 	must(t, f.repo.MoveNodeBetween(ctx, f2, "", "", "", f.kb))
 
 	create := func(parent string, typ domain.NodeType) error {
-		_, err := f.repo.Create(ctx, &domain.CreateNodeReq{KBID: f.kb, ParentID: parent, Type: typ, Name: "c", MaxNode: 1 << 30}, "u")
+		_, err := f.repo.Create(ctx, &domain.CreateNodeReq{KBID: f.kb, NavId: f.nav, ParentID: parent, Type: typ, Name: "c", MaxNode: 1 << 30}, "u")
 		return err
 	}
 	wantInvalidParent(t, "create under a document", create(d, doc))
@@ -102,6 +106,22 @@ func TestIntegrationNodeParentValidation(t *testing.T) {
 	wantInvalidParent(t, "create under a missing node", create(uuid.NewString(), doc))
 	must(t, create(f1, doc))
 	must(t, create("", folder))
+
+	// the nav must be one of the knowledge base too
+	otherNav := uuid.NewString()
+	must(t, f.db.Create(&domain.Nav{ID: otherNav, KbID: otherKB, Name: "other"}).Error)
+	t.Cleanup(func() { f.db.Where("id = ?", otherNav).Delete(&domain.Nav{}) })
+	for _, nav := range []string{otherNav, uuid.NewString()} {
+		id, err := f.repo.Create(ctx, &domain.CreateNodeReq{KBID: f.kb, NavId: nav, Type: doc, Name: "c", MaxNode: 1 << 30}, "u")
+		if !errors.Is(err, domain.ErrInvalidNav) || id != "" {
+			t.Errorf("create with nav %s of another knowledge base: %q %v, want ErrInvalidNav", nav, id, err)
+		}
+	}
+	var withOtherNav int64
+	must(t, f.db.Model(&domain.Node{}).Where("nav_id = ?", otherNav).Count(&withOtherNav).Error)
+	if withOtherNav != 0 {
+		t.Errorf("%d nodes created with another knowledge base's nav", withOtherNav)
+	}
 }
 
 // Two concurrent moves, X under Y and Y under X. Each is valid against the

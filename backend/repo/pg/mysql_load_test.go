@@ -15,6 +15,7 @@ package pg
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand"
@@ -79,6 +80,8 @@ func globalStatus(t *testing.T, root *sql.DB, name string) int64 {
 	}
 	return v
 }
+
+var errSearchShed = errors.New("admin search shed")
 
 func TestLoadMySQL(t *testing.T) {
 	dsn := os.Getenv("PW_LOAD_MYSQL_DSN")
@@ -202,8 +205,16 @@ func TestLoadMySQL(t *testing.T) {
 			_, err := stats.GetHotPages(ctx, kb.ID)
 			return err
 		}},
-		{"admin_node_list_search", 5, func(r *rand.Rand) error {
-			_, err := nodes.GetList(ctx, &domain.GetNodeListReq{KBID: kb.ID, Search: fmt.Sprintf("文档 %d", r.Intn(docs))})
+		// Far more admin searches than real use (1% of 200 ops/s = 2/s). Each
+		// scans every document body; contentSearchSlots lets two run at once
+		// and the rest wait up to 3s, then are shed (reported, not failures).
+		{"admin_node_list_search", 1, func(r *rand.Rand) error {
+			sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			_, err := nodes.GetList(sctx, &domain.GetNodeListReq{KBID: kb.ID, Search: fmt.Sprintf("文档 %d", r.Intn(docs))})
+			if err != nil && strings.Contains(err.Error(), "document search slot") {
+				return errSearchShed
+			}
 			return err
 		}},
 		{"latest_releases_50", 5, func(r *rand.Rand) error {
@@ -298,7 +309,11 @@ func TestLoadMySQL(t *testing.T) {
 				o := ops[wheel[r.Intn(len(wheel))]]
 				t0 := time.Now()
 				err := o.run(r)
-				st.add(o.name, time.Since(t0), err)
+				if errors.Is(err, errSearchShed) {
+					st.add(o.name+"_shed", time.Since(t0), nil)
+				} else {
+					st.add(o.name, time.Since(t0), err)
+				}
 				total.Add(1)
 			}
 		}(int64(w))

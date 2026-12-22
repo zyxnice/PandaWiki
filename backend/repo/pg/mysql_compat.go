@@ -2,7 +2,9 @@ package pg
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/samber/lo"
 	"gorm.io/gorm"
@@ -17,6 +19,37 @@ import (
 
 // mysqlBatchSize bounds IN lists, multi-row INSERTs and DELETEs on MySQL.
 const mysqlBatchSize = 500
+
+// contentSearchSlots caps how many admin "name LIKE '%x%' OR content LIKE
+// '%x%'" searches one process runs on MySQL at a time. Each one scans every
+// document body of the knowledge base (about 1s for 2000 x 12KB documents on
+// a small 5.7 instance), so without a cap a burst of admin searches would
+// tie up the whole connection pool and several CPU cores of the shared
+// instance. Extra searches wait in the process, bounded by their context.
+var contentSearchSlots = make(chan struct{}, 2)
+
+// contentSearchWait bounds the wait for a slot when the caller's context has
+// no deadline of its own.
+const contentSearchWait = 10 * time.Second
+
+// findWithContentSearch runs query.Find(dest). When search is set on MySQL it
+// first takes a contentSearchSlot; PostgreSQL behaves exactly as before.
+func (r *NodeRepository) findWithContentSearch(ctx context.Context, query *gorm.DB, search string, dest any) error {
+	if search != "" && r.db.IsMySQL() {
+		if _, ok := ctx.Deadline(); !ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, contentSearchWait)
+			defer cancel()
+		}
+		select {
+		case contentSearchSlots <- struct{}{}:
+			defer func() { <-contentSearchSlots }()
+		case <-ctx.Done():
+			return fmt.Errorf("wait for document search slot: %w", ctx.Err())
+		}
+	}
+	return query.Find(dest).Error
+}
 
 // latestNodeReleasesMySQL is the MySQL form of
 //

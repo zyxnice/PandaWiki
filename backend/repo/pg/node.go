@@ -141,7 +141,7 @@ func (r *NodeRepository) GetList(ctx context.Context, req *domain.GetNodeListReq
 	if req.NavId != "" {
 		query = query.Where("nodes.nav_id = ?", req.NavId)
 	}
-	if err := query.Find(&nodes).Error; err != nil {
+	if err := r.findWithContentSearch(ctx, query, req.Search, &nodes); err != nil {
 		return nil, err
 	}
 	return nodes, nil
@@ -1497,7 +1497,7 @@ func (r *NodeRepository) GetNodeListByStatus(ctx context.Context, kbId, status, 
 				[]string{string(consts.NodeRagStatusSucceeded), string(consts.NodeRagStatusRunning), string(consts.NodeRagStatusReindexing)})
 	}
 
-	if err := query.Find(&nodes).Error; err != nil {
+	if err := r.findWithContentSearch(ctx, query, search, &nodes); err != nil {
 		return nil, err
 	}
 	return nodes, nil

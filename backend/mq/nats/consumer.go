@@ -21,7 +21,11 @@ const (
 	consumerMaxAckPending  = 1
 	consumerMaxDeliver     = 5
 	consumerHandlerTimeout = 10 * time.Minute
-	consumerNakRetryDelay  = time.Minute
+	// A long document (MaxChunksPerDoc 1000 chunks = 100 embedding calls,
+	// each retried with backoff, plus rate-limited writes) can need more
+	// than the default; heartbeats keep the message while it runs.
+	vectorHandlerTimeout  = 30 * time.Minute
+	consumerNakRetryDelay = time.Minute
 
 	defaultAckWait = 30 * time.Second
 )
@@ -30,6 +34,8 @@ type consumerPolicy struct {
 	ackWait       time.Duration
 	maxAckPending int
 	maxDeliver    int
+	// handlerTimeout bounds one handler call (default consumerHandlerTimeout).
+	handlerTimeout time.Duration
 }
 
 // jetStreamPolicies 只为包含模型调用、单条处理很慢的主题收紧 ACK 参数。
@@ -40,7 +46,17 @@ var jetStreamPolicies = map[string]consumerPolicy{
 		ackWait:       consumerAckWait,
 		maxAckPending: consumerMaxAckPending,
 		maxDeliver:    consumerMaxDeliver,
+		// handlerTimeout: see vectorHandlerTimeout
+		handlerTimeout: vectorHandlerTimeout,
 	},
+}
+
+// handlerTimeout is the bound of one handler call on topic.
+func handlerTimeout(topic string) time.Duration {
+	if p, ok := jetStreamPolicies[topic]; ok && p.handlerTimeout > 0 {
+		return p.handlerTimeout
+	}
+	return consumerHandlerTimeout
 }
 
 func jetStreamPolicy(topic string) (consumerPolicy, bool) {
@@ -200,7 +216,7 @@ func (c *MQConsumer) registerJetStreamHandler(topic string, handler func(ctx con
 			}
 		}()
 
-		ctx, cancel := context.WithTimeout(context.Background(), consumerHandlerTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), handlerTimeout(topic))
 		defer cancel()
 		err := handler(ctx, &Message{msg: msg})
 		close(ackDone)

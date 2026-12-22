@@ -15,6 +15,8 @@ import (
 	"github.com/cloudwego/eino/components/embedding"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/chaitin/panda-wiki/utils"
 )
 
 const (
@@ -83,6 +85,19 @@ func (m *storeModels) Invalidate() {
 }
 
 func (m *storeModels) pick(ctx context.Context, typ string) (*ModelRecord, error) {
+	r, err := m.choose(ctx, typ)
+	if err != nil || r == nil {
+		return r, err
+	}
+	// checked at use as well as when saved: the name may resolve
+	// differently now
+	if err := utils.CheckModelBaseURL(ctx, r.BaseURL); err != nil {
+		return nil, fmt.Errorf("%s model: %w", typ, err)
+	}
+	return r, nil
+}
+
+func (m *storeModels) choose(ctx context.Context, typ string) (*ModelRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if time.Since(m.at) > m.ttl {

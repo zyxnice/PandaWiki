@@ -140,28 +140,41 @@ func TestChangeTrackerOutOfOrderCommits(t *testing.T) {
 		}
 		return out
 	}
-	// 12 committed before 11
-	if f := tr.observe(ch(12), now); len(f) != 1 || tr.watermark != 10 {
-		t.Fatalf("fresh=%v wm=%d", f, tr.watermark)
+	// 12 committed before 11: 11 becomes a gap
+	if f := tr.observe(ch(12), now); len(f) != 1 || tr.cursor != 12 {
+		t.Fatalf("fresh=%v cursor=%d", f, tr.cursor)
 	}
-	// re-read: 12 again (already applied) plus 11 now visible
-	if f := tr.observe(ch(11, 12), now); len(f) != 1 || f[0].ID != 11 || tr.watermark != 12 {
-		t.Fatalf("fresh=%v wm=%d", f, tr.watermark)
+	if ids := tr.gapIDs(); len(ids) != 1 || ids[0] != 11 {
+		t.Fatalf("gaps %v", ids)
 	}
-	// 13 never commits (rolled back): skipped after the timeout
+	// 11 shows up when asked for by id
+	if f := tr.filled(ch(11)); len(f) != 1 || f[0].ID != 11 || len(tr.gaps) != 0 {
+		t.Fatalf("fresh=%v gaps=%v", f, tr.gaps)
+	}
+	// reading forward again returns nothing old
+	if f := tr.observe(ch(11, 12), now); len(f) != 0 {
+		t.Fatalf("re-applied %v", f)
+	}
+	// 13 never commits (rolled back): given up after the timeout, counted
 	tr.observe(ch(14), now)
-	if tr.watermark != 12 {
-		t.Fatal("must wait for 13")
+	tr.expire(now.Add(gapTimeout - time.Second))
+	if len(tr.gaps) != 1 {
+		t.Fatal("must keep waiting for 13")
 	}
-	tr.observe(ch(14), now.Add(gapTimeout+time.Second))
-	if tr.watermark != 14 {
-		t.Fatalf("wm=%d", tr.watermark)
+	tr.expire(now.Add(gapTimeout + time.Second))
+	if len(tr.gaps) != 0 || tr.skipped != 1 {
+		t.Fatalf("gaps=%v skipped=%d", tr.gaps, tr.skipped)
 	}
-	// a failed application is retried
+	// a failed application is retried by id
 	f := tr.observe(ch(15), now)
-	tr.forget(f)
-	if f := tr.observe(ch(15), now); len(f) != 1 {
-		t.Fatal("forgotten change not returned again")
+	tr.retry(f, now)
+	if f := tr.filled(ch(15)); len(f) != 1 {
+		t.Fatal("failed change not returned again")
+	}
+	// a huge jump is not tracked id by id
+	tr.observe(ch(15+maxGapSpan+5), now)
+	if len(tr.gaps) != 0 || tr.cursor != 15+maxGapSpan+5 {
+		t.Fatalf("gaps=%d cursor=%d", len(tr.gaps), tr.cursor)
 	}
 }
 

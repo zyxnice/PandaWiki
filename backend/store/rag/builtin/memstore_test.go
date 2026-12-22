@@ -29,6 +29,8 @@ func newMemStore() *memStore {
 	return &memStore{datasets: map[string]*DatasetRecord{}, docs: map[string]*DocRecord{}, chunks: map[int64]ChunkRecord{}, models: map[string]ModelRecord{}}
 }
 
+func dk(ds, id string) string { return ds + "\x00" + id }
+
 func (m *memStore) fail() error {
 	m.calls++
 	if err := m.failNext; err != nil {
@@ -118,11 +120,12 @@ func (m *memStore) SaveDocStatus(_ context.Context, doc *DocRecord) error {
 	if err := m.fail(); err != nil {
 		return err
 	}
-	d, ok := m.docs[doc.ID]
+	d, ok := m.docs[dk(doc.DatasetID, doc.ID)]
 	if !ok {
 		d = &DocRecord{ID: doc.ID, DatasetID: doc.DatasetID}
-		m.docs[doc.ID] = d
+		m.docs[dk(doc.DatasetID, doc.ID)] = d
 	}
+	d.UpdatedAt = time.Now()
 	d.Title, d.ACL, d.Status, d.Message = doc.Title, doc.ACL, doc.Status, doc.Message
 	return nil
 }
@@ -133,10 +136,13 @@ func (m *memStore) PublishDoc(_ context.Context, doc *DocRecord, chunks []ChunkR
 	if err := m.fail(); err != nil {
 		return err
 	}
-	d := m.docs[doc.ID]
+	d := m.docs[dk(doc.DatasetID, doc.ID)]
+	if d == nil {
+		return errMock
+	}
 	gen := d.Gen + 1
 	for k, c := range m.chunks {
-		if c.DocID == doc.ID {
+		if c.DocID == doc.ID && c.DatasetID == doc.DatasetID {
 			delete(m.chunks, k)
 		}
 	}
@@ -149,6 +155,7 @@ func (m *memStore) PublishDoc(_ context.Context, doc *DocRecord, chunks []ChunkR
 	}
 	*d = *doc
 	d.Gen = gen
+	d.UpdatedAt = time.Now()
 	doc.Gen = gen
 	m.change(doc.DatasetID, doc.ID)
 	return nil
@@ -157,7 +164,7 @@ func (m *memStore) PublishDoc(_ context.Context, doc *DocRecord, chunks []ChunkR
 func (m *memStore) SetDocACL(_ context.Context, ds, id string, acl DocACL) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if d, ok := m.docs[id]; ok && d.DatasetID == ds {
+	if d, ok := m.docs[dk(ds, id)]; ok {
 		d.ACL = acl
 	}
 	m.change(ds, id)
@@ -168,9 +175,9 @@ func (m *memStore) DeleteDocs(_ context.Context, ds string, ids []string) error 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, id := range ids {
-		delete(m.docs, id)
+		delete(m.docs, dk(ds, id))
 		for k, c := range m.chunks {
-			if c.DocID == id {
+			if c.DocID == id && c.DatasetID == ds {
 				delete(m.chunks, k)
 			}
 		}
@@ -187,7 +194,7 @@ func (m *memStore) GetDocs(_ context.Context, ds string, ids []string) ([]DocRec
 	}
 	var out []DocRecord
 	for _, id := range ids {
-		if d, ok := m.docs[id]; ok && d.DatasetID == ds {
+		if d, ok := m.docs[dk(ds, id)]; ok {
 			out = append(out, *d)
 		}
 	}
@@ -216,7 +223,7 @@ func (m *memStore) LoadChunks(_ context.Context, ds string, after int64, limit i
 	var out []ChunkRecord
 	for _, c := range m.chunks {
 		if c.DatasetID == ds && c.ID > after {
-			c.Content, c.Embedding = "", nil
+			c.Content = ""
 			out = append(out, c)
 		}
 	}
@@ -233,7 +240,7 @@ func (m *memStore) DocChunks(_ context.Context, docs []DocRecord) ([]ChunkRecord
 	var out []ChunkRecord
 	for _, d := range docs {
 		for _, c := range m.chunks {
-			if c.DocID == d.ID && c.Gen == d.Gen {
+			if c.DocID == d.ID && c.DatasetID == d.DatasetID && c.Gen == d.Gen {
 				out = append(out, c)
 			}
 		}
@@ -241,7 +248,7 @@ func (m *memStore) DocChunks(_ context.Context, docs []DocRecord) ([]ChunkRecord
 	return out, m.fail()
 }
 
-func (m *memStore) ChunkTexts(_ context.Context, ids []int64) ([]ChunkRecord, error) {
+func (m *memStore) ChunkTexts(_ context.Context, ds string, ids []int64) ([]ChunkRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.fail(); err != nil {
@@ -249,7 +256,7 @@ func (m *memStore) ChunkTexts(_ context.Context, ids []int64) ([]ChunkRecord, er
 	}
 	var out []ChunkRecord
 	for _, id := range ids {
-		if c, ok := m.chunks[id]; ok {
+		if c, ok := m.chunks[id]; ok && c.DatasetID == ds {
 			out = append(out, c)
 		}
 	}
@@ -277,7 +284,47 @@ func (m *memStore) Changes(_ context.Context, after int64, limit int) ([]Change,
 	return out, m.fail()
 }
 
-func (m *memStore) PruneChanges(context.Context, time.Time) error { return nil }
+func (m *memStore) PruneChanges(context.Context, time.Duration) error { return nil }
+
+func (m *memStore) ChangesByIDs(_ context.Context, ids []int64) ([]Change, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Change
+	for _, c := range m.changes {
+		for _, id := range ids {
+			if c.ID == id {
+				out = append(out, c)
+			}
+		}
+	}
+	return out, m.fail()
+}
+
+func (m *memStore) ChunkCount(_ context.Context, ds string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for _, d := range m.docs {
+		if d.DatasetID == ds {
+			n += int64(d.Chunks)
+		}
+	}
+	return n, m.fail()
+}
+
+func (m *memStore) PurgeStaleChunks(_ context.Context, ds string, _ int64, _ int, _ time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, c := range m.chunks {
+		if c.DatasetID != ds {
+			continue
+		}
+		if d, ok := m.docs[dk(ds, c.DocID)]; !ok || d.Gen != c.Gen {
+			delete(m.chunks, k)
+		}
+	}
+	return 0, m.fail()
+}
 
 func (m *memStore) ListModels(context.Context) ([]ModelRecord, error) {
 	m.mu.Lock()

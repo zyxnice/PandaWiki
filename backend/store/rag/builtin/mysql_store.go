@@ -16,20 +16,42 @@ import (
 // MySQLStore keeps the engine's data in MySQL (tables from migration
 // 000100). Every statement is bounded: reads page with LIMIT, writes touch
 // at most a few hundred rows, and each statement has its own timeout.
+//
+// The session settings come from the shared connection pool (store/pg):
+// strict sql_mode, max_execution_time = DB_QUERY_TIMEOUT_SECONDS for every
+// SELECT and innodb_lock_wait_timeout=10. On top of that each SELECT here
+// carries a MAX_EXECUTION_TIME hint equal to StatementTimeout, so the server
+// stops a query at the same moment the client gives up on it.
 type MySQLStore struct {
 	db  *gorm.DB
 	log *slog.Logger
 	// StatementTimeout bounds each statement (default 5s).
 	StatementTimeout time.Duration
 	// InsertBatch rows per INSERT (default 50), DeleteBatch rows per DELETE
-	// (default 200), with DeletePause between batches.
+	// (default 100).
 	InsertBatch int
 	DeleteBatch int
-	DeletePause time.Duration
+	// writes is shared by every INSERT and DELETE of rows of this store.
+	writes *writeLimiter
 }
 
+// Write limits per process (RAG_WRITE_ROWS_PER_SEC / RAG_WRITE_BYTES_PER_SEC).
+const (
+	DefaultWriteRowsPerSec  = 200
+	DefaultWriteBytesPerSec = 2 << 20
+	// estimated size of a deleted chunk row (int8 vector, keyword filter,
+	// text) for the byte budget of deletes
+	deletedChunkBytes = 3 << 10
+)
+
 func NewMySQLStore(db *gorm.DB, logger *slog.Logger) *MySQLStore {
-	return &MySQLStore{db: db, log: logger, StatementTimeout: 5 * time.Second, InsertBatch: 50, DeleteBatch: 200, DeletePause: 20 * time.Millisecond}
+	return &MySQLStore{db: db, log: logger, StatementTimeout: 5 * time.Second, InsertBatch: 50, DeleteBatch: 100,
+		writes: newWriteLimiter(DefaultWriteRowsPerSec, DefaultWriteBytesPerSec)}
+}
+
+// SetWriteLimit changes the shared write budget; 0 disables a dimension.
+func (s *MySQLStore) SetWriteLimit(rowsPerSec, bytesPerSec int) {
+	s.writes = newWriteLimiter(rowsPerSec, bytesPerSec)
 }
 
 func (s *MySQLStore) tx(ctx context.Context) (*gorm.DB, context.CancelFunc) {
@@ -47,7 +69,15 @@ func (s *MySQLStore) exec(ctx context.Context, q string, args ...any) (int64, er
 func (s *MySQLStore) scan(ctx context.Context, dst any, q string, args ...any) error {
 	db, cancel := s.tx(ctx)
 	defer cancel()
-	return db.Raw(q, args...).Scan(dst).Error
+	return db.Raw(s.hint(q), args...).Scan(dst).Error
+}
+
+// hint adds the server-side execution limit to a SELECT (MySQL >= 5.7.8).
+func (s *MySQLStore) hint(q string) string {
+	if !strings.HasPrefix(q, "SELECT ") {
+		return q
+	}
+	return fmt.Sprintf("SELECT /*+ MAX_EXECUTION_TIME(%d) */ ", s.StatementTimeout.Milliseconds()) + q[len("SELECT "):]
 }
 
 // ---- datasets ----
@@ -117,10 +147,24 @@ func (s *MySQLStore) DeleteDataset(ctx context.Context, id string) error {
 }
 
 func (s *MySQLStore) purgeDataset(ctx context.Context, id string) error {
-	if err := s.deleteLoop(ctx, "DELETE FROM rag_chunks WHERE dataset_id = ? LIMIT ?", id); err != nil {
+	if err := s.deleteChunks(ctx, "dataset_id = ?", id); err != nil {
 		return err
 	}
-	return s.deleteLoop(ctx, "DELETE FROM rag_documents WHERE dataset_id = ? LIMIT ?", id)
+	for {
+		var ids []string
+		if err := s.scan(ctx, &ids, "SELECT id FROM rag_documents WHERE dataset_id = ? ORDER BY id LIMIT ?", id, s.DeleteBatch); err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		if err := s.writes.wait(ctx, len(ids), 512*len(ids)); err != nil {
+			return err
+		}
+		if _, err := s.exec(ctx, "DELETE FROM rag_documents WHERE dataset_id = ? AND id IN ?", id, ids); err != nil {
+			return err
+		}
+	}
 }
 
 // PurgeOrphans removes chunks and documents of datasets that no longer
@@ -139,19 +183,27 @@ func (s *MySQLStore) PurgeOrphans(ctx context.Context) error {
 	return nil
 }
 
-func (s *MySQLStore) deleteLoop(ctx context.Context, q string, args ...any) error {
+// deleteChunks removes the chunks matching where, a batch at a time: it
+// selects primary keys, then deletes by key. A plain DELETE ... LIMIT is
+// avoided because it is unsafe for statement-based binlog replication.
+func (s *MySQLStore) deleteChunks(ctx context.Context, where string, args ...any) error {
 	for {
-		n, err := s.exec(ctx, q, append(args, s.DeleteBatch)...)
-		if err != nil {
+		var ids []int64
+		q := "SELECT id FROM rag_chunks WHERE " + where + " ORDER BY id LIMIT ?"
+		if err := s.scan(ctx, &ids, q, append(args, s.DeleteBatch)...); err != nil {
 			return err
 		}
-		if n < int64(s.DeleteBatch) {
+		if len(ids) == 0 {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(s.DeletePause):
+		if err := s.writes.wait(ctx, len(ids), deletedChunkBytes*len(ids)); err != nil {
+			return err
+		}
+		if _, err := s.exec(ctx, "DELETE FROM rag_chunks WHERE id IN ?", ids); err != nil {
+			return err
+		}
+		if len(ids) < s.DeleteBatch {
+			return nil
 		}
 	}
 }
@@ -179,10 +231,19 @@ func (r docRow) record() DocRecord {
 		Gen: r.Gen, Chunks: r.ChunkCount, UpdatedAt: r.UpdatedAt}
 	d.ACL.Open = r.ACLOpen
 	if r.GroupIDs != "" {
-		_ = json.Unmarshal([]byte(r.GroupIDs), &d.ACL.Groups)
+		if err := json.Unmarshal([]byte(r.GroupIDs), &d.ACL.Groups); err != nil {
+			// fail closed: with acl_open=0 and no groups nobody sees it
+			d.ACL.Groups = nil
+			d.ACL.Open = false
+			slog.Default().Error("rag document has unreadable group_ids, hidden from everyone",
+				"dataset_id", r.DatasetID, "doc_id", r.ID, "error", err)
+		}
 	}
 	if r.Tags != "" {
-		_ = json.Unmarshal([]byte(r.Tags), &d.ACL.Tags)
+		if err := json.Unmarshal([]byte(r.Tags), &d.ACL.Tags); err != nil {
+			d.ACL.Tags = []string{"\x00unreadable"} // matches no searcher's tags
+			slog.Default().Error("rag document has unreadable tags", "dataset_id", r.DatasetID, "doc_id", r.ID, "error", err)
+		}
 	}
 	return d
 }
@@ -219,7 +280,7 @@ func (s *MySQLStore) SaveDocStatus(ctx context.Context, doc *DocRecord) error {
 
 func (s *MySQLStore) PublishDoc(ctx context.Context, doc *DocRecord, chunks []ChunkRecord) error {
 	var cur []int64
-	if err := s.scan(ctx, &cur, "SELECT gen FROM rag_documents WHERE id = ?", doc.ID); err != nil {
+	if err := s.scan(ctx, &cur, "SELECT gen FROM rag_documents WHERE dataset_id = ? AND id = ?", doc.DatasetID, doc.ID); err != nil {
 		return err
 	}
 	var oldGen int64
@@ -227,7 +288,7 @@ func (s *MySQLStore) PublishDoc(ctx context.Context, doc *DocRecord, chunks []Ch
 		oldGen = cur[0]
 	}
 	// Leftovers of an earlier attempt that never went live.
-	if err := s.deleteLoop(ctx, "DELETE FROM rag_chunks WHERE doc_id = ? AND gen <> ? LIMIT ?", doc.ID, oldGen); err != nil {
+	if err := s.deleteChunks(ctx, "dataset_id = ? AND doc_id = ? AND gen <> ?", doc.DatasetID, doc.ID, oldGen); err != nil {
 		return err
 	}
 	gen := time.Now().UnixNano()
@@ -237,15 +298,21 @@ func (s *MySQLStore) PublishDoc(ctx context.Context, doc *DocRecord, chunks []Ch
 	for start := 0; start < len(chunks); start += s.InsertBatch {
 		batch := chunks[start:min(start+s.InsertBatch, len(chunks))]
 		var sb strings.Builder
-		sb.WriteString("INSERT INTO rag_chunks (dataset_id, doc_id, gen, seq, path, content, embedding, embedding_q, q_scale, terms, term_count, term_format) VALUES ")
-		args := make([]any, 0, len(batch)*12)
+		sb.WriteString("INSERT INTO rag_chunks (dataset_id, doc_id, gen, seq, path, content, embedding_q, q_scale, terms, term_count, term_format) VALUES ")
+		args := make([]any, 0, len(batch)*11)
+		size := 0
 		for i, c := range batch {
 			if i > 0 {
 				sb.WriteString(",")
 			}
-			sb.WriteString("(?,?,?,?,?,?,?,?,?,?,?,?)")
-			args = append(args, doc.DatasetID, doc.ID, gen, c.Seq, truncate(c.Path, 1000), c.Content,
-				EncodeVector(c.Embedding), int8Bytes(c.Q), c.QScale, encodeBits(c.Terms), c.TermCount, c.TermFormat)
+			sb.WriteString("(?,?,?,?,?,?,?,?,?,?,?)")
+			path := truncate(c.Path, 1000)
+			args = append(args, doc.DatasetID, doc.ID, gen, c.Seq, path, c.Content,
+				int8Bytes(c.Q), c.QScale, encodeBits(c.Terms), c.TermCount, c.TermFormat)
+			size += len(path) + len(c.Content) + len(c.Q) + 8*len(c.Terms) + 64
+		}
+		if err := s.writes.wait(ctx, len(batch), size); err != nil {
+			return err
 		}
 		if _, err := s.exec(ctx, sb.String(), args...); err != nil {
 			return err
@@ -255,8 +322,8 @@ func (s *MySQLStore) PublishDoc(ctx context.Context, doc *DocRecord, chunks []Ch
 	db, cancel := s.tx(ctx)
 	err := db.Transaction(func(tx *gorm.DB) error {
 		res := tx.Exec(`UPDATE rag_documents SET gen = ?, status = ?, message = ?, chunk_count = ?, title = ?,
-			acl_open = ?, group_ids = ?, tags = ?, updated_at = CURRENT_TIMESTAMP(6) WHERE id = ?`,
-			gen, doc.Status, doc.Message, len(chunks), doc.Title, open, groups, tags, doc.ID)
+			acl_open = ?, group_ids = ?, tags = ?, updated_at = CURRENT_TIMESTAMP(6) WHERE dataset_id = ? AND id = ?`,
+			gen, doc.Status, doc.Message, len(chunks), doc.Title, open, groups, tags, doc.DatasetID, doc.ID)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -271,7 +338,7 @@ func (s *MySQLStore) PublishDoc(ctx context.Context, doc *DocRecord, chunks []Ch
 	}
 	doc.Gen = gen
 	if oldGen != 0 {
-		if err := s.deleteLoop(ctx, "DELETE FROM rag_chunks WHERE doc_id = ? AND gen = ? LIMIT ?", doc.ID, oldGen); err != nil {
+		if err := s.deleteChunks(ctx, "dataset_id = ? AND doc_id = ? AND gen = ?", doc.DatasetID, doc.ID, oldGen); err != nil {
 			// harmless: the next publish of this document removes them
 			s.log.Warn("delete old chunk generation failed", "doc_id", doc.ID, "error", err)
 		}
@@ -296,6 +363,9 @@ func (s *MySQLStore) SetDocACL(ctx context.Context, datasetID, docID string, acl
 func (s *MySQLStore) DeleteDocs(ctx context.Context, datasetID string, docIDs []string) error {
 	for start := 0; start < len(docIDs); start += 100 {
 		batch := docIDs[start:min(start+100, len(docIDs))]
+		if err := s.writes.wait(ctx, len(batch), 512*len(batch)); err != nil {
+			return err
+		}
 		db, cancel := s.tx(ctx)
 		err := db.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Exec("DELETE FROM rag_documents WHERE dataset_id = ? AND id IN ?", datasetID, batch).Error; err != nil {
@@ -317,7 +387,7 @@ func (s *MySQLStore) DeleteDocs(ctx context.Context, datasetID string, docIDs []
 		if err != nil {
 			return err
 		}
-		if err := s.deleteLoop(ctx, "DELETE FROM rag_chunks WHERE doc_id IN ? LIMIT ?", batch); err != nil {
+		if err := s.deleteChunks(ctx, "dataset_id = ? AND doc_id IN ?", datasetID, batch); err != nil {
 			return err
 		}
 	}
@@ -390,7 +460,7 @@ func (s *MySQLStore) DocChunks(ctx context.Context, docs []DocRecord) ([]ChunkRe
 		}
 		for after := int64(0); ; {
 			var rows []chunkIndexRow
-			if err := s.scan(ctx, &rows, "SELECT "+chunkIndexColumns+" FROM rag_chunks WHERE doc_id = ? AND gen = ? AND id > ? ORDER BY id LIMIT 500", d.ID, d.Gen, after); err != nil {
+			if err := s.scan(ctx, &rows, "SELECT "+chunkIndexColumns+" FROM rag_chunks WHERE dataset_id = ? AND doc_id = ? AND gen = ? AND id > ? ORDER BY id LIMIT 500", d.DatasetID, d.ID, d.Gen, after); err != nil {
 				return nil, err
 			}
 			for _, r := range rows {
@@ -414,12 +484,12 @@ type chunkTextRow struct {
 	Content string `gorm:"column:content"`
 }
 
-func (s *MySQLStore) ChunkTexts(ctx context.Context, ids []int64) ([]ChunkRecord, error) {
+func (s *MySQLStore) ChunkTexts(ctx context.Context, datasetID string, ids []int64) ([]ChunkRecord, error) {
 	var out []ChunkRecord
 	for start := 0; start < len(ids); start += 200 {
 		batch := ids[start:min(start+200, len(ids))]
 		var rows []chunkTextRow
-		if err := s.scan(ctx, &rows, "SELECT id, doc_id, gen, seq, COALESCE(path, '') AS path, content FROM rag_chunks WHERE id IN ?", batch); err != nil {
+		if err := s.scan(ctx, &rows, "SELECT id, doc_id, gen, seq, COALESCE(path, '') AS path, content FROM rag_chunks WHERE id IN ? AND dataset_id = ?", batch, datasetID); err != nil {
 			return nil, err
 		}
 		for _, r := range rows {
@@ -461,14 +531,93 @@ func (s *MySQLStore) Changes(ctx context.Context, afterID int64, limit int) ([]C
 	return out, nil
 }
 
-func (s *MySQLStore) PruneChanges(ctx context.Context, before time.Time) error {
+// ChangesByIDs returns the changes with these ids that exist by now (the
+// tracker asks for ids it saw missing earlier).
+func (s *MySQLStore) ChangesByIDs(ctx context.Context, ids []int64) ([]Change, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var rows []changeRow
+	if err := s.scan(ctx, &rows, "SELECT id, dataset_id, doc_id, created_at FROM rag_changes WHERE id IN ?", ids); err != nil {
+		return nil, err
+	}
+	out := make([]Change, len(rows))
+	for i, r := range rows {
+		out[i] = Change(r)
+	}
+	return out, nil
+}
+
+// PruneChanges deletes change log entries older than retention. The age is
+// computed by the server (created_at is set by the server too), so client
+// and session time zones do not matter.
+func (s *MySQLStore) PruneChanges(ctx context.Context, retention time.Duration) error {
 	for i := 0; i < 10; i++ {
-		n, err := s.exec(ctx, "DELETE FROM rag_changes WHERE created_at < ? LIMIT 1000", before.UTC())
-		if err != nil || n < 1000 {
+		var ids []int64
+		if err := s.scan(ctx, &ids, "SELECT id FROM rag_changes WHERE created_at < CURRENT_TIMESTAMP(6) - INTERVAL ? SECOND ORDER BY id LIMIT 500",
+			int64(retention.Seconds())); err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		if err := s.writes.wait(ctx, len(ids), 64*len(ids)); err != nil {
+			return err
+		}
+		if _, err := s.exec(ctx, "DELETE FROM rag_changes WHERE id IN ?", ids); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ChunkCount is the number of live chunks of a dataset (from the documents'
+// chunk_count, without scanning rag_chunks).
+func (s *MySQLStore) ChunkCount(ctx context.Context, datasetID string) (int64, error) {
+	var v []int64
+	if err := s.scan(ctx, &v, "SELECT COALESCE(SUM(chunk_count), 0) FROM rag_documents WHERE dataset_id = ?", datasetID); err != nil {
+		return 0, err
+	}
+	if len(v) == 0 {
+		return 0, nil
+	}
+	return v[0], nil
+}
+
+// PurgeStaleChunks looks at one page of the dataset's chunks (id after
+// afterID) and removes chunks whose document is gone or whose generation is
+// not live, if they are older than minAge (newer ones may be a publish in
+// progress). It returns the last id looked at, or 0 at the end.
+func (s *MySQLStore) PurgeStaleChunks(ctx context.Context, datasetID string, afterID int64, limit int, minAge time.Duration) (int64, error) {
+	type row struct {
+		ID    int64 `gorm:"column:id"`
+		Stale bool  `gorm:"column:stale"`
+	}
+	var rows []row
+	if err := s.scan(ctx, &rows, `SELECT c.id, ((d.id IS NULL OR d.gen <> c.gen) AND c.created_at < CURRENT_TIMESTAMP(6) - INTERVAL ? SECOND) AS stale
+		FROM rag_chunks c LEFT JOIN rag_documents d ON d.dataset_id = c.dataset_id AND d.id = c.doc_id
+		WHERE c.dataset_id = ? AND c.id > ? ORDER BY c.id LIMIT ?`, int64(minAge.Seconds()), datasetID, afterID, limit); err != nil {
+		return 0, err
+	}
+	var stale []int64
+	for _, r := range rows {
+		if r.Stale {
+			stale = append(stale, r.ID)
+		}
+	}
+	for start := 0; start < len(stale); start += s.DeleteBatch {
+		batch := stale[start:min(start+s.DeleteBatch, len(stale))]
+		if err := s.writes.wait(ctx, len(batch), deletedChunkBytes*len(batch)); err != nil {
+			return 0, err
+		}
+		if _, err := s.exec(ctx, "DELETE FROM rag_chunks WHERE id IN ?", batch); err != nil {
+			return 0, err
+		}
+	}
+	if len(rows) < limit {
+		return 0, nil
+	}
+	return rows[len(rows)-1].ID, nil
 }
 
 // ---- models ----

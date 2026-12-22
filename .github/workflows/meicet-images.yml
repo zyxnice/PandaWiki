@@ -182,7 +182,7 @@ jobs:
         working-directory: backend
         env:
           PW_IT_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
-        run: go test -count=1 -p 1 -tags integration ./store/rag/builtin -run Integration -v
+        run: go test -count=1 -p 1 -tags integration ./store/rag/builtin ./store/rag ./handler/mq -run Integration -v
 
   build:
     needs: [test, pg-integration, mysql-integration, redis-integration]

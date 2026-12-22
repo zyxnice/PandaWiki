@@ -333,3 +333,20 @@ func (h hitHeap) sorted() []hit {
 	})
 	return out
 }
+
+// liveChunks is the number of chunks in the index.
+func (x *datasetIndex) liveChunks() int {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	return x.live
+}
+
+// docChunks is the number of chunks a document has in the index.
+func (x *datasetIndex) docChunks(id string) int {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	if d, ok := x.docs[id]; ok {
+		return len(d.chunks)
+	}
+	return 0
+}

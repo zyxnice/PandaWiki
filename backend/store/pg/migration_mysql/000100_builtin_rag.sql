@@ -1,10 +1,14 @@
 -- Built-in retrieval (RAG_PROVIDER=builtin): chunks, vectors and document
 -- state. Only new tables; nothing here touches the business tables.
 --
--- Writes are always small: chunks are inserted 50 rows per statement under a
+-- Writes are always small and rate limited (RAG_WRITE_ROWS_PER_SEC /
+-- RAG_WRITE_BYTES_PER_SEC): chunks are inserted 50 rows per statement under a
 -- new generation and the document switches to it with one single-row
--- UPDATE; deletes go in batches with LIMIT. There is no FULLTEXT index:
--- keyword recall runs in the api process (see store/rag/builtin/terms.go).
+-- UPDATE; deletes select a batch of primary keys and delete by key (no
+-- DELETE ... LIMIT, safe with any binlog_format). There is no FULLTEXT
+-- index: keyword recall runs in the api process (store/rag/builtin/terms.go).
+-- Documents are keyed by (dataset_id, id): the same document id is indexed
+-- again into a new dataset when the embedding model changes.
 
 CREATE TABLE IF NOT EXISTS rag_datasets (
   id          VARCHAR(64) NOT NULL,
@@ -22,7 +26,7 @@ CREATE TABLE IF NOT EXISTS rag_documents (
   title       TEXT NULL,
   -- 1: visible to everyone; 0: only to group_ids (empty: to nobody)
   acl_open    TINYINT(1) NOT NULL DEFAULT 1,
-  group_ids   TEXT NULL,
+  group_ids   MEDIUMTEXT NULL,
   tags        TEXT NULL,
   status      VARCHAR(16) NOT NULL DEFAULT 'PENDING',
   message     TEXT NULL,
@@ -31,8 +35,7 @@ CREATE TABLE IF NOT EXISTS rag_documents (
   chunk_count INT NOT NULL DEFAULT 0,
   created_at  DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at  DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-  PRIMARY KEY (id),
-  KEY idx_rag_documents_dataset (dataset_id, id)
+  PRIMARY KEY (dataset_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS rag_chunks (
@@ -43,9 +46,9 @@ CREATE TABLE IF NOT EXISTS rag_chunks (
   seq         INT NOT NULL,
   path        TEXT NULL,
   content     MEDIUMTEXT NOT NULL,
-  -- float32 little-endian, the vector as returned by the embedding model
-  embedding   BLOB NOT NULL,
-  -- int8 copy of the unit vector and its scale: what the index loads
+  -- int8 copy of the unit vector and its scale: what the index loads (the
+  -- float32 vector is not kept: nothing reads it, and a new embedding model
+  -- needs new vectors anyway)
   embedding_q BLOB NOT NULL,
   q_scale     FLOAT NOT NULL,
   -- Bloom filter of the chunk's terms for in-process keyword recall
@@ -55,7 +58,7 @@ CREATE TABLE IF NOT EXISTS rag_chunks (
   created_at  DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (id),
   KEY idx_rag_chunks_dataset (dataset_id, id),
-  KEY idx_rag_chunks_doc (doc_id, gen)
+  KEY idx_rag_chunks_doc (dataset_id, doc_id, gen)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 -- Change log: api and consumer are separate processes; each one's

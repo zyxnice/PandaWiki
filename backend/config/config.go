@@ -189,8 +189,25 @@ type NATSConfig struct {
 }
 
 type RAGConfig struct {
-	Provider string      `mapstructure:"provider"`
-	CTRAG    CTRAGConfig `mapstructure:"ct_rag"`
+	Provider string        `mapstructure:"provider"`
+	CTRAG    CTRAGConfig   `mapstructure:"ct_rag"`
+	Builtin  BuiltinConfig `mapstructure:"builtin"`
+}
+
+// BuiltinConfig tunes RAG_PROVIDER=builtin. Zero values take the defaults.
+type BuiltinConfig struct {
+	// WriteRowsPerSec / WriteBytesPerSec cap the rows written to and deleted
+	// from the retrieval tables per process (default 200 rows/s, 2 MiB/s).
+	WriteRowsPerSec  int `mapstructure:"write_rows_per_sec"`
+	WriteBytesPerSec int `mapstructure:"write_bytes_per_sec"`
+	// SearchConcurrency bounds concurrent searches per process (default 4).
+	SearchConcurrency int `mapstructure:"search_concurrency"`
+	// MaxIndexChunks caps the chunks held in memory (default 500000, about
+	// 1 GiB at 1024 dimensions).
+	MaxIndexChunks int `mapstructure:"max_index_chunks"`
+	// ReconcileIntervalMinutes: how often the consumer checks the retrieval
+	// tables against the knowledge bases (default 30).
+	ReconcileIntervalMinutes int `mapstructure:"reconcile_interval_minutes"`
 }
 
 type CTRAGConfig struct {
@@ -428,6 +445,11 @@ func overrideWithEnv(c *Config) error {
 	if env := strings.TrimSpace(os.Getenv("RAG_PROVIDER")); env != "" {
 		c.RAG.Provider = strings.ToLower(env)
 	}
+	intEnv("RAG_WRITE_ROWS_PER_SEC", &c.RAG.Builtin.WriteRowsPerSec)
+	intEnv("RAG_WRITE_BYTES_PER_SEC", &c.RAG.Builtin.WriteBytesPerSec)
+	intEnv("RAG_SEARCH_CONCURRENCY", &c.RAG.Builtin.SearchConcurrency)
+	intEnv("RAG_MAX_INDEX_CHUNKS", &c.RAG.Builtin.MaxIndexChunks)
+	intEnv("RAG_RECONCILE_INTERVAL_MINUTES", &c.RAG.Builtin.ReconcileIntervalMinutes)
 	switch c.RAG.Provider {
 	case "", "ct":
 		c.RAG.Provider = "ct"

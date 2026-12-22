@@ -17,6 +17,16 @@ const (
 
 var ErrNotFound = errors.New("not found")
 
+// Authority answers from the application's own records (not from the
+// retrieval tables, which are a copy kept in sync by messages that can be
+// lost) whether documents are still published and who may see them.
+type Authority interface {
+	// DocACLs returns the authoritative visibility of each document of the
+	// dataset that is still published; documents missing from the map are
+	// not (deleted, superseded, or never published) and must not be shown.
+	DocACLs(ctx context.Context, datasetID string, docIDs []string) (map[string]DocACL, error)
+}
+
 // DatasetRecord is one knowledge base's index. Model and Dim are fixed by the
 // first indexed chunk; a different embedding model needs a new dataset.
 type DatasetRecord struct {
@@ -49,10 +59,8 @@ type ChunkRecord struct {
 	Seq       int
 	Path      string
 	Content   string
-	// Embedding is the float32 vector (the source of truth).
-	Embedding []float32
-	// Q / QScale is the int8 form the index loads at startup, and
-	// Terms the keyword filter; both are derived from Embedding / text.
+	// Q / QScale is the int8 form of the unit vector the index loads, and
+	// Terms the keyword filter of the text.
 	Q          []int8
 	QScale     float32
 	Terms      []uint64
@@ -107,16 +115,24 @@ type Store interface {
 
 	// LoadDocs / LoadChunks page through a dataset by id (keyset).
 	LoadDocs(ctx context.Context, datasetID, afterID string, limit int) ([]DocRecord, error)
-	// LoadChunks returns index data only (no text, no float32 vector).
+	// LoadChunks returns index data only (no text).
 	LoadChunks(ctx context.Context, datasetID string, afterID int64, limit int) ([]ChunkRecord, error)
 	// DocChunks returns index data of the live generation of the docs.
 	DocChunks(ctx context.Context, docs []DocRecord) ([]ChunkRecord, error)
-	// ChunkTexts returns the text of chunks by id.
-	ChunkTexts(ctx context.Context, ids []int64) ([]ChunkRecord, error)
+	// ChunkTexts returns the text of the dataset's chunks by id.
+	ChunkTexts(ctx context.Context, datasetID string, ids []int64) ([]ChunkRecord, error)
+	// ChunkCount is the number of live chunks of a dataset.
+	ChunkCount(ctx context.Context, datasetID string) (int64, error)
+	// PurgeStaleChunks removes, within one page of the dataset's chunks,
+	// those older than minAge whose document is gone or whose generation is
+	// not live; it returns the cursor for the next page (0 at the end).
+	PurgeStaleChunks(ctx context.Context, datasetID string, afterID int64, limit int, minAge time.Duration) (int64, error)
 
 	MaxChangeID(ctx context.Context) (int64, error)
 	Changes(ctx context.Context, afterID int64, limit int) ([]Change, error)
-	PruneChanges(ctx context.Context, before time.Time) error
+	ChangesByIDs(ctx context.Context, ids []int64) ([]Change, error)
+	// PruneChanges deletes change log entries older than retention.
+	PruneChanges(ctx context.Context, retention time.Duration) error
 
 	ListModels(ctx context.Context) ([]ModelRecord, error)
 	SaveModel(ctx context.Context, m *ModelRecord) error

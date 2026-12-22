@@ -163,7 +163,7 @@ func TestPermissionChangeAppliesBeforeIndexSync(t *testing.T) {
 	// the change log yet (sync interval far in the future).
 	e.cfg.SyncInterval = time.Hour
 	store.mu.Lock()
-	store.docs["d1"].ACL = DocACL{Groups: []int{9}}
+	store.docs[dk(ds, "d1")].ACL = DocACL{Groups: []int{9}}
 	store.mu.Unlock()
 	if _, rs, _ := e.Search(ctx, SearchRequest{DatasetID: ds, Query: "季度预算"}); len(rs) != 0 {
 		t.Fatalf("stale index must not leak a restricted document: %v", docsOf(rs))
@@ -308,6 +308,13 @@ func TestOtherProcessUpdatesAreSeen(t *testing.T) {
 	ctx := context.Background()
 	ds, _ := consumer.CreateDataset(ctx)
 	_, _ = consumer.IndexDocument(ctx, IndexRequest{DatasetID: ds, DocID: "a", Title: "考勤", Markdown: "打卡时间九点", ACL: DocACL{Open: true}})
+	// the api's background loop (Start) does this every SyncInterval
+	sync := func() {
+		t.Helper()
+		if err := api.SyncNow(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if _, rs, _ := api.Search(ctx, SearchRequest{DatasetID: ds, Query: "打卡时间"}); rankOf(rs, "a") != 1 {
 		t.Fatalf("initial load: %v", docsOf(rs))
@@ -315,6 +322,7 @@ func TestOtherProcessUpdatesAreSeen(t *testing.T) {
 	// new document, updated document, permission change, deletion
 	_, _ = consumer.IndexDocument(ctx, IndexRequest{DatasetID: ds, DocID: "b", Title: "加班", Markdown: "加班调休规则", ACL: DocACL{Open: true}})
 	_, _ = consumer.IndexDocument(ctx, IndexRequest{DatasetID: ds, DocID: "a", Title: "考勤", Markdown: "打卡时间改为九点半", ACL: DocACL{Open: true}})
+	sync()
 	if _, rs, _ := api.Search(ctx, SearchRequest{DatasetID: ds, Query: "加班调休"}); rankOf(rs, "b") != 1 {
 		t.Fatalf("new doc not seen: %v", docsOf(rs))
 	}
@@ -322,10 +330,12 @@ func TestOtherProcessUpdatesAreSeen(t *testing.T) {
 		t.Fatalf("updated doc not seen: %v", rs)
 	}
 	_ = consumer.SetDocumentACL(ctx, ds, "b", DocACL{Groups: []int{1}})
+	sync()
 	if _, rs, _ := api.Search(ctx, SearchRequest{DatasetID: ds, Query: "加班调休"}); rankOf(rs, "b") != 0 {
 		t.Fatalf("acl change not applied: %v", docsOf(rs))
 	}
 	_ = consumer.DeleteDocuments(ctx, ds, []string{"a"})
+	sync()
 	if _, rs, _ := api.Search(ctx, SearchRequest{DatasetID: ds, Query: "打卡时间"}); rankOf(rs, "a") != 0 {
 		t.Fatalf("deleted doc still found: %v", docsOf(rs))
 	}
@@ -335,6 +345,7 @@ func TestOtherProcessUpdatesAreSeen(t *testing.T) {
 	}
 	// dataset deleted elsewhere: the api drops its index
 	_ = consumer.DeleteDataset(ctx, ds)
+	sync()
 	_, _, _ = api.Search(ctx, SearchRequest{DatasetID: ds, Query: "x"})
 	if api.loaded(ds) != nil && api.loaded(ds).stats().Docs != 0 {
 		t.Fatal("deleted dataset still loaded")
@@ -365,8 +376,7 @@ func TestDatabaseDownFailsFastAndRecovers(t *testing.T) {
 		t.Fatalf("recovery: %v %v", err, rs)
 	}
 	// the permission check reads the database; if that fails, nothing is returned
-	// (the change-log poll and the permission read both fail)
-	store.failNext, store.failN = errors.New("timeout"), 2
+	store.failNext, store.failN = errors.New("timeout"), 1
 	if _, rs, err := e.Search(ctx, SearchRequest{DatasetID: ds, Query: "数据库"}); err == nil || len(rs) != 0 {
 		t.Fatalf("must fail closed: %v %v", err, rs)
 	}

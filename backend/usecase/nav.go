@@ -11,6 +11,7 @@ import (
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/repo/mq"
 	"github.com/chaitin/panda-wiki/repo/pg"
+	"github.com/chaitin/panda-wiki/store/rag"
 )
 
 type NavUsecase struct {
@@ -18,12 +19,15 @@ type NavUsecase struct {
 	nodeRepo *pg.NodeRepository
 	ragRepo  *mq.RAGRepository
 	logger   *log.Logger
+	fallback ragFallback
 }
 
 func NewNavUsecase(
 	navRepo *pg.NavRepository,
 	nodeRepo *pg.NodeRepository,
 	ragRepo *mq.RAGRepository,
+	kbRepo *pg.KnowledgeBaseRepository,
+	ragService rag.RAGService,
 	logger *log.Logger,
 ) *NavUsecase {
 	return &NavUsecase{
@@ -31,6 +35,7 @@ func NewNavUsecase(
 		nodeRepo: nodeRepo,
 		ragRepo:  ragRepo,
 		logger:   logger.WithModule("usecase.nav"),
+		fallback: ragFallback{nodeRepo: nodeRepo, kbRepo: kbRepo, rag: ragService, logger: logger.WithModule("usecase.nav")},
 	}
 }
 
@@ -88,7 +93,9 @@ func (u *NavUsecase) Delete(ctx context.Context, req *v1.NavDeleteReq) error {
 			})
 		}
 		if err := u.ragRepo.AsyncUpdateNodeReleaseVector(ctx, nodeVectorContentRequests); err != nil {
-			return err
+			if err := u.fallback.deleteDocs(ctx, req.KbId, docIDs, err); err != nil {
+				return err
+			}
 		}
 	}
 

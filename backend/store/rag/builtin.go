@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
 	"github.com/cloudwego/eino/schema"
@@ -43,14 +44,24 @@ type Maintainer interface {
 	Maintain(ctx context.Context) error
 }
 
+// BackgroundRunner is implemented by providers with periodic work; the api
+// process runs RunSearcher (keeps its in-memory index in sync) and the
+// consumer runs RunMaintainer (checks the index against the knowledge
+// bases), each until ctx ends.
+type BackgroundRunner interface {
+	RunSearcher(ctx context.Context)
+	RunMaintainer(ctx context.Context)
+}
+
 // BuiltinRAG is RAG_PROVIDER=builtin: PandaWiki's own retrieval engine,
 // storing chunks and vectors in the MySQL business database.
 type BuiltinRAG struct {
-	engine *builtin.Engine
-	store  *builtin.MySQLStore
-	models builtin.Models
-	logger *log.Logger
-	mdConv *converter.Converter
+	engine    *builtin.Engine
+	store     *builtin.MySQLStore
+	reconcile time.Duration
+	models    builtin.Models
+	logger    *log.Logger
+	mdConv    *converter.Converter
 }
 
 func NewBuiltinRAG(cfg *config.Config, logger *log.Logger, db *pg.DB) (*BuiltinRAG, error) {
@@ -58,14 +69,26 @@ func NewBuiltinRAG(cfg *config.Config, logger *log.Logger, db *pg.DB) (*BuiltinR
 		return nil, errors.New("RAG_PROVIDER=builtin requires DB_DRIVER=mysql")
 	}
 	l := logger.WithModule("store.rag.builtin")
+	bc := cfg.RAG.Builtin
 	store := builtin.NewMySQLStore(db.DB, l.Logger)
+	store.SetWriteLimit(bc.WriteRowsPerSec, bc.WriteBytesPerSec)
 	models := builtin.NewStoreModels(store, l.Logger)
+	engine := builtin.NewEngine(store, models, l.Logger, builtin.Config{
+		SearchConcurrency: bc.SearchConcurrency,
+		MaxChunks:         bc.MaxIndexChunks,
+	})
+	engine.SetAuthority(&releaseAuthority{db: db.DB})
+	reconcile := time.Duration(bc.ReconcileIntervalMinutes) * time.Minute
+	if reconcile <= 0 {
+		reconcile = 30 * time.Minute
+	}
 	return &BuiltinRAG{
-		engine: builtin.NewEngine(store, models, l.Logger, builtin.Config{}),
-		store:  store,
-		models: models,
-		logger: l,
-		mdConv: NewHTML2MDConverter(),
+		engine:    engine,
+		store:     store,
+		reconcile: reconcile,
+		models:    models,
+		logger:    l,
+		mdConv:    NewHTML2MDConverter(),
 	}, nil
 }
 
@@ -73,7 +96,40 @@ func (s *BuiltinRAG) IndexesSynchronously() bool { return true }
 
 func (s *BuiltinRAG) Warmup(ctx context.Context) error { return s.engine.Warmup(ctx) }
 
-func (s *BuiltinRAG) Maintain(ctx context.Context) error { return s.store.PurgeOrphans(ctx) }
+func (s *BuiltinRAG) Maintain(ctx context.Context) error {
+	if err := s.store.PurgeOrphans(ctx); err != nil {
+		return err
+	}
+	st, err := s.engine.Reconcile(ctx)
+	if err != nil {
+		return fmt.Errorf("reconcile retrieval documents: %w", err)
+	}
+	s.logger.Info("reconciled retrieval documents with knowledge bases",
+		log.Int("datasets", st.Datasets), log.Int("checked", st.Checked),
+		log.Int("deleted", st.Deleted), log.Int("acl_fixed", st.ACLFixed))
+	return nil
+}
+
+// RunSearcher keeps the api's in-memory index in sync with writes made by
+// the consumer, off the search path.
+func (s *BuiltinRAG) RunSearcher(ctx context.Context) { s.engine.Start(ctx) }
+
+// RunMaintainer reconciles the retrieval tables with the knowledge bases
+// every reconcile interval (rate limited like all retrieval writes).
+func (s *BuiltinRAG) RunMaintainer(ctx context.Context) {
+	t := time.NewTicker(s.reconcile)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := s.Maintain(ctx); err != nil && ctx.Err() == nil {
+				s.logger.Warn("retrieval reconcile failed; retried next interval", log.Error(err))
+			}
+		}
+	}
+}
 
 func (s *BuiltinRAG) CreateKnowledgeBase(ctx context.Context) (string, error) {
 	return s.engine.CreateDataset(ctx)
@@ -89,6 +145,16 @@ func aclFor(groupIDs []int, tags []string) builtin.DocACL {
 	return builtin.DocACL{Open: groupIDs == nil, Groups: groupIDs, Tags: tags}
 }
 
+// docIDFor keeps a document's existing id and otherwise uses the node
+// release id, so a retried or concurrently redelivered indexing of the same
+// release overwrites one document instead of leaving random-id orphans.
+func docIDFor(req *UpsertRecordsRequest) string {
+	if req.DocID != "" {
+		return req.DocID
+	}
+	return req.ID
+}
+
 func (s *BuiltinRAG) UpsertRecords(ctx context.Context, req *UpsertRecordsRequest) (string, error) {
 	markdown := req.Content
 	if utils.IsLikelyHTML(req.Content) {
@@ -100,7 +166,7 @@ func (s *BuiltinRAG) UpsertRecords(ctx context.Context, req *UpsertRecordsReques
 	}
 	docID, err := s.engine.IndexDocument(ctx, builtin.IndexRequest{
 		DatasetID: req.DatasetID,
-		DocID:     req.DocID,
+		DocID:     docIDFor(req),
 		Title:     req.Title,
 		Markdown:  markdown,
 		ACL:       aclFor(req.GroupIDs, req.Tags),
@@ -141,7 +207,7 @@ func (s *BuiltinRAG) QueryRecords(ctx context.Context, req *QueryRecordsRequest)
 		}
 		chunks[i] = &domain.NodeContentChunk{ID: strconv.FormatInt(r.ChunkID, 10), DocID: r.DocID, Seq: uint(r.Seq), Content: content}
 	}
-	s.logger.Info("retrieve chunks result", log.Int("chunks count", len(chunks)), log.String("query", query))
+	s.logger.Debug("retrieve chunks result", log.Int("chunks count", len(chunks)), log.String("query", query))
 	return query, chunks, nil
 }
 

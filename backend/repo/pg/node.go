@@ -1011,6 +1011,17 @@ func (r *NodeRepository) IsLatestNodeRelease(ctx context.Context, nodeID, nodeRe
 	return latestID == nodeReleaseID, nil
 }
 
+// NodeReleaseExists reports whether the release is still there (deleting a
+// node deletes its releases).
+func (r *NodeRepository) NodeReleaseExists(ctx context.Context, nodeReleaseID string) (bool, error) {
+	var n int64
+	if err := r.db.WithContext(ctx).Model(&domain.NodeRelease{}).
+		Where("id = ?", nodeReleaseID).Limit(1).Count(&n).Error; err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 func (r *NodeRepository) UpdateNodeStatus(ctx context.Context, kbID, nodeID string, nodeStatus domain.NodeStatus) error {
 	return r.db.WithContext(ctx).
 		Model(&domain.Node{}).
@@ -1598,18 +1609,44 @@ func (r *NodeRepository) GetNodeStats(ctx context.Context, kbId string) (*v1.Nod
 	return &stats, nil
 }
 
-// ListLatestDocumentReleases pages (by node_id) through the newest release
-// of every document node of a knowledge base. Plain SQL that runs on
-// PostgreSQL, MySQL 5.7 and 8.0 (no DISTINCT ON, no window functions).
-func (r *NodeRepository) ListLatestDocumentReleases(ctx context.Context, kbID, afterNodeID string, limit int) ([]*domain.NodeRelease, error) {
-	var rows []*domain.NodeRelease
-	if err := r.db.WithContext(ctx).Raw(`SELECT r.id, r.node_id, r.kb_id, r.doc_id FROM node_releases r
-		JOIN nodes n ON n.id = r.node_id
-		WHERE r.kb_id = ? AND n.type = ? AND r.node_id > ?
-		AND r.updated_at = (SELECT MAX(r2.updated_at) FROM node_releases r2 WHERE r2.node_id = r.node_id)
-		ORDER BY r.node_id, r.id LIMIT ?`, kbID, domain.NodeTypeDocument, afterNodeID, limit).
-		Scan(&rows).Error; err != nil {
-		return nil, err
+// ListLatestDocumentReleases pages through the newest release of every
+// document node of a knowledge base: one page of document nodes by
+// (kb_id, id) on the nodes index, then their releases by node_id on the
+// (node_id, updated_at) index. The newest is picked by (updated_at, id), so
+// releases sharing a timestamp resolve the same way everywhere. Nodes
+// without a release are skipped. next is the cursor for the following
+// page, "" after the last one. Plain SQL for PostgreSQL and MySQL 5.7/8.0.
+func (r *NodeRepository) ListLatestDocumentReleases(ctx context.Context, kbID, afterNodeID string, limit int) (releases []*domain.NodeRelease, next string, err error) {
+	var nodeIDs []string
+	if err := r.db.WithContext(ctx).Model(&domain.Node{}).
+		Where("kb_id = ? AND type = ? AND id > ?", kbID, domain.NodeTypeDocument, afterNodeID).
+		Order("id").Limit(limit).Pluck("id", &nodeIDs).Error; err != nil {
+		return nil, "", err
 	}
-	return rows, nil
+	if len(nodeIDs) == 0 {
+		return nil, "", nil
+	}
+	var rows []*domain.NodeRelease
+	if err := r.db.WithContext(ctx).Model(&domain.NodeRelease{}).
+		Select("id, node_id, kb_id, doc_id, updated_at").
+		Where("node_id IN ?", nodeIDs).
+		Find(&rows).Error; err != nil {
+		return nil, "", err
+	}
+	latest := map[string]*domain.NodeRelease{}
+	for _, nr := range rows {
+		cur, ok := latest[nr.NodeID]
+		if !ok || nr.UpdatedAt.After(cur.UpdatedAt) || (nr.UpdatedAt.Equal(cur.UpdatedAt) && nr.ID > cur.ID) {
+			latest[nr.NodeID] = nr
+		}
+	}
+	for _, id := range nodeIDs {
+		if nr, ok := latest[id]; ok {
+			releases = append(releases, nr)
+		}
+	}
+	if len(nodeIDs) == limit {
+		next = nodeIDs[len(nodeIDs)-1]
+	}
+	return releases, next, nil
 }

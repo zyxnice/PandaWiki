@@ -383,15 +383,24 @@ func TestIntegrationAllRepos(t *testing.T) {
 		if ok := mustRet[bool](t)(nodes.IsLatestNodeRelease(ctx, docA, relIDs2[0])); !ok {
 			t.Fatal("is latest")
 		}
+		if ok := mustRet[bool](t)(nodes.NodeReleaseExists(ctx, relIDs2[0])); !ok {
+			t.Fatal("release exists")
+		}
+		if ok := mustRet[bool](t)(nodes.NodeReleaseExists(ctx, "no-such-release")); ok {
+			t.Fatal("missing release exists")
+		}
 		// newest release per document (folders excluded), paged by node_id
 		var pages [][]*domain.NodeRelease
 		for after := ""; ; {
-			page := mustRet[[]*domain.NodeRelease](t)(nodes.ListLatestDocumentReleases(ctx, kbID, after, 1))
-			if len(page) == 0 {
+			page, next, err := nodes.ListLatestDocumentReleases(ctx, kbID, after, 1)
+			must(t, err)
+			if len(page) > 0 {
+				pages = append(pages, page)
+			}
+			if next == "" {
 				break
 			}
-			pages = append(pages, page)
-			after = page[len(page)-1].NodeID
+			after = next
 		}
 		latestByNode := map[string]string{}
 		for _, p := range pages {

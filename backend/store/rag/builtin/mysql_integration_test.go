@@ -213,6 +213,10 @@ func TestIntegrationMySQLQAPermissionsAndTwoProcesses(t *testing.T) {
 	if err := consumer.DeleteDocuments(ctx, ds, []string{"doc-wifi"}); err != nil {
 		t.Fatal(err)
 	}
+	// the api's background loop (Start) picks the changes up; run it once
+	if err := api.SyncNow(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if _, rs, _ := api.Search(ctx, SearchRequest{DatasetID: ds, Query: "停车场月卡"}); rankOf(rs, "doc-new") != 1 {
 		t.Fatalf("new doc: %v", docsOf(rs))
 	}
@@ -264,7 +268,7 @@ func TestIntegrationMySQLGenerationsAndBatches(t *testing.T) {
 		t.Fatalf("after re-index: %d chunks", n)
 	}
 	// stale chunks of a crashed attempt are ignored by the loader and removed on the next publish
-	if err := db.Exec("INSERT INTO rag_chunks (dataset_id, doc_id, gen, seq, path, content, embedding, embedding_q, q_scale, terms, term_count, term_format) VALUES (?, ?, 1, 0, '', '残留', x'00', x'00', 1, x'00', 0, 1)", ds, id).Error; err != nil {
+	if err := db.Exec("INSERT INTO rag_chunks (dataset_id, doc_id, gen, seq, path, content, embedding_q, q_scale, terms, term_count, term_format) VALUES (?, ?, 1, 0, '', '残留', x'00', 1, x'00', 0, 1)", ds, id).Error; err != nil {
 		t.Fatal(err)
 	}
 	fresh, _, _ := newMySQLEngine(t, db, Config{})

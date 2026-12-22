@@ -18,6 +18,9 @@ func main() {
 		// Subscriptions exist once createApp returns, so requests enqueued
 		// here are not skipped by a fresh durable consumer.
 		go recoverRetrieval(app)
+		if r, ok := app.RAG.(rag.BackgroundRunner); ok {
+			go r.RunMaintainer(context.Background())
+		}
 	}
 	if err := app.MQConsumer.StartConsumerHandlers(context.Background()); err != nil {
 		// e.g. NATS lost its streams (emptyDir): exit, Kubernetes restarts

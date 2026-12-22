@@ -133,6 +133,16 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 			}
 			return err
 		}
+		// The node may have been deleted or republished while indexing ran;
+		// the delete message of an in-flight release carries no doc_id, so
+		// nothing else would remove this document.
+		// The newer release (if any) reports its own status.
+		if keep, err := h.keepIndexedDocument(ctx, nodeRelease, kb.DatasetID, docID); err != nil {
+			h.logger.Error("recheck node release after indexing failed", log.String("node_release_id", nodeRelease.ID), log.Error(err))
+			return err
+		} else if !keep {
+			return nil
+		}
 		// update node doc_id
 		if err := h.nodeRepo.UpdateNodeReleaseDocID(ctx, request.NodeReleaseID, docID); err != nil {
 			h.logger.Error("update node doc_id failed", log.String("node_id", request.NodeReleaseID), log.Error(err))
@@ -230,6 +240,29 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 	}
 
 	return nil
+}
+
+// keepIndexedDocument checks, after indexing, that the release is still
+// the node's latest. If not, the new document is deleted at once. A
+// document the release already had (re-indexing) is kept while the release
+// exists: the newer release removes it once indexed, like any old version.
+func (h *RAGMQHandler) keepIndexedDocument(ctx context.Context, nodeRelease *domain.NodeReleaseWithDirPath, datasetID, docID string) (bool, error) {
+	latest, err := h.nodeRepo.IsLatestNodeRelease(ctx, nodeRelease.NodeID, nodeRelease.ID)
+	if err != nil || latest {
+		return latest, err
+	}
+	if docID == nodeRelease.DocID {
+		exists, err := h.nodeRepo.NodeReleaseExists(ctx, nodeRelease.ID)
+		if err != nil || exists {
+			return false, err
+		}
+	}
+	h.logger.Info("node release deleted or superseded during indexing, removing its document",
+		log.String("node_id", nodeRelease.NodeID), log.String("node_release_id", nodeRelease.ID), log.String("doc_id", docID))
+	if err := h.rag.DeleteRecords(ctx, datasetID, []string{docID}); err != nil {
+		return false, fmt.Errorf("delete superseded document: %w", err)
+	}
+	return false, nil
 }
 
 // syncDocumentGroupIDs 在消费时读取当前权限，避免延迟重投的旧消息覆盖后续权限变更。

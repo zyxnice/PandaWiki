@@ -34,6 +34,9 @@ func main() {
 			}
 		}()
 	}
+	if r, ok := app.RAG.(rag.BackgroundRunner); ok {
+		go r.RunSearcher(context.Background())
+	}
 	port := app.Config.HTTP.Port
 	app.Logger.Info(fmt.Sprintf("Starting server on port %d", port))
 	app.HTTPServer.Echo.Logger.Fatal(app.HTTPServer.Echo.Start(fmt.Sprintf(":%d", port)))

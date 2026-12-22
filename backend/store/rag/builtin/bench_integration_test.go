@@ -83,7 +83,7 @@ func TestIntegrationBenchmark100k(t *testing.T) {
 			q := quantize(unit)
 			content := text(600)
 			b := newBloom(termSet(doc.Title, content))
-			chunks[i] = ChunkRecord{Seq: i, Content: content, Embedding: v, Q: q.q, QScale: q.scale, Terms: b.bits, TermCount: int(b.terms), TermFormat: termFormat}
+			chunks[i] = ChunkRecord{Seq: i, Content: content, Q: q.q, QScale: q.scale, Terms: b.bits, TermCount: int(b.terms), TermFormat: termFormat}
 		}
 		doc.Status = StatusSucceeded
 		if err := store.PublishDoc(ctx, doc, chunks); err != nil {

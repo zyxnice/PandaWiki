@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/gomarkdown/markdown"
 	"github.com/gomarkdown/markdown/html"
@@ -41,6 +42,7 @@ type NodeUsecase struct {
 	s3Client     *s3.MinioClient
 	rAGService   rag.RAGService
 	modelUsecase *ModelUsecase
+	fallback     ragFallback
 }
 
 func NewNodeUsecase(
@@ -72,6 +74,7 @@ func NewNodeUsecase(
 		logger:       logger.WithModule("usecase.node"),
 		s3Client:     s3Client,
 		modelUsecase: modelUsecase,
+		fallback:     ragFallback{nodeRepo: nodeRepo, kbRepo: kbRepo, rag: ragService, logger: logger.WithModule("usecase.node")},
 	}
 }
 
@@ -156,7 +159,7 @@ func (u *NodeUsecase) NodeAction(ctx context.Context, req *domain.NodeActionReq)
 			})
 		}
 		if err := u.ragRepo.AsyncUpdateNodeReleaseVector(ctx, nodeVectorContentRequests); err != nil {
-			return err
+			return u.fallback.deleteDocs(ctx, req.KBID, docIDs, err)
 		}
 	}
 	return nil
@@ -652,7 +655,7 @@ func (u *NodeUsecase) NodePermissionsEdit(ctx context.Context, req v1.NodePermis
 
 		if len(nodeVectorContentRequests) != 0 {
 			if err := u.ragRepo.AsyncUpdateNodeReleaseVector(ctx, nodeVectorContentRequests); err != nil {
-				return err
+				return u.fallback.syncGroups(ctx, req.KbId, nodeReleases, err)
 			}
 		}
 	}
@@ -885,14 +888,10 @@ func (u *NodeUsecase) RequeueUnfinishedVectors(ctx context.Context) (int, error)
 	total := 0
 	for _, kb := range kbs {
 		for after := ""; ; {
-			releases, err := u.nodeRepo.ListLatestDocumentReleases(ctx, kb.ID, after, ragSyncChunkSize)
+			releases, next, err := u.nodeRepo.ListLatestDocumentReleases(ctx, kb.ID, after, ragSyncChunkSize)
 			if err != nil {
 				return total, fmt.Errorf("list latest releases: %w", err)
 			}
-			if len(releases) == 0 {
-				break
-			}
-			after = releases[len(releases)-1].NodeID
 			docIDs := make([]string, 0, len(releases))
 			for _, r := range releases {
 				if r.DocID != "" {
@@ -934,10 +933,20 @@ func (u *NodeUsecase) RequeueUnfinishedVectors(ctx context.Context) (int, error)
 				}
 				total += len(reqs)
 			}
-			if len(releases) < ragSyncChunkSize {
+			if next == "" {
 				break
+			}
+			after = next
+			// a short pause keeps this start-up scan from competing with
+			// interactive queries on the shared database
+			select {
+			case <-ctx.Done():
+				return total, ctx.Err()
+			case <-time.After(requeuePagePause):
 			}
 		}
 	}
 	return total, nil
 }
+
+const requeuePagePause = 50 * time.Millisecond

@@ -9,6 +9,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 COPY . .
 
+# fail early if the embedded IP data is a Git LFS pointer (checkout without LFS)
+RUN sh store/ipdb/check_xdb.sh
+
 ARG TARGETOS TARGETARCH VERSION
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \

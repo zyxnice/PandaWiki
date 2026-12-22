@@ -348,6 +348,7 @@ kubectl apply -f deploy/ack/secret.yaml
 
 # 2) 非敏感配置：deploy/ack/configmap.yaml 里的 panda-wiki-wecom
 #    WECOM_CORP_ID=<企业ID>  WECOM_AGENT_ID=<AgentId>
+#    WECOM_CALLBACK_BASE_URL=https://wiki.meiquc.cn（默认留空；和上面两项、Secret 一起填）
 #    WECOM_ADMIN_USERIDS=<能登录后台的人的 userid，逗号分隔>
 #    （可选）WECOM_ALLOWED_USERIDS / WECOM_ALLOWED_DEPARTMENTS
 kubectl apply -k deploy/ack
@@ -366,7 +367,7 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
 | `WECOM_CORP_ID` | 企业ID（`ww...`）。留空就是不启用企业微信登录 |
 | `WECOM_AGENT_ID` | 自建应用 AgentId |
 | `WECOM_SECRET` | 自建应用 Secret，**只放在 Secret 里** |
-| `WECOM_CALLBACK_BASE_URL` | `https://wiki.meiquc.cn`，必须和可信域名、授权回调域一致 |
+| `WECOM_CALLBACK_BASE_URL` | 默认留空。启用时填 `https://wiki.meiquc.cn`，必须和可信域名、授权回调域一致；和 `WECOM_CORP_ID`、`WECOM_AGENT_ID`、`WECOM_SECRET` 一起填 |
 | `WECOM_ADMIN_CONSOLE_URL` | 管理后台地址，例如 `https://wiki-admin.meiquc.cn`。后台登录完成后跳回这里 |
 | `WECOM_ADMIN_USERIDS` | **谁是管理员**：能用企业微信登录后台的成员 userid（通讯录成员详情里的「账号」，不区分大小写），逗号分隔。留空时后台不显示企业微信登录 |
 | `WECOM_ALLOWED_USERIDS` | 前台白名单：允许访问知识库的 userid |

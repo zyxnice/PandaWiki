@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -80,6 +81,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 	eventCh := make(chan domain.SSEEvent, 100)
 	go func() {
 		defer close(eventCh)
+		defer u.recoverStream(ctx, eventCh, "chat")
 		// 1. get app detail and validate app
 		app, err := u.appRepo.GetOrCreateAppByKBIDAndType(ctx, req.KBID, req.AppType)
 		if err != nil {
@@ -310,6 +312,7 @@ func (u *ChatUsecase) ChatRagOnly(ctx context.Context, req *domain.ChatRagOnlyRe
 	eventCh := make(chan domain.SSEEvent, 100)
 	go func() {
 		defer close(eventCh)
+		defer u.recoverStream(ctx, eventCh, "chat_rag_only")
 
 		// extra1. if user set question block words then check it
 		blockWords, err := u.blockWordRepo.GetBlockWords(ctx, req.KBID)
@@ -369,6 +372,31 @@ func (u *ChatUsecase) ChatRagOnly(ctx context.Context, req *domain.ChatRagOnlyRe
 		eventCh <- domain.SSEEvent{Type: "done"}
 	}()
 	return eventCh, nil
+}
+
+// streamErrorSendTimeout bounds how long a panicked stream waits to hand
+// its error event to a reader that stopped reading.
+var streamErrorSendTimeout = 5 * time.Second
+
+// recoverStream is deferred (after close(eventCh)) in the goroutines that
+// produce a chat stream: a panic is logged with its stack, the client gets
+// a generic error event (never the panic value), and the deferred close
+// still runs. The send gives up when the request is cancelled or after
+// streamErrorSendTimeout, so a reader that went away cannot leak the
+// goroutine.
+func (u *ChatUsecase) recoverStream(ctx context.Context, eventCh chan<- domain.SSEEvent, stream string) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	u.logger.Error("chat stream panicked", log.String("stream", stream), log.Any("panic", r), log.String("stack", string(debug.Stack())))
+	t := time.NewTimer(streamErrorSendTimeout)
+	defer t.Stop()
+	select {
+	case eventCh <- domain.SSEEvent{Type: "error", Content: "对话失败，请稍后再试"}:
+	case <-ctx.Done():
+	case <-t.C:
+	}
 }
 
 func (u *ChatUsecase) CreateAcOnChunk(ctx context.Context, kbID string, answer *string, eventCh chan<- domain.SSEEvent, blockWords []string) (func(ctx context.Context, dataType, chunk string) error,

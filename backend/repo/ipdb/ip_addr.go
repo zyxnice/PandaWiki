@@ -2,6 +2,7 @@ package ipdb
 
 import (
 	"context"
+	"errors"
 	"net"
 
 	"github.com/chaitin/panda-wiki/domain"
@@ -38,7 +39,10 @@ func (r *IPAddressRepo) GetIPAddress(ctx context.Context, ip string) (*domain.IP
 	}
 	info, err := r.ipdb.Lookup(ip)
 	if err != nil {
-		r.logger.Error("failed to lookup ip address", log.Any("error", err), log.String("ip", ip))
+		// an unusable data file was logged once by the ipdb store
+		if !errors.Is(err, ipdb.ErrUnavailable) {
+			r.logger.Error("failed to lookup ip address", log.Any("error", err), log.String("ip", ip))
+		}
 		return &domain.IPAddress{
 			IP:       ip,
 			Country:  "未知地址",

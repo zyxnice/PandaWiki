@@ -40,13 +40,29 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true # backend/store/ipdb/ip2region.xdb is embedded from Git LFS
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24.3'
           cache-dependency-path: 'backend/go.sum'
+      # The expected size / sha256 live in backend/store/ipdb/ip2region.xdb.expected
+      # (also used by check_xdb.sh in the Dockerfiles and by the ipdb tests);
+      # when the data file is replaced, update that file: this step checks it
+      # against the LFS pointer committed to git.
+      - name: IP data file fetched from Git LFS
+        run: |
+          ptr=$(git cat-file -p HEAD:backend/store/ipdb/ip2region.xdb)
+          exp=backend/store/ipdb/ip2region.xdb.expected
+          echo "$ptr" | grep -qx "oid sha256:$(awk '$1 == "sha256" {print $2}' "$exp")" || { echo "::error::$exp does not match the LFS pointer"; echo "$ptr"; exit 1; }
+          echo "$ptr" | grep -qx "size $(awk '$1 == "size" {print $2}' "$exp")" || { echo "::error::$exp does not match the LFS pointer"; echo "$ptr"; exit 1; }
+          sh backend/store/ipdb/check_xdb.sh
       - name: Unit tests (storage / upstream / crawler auth / wecom sso / shared redis on miniredis / built-in retrieval)
         working-directory: backend
-        run: go test -race ./config ./store/s3 ./store/cache/... ./store/pg ./store/rag/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./pkg/ratelimit ./repo/pg ./server/http ./middleware ./utils ./domain
+        run: go test -race ./config ./store/s3 ./store/cache/... ./store/pg ./store/rag/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./pkg/ratelimit ./repo/pg ./store/ipdb ./repo/ipdb ./server/http ./middleware ./utils ./domain
+      - name: IP database and chat stream recovery (verbose)
+        working-directory: backend
+        run: go test -race -count=1 -v ./store/ipdb ./repo/ipdb ./usecase -run 'Test(RealDataFile|UnusableDataFile|LookupPanic|GetIPAddress|ChatStream|RecoverStream)'
       - name: Login limits, concurrent logins and crawler results (verbose)
         working-directory: backend
         run: go test -race -count=1 -v ./pkg/ratelimit ./handler/v1 -run 'Test(Reserve|Release|Refused|OnlyRealFailures|TakeBack|Login|Crawler)'
@@ -66,6 +82,8 @@ jobs:
         redis: ['5.0', '7.4']
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true # backend/store/ipdb/ip2region.xdb is embedded from Git LFS
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24.3'
@@ -98,6 +116,8 @@ jobs:
           --health-cmd "pg_isready -U pw" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true # backend/store/ipdb/ip2region.xdb is embedded from Git LFS
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24.3'
@@ -136,6 +156,8 @@ jobs:
     name: mysql-integration (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true # backend/store/ipdb/ip2region.xdb is embedded from Git LFS
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24.3'
@@ -199,6 +221,8 @@ jobs:
         service: [api, consumer]
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true # backend/store/ipdb/ip2region.xdb is embedded from Git LFS
 
       - name: Image name
         id: image

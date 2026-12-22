@@ -1,5 +1,15 @@
 const SAFE_URL_PATTERN = /^(?:https?:|mailto:|tel:|#|\/)/i;
-const BLOCKED_ELEMENTS = new Set(['script', 'iframe', 'object', 'embed']);
+// set/animate 能在插入后把 href 改成任意地址，一并去掉
+const BLOCKED_ELEMENTS = new Set([
+  'script',
+  'iframe',
+  'object',
+  'embed',
+  'set',
+  'animate',
+  'animatemotion',
+  'animatetransform',
+]);
 
 const isSafeUrl = (value: string) => {
   const normalized = value.trim().replace(/[\u0000-\u001F\u007F\s]+/g, '');

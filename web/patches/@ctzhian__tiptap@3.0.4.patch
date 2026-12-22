@@ -1,3 +1,137 @@
+diff --git a/dist/extension/component/Attachment/index.js b/dist/extension/component/Attachment/index.js
+index f89d43f803b00a14819bbd41352cf8ce10c1444d..ff423c3d0018ee1aef33984a1ce56ad6209d1d77 100644
+--- a/dist/extension/component/Attachment/index.js
++++ b/dist/extension/component/Attachment/index.js
+@@ -13,6 +13,7 @@ import { NodeViewWrapper } from "@tiptap/react";
+ import React, { useCallback, useEffect, useRef, useState } from "react";
+ import { AttachmentContent } from "./AttachmentContent";
+ import InsertAttachment from "./Insert";
++import { isSafeFrameUrl, withSafeUrlAttr } from "../../../util/safeUrl";
+ /**
+  * 判断附件是否为 PDF 格式
+  */
+@@ -34,7 +35,7 @@ var AttachmentViewWrapper = function AttachmentViewWrapper(_ref) {
+     _ref$attachmentType = _ref.attachmentType,
+     attachmentType = _ref$attachmentType === void 0 ? 'icon' : _ref$attachmentType,
+     getPos = _ref.getPos;
+-  var attrs = node.attrs;
++  var attrs = withSafeUrlAttr(node.attrs, 'url', isSafeFrameUrl);
+   var attachmentDisplayType = attachmentType || attrs.type || 'icon';
+   var _useState = useState(''),
+     _useState2 = _slicedToArray(_useState, 2),
+diff --git a/dist/extension/component/Flow/utils.d.ts b/dist/extension/component/Flow/utils.d.ts
+index 8c1c70b18026f0d98698bec7478a530f504546dd..376afdbe72dc33aa2eb2a8e3f3a3d3f0128b195f 100644
+--- a/dist/extension/component/Flow/utils.d.ts
++++ b/dist/extension/component/Flow/utils.d.ts
+@@ -16,3 +16,7 @@ export declare const generateMermaidId: (prefix?: string) => string;
+  * 从 mermaid 渲染结果中提取 SVG
+  */
+ export declare const extractSvgFromResult: (result: any) => string;
++/**
++ * 去掉 mermaid 渲染结果里的脚本类元素、事件属性和不安全链接（PandaWiki 补丁）
++ */
++export declare const sanitizeMermaidSvg: (svg: string) => string;
+diff --git a/dist/extension/component/Flow/utils.js b/dist/extension/component/Flow/utils.js
+index c7ac08d7a7c790235c85cb7b3765b806669395eb..ce43085e82852e4369404820fe22970653a77e35 100644
+--- a/dist/extension/component/Flow/utils.js
++++ b/dist/extension/component/Flow/utils.js
+@@ -6,6 +6,7 @@ function _toPropertyKey(t) { var i = _toPrimitive(t, "string"); return "symbol"
+ function _toPrimitive(t, r) { if ("object" != _typeof(t) || !t) return t; var e = t[Symbol.toPrimitive]; if (void 0 !== e) { var i = e.call(t, r || "default"); if ("object" != _typeof(i)) return i; throw new TypeError("@@toPrimitive must return a primitive value."); } return ("string" === r ? String : Number)(t); }
+ import mermaid from 'mermaid';
+ import { v4 as uuidv4 } from 'uuid';
++import { isSafeLinkUrl } from "../../../util/safeUrl";
+ 
+ /**
+  * 默认 mermaid 配置
+@@ -13,7 +14,8 @@ import { v4 as uuidv4 } from 'uuid';
+ var defaultMermaidConfig = {
+   startOnLoad: false,
+   theme: 'default',
+-  securityLevel: 'loose',
++  // PandaWiki 补丁：流程图代码来自文档内容，必须用严格模式（链接地址会被清理，点击回调不会绑定）
++  securityLevel: 'strict',
+   look: 'handDrawn',
+   // 启用手绘效果
+   suppressErrorRendering: true // 抑制错误渲染，由应用层处理错误
+@@ -32,14 +34,16 @@ export var initMermaid = function initMermaid(config) {
+   if (!globalMermaidConfig) {
+     var mergedConfig = _objectSpread(_objectSpread(_objectSpread({}, defaultMermaidConfig), config), {}, {
+       // 深度合并 flowchart 配置
+-      flowchart: _objectSpread(_objectSpread({}, defaultMermaidConfig.flowchart), config === null || config === void 0 ? void 0 : config.flowchart)
++      flowchart: _objectSpread(_objectSpread({}, defaultMermaidConfig.flowchart), config === null || config === void 0 ? void 0 : config.flowchart),
++      securityLevel: 'strict'
+     });
+     mermaid.initialize(mergedConfig);
+     globalMermaidConfig = mergedConfig;
+   } else if (config) {
+     // 如果已经初始化过，但传入了新配置，则更新配置
+     var _mergedConfig = _objectSpread(_objectSpread(_objectSpread({}, globalMermaidConfig), config), {}, {
+-      flowchart: _objectSpread(_objectSpread({}, globalMermaidConfig.flowchart), config === null || config === void 0 ? void 0 : config.flowchart)
++      flowchart: _objectSpread(_objectSpread({}, globalMermaidConfig.flowchart), config === null || config === void 0 ? void 0 : config.flowchart),
++      securityLevel: 'strict'
+     });
+     mermaid.initialize(_mergedConfig);
+     globalMermaidConfig = _mergedConfig;
+@@ -65,5 +69,36 @@ export var generateMermaidId = function generateMermaidId() {
+  * 从 mermaid 渲染结果中提取 SVG
+  */
+ export var extractSvgFromResult = function extractSvgFromResult(result) {
+-  return result.svg || result.svgCode || '';
++  return sanitizeMermaidSvg(result.svg || result.svgCode || '');
++};
++
++/**
++ * PandaWiki 补丁：渲染结果会通过 dangerouslySetInnerHTML 插入页面，
++ * 即使 mermaid 配置被别处改动，也要在这里去掉脚本类元素、事件属性和非 http(s)/mailto/tel 链接。
++ */
++var BLOCKED_SVG_ELEMENTS = ['script', 'iframe', 'frame', 'object', 'embed', 'meta', 'base', 'link', 'set', 'animate', 'animatemotion', 'animatetransform', 'handler', 'listener'];
++var URL_ATTRIBUTES = ['href', 'xlink:href', 'src', 'action', 'formaction', 'data'];
++export var sanitizeMermaidSvg = function sanitizeMermaidSvg(svg) {
++  if (!svg) return '';
++  if (typeof DOMParser === 'undefined') return '';
++  // text/html 解析得到的是惰性文档：不执行脚本，也不加载资源；foreignObject 里的 HTML 标签也能正确解析
++  var doc = new DOMParser().parseFromString("<!DOCTYPE html><body>".concat(svg, "</body>"), 'text/html');
++  var elements = Array.prototype.slice.call(doc.body.querySelectorAll('*'));
++  elements.forEach(function (element) {
++    if (BLOCKED_SVG_ELEMENTS.indexOf(element.localName.toLowerCase()) !== -1) {
++      element.remove();
++      return;
++    }
++    Array.prototype.slice.call(element.attributes).forEach(function (attribute) {
++      var name = attribute.name.toLowerCase();
++      if (name.indexOf('on') === 0) {
++        element.removeAttribute(attribute.name);
++        return;
++      }
++      if (URL_ATTRIBUTES.indexOf(name) !== -1 && attribute.value.trim() && !isSafeLinkUrl(attribute.value)) {
++        element.removeAttribute(attribute.name);
++      }
++    });
++  });
++  return doc.body.innerHTML;
+ };
+\ No newline at end of file
+diff --git a/dist/extension/component/Iframe/index.js b/dist/extension/component/Iframe/index.js
+index 3aa861a55c5e3db1ca9eff2076cd0bcf038c3e2a..87da3b7a4df308229904d64b1ae7ff2b36720dc7 100644
+--- a/dist/extension/component/Iframe/index.js
++++ b/dist/extension/component/Iframe/index.js
+@@ -22,6 +22,7 @@ import { NodeViewWrapper } from '@tiptap/react';
+ import React, { useCallback, useEffect, useRef, useState } from "react";
+ import InsertIframe from "./Insert";
+ import ReadonlyIframe from "./Readonly";
++import { isSafeFrameUrl, withSafeUrlAttr } from "../../../util/safeUrl";
+ var IframeViewWrapper = function IframeViewWrapper(_ref) {
+   var _attrs$src;
+   var editor = _ref.editor,
+@@ -30,7 +31,7 @@ var IframeViewWrapper = function IframeViewWrapper(_ref) {
+     deleteNode = _ref.deleteNode,
+     selected = _ref.selected,
+     onValidateUrl = _ref.onValidateUrl;
+-  var attrs = node.attrs;
++  var attrs = withSafeUrlAttr(node.attrs, 'src', isSafeFrameUrl);
+   var iframeRef = useRef(null);
+   var iframeContentRef = useRef(null);
+   var editButtonRef = useRef(null);
 diff --git a/dist/extension/component/Image/Crop.js b/dist/extension/component/Image/Crop.js
 index fc27d548fc26f7465c9311926f411fb5b1ec7eb2..6f3ca1152f10a6d82c412894b1eb6a3f0f5a1332 100644
 --- a/dist/extension/component/Image/Crop.js
@@ -24,6 +158,27 @@ index fc27d548fc26f7465c9311926f411fb5b1ec7eb2..6f3ca1152f10a6d82c412894b1eb6a3f
        if (!ctx) {
          resolve('');
          return;
+diff --git a/dist/extension/component/Link/index.js b/dist/extension/component/Link/index.js
+index 70a06316fc1294a11ff90472b939805479de1017..c768d3021766eca79056f8a0ec1b4ee7af99e9d2 100644
+--- a/dist/extension/component/Link/index.js
++++ b/dist/extension/component/Link/index.js
+@@ -17,6 +17,7 @@ import { NodeViewWrapper } from "@tiptap/react";
+ import React, { useCallback, useEffect, useState } from "react";
+ import InsertLink from "./Insert";
+ import { LinkContent } from "./LinkContent";
++import { isSafeLinkUrl, withSafeUrlAttr } from "../../../util/safeUrl";
+ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+   var editor = _ref.editor,
+     node = _ref.node,
+@@ -25,7 +26,7 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+     selected = _ref.selected,
+     getPos = _ref.getPos;
+   var isMarkdown = editor.options.contentType === 'markdown';
+-  var attrs = node.attrs;
++  var attrs = withSafeUrlAttr(node.attrs, 'href', isSafeLinkUrl);
+   var _useState = useState(attrs.title || ''),
+     _useState2 = _slicedToArray(_useState, 2),
+     title = _useState2[0],
 diff --git a/dist/extension/component/TableExtendButton/index.js b/dist/extension/component/TableExtendButton/index.js
 index a1284392c102b49a7f06bd52c3835b390e89ca58..0f6245abd6f069f82a7e629189fa3b8cbccc808f 100644
 --- a/dist/extension/component/TableExtendButton/index.js
@@ -65,6 +220,26 @@ index d8a1cadc2e6f961794b58b7bc4ebc84614ae88be..47ee310374fa99b938c3154d51e90044
 +export declare const getFileTypeText: (fileType: string) => "视频" | "音频" | "图片" | "文件";
  declare const UploadProgressView: React.FC<NodeViewProps>;
  export default UploadProgressView;
+diff --git a/dist/extension/component/Video/index.js b/dist/extension/component/Video/index.js
+index 31626227e3fcd46cfc835f2d600ce1fdaa182d75..e5dd64cd817bfd6f4c013d5b172440474a6a9afd 100644
+--- a/dist/extension/component/Video/index.js
++++ b/dist/extension/component/Video/index.js
+@@ -21,6 +21,7 @@ import { NodeViewWrapper } from '@tiptap/react';
+ import React, { useCallback, useEffect, useRef, useState } from "react";
+ import InsertVideo from "./Insert";
+ import ReadonlyVideo from "./Readonly";
++import { isSafeLinkUrl } from "../../../util/safeUrl";
+ var VideoViewWrapper = function VideoViewWrapper(_ref) {
+   var editor = _ref.editor,
+     node = _ref.node,
+@@ -275,6 +276,7 @@ var VideoViewWrapper = function VideoViewWrapper(_ref) {
+       }),
+       tip: "\u4E0B\u8F7D\u89C6\u9891",
+       onClick: function onClick() {
++        if (!isSafeLinkUrl(attrs.src)) return;
+         var video = document.createElement('a');
+         video.href = attrs.src;
+         video.target = '_blank';
 diff --git a/dist/extension/index.d.ts b/dist/extension/index.d.ts
 index af739e5a7ec10637d5a65b84565f563a4ac4eb2c..3071e300c5b371f0f785990f02c597bf24e00bc5 100644
 --- a/dist/extension/index.d.ts
@@ -107,6 +282,70 @@ index ca63a9b00cb9aa2cd5c3426b1aa959e58cfc2ec4..88ecd4d03f60b3b89150194dd24e9864
      onUpload?: UploadFunction;
 -}) => import("@tiptap/core").Extension<Omit<import("@tiptap/extension-file-handler").FileHandlePluginOptions, "editor" | "key">, any>;
 +}) => import("@tiptap/core").Extension<Omit<import("@tiptap/extension-file-handler").FileHandlePluginOptions, "key" | "editor">, any>;
+diff --git a/dist/extension/node/Iframe.js b/dist/extension/node/Iframe.js
+index d879af221211095f1d67df6dcb4e67d1a12bca59..a402731fcc4356ec3f15e06d6a3e58bd27a0b949 100644
+--- a/dist/extension/node/Iframe.js
++++ b/dist/extension/node/Iframe.js
+@@ -10,6 +10,7 @@ function _objectWithoutPropertiesLoose(source, excluded) { if (source == null) r
+ import { mergeAttributes, Node } from '@tiptap/core';
+ import { ReactNodeViewRenderer } from '@tiptap/react';
+ import IframeViewWrapper from "../component/Iframe";
++import { isSafeFrameUrl } from "../../util/safeUrl";
+ export var IframeExtension = function IframeExtension(props) {
+   return Node.create({
+     name: 'iframe',
+@@ -25,10 +26,11 @@ export var IframeExtension = function IframeExtension(props) {
+         src: {
+           default: null,
+           parseHTML: function parseHTML(element) {
+-            return element.getAttribute('src');
++            var src = element.getAttribute('src');
++            return isSafeFrameUrl(src) ? src : null;
+           },
+           renderHTML: function renderHTML(attributes) {
+-            if (!attributes.src) return {};
++            if (!attributes.src || !isSafeFrameUrl(attributes.src)) return {};
+             return {
+               src: attributes.src
+             };
+@@ -94,7 +96,7 @@ export var IframeExtension = function IframeExtension(props) {
+         getAttrs: function getAttrs(dom) {
+           if (!(dom instanceof HTMLElement)) return false;
+           var src = dom.getAttribute('src');
+-          if (!src) return false;
++          if (!src || !isSafeFrameUrl(src)) return false;
+           var widthAttr = dom.getAttribute('width');
+           var width = '100%';
+           if (widthAttr) {
+@@ -123,7 +125,7 @@ export var IframeExtension = function IframeExtension(props) {
+         src = _ref2.src,
+         rest = _objectWithoutProperties(_ref2, _excluded);
+       return ['iframe', mergeAttributes(this.options.HTMLAttributes, _objectSpread(_objectSpread({}, rest), {}, {
+-        src: src,
++        src: isSafeFrameUrl(src) ? src : undefined,
+         frameborder: '0',
+         allowfullscreen: 'true',
+         autoplay: '0',
+diff --git a/dist/extension/node/Link/helpers/clickHandler.js b/dist/extension/node/Link/helpers/clickHandler.js
+index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf9a5b198c 100644
+--- a/dist/extension/node/Link/helpers/clickHandler.js
++++ b/dist/extension/node/Link/helpers/clickHandler.js
+@@ -1,5 +1,6 @@
+ import { getAttributes } from '@tiptap/core';
+ import { Plugin, PluginKey } from '@tiptap/pm/state';
++import { isSafeLinkUrl } from "../../../../util/safeUrl";
+ export function clickHandler(options) {
+   return new Plugin({
+     key: new PluginKey('handleClickLink'),
+@@ -35,7 +36,7 @@ export function clickHandler(options) {
+         if (options.enableClickSelection) {
+           options.editor.commands.selectNodeForward();
+         }
+-        if (link && href) {
++        if (link && href && isSafeLinkUrl(href)) {
+           window.open(href, target);
+           return true;
+         }
 diff --git a/dist/hook/fn.d.ts b/dist/hook/fn.d.ts
 index 4a8612aceaf935e644a8ee1fc9c897ffdb48bd6d..50fcc2567332c2861c4e18ff41a7fd2a533f5a90 100644
 --- a/dist/hook/fn.d.ts
@@ -120,3 +359,52 @@ index 4a8612aceaf935e644a8ee1fc9c897ffdb48bd6d..50fcc2567332c2861c4e18ff41a7fd2a
      getJSONByHTML: (html: string) => Record<string, any>;
      getHTMLByJSON: (json: JSONContent) => string;
      getStaticRenderToHTMLStringByJSON: (json: JSONContent) => string;
+diff --git a/dist/util/safeUrl.d.ts b/dist/util/safeUrl.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c73e2e1681b2992e52736aee1458ac16f79d6a1d
+--- /dev/null
++++ b/dist/util/safeUrl.d.ts
+@@ -0,0 +1,3 @@
++export declare const isSafeFrameUrl: (value: unknown) => boolean;
++export declare const isSafeLinkUrl: (value: unknown) => boolean;
++export declare const withSafeUrlAttr: <T extends Record<string, any>>(attrs: T, key: keyof T & string, isSafe: (value: unknown) => boolean) => T;
+diff --git a/dist/util/safeUrl.js b/dist/util/safeUrl.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ce54274e2284905f14c219c68ced73f3d0fd2e1
+--- /dev/null
++++ b/dist/util/safeUrl.js
+@@ -0,0 +1,34 @@
++// 渲染层的地址白名单（PandaWiki 补丁）。
++// 文档内容可能来自编辑器以外的写入（导入、采集、接口、直接改库），
++// 显示时不能信任库里的地址：内嵌页面和附件只用 http/https，链接另外允许 mailto/tel。
++// 相对地址按当前页面解析，所以 /static-file/... 这类站内地址照常可用。
++var FRAME_PROTOCOLS = ['http:', 'https:'];
++var LINK_PROTOCOLS = ['http:', 'https:', 'mailto:', 'tel:'];
++var parseUrl = function parseUrl(value) {
++  if (typeof value !== 'string') return null;
++  var base = typeof window !== 'undefined' && window.location ? window.location.href : 'http://localhost/';
++  try {
++    // URL 解析会像浏览器一样去掉首尾空白和中间的制表符、换行，避免 "java\tscript:" 之类绕过
++    return new URL(value, base);
++  } catch (e) {
++    return null;
++  }
++};
++export var isSafeFrameUrl = function isSafeFrameUrl(value) {
++  var url = parseUrl(value);
++  return !!url && FRAME_PROTOCOLS.indexOf(url.protocol) !== -1;
++};
++export var isSafeLinkUrl = function isSafeLinkUrl(value) {
++  var url = parseUrl(value);
++  return !!url && LINK_PROTOCOLS.indexOf(url.protocol) !== -1;
++};
++
++/**
++ * 返回去掉了不安全地址的属性副本；地址为空或安全时原样返回。
++ */
++export var withSafeUrlAttr = function withSafeUrlAttr(attrs, key, isSafe) {
++  if (!attrs || !attrs[key] || isSafe(attrs[key])) return attrs;
++  var next = Object.assign({}, attrs);
++  next[key] = null;
++  return next;
++};

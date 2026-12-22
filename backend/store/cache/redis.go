@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -9,22 +10,110 @@ import (
 	"github.com/chaitin/panda-wiki/config"
 )
 
+// Cache is the only way PandaWiki talks to Redis (besides the session store,
+// which uses SessionKeyPrefix below). Every key goes through Key(), so
+// REDIS_KEY_PREFIX isolates PandaWiki from other systems sharing the same
+// Redis database (a cluster-mode Redis only has DB 0). The go-redis client is
+// deliberately not embedded: a raw client call would bypass the prefix.
 type Cache struct {
-	*redis.Client
+	client *redis.Client
+	prefix string
 }
 
 func NewCache(config *config.Config) (*Cache, error) {
 	rdb := redis.NewClient(&redis.Options{
 		Addr:     config.Redis.Addr,
+		Username: config.Redis.Username,
 		Password: config.Redis.Password,
+		DB:       config.Redis.DB,
+		// RESP2 + no CLIENT SETINFO: the connection handshake is plain
+		// AUTH/SELECT, so Redis 5 (Aliyun standard 5.0) and proxies work
+		// without relying on HELLO falling back.
+		Protocol:        2,
+		DisableIdentity: true,
 	})
 	// test connection
 	if err := rdb.Ping(context.Background()).Err(); err != nil {
+		_ = rdb.Close()
 		return nil, err
 	}
 	return &Cache{
-		Client: rdb,
+		client: rdb,
+		prefix: config.Redis.KeyPrefix,
 	}, nil
+}
+
+// Prefix returns REDIS_KEY_PREFIX ("" when not configured).
+func (cache *Cache) Prefix() string { return cache.prefix }
+
+// Key returns the Redis key actually used for the logical key k.
+func (cache *Cache) Key(k string) string { return cache.prefix + k }
+
+// SessionKeyPrefix is the key prefix for the redistore session store; the
+// store's own default is "session_".
+func SessionKeyPrefix(cfg *config.Config) string { return cfg.Redis.KeyPrefix + "session_" }
+
+func (cache *Cache) keys(ks []string) []string {
+	out := make([]string, len(ks))
+	for i, k := range ks {
+		out[i] = cache.Key(k)
+	}
+	return out
+}
+
+func (cache *Cache) Close() error { return cache.client.Close() }
+
+func (cache *Cache) Get(ctx context.Context, key string) *redis.StringCmd {
+	return cache.client.Get(ctx, cache.Key(key))
+}
+
+// GetDel atomically reads and deletes key. It uses MULTI/GET/DEL/EXEC rather
+// than GETDEL, which needs Redis 6.2 (Aliyun standard 5.0 lacks it).
+func (cache *Cache) GetDel(ctx context.Context, key string) *redis.StringCmd {
+	k := cache.Key(key)
+	var get *redis.StringCmd
+	_, err := cache.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		get = pipe.Get(ctx, k)
+		pipe.Del(ctx, k)
+		return nil
+	})
+	if get == nil { // the transaction never ran
+		get = redis.NewStringCmd(ctx, "get", k)
+		get.SetErr(err)
+	}
+	return get
+}
+
+func (cache *Cache) Set(ctx context.Context, key string, value any, expiration time.Duration) *redis.StatusCmd {
+	return cache.client.Set(ctx, cache.Key(key), value, expiration)
+}
+
+func (cache *Cache) SetNX(ctx context.Context, key string, value any, expiration time.Duration) *redis.BoolCmd {
+	return cache.client.SetNX(ctx, cache.Key(key), value, expiration)
+}
+
+func (cache *Cache) Del(ctx context.Context, keys ...string) *redis.IntCmd {
+	return cache.client.Del(ctx, cache.keys(keys)...)
+}
+
+func (cache *Cache) TTL(ctx context.Context, key string) *redis.DurationCmd {
+	return cache.client.TTL(ctx, cache.Key(key))
+}
+
+func (cache *Cache) Incr(ctx context.Context, key string) *redis.IntCmd {
+	return cache.client.Incr(ctx, cache.Key(key))
+}
+
+func (cache *Cache) Expire(ctx context.Context, key string, expiration time.Duration) *redis.BoolCmd {
+	return cache.client.Expire(ctx, cache.Key(key), expiration)
+}
+
+func (cache *Cache) HIncrBy(ctx context.Context, key, field string, incr int64) *redis.IntCmd {
+	return cache.client.HIncrBy(ctx, cache.Key(key), field, incr)
+}
+
+func (cache *Cache) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
+	return cache.client.HGetAll(ctx, cache.Key(key))
 }
 
 func (cache *Cache) GetOrSet(ctx context.Context, key string, value interface{}, expiration time.Duration) (interface{}, error) {
@@ -42,11 +131,13 @@ func (cache *Cache) GetOrSet(ctx context.Context, key string, value interface{},
 	return val, nil
 }
 
-// DeleteKeysWithPrefix 删除所有指定前缀的 key
+// DeleteKeysWithPrefix deletes every key whose logical name starts with
+// prefix. Only keys under REDIS_KEY_PREFIX are scanned; glob characters in
+// either prefix are escaped so they match literally.
 func (cache *Cache) DeleteKeysWithPrefix(ctx context.Context, prefix string) error {
-	iter := cache.Scan(ctx, 0, prefix+"*", 0).Iterator()
+	iter := cache.client.Scan(ctx, 0, escapeGlob(cache.Key(prefix))+"*", 0).Iterator()
 	for iter.Next(ctx) {
-		if err := cache.Del(ctx, iter.Val()).Err(); err != nil {
+		if err := cache.client.Del(ctx, iter.Val()).Err(); err != nil {
 			return err
 		}
 	}
@@ -68,3 +159,7 @@ func (cache *Cache) ReleaseLock(ctx context.Context, key string) bool {
 	_, err := cache.Del(ctx, key).Result()
 	return err == nil
 }
+
+var globEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`, `]`, `\]`)
+
+func escapeGlob(s string) string { return globEscaper.Replace(s) }

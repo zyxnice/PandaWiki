@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/boj/redistore"
@@ -25,20 +26,23 @@ type SessionMiddleware struct {
 	store  *redistore.RediStore
 }
 
-func NewSessionMiddleware(logger *log.Logger, config *config.Config, cache *cache.Cache) (*SessionMiddleware, error) {
+func NewSessionMiddleware(logger *log.Logger, config *config.Config, rdb *cache.Cache) (*SessionMiddleware, error) {
 
-	secretKey, err := cache.GetOrSet(context.Background(), SessionKey, uuid.New().String(), time.Duration(0))
+	secretKey, err := rdb.GetOrSet(context.Background(), SessionKey, uuid.New().String(), time.Duration(0))
 	if err != nil {
 		logger.Error("session store create secret key failed: %v", log.Error(err))
 		return nil, err
 	}
 
-	store, err := redistore.NewRediStore(
+	// redistore keeps its own redigo pool, so it gets the same address,
+	// account, DB and key prefix as store/cache.
+	store, err := redistore.NewRediStoreWithDB(
 		10,
 		"tcp",
 		config.Redis.Addr,
-		"",
+		config.Redis.Username,
 		config.Redis.Password,
+		strconv.Itoa(config.Redis.DB),
 		[]byte(secretKey.(string)),
 	)
 
@@ -46,6 +50,7 @@ func NewSessionMiddleware(logger *log.Logger, config *config.Config, cache *cach
 		logger.Error("init session store failed: %v", log.Error(err))
 		return nil, err
 	}
+	store.SetKeyPrefix(cache.SessionKeyPrefix(config))
 
 	store.Options = &sessions.Options{
 		Path:     "/",

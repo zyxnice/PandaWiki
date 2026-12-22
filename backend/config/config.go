@@ -170,7 +170,12 @@ type CTRAGConfig struct {
 
 type RedisConfig struct {
 	Addr     string `mapstructure:"addr"`
+	Username string `mapstructure:"username"` // ACL user, e.g. an Aliyun Redis account
 	Password string `mapstructure:"password"`
+	DB       int    `mapstructure:"db"`
+	// KeyPrefix is prepended to every key PandaWiki reads, writes, scans or
+	// deletes (sessions included), e.g. "pandawiki:". Empty = legacy keys.
+	KeyPrefix string `mapstructure:"key_prefix"`
 }
 
 type AuthConfig struct {
@@ -356,6 +361,20 @@ func overrideWithEnv(c *Config) error {
 	if env := os.Getenv("REDIS_ADDR"); env != "" {
 		c.Redis.Addr = env
 	}
+	if env := os.Getenv("REDIS_USERNAME"); env != "" {
+		c.Redis.Username = env
+	}
+	if env := os.Getenv("REDIS_DB"); env != "" {
+		db, err := strconv.Atoi(strings.TrimSpace(env))
+		if err != nil || db < 0 {
+			errs = append(errs, fmt.Errorf("invalid REDIS_DB=%q: must be a non-negative integer", env))
+		} else {
+			c.Redis.DB = db
+		}
+	}
+	if env := os.Getenv("REDIS_KEY_PREFIX"); env != "" {
+		c.Redis.KeyPrefix = env
+	}
 	// s3
 	if env := os.Getenv("S3_ENDPOINT"); env != "" {
 		c.S3.Endpoint = env
@@ -464,6 +483,9 @@ func overrideWithEnv(c *Config) error {
 		} else {
 			fmt.Fprintf(os.Stderr, "Invalid log level: %s with err: %s\n", env, err)
 		}
+	}
+	if c.Redis.DB < 0 { // redis.db from the config file
+		errs = append(errs, fmt.Errorf("invalid redis db %d: must be a non-negative integer", c.Redis.DB))
 	}
 	return errors.Join(errs...)
 }

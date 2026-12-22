@@ -74,7 +74,13 @@ func (h *AppHandler) GetAppDetail(c echo.Context) error {
 	if err != nil {
 		return h.NewResponseWithError(c, "get app detail failed", err)
 	}
-	if authInfo := domain.GetAuthInfoFromCtx(ctx); authInfo != nil && authInfo.Permission == consts.UserKBPermissionDocManage {
+	// bot secrets and other settings are only for callers with full control
+	// (the route lets document managers read the web app settings)
+	perm, err := h.usecase.CallerKBPerm(ctx, kbID)
+	if err != nil {
+		return h.NewResponseWithError(c, "get app detail failed", err)
+	}
+	if perm != consts.UserKBPermissionFullControl {
 		app = h.usecase.SanitizeAppDetailForDocManage(app)
 	}
 	return h.NewResponseWithData(c, app)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,6 +47,46 @@ type SimpleAuth struct {
 
 type EnterpriseAuth struct {
 	Enabled bool `json:"enabled"`
+}
+
+// RedactSecrets removes what an admin-console caller may not read. Only
+// system administrators change network settings, so only they get the TLS
+// certificate and key; the password of password login is kept only for
+// callers with full control of the knowledge base, who manage the login.
+func (s *AccessSettings) RedactSecrets(isAdmin bool, perm consts.UserKBPermission) {
+	if isAdmin {
+		return
+	}
+	s.PrivateKey = ""
+	s.PublicKey = ""
+	if perm != consts.UserKBPermissionFullControl {
+		s.SimpleAuth.Password = ""
+	}
+}
+
+// KeepNetworkSettings returns req with the network settings of stored: the
+// update of a caller who is not a system administrator. It fails with
+// ErrNetworkSettingsAdminOnly when req changes one of them. An empty
+// certificate or key in req means "unchanged" (they are redacted for such
+// callers, see RedactSecrets).
+func (s AccessSettings) KeepNetworkSettings(req AccessSettings) (AccessSettings, error) {
+	sameInts := func(a, b []int) bool { return slices.Equal(a, b) || (len(a) == 0 && len(b) == 0) }
+	sameStrs := func(a, b []string) bool { return slices.Equal(a, b) || (len(a) == 0 && len(b) == 0) }
+	if !sameInts(req.Ports, s.Ports) || !sameInts(req.SSLPorts, s.SSLPorts) ||
+		!sameStrs(req.Hosts, s.Hosts) || !sameStrs(req.TrustedProxies, s.TrustedProxies) ||
+		strings.TrimSpace(req.BaseURL) != strings.TrimSpace(s.BaseURL) ||
+		(req.PublicKey != "" && req.PublicKey != s.PublicKey) ||
+		(req.PrivateKey != "" && req.PrivateKey != s.PrivateKey) {
+		return s, ErrNetworkSettingsAdminOnly
+	}
+	req.Ports = s.Ports
+	req.SSLPorts = s.SSLPorts
+	req.Hosts = s.Hosts
+	req.TrustedProxies = s.TrustedProxies
+	req.BaseURL = s.BaseURL
+	req.PublicKey = s.PublicKey
+	req.PrivateKey = s.PrivateKey
+	return req, nil
 }
 
 func (s *AccessSettings) GetAuthType() consts.AuthType {

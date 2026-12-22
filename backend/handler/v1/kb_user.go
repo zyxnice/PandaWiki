@@ -1,6 +1,8 @@
 package v1
 
 import (
+	"errors"
+
 	"github.com/labstack/echo/v4"
 
 	v1 "github.com/chaitin/panda-wiki/api/kb/v1"
@@ -94,6 +96,9 @@ func (h *KnowledgeBaseHandler) KBUserUpdate(c echo.Context) error {
 
 	err := h.usecase.UpdateUserKB(c.Request().Context(), req)
 	if err != nil {
+		if errors.Is(err, domain.ErrKBMemberChangeDenied) {
+			return h.NewResponseWithError(c, "拥有完全控制权限的成员只能由系统管理员修改或移除", nil)
+		}
 		return h.NewResponseWithError(c, "update user kb permission failed", err)
 	}
 
@@ -123,6 +128,9 @@ func (h *KnowledgeBaseHandler) KBUserDelete(c echo.Context) error {
 
 	err := h.usecase.KBUserDelete(c.Request().Context(), req)
 	if err != nil {
+		if errors.Is(err, domain.ErrKBMemberChangeDenied) {
+			return h.NewResponseWithError(c, "拥有完全控制权限的成员只能由系统管理员修改或移除", nil)
+		}
 		return h.NewResponseWithError(c, "remove user from kb failed", err)
 	}
 

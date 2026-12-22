@@ -156,6 +156,9 @@ func (h *KnowledgeBaseHandler) UpdateKnowledgeBase(c echo.Context) error {
 		if errors.Is(err, domain.ErrSyncCaddyConfigFailed) {
 			return h.NewResponseWithError(c, "保存配置失败，请检查端口或证书配置", nil)
 		}
+		if errors.Is(err, domain.ErrNetworkSettingsAdminOnly) {
+			return h.NewResponseWithError(c, "域名、端口、证书、可信代理和对外地址只能由系统管理员修改", nil)
+		}
 		return h.NewResponseWithError(c, "failed to update knowledge base", err)
 	}
 
@@ -179,30 +182,12 @@ func (h *KnowledgeBaseHandler) GetKnowledgeBaseDetail(c echo.Context) error {
 		return h.NewResponseWithError(c, "kb id is required", nil)
 	}
 
-	kb, err := h.usecase.GetKnowledgeBase(c.Request().Context(), kbID)
+	detail, err := h.usecase.GetKnowledgeBaseDetail(c.Request().Context(), kbID)
 	if err != nil {
 		return h.NewResponseWithError(c, "failed to get knowledge base detail", err)
 	}
 
-	perm, err := h.usecase.GetKnowledgeBasePerm(c.Request().Context(), kbID)
-	if err != nil {
-		return h.NewResponseWithError(c, "failed to get knowledge base permission", err)
-	}
-
-	if perm != consts.UserKBPermissionFullControl {
-		kb.AccessSettings.PrivateKey = ""
-		kb.AccessSettings.PublicKey = ""
-	}
-
-	return h.NewResponseWithData(c, &domain.KnowledgeBaseDetail{
-		ID:             kb.ID,
-		Name:           kb.Name,
-		DatasetID:      kb.DatasetID,
-		Perm:           perm,
-		AccessSettings: kb.AccessSettings,
-		CreatedAt:      kb.CreatedAt,
-		UpdatedAt:      kb.UpdatedAt,
-	})
+	return h.NewResponseWithData(c, detail)
 }
 
 // DeleteKnowledgeBase

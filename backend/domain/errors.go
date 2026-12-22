@@ -32,3 +32,15 @@ var ErrInvalidAuthGroup = errors.New("invalid auth group")
 
 // ErrInvalidNav: a nav that is not one of the knowledge base.
 var ErrInvalidNav = errors.New("invalid nav")
+
+// ErrNetworkSettingsAdminOnly: a caller other than a system administrator
+// tried to change the domains, ports, certificate, trusted proxies or public
+// URL of a knowledge base. These decide how every knowledge base is served
+// (shared ports, the default route), so only system administrators change
+// them.
+var ErrNetworkSettingsAdminOnly = errors.New("network settings can only be changed by system administrators")
+
+// ErrKBMemberChangeDenied: a member with full control tried to change or
+// remove a member who also has full control (or themselves); only system
+// administrators may do that.
+var ErrKBMemberChangeDenied = errors.New("members with full control can only be changed by system administrators")

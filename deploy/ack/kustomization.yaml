@@ -16,10 +16,15 @@ resources:
   - qdrant.yaml
   - minio.yaml
   - nats.yaml
-  - redis.yaml
   - ingress.yaml
   - networkpolicy.yaml
   # secret.example.yaml is a template only; never commit real values.
+
+# Defaults: external (shared) Redis and RDS PostgreSQL. Optional in-cluster
+# replacements, off by default - uncomment to enable (README 13 / 14):
+# components:
+#   - components/redis     # cache-only Redis, emptyDir, ClusterIP
+#   - components/postgres  # PostgreSQL + daily pg_dump to a private OSS bucket
 
 # Pin every image here. Baseline: upstream v3.88.0 (main). panda-wiki-app is the
 # official v3.88.0 image; the other official images keep the versions of the
@@ -30,15 +35,15 @@ resources:
 images:
   - name: panda-wiki-api
     newName: ghcr.io/zyxnice/panda-wiki-api
-    # sha-0f16ac7, built from meicet/unlimited-kb-docs (PR #3, on top of main
-    # with PR #2: WeCom SSO + no community-edition quantity caps)
+    # sha-69b05dc, built from meicet/shared-redis (main + REDIS_DB /
+    # REDIS_USERNAME / REDIS_KEY_PREFIX for a shared Redis)
     # by .github/workflows/meicet-images.yml.
     # Pinned by digest: a tag can be overwritten by anyone with packages:write.
-    digest: sha256:ee1c092c61e4d68818b5c53a56bcec59fc72f47477fe6619e16b5e41fb7b69da
+    digest: sha256:f766644cf117be125df39d03db6c13e2abd837f699bdf9cee244b8bcd4abc9c7
   - name: panda-wiki-consumer
     newName: ghcr.io/zyxnice/panda-wiki-consumer
-    # sha-0f16ac7
-    digest: sha256:a1747acb46d4a687e311e694432d45e33cfd7b0b4815cd3686558247c1f63f86
+    # sha-69b05dc
+    digest: sha256:b9de50339f9d9d52ffdf926b6b178c61446ea12b6acae6cf133e329f6d90ff9c
   - name: panda-wiki-app
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-app
     # v3.88.0 = sha256:c89dbea27e3475cb6768437f2f31dea86bd52464c4b757a0393c230a6b8aca35
@@ -67,6 +72,7 @@ images:
   - name: panda-wiki-nats
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-nats
     newTag: 2.11.3-alpine
-  - name: panda-wiki-redis
+  - name: panda-wiki-redis # components/redis only
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-redis
-    newTag: 7.4.2-alpine
+    # 7.4.2-alpine (official compose), amd64 + arm64
+    digest: sha256:b690d5915b09ce92aefb968503f4a6590d17afaa8d7856d4fc9549d96543adaf

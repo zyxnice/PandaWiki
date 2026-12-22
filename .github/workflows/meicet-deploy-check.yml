@@ -1,0 +1,38 @@
+# Renders deploy/ack (base + optional redis/postgres components) and
+# validates every variant with kubeconform (deploy/ack/check.sh).
+name: Meicet Deploy Check
+
+on:
+  push:
+    branches:
+      - main
+      - 'meicet/**'
+    paths:
+      - 'deploy/ack/**'
+      - '.github/workflows/meicet-deploy-check.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'deploy/ack/**'
+      - '.github/workflows/meicet-deploy-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kustomize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kustomize and kubeconform
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_amd64.tar.gz | tar xz -C "$HOME/bin" kustomize
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz -C "$HOME/bin" kubeconform
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: Render and validate every variant
+        run: deploy/ack/check.sh

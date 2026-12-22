@@ -27,7 +27,6 @@ data:
   # --- in-cluster services by K8s Service name ---
   MQ_NATS_SERVER: "nats://panda-wiki-nats:4222"
   RAG_CT_RAG_BASE_URL: "http://panda-wiki-raglite:5050"
-  REDIS_ADDR: "panda-wiki-redis:6379"
   CRAWLER_BASE_URL: "http://panda-wiki-crawler:8080"
   CRAWLER_UPLOAD_URL: "http://panda-wiki-api:8000/api/v1/file/upload/anydoc"
   # Keep empty: the token is required. Only if the crawler is proven to drop
@@ -35,11 +34,23 @@ data:
   # or vSwitch CIDR, which would also match the admin nginx pod. See README 7.
   CRAWLER_UPLOAD_ALLOWED_CIDRS: ""
 
+  # --- Redis: external (shared) by default; README 4.1 ---
+  # components/redis (README 13) switches these to the in-cluster Redis.
+  REDIS_ADDR: "r-CHANGE_ME.redis.rds.aliyuncs.com:6379" # VPC address:port
+  REDIS_DB: "0" # cluster-mode Redis only has DB 0; a bad value fails startup
+  # Every PandaWiki key (sessions included) gets this prefix, so PandaWiki
+  # never reads, overwrites or deletes another system's keys. Keep it.
+  REDIS_KEY_PREFIX: "pandawiki:"
+  # Redis 6+ ACL user only. Aliyun standard 5.0 has no ACL: leave this empty
+  # and put "account:password" into the Secret's REDIS_PASSWORD instead.
+  REDIS_USERNAME: ""
+
   # --- outbound reporting off ---
   SENTRY_ENABLED: "false"
   TELEMETRY_ENABLED: "false"
 
-  # --- raglite: RDS host (raglite only takes host/user/password env) ---
+  # --- raglite: PostgreSQL host (raglite only takes host/user/password env) ---
+  # RDS: the RDS host. components/postgres sets panda-wiki-postgres.
   RDS_HOST: "pgm-CHANGE_ME.pg.rds.aliyuncs.com"
   RDS_USER: "panda-wiki"
 ---

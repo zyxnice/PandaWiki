@@ -1,0 +1,73 @@
+# In-cluster Redis used as a pure cache. Nothing is persisted: see
+# kustomization.yaml next to this file for what a restart loses.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: panda-wiki-redis
+  labels: {app: panda-wiki-redis}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: panda-wiki-redis}
+  template:
+    metadata:
+      labels: {app: panda-wiki-redis}
+    spec:
+      containers:
+        - name: redis
+          image: panda-wiki-redis
+          # maxmemory below the 256Mi limit; volatile-lru only evicts keys
+          # with a TTL (sessions, tokens, statistics), never the cookie secret
+          # (SessionKey) or the knowledge-base cache.
+          args:
+            - redis-server
+            - --requirepass
+            - $(REDIS_PASSWORD)
+            - --save
+            - ""
+            - --appendonly
+            - "no"
+            - --maxmemory
+            - 200mb
+            - --maxmemory-policy
+            - volatile-lru
+          env:
+            - {name: REDIS_PASSWORD, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: REDIS_PASSWORD}}}
+          ports:
+            - {name: redis, containerPort: 6379}
+          readinessProbe:
+            tcpSocket: {port: 6379}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - {name: data, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: panda-wiki-redis
+spec:
+  type: ClusterIP
+  selector: {app: panda-wiki-redis}
+  ports:
+    - {name: redis, port: 6379, targetPort: 6379}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis
+spec:
+  podSelector:
+    matchLabels: {app: panda-wiki-redis}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: panda-wiki-api}}
+        - podSelector: {matchLabels: {app: panda-wiki-consumer}}
+      ports:
+        - {port: 6379, protocol: TCP}

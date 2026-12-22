@@ -11,6 +11,14 @@ spec:
     metadata:
       labels: {app: panda-wiki-app}
     spec:
+      # The official app image hardcodes a Sentry DSN at sentry.baizhi.cloud.
+      # ACK uses Flannel here, which does not enforce NetworkPolicy, so the
+      # egress rule in networkpolicy.yaml cannot stop the Next.js server from
+      # reporting; resolving the host to loopback does. Browser-side reports
+      # are not affected by this (README 9).
+      hostAliases:
+        - ip: "127.0.0.1"
+          hostnames: ["sentry.baizhi.cloud"]
       containers:
         - name: app
           image: panda-wiki-app

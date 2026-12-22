@@ -1,0 +1,32 @@
+# Optional in-cluster PostgreSQL (README 14) instead of RDS. Off by default.
+# Enable by listing components/postgres under `components:` in
+# ../../kustomization.yaml, and point the Secret's PG_DSN at
+# host=panda-wiki-postgres (secret.example.yaml).
+#
+# - official compose image postgres-zhparser:17.6-bookworm, pinned by digest
+# - 20Gi cloud disk, ClusterIP only, password = Secret POSTGRES_PASSWORD
+# - CronJob: daily pg_dump of panda-wiki + raglite to a separate PRIVATE OSS
+#   bucket (configure panda-wiki-pg-backup below and the BACKUP_S3_* keys).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - postgres.yaml
+  - backup.yaml
+
+images:
+  - name: postgres-zhparser
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/postgres-zhparser
+    # 17.6-bookworm (official v3.87.9/v3.88.0 compose), amd64 + arm64
+    digest: sha256:6d0421a0f03c95145c13d0f366d836fc4752cb40da87f40a6efd7472774b804c
+
+patches:
+  # raglite reads its PostgreSQL host/user from panda-wiki-config
+  - target: {kind: ConfigMap, name: panda-wiki-config}
+    patch: |-
+      - op: replace
+        path: /data/RDS_HOST
+        value: "panda-wiki-postgres"
+      - op: replace
+        path: /data/RDS_USER
+        value: "panda-wiki"

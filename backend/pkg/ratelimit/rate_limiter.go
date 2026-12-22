@@ -91,10 +91,8 @@ func (r *RateLimiter) ResetLoginAttempts(ctx context.Context, ip string) error {
 	attemptsKey := fmt.Sprintf("login_attempts:%s", ip)
 	lockKey := fmt.Sprintf("login_lock:%s", ip)
 
-	pipe := r.cache.Pipeline()
-	pipe.Del(ctx, attemptsKey)
-	pipe.Del(ctx, lockKey)
-	_, err := pipe.Exec(ctx)
+	// one key per DEL: multi-key commands are not safe on cluster-mode Redis
+	err := errors.Join(r.cache.Del(ctx, attemptsKey).Err(), r.cache.Del(ctx, lockKey).Err())
 	if err != nil && !errors.Is(err, redis.Nil) {
 		return fmt.Errorf("failed to reset login attempts: %w", err)
 	}

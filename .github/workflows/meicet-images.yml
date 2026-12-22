@@ -44,9 +44,35 @@ jobs:
         with:
           go-version: '1.24.3'
           cache-dependency-path: 'backend/go.sum'
-      - name: Unit tests (storage / upstream / crawler auth / wecom sso)
+      - name: Unit tests (storage / upstream / crawler auth / wecom sso / shared redis on miniredis)
         working-directory: backend
-        run: go test ./config ./store/s3 ./handler/... ./usecase ./pkg/anydoc ./pkg/wecomauth ./repo/pg ./server/http ./utils ./domain
+        run: go test ./config ./store/s3 ./store/cache/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./repo/pg ./server/http ./utils ./domain
+
+  redis-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 5.0 = Aliyun standard 5.0 (no ACL, no GETDEL); 7.4 = ACL users
+        redis: ['5.0', '7.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.3'
+          cache-dependency-path: 'backend/go.sum'
+      - name: Start Redis ${{ matrix.redis }} (password-protected default user, like a shared instance)
+        run: |
+          docker run -d --name redis -p 6379:6379 redis:${{ matrix.redis }}-alpine redis-server --requirepass adminpw --save "" --appendonly no
+          for i in $(seq 1 30); do docker exec redis redis-cli -a adminpw ping 2>/dev/null | grep -q PONG && exit 0; sleep 1; done
+          exit 1
+      - name: Shared-Redis isolation against a real Redis (ACL user, DB, key prefix)
+        working-directory: backend
+        env:
+          PW_IT_REDIS_ADDR: 127.0.0.1:6379
+          PW_IT_REDIS_PASSWORD: adminpw
+        run: go test -count=1 -p 1 ./store/cache ./usecase ./pkg/wecom -run 'Shared|NoPrefix|Escapes|OAuthState|AccessTokenCache' -v
 
   pg-integration:
     runs-on: ubuntu-latest
@@ -75,7 +101,7 @@ jobs:
         run: go test -count=1 -tags integration ./repo/pg -run Integration -v
 
   build:
-    needs: [test, pg-integration]
+    needs: [test, pg-integration, redis-integration]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:

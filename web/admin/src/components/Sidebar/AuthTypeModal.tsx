@@ -65,6 +65,9 @@ const AuthTypeModal = ({
           dispatch(setLicense(res));
         });
       })
+      .catch(() => {
+        // 失败提示由请求拦截器显示（后端没有授权接口时为“该功能仅商业版提供”）
+      })
       .finally(() => {
         setLoading(false);
       });

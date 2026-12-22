@@ -12,6 +12,7 @@ import (
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
+	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/internal/mysqlit"
 )
@@ -231,6 +232,20 @@ func TestIntegrationMySQLConnectionSemantics(t *testing.T) {
 	if coll != "utf8mb4_bin" || ci != 0 {
 		t.Fatalf("collation_connection=%s, 'a'='A' is %d", coll, ci)
 	}
+	// READ COMMITTED whatever the instance default is (CI: 5.7 READ-COMMITTED,
+	// 8.0 REPEATABLE-READ), also inside transactions
+	var iso, txIso string
+	if err := db.WithContext(ctx).Raw("SELECT @@SESSION.transaction_isolation").Row().Scan(&iso); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Raw("SELECT @@SESSION.transaction_isolation").Row().Scan(&txIso)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if iso != "READ-COMMITTED" || txIso != "READ-COMMITTED" {
+		t.Fatalf("session isolation %q, in a transaction %q; want READ-COMMITTED", iso, txIso)
+	}
 	key := "it-found-rows"
 	t.Cleanup(func() { db.Exec("DELETE FROM system_settings WHERE `key` = ?", key) })
 	if err := db.WithContext(ctx).Exec("INSERT INTO system_settings (`key`, value, description) VALUES (?, JSON_OBJECT(), 'd')", key).Error; err != nil {
@@ -240,6 +255,37 @@ func TestIntegrationMySQLConnectionSemantics(t *testing.T) {
 	res := db.WithContext(ctx).Exec("UPDATE system_settings SET description = 'd' WHERE `key` = ?", key)
 	if res.Error != nil || res.RowsAffected != 1 {
 		t.Fatalf("unchanged UPDATE: rows=%d err=%v", res.RowsAffected, res.Error)
+	}
+}
+
+// A statement-based binlog cannot log READ COMMITTED writes (error 1665 on
+// every write): start-up refuses with a clear message instead.
+func TestIntegrationMySQLRefusesStatementBinlog(t *testing.T) {
+	admin, _ := mysqlit.Admin(t)
+	var logBin int
+	var global string
+	if err := admin.QueryRow("SELECT @@GLOBAL.log_bin, @@GLOBAL.binlog_format").Scan(&logBin, &global); err != nil {
+		t.Fatal(err)
+	}
+	if logBin != 1 {
+		t.Skip("binary log disabled on this instance")
+	}
+	name, dsn := mysqlit.NewDatabase(t, "binlog")
+	if _, err := admin.Exec("SET GLOBAL binlog_format = 'STATEMENT'"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec("SET GLOBAL binlog_format = '" + global + "'"); err != nil {
+			t.Errorf("restore binlog_format: %v", err)
+		}
+	})
+	err := setupMySQL(context.Background(), dsn, name)
+	if err == nil || !strings.Contains(err.Error(), "binlog_format is STATEMENT") {
+		t.Fatalf("got %v, want a binlog_format refusal", err)
+	}
+	var tables int
+	if err := openDSN(t, dsn).QueryRow("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()").Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("refused start-up created %d tables (%v)", tables, err)
 	}
 }
 

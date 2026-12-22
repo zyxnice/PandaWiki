@@ -316,14 +316,23 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 		if r.db.IsMySQL() {
 			nodeDocIDs, err := deleteReturningDocIDsMySQL(tx, &domain.Node{}, "id", allIDs, func(q *gorm.DB) *gorm.DB {
 				return q.Where("kb_id = ?", kbID)
-			})
+			}, nil)
 			if err != nil {
 				return err
 			}
-			if err := r.backupNodeReleasesTx(tx, allIDs); err != nil {
-				return err
-			}
-			releaseDocIDs, err := deleteReturningDocIDsMySQL(tx, &domain.NodeRelease{}, "node_id", allIDs, func(q *gorm.DB) *gorm.DB { return q })
+			// back up exactly the release rows that are locked and about to
+			// be deleted (a backup read before the lock could miss rows
+			// committed in between under READ COMMITTED)
+			releaseDocIDs, err := deleteReturningDocIDsMySQL(tx, &domain.NodeRelease{}, "node_id", allIDs, func(q *gorm.DB) *gorm.DB { return q },
+				func(tx *gorm.DB, lockedIDs []string) error {
+					// one small step per batch of rows (content is LONGTEXT)
+					for _, chunk := range lo.Chunk(lockedIDs, 50) {
+						if err := r.backupNodeReleasesBatchTx(tx, "id", chunk, 20); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
 			if err != nil {
 				return err
 			}
@@ -374,22 +383,13 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 }
 
 func (r *NodeRepository) backupNodeReleasesTx(tx *gorm.DB, nodeIDs []string) error {
-	if r.db.IsMySQL() {
-		// one small transaction step per batch of nodes (content is LONGTEXT)
-		for _, chunk := range lo.Chunk(nodeIDs, 50) {
-			if err := r.backupNodeReleasesBatchTx(tx, chunk, 20); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return r.backupNodeReleasesBatchTx(tx, nodeIDs, 500)
+	return r.backupNodeReleasesBatchTx(tx, "node_id", nodeIDs, 500)
 }
 
-func (r *NodeRepository) backupNodeReleasesBatchTx(tx *gorm.DB, nodeIDs []string, batchSize int) error {
+func (r *NodeRepository) backupNodeReleasesBatchTx(tx *gorm.DB, column string, values []string, batchSize int) error {
 	var nodeReleases []*domain.NodeRelease
 	if err := tx.Model(&domain.NodeRelease{}).
-		Where("node_id IN ?", nodeIDs).
+		Where(column+" IN ?", values).
 		Find(&nodeReleases).Error; err != nil {
 		return err
 	}
@@ -1100,6 +1100,41 @@ func (r *NodeRepository) GetOldNodeDocIDsByNodeID(ctx context.Context, nodeRelea
 				return nil // like the subquery: NULL matches nothing
 			}
 			releaseTime = times[0]
+		}
+		if r.db.IsMySQL() {
+			// lock the rows and clear exactly the locked ones: a plain
+			// SELECT followed by an UPDATE by condition could clear a doc_id
+			// set (or a row committed) in between, which would then never be
+			// returned (under REPEATABLE READ the plain SELECT even reads the
+			// snapshot; under READ COMMITTED there are no gap locks)
+			var rows []mysqlLockedDocRow
+			if err := tx.Model(&domain.NodeRelease{}).
+				Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+				Select("id", "doc_id").
+				Where("node_id = ?", nodeID).
+				Where("id != ?", nodeReleaseID).
+				Where("updated_at <= ?", releaseTime).
+				Where("doc_id != ''").
+				Find(&rows).Error; err != nil {
+				return err
+			}
+			if len(rows) == 0 {
+				return nil
+			}
+			ids := make([]string, len(rows))
+			for i, row := range rows {
+				ids[i] = row.ID
+				docIDs = append(docIDs, row.DocID)
+			}
+			for _, chunk := range lo.Chunk(ids, mysqlBatchSize) {
+				if err := tx.Model(&domain.NodeRelease{}).
+					Where("id IN ?", chunk).
+					Omit("updated_at").
+					Update("doc_id", "").Error; err != nil {
+					return err
+				}
+			}
+			return nil
 		}
 		// get old doc_ids by node_id
 		if err := tx.Model(&domain.NodeRelease{}).

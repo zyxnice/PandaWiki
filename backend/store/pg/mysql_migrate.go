@@ -164,6 +164,21 @@ func setupMySQL(ctx context.Context, rawDSN, expectedDB string) error {
 	return runMySQLSetup(ctx, rawDSN, expectedDB, migrations, expect)
 }
 
+// checkMySQLBinlogFormat refuses to start when the binlog is statement-based:
+// InnoDB rejects every write of a READ COMMITTED transaction then (error
+// 1665), and changing the session binlog_format needs SUPER.
+func checkMySQLBinlogFormat(ctx context.Context, conn *sql.Conn) error {
+	var logBin int
+	var format string
+	if err := conn.QueryRowContext(ctx, "SELECT @@GLOBAL.log_bin, @@SESSION.binlog_format").Scan(&logBin, &format); err != nil {
+		return fmt.Errorf("mysql: read binlog settings: %w", err)
+	}
+	if logBin == 1 && strings.EqualFold(format, "STATEMENT") {
+		return errors.New("mysql: binlog_format is STATEMENT, which cannot log READ COMMITTED writes; PandaWiki needs binlog_format=ROW (or MIXED)")
+	}
+	return nil
+}
+
 // runMySQLSetup is setupMySQL with explicit migrations; a nil expect skips
 // the schema verification.
 func runMySQLSetup(ctx context.Context, rawDSN, expectedDB string, migrations []mysqlMigration, expect *mysqlSchema) error {
@@ -196,6 +211,9 @@ func runMySQLSetup(ctx context.Context, rawDSN, expectedDB string, migrations []
 		return fmt.Errorf("mysql: MYSQL_DATABASE is %q but MYSQL_DSN connects to database %q; refusing to start", expectedDB, current.String)
 	}
 	dbName := current.String
+	if err := checkMySQLBinlogFormat(ctx, conn); err != nil {
+		return err
+	}
 
 	// GET_LOCK is scoped to this connection and released when it closes.
 	lockName := "pw_migrate_" + dbName

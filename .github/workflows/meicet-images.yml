@@ -108,15 +108,23 @@ jobs:
       matrix:
         include:
           # the production instance: 5.7.44 with its real global settings
-          # (sql_mode '' = non-strict, lower_case_table_names=1, general_ci)
+          # (sql_mode '' = non-strict, lower_case_table_names=1, general_ci,
+          # READ-COMMITTED, row-based binlog, autoinc lock mode 1)
           - name: '5.7.44 (production settings)'
             image: mysql:5.7.44
             lctn: '1'
+            extra: >-
+              --transaction-isolation=READ-COMMITTED
+              --log-bin=mysql-bin --server-id=1 --binlog-format=ROW
+              --auto-increment-increment=1 --innodb-autoinc-lock-mode=1
           # 8.0 compatibility; lower_case_table_names=0 also catches
           # table-name case mistakes
           - name: '8.0'
             image: mysql:8.0
             lctn: '0'
+            # server defaults kept: REPEATABLE-READ, so both isolation
+            # levels are covered as the instance default
+            extra: ''
     name: mysql-integration (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
@@ -133,12 +141,13 @@ jobs:
             ${{ matrix.image }} \
             --sql-mode= --lower-case-table-names=${{ matrix.lctn }} \
             --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci \
-            --innodb-ft-min-token-size=3 --ngram-token-size=2 --max-allowed-packet=1073741824
+            --innodb-ft-min-token-size=3 --ngram-token-size=2 --max-allowed-packet=1073741824 \
+            ${{ matrix.extra }}
           for i in $(seq 1 90); do
             docker exec mysql mysql -upw -ppw -e 'SELECT 1' pandawiki >/dev/null 2>&1 && break
             sleep 2
           done
-          docker exec mysql mysql -upw -ppw -e "SELECT VERSION(), @@GLOBAL.sql_mode, @@lower_case_table_names, @@collation_server; SHOW GRANTS" pandawiki
+          docker exec mysql mysql -upw -ppw -e "SELECT VERSION(), @@GLOBAL.sql_mode, @@lower_case_table_names, @@collation_server, @@GLOBAL.transaction_isolation, @@log_bin, @@binlog_format, @@innodb_autoinc_lock_mode; SHOW GRANTS" pandawiki
       - name: Start-up safety (foreign database, ownership marker, schema drift, lock wait), migrations, strict mode, timeouts
         working-directory: backend
         env:

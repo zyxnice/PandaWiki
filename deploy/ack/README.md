@@ -73,7 +73,7 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 
 ## 4. MySQL（默认）
 
-api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIVER=mysql`）。支持 5.7.8 及以上和 8.0，目标实例是 5.7.44。
+api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIVER=mysql`）。支持 5.7.20 及以上和 8.0，目标实例是 5.7.44（READ-COMMITTED、`binlog_format=ROW`）。
 
 1. **只用自己的库**：DBA 建库 `pandawiki`（字符集 utf8mb4），建账号 `pandawiki`，只授予这个库的权限：
    ```sql
@@ -81,7 +81,7 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    CREATE USER 'pandawiki'@'<ACK Pod/vSwitch 网段>' IDENTIFIED BY '<随机密码>';
    GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES ON pandawiki.* TO 'pandawiki'@'<网段>';
    ```
-   不需要 SUPER、`CREATE DATABASE`，也不需要改任何全局参数。实例的 `sql_mode`、`collation_server`、`time_zone` 不用动：PandaWiki 在每个连接上按会话设置严格模式、`time_zone='+00:00'`、`max_execution_time`、`innodb_lock_wait_timeout=10`；所有表显式用 `utf8mb4_bin`，ID、token、userid 等标识列用 `VARBINARY`，匹配规则和 PostgreSQL 一致（区分大小写，也不忽略尾部空格）。代码里没有跨库访问。
+   不需要 SUPER、`CREATE DATABASE`，也不需要改任何全局参数。实例的 `sql_mode`、`collation_server`、`time_zone` 不用动：PandaWiki 在每个连接上按会话设置严格模式、`time_zone='+00:00'`、`max_execution_time`、`innodb_lock_wait_timeout=10`、`transaction_isolation='READ-COMMITTED'`；所有表显式用 `utf8mb4_bin`，ID、token、userid 等标识列用 `VARBINARY`，匹配规则和 PostgreSQL 一致（区分大小写，也不忽略尾部空格）。代码里没有跨库访问。
 2. 白名单加上 ACK 的 Pod 网段或 vSwitch 网段。
 3. 把 DSN 填进 Secret 的 `MYSQL_DSN`，格式是 `用户:密码@tcp(地址:3306)/pandawiki`。实例强制 SSL 时在末尾加 `?tls=true`。**不要复用其他业务的账号和 DSN。**
 4. **防止连错库**：api 和 consumer 每次启动、在执行任何 DDL 或写入之前，都会检查下面两项，不满足就报错退出。报错里写库名，不带 DSN。
@@ -102,6 +102,7 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - 连不上时 api 在 10 秒内启动失败，不会无限重试。
    - 后台文档搜索（`name/content LIKE '%关键词%'`，上游写法）要扫描整个知识库的正文。每个进程同时最多跑 2 条，多出来的在进程内排队。查询开始后即使客户端断开也会跑完，最长到 `max_execution_time`（默认 10 秒）；不在中途取消，是为了不丢掉连接后又让连接池再开一个新连接。这一点保持现状。
    - 用户组查询（`auth_groups.auth_ids` 里找某个用户）用 `FIND_IN_SET`，用不上索引，每次扫描 `auth_groups` 全表。这张表通常只有几十到几百行，保持现状；如果以后到了万级，再改成加 `kb_id` 条件或拆出关联表。
+   - **事务隔离级别**：会话固定用 READ COMMITTED，不依赖实例默认值。这和生产实例一致，也是上游代码针对的 PostgreSQL 默认级别，不加间隙锁，在共享实例上锁等待和死锁更少。先读后写的地方都按 READ COMMITTED 复查过：要么靠唯一键或原子语句，要么先 `SELECT ... FOR UPDATE` 锁住行，再只改或只删已锁定的主键。删除节点时，删完会再查一遍，把这期间别的事务新插入的发布版本也删掉并返回它的 `doc_id`（最多 10 轮，超过就回滚）。READ COMMITTED 下 InnoDB 不能按 STATEMENT 格式记 binlog，所以实例开了 binlog 且 `binlog_format=STATEMENT` 时，启动会直接报错退出；ROW 和 MIXED 都可以。
    - 连接的排序规则是 `utf8mb4_bin`；`UPDATE` 的影响行数按匹配行数计算（`CLIENT_FOUND_ROWS`），和 PostgreSQL 一致。
 7. 用 PostgreSQL 时设 `DB_DRIVER=postgres`，在 Secret 里填 `PG_DSN`。这条路径的行为和上游一致（包括启动时 `CREATE DATABASE raglite`）；集群内 PostgreSQL 见第 14 节。
 8. **升级注意（破坏性变更）**：从这个版本起，`configmap.yaml` 默认 `DB_DRIVER: "mysql"`，`MYSQL_DSN` 必填，`PG_DSN` 变为可选。已经按旧版本用 RDS PostgreSQL 部署、但没有启用 `components/postgres` 的环境，直接升级后会改连 MySQL：`MYSQL_DSN` 没配时 Pod 报 `CreateContainerConfigError`，PostgreSQL 里的数据也**不会**迁移过去。这类环境要么启用 `components/postgres`（它会切回 `postgres`，并把 `PG_DSN` 设为必填），要么在自己的 overlay 里把 `DB_DRIVER` 设回 `postgres`，同时把 `PG_DSN` 设为必填、`MYSQL_DSN` 设为可选。`check.sh` 会检查每种组合下驱动和对应的 DSN 是否一致。

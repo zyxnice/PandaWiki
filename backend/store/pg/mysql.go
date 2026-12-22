@@ -68,6 +68,12 @@ func mysqlConfig(raw string, queryTimeout time.Duration) (*mysqldriver.Config, e
 	cfg.Params["max_execution_time"] = fmt.Sprint(queryTimeout.Milliseconds())
 	// never queue behind a lock for long on the shared instance
 	cfg.Params["innodb_lock_wait_timeout"] = "10"
+	// READ COMMITTED regardless of the instance default (MySQL's default is
+	// REPEATABLE READ): it is what production uses, what the upstream code
+	// was written for (PostgreSQL's default), and it takes no gap locks on
+	// the shared instance. Needs MySQL >= 5.7.20 (transaction_isolation) and
+	// a row-based or mixed binlog (checked at start-up).
+	cfg.Params["transaction_isolation"] = "'READ-COMMITTED'"
 	return cfg, nil
 }
 

@@ -202,26 +202,71 @@ func nodePathsMySQL(ctx context.Context, db *gorm.DB, docIDs []string) (map[stri
 	return result, nil
 }
 
-// deleteReturningDocIDsMySQL replaces DELETE ... RETURNING doc_id: it reads
-// the doc_ids and deletes in small batches. tx must be a transaction. The read
-// is a locking read (FOR UPDATE): under REPEATABLE READ a plain SELECT sees
-// the transaction's snapshot while DELETE sees the latest committed rows, so a
-// row committed by another transaction in between would be deleted without
-// its doc_id being returned (and its RAG document would be orphaned).
-// FOR UPDATE reads the latest rows and locks them (plus the gaps) until the
-// DELETE.
-func deleteReturningDocIDsMySQL(tx *gorm.DB, model any, column string, ids []string, scope func(*gorm.DB) *gorm.DB) ([]string, error) {
+// mysqlDeleteMaxPasses bounds the re-check loop of deleteReturningDocIDsMySQL.
+// Each pass only finds rows committed by other transactions during the
+// previous pass; if writers keep up for this long the transaction is rolled
+// back instead of looping on the shared instance.
+const mysqlDeleteMaxPasses = 10
+
+// mysqlDeleteLockedHook, when set (tests only), runs after a batch of rows has
+// been locked and before it is deleted.
+var mysqlDeleteLockedHook func(tx *gorm.DB, model any, lockedIDs []string)
+
+type mysqlLockedDocRow struct {
+	ID    string
+	DocID string
+}
+
+// deleteReturningDocIDsMySQL replaces DELETE ... RETURNING doc_id. tx must be
+// a transaction. It must not lose a doc_id under either isolation level:
+//
+//   - the rows are read with SELECT id, doc_id ... FOR UPDATE (a plain SELECT
+//     under REPEATABLE READ reads the snapshot, not the latest rows);
+//   - only the locked primary keys are deleted. Under READ COMMITTED there
+//     are no gap locks, so another transaction can still commit a new row
+//     matching column IN (...) after the locking read; deleting by the
+//     column condition would delete it without returning its doc_id;
+//   - after a pass it checks again and deletes rows committed in the
+//     meantime, until a pass finds nothing (at most mysqlDeleteMaxPasses).
+//
+// beforeDelete, when not nil, runs on each batch of locked rows before they
+// are deleted (e.g. to back up exactly the rows being deleted).
+func deleteReturningDocIDsMySQL(tx *gorm.DB, model any, column string, ids []string, scope func(*gorm.DB) *gorm.DB, beforeDelete func(tx *gorm.DB, lockedIDs []string) error) ([]string, error) {
 	var docIDs []string
-	for _, chunk := range lo.Chunk(ids, mysqlBatchSize) {
-		var got []string
-		if err := scope(tx.Model(model)).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-			Where(column+" IN ?", chunk).Pluck("doc_id", &got).Error; err != nil {
-			return nil, err
+	for pass := 0; ; pass++ {
+		found := false
+		for _, chunk := range lo.Chunk(ids, mysqlBatchSize) {
+			var rows []mysqlLockedDocRow
+			if err := scope(tx.Model(model)).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+				Select("id", "doc_id").Where(column+" IN ?", chunk).Find(&rows).Error; err != nil {
+				return nil, err
+			}
+			if len(rows) == 0 {
+				continue
+			}
+			if pass >= mysqlDeleteMaxPasses {
+				return nil, fmt.Errorf("delete %T: rows still being inserted after %d passes", model, mysqlDeleteMaxPasses)
+			}
+			found = true
+			lockedIDs := make([]string, len(rows))
+			for i, row := range rows {
+				lockedIDs[i] = row.ID
+				docIDs = append(docIDs, row.DocID)
+			}
+			if mysqlDeleteLockedHook != nil {
+				mysqlDeleteLockedHook(tx, model, lockedIDs)
+			}
+			if beforeDelete != nil {
+				if err := beforeDelete(tx, lockedIDs); err != nil {
+					return nil, err
+				}
+			}
+			if err := scope(tx.Model(model)).Where("id IN ?", lockedIDs).Delete(model).Error; err != nil {
+				return nil, err
+			}
 		}
-		docIDs = append(docIDs, got...)
-		if err := scope(tx.Model(model)).Where(column+" IN ?", chunk).Delete(model).Error; err != nil {
-			return nil, err
+		if !found {
+			return docIDs, nil
 		}
 	}
-	return docIDs, nil
 }

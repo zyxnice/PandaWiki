@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -142,6 +143,16 @@ type LogConfig struct {
 
 type HTTPConfig struct {
 	Port int `mapstructure:"port"`
+	// TrustedProxyCIDRs lists the networks of the proxies in front of the
+	// api (TRUSTED_PROXY_CIDRS, comma separated): X-Forwarded-For entries
+	// added by them are believed, anything else is the client. Loopback is
+	// always trusted. Empty means only loopback: behind a proxy every
+	// client then looks like the proxy.
+	TrustedProxyCIDRs []netip.Prefix `mapstructure:"-"`
+	// ShareChatPerMinute limits public chat/search requests per client IP
+	// (IPv6 per /64) and minute (SHARE_CHAT_RATE_PER_MIN, default 120,
+	// 0 turns it off). An office behind one NAT address shares it.
+	ShareChatPerMinute int `mapstructure:"-"`
 }
 
 type PGConfig struct {
@@ -546,6 +557,18 @@ func overrideWithEnv(c *Config) error {
 	// WeCom userids are case-insensitive; compare them in lower case
 	c.Wecom.AdminUserIDs = lowerAll(c.Wecom.AdminUserIDs)
 	c.Wecom.AllowedUserIDs = lowerAll(c.Wecom.AllowedUserIDs)
+	if env := os.Getenv("TRUSTED_PROXY_CIDRS"); env != "" {
+		for _, p := range splitList(env) {
+			prefix, err := parseCIDROrIP(p)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("invalid entry in TRUSTED_PROXY_CIDRS: %q (want CIDRs such as 10.0.0.0/8)", p))
+				continue
+			}
+			c.HTTP.TrustedProxyCIDRs = append(c.HTTP.TrustedProxyCIDRs, prefix)
+		}
+	}
+	c.HTTP.ShareChatPerMinute = 120
+	intEnv("SHARE_CHAT_RATE_PER_MIN", &c.HTTP.ShareChatPerMinute)
 	if env := os.Getenv("WECOM_ALLOWED_DEPARTMENTS"); env != "" {
 		c.Wecom.AllowedDepartments = nil
 		for _, p := range splitList(env) {
@@ -602,6 +625,18 @@ func lowerAll(in []string) []string {
 		out = append(out, strings.ToLower(strings.TrimSpace(v)))
 	}
 	return out
+}
+
+func parseCIDROrIP(v string) (netip.Prefix, error) {
+	if strings.Contains(v, "/") {
+		p, err := netip.ParsePrefix(v)
+		return p.Masked(), err
+	}
+	a, err := netip.ParseAddr(v)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }
 
 func splitList(v string) []string {

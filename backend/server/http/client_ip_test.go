@@ -2,11 +2,16 @@ package http
 
 import (
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 )
 
+// testTrusted: the pod network and the VPC vSwitches (ALB, nodes), as
+// TRUSTED_PROXY_CIDRS lists them in deploy/ack.
+var testTrusted = []netip.Prefix{netip.MustParsePrefix("10.244.0.0/16"), netip.MustParsePrefix("172.16.0.0/12")}
+
 func TestClientIPCannotBeSpoofed(t *testing.T) {
-	extract := ClientIPExtractor()
+	extract := ClientIPExtractor(testTrusted)
 	cases := []struct {
 		name, remote string
 		xff          []string
@@ -52,6 +57,21 @@ func TestClientIPCannotBeSpoofed(t *testing.T) {
 			name:   "no proxy header: the peer",
 			remote: "198.51.100.30:443",
 			want:   "198.51.100.30",
+		},
+		{
+			// H3: a host on the intranet that is not one of the proxies
+			// (another VPC network, an office VPN) reaches the api
+			// directly and claims to be someone else
+			name:   "untrusted private peer forges X-Forwarded-For",
+			remote: "192.168.10.50:40000",
+			xff:    []string{"203.0.113.77"},
+			want:   "192.168.10.50",
+		},
+		{
+			name:   "untrusted pod outside the pod network forges X-Forwarded-For",
+			remote: "10.1.2.3:40000",
+			xff:    []string{"198.51.100.99, 10.244.1.7"},
+			want:   "10.1.2.3",
 		},
 		{
 			name:   "IPv6 client",

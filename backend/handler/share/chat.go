@@ -9,9 +9,12 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/pkg/ratelimit"
+	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/usecase"
 )
 
@@ -34,6 +37,8 @@ func NewShareChatHandler(
 	authUsecase *usecase.AuthUsecase,
 	conversationUsecase *usecase.ConversationUsecase,
 	modelUsecase *usecase.ModelUsecase,
+	cache *cache.Cache,
+	config *config.Config,
 ) *ShareChatHandler {
 	h := &ShareChatHandler{
 		BaseHandler:         baseHandler,
@@ -57,11 +62,14 @@ func NewShareChatHandler(
 				return next(c)
 			}
 		})
-	share.POST("/message", h.ChatMessage, h.ShareAuthMiddleware.Authorize)
-	share.POST("/search", h.ChatSearch, h.ShareAuthMiddleware.Authorize)
-	share.POST("/completions", h.ChatCompletions)
-	share.POST("/widget", h.ChatWidget)
-	share.POST("/widget/search", h.WidgetSearch)
+	// every endpoint that runs retrieval / a model call is limited per
+	// client address (SHARE_CHAT_RATE_PER_MIN)
+	limit := ratelimit.NewChatLimiter(cache, config.HTTP.ShareChatPerMinute, h.logger).Middleware
+	share.POST("/message", h.ChatMessage, limit, h.ShareAuthMiddleware.Authorize)
+	share.POST("/search", h.ChatSearch, limit, h.ShareAuthMiddleware.Authorize)
+	share.POST("/completions", h.ChatCompletions, limit)
+	share.POST("/widget", h.ChatWidget, limit)
+	share.POST("/widget/search", h.WidgetSearch, limit)
 	share.POST("/feedback", h.FeedBack)
 	return h
 }

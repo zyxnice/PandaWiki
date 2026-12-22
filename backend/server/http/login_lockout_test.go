@@ -26,13 +26,13 @@ func TestLoginLockoutUsesRealClientIP(t *testing.T) {
 	limiter := ratelimit.NewRateLimiter(log.NewLogger(cfg), rdb)
 
 	e := echo.New()
-	e.IPExtractor = ClientIPExtractor()
+	e.IPExtractor = ClientIPExtractor(testTrusted)
 	e.POST("/login", func(c echo.Context) error {
 		ip := c.RealIP()
-		if locked, _ := limiter.CheckIPLocked(c.Request().Context(), ip); locked {
+		if locked, _, _ := limiter.CheckIPLocked(c.Request().Context(), ip); locked {
 			return c.String(http.StatusTooManyRequests, "locked")
 		}
-		limiter.LockAttempt(c.Request().Context(), ip) // wrong password every time
+		_ = limiter.LockAttempt(c.Request().Context(), ip) // wrong password every time
 		return c.String(http.StatusUnauthorized, "wrong")
 	})
 	attempt := func(forged, client string) int {

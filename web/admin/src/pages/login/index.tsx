@@ -1,4 +1,5 @@
 import { postApiV1UserLogin } from '@/request/User';
+import { V1LoginReq } from '@/request/types';
 import {
   getWecomLoginConfig,
   isWecomClient,
@@ -31,6 +32,21 @@ const WECOM_ERRORS: Record<string, string> = {
   disabled: '企业微信登录未配置',
 };
 
+// the backend answers with this code once the account has failed too
+// often: every further attempt needs a solved captcha
+const CAPTCHA_REQUIRED = 40029;
+
+type LoginBody = V1LoginReq & { captcha_token?: string };
+
+const solveCaptcha = async (): Promise<string> => {
+  const Cap = (await import('@cap.js/widget')).default;
+  const cap = new Cap({
+    apiEndpoint: `${window.__BASENAME__ || ''}/api/v1/user/login/captcha/`,
+  });
+  const solution = await cap.solve();
+  return solution.token;
+};
+
 // only same-origin paths are allowed as the post-login target
 const safeRedirect = (target: string | null) => {
   if (!target) return '/';
@@ -54,6 +70,13 @@ const Login = () => {
   const [wecomEnabled, setWecomEnabled] = useState(false);
   const [wecomLoading, setWecomLoading] = useState(false);
   const exchanged = useRef(false);
+  const needCaptcha = useRef(false);
+
+  useEffect(() => {
+    window.CAP_CUSTOM_WASM_URL =
+      window.location.origin +
+      `${window.__BASENAME__ || ''}/cap@0.0.6/cap_wasm.min.js`;
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -92,16 +115,30 @@ const Login = () => {
       .catch(() => setWecomLoading(false));
   };
 
-  const submit = () => {
-    postApiV1UserLogin({ account, password })
-      .then(res => {
-        localStorage.setItem('panda_wiki_token', res.token!);
-        navigate(redirect);
-        message.success('登录成功');
-      })
-      .finally(() => {
-        setLoading(false);
-      });
+  const submit = async () => {
+    try {
+      const body: LoginBody = { account, password };
+      if (needCaptcha.current) {
+        try {
+          body.captcha_token = await solveCaptcha();
+        } catch {
+          message.error('人机验证失败，请重试');
+          return;
+        }
+      }
+      const res = await postApiV1UserLogin(body);
+      needCaptcha.current = false;
+      localStorage.setItem('panda_wiki_token', res.token!);
+      navigate(redirect);
+      message.success('登录成功');
+    } catch (err) {
+      // the error message is shown by the request interceptor
+      if ((err as { code?: number })?.code === CAPTCHA_REQUIRED) {
+        needCaptcha.current = true;
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

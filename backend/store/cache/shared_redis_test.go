@@ -119,15 +119,20 @@ func (a *app) exercise() {
 
 	// admin login: five failures lock the IP, a success resets it
 	for range 5 {
-		a.limit.LockAttempt(ctx, testIP)
+		if err := a.limit.LockAttempt(ctx, testIP); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if locked, _ := a.limit.CheckIPLocked(ctx, testIP); !locked {
-		t.Fatal("IP not locked after 5 failed logins")
-	}
-	if err := a.limit.ResetLoginAttempts(ctx, testIP); err != nil {
+	if _, err := a.limit.RecordAccountFailure(ctx, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if locked, _ := a.limit.CheckIPLocked(ctx, testIP); locked {
+	if locked, _, _ := a.limit.CheckIPLocked(ctx, testIP); !locked {
+		t.Fatal("IP not locked after 5 failed logins")
+	}
+	if err := a.limit.ResetLoginAttempts(ctx, testIP, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if locked, _, _ := a.limit.CheckIPLocked(ctx, testIP); locked {
 		t.Fatal("IP still locked after reset")
 	}
 

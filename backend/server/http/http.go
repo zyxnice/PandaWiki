@@ -3,7 +3,9 @@ package http
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -65,7 +67,10 @@ func NewEcho(
 	e.HidePort = true
 
 	e.Binder = &MyBinder{}
-	e.IPExtractor = ClientIPExtractor()
+	e.IPExtractor = ClientIPExtractor(config.HTTP.TrustedProxyCIDRs)
+	if len(config.HTTP.TrustedProxyCIDRs) == 0 {
+		logger.Warn("TRUSTED_PROXY_CIDRS is empty: X-Forwarded-For is only believed from loopback; behind other proxies every client looks like the proxy (login limits and statistics then share one address)")
+	}
 
 	if os.Getenv("ENV") == "local" {
 		e.Debug = true
@@ -176,18 +181,25 @@ func (b *MyBinder) Bind(i interface{}, c echo.Context) (err error) {
 }
 
 // ClientIPExtractor returns the client address for c.RealIP() (login
-// lockout, statistics, comments, logs). Requests reach the api through
-// proxies on private addresses: ALB -> (NodePort) -> Caddy or the admin
-// nginx -> api. Each proxy appends the address it saw to X-Forwarded-For,
-// so the entry a client cannot forge is the right-most one that is not a
-// private, loopback or link-local address. Anything the client put into the
-// header itself sits further left and is ignored. Echo's default instead
-// takes the left-most entry, which lets a client pick its own "IP" and get
-// around the login lockout.
-func ClientIPExtractor() echo.IPExtractor {
-	return echo.ExtractIPFromXFFHeader(
+// limits, chat rate limits, statistics, comments, logs). X-Forwarded-For
+// is believed only as far as it was written by proxies in trusted (from
+// TRUSTED_PROXY_CIDRS, plus loopback): walking from the right, the first
+// address outside trusted is the client. A peer outside trusted is the
+// client itself, whatever headers it sent. Private networks as such are
+// not trusted: any pod or host in the VPC could otherwise claim to be
+// anyone.
+func ClientIPExtractor(trusted []netip.Prefix) echo.IPExtractor {
+	opts := []echo.TrustOption{
 		echo.TrustLoopback(true),
-		echo.TrustLinkLocal(true),
-		echo.TrustPrivateNet(true),
-	)
+		echo.TrustLinkLocal(false),
+		echo.TrustPrivateNet(false),
+	}
+	for _, p := range trusted {
+		opts = append(opts, echo.TrustIPRange(prefixToIPNet(p)))
+	}
+	return echo.ExtractIPFromXFFHeader(opts...)
+}
+
+func prefixToIPNet(p netip.Prefix) *net.IPNet {
+	return &net.IPNet{IP: p.Addr().AsSlice(), Mask: net.CIDRMask(p.Bits(), p.Addr().BitLen())}
 }

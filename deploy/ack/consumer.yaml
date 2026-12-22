@@ -19,7 +19,7 @@ spec:
           env:
             # DB_DRIVER=mysql (default): MYSQL_DSN is required, so a missing key
             # fails the Pod (CreateContainerConfigError) instead of starting
-            # half-configured. components/postgres flips both.
+            # half-configured.
             - {name: MYSQL_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: MYSQL_DSN, optional: false}}}
             - {name: PG_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: PG_DSN, optional: true}}}
             - {name: S3_ACCESS_KEY, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: S3_ACCESS_KEY}}}

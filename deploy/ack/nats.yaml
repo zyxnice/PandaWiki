@@ -1,10 +1,15 @@
+# NATS JetStream for the vector / summary task queue and the crawler. On
+# emptyDir: a restart loses queued messages, which is acceptable because the
+# consumer re-enqueues every document that is not indexed yet when it starts
+# (README 9). Not exposed.
 apiVersion: apps/v1
-kind: StatefulSet
+kind: Deployment
 metadata:
   name: panda-wiki-nats
+  labels: {app: panda-wiki-nats}
 spec:
-  serviceName: panda-wiki-nats
   replicas: 1
+  strategy: {type: Recreate}
   selector:
     matchLabels: {app: panda-wiki-nats}
   template:
@@ -27,12 +32,8 @@ spec:
             limits: {memory: 512Mi}
           volumeMounts:
             - {name: data, mountPath: /data}
-  volumeClaimTemplates:
-    - metadata: {name: data}
-      spec:
-        accessModes: [ReadWriteOnce]
-        storageClassName: alicloud-disk-topology-alltype
-        resources: {requests: {storage: 20Gi}}
+      volumes:
+        - {name: data, emptyDir: {sizeLimit: 2Gi}}
 ---
 apiVersion: v1
 kind: Service

@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 
 fail() { echo "FAIL [$1]: $2" >&2; exit 1; }
 
-for variant in base redis postgres redis+postgres; do
+for variant in base redis; do
   dir="$work/$variant"
   cp -R "$here" "$dir"
   if [ "$variant" != base ]; then
@@ -31,6 +31,24 @@ for variant in base redis postgres redis+postgres; do
   optional_of() { grep -A2 "key: $1\$" "$out" | awk '/optional:/{print $2}' | sort -u | tr '\n' ' '; }
   [ "$(grep -c "key: MYSQL_DSN\$" "$out")" = 2 ] || fail "$variant" "MYSQL_DSN must be in exactly api and consumer"
 
+  # no cloud disks: nothing may claim a PersistentVolume
+  if grep -qE 'kind: PersistentVolumeClaim|volumeClaimTemplates|persistentVolumeClaim:' "$out"; then
+    fail "$variant" "PersistentVolumeClaim found"
+  fi
+  # raglite, qdrant and an in-cluster PostgreSQL are gone
+  if grep -qiE 'raglite|qdrant|postgres' "$out"; then
+    fail "$variant" "raglite / qdrant / postgres still referenced: $(grep -niE 'raglite|qdrant|postgres' "$out" | head -3)"
+  fi
+  grep -q 'RAG_PROVIDER: builtin' "$out" || fail "$variant" "RAG_PROVIDER is not builtin"
+  grep -q 'DB_DRIVER: mysql' "$out" || fail "$variant" "DB_DRIVER is not mysql"
+  # MinIO and NATS keep their data on emptyDir
+  for app in panda-wiki-minio panda-wiki-nats; do
+    kustomize build "$dir" | awk -v app="$app" 'BEGIN{RS="---"} $0 ~ "kind: Deployment" && $0 ~ "name: "app"\n" {print}' | grep -q 'emptyDir' \
+      || fail "$variant" "$app must be a Deployment on emptyDir"
+  done
+  # the admin console is not limited to source IPs by default (README 6)
+  if grep -q 'SourceIp' "$out"; then fail "$variant" "admin SourceIp allow list must be opt-in"; fi
+
   case "$variant" in
     *redis*)
       grep -q 'REDIS_ADDR: panda-wiki-redis:6379' "$out" || fail "$variant" "REDIS_ADDR not switched"
@@ -41,22 +59,10 @@ for variant in base redis postgres redis+postgres; do
       grep -q 'REDIS_ADDR: r-CHANGE_ME' "$out" || fail "$variant" "REDIS_ADDR should point at the external Redis"
       ;;
   esac
-  case "$variant" in
-    *postgres*)
-      grep -q 'RDS_HOST: panda-wiki-postgres' "$out" || fail "$variant" "RDS_HOST not switched"
-      grep -q 'postgres-zhparser@sha256:' "$out" || fail "$variant" "postgres image not pinned by digest"
-      grep -q 'kind: CronJob' "$out" || fail "$variant" "backup CronJob missing"
-      grep -q 'DB_DRIVER: postgres' "$out" || fail "$variant" "DB_DRIVER not switched to postgres"
-      [ "$(optional_of PG_DSN)" = "false " ] || fail "$variant" "postgres: PG_DSN must be required, got optional=$(optional_of PG_DSN)"
-      [ "$(optional_of MYSQL_DSN)" = "true " ] || fail "$variant" "postgres: MYSQL_DSN must be optional"
-      ;;
-    *)
-      if grep -q 'name: panda-wiki-postgres$' "$out"; then fail "$variant" "in-cluster postgres deployed by default"; fi
-      grep -q 'DB_DRIVER: mysql' "$out" || fail "$variant" "DB_DRIVER should default to mysql"
-      grep -q 'MYSQL_DATABASE: pandawiki' "$out" || fail "$variant" "MYSQL_DATABASE missing"
-      [ "$(optional_of MYSQL_DSN)" = "false " ] || fail "$variant" "mysql: MYSQL_DSN must be required, got optional=$(optional_of MYSQL_DSN)"
-      [ "$(optional_of PG_DSN)" = "true " ] || fail "$variant" "mysql: PG_DSN must be optional"
-      ;;
-  esac
+  # the business database is MySQL (built-in retrieval requires it)
+  grep -q 'DB_DRIVER: mysql' "$out" || fail "$variant" "DB_DRIVER should default to mysql"
+  grep -q 'MYSQL_DATABASE: pandawiki' "$out" || fail "$variant" "MYSQL_DATABASE missing"
+  [ "$(optional_of MYSQL_DSN)" = "false " ] || fail "$variant" "mysql: MYSQL_DSN must be required, got optional=$(optional_of MYSQL_DSN)"
+  [ "$(optional_of PG_DSN)" = "true " ] || fail "$variant" "mysql: PG_DSN must be optional"
   echo "ok: $variant"
 done

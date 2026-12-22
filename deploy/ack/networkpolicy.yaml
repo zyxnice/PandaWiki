@@ -79,21 +79,6 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-raglite
-spec:
-  podSelector:
-    matchLabels: {app: panda-wiki-raglite}
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector: {matchLabels: {app: panda-wiki-api}}
-        - podSelector: {matchLabels: {app: panda-wiki-consumer}}
-      ports:
-        - {port: 5050, protocol: TCP}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: allow-crawler
 spec:
   podSelector:
@@ -109,21 +94,6 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-qdrant
-spec:
-  podSelector:
-    matchLabels: {app: panda-wiki-qdrant}
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector: {matchLabels: {app: panda-wiki-raglite}}
-      ports:
-        - {port: 6333, protocol: TCP}
-        - {port: 6334, protocol: TCP}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: allow-minio
 spec:
   podSelector:
@@ -131,7 +101,6 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
-        - podSelector: {matchLabels: {app: panda-wiki-raglite}}
         - podSelector: {matchLabels: {app: panda-wiki-crawler}}
       ports:
         - {port: 9000, protocol: TCP}
@@ -148,7 +117,6 @@ spec:
     - from:
         - podSelector: {matchLabels: {app: panda-wiki-api}}
         - podSelector: {matchLabels: {app: panda-wiki-consumer}}
-        - podSelector: {matchLabels: {app: panda-wiki-raglite}}
         - podSelector: {matchLabels: {app: panda-wiki-crawler}}
       ports:
         - {port: 4222, protocol: TCP}

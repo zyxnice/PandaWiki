@@ -44,9 +44,14 @@ jobs:
         with:
           go-version: '1.24.3'
           cache-dependency-path: 'backend/go.sum'
-      - name: Unit tests (storage / upstream / crawler auth / wecom sso / shared redis on miniredis)
+      - name: Unit tests (storage / upstream / crawler auth / wecom sso / shared redis on miniredis / built-in retrieval)
         working-directory: backend
-        run: go test ./config ./store/s3 ./store/cache/... ./store/pg ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./repo/pg ./server/http ./utils ./domain
+        run: go test -race ./config ./store/s3 ./store/cache/... ./store/pg ./store/rag/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./repo/pg ./server/http ./utils ./domain
+      - name: NATS on emptyDir (server replaced by one with an empty store; producer re-creates streams, consumer exits to re-subscribe)
+        working-directory: backend
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/nats-io/nats-server/v2@v2.11.3
+          PW_IT_NATS_SERVER="$RUNNER_TEMP/bin/nats-server" go test -count=1 -tags integration ./mq/nats -run Integration -v
 
   redis-integration:
     runs-on: ubuntu-latest
@@ -173,6 +178,11 @@ jobs:
           set -o pipefail
           PW_LOAD_RATE=200 go test -count=1 -timeout 20m -tags "integration loadtest" ./repo/pg -run LoadMySQL -v 2>&1 | grep -v 'SLOW SQL' | grep -v '^\[' | grep -v '^$'
           PW_LOAD_RATE=0   go test -count=1 -timeout 20m -tags "integration loadtest" ./repo/pg -run LoadMySQL -v 2>&1 | grep -v 'SLOW SQL' | grep -v '^\[' | grep -v '^$'
+      - name: Built-in retrieval (chunks/vectors in MySQL, mock embedding API, Chinese QA, permissions, two processes)
+        working-directory: backend
+        env:
+          PW_IT_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
+        run: go test -count=1 -p 1 -tags integration ./store/rag/builtin -run Integration -v
 
   build:
     needs: [test, pg-integration, mysql-integration, redis-integration]

@@ -29,3 +29,10 @@ export const DocWidth = {
     value: 720,
   },
 };
+
+/**
+ * Source code of this front end, linked in the footer (AGPL-3.0 section 13).
+ * Deployments of a modified build set SOURCE_CODE_URL (read by the server at
+ * runtime) to where that source is published; an empty value keeps this default.
+ */
+export const DEFAULT_SOURCE_CODE_URL = 'https://github.com/zyxnice/PandaWiki';

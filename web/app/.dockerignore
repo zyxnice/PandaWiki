@@ -1,0 +1,6 @@
+# The image only packages the output of `pnpm build` (see Dockerfile); keep
+# sources, .env files, node_modules and the build cache out of the context.
+*
+!public
+!dist/standalone
+!dist/static

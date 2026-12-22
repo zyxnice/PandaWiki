@@ -18,7 +18,7 @@ export const FooterProvider = ({
   isDocPage?: boolean;
   isWelcomePage?: boolean;
 }) => {
-  const { mobile = false, catalogWidth, kbDetail } = useStore();
+  const { mobile = false, catalogWidth, kbDetail, sourceCodeUrl } = useStore();
   const basePath = useBasePath();
   const docWidth = useMemo(() => {
     if (isWelcomePage) return 'full';
@@ -33,7 +33,7 @@ export const FooterProvider = ({
       catalogWidth={catalogWidth}
       showBrand={showBrand}
       isDocPage={isDocPage}
-      logo='https://release.baizhi.cloud/panda-wiki/icon.png'
+      sourceCodeUrl={sourceCodeUrl}
       docWidth={docWidth}
       footerSetting={
         footerSetting
@@ -61,7 +61,7 @@ export const WelcomeFooter = ({
 }: {
   showBrand?: boolean;
 }) => {
-  const { mobile = false, catalogWidth, kbDetail } = useStore();
+  const { mobile = false, catalogWidth, kbDetail, sourceCodeUrl } = useStore();
   const basePath = useBasePath();
   const footerSetting = kbDetail?.settings?.footer_settings;
   const customStyle = kbDetail?.settings?.web_app_custom_style;
@@ -71,7 +71,7 @@ export const WelcomeFooter = ({
       catalogWidth={catalogWidth}
       showBrand={showBrand}
       isDocPage={false}
-      logo='https://release.baizhi.cloud/panda-wiki/icon.png'
+      sourceCodeUrl={sourceCodeUrl}
       docWidth='full'
       footerSetting={
         footerSetting

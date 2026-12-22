@@ -45,6 +45,8 @@ interface StoreContextType {
   setSelectedNavId?: Dispatch<SetStateAction<string | undefined>>;
   /** 各栏目对应的文档列表 nav_id -> NodeListItem[] */
   navDataMap?: Record<string, NodeListItem[]>;
+  /** 页脚“源代码”链接地址（AGPL-3.0 第 13 条），由根 layout 从 SOURCE_CODE_URL 读取 */
+  sourceCodeUrl?: string;
 }
 
 export const StoreContext = createContext<StoreContextType | undefined>(
@@ -75,6 +77,7 @@ export default function StoreProvider({
     navList: initialNavList = context.navList || [],
     selectedNavId: initialSelectedNavId = context.selectedNavId,
     navDataMap: initialNavDataMap = context.navDataMap || {},
+    sourceCodeUrl = context.sourceCodeUrl,
   } = props;
 
   const NAV_ID_STORAGE_KEY = 'panda-wiki-selected-nav-id';
@@ -196,6 +199,7 @@ export default function StoreProvider({
         selectedNavId,
         setSelectedNavId,
         navDataMap,
+        sourceCodeUrl,
       }}
     >
       {children}

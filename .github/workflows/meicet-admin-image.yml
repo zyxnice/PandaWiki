@@ -65,8 +65,13 @@ jobs:
       - name: Lint changed admin files
         working-directory: web/admin
         run: |
-          pnpm exec eslint src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx
-          pnpm exec prettier --check src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx
+          files="src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx src/App.tsx src/request/httpError.ts src/request/license.ts src/components/Sidebar/AuthTypeModal.tsx src/pages/document/editor/history/index.tsx"
+          pnpm exec eslint $files
+          pnpm exec prettier --check $files tests/*.mjs
+
+      - name: Test request error toasts
+        working-directory: web/admin
+        run: pnpm test
 
       - name: Build admin (tsc + vite)
         working-directory: web/admin

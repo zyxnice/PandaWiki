@@ -1,10 +1,8 @@
 package middleware
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -145,7 +143,17 @@ func (m *JWTMiddleware) ValidateUserRole(role consts.UserRole) echo.MiddlewareFu
 	}
 }
 
+// ValidateKBUserPerm checks perm on the knowledge base in the request's
+// kb_id field (see ValidateKBUserPermField).
 func (m *JWTMiddleware) ValidateKBUserPerm(perm consts.UserKBPermission) echo.MiddlewareFunc {
+	return m.ValidateKBUserPermField(perm, KBFieldKBID)
+}
+
+// ValidateKBUserPermField checks perm on the knowledge base in the request
+// field the route's handler reads it from. The id is read with ResolveKBID:
+// a request without exactly one unambiguous id is rejected, never let
+// through.
+func (m *JWTMiddleware) ValidateKBUserPermField(perm consts.UserKBPermission, field string) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			authInfo := domain.GetAuthInfoFromCtx(c.Request().Context())
@@ -156,7 +164,19 @@ func (m *JWTMiddleware) ValidateKBUserPerm(perm consts.UserKBPermission) echo.Mi
 				})
 			}
 
-			kbId, _ := GetKbID(c)
+			kbId, err := ResolveKBID(c, field)
+			if err != nil {
+				status := http.StatusBadRequest
+				var kbErr *kbIDError
+				if errors.As(err, &kbErr) {
+					status = kbErr.status
+				}
+				return c.JSON(status, domain.PWResponse{
+					Success: false,
+					Message: err.Error(),
+				})
+			}
+			c.Set(CtxKeyKBID, kbId)
 
 			if authInfo.IsToken {
 
@@ -237,49 +257,4 @@ func (m *JWTMiddleware) MustGetUserID(c echo.Context) (string, bool) {
 	}
 	id, ok := claims["id"].(string)
 	return id, ok
-}
-
-func GetKbID(c echo.Context) (string, error) {
-	switch c.Request().Method {
-	case http.MethodGet, http.MethodDelete:
-		var kbId string
-		if strings.Contains(c.Request().URL.Path, "knowledge_base") {
-			kbId = c.QueryParam("id")
-			if kbId != "" {
-				return kbId, nil
-			}
-		}
-
-		kbId = c.QueryParam("kb_id")
-		if kbId != "" {
-			return kbId, nil
-		}
-
-		return "", nil
-
-	case http.MethodPost, http.MethodPatch, http.MethodPut:
-
-		bodyBytes, err := io.ReadAll(c.Request().Body)
-		if err != nil {
-			return "", err
-		}
-
-		c.Request().Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
-
-		var m map[string]interface{}
-		if err := json.Unmarshal(bodyBytes, &m); err == nil {
-			if strings.Contains(c.Request().URL.Path, "knowledge_base") {
-				if id, exists := m["id"].(string); exists && id != "" {
-					return id, nil
-				}
-			}
-
-			if id, exists := m["kb_id"].(string); exists && id != "" {
-				return id, nil
-			}
-		}
-		return "", nil
-	default:
-		return "", nil
-	}
 }

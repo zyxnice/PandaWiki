@@ -227,9 +227,13 @@ func (r *RateLimiter) Reserve(ctx context.Context, ip, account string, captchaVe
 		n, _ := res[1].(int64)
 		*s.out = n
 		if added == 0 {
-			// refused here: take back what earlier counters added
+			// refused here: take back what earlier counters added, also
+			// if the request has been cancelled meanwhile
 			a.refused = true
-			if err := a.takeBack(ctx); err != nil {
+			tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			err := a.takeBack(tctx)
+			cancel()
+			if err != nil {
 				r.logger.Error("take back refused login attempt failed", log.Error(err))
 			}
 			return a, nil

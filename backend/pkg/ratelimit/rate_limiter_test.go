@@ -3,10 +3,12 @@ package ratelimit
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/log"
@@ -245,5 +247,59 @@ func TestTakeBackAfterResetLeavesNewCount(t *testing.T) {
 				t.Fatalf("account count %q, want 3", n)
 			}
 		})
+	}
+}
+
+// cancelAfter cancels the request right after a command on a key with the
+// given part has been answered.
+type cancelAfter struct {
+	part   string
+	cancel context.CancelFunc
+}
+
+func (h cancelAfter) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h cancelAfter) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+func (h cancelAfter) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		err := next(ctx, cmd)
+		for _, arg := range cmd.Args() {
+			if s, ok := arg.(string); ok && strings.Contains(s, h.part) {
+				h.cancel()
+			}
+		}
+		return err
+	}
+}
+
+// When a later counter refuses the attempt after the request was
+// cancelled, what the earlier counters added is still taken back.
+func TestRefusedTakeBackSurvivesCancel(t *testing.T) {
+	r, mr := newTestLimiter(t)
+	const ip = "198.51.100.50"
+	for _, acct := range []string{"a", "b", "c"} {
+		fail(t, r, ip, acct, false)
+	}
+	before := mr.HGet("pandawiki:"+ipFailuresKey(ip), "n")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.cache.AddHook(cancelAfter{part: "login_try_ip_accts:", cancel: cancel})
+	a, err := r.Reserve(ctx, ip, "someone", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Refused() {
+		t.Fatal("4th account from the address not refused")
+	}
+	if ctx.Err() == nil {
+		t.Fatal("request not cancelled by the hook")
+	}
+	if mr.Exists("pandawiki:" + accountKey("someone")) {
+		t.Fatal("account count of the refused attempt not taken back")
+	}
+	if after := mr.HGet("pandawiki:"+ipFailuresKey(ip), "n"); after != before {
+		t.Fatalf("address total %s -> %s: refused attempt not taken back", before, after)
 	}
 }

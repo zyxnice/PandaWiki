@@ -116,6 +116,10 @@ func (cache *Cache) HIncrBy(ctx context.Context, key, field string, incr int64) 
 	return cache.client.HIncrBy(ctx, cache.Key(key), field, incr)
 }
 
+// AddHook adds a go-redis hook (instrumentation, tests). Hooks see the
+// commands with their prefixed keys.
+func (cache *Cache) AddHook(h redis.Hook) { cache.client.AddHook(h) }
+
 // RunScript runs a Lua script on one key (prefixed like every other key;
 // one key per script keeps it valid on cluster-mode Redis). Redis 5.0 has
 // EVAL/EVALSHA.

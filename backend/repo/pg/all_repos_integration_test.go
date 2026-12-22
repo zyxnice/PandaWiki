@@ -383,6 +383,26 @@ func TestIntegrationAllRepos(t *testing.T) {
 		if ok := mustRet[bool](t)(nodes.IsLatestNodeRelease(ctx, docA, relIDs2[0])); !ok {
 			t.Fatal("is latest")
 		}
+		// newest release per document (folders excluded), paged by node_id
+		var pages [][]*domain.NodeRelease
+		for after := ""; ; {
+			page := mustRet[[]*domain.NodeRelease](t)(nodes.ListLatestDocumentReleases(ctx, kbID, after, 1))
+			if len(page) == 0 {
+				break
+			}
+			pages = append(pages, page)
+			after = page[len(page)-1].NodeID
+		}
+		latestByNode := map[string]string{}
+		for _, p := range pages {
+			if len(p) != 1 {
+				t.Fatalf("page size %d", len(p))
+			}
+			latestByNode[p[0].NodeID] = p[0].ID
+		}
+		if len(pages) != 2 || latestByNode[docA] != relIDs2[0] || latestByNode[docB] != relIDs[2] {
+			t.Fatalf("latest document releases: %v", latestByNode)
+		}
 		must(t, nodes.UpdateNodeReleaseDocID(ctx, relIDs2[0], "doc-a2-"+e.tag))
 		must(t, nodes.UpdateNodeReleaseDocID(ctx, relByNode[folder], "doc-f-"+e.tag))
 		must(t, nodes.UpdateNodeReleaseDocID(ctx, relByNode[docA], "doc-"+e.tag+"-a"))

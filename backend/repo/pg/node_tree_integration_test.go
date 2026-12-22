@@ -184,9 +184,9 @@ func TestIntegrationNodeTreeExistingLoop(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		got := f.repo.collectAllChildNodeIDs(f.db.DB, f.kb, []string{x, self})
-		if len(got) != 4 {
-			t.Errorf("subtree of the loop: %v, want x, y, child and self", got)
+		got, err := f.repo.collectAllChildNodeIDs(f.db.DB, f.kb, []string{x, self})
+		if err != nil || len(got) != 4 {
+			t.Errorf("subtree of the loop: %v (%v), want x, y, child and self", got, err)
 		}
 		// moving into a subtree whose ancestors loop is refused
 		wantInvalidParent(t, "move under a looping ancestor", f.repo.MoveNodeBetween(ctx, other, child, "", "", f.kb))

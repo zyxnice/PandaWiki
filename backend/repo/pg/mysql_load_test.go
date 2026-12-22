@@ -93,7 +93,7 @@ func TestLoadMySQL(t *testing.T) {
 	duration := time.Duration(envInt("PW_LOAD_SECONDS", 30)) * time.Second
 	rate := envInt("PW_LOAD_RATE", 0) // business operations per second; 0 = as fast as the pool allows
 
-	db, err := pg.NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn}})
+	db, err := pg.NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn, MySQLDatabase: mysqlDatabaseOf(t, dsn)}})
 	if err != nil {
 		t.Fatal(err)
 	}

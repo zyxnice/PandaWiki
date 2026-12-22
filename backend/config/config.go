@@ -161,6 +161,10 @@ type DBConfig struct {
 	// user:pass@tcp(host:3306)/pandawiki. charset, parseTime, loc and
 	// time_zone are forced by the application.
 	MySQLDSN string `mapstructure:"mysql_dsn"`
+	// MySQLDatabase is the database PandaWiki expects to own (env
+	// MYSQL_DATABASE). Startup is refused when the DSN connects to any other
+	// database, so a DSN copied from another service cannot touch its data.
+	MySQLDatabase string `mapstructure:"mysql_database"`
 	// MaxOpenConns / MaxIdleConns bound the connection pool per process.
 	// Only used by mysql (defaults 10 / 2); postgres keeps the upstream pool.
 	MaxOpenConns int `mapstructure:"max_open_conns"`
@@ -382,6 +386,9 @@ func overrideWithEnv(c *Config) error {
 	if env := os.Getenv("MYSQL_DSN"); env != "" {
 		c.DB.MySQLDSN = env
 	}
+	if env := strings.TrimSpace(os.Getenv("MYSQL_DATABASE")); env != "" {
+		c.DB.MySQLDatabase = env
+	}
 	intEnv := func(key string, dst *int) {
 		env := strings.TrimSpace(os.Getenv(key))
 		if env == "" {
@@ -403,6 +410,9 @@ func overrideWithEnv(c *Config) error {
 	case DBDriverMySQL:
 		if c.DB.MySQLDSN == "" {
 			errs = append(errs, errors.New("DB_DRIVER=mysql requires MYSQL_DSN"))
+		}
+		if c.DB.MySQLDatabase == "" {
+			errs = append(errs, errors.New("DB_DRIVER=mysql requires MYSQL_DATABASE (the database PandaWiki owns)"))
 		}
 	default:
 		errs = append(errs, fmt.Errorf("invalid DB_DRIVER=%q: use postgres or mysql", c.DB.Driver))

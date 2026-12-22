@@ -17,13 +17,24 @@ import (
 	"github.com/chaitin/panda-wiki/config"
 )
 
-// PW_IT_MYSQL_DSN=user:pass@tcp(host:3306)/db go test -tags integration ./store/pg -run MySQL
-func openMySQL(t *testing.T) *sql.DB {
+//	PW_IT_MYSQL_DSN=user:pass@tcp(host:3306)/db PW_IT_MYSQL_ADMIN_DSN=root:...@tcp(host:3306)/ \
+//	  go test -tags integration ./store/pg -run MySQL
+func itMySQLDSN(t *testing.T) (raw, dbName string) {
 	t.Helper()
-	raw := os.Getenv("PW_IT_MYSQL_DSN")
+	raw = os.Getenv("PW_IT_MYSQL_DSN")
 	if raw == "" {
 		t.Skip("PW_IT_MYSQL_DSN not set")
 	}
+	cfg, err := mysqldriver.ParseDSN(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, cfg.DBName
+}
+
+func openMySQL(t *testing.T) *sql.DB {
+	t.Helper()
+	raw, _ := itMySQLDSN(t)
 	dsn, err := mysqlDSN(raw, defaultMySQLQueryTimeout)
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +47,12 @@ func openMySQL(t *testing.T) *sql.DB {
 	return db
 }
 
+func mysqlTestConfig(raw, dbName string, timeoutSeconds int) *config.Config {
+	return &config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: raw, MySQLDatabase: dbName, QueryTimeoutSeconds: timeoutSeconds}}
+}
+
 func TestIntegrationMySQLMigrateConcurrentAndRerun(t *testing.T) {
+	raw, dbName := itMySQLDSN(t)
 	db := openMySQL(t)
 	ctx := context.Background()
 
@@ -47,7 +63,7 @@ func TestIntegrationMySQLMigrateConcurrentAndRerun(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- MigrateMySQL(ctx, db)
+			errs <- setupMySQL(ctx, raw, dbName)
 		}()
 	}
 	wg.Wait()
@@ -91,25 +107,22 @@ func TestIntegrationMySQLMigrateConcurrentAndRerun(t *testing.T) {
 		_, _ = db.Exec("DROP TABLE IF EXISTS pw_it_half")
 		_, _ = db.Exec("DELETE FROM " + mysqlMigrationTable + " WHERE version = 99001")
 	})
-	if err := migrateMySQL(ctx, db, bad); err == nil {
+	if err := runMySQLSetup(ctx, raw, dbName, bad, nil); err == nil {
 		t.Fatal("expected failure")
 	}
 	bad[0].statements[3] = "ALTER TABLE pw_it_half ADD COLUMN b INT"
-	if err := migrateMySQL(ctx, db, bad); err != nil {
+	if err := runMySQLSetup(ctx, raw, dbName, bad, nil); err != nil {
 		t.Fatalf("re-run after partial failure: %v", err)
 	}
-	if err := migrateMySQL(ctx, db, bad); err != nil {
+	if err := runMySQLSetup(ctx, raw, dbName, bad, nil); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func newMySQLGorm(t *testing.T, timeoutSeconds int) *DB {
 	t.Helper()
-	raw := os.Getenv("PW_IT_MYSQL_DSN")
-	if raw == "" {
-		t.Skip("PW_IT_MYSQL_DSN not set")
-	}
-	db, err := NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: raw, QueryTimeoutSeconds: timeoutSeconds}})
+	raw, dbName := itMySQLDSN(t)
+	db, err := NewDB(mysqlTestConfig(raw, dbName, timeoutSeconds))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +221,7 @@ func TestIntegrationMySQLStatementTimeout(t *testing.T) {
 // An unreachable database fails start-up quickly instead of retrying forever.
 func TestMySQLUnreachableFailsFast(t *testing.T) {
 	start := time.Now()
-	_, err := NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: "pw:pw@tcp(127.0.0.1:1)/pw"}})
+	_, err := NewDB(mysqlTestConfig("pw:pw@tcp(127.0.0.1:1)/pw", "pw", 0))
 	if err == nil {
 		t.Fatal("expected an error")
 	}

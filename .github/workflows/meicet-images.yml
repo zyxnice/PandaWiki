@@ -139,15 +139,18 @@ jobs:
             sleep 2
           done
           docker exec mysql mysql -upw -ppw -e "SELECT VERSION(), @@GLOBAL.sql_mode, @@lower_case_table_names, @@collation_server; SHOW GRANTS" pandawiki
-      - name: Migrations (concurrent, re-run), strict mode, timeouts
+      - name: Start-up safety (foreign database, ownership marker, schema drift, lock wait), migrations, strict mode, timeouts
         working-directory: backend
         env:
           PW_IT_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
-        run: go test -count=1 -tags integration ./store/pg -v
+          # creates and drops throw-away pw_it_* databases on this CI instance
+          PW_IT_MYSQL_ADMIN_DSN: root:rootpw@tcp(127.0.0.1:3306)/
+        run: go test -count=1 -p 1 -tags integration ./store/pg ./cmd/api ./cmd/migrate -v
       - name: Every repo method + end-to-end flow
         working-directory: backend
         env:
           PW_IT_MYSQL_DSN: pw:pw@tcp(127.0.0.1:3306)/pandawiki
+          PW_IT_MYSQL_ADMIN_DSN: root:rootpw@tcp(127.0.0.1:3306)/
         run: go test -count=1 -p 1 -tags integration ./repo/pg ./usecase -run Integration -v
       - name: Load test (realistic 200 ops/s, then saturating the 10-connection pool)
         working-directory: backend

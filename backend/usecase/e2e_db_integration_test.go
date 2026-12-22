@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
+
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
@@ -37,7 +39,7 @@ import (
 func newE2EDB(t *testing.T) *pg.DB {
 	t.Helper()
 	if dsn := os.Getenv("PW_IT_MYSQL_DSN"); dsn != "" {
-		db, err := pg.NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn}})
+		db, err := pg.NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn, MySQLDatabase: mysqlDatabaseOf(t, dsn)}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,4 +231,15 @@ func TestIntegrationE2EBusinessFlow(t *testing.T) {
 	if _, err := kbRepo.GetKnowledgeBaseByID(ctx, kb.ID); err == nil {
 		t.Fatal("knowledge base still exists")
 	}
+}
+
+// mysqlDatabaseOf is the database named in dsn; the application requires it
+// explicitly as MYSQL_DATABASE.
+func mysqlDatabaseOf(t testing.TB, dsn string) string {
+	t.Helper()
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.DBName
 }

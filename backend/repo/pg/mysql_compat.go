@@ -8,6 +8,7 @@ import (
 
 	"github.com/samber/lo"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/chaitin/panda-wiki/domain"
 )
@@ -65,6 +66,11 @@ func (r *NodeRepository) findWithContentSearch(ctx context.Context, query *gorm.
 //
 // cols are plain node_releases column names; scope adds conditions on
 // unqualified node_releases columns.
+//
+// node_releases.updated_at is NOT NULL on MySQL, so the NULL-first ordering
+// of PostgreSQL's DESC never comes into play. Releases of one node that share
+// the same updated_at (to the microsecond) are a tie that DISTINCT ON leaves
+// undefined; here the one with the smallest id wins, deterministically.
 func latestNodeReleasesMySQL(tx *gorm.DB, cols []string, scope func(*gorm.DB) *gorm.DB) ([]*domain.NodeRelease, error) {
 	db := tx.Session(&gorm.Session{NewDB: true})
 	latest := scope(db.Model(&domain.NodeRelease{})).
@@ -76,13 +82,13 @@ func latestNodeReleasesMySQL(tx *gorm.DB, cols []string, scope func(*gorm.DB) *g
 	}
 	var rows []*domain.NodeRelease
 	if err := db.Table("node_releases AS nr").
-		Joins("JOIN (?) AS latest ON latest.node_id = nr.node_id AND nr.updated_at <=> latest.max_updated_at", latest).
+		Joins("JOIN (?) AS latest ON latest.node_id = nr.node_id AND nr.updated_at = latest.max_updated_at", latest).
 		Select(strings.Join(qualified, ", ")).
 		Order("nr.node_id, nr.id").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	// several releases of one node can share updated_at; keep one
+	// ties on updated_at: rows are ordered by id, keep the first per node
 	return lo.UniqBy(rows, func(nr *domain.NodeRelease) string { return nr.NodeID }), nil
 }
 
@@ -196,13 +202,20 @@ func nodePathsMySQL(ctx context.Context, db *gorm.DB, docIDs []string) (map[stri
 	return result, nil
 }
 
-// deleteNodesReturningDocIDsMySQL replaces DELETE ... RETURNING doc_id: it
-// reads the doc_ids first and deletes in small batches.
+// deleteReturningDocIDsMySQL replaces DELETE ... RETURNING doc_id: it reads
+// the doc_ids and deletes in small batches. tx must be a transaction. The read
+// is a locking read (FOR UPDATE): under REPEATABLE READ a plain SELECT sees
+// the transaction's snapshot while DELETE sees the latest committed rows, so a
+// row committed by another transaction in between would be deleted without
+// its doc_id being returned (and its RAG document would be orphaned).
+// FOR UPDATE reads the latest rows and locks them (plus the gaps) until the
+// DELETE.
 func deleteReturningDocIDsMySQL(tx *gorm.DB, model any, column string, ids []string, scope func(*gorm.DB) *gorm.DB) ([]string, error) {
 	var docIDs []string
 	for _, chunk := range lo.Chunk(ids, mysqlBatchSize) {
 		var got []string
-		if err := scope(tx.Model(model)).Where(column+" IN ?", chunk).Pluck("doc_id", &got).Error; err != nil {
+		if err := scope(tx.Model(model)).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Where(column+" IN ?", chunk).Pluck("doc_id", &got).Error; err != nil {
 			return nil, err
 		}
 		docIDs = append(docIDs, got...)

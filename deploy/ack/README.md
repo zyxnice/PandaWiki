@@ -83,15 +83,29 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    ```
    不需要 SUPER、`CREATE DATABASE`，也不需要改任何全局参数。实例的 `sql_mode`、`collation_server`、`time_zone` 不用动：PandaWiki 在每个连接上按会话设置严格模式、`time_zone='+00:00'`、`max_execution_time`、`innodb_lock_wait_timeout=10`；所有表显式用 `utf8mb4_bin`，ID、token、userid 等标识列用 `VARBINARY`，匹配规则和 PostgreSQL 一致（区分大小写，也不忽略尾部空格）。代码里没有跨库访问。
 2. 白名单加上 ACK 的 Pod 网段或 vSwitch 网段。
-3. 把 DSN 填进 Secret 的 `MYSQL_DSN`，格式是 `用户:密码@tcp(地址:3306)/pandawiki`。实例强制 SSL 时在末尾加 `?tls=true`。
-4. **表结构**：api 启动时自动执行 `backend/store/pg/migration_mysql/` 里的迁移，只在 `pandawiki` 库里建 PandaWiki 自己的表，不重建已有的表。多个 api 副本同时启动时用 `GET_LOCK` 串行执行。执行记录在 `pw_schema_migrations` 表里。MySQL 的 DDL 不能回滚，中途失败的迁移在下次启动时从头重跑，已经生效的语句会被跳过。DDL 等元数据锁最多 30 秒，不会长时间排队。
-5. **对实例的影响**：
+3. 把 DSN 填进 Secret 的 `MYSQL_DSN`，格式是 `用户:密码@tcp(地址:3306)/pandawiki`。实例强制 SSL 时在末尾加 `?tls=true`。**不要复用其他业务的账号和 DSN。**
+4. **防止连错库**：api 和 consumer 每次启动、在执行任何 DDL 或写入之前，都会检查下面两项，不满足就报错退出。报错里写库名，不带 DSN。
+   - `configmap.yaml` 的 `MYSQL_DATABASE`（必填，默认 `pandawiki`）必须和 `MYSQL_DSN` 实际连到的库（`SELECT DATABASE()`）一致。`lower_case_table_names=1` 的实例上库名一律写小写。
+   - 归属检查：PandaWiki 第一次初始化时，先在库里建一张 `pandawiki_owner` 表作为归属标记，表注释里带一个固定的标识串（和建表一起原子生效）。以后每次启动都先看这个标记：
+     - 有标记就继续；
+     - 没有标记，只有**完全空**的库（没有任何表、视图、存储过程）才允许初始化；
+     - 库里有别的表，或者有一张同名的 `pandawiki_owner` 但注释不对，一律拒绝启动。所以 DSN 写错、指到美测等业务库时，业务库一个字节都不会被改。
+   - 标记是第一张建出来的表，所以首次初始化中途失败（比如等锁超时）后，下次启动仍能接着跑。**不要删 `pandawiki_owner`。**
+5. **表结构**：启动时自动执行 `backend/store/pg/migration_mysql/` 里的迁移，只在 `pandawiki` 库里建 PandaWiki 自己的表，不重建已有的表。
+   - 多个进程同时启动时用 `GET_LOCK` 串行执行，后来的进程最多等 300 秒。迁移用单独的连接，读超时比等锁时间长，不受业务查询超时的限制。
+   - 执行记录在 `pw_schema_migrations` 表里。MySQL 的 DDL 不能回滚，中途失败的迁移下次启动时从头重跑，已经生效的语句会跳过。DDL 等元数据锁最多 30 秒，不会长时间排队。
+   - 迁移完成后会按迁移文件逐项核对实际表结构：每一列的类型、长度、是否可空、`utf8mb4_bin` 排序规则、生成列表达式，以及主键、唯一键、普通索引和外键。手工建过或改过的表、半途补的表，只要有一处不一致就拒绝启动，并列出差异。
+6. **对实例的影响**：
    - 连接池上限默认 api 和 consumer 各 10 个，空闲连接最多保留 2 个、1 分钟后关闭（`DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS`）。
    - 每条语句默认 10 秒超时（`DB_QUERY_TIMEOUT_SECONDS`），SELECT 还在服务端设了 `max_execution_time`。
    - 批量写入和删除按 500 行（含长文本的按 20～50 行）分批提交。
    - 连不上时 api 在 10 秒内启动失败，不会无限重试。
-6. 用 PostgreSQL 时设 `DB_DRIVER=postgres`，在 Secret 里填 `PG_DSN`。这条路径的行为和上游一致（包括启动时 `CREATE DATABASE raglite`）；集群内 PostgreSQL 见第 14 节。
-7. `DB_DRIVER=mysql` 时 api 不再创建 `raglite` 库。闭源的 raglite 只支持 PostgreSQL，它由内置检索组件替换（另一个 PR）；在那之前如果还要跑 raglite，它的 PostgreSQL 另行准备。
+   - 后台文档搜索（`name/content LIKE '%关键词%'`，上游写法）要扫描整个知识库的正文。每个进程同时最多跑 2 条，多出来的在进程内排队。查询开始后即使客户端断开也会跑完，最长到 `max_execution_time`（默认 10 秒）；不在中途取消，是为了不丢掉连接后又让连接池再开一个新连接。这一点保持现状。
+   - 用户组查询（`auth_groups.auth_ids` 里找某个用户）用 `FIND_IN_SET`，用不上索引，每次扫描 `auth_groups` 全表。这张表通常只有几十到几百行，保持现状；如果以后到了万级，再改成加 `kb_id` 条件或拆出关联表。
+   - 连接的排序规则是 `utf8mb4_bin`；`UPDATE` 的影响行数按匹配行数计算（`CLIENT_FOUND_ROWS`），和 PostgreSQL 一致。
+7. 用 PostgreSQL 时设 `DB_DRIVER=postgres`，在 Secret 里填 `PG_DSN`。这条路径的行为和上游一致（包括启动时 `CREATE DATABASE raglite`）；集群内 PostgreSQL 见第 14 节。
+8. **升级注意（破坏性变更）**：从这个版本起，`configmap.yaml` 默认 `DB_DRIVER: "mysql"`，`MYSQL_DSN` 必填，`PG_DSN` 变为可选。已经按旧版本用 RDS PostgreSQL 部署、但没有启用 `components/postgres` 的环境，直接升级后会改连 MySQL：`MYSQL_DSN` 没配时 Pod 报 `CreateContainerConfigError`，PostgreSQL 里的数据也**不会**迁移过去。这类环境要么启用 `components/postgres`（它会切回 `postgres`，并把 `PG_DSN` 设为必填），要么在自己的 overlay 里把 `DB_DRIVER` 设回 `postgres`，同时把 `PG_DSN` 设为必填、`MYSQL_DSN` 设为可选。`check.sh` 会检查每种组合下驱动和对应的 DSN 是否一致。
+9. `DB_DRIVER=mysql` 时 api 不再创建 `raglite` 库。闭源的 raglite 只支持 PostgreSQL，它由内置检索组件替换（另一个 PR）；在那之前如果还要跑 raglite，它的 PostgreSQL 另行准备。
 
 ## 4.1 外部 Redis（默认）
 
@@ -197,6 +211,7 @@ kubectl -n panda-wiki logs sts/panda-wiki-raglite
 | `REDIS_KEY_PREFIX` | 空（裸 key，和上游一样） | `pandawiki:` | 加在 PandaWiki 所有 Redis key 前（会话、限流、锁、state、token 缓存、统计），清会话只删 `<前缀>session_*` |
 | `DB_DRIVER` | `postgres` | `mysql` | 业务数据库类型：`postgres` 或 `mysql`，写错时启动失败 |
 | `MYSQL_DSN` | 空 | Secret | `DB_DRIVER=mysql` 时必填，格式 `user:pass@tcp(host:3306)/db` |
+| `MYSQL_DATABASE` | 空 | `pandawiki` | `DB_DRIVER=mysql` 时必填：PandaWiki 自己的库名，必须和 `MYSQL_DSN` 里的库一致，否则拒绝启动（第 4 节） |
 | `DB_MAX_OPEN_CONNS` | mysql: `10` | `10` | 每个进程的最大连接数 |
 | `DB_MAX_IDLE_CONNS` | mysql: `2` | `2` | 最多保留的空闲连接，空闲 1 分钟后关闭 |
 | `DB_QUERY_TIMEOUT_SECONDS` | mysql: `10` | `10` | 单条语句超时，同时作为 SELECT 的 `max_execution_time` |

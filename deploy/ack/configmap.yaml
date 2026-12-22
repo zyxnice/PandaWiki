@@ -7,6 +7,11 @@ data:
   # --- business database: the company MySQL (5.7/8.0) by default; README 4 ---
   # MYSQL_DSN comes from the Secret. components/postgres switches to postgres.
   DB_DRIVER: "mysql"
+  # The database PandaWiki owns (lowercase on lower_case_table_names=1).
+  # Must equal the database in MYSQL_DSN, otherwise api/consumer refuse to
+  # start; a database that is neither empty nor marked as PandaWiki's is
+  # refused too (README 4).
+  MYSQL_DATABASE: "pandawiki"
   # per process (api and consumer each); the shared instance must not be
   # crowded. Idle connections are closed after 1 minute.
   DB_MAX_OPEN_CONNS: "10"

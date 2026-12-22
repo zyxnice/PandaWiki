@@ -19,11 +19,14 @@ func mustJSONKey(key string) string {
 }
 
 // JSONText is the text value of a top-level key of a JSON column
-// (PostgreSQL col->>'key'); NULL when the key is missing.
+// (PostgreSQL col->>'key'); NULL when the key is missing or its value is the
+// JSON null literal. On MySQL JSON_UNQUOTE alone would turn a JSON null into
+// the string 'null'; a JSON string "null" stays 'null', as in PostgreSQL.
 func (d *DB) JSONText(col, key string) string {
 	key = mustJSONKey(key)
 	if d.IsMySQL() {
-		return fmt.Sprintf("JSON_UNQUOTE(JSON_EXTRACT(%s, '$.%s'))", col, key)
+		v := fmt.Sprintf("JSON_EXTRACT(%s, '$.%s')", col, key)
+		return fmt.Sprintf("(CASE WHEN JSON_TYPE(%s) = 'NULL' THEN NULL ELSE JSON_UNQUOTE(%s) END)", v, v)
 	}
 	return fmt.Sprintf("%s->>'%s'", col, key)
 }

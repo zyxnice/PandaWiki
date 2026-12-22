@@ -7,6 +7,8 @@ import (
 	"os"
 	"testing"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
+
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -31,7 +33,7 @@ func newIntegrationDB(t *testing.T) *pg.DB {
 		return db
 	}
 	if dsn := os.Getenv("PW_IT_MYSQL_DSN"); dsn != "" {
-		db, err := pg.NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn}})
+		db, err := pg.NewDB(&config.Config{DB: config.DBConfig{Driver: config.DBDriverMySQL, MySQLDSN: dsn, MySQLDatabase: mysqlDatabaseOf(t, dsn)}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,4 +126,15 @@ func TestIntegrationWecomAuthRepo(t *testing.T) {
 	if cnt != 0 {
 		t.Fatalf("identity not cascaded: %d", cnt)
 	}
+}
+
+// mysqlDatabaseOf is the database named in dsn; the application requires it
+// explicitly as MYSQL_DATABASE.
+func mysqlDatabaseOf(t testing.TB, dsn string) string {
+	t.Helper()
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.DBName
 }

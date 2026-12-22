@@ -27,20 +27,26 @@ func (d *DB) IsMySQL() bool {
 	return d != nil && d.DB != nil && d.Name() == "mysql"
 }
 
-// mysqlDSN normalises a user-supplied DSN: utf8mb4, UTC DATETIMEs, a
-// deterministic session sql_mode (the shared instance's global settings are
-// never changed), bounded dial/read/write and statement timeouts.
-func mysqlDSN(raw string, queryTimeout time.Duration) (string, error) {
+// mysqlConfig normalises a user-supplied DSN: utf8mb4 with a binary
+// connection collation, UTC DATETIMEs, a deterministic session sql_mode (the
+// shared instance's global settings are never changed), bounded
+// dial/read/write and statement timeouts.
+func mysqlConfig(raw string, queryTimeout time.Duration) (*mysqldriver.Config, error) {
 	cfg, err := mysqldriver.ParseDSN(raw)
 	if err != nil {
-		return "", fmt.Errorf("invalid MYSQL_DSN: %w", err)
+		return nil, fmt.Errorf("invalid MYSQL_DSN: %w", err)
 	}
 	if cfg.DBName == "" {
-		return "", fmt.Errorf("invalid MYSQL_DSN: database name is required")
+		return nil, fmt.Errorf("invalid MYSQL_DSN: database name is required")
 	}
 	cfg.ParseTime = true
 	cfg.Loc = time.UTC
-	cfg.Collation = "utf8mb4_unicode_ci"
+	// Same as every column: literals and expressions (CONCAT, string
+	// comparisons without a column) compare case-sensitively too.
+	cfg.Collation = "utf8mb4_bin"
+	// RowsAffected counts matched rows, as in PostgreSQL, instead of only the
+	// rows whose values changed.
+	cfg.ClientFoundRows = true
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 5 * time.Second
 	}
@@ -54,6 +60,7 @@ func mysqlDSN(raw string, queryTimeout time.Duration) (string, error) {
 		cfg.Params = map[string]string{}
 	}
 	// session variables, sent as SET on every new connection
+	// ("SET NAMES utf8mb4 COLLATE utf8mb4_bin" for charset)
 	cfg.Params["charset"] = "utf8mb4"
 	cfg.Params["time_zone"] = "'+00:00'"
 	cfg.Params["sql_mode"] = "'STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'"
@@ -61,6 +68,31 @@ func mysqlDSN(raw string, queryTimeout time.Duration) (string, error) {
 	cfg.Params["max_execution_time"] = fmt.Sprint(queryTimeout.Milliseconds())
 	// never queue behind a lock for long on the shared instance
 	cfg.Params["innodb_lock_wait_timeout"] = "10"
+	return cfg, nil
+}
+
+func mysqlDSN(raw string, queryTimeout time.Duration) (string, error) {
+	cfg, err := mysqlConfig(raw, queryTimeout)
+	if err != nil {
+		return "", err
+	}
+	return cfg.FormatDSN(), nil
+}
+
+// mysqlMigrationDSN is the DSN of the dedicated start-up connection that
+// checks ownership and runs migrations. It may wait up to
+// mysqlMigrationLockWait for another process's migration lock and then up to
+// lock_wait_timeout per DDL, so its read timeout is longer than both; the
+// statements it runs are bounded by those server-side waits instead of
+// max_execution_time.
+func mysqlMigrationDSN(raw string) (string, error) {
+	cfg, err := mysqlConfig(raw, defaultMySQLQueryTimeout)
+	if err != nil {
+		return "", err
+	}
+	cfg.ReadTimeout = mysqlMigrationLockWait + 2*mysqlDDLLockWait
+	cfg.WriteTimeout = cfg.ReadTimeout
+	cfg.Params["max_execution_time"] = "0"
 	return cfg.FormatDSN(), nil
 }
 
@@ -71,6 +103,11 @@ func newMySQLDB(c *config.Config) (*DB, error) {
 	}
 	dsn, err := mysqlDSN(c.DB.MySQLDSN, timeout)
 	if err != nil {
+		return nil, err
+	}
+	// Ownership check, migrations and schema verification run first, on a
+	// separate connection, before the application pool exists.
+	if err := setupMySQL(context.Background(), c.DB.MySQLDSN, c.DB.MySQLDatabase); err != nil {
 		return nil, err
 	}
 	newLogger := logger.New(log.New(os.Stdout, "\r\n", log.LstdFlags), logger.Config{
@@ -117,10 +154,8 @@ func newMySQLDB(c *config.Config) (*DB, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := sqlDB.PingContext(ctx); err != nil {
+		_ = sqlDB.Close()
 		return nil, fmt.Errorf("connect mysql: %w", err)
-	}
-	if err := MigrateMySQL(context.Background(), sqlDB); err != nil {
-		return nil, err
 	}
 	return &DB{DB: db}, nil
 }
@@ -155,12 +190,12 @@ func (p statementTimeout) Initialize(db *gorm.DB) error {
 	}
 	// A *gorm.DB chain may be executed more than once (Count then Find), so
 	// the original context is put back after each statement.
-	after := func(tx *gorm.DB) {
+	restore := func(tx *gorm.DB, cancelNow bool) {
 		v, ok := tx.InstanceGet(cancelKey)
 		if !ok {
 			return
 		}
-		if cancel, ok := v.(context.CancelFunc); ok {
+		if cancel, ok := v.(context.CancelFunc); ok && cancelNow {
 			cancel()
 		}
 		if orig, ok := tx.InstanceGet(origCtxKey); ok {
@@ -172,6 +207,12 @@ func (p statementTimeout) Initialize(db *gorm.DB) error {
 		tx.Statement.Settings.Delete(prefix + cancelKey)
 		tx.Statement.Settings.Delete(prefix + origCtxKey)
 	}
+	after := func(tx *gorm.DB) { restore(tx, true) }
+	// Row/Rows (Raw(...).Scan, Rows()) hand back an open cursor that still
+	// reads through the context, so it is not cancelled here: the deadline
+	// stays on the cursor and its timer releases the context at the latest
+	// when it expires.
+	afterRow := func(tx *gorm.DB) { restore(tx, false) }
 	cb := db.Callback()
 	if err := cb.Create().Before("gorm:create").Register("pandawiki:timeout_before_create", before); err != nil {
 		return err
@@ -200,8 +241,11 @@ func (p statementTimeout) Initialize(db *gorm.DB) error {
 	if err := cb.Raw().Before("gorm:raw").Register("pandawiki:timeout_before_raw", before); err != nil {
 		return err
 	}
-	// Row/Rows hand back an open cursor whose context must outlive the
-	// callback; those SELECTs are bounded server-side by max_execution_time
-	// and client-side by the DSN read timeout.
-	return cb.Raw().After("gorm:raw").Register("pandawiki:timeout_after_raw", after)
+	if err := cb.Raw().After("gorm:raw").Register("pandawiki:timeout_after_raw", after); err != nil {
+		return err
+	}
+	if err := cb.Row().Before("gorm:row").Register("pandawiki:timeout_before_row", before); err != nil {
+		return err
+	}
+	return cb.Row().After("gorm:row").Register("pandawiki:timeout_after_row", afterRow)
 }

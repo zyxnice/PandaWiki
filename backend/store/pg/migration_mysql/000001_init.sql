@@ -379,7 +379,9 @@ CREATE TABLE IF NOT EXISTS node_releases (
   publisher_id VARBINARY(191) NULL DEFAULT '',
   editor_id    VARBINARY(191) NULL DEFAULT '',
   created_at   DATETIME(6) NULL,
-  updated_at   DATETIME(6) NULL,
+  -- NOT NULL: "latest release per node" (DISTINCT ON in PostgreSQL) is
+  -- MAX(updated_at) here, which never picks a NULL row
+  updated_at   DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (id),
   KEY idx_node_releases_doc_id (doc_id),
   KEY idx_node_releases_kb_id (kb_id),

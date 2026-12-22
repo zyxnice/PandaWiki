@@ -21,6 +21,33 @@ images:
     digest: sha256:6d0421a0f03c95145c13d0f366d836fc4752cb40da87f40a6efd7472774b804c
 
 patches:
+  # postgres needs PG_DSN; MYSQL_DSN is not used
+  - target: {kind: Deployment, name: panda-wiki-api}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: panda-wiki-api}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api
+                env:
+                  - {name: MYSQL_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: MYSQL_DSN, optional: true}}}
+                  - {name: PG_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: PG_DSN, optional: false}}}
+  - target: {kind: Deployment, name: panda-wiki-consumer}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: panda-wiki-consumer}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: consumer
+                env:
+                  - {name: MYSQL_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: MYSQL_DSN, optional: true}}}
+                  - {name: PG_DSN, valueFrom: {secretKeyRef: {name: panda-wiki-secrets, key: PG_DSN, optional: false}}}
   # raglite reads its PostgreSQL host/user from panda-wiki-config
   - target: {kind: ConfigMap, name: panda-wiki-config}
     patch: |-

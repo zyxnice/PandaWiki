@@ -30,8 +30,10 @@ import (
 // exist" errors on DROP are treated as success. Write statements so that
 // re-running them is harmless (CREATE TABLE IF NOT EXISTS, INSERT IGNORE).
 //
-// Concurrent starts are serialised with GET_LOCK (no privilege needed); a
-// version is recorded only after all of its statements succeeded.
+// A version is recorded only after all of its statements succeeded. See
+// setupMySQL for the start-up sequence (database name and ownership checks,
+// GET_LOCK, migrations, schema verification) and mysql_schema.go for the
+// verification that catches what "already exists" would otherwise hide.
 
 //go:embed migration_mysql/*.sql
 var mysqlMigrationFS embed.FS
@@ -120,47 +122,164 @@ func splitSQLStatements(body string) []string {
 	return stmts
 }
 
-// MigrateMySQL applies pending migrations from store/pg/migration_mysql.
-func MigrateMySQL(ctx context.Context, db *sql.DB) error {
+const (
+	// mysqlMigrationLockWait is how long a starting process waits for another
+	// process that is migrating the same database.
+	mysqlMigrationLockWait = 300 * time.Second
+	// mysqlDDLLockWait bounds each DDL's wait for metadata locks, so it never
+	// queues behind a busy table for long on the shared instance (the server
+	// default lock_wait_timeout is one year).
+	mysqlDDLLockWait = 30 * time.Second
+
+	// mysqlOwnerTable marks a database as PandaWiki's. It is the first object
+	// created in an empty database and carries mysqlOwnerComment as its table
+	// comment (set atomically with CREATE TABLE), so an unrelated table that
+	// happens to have the same name is not mistaken for it.
+	mysqlOwnerTable   = "pandawiki_owner"
+	mysqlOwnerComment = "PandaWiki ownership marker 4f1c9a7e-2d6b-4b8e-9a35-0c7d1e5f8b26; do not drop"
+)
+
+// setupMySQL prepares the PandaWiki database before the application pool is
+// opened. On a dedicated connection with a long read timeout it
+//
+//  1. refuses to start unless DATABASE() is expectedDB (MYSQL_DATABASE);
+//  2. takes the migration lock (GET_LOCK, no privilege needed);
+//  3. checks ownership: a database without PandaWiki's marker is initialised
+//     only if it is completely empty, and the marker is created before any
+//     other DDL, so a first initialisation that dies half way can be re-run;
+//  4. applies pending migrations;
+//  5. verifies columns, keys and generated columns against the migrations.
+//
+// Nothing is created or written before steps 1 and 3 have passed. It runs on
+// every start of api and consumer.
+func setupMySQL(ctx context.Context, rawDSN, expectedDB string) error {
 	migrations, err := loadMySQLMigrations(mysqlMigrationFS)
 	if err != nil {
 		return err
 	}
-	return migrateMySQL(ctx, db, migrations)
+	expect, err := expectedMySQLSchema(migrations)
+	if err != nil {
+		return err
+	}
+	return runMySQLSetup(ctx, rawDSN, expectedDB, migrations, expect)
 }
 
-func migrateMySQL(ctx context.Context, db *sql.DB, migrations []mysqlMigration) error {
-	conn, err := db.Conn(ctx)
+// runMySQLSetup is setupMySQL with explicit migrations; a nil expect skips
+// the schema verification.
+func runMySQLSetup(ctx context.Context, rawDSN, expectedDB string, migrations []mysqlMigration, expect *mysqlSchema) error {
+	if expectedDB == "" {
+		return errors.New("mysql: MYSQL_DATABASE (the database PandaWiki owns) is required")
+	}
+	dsn, err := mysqlMigrationDSN(rawDSN)
 	if err != nil {
-		return fmt.Errorf("mysql migrate: get connection: %w", err)
+		return err
+	}
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	connCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	conn, err := db.Conn(connCtx)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("connect mysql: %w", err)
 	}
 	defer conn.Close()
 
-	// GET_LOCK is scoped to this connection and released when it closes.
-	var dbName string
-	if err := conn.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&dbName); err != nil {
-		return fmt.Errorf("mysql migrate: %w", err)
+	var current sql.NullString
+	if err := conn.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&current); err != nil {
+		return fmt.Errorf("connect mysql: %w", err)
 	}
+	if current.String != expectedDB {
+		return fmt.Errorf("mysql: MYSQL_DATABASE is %q but MYSQL_DSN connects to database %q; refusing to start", expectedDB, current.String)
+	}
+	dbName := current.String
+
+	// GET_LOCK is scoped to this connection and released when it closes.
 	lockName := "pw_migrate_" + dbName
 	if len(lockName) > 64 {
 		lockName = lockName[:64]
 	}
 	var got sql.NullInt64
-	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 300)", lockName).Scan(&got); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", lockName, int(mysqlMigrationLockWait.Seconds())).Scan(&got); err != nil {
 		return fmt.Errorf("mysql migrate: lock: %w", err)
 	}
 	if !got.Valid || got.Int64 != 1 {
-		return errors.New("mysql migrate: another process holds the migration lock for more than 300s")
+		return fmt.Errorf("mysql migrate: another process held the migration lock of database %q for more than %s", dbName, mysqlMigrationLockWait)
 	}
 	defer func() {
 		_, _ = conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK(?)", lockName)
 	}()
-
-	// DDL waits for metadata locks; never queue behind a busy table for long
-	// on the shared instance (the default lock_wait_timeout is one year).
-	if _, err := conn.ExecContext(ctx, "SET SESSION lock_wait_timeout = 30"); err != nil {
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET SESSION lock_wait_timeout = %d", int(mysqlDDLLockWait.Seconds()))); err != nil {
 		return fmt.Errorf("mysql migrate: %w", err)
 	}
+
+	if err := claimMySQLDatabase(ctx, conn, dbName); err != nil {
+		return err
+	}
+	if err := applyMySQLMigrations(ctx, conn, migrations); err != nil {
+		return err
+	}
+	if expect != nil {
+		return verifyMySQLSchema(ctx, conn, dbName, expect)
+	}
+	return nil
+}
+
+// claimMySQLDatabase returns nil when dbName carries PandaWiki's ownership
+// marker, or when it is empty and the marker was just created. Anything else
+// (another service's tables, a same-named table without the marker comment)
+// is refused before a single object is created or written.
+func claimMySQLDatabase(ctx context.Context, conn *sql.Conn, dbName string) error {
+	var comment string
+	err := conn.QueryRowContext(ctx, `SELECT table_comment FROM information_schema.tables
+WHERE table_schema = DATABASE() AND table_name = ?`, mysqlOwnerTable).Scan(&comment)
+	switch {
+	case err == nil:
+		if comment == mysqlOwnerComment {
+			return nil
+		}
+		return fmt.Errorf("mysql: database %q has a table %q that is not PandaWiki's ownership marker; refusing to start", dbName, mysqlOwnerTable)
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("mysql: check ownership of database %q: %w", dbName, err)
+	}
+
+	var tables, routines int
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()").Scan(&tables); err != nil {
+		return fmt.Errorf("mysql: check ownership of database %q: %w", dbName, err)
+	}
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE()").Scan(&routines); err != nil {
+		return fmt.Errorf("mysql: check ownership of database %q: %w", dbName, err)
+	}
+	if tables > 0 || routines > 0 {
+		var names []string
+		rows, err := conn.QueryContext(ctx, "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY table_name LIMIT 5")
+		if err == nil {
+			for rows.Next() {
+				var n string
+				if rows.Scan(&n) == nil {
+					names = append(names, n)
+				}
+			}
+			_ = rows.Close()
+		}
+		return fmt.Errorf("mysql: database %q is not empty (%d tables, e.g. %s; %d routines) and has no PandaWiki ownership marker; "+
+			"refusing to initialise it. Point MYSQL_DSN and MYSQL_DATABASE at an empty database dedicated to PandaWiki",
+			dbName, tables, strings.Join(names, ", "), routines)
+	}
+	if _, err := conn.ExecContext(ctx, "CREATE TABLE "+mysqlOwnerTable+` (
+  id TINYINT NOT NULL PRIMARY KEY
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='`+mysqlOwnerComment+`'`); err != nil {
+		return fmt.Errorf("mysql: mark database %q as PandaWiki's: %w", dbName, err)
+	}
+	return nil
+}
+
+// applyMySQLMigrations applies pending migrations on conn, which holds the
+// migration lock and has passed the ownership check.
+func applyMySQLMigrations(ctx context.Context, conn *sql.Conn, migrations []mysqlMigration) error {
 	if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+mysqlMigrationTable+` (
   version BIGINT NOT NULL PRIMARY KEY,
   name VARCHAR(191) NOT NULL,

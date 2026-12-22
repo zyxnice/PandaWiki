@@ -548,8 +548,17 @@ func TestIntegrationDeptKBWecomAccountPassword(t *testing.T) {
 	if u.Password != "" {
 		t.Fatal("password stored")
 	}
-	if r := env.do(roleAdmin, "POST", "/api/v1/user/create", `{"account":"wecom:fake","password":"Abcdef123456","role":"user"}`); r.Success {
-		t.Fatal("account wecom:fake created by hand")
+	for _, account := range []string{"wecom:fake", "WeCom:fake", "WECOM:fake"} {
+		if r := env.do(roleAdmin, "POST", "/api/v1/user/create", `{"account":"`+account+`","password":"Abcdef123456","role":"user"}`); r.Success {
+			t.Fatalf("account %s created by hand", account)
+		}
+	}
+	// the prefix is reserved whatever its case
+	legacy := uuid.NewString()
+	env.must(env.db.Create(&domain.User{ID: legacy, Account: "WeCom:it-" + legacy[:8], Role: consts.UserRoleUser, CreatedAt: time.Now()}).Error)
+	t.Cleanup(func() { env.db.Where("id = ?", legacy).Delete(&domain.User{}) })
+	if r := env.do(roleAdmin, "PUT", "/api/v1/user/reset_password", `{"id":"`+legacy+`","new_password":"Abcdef123456"}`); r.Success {
+		t.Fatal("password set on a WeCom: account")
 	}
 }
 

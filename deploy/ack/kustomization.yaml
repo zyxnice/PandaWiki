@@ -21,8 +21,11 @@ resources:
   - networkpolicy.yaml
   # secret.example.yaml is a template only; never commit real values.
 
-# Pin every image here. Official images: v3.87.9 compose
-# (https://release.baizhi.cloud/panda-wiki/docker-compose.yml).
+# Pin every image here. Baseline: upstream v3.88.0 (main). panda-wiki-app is the
+# official v3.88.0 image; the other official images keep the versions of the
+# official compose (https://release.baizhi.cloud/panda-wiki/docker-compose.yml,
+# still v3.87.9 there): v3.87.9 -> v3.88.0 changed no raglite/anydoc client,
+# migration or /share API (README 1).
 # After syncing to ACR, change newName to the ACR repository.
 images:
   - name: panda-wiki-api
@@ -37,9 +40,11 @@ images:
     digest: sha256:3a1b4e2f48064e30a104eb890dfda436e87d6786b01190bc05afdae174301e1d
   - name: panda-wiki-app
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-app
-    newTag: v3.87.9
+    # v3.88.0 = sha256:c89dbea27e3475cb6768437f2f31dea86bd52464c4b757a0393c230a6b8aca35
+    newTag: v3.88.0
   - name: panda-wiki-nginx
-    # admin console = official v3.87.9 web/admin + WeCom login (README 12),
+    # admin console = upstream v3.88.0 web/admin + WeCom login (README 12)
+    # + no community-edition quantity caps,
     # sha-da81d7b from .github/workflows/meicet-admin-image.yml
     newName: ghcr.io/zyxnice/panda-wiki-nginx
     digest: sha256:46a72203b5ce776df1897cbdc3c99e18a4a4c298d5417913fefdb6358e5e4284

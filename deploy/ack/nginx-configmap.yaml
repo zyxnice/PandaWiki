@@ -1,5 +1,6 @@
 # Replaces /etc/nginx/conf.d/server.conf of the official panda-wiki-nginx
-# image. Derived from web/admin/server.conf at v3.87.9 with three changes:
+# image. Derived from web/admin/server.conf at v3.87.9 (unchanged in v3.88.0)
+# with three changes:
 #   1. listen 8080 without TLS (ALB terminates TLS)
 #   2. /static-file/ proxied to the api (panda-wiki-api:8000) instead of MinIO
 #   3. /api/v1/file/upload/anydoc (internal crawler callback) returns 404

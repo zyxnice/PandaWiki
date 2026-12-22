@@ -26,7 +26,33 @@ const (
 // permission check was made for.
 const CtxKeyKBID = "pw_checked_kb_id"
 
-var errKBMissing = errors.New("knowledge base id is required")
+// KBScope describes where a route's handler reads the knowledge base id.
+type KBScope struct {
+	// Field is the request field (KBFieldKBID or KBFieldID).
+	Field string
+	// Multipart: the body is multipart/form-data (file uploads) instead of
+	// JSON. The handler must take the id from CheckedKBID, not FormValue.
+	Multipart bool
+	// Optional: a request without the field runs without a knowledge base
+	// (no permission check, CheckedKBID returns ""). The handler must then
+	// not use any knowledge base.
+	Optional bool
+}
+
+// multipartMemory bounds the multipart form kept in memory while reading
+// the knowledge base id; larger files go to temporary files. The handler
+// reuses the parsed form, so the body is read once.
+const multipartMemory = 1 << 20
+
+// CheckedKBID returns the knowledge base id the permission check was made
+// for ("" for an optional scope without one).
+func CheckedKBID(c echo.Context) string {
+	id, _ := c.Get(CtxKeyKBID).(string)
+	return id
+}
+
+// ErrKBMissing: the request has no knowledge base id.
+var ErrKBMissing = errors.New("knowledge base id is required")
 
 // kbIDError is a request the knowledge base id cannot be read from
 // unambiguously; it is answered with 400 (415 for an unsupported body).
@@ -45,25 +71,37 @@ func badKBRequest(format string, args ...any) error {
 // handler's binding does (echo's DefaultBinder through MyBinder):
 //
 //   - GET/DELETE/HEAD: the query string;
-//   - POST/PUT/PATCH: the JSON body. No checked route binds a form body,
-//     so other content types are refused (a form would bind nothing and
-//     the handler would run without the checked id).
+//   - POST/PUT/PATCH: the JSON body. Other content types are refused (a
+//     form would bind nothing and the handler would run without the
+//     checked id).
 //
 // Struct binding matches names case-insensitively (encoding/json and echo's
 // query/form binding: bytes.EqualFold / strings.EqualFold) and the last or
 // an arbitrary occurrence wins, while a map lookup is exact. So anything
 // that two parsers could read differently is rejected instead of guessed:
 // a repeated field, any spelling of its name but the exact one, a
-// non-string value, a value in the query string as well, invalid
-// JSON or trailing data after it, and (for the id field) a kb_id that
-// differs. A missing or empty id is rejected too.
+// non-string value, invalid JSON or trailing data after it, and (for the id
+// field) a kb_id that differs. The same field in the query string of a
+// body request is accepted only with the same value. A missing or empty id
+// is rejected too.
 func ResolveKBID(c echo.Context, field string) (string, error) {
+	return resolveKBID(c, KBScope{Field: field})
+}
+
+// ResolveKBIDScope is ResolveKBID for a route described by scope; it
+// returns ErrKBMissing when the request has no id (for an Optional scope
+// the request then runs without a knowledge base).
+func ResolveKBIDScope(c echo.Context, scope KBScope) (string, error) {
+	return resolveKBID(c, scope)
+}
+
+func resolveKBID(c echo.Context, scope KBScope) (string, error) {
 	req := c.Request()
 	switch req.Method {
 	case http.MethodGet, http.MethodDelete, http.MethodHead:
-		return kbIDFromValues(c.QueryParams(), field)
+		return kbIDFromValues(c.QueryParams(), scope.Field)
 	case http.MethodPost, http.MethodPut, http.MethodPatch:
-		return kbIDFromBody(c, field)
+		return kbIDFromBody(c, scope)
 	default:
 		return "", badKBRequest("method %s not supported", req.Method)
 	}
@@ -76,7 +114,7 @@ func kbIDFromValues(values url.Values, field string) (string, error) {
 		return "", err
 	}
 	if !found || id == "" {
-		return "", errKBMissing
+		return "", ErrKBMissing
 	}
 	if field != KBFieldKBID {
 		other, found, err := singleValue(values, KBFieldKBID)
@@ -114,39 +152,117 @@ func singleValue(values url.Values, field string) (string, bool, error) {
 	return got[0], true, nil
 }
 
-func kbIDFromBody(c echo.Context, field string) (string, error) {
+// queryAlso returns the values of field (and of kb_id for the id field) in
+// the query string of a body request; each must be given once, spelled
+// exactly.
+func queryAlso(query url.Values, field string) ([]string, error) {
+	var vals []string
+	names := []string{field}
+	if field != KBFieldKBID {
+		names = append(names, KBFieldKBID)
+	}
+	for _, name := range names {
+		v, found, err := singleValue(query, name)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			vals = append(vals, v)
+		}
+	}
+	return vals, nil
+}
+
+// sameAsQuery accepts the id read from the body only if every value of the
+// field in the query string is the same.
+func sameAsQuery(id string, queryVals []string, field string) error {
+	for _, v := range queryVals {
+		if v != id {
+			return badKBRequest("%s in the query string differs from the request body", field)
+		}
+	}
+	return nil
+}
+
+func kbIDFromBody(c echo.Context, scope KBScope) (string, error) {
 	req := c.Request()
+	field := scope.Field
+	queryVals, err := queryAlso(c.QueryParams(), field)
+	if err != nil {
+		return "", err
+	}
 	if req.ContentLength == 0 {
 		// echo's BindBody does not bind an empty body
-		return "", errKBMissing
+		if len(queryVals) > 0 {
+			return "", badKBRequest("%s must be in the request body", field)
+		}
+		return "", ErrKBMissing
 	}
 	ctype := req.Header.Get(echo.HeaderContentType)
 	base, _, _ := strings.Cut(ctype, ";")
-	switch strings.TrimSpace(base) { // compared exactly, like echo's BindBody
-	case echo.MIMEApplicationJSON:
-		// the handler binds only the body: a knowledge base id in the query
-		// string would be a second, unchecked value
-		if hasFold(c.QueryParams(), field) || (field != KBFieldKBID && hasFold(c.QueryParams(), KBFieldKBID)) {
-			return "", badKBRequest("%s must be in the request body", field)
-		}
+	base = strings.TrimSpace(base) // compared exactly, like echo's BindBody
+	var id string
+	switch {
+	case !scope.Multipart && base == echo.MIMEApplicationJSON:
 		body, err := io.ReadAll(req.Body)
 		if err != nil {
 			return "", badKBRequest("read request body: %v", err)
 		}
 		req.Body = io.NopCloser(bytes.NewReader(body))
-		return kbIDFromJSON(body, field)
+		id, err = kbIDFromJSON(body, field)
+		if err != nil {
+			if errors.Is(err, ErrKBMissing) && len(queryVals) > 0 {
+				// the handler binds only the body: the query value would
+				// be checked but not used
+				return "", badKBRequest("%s must be in the request body", field)
+			}
+			return "", err
+		}
+	case scope.Multipart && base == echo.MIMEMultipartForm:
+		id, err = kbIDFromMultipart(req, field, queryVals)
+		if err != nil {
+			return "", err
+		}
 	default:
 		return "", &kbIDError{status: http.StatusUnsupportedMediaType, msg: "unsupported content type"}
 	}
+	if err := sameAsQuery(id, queryVals, field); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
-func hasFold(values url.Values, field string) bool {
-	for k := range values {
-		if strings.EqualFold(k, field) {
-			return true
+// kbIDFromMultipart parses the multipart form (files beyond multipartMemory
+// go to temporary files, removed when the request ends) and reads field
+// from its values. A file part with the field's name is refused. The query
+// string counts too: Request.FormValue merges it with the form.
+func kbIDFromMultipart(req *http.Request, field string, queryVals []string) (string, error) {
+	if err := req.ParseMultipartForm(multipartMemory); err != nil {
+		return "", badKBRequest("invalid multipart body")
+	}
+	form := req.MultipartForm
+	for name := range form.File {
+		if strings.EqualFold(name, field) || (field != KBFieldKBID && strings.EqualFold(name, KBFieldKBID)) {
+			return "", badKBRequest("%s must be a form value", field)
 		}
 	}
-	return false
+	id, found, err := singleValue(form.Value, field)
+	if err != nil {
+		return "", err
+	}
+	if id != "" {
+		return id, nil
+	}
+	for _, v := range queryVals {
+		if found && v != "" {
+			// FormValue would read the empty form value
+			return "", badKBRequest("%s in the query string differs from the request body", field)
+		}
+		if v != "" {
+			return v, nil // FormValue reads the query string
+		}
+	}
+	return "", ErrKBMissing
 }
 
 // kbIDFromJSON reads field from a JSON object body. encoding/json matches
@@ -199,7 +315,7 @@ func kbIDFromJSON(body []byte, field string) (string, error) {
 		return "", badKBRequest("%s must be given exactly once", field)
 	}
 	if idCount == 0 || id == "" {
-		return "", errKBMissing
+		return "", ErrKBMissing
 	}
 	if kbIDCount == 1 && kbID != id {
 		return "", badKBRequest("%s and %s differ", field, KBFieldKBID)

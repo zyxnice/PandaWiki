@@ -154,6 +154,12 @@ func (m *JWTMiddleware) ValidateKBUserPerm(perm consts.UserKBPermission) echo.Mi
 // a request without exactly one unambiguous id is rejected, never let
 // through.
 func (m *JWTMiddleware) ValidateKBUserPermField(perm consts.UserKBPermission, field string) echo.MiddlewareFunc {
+	return m.ValidateKBUserPermScope(perm, KBScope{Field: field})
+}
+
+// ValidateKBUserPermScope checks perm on the knowledge base read from the
+// request as described by scope, and stores it for CheckedKBID.
+func (m *JWTMiddleware) ValidateKBUserPermScope(perm consts.UserKBPermission, scope KBScope) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			authInfo := domain.GetAuthInfoFromCtx(c.Request().Context())
@@ -163,8 +169,20 @@ func (m *JWTMiddleware) ValidateKBUserPermField(perm consts.UserKBPermission, fi
 					Message: "Unauthorized",
 				})
 			}
+			if scope.Multipart {
+				// a request replaced by WithContext is not the one the
+				// server cleans up: remove the temporary files here
+				defer func() {
+					if f := c.Request().MultipartForm; f != nil {
+						_ = f.RemoveAll()
+					}
+				}()
+			}
 
-			kbId, err := ResolveKBID(c, field)
+			kbId, err := resolveKBID(c, scope)
+			if scope.Optional && errors.Is(err, ErrKBMissing) {
+				return next(c)
+			}
 			if err != nil {
 				status := http.StatusBadRequest
 				var kbErr *kbIDError
@@ -176,50 +194,50 @@ func (m *JWTMiddleware) ValidateKBUserPermField(perm consts.UserKBPermission, fi
 					Message: err.Error(),
 				})
 			}
-			c.Set(CtxKeyKBID, kbId)
-
-			if authInfo.IsToken {
-
-				if authInfo.KBId != kbId {
-					m.logger.Error("ValidateKBUserPerm ValidateTokenKBPerm kbId", "authInfo.KBId", authInfo.KBId, "kbId", kbId)
-					return c.JSON(http.StatusForbidden, domain.PWResponse{
-						Success: false,
-						Message: "Unauthorized ValidateTokenKBPerm kbId",
-					})
-				}
-
-				if perm == consts.UserKBPermissionNotNull {
-					if authInfo.Permission == consts.UserKBPermissionNull {
-						return c.JSON(http.StatusForbidden, domain.PWResponse{
-							Success: false,
-							Message: "Unauthorized ValidateTokenKBPerm",
-						})
-					}
-				} else if authInfo.Permission != consts.UserKBPermissionFullControl && authInfo.Permission != perm {
-					return c.JSON(http.StatusForbidden, domain.PWResponse{
-						Success: false,
-						Message: "Unauthorized ValidateTokenKBPerm",
-					})
-				}
-			} else {
-				// 正常用户请求
-				valid, err := m.userAccessRepo.ValidateKBPerm(kbId, authInfo.UserId, perm)
-				if err != nil || !valid {
-					if err != nil {
-						m.logger.Error("ValidateKBUserPerm ValidateKBPerm failed", log.Error(err))
-					} else {
-						m.logger.Info("ValidateKBUserPerm ValidateKBPerm failed", log.String("kb_id", kbId), log.String("user_id", authInfo.UserId))
-					}
-					return c.JSON(http.StatusForbidden, domain.PWResponse{
-						Success: false,
-						Message: "Unauthorized ValidateKBPerm",
-					})
-				}
+			if err := m.CheckKBPerm(c, kbId, perm); err != nil {
+				return c.JSON(http.StatusForbidden, domain.PWResponse{
+					Success: false,
+					Message: err.Error(),
+				})
 			}
-
+			c.Set(CtxKeyKBID, kbId)
 			return next(c)
 		}
 	}
+}
+
+// CheckKBPerm reports whether the caller (user or API token) has perm on
+// kbId; for handlers that learn the knowledge base only from stored data.
+func (m *JWTMiddleware) CheckKBPerm(c echo.Context, kbId string, perm consts.UserKBPermission) error {
+	authInfo := domain.GetAuthInfoFromCtx(c.Request().Context())
+	if authInfo == nil || kbId == "" {
+		return errors.New("unauthorized")
+	}
+	if authInfo.IsToken {
+		if authInfo.KBId != kbId {
+			m.logger.Error("ValidateKBUserPerm ValidateTokenKBPerm kbId", "authInfo.KBId", authInfo.KBId, "kbId", kbId)
+			return errors.New("unauthorized: token knowledge base")
+		}
+		if perm == consts.UserKBPermissionNotNull {
+			if authInfo.Permission == consts.UserKBPermissionNull {
+				return errors.New("unauthorized: token permission")
+			}
+		} else if authInfo.Permission != consts.UserKBPermissionFullControl && authInfo.Permission != perm {
+			return errors.New("unauthorized: token permission")
+		}
+		return nil
+	}
+	// 正常用户请求
+	valid, err := m.userAccessRepo.ValidateKBPerm(kbId, authInfo.UserId, perm)
+	if err != nil || !valid {
+		if err != nil {
+			m.logger.Error("ValidateKBUserPerm ValidateKBPerm failed", log.Error(err))
+		} else {
+			m.logger.Info("ValidateKBUserPerm ValidateKBPerm failed", log.String("kb_id", kbId), log.String("user_id", authInfo.UserId))
+		}
+		return errors.New("unauthorized: knowledge base permission")
+	}
+	return nil
 }
 
 func (m *JWTMiddleware) ValidateLicenseEdition(needEditions ...consts.LicenseEdition) echo.MiddlewareFunc {

@@ -3,11 +3,14 @@ package usecase
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 
 	v1 "github.com/chaitin/panda-wiki/api/crawler/v1"
 	"github.com/chaitin/panda-wiki/config"
@@ -18,6 +21,21 @@ import (
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/utils"
 )
+
+// A parse result and an export task belong to the knowledge base they were
+// started for: export only uses a parse of the same knowledge base, and a
+// task's result is returned only to callers with access to its knowledge
+// base. The records live in Redis for crawlerScopeTTL (the admin polls an
+// import for at most 30 minutes).
+const crawlerScopeTTL = 24 * time.Hour
+
+var (
+	ErrCrawlerParseNotFound = errors.New("crawler parse result not found for this knowledge base, parse again")
+	ErrCrawlerTaskNotFound  = errors.New("crawler task not found")
+)
+
+func crawlerParseKey(id, kbID string) string { return "crawler:parse:" + kbID + ":" + id }
+func crawlerTaskKey(taskID string) string    { return "crawler:task:" + taskID }
 
 type CrawlerUsecase struct {
 	config       *config.Config
@@ -141,6 +159,9 @@ func (u *CrawlerUsecase) ParseUrl(ctx context.Context, req *v1.CrawlerParseReq) 
 		return nil, fmt.Errorf("parse type %s is not supported", req.CrawlerSource)
 	}
 
+	if err := u.cache.Set(ctx, crawlerParseKey(id, req.KbID), "1", crawlerScopeTTL).Err(); err != nil {
+		return nil, fmt.Errorf("record crawler parse: %w", err)
+	}
 	result := &v1.CrawlerParseResp{
 		ID:   id,
 		Docs: docs.Data.Docs,
@@ -150,6 +171,13 @@ func (u *CrawlerUsecase) ParseUrl(ctx context.Context, req *v1.CrawlerParseReq) 
 }
 
 func (u *CrawlerUsecase) ExportDoc(ctx context.Context, req *v1.CrawlerExportReq) (*v1.CrawlerExportResp, error) {
+	n, err := u.cache.Exists(ctx, crawlerParseKey(req.ID, req.KbID)).Result()
+	if err != nil {
+		return nil, fmt.Errorf("check crawler parse: %w", err)
+	}
+	if n == 0 {
+		return nil, ErrCrawlerParseNotFound
+	}
 	var taskId string
 	if req.SpaceId != "" {
 		urlExportRes, err := u.anydocClient.FeishuExportDoc(ctx, req.ID, req.DocID, req.FileType, req.SpaceId, req.KbID)
@@ -165,9 +193,31 @@ func (u *CrawlerUsecase) ExportDoc(ctx context.Context, req *v1.CrawlerExportReq
 		taskId = urlExportRes.Data
 	}
 
+	if err := u.cache.Set(ctx, crawlerTaskKey(taskId), req.KbID, crawlerScopeTTL).Err(); err != nil {
+		return nil, fmt.Errorf("record crawler task: %w", err)
+	}
 	return &v1.CrawlerExportResp{
 		TaskId: taskId,
 	}, nil
+}
+
+// TaskKBIDs returns the distinct knowledge bases the tasks were started
+// for; ErrCrawlerTaskNotFound if any task is unknown (or expired).
+func (u *CrawlerUsecase) TaskKBIDs(ctx context.Context, taskIDs []string) ([]string, error) {
+	var kbIDs []string
+	for _, id := range taskIDs {
+		kbID, err := u.cache.Get(ctx, crawlerTaskKey(id)).Result()
+		if errors.Is(err, redis.Nil) || (err == nil && kbID == "") {
+			return nil, ErrCrawlerTaskNotFound
+		}
+		if err != nil {
+			return nil, fmt.Errorf("look up crawler task: %w", err)
+		}
+		if !slices.Contains(kbIDs, kbID) {
+			kbIDs = append(kbIDs, kbID)
+		}
+	}
+	return kbIDs, nil
 }
 
 func (u *CrawlerUsecase) ScrapeGetResult(ctx context.Context, taskId string) (*v1.CrawlerResultResp, error) {

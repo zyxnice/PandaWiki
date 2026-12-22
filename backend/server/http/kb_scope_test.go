@@ -1,6 +1,7 @@
 package http_test
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -16,10 +17,12 @@ import (
 
 	authv1 "github.com/chaitin/panda-wiki/api/auth/v1"
 	convv1 "github.com/chaitin/panda-wiki/api/conversation/v1"
+	crawlerv1 "github.com/chaitin/panda-wiki/api/crawler/v1"
 	kbv1 "github.com/chaitin/panda-wiki/api/kb/v1"
 	navv1 "github.com/chaitin/panda-wiki/api/nav/v1"
 	nodev1 "github.com/chaitin/panda-wiki/api/node/v1"
 	statv1 "github.com/chaitin/panda-wiki/api/stat/v1"
+	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
@@ -30,10 +33,32 @@ import (
 )
 
 // kbRoute is how a route's handler reads the knowledge base id: bound into
-// a request struct (req) or read with c.QueryParam(param).
+// a request struct (req), read with c.QueryParam(param), or (form) the
+// checked id, compared here with what c.FormValue reads. scope is the
+// middleware configuration (Field is filled in from the binding).
 type kbRoute struct {
 	req   func() any
 	param string
+	form  bool
+	scope middleware.KBScope
+}
+
+// scopeOf is the configuration the route's check must have.
+func (r kbRoute) scopeOf(method string) middleware.KBScope {
+	sc := r.scope
+	sc.Field = r.kbField(method)
+	return sc
+}
+
+func scopeString(sc middleware.KBScope) string {
+	s := sc.Field
+	if sc.Multipart {
+		s += ";multipart"
+	}
+	if sc.Optional {
+		s += ";optional"
+	}
+	return s
 }
 
 // kbRoutes lists every route that has a knowledge base permission check,
@@ -88,6 +113,10 @@ var kbRoutes = map[string]kbRoute{
 	"POST /api/v1/node/restudy":                  {req: func() any { return &nodev1.NodeRestudyReq{} }},
 	"GET /api/v1/node/permission":                {req: func() any { return &nodev1.NodePermissionReq{} }},
 	"PATCH /api/v1/node/permission/edit":         {req: func() any { return &nodev1.NodePermissionEditReq{} }},
+	"POST /api/v1/file/upload":                   {form: true, scope: middleware.KBScope{Multipart: true, Optional: true}},
+	"POST /api/v1/file/upload/url":               {req: func() any { return &domain.UploadByUrlReq{} }, scope: middleware.KBScope{Optional: true}},
+	"POST /api/v1/crawler/parse":                 {req: func() any { return &crawlerv1.CrawlerParseReq{} }},
+	"POST /api/v1/crawler/export":                {req: func() any { return &crawlerv1.CrawlerExportReq{} }},
 }
 
 // recordingAuth stands in for the auth middleware: the knowledge base check
@@ -102,10 +131,16 @@ func (recordingAuth) ValidateUserRole(consts.UserRole) echo.MiddlewareFunc {
 func (a recordingAuth) ValidateKBUserPerm(p consts.UserKBPermission) echo.MiddlewareFunc {
 	return a.ValidateKBUserPermField(p, middleware.KBFieldKBID)
 }
-func (recordingAuth) ValidateKBUserPermField(_ consts.UserKBPermission, field string) echo.MiddlewareFunc {
+func (a recordingAuth) ValidateKBUserPermField(p consts.UserKBPermission, field string) echo.MiddlewareFunc {
+	return a.ValidateKBUserPermScope(p, middleware.KBScope{Field: field})
+}
+func (recordingAuth) ValidateKBUserPermScope(_ consts.UserKBPermission, sc middleware.KBScope) echo.MiddlewareFunc {
 	return func(echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error { return c.String(http.StatusTeapot, field) }
+		return func(c echo.Context) error { return c.String(http.StatusTeapot, scopeString(sc)) }
 	}
+}
+func (recordingAuth) CheckKBPerm(echo.Context, string, consts.UserKBPermission) error {
+	return errors.New("recording")
 }
 func (recordingAuth) ValidateLicenseEdition(...consts.LicenseEdition) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc { return next }
@@ -125,6 +160,8 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewAppHandler(e, base, logger, auth, nil, nil, nil, nil)
 	v1.NewStatHandler(base, e, nil, logger, auth)
 	v1.NewNodeHandler(base, e, nil, auth, logger)
+	v1.NewFileHandler(e, base, logger, auth, nil, &config.Config{}, nil)
+	v1.NewCrawlerHandler(e, base, auth, logger, &config.Config{}, nil, nil)
 }
 
 // kbField is the name the handler reads the knowledge base id under, from
@@ -132,6 +169,9 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 func (r kbRoute) kbField(method string) string {
 	if r.param != "" {
 		return r.param
+	}
+	if r.form {
+		return middleware.KBFieldKBID
 	}
 	tag := "json"
 	if method == http.MethodGet || method == http.MethodDelete {
@@ -161,6 +201,9 @@ func (r kbRoute) bound(t *testing.T, req *http.Request) (string, error) {
 	c := e.NewContext(req, httptest.NewRecorder())
 	if r.param != "" {
 		return c.QueryParam(r.param), nil
+	}
+	if r.form {
+		return c.FormValue(middleware.KBFieldKBID), nil
 	}
 	dst := r.req()
 	if err := c.Bind(dst); err != nil {
@@ -202,7 +245,7 @@ func TestKBRouteTable(t *testing.T) {
 			continue
 		}
 		method, _, _ := strings.Cut(k, " ")
-		if want := r.kbField(method); field != want {
+		if want := scopeString(r.scopeOf(method)); field != want {
 			t.Errorf("%s: permission check reads %q, handler reads %q", k, field, want)
 		}
 	}
@@ -269,8 +312,13 @@ func kbCases(method, field string) []kbCase {
 		{name: "upper only", ctype: j, body: `{"` + upper + `":"A"}`},
 		{name: "unicode fold variant", ctype: j, body: `{"` + field + `":"A","` + kelvin + `":"B"}`},
 		{name: "escaped key", ctype: j, body: `{"` + field + `":"A","` + fmt.Sprintf(`\u%04x`, field[0]) + field[1:] + `":"B"}`},
-		{name: "query too", ctype: j, query: field + "=B", body: `{"` + field + `":"A"}`},
+		{name: "query differs", ctype: j, query: field + "=B", body: `{"` + field + `":"A"}`},
+		{name: "query same", ctype: j, query: field + "=A", body: `{"` + field + `":"A"}`, accept: true},
+		{name: "query same repeated", ctype: j, query: field + "=A&" + field + "=A", body: `{"` + field + `":"A"}`},
+		{name: "query same upper", ctype: j, query: upper + "=A", body: `{"` + field + `":"A"}`},
+		{name: "query empty", ctype: j, query: field + "=", body: `{"` + field + `":"A"}`},
 		{name: "query only", ctype: j, query: field + "=A", body: `{}`},
+		{name: "query only empty body", ctype: j, query: field + "=A", body: ""},
 		{name: "form", ctype: "application/x-www-form-urlencoded", body: field + "=A"},
 		{name: "form repeated", ctype: "application/x-www-form-urlencoded", body: field + "=A&" + field + "=B"},
 		{name: "form and query", ctype: "application/x-www-form-urlencoded", query: field + "=B", body: field + "=A"},
@@ -282,12 +330,61 @@ func kbCases(method, field string) []kbCase {
 	}
 	if field == "id" {
 		cs = append(cs,
+			kbCase{name: "query kb_id same", ctype: j, query: "kb_id=A", body: `{"id":"A"}`, accept: true},
+			kbCase{name: "query kb_id differs", ctype: j, query: "kb_id=B", body: `{"id":"A"}`},
 			kbCase{name: "kb_id differs", ctype: j, body: `{"id":"A","kb_id":"B"}`},
 			kbCase{name: "kb_id same", ctype: j, body: `{"id":"A","kb_id":"A"}`, accept: true})
 	} else {
 		cs = append(cs, kbCase{name: "resource id", ctype: j, body: `{"kb_id":"A","` + other + `":"7"}`, accept: true})
 	}
 	return cs
+}
+
+// multipartBody builds a multipart body; a part named "file:<name>" is a
+// file part.
+func multipartBody(parts ...[2]string) string {
+	var b strings.Builder
+	for _, p := range parts {
+		name, isFile := strings.CutPrefix(p[0], "file:")
+		if isFile {
+			fmt.Fprintf(&b, "--XX\r\nContent-Disposition: form-data; name=%q; filename=\"f.txt\"\r\nContent-Type: text/plain\r\n\r\n%s\r\n", name, p[1])
+		} else {
+			fmt.Fprintf(&b, "--XX\r\nContent-Disposition: form-data; name=%q\r\n\r\n%s\r\n", name, p[1])
+		}
+	}
+	b.WriteString("--XX--\r\n")
+	return b.String()
+}
+
+// multipartCases: requests for an upload route (multipart, kb_id field).
+func multipartCases() []kbCase {
+	m := "multipart/form-data; boundary=XX"
+	file := [2]string{"file:file", "content"}
+	kb := func(v string) [2]string { return [2]string{"kb_id", v} }
+	kelvin := strings.Replace("kb_id", "k", "\u212a", 1)
+	return []kbCase{
+		{name: "normal", ctype: m, body: multipartBody(kb("A"), file), accept: true},
+		{name: "no kb_id", ctype: m, body: multipartBody(file), accept: true},
+		{name: "empty kb_id", ctype: m, body: multipartBody(kb(""), file), accept: true},
+		{name: "repeated", ctype: m, body: multipartBody(kb("A"), kb("B"), file)},
+		{name: "repeated same", ctype: m, body: multipartBody(kb("A"), kb("A"), file)},
+		{name: "upper variant", ctype: m, body: multipartBody(kb("A"), [2]string{"KB_ID", "B"}, file)},
+		{name: "upper only", ctype: m, body: multipartBody([2]string{"KB_ID", "A"}, file)},
+		{name: "unicode fold variant", ctype: m, body: multipartBody(kb("A"), [2]string{kelvin, "B"}, file)},
+		{name: "file part named kb_id", ctype: m, body: multipartBody(kb("A"), [2]string{"file:kb_id", "B"}, file)},
+		{name: "query same", ctype: m, query: "kb_id=A", body: multipartBody(kb("A"), file), accept: true},
+		{name: "query differs", ctype: m, query: "kb_id=B", body: multipartBody(kb("A"), file)},
+		{name: "query only", ctype: m, query: "kb_id=A", body: multipartBody(file), accept: true},
+		{name: "query with empty form value", ctype: m, query: "kb_id=A", body: multipartBody(kb(""), file)},
+		{name: "query repeated", ctype: m, query: "kb_id=A&kb_id=A", body: multipartBody(kb("A"), file)},
+		{name: "query upper", ctype: m, query: "KB_ID=B", body: multipartBody(kb("A"), file)},
+		{name: "query upper only", ctype: m, query: "KB_ID=A", body: multipartBody(file)},
+		{name: "invalid multipart", ctype: m, body: "--XX\r\nbroken"},
+		{name: "json", ctype: "application/json", body: `{"kb_id":"A"}`},
+		{name: "form urlencoded", ctype: "application/x-www-form-urlencoded", body: "kb_id=A"},
+		{name: "empty body", ctype: m, body: "", accept: true},
+		{name: "empty body with query", ctype: m, query: "kb_id=A", body: ""},
+	}
 }
 
 func newKBRequest(method, path string, kc kbCase) *http.Request {
@@ -311,12 +408,25 @@ func newKBRequest(method, path string, kc kbCase) *http.Request {
 func TestKBIDMatchesHandlerBinding(t *testing.T) {
 	for key, r := range kbRoutes {
 		method, path, _ := strings.Cut(key, " ")
-		field := r.kbField(method)
-		for _, kc := range kbCases(method, field) {
+		scope := r.scopeOf(method)
+		cases := kbCases(method, scope.Field)
+		if scope.Multipart {
+			cases = multipartCases()
+		}
+		for _, kc := range cases {
 			t.Run(key+"/"+kc.name, func(t *testing.T) {
 				e := echo.New()
 				c := e.NewContext(newKBRequest(method, path, kc), httptest.NewRecorder())
-				checked, err := middleware.ResolveKBID(c, field)
+				checked, err := middleware.ResolveKBIDScope(c, scope)
+				if scope.Optional && errors.Is(err, middleware.ErrKBMissing) {
+					// runs without a knowledge base: the handler binding
+					// must not find one either
+					bound, err := r.bound(t, c.Request())
+					if err == nil && bound != "" {
+						t.Fatalf("no knowledge base checked, handler got %q", bound)
+					}
+					return
+				}
 				if err != nil {
 					if kc.accept {
 						t.Fatalf("rejected: %v", err)

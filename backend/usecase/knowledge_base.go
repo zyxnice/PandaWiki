@@ -330,7 +330,8 @@ func (u *KnowledgeBaseUsecase) UpdateUserKB(ctx context.Context, req v1.KBUserUp
 		if authInfo.Permission != consts.UserKBPermissionFullControl {
 			return fmt.Errorf("only admin can update user from knowledge base")
 		}
-	} else if err := u.checkMemberChange(ctx, authInfo.UserId, kbUser); err != nil {
+	}
+	if err := u.checkMemberChange(ctx, authInfo, kbUser); err != nil {
 		return err
 	}
 	return u.repo.UpdateKBUserPerm(ctx, req.KBId, req.UserId, req.Perm)
@@ -353,7 +354,8 @@ func (u *KnowledgeBaseUsecase) KBUserDelete(ctx context.Context, req v1.KBUserDe
 		if authInfo.Permission != consts.UserKBPermissionFullControl {
 			return fmt.Errorf("only admin can delete user from knowledge base")
 		}
-	} else if err := u.checkMemberChange(ctx, authInfo.UserId, kbUser); err != nil {
+	}
+	if err := u.checkMemberChange(ctx, authInfo, kbUser); err != nil {
 		return err
 	}
 	if err := u.repo.DeleteKBUser(ctx, req.KBId, req.UserId); err != nil {
@@ -363,21 +365,25 @@ func (u *KnowledgeBaseUsecase) KBUserDelete(ctx context.Context, req v1.KBUserDe
 	return nil
 }
 
-// checkMemberChange decides whether the user operatorID may change or remove
-// the member target. The route already requires full control of the
-// knowledge base. System administrators may change every member; a member
-// with full control (e.g. the head of a department) may change the other
-// members, but not those who also have full control, including themselves:
-// a knowledge base cannot be taken away from its owners by a peer.
-func (u *KnowledgeBaseUsecase) checkMemberChange(ctx context.Context, operatorID string, target *domain.KBUsers) error {
-	operator, err := u.userRepo.GetUser(ctx, operatorID)
-	if err != nil {
-		return err
+// checkMemberChange decides whether the caller may change or remove the
+// member target. The route already requires full control of the knowledge
+// base. System administrators may change every member; a member with full
+// control (e.g. the head of a department) may change the other members, but
+// not those who also have full control, including themselves: a knowledge
+// base cannot be taken away from its owners by a peer. An API token is
+// never a system administrator (whoever created it), and is held to the
+// rule of a full-control member: not its creator, not full-control members.
+func (u *KnowledgeBaseUsecase) checkMemberChange(ctx context.Context, caller *domain.CtxAuthInfo, target *domain.KBUsers) error {
+	if !caller.IsToken {
+		operator, err := u.userRepo.GetUser(ctx, caller.UserId)
+		if err != nil {
+			return err
+		}
+		if operator.Role == consts.UserRoleAdmin {
+			return nil
+		}
 	}
-	if operator.Role == consts.UserRoleAdmin {
-		return nil
-	}
-	if target.UserId == operatorID || target.Perm == consts.UserKBPermissionFullControl {
+	if target.UserId == caller.UserId || target.Perm == consts.UserKBPermissionFullControl {
 		return domain.ErrKBMemberChangeDenied
 	}
 	return nil

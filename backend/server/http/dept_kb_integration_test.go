@@ -360,6 +360,28 @@ func TestIntegrationDeptKBMembers(t *testing.T) {
 	if r := update(roleFullB, roleDoc, consts.UserKBPermissionFullControl); r.Code != http.StatusForbidden {
 		t.Errorf("B's owner updating A's member: status %d", r.Code)
 	}
+	// an API token follows the same rule, also one created by the system
+	// administrator: a token is never an administrator
+	token := "it" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	env.must(env.db.Create(&domain.APIToken{ID: uuid.NewString(), Name: "it", UserID: env.users[roleAdmin], Token: token, KbId: A,
+		Permission: consts.UserKBPermissionFullControl, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+	t.Cleanup(func() { env.db.Where("token = ?", token).Delete(&domain.APIToken{}) })
+	for _, target := range []string{roleFull, roleFull2} {
+		if r := env.doBearer(token, "PATCH", "/api/v1/knowledge_base/user/update",
+			`{"kb_id":"`+A+`","user_id":"`+env.users[target]+`","perm":"data_operate"}`); r.Success {
+			t.Errorf("API token changed full-control member %s", target)
+		}
+		if r := env.doBearer(token, "DELETE", "/api/v1/knowledge_base/user/delete?kb_id="+A+"&user_id="+env.users[target], ""); r.Success {
+			t.Errorf("API token removed full-control member %s", target)
+		}
+		if p := env.perm(A, target); p != consts.UserKBPermissionFullControl {
+			t.Errorf("%s now has %q after API token calls", target, p)
+		}
+	}
+	if r := env.doBearer(token, "PATCH", "/api/v1/knowledge_base/user/update",
+		`{"kb_id":"`+A+`","user_id":"`+env.users[roleData]+`","perm":"doc_manage"}`); !r.Success {
+		t.Fatalf("API token changing a data operator: %s", r.Body)
+	}
 	// the system administrator can change full-control members
 	if r := remove(roleAdmin, roleFull); !r.Success {
 		t.Fatalf("admin changing a full-control member: %s", r.Body)

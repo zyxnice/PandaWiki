@@ -281,14 +281,37 @@ export const FEATURE_STATUS_LABELS: Record<FeatureStatus, string> = {
 };
 
 /**
- * 获取功能特性值
+ * 本仓库自己实现、不依赖 license.edition 就放开的功能。
+ *
+ * 入口按这份清单逐项放开：做完一项加一项，不要扩大
+ * PROFESSION_VERSION_PERMISSION / BUSINESS_VERSION_PERMISSION，那样会把没做完的
+ * 功能一起放开。后端对应的能力开关在 backend/domain/license.go 的
+ * baseEditionLimitationDefault。历史版本、水印等做完后也加到这里。
+ */
+export const IMPLEMENTED_FEATURES: ReadonlyArray<
+  keyof VersionInfo['features']
+> = [
+  // 知识库成员的三档权限：完全控制、文档管理、数据运营
+  'adminPermissionControl',
+];
+
+export const isFeatureImplemented = (key: keyof VersionInfo['features']) =>
+  IMPLEMENTED_FEATURES.includes(key);
+
+/**
+ * 获取功能特性值。本仓库已实现的功能（IMPLEMENTED_FEATURES）在任何版本都视为
+ * “支持”。
  */
 export function getFeatureValue<K extends keyof VersionInfo['features']>(
   edition: ConstsLicenseEdition,
   key: K,
 ): VersionInfo['features'][K] {
-  return (
+  const value = (
     VERSION_INFO[edition] ||
     VERSION_INFO[ConstsLicenseEdition.LicenseEditionFree]
   ).features[key];
+  if (isFeatureImplemented(key) && value === FeatureStatus.NOT_SUPPORTED) {
+    return FeatureStatus.SUPPORTED as VersionInfo['features'][K];
+  }
+  return value;
 }

@@ -15,10 +15,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOT_FOUND = { message: 'Not Found' }; // echo's body for an unknown route
 let routes = {};
 
-// HTTP/2 has no reason phrase: write an empty one so statusText is ''
-const reply = (res, status, body) => {
+// HTTP/2 has no reason phrase: write an empty one so statusText is '' unless
+// a route sets one (HTTP/1.1)
+const reply = (res, status, body, reason = '') => {
   const payload = body === undefined ? '' : JSON.stringify(body);
-  res.writeHead(status, '', { 'Content-Type': 'application/json' });
+  res.writeHead(status, reason, { 'Content-Type': 'application/json' });
   res.end(payload);
 };
 
@@ -30,14 +31,16 @@ const backend = http.createServer((req, res) => {
     return;
   }
   if (!route) return reply(res, 404, NOT_FOUND);
-  reply(res, route.status, route.body);
+  reply(res, route.status, route.body, route.reason);
 });
 
 // app modules ----------------------------------------------------------------
 
 const toasts = [];
+const removed = []; // localStorage keys removed
 let vite;
 let api;
+let legacyRequest;
 
 before(async () => {
   await new Promise(resolve => backend.listen(0, '127.0.0.1', resolve));
@@ -49,7 +52,7 @@ before(async () => {
   };
   globalThis.localStorage = {
     getItem: () => 'token',
-    removeItem: () => {},
+    removeItem: key => removed.push(key),
   };
   vite = await createServer({
     root,
@@ -76,6 +79,7 @@ before(async () => {
     ...(await load('/src/request/pro/Block.ts')),
     ...(await load('/src/request/Node.ts')),
   };
+  legacyRequest = (await load('/src/api/request.ts')).default;
 });
 
 after(async () => {
@@ -86,6 +90,7 @@ after(async () => {
 beforeEach(() => {
   routes = {};
   toasts.length = 0;
+  removed.length = 0;
   window.location.href = '';
 });
 
@@ -204,4 +209,42 @@ test('other: a silenced request still shows non-404 errors', async () => {
     ),
   );
   assert.deepEqual(errors(), ['网络异常']);
+});
+
+// WeCom unreachable while re-checking a WeCom account ---------------------------
+
+const WECOM_DOWN = {
+  status: 503,
+  reason: 'Service Unavailable',
+  body: { success: false, message: '企业微信暂时无法连接，请稍后再试' },
+};
+
+test('503: WeCom unreachable keeps the token, stays on the page and says try later', async () => {
+  routes['GET /api/v1/node/detail'] = WECOM_DOWN;
+  await assert.rejects(api.getApiV1NodeDetail({ id: 'n', kb_id: 'kb' }));
+  assert.deepEqual(errors(), ['企业微信暂时无法连接，请稍后再试']);
+  assert.deepEqual(removed, []);
+  assert.equal(window.location.href, '');
+});
+
+test('503: the same through the older request helper', async () => {
+  routes['GET /api/v1/node/detail'] = WECOM_DOWN;
+  await assert.rejects(
+    legacyRequest({ url: '/api/v1/node/detail', method: 'get' }),
+  );
+  assert.deepEqual(errors(), ['企业微信暂时无法连接，请稍后再试']);
+  assert.deepEqual(removed, []);
+  assert.equal(window.location.href, '');
+});
+
+test('401: an expired login still clears the token and goes to login', async () => {
+  routes['GET /api/v1/node/detail'] = {
+    status: 401,
+    reason: 'Unauthorized',
+    body: { success: false, message: '登录已失效，请重新登录' },
+  };
+  await assert.rejects(api.getApiV1NodeDetail({ id: 'n', kb_id: 'kb' }));
+  assert.deepEqual(errors(), ['登录已失效，请重新登录']);
+  assert.deepEqual(removed, ['panda_wiki_token']);
+  assert.match(window.location.href, /\/login$/);
 });

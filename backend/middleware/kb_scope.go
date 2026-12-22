@@ -34,7 +34,8 @@ type KBScope struct {
 	// JSON. The handler must take the id from CheckedKBID, not FormValue.
 	Multipart bool
 	// Optional: a request without the field runs without a knowledge base
-	// (no permission check, CheckedKBID returns ""). The handler must then
+	// (CheckedKBID returns ""), for a caller with the permission on at
+	// least one knowledge base (RequireAnyKBPerm). The handler must then
 	// not use any knowledge base.
 	Optional bool
 }

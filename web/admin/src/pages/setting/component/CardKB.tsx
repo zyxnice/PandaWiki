@@ -20,8 +20,10 @@ import {
   V1KBUserUpdateReq,
 } from '@/request/types';
 import { useAppSelector } from '@/store';
+import { useFeatureValueSupported } from '@/hooks';
 import { setRefreshAdminRequest } from '@/store/slices/config';
 import { copyText } from '@/utils';
+import { memberLabel } from '@/utils/wecomMember';
 import { Ellipsis, message, Modal } from '@ctzhian/ui';
 import { IconIcon_tool_close, IconTianjiachengyuan } from '@panda-wiki/icons';
 import { IconFuzhi } from '@panda-wiki/icons';
@@ -40,10 +42,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { useDispatch } from 'react-redux';
 import AddRole from './AddRole';
 import { Form, FormItem, SettingCardItem } from './Common';
-import {
-  PROFESSION_VERSION_PERMISSION,
-  BUSINESS_VERSION_PERMISSION,
-} from '@/constant/version';
+import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
 
 type ApiTokenPermission =
   GithubComChaitinPandaWikiProApiTokenV1CreateAPITokenReq['permission'];
@@ -385,11 +384,15 @@ const ApiToken = () => {
 };
 
 const CardKB = () => {
-  const { kb_id, license } = useAppSelector(state => state.config);
+  const { kb_id } = useAppSelector(state => state.config);
   const dispatch = useDispatch();
 
   const [addOpen, setAddOpen] = useState(false);
-  const [adminList, setAdminList] = useState<V1KBUserListItemResp[]>([]);
+  // name: the WeCom name of an account created by WeCom login (not in the
+  // generated types yet)
+  const [adminList, setAdminList] = useState<
+    (V1KBUserListItemResp & { name?: string })[]
+  >([]);
 
   const getUserList = () => {
     getApiV1KnowledgeBaseUserList({
@@ -399,9 +402,9 @@ const CardKB = () => {
     });
   };
 
-  const isPro = useMemo(() => {
-    return PROFESSION_VERSION_PERMISSION.includes(license.edition!);
-  }, [license.edition]);
+  // three member permissions: implemented by this repository (see
+  // IMPLEMENTED_FEATURES), not tied to the license edition
+  const isPro = useFeatureValueSupported('adminPermissionControl');
 
   useEffect(() => {
     if (!kb_id) return;
@@ -499,7 +502,14 @@ const CardKB = () => {
                 sx={{ flex: 1, minWidth: 0 }}
               >
                 {/* <Avatar sx={{ width: 20, height: 20 }} /> */}
-                <Ellipsis sx={{ fontSize: 14 }}>{it.account}</Ellipsis>
+                <Ellipsis sx={{ fontSize: 14, flexShrink: 0, maxWidth: '50%' }}>
+                  {memberLabel(it).primary}
+                </Ellipsis>
+                {memberLabel(it).secondary && (
+                  <Ellipsis sx={{ fontSize: 12, color: 'text.tertiary' }}>
+                    {memberLabel(it).secondary}
+                  </Ellipsis>
+                )}
               </Stack>
 
               <Stack direction={'row'} alignItems={'center'}>

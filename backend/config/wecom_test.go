@@ -45,6 +45,18 @@ func TestWecomEnv(t *testing.T) {
 	if !slices.Equal(w.AllowedDepartments, []int64{2, 15}) {
 		t.Errorf("departments = %v", w.AllowedDepartments)
 	}
+	if len(w.ReturnHosts) != 0 {
+		t.Errorf("return hosts = %v", w.ReturnHosts)
+	}
+
+	t.Setenv("WECOM_KB_RETURN_HOSTS", "Wiki-A.example.com, wiki-b.example.com:8443")
+	c = &Config{}
+	if err := overrideWithEnv(c); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c.Wecom.ReturnHosts, []string{"wiki-a.example.com", "wiki-b.example.com:8443"}) {
+		t.Errorf("return hosts = %v", c.Wecom.ReturnHosts)
+	}
 }
 
 func TestWecomDisabledByDefault(t *testing.T) {
@@ -67,6 +79,9 @@ func TestWecomRejectsBadConfig(t *testing.T) {
 		"admin url":       {"WECOM_ADMIN_CONSOLE_URL": "ftp://x"},
 		"department":      {"WECOM_ALLOWED_DEPARTMENTS": "2,abc"},
 		"verify file":     {"WECOM_DOMAIN_VERIFY_FILE": "../etc/passwd"},
+		"return url":      {"WECOM_KB_RETURN_HOSTS": "https://wiki-a.example.com"},
+		"return path":     {"WECOM_KB_RETURN_HOSTS": "wiki-a.example.com/x"},
+		"return user":     {"WECOM_KB_RETURN_HOSTS": "x@wiki-a.example.com"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

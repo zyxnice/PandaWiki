@@ -784,8 +784,9 @@ func (r *KnowledgeBaseRepository) GetKBUserlist(ctx context.Context, kbID string
 	var users []v1.KBUserListItemResp
 	err := r.db.WithContext(ctx).
 		Model(&domain.User{}).
-		Select("users.id, users.account, users.role, kbu.perm, kbu.created_at").
+		Select("users.id, users.account, COALESCE(ui.name, '') AS name, users.role, kbu.perm, kbu.created_at").
 		Joins("INNER JOIN kb_users kbu ON users.id = kbu.user_id").
+		Joins("LEFT JOIN user_identities ui ON ui.user_id = users.id AND ui.source_type = ?", consts.SourceTypeWeCom).
 		Where("kbu.kb_id = ?", kbID).
 		Where("users.role = ?", consts.UserRoleUser).
 		Order("kbu.created_at DESC").
@@ -797,7 +798,8 @@ func (r *KnowledgeBaseRepository) GetKBUserlist(ctx context.Context, kbID string
 	var adminUsers []v1.KBUserListItemResp
 	err = r.db.WithContext(ctx).
 		Model(&domain.User{}).
-		Select("users.id, users.account, users.role").
+		Select("users.id, users.account, COALESCE(ui.name, '') AS name, users.role").
+		Joins("LEFT JOIN user_identities ui ON ui.user_id = users.id AND ui.source_type = ?", consts.SourceTypeWeCom).
 		Where("users.role = ?", consts.UserRoleAdmin).
 		Order("users.id DESC").
 		Scan(&adminUsers).Error

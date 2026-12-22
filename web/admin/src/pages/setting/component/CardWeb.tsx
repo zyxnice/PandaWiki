@@ -1,8 +1,10 @@
 import { getApiV1AppDetail } from '@/request/App';
 import {
+  ConstsUserRole,
   DomainAppDetailResp,
   DomainKnowledgeBaseDetail,
 } from '@/request/types';
+import { useAppSelector } from '@/store';
 import { Box } from '@mui/material';
 import { useEffect, useState } from 'react';
 import CardAuth from './CardAuth';
@@ -23,6 +25,8 @@ interface CardWebProps {
 }
 
 const CardWeb = ({ kb, refresh }: CardWebProps) => {
+  const { user } = useAppSelector(state => state.config);
+  const isAdmin = user.role === ConstsUserRole.UserRoleAdmin;
   const [info, setInfo] = useState<DomainAppDetailResp | null>(null);
 
   const getInfo = async () => {
@@ -75,9 +79,15 @@ const CardWeb = ({ kb, refresh }: CardWebProps) => {
           });
         }}
       />
-      <CardListen kb={kb} refresh={refresh} />
-      <CardProxy kb={kb} refresh={refresh} />
-      <CardBasicInfo kb={kb} refresh={refresh} />
+      {/* domains, ports, certificate, trusted proxies and public URL affect
+          every knowledge base: only system administrators change them */}
+      {isAdmin && (
+        <>
+          <CardListen kb={kb} refresh={refresh} />
+          <CardProxy kb={kb} refresh={refresh} />
+          <CardBasicInfo kb={kb} refresh={refresh} />
+        </>
+      )}
       <CardQaCopyright
         data={info}
         refresh={value => {

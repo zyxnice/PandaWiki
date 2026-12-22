@@ -6,6 +6,8 @@ import axios, {
 } from 'axios';
 import { message } from '@ctzhian/ui';
 
+import { errorToastText } from '@/request/httpError';
+
 type BasicResponse<T> = {
   data: T;
   success: boolean;
@@ -51,7 +53,10 @@ const request = <T>(options: AxiosRequestConfig): Promise<T> => {
         window.location.href = window.__BASENAME__ + '/login';
         localStorage.removeItem('panda_wiki_token');
       }
-      message.error(error.response?.statusText || '网络异常');
+      const text = errorToastText(error);
+      if (text) {
+        message.error(text);
+      }
       return Promise.reject(error.response);
     },
   );

@@ -1,6 +1,7 @@
 package pg
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -148,4 +149,48 @@ func (r *UserAccessRepository) ValidateKBPerm(kbId, userId string, perm consts.U
 	}
 
 	return false, nil
+}
+
+// HasAnyKBPerm reports whether userId is a system administrator or has perm
+// (or full control) on at least one knowledge base.
+func (r *UserAccessRepository) HasAnyKBPerm(ctx context.Context, userId string, perm consts.UserKBPermission) (bool, error) {
+	var user domain.User
+	if err := r.db.WithContext(ctx).Model(&domain.User{}).Where("id = ?", userId).First(&user).Error; err != nil {
+		return false, fmt.Errorf("get user failed: %w", err)
+	}
+	if user.Role == consts.UserRoleAdmin {
+		return true, nil
+	}
+	var n int64
+	if err := r.db.WithContext(ctx).Model(&domain.KBUsers{}).
+		Where("user_id = ? AND perm IN ?", userId, []consts.UserKBPermission{perm, consts.UserKBPermissionFullControl}).
+		Count(&n).Error; err != nil {
+		return false, fmt.Errorf("count kb users failed: %w", err)
+	}
+	return n > 0, nil
+}
+
+// GetConsoleAccount returns whether the admin-console account userID still
+// exists and, for an account created by WeCom login, its WeCom userid.
+func (r *UserAccessRepository) GetConsoleAccount(ctx context.Context, userID string) (found bool, wecomUserID string, err error) {
+	var rows []struct {
+		ID      string
+		UnionID *string
+	}
+	err = r.db.WithContext(ctx).Table("users").
+		Select("users.id AS id, ui.union_id AS union_id").
+		Joins("LEFT JOIN user_identities ui ON ui.user_id = users.id AND ui.source_type = ?", consts.SourceTypeWeCom).
+		Where("users.id = ?", userID).
+		Limit(1).
+		Scan(&rows).Error
+	if err != nil {
+		return false, "", fmt.Errorf("get console account: %w", err)
+	}
+	if len(rows) == 0 {
+		return false, "", nil
+	}
+	if rows[0].UnionID != nil {
+		wecomUserID = *rows[0].UnionID
+	}
+	return true, wecomUserID, nil
 }

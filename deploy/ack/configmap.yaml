@@ -118,3 +118,7 @@ data:
   # Trusted-domain ownership file from the WeCom console (README 12, step 2).
   WECOM_DOMAIN_VERIFY_FILE: "" # e.g. WW_verify_AbCd1234.txt
   WECOM_DOMAIN_VERIFY_CONTENT: "" # the file's content
+  # Knowledge-base domains other than the callback domain that a login may
+  # return to with a one-time ticket (README 12.5), comma separated, e.g.
+  # wiki-a.example.com,wiki-b.example.com:8443. Empty = callback domain only.
+  WECOM_KB_RETURN_HOSTS: ""

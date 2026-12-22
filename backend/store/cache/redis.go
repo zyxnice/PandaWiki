@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -160,6 +161,30 @@ func (cache *Cache) DeleteKeysWithPrefix(ctx context.Context, prefix string) err
 		return err
 	}
 	return nil
+}
+
+// DeleteKeysWithPrefixWhere deletes the keys under prefix (see
+// DeleteKeysWithPrefix) whose string value matches. Keys that vanish while
+// scanning are skipped.
+func (cache *Cache) DeleteKeysWithPrefixWhere(ctx context.Context, prefix string, match func(value []byte) bool) error {
+	iter := cache.client.Scan(ctx, 0, escapeGlob(cache.Key(prefix))+"*", 0).Iterator()
+	for iter.Next(ctx) {
+		key := iter.Val()
+		v, err := cache.client.Get(ctx, key).Bytes()
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !match(v) {
+			continue
+		}
+		if err := cache.client.Del(ctx, key).Err(); err != nil {
+			return err
+		}
+	}
+	return iter.Err()
 }
 
 func (cache *Cache) AcquireLock(ctx context.Context, key string) bool {

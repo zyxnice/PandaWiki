@@ -10,3 +10,9 @@ import (
 func NewWecomAuthUsecaseWith(cfg config.WecomConfig, api wecomAPI, store wecomAuthStore, kv oneTimeStore, kbs knowledgeBaseLookup, sign func(string) (string, error), logger *log.Logger) *WecomAuthUsecase {
 	return newWecomAuthUsecase(cfg, api, store, kv, kbs, sign, logger)
 }
+
+// SetConsoleMemberStoreForTest sets where the accounts of members who are not
+// system administrators are kept (repo.pg.WecomAuthRepo in production).
+func SetConsoleMemberStoreForTest(u *WecomAuthUsecase, store consoleMemberStore) {
+	u.members = store
+}

@@ -4,7 +4,9 @@ package pg
 
 import (
 	"context"
+	"errors"
 	"os"
+	"reflect"
 	"testing"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -125,6 +127,188 @@ func TestIntegrationWecomAuthRepo(t *testing.T) {
 	db.Raw("SELECT count(*) FROM user_identities WHERE user_id = ?", u1.ID).Scan(&cnt)
 	if cnt != 0 {
 		t.Fatalf("identity not cascaded: %d", cnt)
+	}
+}
+
+// TestIntegrationConsoleMemberRepo covers the admin-console accounts of
+// WeCom members who are not system administrators: adding them to a
+// knowledge base, their login, the permission and account lookups done on
+// every request, and removing them from every knowledge base when they leave.
+func TestIntegrationConsoleMemberRepo(t *testing.T) {
+	db := newIntegrationDB(t)
+	logger := log.NewLogger(&config.Config{})
+	r := NewWecomAuthRepo(db, logger)
+	access := NewUserAccessRepository(db, logger)
+	ctx := context.Background()
+	cleanup := func() {
+		db.Exec("DELETE FROM kb_users WHERE kb_id LIKE 'kb-cm-%'")
+		db.Exec("DELETE FROM api_tokens WHERE kb_id LIKE 'kb-cm-%'")
+		db.Exec("DELETE FROM users WHERE account LIKE 'wecom:%' OR id LIKE 'cm-%'")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	countRows := func(query string, args ...any) int64 {
+		t.Helper()
+		var n int64
+		if err := db.Raw(query, args...).Scan(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// adding creates a "user" account linked to the userid
+	alice, err := r.AddConsoleMember(ctx, "alice", "Alice", "kb-cm-1", consts.UserKBPermissionDocManage)
+	if err != nil || alice.Account != "wecom:alice" || alice.Role != consts.UserRoleUser {
+		t.Fatalf("add: %+v %v", alice, err)
+	}
+	if _, err := r.AddConsoleMember(ctx, "alice", "Alice", "kb-cm-1", consts.UserKBPermissionFullControl); !errors.Is(err, ErrKBMemberExists) {
+		t.Fatalf("add twice: %v", err)
+	}
+	again, err := r.AddConsoleMember(ctx, "alice", "Alice B", "kb-cm-2", consts.UserKBPermissionDataOperate)
+	if err != nil || again.ID != alice.ID {
+		t.Fatalf("add to a second kb: %+v %v", again, err)
+	}
+	var name string
+	db.Raw("SELECT name FROM user_identities WHERE union_id = 'alice'").Scan(&name)
+	if name != "Alice B" {
+		t.Fatalf("name not refreshed: %q", name)
+	}
+	bob, err := r.AddConsoleMember(ctx, "bob", "Bob", "kb-cm-1", consts.UserKBPermissionDataOperate)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// a system administrator is never added as a member
+	boss, err := r.UpsertConsoleUser(ctx, "boss", "Boss", consts.UserRoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.AddConsoleMember(ctx, "boss", "Boss", "kb-cm-1", consts.UserKBPermissionDocManage); !errors.Is(err, ErrConsoleUserIsAdmin) {
+		t.Fatalf("admin added: %v", err)
+	}
+	if n := countRows("SELECT count(*) FROM kb_users WHERE user_id = ?", boss.ID); n != 0 {
+		t.Fatalf("admin got %d memberships", n)
+	}
+
+	// an account that exists but is not linked to the userid is never taken over
+	if err := db.Exec("INSERT INTO users (id, account, password, role) VALUES ('cm-manual', 'wecom:manual', 'x', 'user')").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.AddConsoleMember(ctx, "manual", "M", "kb-cm-1", consts.UserKBPermissionDocManage); err == nil {
+		t.Fatal("took over an unlinked account")
+	}
+	if n := countRows("SELECT count(*) FROM kb_users WHERE user_id = 'cm-manual'"); n != 0 {
+		t.Fatalf("unlinked account got %d memberships", n)
+	}
+
+	// login: nobody linked, a member, an administrator no longer listed
+	if u, kbs, err := r.LoginConsoleMember(ctx, "nobody", "N"); u != nil || kbs != 0 || err != nil {
+		t.Fatalf("login unknown: %+v %d %v", u, kbs, err)
+	}
+	if n := countRows("SELECT count(*) FROM users WHERE account = 'wecom:nobody'"); n != 0 {
+		t.Fatal("login created an account")
+	}
+	u, kbs, err := r.LoginConsoleMember(ctx, "alice", "Alice C")
+	if err != nil || u == nil || u.ID != alice.ID || kbs != 2 {
+		t.Fatalf("login member: %+v %d %v", u, kbs, err)
+	}
+	db.Raw("SELECT name FROM user_identities WHERE union_id = 'alice'").Scan(&name)
+	if name != "Alice C" {
+		t.Fatalf("login did not refresh the name: %q", name)
+	}
+	u, kbs, err = r.LoginConsoleMember(ctx, "boss", "Boss")
+	if err != nil || u == nil || u.Role != consts.UserRoleUser || kbs != 0 {
+		t.Fatalf("login former admin: %+v %d %v", u, kbs, err)
+	}
+	var role string
+	db.Raw("SELECT role FROM users WHERE id = ?", boss.ID).Scan(&role)
+	if role != string(consts.UserRoleUser) {
+		t.Fatalf("former admin not demoted: %s", role)
+	}
+
+	// any-kb permission checks
+	if err := db.Exec("INSERT INTO users (id, account, password, role) VALUES ('cm-admin', 'cm-admin', 'x', 'admin')").Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		user string
+		perm consts.UserKBPermission
+		want bool
+	}{
+		{alice.ID, consts.UserKBPermissionDocManage, true},
+		{alice.ID, consts.UserKBPermissionDataOperate, true},
+		{alice.ID, consts.UserKBPermissionFullControl, false},
+		{bob.ID, consts.UserKBPermissionDataOperate, true},
+		{bob.ID, consts.UserKBPermissionDocManage, false},
+		{boss.ID, consts.UserKBPermissionDocManage, false},
+		{"cm-admin", consts.UserKBPermissionFullControl, true},
+	} {
+		if got, err := access.HasAnyKBPerm(ctx, c.user, c.perm); err != nil || got != c.want {
+			t.Fatalf("HasAnyKBPerm(%s, %s) = %v %v, want %v", c.user, c.perm, got, err, c.want)
+		}
+	}
+	if _, err := access.HasAnyKBPerm(ctx, "cm-missing", consts.UserKBPermissionDocManage); err == nil {
+		t.Fatal("HasAnyKBPerm on a missing user")
+	}
+	if err := db.Exec("INSERT INTO kb_users (kb_id, user_id, perm) VALUES ('kb-cm-3', ?, 'full_control')", bob.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := access.HasAnyKBPerm(ctx, bob.ID, consts.UserKBPermissionDocManage); err != nil || !got {
+		t.Fatalf("full control on one kb should satisfy doc_manage: %v %v", got, err)
+	}
+
+	// account lookups done on every request
+	for _, c := range []struct {
+		user  string
+		found bool
+		wecom string
+	}{
+		{alice.ID, true, "alice"},
+		{"cm-admin", true, ""},
+		{"cm-manual", true, ""},
+		{"cm-missing", false, ""},
+	} {
+		found, wecom, err := access.GetConsoleAccount(ctx, c.user)
+		if err != nil || found != c.found || wecom != c.wecom {
+			t.Fatalf("GetConsoleAccount(%s) = %v %q %v", c.user, found, wecom, err)
+		}
+	}
+
+	// the daily check looks only at WeCom "user" accounts with a membership
+	if _, err := r.UpsertConsoleUser(ctx, "it", "IT", consts.UserRoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	db.Exec("INSERT INTO kb_users (kb_id, user_id, perm) SELECT 'kb-cm-1', user_id, 'full_control' FROM user_identities WHERE union_id = 'it'")
+	ids, err := r.ListConsoleMembersWithKB(ctx)
+	if err != nil || !reflect.DeepEqual(ids, []string{"alice", "bob"}) {
+		t.Fatalf("list: %v %v", ids, err)
+	}
+
+	// a member who left loses every membership and API token, keeps the account
+	if err := db.Create(&domain.APIToken{ID: "cm-token", Name: "t", UserID: alice.ID, Token: "cm-token-secret", KbId: "kb-cm-1", Permission: consts.UserKBPermissionDocManage}).Error; err != nil {
+		t.Fatal(err)
+	}
+	n, err := r.RemoveConsoleMemberships(ctx, "alice")
+	if err != nil || n != 2 {
+		t.Fatalf("remove: %d %v", n, err)
+	}
+	if n := countRows("SELECT count(*) FROM kb_users WHERE user_id = ?", alice.ID); n != 0 {
+		t.Fatalf("%d memberships left", n)
+	}
+	if n := countRows("SELECT count(*) FROM api_tokens WHERE user_id = ?", alice.ID); n != 0 {
+		t.Fatalf("%d tokens left", n)
+	}
+	if u, kbs, err := r.LoginConsoleMember(ctx, "alice", "Alice C"); err != nil || u == nil || kbs != 0 {
+		t.Fatalf("login after removal: %+v %d %v", u, kbs, err)
+	}
+	if n := countRows("SELECT count(*) FROM kb_users WHERE user_id = ?", bob.ID); n != 2 {
+		t.Fatalf("other members touched: %d", n)
+	}
+	if n, err := r.RemoveConsoleMemberships(ctx, "nobody"); err != nil || n != 0 {
+		t.Fatalf("remove unknown: %d %v", n, err)
+	}
+	if ids, err := r.ListConsoleMembersWithKB(ctx); err != nil || !reflect.DeepEqual(ids, []string{"bob"}) {
+		t.Fatalf("list after removal: %v %v", ids, err)
 	}
 }
 

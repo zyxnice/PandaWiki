@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
@@ -32,11 +34,16 @@ const (
 	// WecomAdminCallbackPath is the admin-console login callback. It lives on
 	// the knowledge-base host because WeCom accepts a single callback domain.
 	WecomAdminCallbackPath = "/share/v1/openapi/wecom/admin/callback"
+	// WecomShareTicketPath finishes a knowledge-base login on the
+	// knowledge base's own domain when it is not the callback domain.
+	WecomShareTicketPath = "/share/pro/v1/auth/wecom/ticket"
 
 	wecomStateKeyPrefix     = "wecom:sso:state:"
 	wecomLoginCodeKeyPrefix = "wecom:sso:login:"
 	wecomStateTTL           = 10 * time.Minute
 	wecomLoginCodeTTL       = 60 * time.Second
+	wecomTicketKeyPrefix    = "wecom:sso:ticket:"
+	wecomTicketTTL          = 60 * time.Second
 	wecomDeptCacheTTL       = 10 * time.Minute
 
 	wecomStateKindKB    = "kb"
@@ -51,7 +58,37 @@ var (
 	ErrWecomInvalidState    = errors.New("登录已过期，请重新登录")
 	ErrWecomForbidden       = errors.New("你没有访问权限，请联系管理员")
 	ErrWecomNotMember       = errors.New("仅限本企业成员登录")
+	// ErrWecomNotProvisioned: a member of the corp who is neither a system
+	// administrator nor a member of any knowledge base (see
+	// WecomNotProvisionedError for the userid)
+	ErrWecomNotProvisioned = errors.New("你还没有被添加到任何知识库，请联系系统管理员或知识库负责人开通")
+	// errors of InviteConsoleMember
+	ErrWecomInvalidUserID  = errors.New("企业微信账号格式不对，应为成员在企业微信里的“账号”（userid）")
+	ErrWecomMemberInactive = errors.New("企业微信里找不到这个账号，或该成员已离职、被禁用")
+	ErrWecomMemberIsAdmin  = errors.New("该成员是系统管理员，已能管理所有知识库，无需添加")
+	ErrWecomMemberExists   = errors.New("该成员已经在这个知识库里")
 )
+
+// WecomNotProvisionedError is ErrWecomNotProvisioned with the WeCom userid of
+// the member, which the login page shows so they can send it to whoever adds
+// them.
+type WecomNotProvisionedError struct{ UserID string }
+
+func (e *WecomNotProvisionedError) Error() string { return ErrWecomNotProvisioned.Error() }
+func (e *WecomNotProvisionedError) Unwrap() error { return ErrWecomNotProvisioned }
+
+// consoleMemberStore keeps the admin-console accounts of WeCom members who
+// are not system administrators (repo.pg.WecomAuthRepo).
+type consoleMemberStore interface {
+	LoginConsoleMember(ctx context.Context, wecomUserID, name string) (*domain.User, int64, error)
+	AddConsoleMember(ctx context.Context, wecomUserID, name, kbID string, perm consts.UserKBPermission) (*domain.User, error)
+	ListConsoleMembersWithKB(ctx context.Context) ([]string, error)
+	RemoveConsoleMemberships(ctx context.Context, wecomUserID string) (int64, error)
+}
+
+// wecomUserIDRe: what a WeCom userid may contain (letters, digits, and
+// _ - . @; at most 64 characters).
+var wecomUserIDRe = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
 
 type wecomAPI interface {
 	AuthorizeURL(redirectURI, state string, inApp bool) string
@@ -104,6 +141,21 @@ type wecomState struct {
 	RedirectURL string `json:"redirect_url,omitempty"`
 	// Nonce binds the login to the browser that started it (cookie).
 	Nonce string `json:"nonce,omitempty"`
+	// ReturnOrigin: the knowledge base's own domain the login returns to
+	// with a ticket ("" when RedirectURL is on the callback domain).
+	ReturnOrigin string `json:"return_origin,omitempty"`
+}
+
+// wecomTicket hands a finished knowledge-base login from the callback
+// domain to the knowledge base's own domain: single use, wecomTicketTTL,
+// valid only for KbID on Origin in the browser holding Nonce (a cookie
+// set on that domain when the login started).
+type wecomTicket struct {
+	KbID        string `json:"kb_id"`
+	AuthID      uint   `json:"auth_id"`
+	Nonce       string `json:"nonce"`
+	Origin      string `json:"origin"`
+	RedirectURL string `json:"redirect_url"`
 }
 
 type wecomLoginCode struct {
@@ -114,14 +166,17 @@ type wecomLoginCode struct {
 // WecomAuthUsecase implements WeCom (企业微信) OAuth login for knowledge-base
 // access and for the admin console.
 type WecomAuthUsecase struct {
-	cfg    config.WecomConfig
-	api    wecomAPI
-	store  wecomAuthStore
-	kv     oneTimeStore
-	kbs    knowledgeBaseLookup
-	sign   func(userID string) (string, error)
-	logger *log.Logger
-	now    func() time.Time
+	cfg   config.WecomConfig
+	api   wecomAPI
+	store wecomAuthStore
+	kv    oneTimeStore
+	kbs   knowledgeBaseLookup
+	// members: accounts of members who are not system administrators; nil
+	// refuses them (only WECOM_ADMIN_USERIDS can sign in)
+	members consoleMemberStore
+	sign    func(userID string) (string, error)
+	logger  *log.Logger
+	now     func() time.Time
 	// passwordLogin: account/password login to the admin console is on
 	// (ADMIN_PASSWORD_LOGIN)
 	passwordLogin bool
@@ -135,6 +190,21 @@ type WecomAuthUsecase struct {
 	// re-checks every member on the next request.
 	memberMu    sync.Mutex
 	memberCache map[string]memberCheck
+	// consoleCache holds recent ConsoleMemberActive results per userid
+	// (guarded by memberMu)
+	consoleCache map[string]memberCheck
+
+	// lookups shares concurrent WeCom calls about the same userid;
+	// lookupErrs remembers failed ones (see fetchMember)
+	lookups    singleflight.Group
+	lookupMu   sync.Mutex
+	lookupErrs map[string]lookupFailure
+	// reconcilePause: wait between WeCom calls of the daily check;
+	// reconcileRetryWait: wait before trying a round again that WeCom
+	// errors stopped (0: no wait, for tests); sleep waits (replaced in tests)
+	reconcilePause     time.Duration
+	reconcileRetryWait time.Duration
+	sleep              func(ctx context.Context, d time.Duration) error
 }
 
 type memberCheck struct {
@@ -147,6 +217,9 @@ const (
 	wecomMemberRecheck = 10 * time.Minute
 	// when WeCom is unreachable, a positive result this recent is still trusted
 	wecomMemberGrace = 24 * time.Hour
+	// the same for admin-console accounts: shorter, an admin-console account
+	// can change content
+	wecomConsoleGrace = time.Hour
 )
 
 func NewWecomAuthUsecase(
@@ -161,6 +234,7 @@ func NewWecomAuthUsecase(
 	u := newWecomAuthUsecase(w, wecomauth.New(w.CorpID, w.AgentID, w.Secret, "", nil),
 		repo, redisOneTimeStore{c: cache}, kbRepo, userUsecase.GenerateToken, logger)
 	u.passwordLogin = !cfg.Auth.PasswordLoginDisabled
+	u.members = repo
 	if w.Enabled() {
 		u.logger.Info("wecom sso enabled",
 			log.String("corp_id", w.CorpID), log.String("agent_id", w.AgentID),
@@ -168,6 +242,11 @@ func NewWecomAuthUsecase(
 	}
 	// always run, also when WeCom is switched off: then every WeCom admin is demoted
 	u.syncAdminRoles(context.Background())
+	if w.Enabled() {
+		u.reconcilePause = 200 * time.Millisecond
+		u.reconcileRetryWait = wecomReconcileRetryWait
+		u.startReconcile()
+	}
 	return u
 }
 
@@ -184,6 +263,9 @@ func newWecomAuthUsecase(cfg config.WecomConfig, api wecomAPI, store wecomAuthSt
 
 		passwordLogin: true,
 		memberCache:   map[string]memberCheck{},
+		consoleCache:  map[string]memberCheck{},
+		lookupErrs:    map[string]lookupFailure{},
+		sleep:         sleepCtx,
 	}
 }
 
@@ -231,10 +313,13 @@ func (u *WecomAuthUsecase) KBUsesWecom(ctx context.Context, kbID string) bool {
 }
 
 // ShareAuthURL starts a knowledge-base login. redirectURL is where the user
-// returns after login; it must be on the callback host, because the session
-// cookie is set there.
-// nonce is also set as a cookie on the callback path and checked by
-// ShareCallback, so a callback URL cannot be replayed in another browser.
+// returns after login: on the callback domain (the session cookie is set
+// there by ShareCallback), or on one of the knowledge base's own domains
+// listed in WECOM_KB_RETURN_HOSTS (the session cookie is set there by
+// RedeemShareTicket). Any other address is refused (no open redirect).
+// nonce is also set as a cookie on the callback path and on the ticket path
+// of the domain the login starts on, and checked by ShareCallback or
+// RedeemShareTicket, so neither URL can be replayed in another browser.
 func (u *WecomAuthUsecase) ShareAuthURL(ctx context.Context, kbID, redirectURL, nonce string, inApp bool) (string, error) {
 	if !u.Enabled() {
 		return "", ErrWecomDisabled
@@ -242,13 +327,19 @@ func (u *WecomAuthUsecase) ShareAuthURL(ctx context.Context, kbID, redirectURL, 
 	if nonce == "" {
 		return "", errors.New("empty nonce")
 	}
-	if _, err := u.kbUsesWecom(ctx, kbID); err != nil {
+	kb, err := u.kbUsesWecom(ctx, kbID)
+	if err != nil {
 		return "", err
 	}
+	returnOrigin := ""
 	if !u.sameOrigin(redirectURL, u.cfg.CallbackBaseURL) {
-		return "", ErrWecomInvalidRedirect
+		origin, ok := u.kbReturnOrigin(kb, redirectURL)
+		if !ok {
+			return "", ErrWecomInvalidRedirect
+		}
+		returnOrigin = origin
 	}
-	state, err := u.putState(ctx, wecomState{Kind: wecomStateKindKB, KbID: kbID, RedirectURL: redirectURL, Nonce: nonce})
+	state, err := u.putState(ctx, wecomState{Kind: wecomStateKindKB, KbID: kbID, RedirectURL: redirectURL, Nonce: nonce, ReturnOrigin: returnOrigin})
 	if err != nil {
 		return "", err
 	}
@@ -256,7 +347,10 @@ func (u *WecomAuthUsecase) ShareAuthURL(ctx context.Context, kbID, redirectURL, 
 }
 
 // ShareCallback finishes a knowledge-base login and returns the access record
-// to put in the session and the URL to send the user back to.
+// to put in the session and the URL to send the user back to. For a login
+// that returns to another domain the record is nil (no session on the
+// callback domain) and the URL carries a ticket for RedeemShareTicket; the
+// browser is then checked there, where its nonce cookie is.
 func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, state, nonce, ip string) (*domain.Auth, string, error) {
 	if !u.Enabled() {
 		return nil, "", ErrWecomDisabled
@@ -265,11 +359,14 @@ func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, st
 	if err != nil {
 		return nil, "", err
 	}
-	if !nonceMatches(st.Nonce, nonce) {
-		return nil, "", ErrWecomInvalidState
-	}
-	if hostKbID != "" && hostKbID != st.KbID {
-		return nil, "", ErrWecomInvalidState
+	crossDomain := st.ReturnOrigin != ""
+	if !crossDomain {
+		if !nonceMatches(st.Nonce, nonce) {
+			return nil, "", ErrWecomInvalidState
+		}
+		if hostKbID != "" && hostKbID != st.KbID {
+			return nil, "", ErrWecomInvalidState
+		}
 	}
 	if _, err := u.kbUsesWecom(ctx, st.KbID); err != nil {
 		return nil, "", err
@@ -304,7 +401,90 @@ func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, st
 	}
 	u.rememberMember(member.UserID, true)
 	u.logger.Info("wecom kb login", log.String("kb_id", st.KbID), log.String("userid", member.UserID))
+	if crossDomain {
+		ticket, err := randomToken()
+		if err != nil {
+			return nil, "", err
+		}
+		v, _ := json.Marshal(wecomTicket{KbID: st.KbID, AuthID: auth.ID, Nonce: st.Nonce, Origin: st.ReturnOrigin, RedirectURL: st.RedirectURL})
+		if err := u.kv.Put(ctx, wecomTicketKeyPrefix+ticket, string(v), wecomTicketTTL); err != nil {
+			return nil, "", fmt.Errorf("store ticket: %w", err)
+		}
+		return nil, st.ReturnOrigin + WecomShareTicketPath + "?ticket=" + ticket, nil
+	}
 	return auth, st.RedirectURL, nil
+}
+
+// RedeemShareTicket finishes, on the knowledge base's own domain, a login
+// that ShareCallback handed over with a ticket. hostKbID is the knowledge
+// base of the domain the request came to (X-KB-ID, set by the proxy from
+// the host), host that domain (with the port unless the default one) and
+// nonce the cookie set there when the login started. The ticket is valid
+// only on the origin it was issued for. It returns the access record to put
+// in the session and where to go.
+func (u *WecomAuthUsecase) RedeemShareTicket(ctx context.Context, hostKbID, host, ticket, nonce string) (*domain.Auth, string, error) {
+	if !u.Enabled() {
+		return nil, "", ErrWecomDisabled
+	}
+	if ticket == "" {
+		return nil, "", ErrWecomInvalidState
+	}
+	raw, ok, err := u.kv.Take(ctx, wecomTicketKeyPrefix+ticket)
+	if err != nil {
+		return nil, "", fmt.Errorf("load ticket: %w", err)
+	}
+	if !ok {
+		return nil, "", ErrWecomInvalidState
+	}
+	var t wecomTicket
+	if err := json.Unmarshal([]byte(raw), &t); err != nil {
+		return nil, "", ErrWecomInvalidState
+	}
+	if !nonceMatches(t.Nonce, nonce) || hostKbID == "" || hostKbID != t.KbID || !originHasHost(t.Origin, host) {
+		u.logger.Warn("wecom ticket refused", log.String("kb_id", t.KbID), log.String("host_kb_id", hostKbID),
+			log.String("origin", t.Origin), log.String("host", host))
+		return nil, "", ErrWecomInvalidState
+	}
+	if _, err := u.kbUsesWecom(ctx, t.KbID); err != nil {
+		return nil, "", err
+	}
+	auth, err := u.store.GetKBAuth(ctx, t.KbID, t.AuthID)
+	if err != nil {
+		return nil, "", fmt.Errorf("get kb auth: %w", err)
+	}
+	return auth, t.RedirectURL, nil
+}
+
+// kbReturnOrigin returns the origin of redirectURL if a login of kb may
+// return there with a ticket: its domain is one of kb's own domains and in
+// WECOM_KB_RETURN_HOSTS (with the port, unless the scheme's default), and
+// it uses https (http only when the callback domain does too).
+func (u *WecomAuthUsecase) kbReturnOrigin(kb *domain.KnowledgeBase, redirectURL string) (string, bool) {
+	r, err := url.Parse(redirectURL)
+	if err != nil || r.User != nil || r.Hostname() == "" {
+		return "", false
+	}
+	switch r.Scheme {
+	case "https":
+	case "http":
+		if !strings.HasPrefix(u.cfg.CallbackBaseURL, "http://") {
+			return "", false
+		}
+	default:
+		return "", false
+	}
+	host := strings.ToLower(r.Host)
+	if p := r.Port(); (r.Scheme == "https" && p == "443") || (r.Scheme == "http" && p == "80") {
+		host = strings.ToLower(r.Hostname())
+	}
+	if !slices.Contains(u.cfg.ReturnHosts, host) {
+		return "", false
+	}
+	name := strings.ToLower(r.Hostname())
+	if !slices.ContainsFunc(kb.AccessSettings.Hosts, func(h string) bool { return strings.EqualFold(h, name) }) {
+		return "", false
+	}
+	return r.Scheme + "://" + host, true
 }
 
 // ShareAuthInfo returns the WeCom access record of a session.
@@ -343,17 +523,24 @@ func (u *WecomAuthUsecase) AdminCallback(ctx context.Context, code, state string
 		return "", err
 	}
 	userID := member.UserID
-	if !slices.Contains(u.cfg.AdminUserIDs, userID) {
-		u.logger.Warn("wecom admin login rejected: not in WECOM_ADMIN_USERIDS", log.String("userid", userID))
-		return "", ErrWecomForbidden
-	}
 	name := member.Name
 	if name == "" {
 		name = userID
 	}
-	user, err := u.store.UpsertConsoleUser(ctx, userID, name, consts.UserRoleAdmin)
-	if err != nil {
-		return "", fmt.Errorf("upsert console user: %w", err)
+	var user *domain.User
+	if slices.Contains(u.cfg.AdminUserIDs, userID) {
+		// WECOM_ADMIN_USERIDS alone makes system administrators
+		user, err = u.store.UpsertConsoleUser(ctx, userID, name, consts.UserRoleAdmin)
+		if err != nil {
+			return "", fmt.Errorf("upsert console user: %w", err)
+		}
+	} else {
+		// everybody else signs in only after being added to a knowledge
+		// base (InviteConsoleMember), always as role "user"
+		user, err = u.loginMember(ctx, userID, name)
+		if err != nil {
+			return "", err
+		}
 	}
 	loginCode, err := randomToken()
 	if err != nil {
@@ -365,6 +552,94 @@ func (u *WecomAuthUsecase) AdminCallback(ctx context.Context, code, state string
 	}
 	u.logger.Info("wecom admin login", log.String("userid", userID), log.String("user_id", user.ID))
 	return loginCode, nil
+}
+
+// loginMember returns the account of a member who is not a system
+// administrator: one added to a knowledge base before. Nothing is created.
+func (u *WecomAuthUsecase) loginMember(ctx context.Context, userID, name string) (*domain.User, error) {
+	if u.members == nil {
+		u.logger.Warn("wecom admin login rejected: not in WECOM_ADMIN_USERIDS", log.String("userid", userID))
+		return nil, ErrWecomForbidden
+	}
+	user, kbs, err := u.members.LoginConsoleMember(ctx, userID, name)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil || kbs == 0 {
+		u.logger.Warn("wecom console login rejected: not a member of any knowledge base", log.String("userid", userID))
+		return nil, &WecomNotProvisionedError{UserID: userID}
+	}
+	return user, nil
+}
+
+// InviteConsoleMember adds a member of the corp, by WeCom userid, to a
+// knowledge base with perm; they can then sign in to the admin console with
+// WeCom and see only the knowledge bases they are a member of. The caller
+// has full control of the knowledge base (checked by the route). The
+// member must be active in WeCom; system administrators (WECOM_ADMIN_USERIDS)
+// are refused, they manage every knowledge base already. The account
+// "wecom:<userid>" is created with role "user" when it does not exist yet.
+func (u *WecomAuthUsecase) InviteConsoleMember(ctx context.Context, kbID, wecomUserID string, perm consts.UserKBPermission) (*WecomConsoleMember, error) {
+	m, err := u.LookupConsoleMember(ctx, wecomUserID)
+	if err != nil {
+		return nil, err
+	}
+	userID, name := m.WecomUserID, m.Name
+	if slices.Contains(u.cfg.AdminUserIDs, userID) {
+		return nil, ErrWecomMemberIsAdmin
+	}
+	user, err := u.members.AddConsoleMember(ctx, userID, name, kbID, perm)
+	switch {
+	case errors.Is(err, pg.ErrConsoleUserIsAdmin):
+		return nil, ErrWecomMemberIsAdmin
+	case errors.Is(err, pg.ErrKBMemberExists):
+		return nil, ErrWecomMemberExists
+	case err != nil:
+		return nil, err
+	}
+	u.logger.Info("wecom member added to knowledge base", log.String("kb_id", kbID), log.String("userid", userID), log.String("perm", string(perm)))
+	m.User = user
+	return m, nil
+}
+
+// WecomConsoleMember is a member of the corp who can be added to a
+// knowledge base, as WeCom names them.
+type WecomConsoleMember struct {
+	// WecomUserID: the userid, lower case
+	WecomUserID string
+	// Name: the name in WeCom (the userid when WeCom returns none)
+	Name string
+	// User: the admin-console account, once added
+	User *domain.User
+}
+
+// LookupConsoleMember returns the WeCom name of a member who can be added
+// to a knowledge base, so that whoever adds them can check it is the right
+// person (the userid may come from a link anyone can forge). It refuses
+// what InviteConsoleMember refuses before adding, except that an
+// administrator (WECOM_ADMIN_USERIDS) is looked up like anyone else: the
+// answer must not tell who is on that list without asking WeCom.
+// Nothing is written.
+func (u *WecomAuthUsecase) LookupConsoleMember(ctx context.Context, wecomUserID string) (*WecomConsoleMember, error) {
+	if !u.AdminEnabled() || u.members == nil {
+		return nil, ErrWecomAdminDisabled
+	}
+	userID := normalizeUserID(wecomUserID)
+	if !wecomUserIDRe.MatchString(userID) {
+		return nil, ErrWecomInvalidUserID
+	}
+	member, err := u.activeMember(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("get wecom user: %w", err)
+	}
+	if member == nil {
+		return nil, ErrWecomMemberInactive
+	}
+	name := member.Name
+	if name == "" {
+		name = userID
+	}
+	return &WecomConsoleMember{WecomUserID: userID, Name: name}, nil
 }
 
 // AdminExchange trades a single-use login code for an admin-console JWT.
@@ -403,20 +678,16 @@ func (u *WecomAuthUsecase) resolveMember(ctx context.Context, code string) (*wec
 		}
 		return nil, fmt.Errorf("get wecom userid: %w", err)
 	}
-	member, err := u.api.GetUser(ctx, userID)
+	// asked with the userid exactly as WeCom returned it
+	member, _, err := u.fetchMember(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get wecom user: %w", err)
 	}
-	member.UserID = normalizeUserID(userID)
-	if !memberActive(member) {
+	if member == nil {
 		return nil, ErrWecomForbidden
 	}
+	member.UserID = normalizeUserID(userID)
 	return member, nil
-}
-
-// memberActive: status 2 disabled, 4 not activated, 5 left the corp (0 = not returned)
-func memberActive(m *wecomauth.User) bool {
-	return m.Status == 0 || m.Status == 1
 }
 
 // WeCom userids are case-insensitive.
@@ -461,20 +732,57 @@ func (u *WecomAuthUsecase) SessionMemberAllowed(ctx context.Context, userID stri
 }
 
 func (u *WecomAuthUsecase) checkMember(ctx context.Context, userID string) (bool, error) {
-	member, err := u.api.GetUser(ctx, userID)
-	if err != nil {
-		var apiErr *wecomauth.APIError
-		// 60111: userid not found (deleted from the corp)
-		if errors.As(err, &apiErr) && apiErr.Code == 60111 {
-			return false, nil
-		}
+	member, err := u.activeMember(ctx, userID)
+	if err != nil || member == nil {
 		return false, err
 	}
-	member.UserID = userID
-	if !memberActive(member) {
+	return u.memberAllowed(ctx, member)
+}
+
+// activeMember returns the member if it is still in the corp and active,
+// nil if it left or was disabled (see lookupMember).
+func (u *WecomAuthUsecase) activeMember(ctx context.Context, userID string) (*wecomauth.User, error) {
+	return u.lookupMember(ctx, userID)
+}
+
+// ConsoleMemberActive re-checks the WeCom member behind an admin-console
+// account (one created by WeCom login): still in the corp and active. The
+// allow lists of knowledge-base access (WECOM_ALLOWED_*) do not apply; what
+// the account may do is decided by its role and knowledge base members.
+// Results are cached for wecomMemberRecheck in memory. If WeCom cannot be
+// reached, a positive result younger than wecomConsoleGrace is trusted;
+// otherwise ErrWecomUnavailable is returned: the account is neither allowed
+// nor signed out, the request is to be retried later.
+// With WeCom login switched off every such account is refused.
+func (u *WecomAuthUsecase) ConsoleMemberActive(ctx context.Context, userID string) (bool, error) {
+	userID = normalizeUserID(userID)
+	if !u.Enabled() || userID == "" {
 		return false, nil
 	}
-	return u.memberAllowed(ctx, member)
+	now := u.now()
+	u.memberMu.Lock()
+	prev, hasPrev := u.consoleCache[userID]
+	u.memberMu.Unlock()
+	if hasPrev && now.Sub(prev.checked) < wecomMemberRecheck {
+		return prev.allowed, nil
+	}
+	member, err := u.activeMember(ctx, userID)
+	if err != nil {
+		if hasPrev && prev.allowed && now.Sub(prev.checked) < wecomConsoleGrace {
+			u.logger.Warn("wecom console member re-check failed, using cached result", log.String("userid", userID), log.Error(err))
+			return true, nil
+		}
+		u.logger.Error("wecom console member re-check failed", log.String("userid", userID), log.Error(err))
+		return false, fmt.Errorf("%w: %w", ErrWecomUnavailable, err)
+	}
+	active := member != nil
+	if !active {
+		u.logger.Warn("wecom console account refused: member left the corp or was disabled", log.String("userid", userID))
+	}
+	u.memberMu.Lock()
+	u.consoleCache[userID] = memberCheck{allowed: active, checked: now}
+	u.memberMu.Unlock()
+	return active, nil
 }
 
 func (u *WecomAuthUsecase) rememberMember(userID string, allowed bool) {
@@ -556,6 +864,24 @@ func (u *WecomAuthUsecase) takeState(ctx context.Context, state, kind string) (*
 		return nil, ErrWecomInvalidState
 	}
 	return &st, nil
+}
+
+// originHasHost reports whether host (as in a Host header) is the host of
+// origin ("https://name[:port]"). Only the host is compared: behind the
+// TLS-terminating load balancer the scheme of the request is not known.
+func originHasHost(origin, host string) bool {
+	o, err := url.Parse(origin)
+	if err != nil || o.Host == "" || host == "" {
+		return false
+	}
+	h := strings.ToLower(host)
+	switch {
+	case o.Scheme == "https" && strings.HasSuffix(h, ":443"):
+		h = strings.TrimSuffix(h, ":443")
+	case o.Scheme == "http" && strings.HasSuffix(h, ":80"):
+		h = strings.TrimSuffix(h, ":80")
+	}
+	return h == strings.ToLower(o.Host)
 }
 
 func (u *WecomAuthUsecase) sameOrigin(raw, origin string) bool {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/labstack/echo-contrib/session"
 	"github.com/labstack/echo/v4"
@@ -21,14 +20,11 @@ import (
 // without bound. The default is generous because an office often reaches
 // the wiki through a single NAT address.
 type ChatLimiter struct {
-	cache     *cache.Cache
-	perMinute int
-	logger    *log.Logger
-	now       func() time.Time
+	m *MinuteLimiter
 }
 
 func NewChatLimiter(c *cache.Cache, perMinute int, logger *log.Logger) *ChatLimiter {
-	return &ChatLimiter{cache: c, perMinute: perMinute, logger: logger, now: time.Now}
+	return &ChatLimiter{m: NewMinuteLimiter(c, "chat_rate", perMinute, logger)}
 }
 
 // Allow counts one request of the client. Redis errors let the request
@@ -41,22 +37,10 @@ func (l *ChatLimiter) Allow(ctx context.Context, ip string) bool {
 // allow counts one request of who (a ClientKey, or "auth:<id>" for a
 // signed-in visitor).
 func (l *ChatLimiter) allow(ctx context.Context, who string) bool {
-	if l == nil || l.perMinute <= 0 {
+	if l == nil {
 		return true
 	}
-	window := l.now().Unix() / 60
-	key := fmt.Sprintf("chat_rate:%s:%d", who, window)
-	n, err := l.cache.Incr(ctx, key).Result()
-	if err != nil {
-		l.logger.Warn("chat rate limiter unavailable, request allowed", log.Error(err))
-		return true
-	}
-	if n == 1 {
-		if err := l.cache.Expire(ctx, key, 2*time.Minute).Err(); err != nil {
-			l.logger.Warn("chat rate limiter expire failed", log.Error(err))
-		}
-	}
-	return n <= int64(l.perMinute)
+	return l.m.Allow(ctx, who)
 }
 
 // Middleware answers 429 when the client is over its limit. A visitor

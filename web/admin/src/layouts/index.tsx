@@ -2,6 +2,7 @@ import { Box } from '@mui/material';
 import { Outlet, useLocation } from 'react-router-dom';
 import Header from '@/components/Header';
 import Sidebar from '@/components/Sidebar';
+import { pathAllowedFor } from '@/components/Sidebar/menus';
 import KBCreate from '@/components/KB/KBCreate';
 import CreateWikiModal from '@/components/CreateWikiModal';
 import { getApiV1ModelList } from '@/request/Model';
@@ -16,7 +17,9 @@ import {
   setUser,
 } from '@/store/slices/config';
 import { ConstsUserRole } from '@/request/types';
-import { useEffect } from 'react';
+import StartupUnavailable from '@/components/StartupUnavailable';
+import { startupUnavailable } from '@/utils/startup';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 const useAuth = (hasAuth: boolean) => {
@@ -24,6 +27,8 @@ const useAuth = (hasAuth: boolean) => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const kb_id = useAppSelector(state => state.config.kb_id);
+  // WeCom unreachable while loading the account (503): show a retry
+  const [unavailable, setUnavailable] = useState(false);
   const getModel = () => {
     return getApiV1ModelList().then(res => {
       // @ts-expect-error 类型不匹配
@@ -60,22 +65,27 @@ const useAuth = (hasAuth: boolean) => {
   };
 
   const initData = () => {
-    getUser().then(user => {
-      Promise.all([
-        user.role === ConstsUserRole.UserRoleAdmin
-          ? getModel()
-          : Promise.resolve(null),
-        getKbList(),
-      ]).then(([modelStatus, kbList]) => {
-        if (
-          user.role === ConstsUserRole.UserRoleUser &&
-          kbList.length === 0 &&
-          pathname !== '/login'
-        ) {
-          navigate('401');
-        }
+    setUnavailable(false);
+    getUser()
+      .then(user =>
+        Promise.all([
+          user.role === ConstsUserRole.UserRoleAdmin
+            ? getModel()
+            : Promise.resolve(null),
+          getKbList(),
+        ]).then(([modelStatus, kbList]) => {
+          if (
+            user.role === ConstsUserRole.UserRoleUser &&
+            kbList.length === 0 &&
+            pathname !== '/login'
+          ) {
+            navigate('401');
+          }
+        }),
+      )
+      .catch(err => {
+        if (startupUnavailable(err)) setUnavailable(true);
       });
-    });
   };
 
   useEffect(() => {
@@ -83,10 +93,23 @@ const useAuth = (hasAuth: boolean) => {
       initData();
     }
   }, [hasAuth]);
+
+  return { unavailable, retry: initData };
 };
 
 export const MainLayout = () => {
-  useAuth(true);
+  const { unavailable, retry } = useAuth(true);
+  const { pathname } = useLocation();
+  const { kb_id, kbDetail } = useAppSelector(state => state.config);
+  // render a page only once the permission on the current knowledge base is
+  // known and allows it: otherwise e.g. a data operator landing on "/" (the
+  // document page) requests document APIs and gets permission errors before
+  // the sidebar redirects to a page of their own
+  const pageAllowed =
+    !!kb_id &&
+    kbDetail?.id === kb_id &&
+    pathAllowedFor(pathname, kbDetail.perm);
+  if (unavailable) return <StartupUnavailable onRetry={retry} />;
   return (
     <>
       <Box
@@ -109,7 +132,7 @@ export const MainLayout = () => {
             color: 'text.primary',
           }}
         >
-          <Outlet />
+          {pageAllowed && <Outlet />}
         </Box>
       </Box>
       {/* <KBCreate /> */}
@@ -123,7 +146,8 @@ export const NoSidebarHeaderLayout = ({
 }: {
   hasAuth: boolean;
 }) => {
-  useAuth(hasAuth);
+  const { unavailable, retry } = useAuth(hasAuth);
+  if (unavailable) return <StartupUnavailable onRetry={retry} />;
   return (
     <Box
       sx={{

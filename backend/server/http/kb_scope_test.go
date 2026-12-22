@@ -142,6 +142,9 @@ func (recordingAuth) ValidateKBUserPermScope(_ consts.UserKBPermission, sc middl
 func (recordingAuth) CheckKBPerm(echo.Context, string, consts.UserKBPermission) error {
 	return errors.New("recording")
 }
+func (recordingAuth) RequireAnyKBPerm(consts.UserKBPermission) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc { return next }
+}
 func (recordingAuth) ValidateLicenseEdition(...consts.LicenseEdition) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc { return next }
 }

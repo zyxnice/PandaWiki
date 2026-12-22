@@ -6,6 +6,7 @@ import {
   postWecomLogin,
   postWecomLoginExchange,
 } from '@/request/wecom';
+import { notProvisionedUserID } from '@/utils/wecomMember';
 import Bgi from '@/assets/images/login-bgi.png';
 import Logo from '@/assets/images/logo.png';
 import Avatar from '@/components/Avatar';
@@ -27,6 +28,7 @@ import {
 // URL itself is never displayed
 const WECOM_ERRORS: Record<string, string> = {
   forbidden: '你没有管理后台权限，请联系管理员',
+  not_provisioned: '你还没有被添加到任何知识库',
   not_member: '仅限本企业成员登录',
   expired: '登录已过期，请重新登录',
   disabled: '企业微信登录未配置',
@@ -71,6 +73,8 @@ const Login = () => {
   // shown until the config says otherwise (the backend enforces it anyway)
   const [passwordLogin, setPasswordLogin] = useState(true);
   const [wecomLoading, setWecomLoading] = useState(false);
+  // set when a WeCom member signed in before being added to a knowledge base
+  const [unassignedId, setUnassignedId] = useState('');
   const exchanged = useRef(false);
   const needCaptcha = useRef(false);
 
@@ -86,6 +90,9 @@ const Login = () => {
     const wecomError = params.get('wecom_error');
     if (wecomError) {
       message.error(WECOM_ERRORS[wecomError] || '企业微信登录失败，请稍后重试');
+      // anything that is not a userid is not displayed (the URL can be forged)
+      const userid = notProvisionedUserID(params);
+      if (userid) setUnassignedId(userid);
       window.history.replaceState(null, '', window.location.pathname);
     }
     if (wecomCode && !exchanged.current) {
@@ -302,6 +309,28 @@ const Login = () => {
               >
                 企业微信登录
               </Button>
+            )}
+            {unassignedId && (
+              <Box
+                sx={{
+                  mt: 2,
+                  p: 1.5,
+                  fontSize: 13,
+                  lineHeight: '22px',
+                  borderRadius: '8px',
+                  bgcolor: 'background.paper3',
+                  color: 'text.secondary',
+                }}
+              >
+                你还没有被添加到任何知识库。请把你的企业微信账号{' '}
+                <Box
+                  component='span'
+                  sx={{ fontWeight: 'bold', color: 'text.primary' }}
+                >
+                  {unassignedId}
+                </Box>{' '}
+                发给系统管理员或知识库负责人，开通后再登录。
+              </Box>
             )}
           </Stack>
         </Card>

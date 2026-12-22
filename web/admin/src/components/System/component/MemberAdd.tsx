@@ -6,9 +6,10 @@ import { CheckCircle } from '@mui/icons-material';
 import { Box, Button, MenuItem, Select, Stack, TextField } from '@mui/material';
 import { FormItem } from '@/components/Form';
 import { Modal, message } from '@ctzhian/ui';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useAppSelector } from '@/store';
+import { useFeatureValueSupported } from '@/hooks';
 import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
 import { VersionCanUse } from '@/components/VersionMask';
 import { ConstsUserKBPermission, V1KBUserInviteReq } from '@/request/types';
@@ -117,9 +118,9 @@ const MemberAdd = ({
       });
   });
 
-  const isPro = useMemo(() => {
-    return PROFESSION_VERSION_PERMISSION.includes(license.edition!);
-  }, [license.edition]);
+  // three member permissions: implemented by this repository (see
+  // IMPLEMENTED_FEATURES), not tied to the license edition
+  const isPro = useFeatureValueSupported('adminPermissionControl');
 
   return (
     <>
@@ -283,9 +284,11 @@ const MemberAdd = ({
                       disabled={!isPro}
                     >
                       文档管理{' '}
-                      <VersionCanUse
-                        permission={PROFESSION_VERSION_PERMISSION}
-                      />
+                      {!isPro && (
+                        <VersionCanUse
+                          permission={PROFESSION_VERSION_PERMISSION}
+                        />
+                      )}
                     </MenuItem>
 
                     <MenuItem
@@ -293,9 +296,11 @@ const MemberAdd = ({
                       disabled={!isPro}
                     >
                       数据运营{' '}
-                      <VersionCanUse
-                        permission={PROFESSION_VERSION_PERMISSION}
-                      />
+                      {!isPro && (
+                        <VersionCanUse
+                          permission={PROFESSION_VERSION_PERMISSION}
+                        />
+                      )}
                     </MenuItem>
                   </Select>
                 )}

@@ -1,4 +1,5 @@
 import { postApiV1KnowledgeBaseRelease } from '@/request/KnowledgeBase';
+import { ConstsUserRole } from '@/request/types';
 import { useAppDispatch, useAppSelector } from '@/store';
 import {
   setIsCreateWikiModalOpen,
@@ -33,7 +34,7 @@ const steps = [
 ];
 
 const CreateWikiModal = () => {
-  const { kb_c, kb_id, kbList } = useAppSelector(state => state.config);
+  const { kb_c, kb_id, kbList, user } = useAppSelector(state => state.config);
   const dispatch = useAppDispatch();
   const location = useLocation();
   const [open, setOpen] = useState(false);
@@ -161,8 +162,11 @@ const CreateWikiModal = () => {
   }, [kb_c]);
 
   useEffect(() => {
-    if (kbList?.length === 0) setOpen(true);
-  }, [kbList]);
+    // only system administrators create knowledge bases; a user without any
+    // is sent to the 401 page instead
+    if (kbList?.length === 0 && user.role === ConstsUserRole.UserRoleAdmin)
+      setOpen(true);
+  }, [kbList, user.role]);
 
   useEffect(() => {
     if (kbList && kbList.length > 0 && activeStep === 0) setActiveStep(1);

@@ -101,7 +101,9 @@ func NewUserHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.
 	group.POST("/login/captcha/redeem", h.LoginCaptchaRedeem)
 
 	group.GET("", h.GetUserInfo, h.auth.Authorize)
-	group.GET("/list", h.ListUsers, h.auth.Authorize)
+	// all accounts: system administrators only (members are added to a
+	// knowledge base by WeCom userid, not picked from this list)
+	group.GET("/list", h.ListUsers, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 	group.POST("/create", h.CreateUser, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 	group.PUT("/reset_password", h.ResetPassword, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 	group.DELETE("/delete", h.DeleteUser, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
@@ -137,6 +139,9 @@ func (h *UserHandler) CreateUser(c echo.Context) error {
 		Role:     req.Role,
 	}, consts.GetLicenseEdition(c))
 	if err != nil {
+		if errors.Is(err, domain.ErrWecomAccountPassword) {
+			return h.NewResponseWithError(c, "用户名不能以 wecom: 开头，这类账号由企业微信登录创建", nil)
+		}
 		return h.NewResponseWithError(c, "failed to create user", err)
 	}
 
@@ -375,6 +380,9 @@ func (h *UserHandler) ResetPassword(c echo.Context) error {
 
 	err = h.usecase.ResetPassword(c.Request().Context(), &req)
 	if err != nil {
+		if errors.Is(err, domain.ErrWecomAccountPassword) {
+			return h.NewResponseWithError(c, "企业微信账号只能用企业微信登录，不能设置密码", nil)
+		}
 		return h.NewResponseWithError(c, "failed to reset password", err)
 	}
 

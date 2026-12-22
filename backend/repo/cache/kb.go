@@ -1,7 +1,9 @@
 package cache
 
 import (
+	"bytes"
 	"context"
+	"encoding/gob"
 	"encoding/json"
 	"errors"
 
@@ -50,6 +52,22 @@ func (r *KBRepo) DeleteKB(ctx context.Context, kbID string) error {
 	return r.cache.Del(ctx, kbID).Err()
 }
 
+// ClearSession deletes every visitor session of every knowledge base.
 func (r *KBRepo) ClearSession(ctx context.Context) error {
 	return r.cache.DeleteKeysWithPrefix(ctx, "session_")
+}
+
+// ClearKBSessions signs out the visitors of one knowledge base: it deletes
+// the visitor sessions (redistore, gob-encoded values) whose kb_id is kbID.
+// Sessions that cannot be decoded are deleted too, as ClearSession did;
+// sessions of other knowledge bases are kept.
+func (r *KBRepo) ClearKBSessions(ctx context.Context, kbID string) error {
+	return r.cache.DeleteKeysWithPrefixWhere(ctx, "session_", func(v []byte) bool {
+		var values map[any]any
+		if err := gob.NewDecoder(bytes.NewReader(v)).Decode(&values); err != nil {
+			return true
+		}
+		id, _ := values["kb_id"].(string)
+		return id == kbID
+	})
 }

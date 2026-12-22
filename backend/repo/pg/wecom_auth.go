@@ -113,40 +113,212 @@ func (r *WecomAuthRepo) UpsertConsoleUser(ctx context.Context, wecomUserID, name
 			return err
 		}
 
-		account := WecomConsoleAccountPrefix + wecomUserID
-		var count int64
-		if err := tx.Model(&domain.User{}).Where("account = ?", account).Count(&count).Error; err != nil {
-			return err
-		}
-		if count > 0 {
-			// never take over an account that was not created by WeCom login
-			return fmt.Errorf("account %q already exists and is not linked to WeCom", account)
-		}
-		password, err := randomPasswordHash()
+		created, err := createConsoleUser(tx, wecomUserID, name, role)
 		if err != nil {
 			return err
 		}
-		user = domain.User{
-			ID:        uuid.New().String(),
-			Account:   account,
-			Password:  password,
-			Role:      role,
-			CreatedAt: time.Now(),
-		}
-		if err := tx.Create(&user).Error; err != nil {
-			return fmt.Errorf("create user: %w", err)
-		}
-		return tx.Create(&domain.UserIdentity{
-			UserID:     user.ID,
-			SourceType: consts.SourceTypeWeCom,
-			UnionID:    wecomUserID,
-			Name:       name,
-		}).Error
+		user = *created
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &user, nil
+}
+
+// createConsoleUser creates the local account of a WeCom member (account
+// "wecom:<userid>", random unusable password) and links it.
+func createConsoleUser(tx *gorm.DB, wecomUserID, name string, role consts.UserRole) (*domain.User, error) {
+	account := WecomConsoleAccountPrefix + wecomUserID
+	var count int64
+	if err := tx.Model(&domain.User{}).Where("account = ?", account).Count(&count).Error; err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		// never take over an account that was not created by WeCom login
+		return nil, fmt.Errorf("account %q already exists and is not linked to WeCom", account)
+	}
+	password, err := randomPasswordHash()
+	if err != nil {
+		return nil, err
+	}
+	user := domain.User{
+		ID:        uuid.New().String(),
+		Account:   account,
+		Password:  password,
+		Role:      role,
+		CreatedAt: time.Now(),
+	}
+	if err := tx.Create(&user).Error; err != nil {
+		return nil, fmt.Errorf("create user: %w", err)
+	}
+	if err := tx.Create(&domain.UserIdentity{
+		UserID:     user.ID,
+		SourceType: consts.SourceTypeWeCom,
+		UnionID:    wecomUserID,
+		Name:       name,
+	}).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+// linkedConsoleUser returns the account linked to a WeCom userid and its
+// identity, or gorm.ErrRecordNotFound.
+func linkedConsoleUser(tx *gorm.DB, wecomUserID string) (*domain.User, *domain.UserIdentity, error) {
+	var ident domain.UserIdentity
+	if err := tx.Where("source_type = ? AND union_id = ?", consts.SourceTypeWeCom, wecomUserID).First(&ident).Error; err != nil {
+		return nil, nil, err
+	}
+	var user domain.User
+	if err := tx.Where("id = ?", ident.UserID).First(&user).Error; err != nil {
+		return nil, nil, err
+	}
+	return &user, &ident, nil
+}
+
+// LoginConsoleMember prepares the admin-console login of a WeCom member who
+// is not in WECOM_ADMIN_USERIDS. It returns the account linked to the userid
+// with its display name refreshed and role "user" (an account that was an
+// administrator is demoted, as at startup: the admin list no longer names
+// it), and the number of knowledge bases the account is a member of. It
+// returns a nil user when no account is linked: it never creates one.
+func (r *WecomAuthRepo) LoginConsoleMember(ctx context.Context, wecomUserID, name string) (*domain.User, int64, error) {
+	var (
+		user *domain.User
+		kbs  int64
+	)
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		u, ident, err := linkedConsoleUser(tx, wecomUserID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if u.Role != consts.UserRoleUser {
+			if err := tx.Model(&domain.User{}).Where("id = ?", u.ID).Update("role", consts.UserRoleUser).Error; err != nil {
+				return err
+			}
+			u.Role = consts.UserRoleUser
+		}
+		if ident.Name != name {
+			if err := tx.Model(&domain.UserIdentity{}).Where("id = ?", ident.ID).
+				Updates(map[string]any{"name": name, "updated_at": time.Now()}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&domain.KBUsers{}).Where("user_id = ?", u.ID).Count(&kbs).Error; err != nil {
+			return err
+		}
+		user = u
+		return nil
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("login console member: %w", err)
+	}
+	return user, kbs, nil
+}
+
+// ErrConsoleUserIsAdmin: the account linked to the WeCom userid is a system
+// administrator, who manages every knowledge base without being a member.
+var ErrConsoleUserIsAdmin = errors.New("console user is a system administrator")
+
+// ErrKBMemberExists: the account is already a member of the knowledge base.
+var ErrKBMemberExists = errors.New("already a member of the knowledge base")
+
+// AddConsoleMember makes a WeCom member a member of a knowledge base with
+// perm, creating its account (role "user", linked to the userid) when it
+// has none. An existing account keeps its role and gets its display name
+// refreshed. Account and membership are written in one transaction.
+func (r *WecomAuthRepo) AddConsoleMember(ctx context.Context, wecomUserID, name, kbID string, perm consts.UserKBPermission) (*domain.User, error) {
+	var user *domain.User
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		u, ident, err := linkedConsoleUser(tx, wecomUserID)
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			if u, err = createConsoleUser(tx, wecomUserID, name, consts.UserRoleUser); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		default:
+			if u.Role == consts.UserRoleAdmin {
+				return ErrConsoleUserIsAdmin
+			}
+			if ident.Name != name {
+				if err := tx.Model(&domain.UserIdentity{}).Where("id = ?", ident.ID).
+					Updates(map[string]any{"name": name, "updated_at": time.Now()}).Error; err != nil {
+					return err
+				}
+			}
+			var n int64
+			if err := tx.Model(&domain.KBUsers{}).Where("kb_id = ? AND user_id = ?", kbID, u.ID).Count(&n).Error; err != nil {
+				return err
+			}
+			if n > 0 {
+				return ErrKBMemberExists
+			}
+		}
+		if err := tx.Create(&domain.KBUsers{KBId: kbID, UserId: u.ID, Perm: perm, CreatedAt: time.Now()}).Error; err != nil {
+			return fmt.Errorf("add member: %w", err)
+		}
+		user = u
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+// ListConsoleMembersWithKB returns the WeCom userids of the accounts created
+// by WeCom login that have role "user" and are a member of at least one
+// knowledge base: the accounts the daily check of departures looks at.
+func (r *WecomAuthRepo) ListConsoleMembersWithKB(ctx context.Context) ([]string, error) {
+	var ids []string
+	err := r.db.WithContext(ctx).Model(&domain.UserIdentity{}).
+		Distinct("user_identities.union_id").
+		Joins("JOIN users ON users.id = user_identities.user_id").
+		Joins("JOIN kb_users ON kb_users.user_id = user_identities.user_id").
+		Where("user_identities.source_type = ? AND users.role = ?", consts.SourceTypeWeCom, consts.UserRoleUser).
+		Order("user_identities.union_id").
+		Pluck("user_identities.union_id", &ids).Error
+	if err != nil {
+		return nil, fmt.Errorf("list console members: %w", err)
+	}
+	return ids, nil
+}
+
+// RemoveConsoleMemberships removes the account linked to a WeCom userid
+// from every knowledge base and deletes its API tokens, in one
+// transaction: the member left the corp, and WeCom may give the same
+// userid to someone else later, who must not inherit anything. The account
+// itself stays (its history keeps pointing at it); signing in again needs
+// a new addition. It returns the number of memberships removed.
+func (r *WecomAuthRepo) RemoveConsoleMemberships(ctx context.Context, wecomUserID string) (int64, error) {
+	var removed int64
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var userIDs []string
+		if err := tx.Model(&domain.UserIdentity{}).
+			Where("source_type = ? AND union_id = ?", consts.SourceTypeWeCom, wecomUserID).
+			Pluck("user_id", &userIDs).Error; err != nil {
+			return err
+		}
+		if len(userIDs) == 0 {
+			return nil
+		}
+		res := tx.Where("user_id IN ?", userIDs).Delete(&domain.KBUsers{})
+		if res.Error != nil {
+			return res.Error
+		}
+		removed = res.RowsAffected
+		return tx.Where("user_id IN ?", userIDs).Delete(&domain.APIToken{}).Error
+	})
+	if err != nil {
+		return 0, fmt.Errorf("remove console memberships: %w", err)
+	}
+	return removed, nil
 }
 
 // DemoteConsoleUsersExcept sets role "user" on every WeCom-mapped admin whose

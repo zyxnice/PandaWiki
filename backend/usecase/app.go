@@ -622,6 +622,12 @@ func (u *AppUsecase) GetAppDetailByKBIDAndAppType(ctx context.Context, kbID stri
 	return appDetailResp, nil
 }
 
+// CallerKBPerm returns the permission of the admin-console caller (user or
+// API token) on the knowledge base; system administrators have full control.
+func (u *AppUsecase) CallerKBPerm(ctx context.Context, kbID string) (consts.UserKBPermission, error) {
+	return u.kbRepo.GetKBPermByUserId(ctx, kbID)
+}
+
 func (u *AppUsecase) SanitizeAppDetailForDocManage(app *domain.AppDetailResp) *domain.AppDetailResp {
 	if app == nil {
 		return nil

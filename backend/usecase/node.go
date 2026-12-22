@@ -182,43 +182,21 @@ func (u *NodeUsecase) Update(ctx context.Context, req *domain.UpdateNodeReq, use
 	return nil
 }
 
+// ValidateNodePerm checks that the visitor (authId: enterprise-login user,
+// 0 without one) may open the published node nodeId of kbID: not found
+// when it is not a published node of kbID, permission denied when the
+// visitor may not open it (closed, empty or unknown visitable included).
 func (u *NodeUsecase) ValidateNodePerm(ctx context.Context, kbID, nodeId string, authId uint) *domain.PWResponseErrCode {
-	node, err := u.nodeRepo.GetNodeReleaseDetailByKBIDAndID(ctx, kbID, nodeId)
-	if err != nil {
+	if _, err := u.nodeRepo.GetNodeReleaseDetailByKBIDAndID(ctx, kbID, nodeId); err != nil {
 		return &domain.ErrCodeNotFound
 	}
-	switch node.Permissions.Visitable {
-	case consts.NodeAccessPermOpen:
-		return nil
-	case consts.NodeAccessPermClosed:
-		return &domain.ErrCodePermissionDenied
-	case consts.NodeAccessPermPartial:
-		authGroups, err := u.authRepo.GetAuthGroupWithParentsByAuthId(ctx, authId)
-		if err != nil {
-			return &domain.ErrCodeInternalError
-		}
-
-		authGroupIds := lo.Map(authGroups, func(v domain.AuthGroup, i int) uint {
-			return v.ID
-		})
-
-		nodeGroupIds := make([]string, 0)
-		if len(authGroupIds) != 0 {
-			nodeGroups, err := u.nodeRepo.GetNodeGroupsByGroupIdsPerm(ctx, authGroupIds, consts.NodePermNameVisitable)
-			if err != nil {
-				return &domain.ErrCodeInternalError
-			}
-
-			nodeGroupIds = lo.Map(nodeGroups, func(v domain.NodeAuthGroup, i int) string {
-				return v.NodeID
-			})
-		}
-		if !slices.Contains(nodeGroupIds, nodeId) {
-			u.logger.Error("ValidateNodePerm failed", log.Any("node_group_ids", nodeGroupIds), log.Any("node_id", nodeId))
-			return &domain.ErrCodePermissionDenied
-		}
-	default:
+	access, err := u.access.CheckNodes(ctx, kbID, domain.ShareVisitor{AuthID: authId}, []string{nodeId})
+	if err != nil {
+		u.logger.Error("check node access failed", log.Error(err), log.String("node_id", nodeId))
 		return &domain.ErrCodeInternalError
+	}
+	if !access[nodeId].Visitable {
+		return &domain.ErrCodePermissionDenied
 	}
 	return nil
 }

@@ -413,10 +413,12 @@ func TestIntegrationAccessConversation(t *testing.T) {
 func TestIntegrationAccessLegacyAnswers(t *testing.T) {
 	env := newAccessEnv(t)
 	env.login("jia", env.k1.ID, env.auth["jia"])
+	var nonce string
 	legacy := func(kb *domain.KnowledgeBase, appType domain.AppType, owner uint) (string, string) {
 		app, err := env.appUC.GetAppDetailByKBIDAndAppType(env.ctx, kb.ID, appType)
 		env.must(err)
-		conv := &domain.Conversation{ID: uuid.NewString(), Nonce: uuid.NewString(), KBID: kb.ID, AppID: app.ID, Subject: "old"}
+		nonce = uuid.NewString()
+		conv := &domain.Conversation{ID: uuid.NewString(), Nonce: nonce, KBID: kb.ID, AppID: app.ID, Subject: "old"}
 		conv.Info.UserInfo.AuthUserID = owner
 		env.must(env.db.Create(conv).Error)
 		ans := "legacy-answer-" + uuid.NewString()
@@ -434,6 +436,20 @@ func TestIntegrationAccessLegacyAnswers(t *testing.T) {
 	id, ans = legacy(env.k0, domain.AppTypeWeb, 0)
 	if d := env.do(http.MethodGet, "/share/v1/conversation/detail?id="+id, env.k0.ID, "", "").Body.String(); !strings.Contains(d, ans) {
 		t.Errorf("legacy answer in an open knowledge base hidden: %s", d)
+	}
+	// an answer built on it (it is given to the model as history) is of
+	// unknown origin too, whatever was retrieved for it: once the knowledge
+	// base has a restricted document again, both are hidden
+	env.rag.retrieveOnly(env.node["D0"])
+	ev := env.chat(&domain.ChatRequest{KBID: env.k0.ID, AppType: domain.AppTypeWeb, Message: "follow", ConversationID: id, Nonce: nonce, RemoteIP: "203.0.113.7"})
+	if !hasType(ev, "done") || !strings.Contains(env.llm.last(), ans) {
+		t.Fatalf("follow-up on the legacy answer: %s\n%s", eventsJSON(ev), env.llm.last())
+	}
+	next := fmt.Sprintf("answer-%d", env.llm.count())
+	env.must(env.db.Exec("UPDATE nodes SET permissions = ? WHERE id = ?", `{"visible":"partial","visitable":"partial","answerable":"partial"}`, env.node["P0"]).Error)
+	d = env.do(http.MethodGet, "/share/v1/conversation/detail?id="+id, env.k0.ID, "", "").Body.String()
+	if strings.Contains(d, ans) || strings.Contains(d, next) {
+		t.Errorf("answers of unknown origin shown in a restricted knowledge base: %s", d)
 	}
 }
 
@@ -537,6 +553,15 @@ func TestIntegrationAccessOpenAIKey(t *testing.T) {
 	if code, body := call("key-" + env.k1.ID); code != http.StatusOK || !strings.Contains(body, "answer-") {
 		t.Errorf("own key refused: %d %s", code, body)
 	}
+	// no key configured: an empty key is refused too
+	env.must(env.db.Exec("DELETE FROM apps WHERE kb_id = ? AND type = ?", env.k2.ID, domain.AppTypeOpenAIAPI).Error)
+	env.must(env.db.Create(&domain.App{ID: uuid.NewString(), KBID: env.k2.ID, Name: "api", Type: domain.AppTypeOpenAIAPI,
+		Settings: domain.AppSettings{OpenAIAPIBotSettings: domain.OpenAIAPIBotSettings{IsEnabled: true}}}).Error)
+	req := `{"model":"m","messages":[{"role":"user","content":"hi"}]}`
+	rec := env.doWithHeader(http.MethodPost, "/share/v1/chat/completions", env.k2.ID, req, "Authorization", "Bearer ")
+	if rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), "answer-") {
+		t.Errorf("empty key accepted without a configured key: %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 func (env *accessEnv) doWithHeader(method, target, kbID, body, key, value string) *httptest.ResponseRecorder {
@@ -552,8 +577,8 @@ func (env *accessEnv) doWithHeader(method, target, kbID, body, key, value string
 
 // 17, 19 for document search: only documents the asker may open are
 // listed, hidden folders stay out of the paths, and identities of another
-// knowledge base count as anonymous. The widget search is anonymous (open
-// documents only).
+// knowledge base count as anonymous. The widget search uses the knowledge
+// base's widget identity, like widget questions.
 func TestIntegrationAccessSearch(t *testing.T) {
 	env := newAccessEnv(t)
 	search := func(kb *domain.KnowledgeBase, authID uint) string {
@@ -585,10 +610,132 @@ func TestIntegrationAccessSearch(t *testing.T) {
 	rec := env.do(http.MethodPost, "/share/v1/chat/widget/search", env.k1.ID, "", `{"message":"question"}`)
 	env.assertHas("widget search", rec.Body.String(), mk(env.tag, "D", "title"))
 	env.assertNone("widget search", rec.Body.String(), "R", "C", "V", "A")
+	// the widget identity of K1 in a group finds that group's documents
+	env.must(env.db.Exec("UPDATE auth_groups SET auth_ids = ? WHERE id = ?", fmt.Sprintf("{%d}", env.auth["k1widget"]), env.group["dev"]).Error)
+	rec = env.do(http.MethodPost, "/share/v1/chat/widget/search", env.k1.ID, "", `{"message":"question"}`)
+	env.assertHas("widget search as a group member", rec.Body.String(), mk(env.tag, "R", "title"))
 
 	// 11: the web search endpoint itself requires the login
 	rec = env.do(http.MethodPost, "/share/v1/chat/search", env.k1.ID, "", `{"message":"q"}`)
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("chat/search not signed in: %d", rec.Code)
+	}
+}
+
+// An answer inherits the sources of the earlier answers given to the model
+// (history and question rewriting), and an answer that was given a
+// document's title and link is only shown while the reader may still open
+// that document.
+func TestIntegrationAccessAnswerSources(t *testing.T) {
+	env := newAccessEnv(t)
+	env.login("jia", env.k1.ID, env.auth["jia"])
+	env.login("yi", env.k1.ID, env.auth["yi"])
+	ask := func(who, convID, nonce, msg string) (string, string, string) {
+		t.Helper()
+		req := &domain.ChatRequest{KBID: env.k1.ID, AppType: domain.AppTypeWeb, Message: msg, ConversationID: convID, Nonce: nonce, RemoteIP: "203.0.113.7"}
+		req.Info.UserInfo.AuthUserID = env.auth[who]
+		ev := env.chat(req)
+		if !hasType(ev, "done") {
+			t.Fatalf("%s asking %q: %s", who, msg, eventsJSON(ev))
+		}
+		if convID == "" {
+			convID, nonce = eventOf(ev, "conversation_id"), eventOf(ev, "nonce")
+		}
+		return convID, nonce, fmt.Sprintf("answer-%d", env.llm.count())
+	}
+	detail := func(who, id string) string {
+		return env.do(http.MethodGet, "/share/v1/conversation/detail?id="+id, env.k1.ID, who, "").Body.String()
+	}
+
+	// A is answerable for everyone and openable by dev only: jia's answer
+	// was given A's title and link, yi's only its content
+	env.rag.retrieveOnly(env.node["A"])
+	jc, _, ja := ask("jia", "", "", "about A")
+	if !strings.Contains(env.llm.last(), mk(env.tag, "A", "title")) {
+		t.Fatalf("jia's prompt lacks A's title:\n%s", env.llm.last())
+	}
+	yc, _, ya := ask("yi", "", "", "about A")
+	if strings.Contains(env.llm.last(), mk(env.tag, "A", "title")) {
+		t.Fatalf("yi's prompt has A's title:\n%s", env.llm.last())
+	}
+	// nobody may open A any more; everyone may still ask about it
+	env.must(env.db.Exec("UPDATE nodes SET permissions = ? WHERE id = ?", `{"visible":"open","visitable":"closed","answerable":"open"}`, env.node["A"]).Error)
+	if d := detail("jia", jc); strings.Contains(d, ja) || !strings.Contains(d, domain.UnavailableAnswerContent) {
+		t.Errorf("answer given A's title still shown after A was closed: %s", d)
+	}
+	if d := detail("yi", yc); !strings.Contains(d, ya) {
+		t.Errorf("answer that only used A's content hidden: %s", d)
+	}
+
+	// jia asks about R, then asks to repeat it while only D is retrieved:
+	// the second answer is built on the first and inherits R
+	env.rag.retrieveOnly()
+	c, n, a1 := ask("jia", "", "", "first")
+	if !strings.Contains(env.llm.last(), mk(env.tag, "R", "content")) {
+		t.Fatalf("first prompt lacks R:\n%s", env.llm.last())
+	}
+	env.rag.retrieveOnly(env.node["D"])
+	_, _, a2 := ask("jia", c, n, "repeat the answer above")
+	if p := env.llm.last(); !strings.Contains(p, a1) || strings.Contains(p, mk(env.tag, "R", "content")) {
+		t.Fatalf("follow-up prompt should have the first answer and no R:\n%s", p)
+	}
+	// jia leaves the group: neither answer is shown or reused
+	env.must(env.db.Exec("UPDATE auth_groups SET auth_ids = ? WHERE id = ?", "{}", env.group["be"]).Error)
+	if d := detail("jia", c); strings.Contains(d, a1) || strings.Contains(d, a2) {
+		t.Errorf("answers built on R shown after jia lost R: %s", d)
+	}
+	ask("jia", c, n, "again")
+	if p := env.llm.last(); strings.Contains(p, a1) || strings.Contains(p, a2) {
+		t.Errorf("answers built on R reused after jia lost R:\n%s", p)
+	}
+}
+
+// Empty or unknown permission values count as closed in the catalog, the
+// document page and questions.
+func TestIntegrationAccessUnknownPermissions(t *testing.T) {
+	env := newAccessEnv(t)
+	env.login("jia", env.k1.ID, env.auth["jia"])
+	env.must(env.db.Exec("UPDATE nodes SET permissions = ? WHERE id = ?", `{"visible":"open","visitable":"inherit","answerable":""}`, env.node["D"]).Error)
+	env.must(env.db.Exec("UPDATE nodes SET permissions = ? WHERE id = ?", `{"visible":"","visitable":"open","answerable":"open"}`, env.node["FD"]).Error)
+
+	list := env.do(http.MethodGet, "/share/v1/node/list", env.k1.ID, "jia", "").Body.String()
+	env.assertHas("list", list, mk(env.tag, "D", "title"), mk(env.tag, "HD", "summary"))
+	for _, m := range []string{mk(env.tag, "D", "summary"), mk(env.tag, "FD", "title")} {
+		if strings.Contains(list, m) {
+			t.Errorf("list shows %q:\n%s", m, list)
+		}
+	}
+
+	r := decode(t, env.do(http.MethodGet, "/share/v1/node/detail?id="+env.node["D"], env.k1.ID, "jia", "").Body.String())
+	if r.Success || r.Code != domain.ErrCodePermissionDenied.Code || strings.Contains(string(r.Data), mk(env.tag, "D", "content")) {
+		t.Errorf("detail of a document with an unknown visitable value: %+v", r)
+	}
+
+	req := &domain.ChatRequest{KBID: env.k1.ID, AppType: domain.AppTypeWeb, Message: "q", RemoteIP: "203.0.113.7"}
+	req.Info.UserInfo.AuthUserID = env.auth["jia"]
+	if ev := env.chat(req); !hasType(ev, "done") {
+		t.Fatalf("chat: %s", eventsJSON(ev))
+	}
+	p := env.llm.last()
+	env.assertHas("prompt", p, mk(env.tag, "HD", "content"))
+	if strings.Contains(p, mk(env.tag, "D", "content")) {
+		t.Errorf("document with an empty answerable value used:\n%s", p)
+	}
+}
+
+// A widget conversation's id and nonce cannot continue it as a web
+// conversation of the same knowledge base.
+func TestIntegrationAccessContinuationOtherApp(t *testing.T) {
+	env := newAccessEnv(t)
+	ev := env.chat(&domain.ChatRequest{KBID: env.k1.ID, AppType: domain.AppTypeWidget, Message: "q", RemoteIP: "203.0.113.7"})
+	convID, nonce := eventOf(ev, "conversation_id"), eventOf(ev, "nonce")
+	if convID == "" || !hasType(ev, "done") {
+		t.Fatalf("widget question: %s", eventsJSON(ev))
+	}
+	before := env.llm.count()
+	req := &domain.ChatRequest{KBID: env.k1.ID, AppType: domain.AppTypeWeb, Message: "follow", ConversationID: convID, Nonce: nonce, RemoteIP: "203.0.113.7"}
+	req.Info.UserInfo.AuthUserID = env.auth["jia"]
+	if ev := env.chat(req); !hasType(ev, "error") || env.llm.count() != before {
+		t.Errorf("web continuation of a widget conversation: %s", eventsJSON(ev))
 	}
 }

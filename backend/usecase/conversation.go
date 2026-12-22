@@ -50,11 +50,11 @@ func (u *ConversationUsecase) CreateChatConversationMessage(ctx context.Context,
 	return u.repo.CreateConversationMessage(ctx, conversation, references)
 }
 
-// CreateAnswerMessage saves an assistant answer with the ids of the
-// documents it was built from (none: the answer used no document).
-func (u *ConversationUsecase) CreateAnswerMessage(ctx context.Context, answer *domain.ConversationMessage, sourceNodeIDs []string) error {
+// CreateAnswerMessage saves an assistant answer with the documents it was
+// built from (see AnswerSources.Rows).
+func (u *ConversationUsecase) CreateAnswerMessage(ctx context.Context, answer *domain.ConversationMessage, sources *AnswerSources) error {
 	references := extractReferencesBlock(answer.ID, answer.AppID, answer.Content)
-	return u.repo.CreateAnswerMessage(ctx, answer, references, sourceNodeIDs)
+	return u.repo.CreateAnswerMessage(ctx, answer, references, sources.Rows(answer.ID, answer.KBID))
 }
 
 // ownedByOther reports whether a conversation of the web app belongs to an

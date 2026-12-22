@@ -148,11 +148,27 @@ type fakeRAG struct {
 	db   *pg.DB
 	mu   sync.Mutex
 	docs map[string][]*domain.NodeContentChunk // dataset id -> chunks
+	// only: when set, only chunks of these node ids are retrieved
+	only map[string]bool
+}
+
+// retrieveOnly limits retrieval to the given node ids (none: everything).
+func (f *fakeRAG) retrieveOnly(nodeIDs ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.only = nil
+	if len(nodeIDs) > 0 {
+		f.only = map[string]bool{}
+		for _, id := range nodeIDs {
+			f.only[id] = true
+		}
+	}
 }
 
 func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest) (string, []*domain.NodeContentChunk, error) {
 	f.mu.Lock()
 	chunks := f.docs[req.DatasetID]
+	only := f.only
 	f.mu.Unlock()
 	var out []*domain.NodeContentChunk
 	for _, c := range chunks {
@@ -160,9 +176,14 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 		if err := f.db.WithContext(ctx).Where("doc_id = ?", c.DocID).First(&n).Error; err != nil {
 			continue
 		}
+		if only != nil && !only[n.ID] {
+			continue
+		}
+		// like the built-in retrieval (store/rag/builtin_authority.go):
+		// partial is the granted groups, closed nobody, anything else
+		// (open, empty, unknown) everyone
 		switch n.Permissions.Answerable {
-		case consts.NodeAccessPermOpen:
-			out = append(out, c)
+		case consts.NodeAccessPermClosed:
 		case consts.NodeAccessPermPartial:
 			if len(req.GroupIDs) == 0 {
 				continue
@@ -176,6 +197,8 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 			if cnt > 0 {
 				out = append(out, c)
 			}
+		default:
+			out = append(out, c)
 		}
 	}
 	return req.Query, out, nil
@@ -238,8 +261,9 @@ func (f *fakeLLM) count() int {
 	return len(f.prompts)
 }
 
-// marker strings of a node label
-func mk(tag, label, part string) string { return label + "-" + part + "-" + tag }
+// marker strings of a node label; the leading "_" keeps the marker of D
+// from matching inside the one of HD
+func mk(tag, label, part string) string { return "_" + label + "-" + part + "-" + tag }
 
 func (env *accessEnv) markers(label string) []string {
 	return []string{mk(env.tag, label, "title"), mk(env.tag, label, "summary"), mk(env.tag, label, "content"), env.node[label]}

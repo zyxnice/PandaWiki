@@ -145,27 +145,33 @@ func TestIntegrationShareAccessRepo(t *testing.T) {
 	if _, _, err := convs.GetConversationWithAppType(ctx, kbB, conv.ID); err == nil {
 		t.Fatal("A's conversation found through B")
 	}
-	answer := func(nodeIDs []string) string {
+	answer := func(sources ...*domain.ConversationMessageSource) string {
 		m := &domain.ConversationMessage{ID: uuid.NewString(), ConversationID: conv.ID, KBID: kbA, AppID: app.ID, Role: schema.Assistant, Content: "a", CreatedAt: now}
-		must(t, convs.CreateAnswerMessage(ctx, m, nil, nodeIDs))
+		for _, s := range sources {
+			s.MessageID, s.KBID, s.CreatedAt = m.ID, kbA, now
+		}
+		must(t, convs.CreateAnswerMessage(ctx, m, nil, sources))
 		return m.ID
 	}
-	withSources := answer([]string{nOpen, nPartial})
-	noSources := answer(nil)
+	withSources := answer(&domain.ConversationMessageSource{NodeID: nOpen, TitleShown: true}, &domain.ConversationMessageSource{NodeID: nPartial})
+	noSources := answer(&domain.ConversationMessageSource{NodeID: domain.NoSourceNodeID})
+	unknown := answer() // nothing recorded: unknown origin
 	legacy := uuid.NewString()
 	must(t, db.WithContext(ctx).Create(&domain.ConversationMessage{ID: legacy, ConversationID: conv.ID, KBID: kbA, AppID: app.ID, Role: schema.Assistant, Content: "old", CreatedAt: now}).Error)
-	sources := mustRet[map[string][]string](t)(convs.GetMessageSources(ctx, []string{withSources, noSources, legacy}))
-	s := sources[withSources]
-	sort.Strings(s)
-	wantSrc := []string{nOpen, nPartial}
-	sort.Strings(wantSrc)
-	if len(s) != 2 || s[0] != wantSrc[0] || s[1] != wantSrc[1] {
-		t.Fatalf("sources of answer: %v", s)
+	sources := mustRet[map[string][]domain.ConversationMessageSource](t)(convs.GetMessageSources(ctx, []string{withSources, noSources, unknown, legacy}))
+	got2 := map[string]bool{}
+	for _, s := range sources[withSources] {
+		got2[s.NodeID] = s.TitleShown
+	}
+	if len(got2) != 2 || !got2[nOpen] || got2[nPartial] {
+		t.Fatalf("sources of answer: %+v", sources[withSources])
 	}
 	if v, ok := sources[noSources]; !ok || len(v) != 0 {
 		t.Fatalf("answer without documents: %v (recorded %t)", v, ok)
 	}
-	if _, ok := sources[legacy]; ok {
-		t.Fatal("legacy answer has sources")
+	for _, id := range []string{unknown, legacy} {
+		if _, ok := sources[id]; ok {
+			t.Fatalf("answer of unknown origin has sources: %v", sources[id])
+		}
 	}
 }

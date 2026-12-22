@@ -553,7 +553,7 @@ func (h *ShareChatHandler) WidgetSearch(c echo.Context) error {
 
 	req.RemoteIP = c.RealIP()
 
-	resp, err := h.chatUsecase.Search(ctx, &req)
+	resp, err := h.chatUsecase.WidgetSearch(ctx, &req)
 	if err != nil {
 		return h.NewResponseWithError(c, "failed to search docs", err)
 	}

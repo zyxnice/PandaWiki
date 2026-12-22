@@ -681,6 +681,11 @@ func (u *AppUsecase) ShareGetWebAppInfo(ctx context.Context, kbID string, visito
 	if err != nil {
 		return nil, err
 	}
+	// one check of the visitor's groups and grants for all sections
+	e, err := u.access.Evaluator(ctx, kbID, visitor)
+	if err != nil {
+		return nil, err
+	}
 	var webAppLandingConfigs []domain.WebAppLandingConfigResp
 	for i := range app.Settings.WebAppLandingConfigs {
 		webAppLandingConfigResp := domain.WebAppLandingConfigResp{
@@ -705,13 +710,13 @@ func (u *AppUsecase) ShareGetWebAppInfo(ctx context.Context, kbID string, visito
 			NodeIds:         app.Settings.WebAppLandingConfigs[i].NodeIds,
 		}
 		if app.Settings.WebAppLandingConfigs[i].NavDocConfig != nil {
-			navNodes, err := u.GetRecommendNodesByNavIds(ctx, kbID, app.Settings.WebAppLandingConfigs[i].NavDocConfig.NavIds, visitor)
+			navNodes, err := u.GetRecommendNodesByNavIds(ctx, kbID, app.Settings.WebAppLandingConfigs[i].NavDocConfig.NavIds, e)
 			if err != nil {
 				return nil, err
 			}
 			webAppLandingConfigResp.Nodes = navNodes
 		} else {
-			nodes, err := u.GetRecommendNodesByIds(ctx, kbID, app.Settings.WebAppLandingConfigs[i].NodeIds, visitor)
+			nodes, err := u.GetRecommendNodesByIds(ctx, kbID, app.Settings.WebAppLandingConfigs[i].NodeIds, e)
 			if err != nil {
 				return nil, err
 			}
@@ -766,7 +771,7 @@ func (u *AppUsecase) ShareGetWebAppInfo(ctx context.Context, kbID string, visito
 		},
 	}
 	if len(app.Settings.RecommendNodeIDs) > 0 {
-		shown, err := u.GetRecommendNodesByIds(ctx, kbID, app.Settings.RecommendNodeIDs, visitor)
+		shown, err := u.GetRecommendNodesByIds(ctx, kbID, app.Settings.RecommendNodeIDs, e)
 		if err != nil {
 			return nil, err
 		}
@@ -847,7 +852,11 @@ func (u *AppUsecase) GetWidgetAppInfo(ctx context.Context, kbID string) (*domain
 		if err != nil {
 			return nil, err
 		}
-		nodes, err := u.GetRecommendNodesByIds(ctx, kbID, recommendIDs, visitor)
+		e, err := u.access.Evaluator(ctx, kbID, visitor)
+		if err != nil {
+			return nil, err
+		}
+		nodes, err := u.GetRecommendNodesByIds(ctx, kbID, recommendIDs, e)
 		if err != nil {
 			return nil, err
 		}
@@ -1064,8 +1073,10 @@ func recommendedIDs(ids []string, nodes []*domain.RecommendNodeListResp) []strin
 	return out
 }
 
-func (u *AppUsecase) GetRecommendNodesByIds(ctx context.Context, kbId string, nodeIds []string, visitor domain.ShareVisitor) ([]*domain.RecommendNodeListResp, error) {
-	if visitor.SignedOut || len(nodeIds) == 0 {
+// GetRecommendNodesByIds returns the recommended nodes nodeIds of kbId
+// that the visitor of e (created for kbId) may see.
+func (u *AppUsecase) GetRecommendNodesByIds(ctx context.Context, kbId string, nodeIds []string, e *NodeAccessEvaluator) ([]*domain.RecommendNodeListResp, error) {
+	if e.signedOut || len(nodeIds) == 0 {
 		return []*domain.RecommendNodeListResp{}, nil
 	}
 	nodes, err := u.nodeUsecase.GetRecommendNodeList(ctx, &domain.GetRecommendNodeListReq{
@@ -1075,21 +1086,15 @@ func (u *AppUsecase) GetRecommendNodesByIds(ctx context.Context, kbId string, no
 	if err != nil {
 		return nil, err
 	}
-	e, err := u.access.Evaluator(ctx, kbId, visitor)
-	if err != nil {
-		return nil, err
-	}
 	return filterNodesByPermissions(nodes, e), nil
 }
 
-func (u *AppUsecase) GetRecommendNodesByNavIds(ctx context.Context, kbId string, navIds []string, visitor domain.ShareVisitor) ([]*domain.RecommendNodeListResp, error) {
+// GetRecommendNodesByNavIds returns the nodes of the navs navIds of kbId
+// that the visitor of e (created for kbId) may see.
+func (u *AppUsecase) GetRecommendNodesByNavIds(ctx context.Context, kbId string, navIds []string, e *NodeAccessEvaluator) ([]*domain.RecommendNodeListResp, error) {
 	// a visitor without the knowledge base's login sees no catalog names
-	if visitor.SignedOut || len(navIds) == 0 {
+	if e.signedOut || len(navIds) == 0 {
 		return []*domain.RecommendNodeListResp{}, nil
-	}
-	e, err := u.access.Evaluator(ctx, kbId, visitor)
-	if err != nil {
-		return nil, err
 	}
 
 	navList, err := u.navRepo.GetListByIds(ctx, kbId, navIds)

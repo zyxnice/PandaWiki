@@ -30,7 +30,9 @@ type ChatRagOnlyRequest struct {
 
 	KBID string `json:"-" validate:"required"`
 
-	UserInfo UserInfo `json:"user_info"`
+	// UserInfo is set by the caller from the share session (AuthUserID:
+	// enterprise-login user, 0 without one), never from the request body.
+	UserInfo UserInfo `json:"-"`
 	AppType  AppType  `json:"app_type" validate:"required,oneof=1 2"`
 }
 

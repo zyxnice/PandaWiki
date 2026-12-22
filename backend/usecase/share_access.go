@@ -3,6 +3,8 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"sort"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 
@@ -45,14 +47,17 @@ func NewShareAccessUsecase(nodeRepo *pg.NodeRepository, authRepo *pg.AuthRepo, c
 
 // NodeAccessEvaluator decides access for one visitor in one knowledge base
 // from node permissions the caller already loaded (from the live nodes
-// table). Create it with ShareAccessUsecase.Evaluator.
+// table). Create it with ShareAccessUsecase.Evaluator, once per request:
+// it holds the visitor's groups and their grants.
 type NodeAccessEvaluator struct {
 	signedOut bool
+	// groupIDs: the visitor's groups in the knowledge base, with ancestors
+	groupIDs []uint
 	// grants: node id -> permissions granted to one of the visitor's groups
 	grants map[string]map[consts.NodePermName]bool
 }
 
-// Evaluator loads the visitor's group grants in kbID.
+// Evaluator loads the visitor's groups in kbID and their grants.
 func (u *ShareAccessUsecase) Evaluator(ctx context.Context, kbID string, v domain.ShareVisitor) (*NodeAccessEvaluator, error) {
 	if v.SignedOut {
 		return &NodeAccessEvaluator{signedOut: true}, nil
@@ -65,7 +70,16 @@ func (u *ShareAccessUsecase) Evaluator(ctx context.Context, kbID string, v domai
 	if err != nil {
 		return nil, fmt.Errorf("get node grants: %w", err)
 	}
-	return &NodeAccessEvaluator{grants: grants}, nil
+	return &NodeAccessEvaluator{groupIDs: groupIDs, grants: grants}, nil
+}
+
+// GroupIDs returns the visitor's group ids (for retrieval).
+func (e *NodeAccessEvaluator) GroupIDs() []int {
+	out := make([]int, 0, len(e.groupIDs))
+	for _, id := range e.groupIDs {
+		out = append(out, int(id))
+	}
+	return out
 }
 
 // Access returns what the visitor may do with node id whose live
@@ -97,25 +111,7 @@ func (e *NodeAccessEvaluator) allowed(id string, level consts.NodeAccessPerm, na
 // that are not nodes of kbID get the zero NodeAccess (also when absent from
 // the map).
 func (u *ShareAccessUsecase) CheckNodes(ctx context.Context, kbID string, v domain.ShareVisitor, nodeIDs []string) (map[string]domain.NodeAccess, error) {
-	result := make(map[string]domain.NodeAccess, len(nodeIDs))
-	if len(nodeIDs) == 0 || v.SignedOut {
-		return result, nil
-	}
-	perms, err := u.nodeRepo.GetNodePermissionsInKB(ctx, kbID, nodeIDs)
-	if err != nil {
-		return nil, fmt.Errorf("get node permissions: %w", err)
-	}
-	if len(perms) == 0 {
-		return result, nil
-	}
-	e, err := u.Evaluator(ctx, kbID, v)
-	if err != nil {
-		return nil, err
-	}
-	for id, p := range perms {
-		result[id] = e.Access(id, p)
-	}
-	return result, nil
+	return u.AnswerScope(kbID, v).CheckNodes(ctx, nodeIDs)
 }
 
 // BotVisitor returns the visitor a bot / widget of sourceType acts as in
@@ -131,113 +127,206 @@ func (u *ShareAccessUsecase) BotVisitor(ctx context.Context, kbID string, source
 	return domain.ShareVisitor{AuthID: id}, nil
 }
 
-// RAGGroupIDs returns the group ids to pass to retrieval for the visitor
-// (groups of kbID only).
-func (u *ShareAccessUsecase) RAGGroupIDs(ctx context.Context, kbID string, v domain.ShareVisitor) ([]int, error) {
-	if v.SignedOut {
-		return nil, nil
-	}
-	ids, err := u.authRepo.GetKBAuthGroupIDsWithParents(ctx, kbID, v.AuthID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]int, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, int(id))
-	}
-	return out, nil
-}
-
 // UnusableAnswers returns the ids of the assistant messages in msgs that
-// the visitor may no longer see or reuse in a follow-up question:
-//   - an answer with recorded sources is unusable as soon as one of them is
-//     no longer answerable for the visitor;
-//   - an answer without recorded sources (written before sources were
-//     recorded) is unusable when the knowledge base has any document whose
-//     permissions are not all "open", because its sources are unknown.
-//
-// msgs must all belong to kbID.
+// the visitor may no longer see or reuse; see AnswerScope.History.
 func (u *ShareAccessUsecase) UnusableAnswers(ctx context.Context, kbID string, v domain.ShareVisitor, msgs []*domain.ConversationMessage) (map[string]bool, error) {
-	answerIDs := make([]string, 0, len(msgs))
-	for _, m := range msgs {
-		if m.Role == schema.Assistant {
-			answerIDs = append(answerIDs, m.ID)
-		}
-	}
-	unusable := make(map[string]bool)
-	if len(answerIDs) == 0 {
-		return unusable, nil
-	}
-	if v.SignedOut {
-		for _, id := range answerIDs {
-			unusable[id] = true
-		}
-		return unusable, nil
-	}
-	sources, err := u.conversationRepo.GetMessageSources(ctx, answerIDs)
-	if err != nil {
-		return nil, fmt.Errorf("get answer sources: %w", err)
-	}
-	var legacy []string
-	var nodeIDs []string
-	for _, id := range answerIDs {
-		s, ok := sources[id]
-		if !ok {
-			legacy = append(legacy, id)
-			continue
-		}
-		nodeIDs = append(nodeIDs, s...)
-	}
-	if len(legacy) > 0 {
-		restricted, err := u.nodeRepo.KBHasRestrictedNodes(ctx, kbID)
-		if err != nil {
-			return nil, fmt.Errorf("check restricted documents: %w", err)
-		}
-		if restricted {
-			for _, id := range legacy {
-				unusable[id] = true
-			}
-		}
-	}
-	if len(nodeIDs) == 0 {
-		return unusable, nil
-	}
-	access, err := u.CheckNodes(ctx, kbID, v, nodeIDs)
+	h, err := u.AnswerScope(kbID, v).History(ctx, msgs)
 	if err != nil {
 		return nil, err
 	}
-	for id, s := range sources {
-		for _, nodeID := range s {
-			if !access[nodeID].Answerable {
-				unusable[id] = true
-				break
-			}
-		}
-	}
-	return unusable, nil
+	return h.Unusable, nil
 }
 
-// AnswerScope limits one answer (a web / widget / bot question) to what
-// its asker may use in one knowledge base. Create it with
-// ShareAccessUsecase.AnswerScope.
+// AnswerScope checks documents and earlier answers for one visitor in one
+// knowledge base, loading the visitor's groups and grants at most once.
+// Create one per request with ShareAccessUsecase.AnswerScope; it is not
+// safe for concurrent use.
 type AnswerScope struct {
 	access  *ShareAccessUsecase
 	kbID    string
 	visitor domain.ShareVisitor
+	e       *NodeAccessEvaluator
 }
 
 func (u *ShareAccessUsecase) AnswerScope(kbID string, v domain.ShareVisitor) *AnswerScope {
 	return &AnswerScope{access: u, kbID: kbID, visitor: v}
 }
 
-// GroupIDs returns the group ids to pass to retrieval.
-func (s *AnswerScope) GroupIDs(ctx context.Context) ([]int, error) {
-	return s.access.RAGGroupIDs(ctx, s.kbID, s.visitor)
+func (s *AnswerScope) evaluator(ctx context.Context) (*NodeAccessEvaluator, error) {
+	if s.e == nil {
+		e, err := s.access.Evaluator(ctx, s.kbID, s.visitor)
+		if err != nil {
+			return nil, err
+		}
+		s.e = e
+	}
+	return s.e, nil
 }
 
-// UnusableAnswers: see ShareAccessUsecase.UnusableAnswers.
-func (s *AnswerScope) UnusableAnswers(ctx context.Context, msgs []*domain.ConversationMessage) (map[string]bool, error) {
-	return s.access.UnusableAnswers(ctx, s.kbID, s.visitor, msgs)
+// GroupIDs returns the group ids to pass to retrieval (groups of the
+// knowledge base only).
+func (s *AnswerScope) GroupIDs(ctx context.Context) ([]int, error) {
+	e, err := s.evaluator(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return e.GroupIDs(), nil
+}
+
+// CheckNodes: see ShareAccessUsecase.CheckNodes.
+func (s *AnswerScope) CheckNodes(ctx context.Context, nodeIDs []string) (map[string]domain.NodeAccess, error) {
+	result := make(map[string]domain.NodeAccess, len(nodeIDs))
+	if len(nodeIDs) == 0 || s.visitor.SignedOut {
+		return result, nil
+	}
+	perms, err := s.access.nodeRepo.GetNodePermissionsInKB(ctx, s.kbID, nodeIDs)
+	if err != nil {
+		return nil, fmt.Errorf("get node permissions: %w", err)
+	}
+	if len(perms) == 0 {
+		return result, nil
+	}
+	e, err := s.evaluator(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for id, p := range perms {
+		result[id] = e.Access(id, p)
+	}
+	return result, nil
+}
+
+// AnswerSources are the documents an answer was built from, recorded with
+// the answer (domain.ConversationMessageSource).
+type AnswerSources struct {
+	// Unknown: the answer was built on an earlier answer of unknown origin;
+	// nothing is recorded and the answer counts as of unknown origin too.
+	Unknown bool
+	// Nodes: node id -> its title and link were given to the model
+	Nodes map[string]bool
+}
+
+func NewAnswerSources() *AnswerSources {
+	return &AnswerSources{Nodes: map[string]bool{}}
+}
+
+func (a *AnswerSources) add(nodeID string, titleShown bool) {
+	a.Nodes[nodeID] = a.Nodes[nodeID] || titleShown
+}
+
+// AddRanked adds the documents of the prompt (RankedNodes output).
+func (a *AnswerSources) AddRanked(nodes []*domain.RankedNodeChunks) {
+	for _, n := range nodes {
+		a.add(n.NodeID, !n.HideSource)
+	}
+}
+
+// Rows returns the rows to record for answer messageID: none when the
+// origin is unknown, one domain.NoSourceNodeID row when no document was
+// used.
+func (a *AnswerSources) Rows(messageID, kbID string) []*domain.ConversationMessageSource {
+	if a == nil || a.Unknown {
+		return nil
+	}
+	now := time.Now()
+	if len(a.Nodes) == 0 {
+		return []*domain.ConversationMessageSource{{MessageID: messageID, NodeID: domain.NoSourceNodeID, KBID: kbID, CreatedAt: now}}
+	}
+	rows := make([]*domain.ConversationMessageSource, 0, len(a.Nodes))
+	for id, shown := range a.Nodes {
+		rows = append(rows, &domain.ConversationMessageSource{MessageID: messageID, NodeID: id, KBID: kbID, TitleShown: shown, CreatedAt: now})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].NodeID < rows[j].NodeID })
+	return rows
+}
+
+// AnswerHistory is the check of the earlier answers of a conversation.
+type AnswerHistory struct {
+	// Unusable: ids of answers the visitor may no longer see or reuse
+	Unusable map[string]bool
+	// Inherited: the sources of the usable answers, which an answer built
+	// on them (they are given to the model as history) inherits
+	Inherited *AnswerSources
+}
+
+// History checks the assistant messages of msgs (all of kbID):
+//   - an answer with recorded sources is unusable as soon as one of them is
+//     no longer answerable for the visitor, or no longer visitable when its
+//     title and link were given to the model;
+//   - an answer without recorded sources (unknown origin) is unusable when
+//     the knowledge base has any document whose permissions are not all
+//     "open", because its sources are unknown;
+//   - a visitor without the required login may use no answer.
+func (s *AnswerScope) History(ctx context.Context, msgs []*domain.ConversationMessage) (*AnswerHistory, error) {
+	h := &AnswerHistory{Unusable: map[string]bool{}, Inherited: NewAnswerSources()}
+	answerIDs := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		if m.Role == schema.Assistant {
+			answerIDs = append(answerIDs, m.ID)
+		}
+	}
+	if len(answerIDs) == 0 {
+		return h, nil
+	}
+	if s.visitor.SignedOut {
+		for _, id := range answerIDs {
+			h.Unusable[id] = true
+		}
+		return h, nil
+	}
+	sources, err := s.access.conversationRepo.GetMessageSources(ctx, answerIDs)
+	if err != nil {
+		return nil, fmt.Errorf("get answer sources: %w", err)
+	}
+	var legacy []string
+	var nodeIDs []string
+	for _, id := range answerIDs {
+		rows, ok := sources[id]
+		if !ok {
+			legacy = append(legacy, id)
+			continue
+		}
+		for _, r := range rows {
+			nodeIDs = append(nodeIDs, r.NodeID)
+		}
+	}
+	if len(legacy) > 0 {
+		restricted, err := s.access.nodeRepo.KBHasRestrictedNodes(ctx, s.kbID)
+		if err != nil {
+			return nil, fmt.Errorf("check restricted documents: %w", err)
+		}
+		for _, id := range legacy {
+			if restricted {
+				h.Unusable[id] = true
+			} else {
+				// given to the model as history: whatever builds on it is
+				// of unknown origin as well
+				h.Inherited.Unknown = true
+			}
+		}
+	}
+	access, err := s.CheckNodes(ctx, nodeIDs)
+	if err != nil {
+		return nil, err
+	}
+	for id, rows := range sources {
+		for _, r := range rows {
+			a := access[r.NodeID]
+			if !a.Answerable || (r.TitleShown && !a.Visitable) {
+				h.Unusable[id] = true
+				break
+			}
+		}
+	}
+	for id, rows := range sources {
+		if h.Unusable[id] {
+			continue
+		}
+		for _, r := range rows {
+			h.Inherited.add(r.NodeID, r.TitleShown)
+		}
+	}
+	return h, nil
 }
 
 // RankedNodes keeps the retrieved documents the asker may use for an
@@ -257,7 +346,7 @@ func (s *AnswerScope) RankedNodes(ctx context.Context, nodes []*domain.RankedNod
 		ids = append(ids, n.NodeID)
 		ids = append(ids, n.NodePathIDs...)
 	}
-	access, err := s.access.CheckNodes(ctx, s.kbID, s.visitor, ids)
+	access, err := s.CheckNodes(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -300,14 +389,4 @@ func withVisiblePath(n *domain.RankedNodeChunks, access map[string]domain.NodeAc
 		}
 	}
 	return &out
-}
-
-// SourceNodeIDs returns the ids of the documents an answer was built from
-// (to be recorded with the answer).
-func SourceNodeIDs(nodes []*domain.RankedNodeChunks) []string {
-	ids := make([]string, 0, len(nodes))
-	for _, n := range nodes {
-		ids = append(ids, n.NodeID)
-	}
-	return ids
 }

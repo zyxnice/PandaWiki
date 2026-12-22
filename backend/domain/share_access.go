@@ -58,9 +58,12 @@ func GetShareVisitor(c echo.Context) ShareVisitor {
 // built from, so that showing the answer again or reusing it in a follow-up
 // question can be re-checked against the asker's current permissions.
 //
-// Every answer written by this version has at least one row: when no
-// document was used the row has NodeID "" (NoSourceNodeID). Answers without
-// any row were written by an older version and have unknown sources.
+// The sources of an answer are the documents retrieved for it plus the
+// sources of the earlier answers of the conversation that were given to the
+// model. An answer with at least one row has known sources; when it used no
+// document the row has NodeID "" (NoSourceNodeID). An answer without any
+// row has unknown sources: written by an older version, or built on such an
+// answer.
 type ConversationMessageSource struct {
 	// MessageID is conversation_messages.id of the assistant answer.
 	MessageID string `json:"message_id" gorm:"primaryKey"`
@@ -68,8 +71,14 @@ type ConversationMessageSource struct {
 	// answer that used no document.
 	NodeID string `json:"node_id" gorm:"primaryKey"`
 	// KBID is the knowledge base of the conversation.
-	KBID      string    `json:"kb_id"`
-	CreatedAt time.Time `json:"created_at"`
+	KBID string `json:"kb_id"`
+	// TitleShown: the document's title and link were given to the model
+	// (the asker could open it then), so the answer may quote them. Showing
+	// or reusing the answer then also requires that the reader may still
+	// open the document; otherwise only that the reader may still ask
+	// about it. false on the NoSourceNodeID row.
+	TitleShown bool      `json:"title_shown" gorm:"column:title_shown"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 func (ConversationMessageSource) TableName() string {

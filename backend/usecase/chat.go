@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/repo/pg"
@@ -218,7 +219,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 					Model:          string(req.ModelInfo.Model),
 					RemoteIP:       req.RemoteIP,
 					ParentID:       userMessageId,
-				}, nil); err != nil {
+				}, NewAnswerSources()); err != nil {
 					u.logger.Error("failed to save assistant answer to conversation message", log.Error(err))
 					eventCh <- domain.SSEEvent{Type: "error", Content: "failed to save assistant answer to conversation message"}
 					return
@@ -227,7 +228,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			}
 		}
 
-		messages, rankedNodes, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, req.KBID, scope, req.Prompt)
+		messages, rankedNodes, sources, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, req.KBID, scope, req.Prompt)
 		if err != nil {
 			u.logger.Error("build messages failed", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: err.Error()}
@@ -290,7 +291,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			TotalTokens:      usage.TotalTokens,
 			RemoteIP:         req.RemoteIP,
 			ParentID:         userMessageId,
-		}, SourceNodeIDs(rankedNodes)); err != nil {
+		}, sources); err != nil {
 			u.logger.Error("failed to save assistant answer to conversation message", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: "failed to save assistant answer to conversation message"}
 			return
@@ -469,6 +470,17 @@ func (u *ChatUsecase) CreateAcOnChunk(ctx context.Context, kbID string, answer *
 func (u *ChatUsecase) replaceWithSimpleString(content string, filter *utils.DFA) string {
 	r1 := filter.Filter(content)
 	return r1
+}
+
+// WidgetSearch is Search for the widget, which has no login: it searches
+// as this knowledge base's widget identity, like widget questions do.
+func (u *ChatUsecase) WidgetSearch(ctx context.Context, req *domain.ChatSearchReq) (*domain.ChatSearchResp, error) {
+	visitor, err := u.access.BotVisitor(ctx, req.KBID, consts.SourceTypeWidget)
+	if err != nil {
+		return nil, err
+	}
+	req.AuthUserID = visitor.AuthID
+	return u.Search(ctx, req)
 }
 
 // Search returns the documents matching the question that the asker may

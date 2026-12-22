@@ -33,15 +33,14 @@ resources:
 images:
   - name: panda-wiki-api
     newName: ghcr.io/zyxnice/panda-wiki-api
-    # sha-69b05dc, built from meicet/shared-redis (main + REDIS_DB /
-    # REDIS_USERNAME / REDIS_KEY_PREFIX for a shared Redis)
-    # by .github/workflows/meicet-images.yml.
+    # sha-c1f08d6, built from main by .github/workflows/meicet-images.yml
+    # (run 51009631728).
     # Pinned by digest: a tag can be overwritten by anyone with packages:write.
-    digest: sha256:f766644cf117be125df39d03db6c13e2abd837f699bdf9cee244b8bcd4abc9c7
+    digest: sha256:9fbc2ca5d8e1c99922f78da62da43e3a182ea8e4674e708c16c5e304ba9e85d9
   - name: panda-wiki-consumer
     newName: ghcr.io/zyxnice/panda-wiki-consumer
-    # sha-69b05dc
-    digest: sha256:b9de50339f9d9d52ffdf926b6b178c61446ea12b6acae6cf133e329f6d90ff9c
+    # sha-c1f08d6, built from main (run 51009631728)
+    digest: sha256:bdd54688d3aa966a81a3e74c07ff6bad4855b81ff14833785130d52db9c33a33
   - name: panda-wiki-app
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-app
     # v3.88.0 = sha256:c89dbea27e3475cb6768437f2f31dea86bd52464c4b757a0393c230a6b8aca35
@@ -49,9 +48,10 @@ images:
   - name: panda-wiki-nginx
     # admin console = upstream v3.88.0 web/admin + WeCom login (README 12)
     # + no community-edition quantity caps,
-    # sha-0f16ac7 from .github/workflows/meicet-admin-image.yml
+    # sha-c1f08d6, built from main by .github/workflows/meicet-admin-image.yml
+    # (run 51009634216)
     newName: ghcr.io/zyxnice/panda-wiki-nginx
-    digest: sha256:240801582e3130f36c3c30e103cd358bcab361e9510b36efdd002bca798efb17
+    digest: sha256:73b4403fad465b58401557110f33c0aa5c587cfe73abc4bc6d052d37370fd6b9
   - name: panda-wiki-caddy
     newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-caddy
     newTag: 2.10-alpine

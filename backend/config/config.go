@@ -425,6 +425,19 @@ func overrideWithEnv(c *Config) error {
 	if env := os.Getenv("RAG_CT_RAG_BASE_URL"); env != "" {
 		c.RAG.CTRAG.BaseURL = env
 	}
+	if env := strings.TrimSpace(os.Getenv("RAG_PROVIDER")); env != "" {
+		c.RAG.Provider = strings.ToLower(env)
+	}
+	switch c.RAG.Provider {
+	case "", "ct":
+		c.RAG.Provider = "ct"
+	case "builtin":
+		if !c.DB.IsMySQL() {
+			errs = append(errs, errors.New("RAG_PROVIDER=builtin requires DB_DRIVER=mysql"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("invalid RAG_PROVIDER=%q: use ct or builtin", c.RAG.Provider))
+	}
 	// redis
 	if env := os.Getenv("REDIS_ADDR"); env != "" {
 		c.Redis.Addr = env

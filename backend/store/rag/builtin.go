@@ -1,0 +1,304 @@
+package rag
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
+	"github.com/cloudwego/eino/schema"
+	"github.com/google/uuid"
+
+	"github.com/chaitin/panda-wiki/config"
+	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/store/pg"
+	"github.com/chaitin/panda-wiki/store/rag/builtin"
+	"github.com/chaitin/panda-wiki/utils"
+)
+
+// ErrPermanent marks indexing errors that retrying cannot fix (no
+// embedding model, a dataset built with another model). The caller should
+// mark the document failed instead of redelivering it.
+var ErrPermanent = errors.New("permanent indexing error")
+
+// SyncIndexer is implemented by providers whose UpsertRecords returns only
+// after the document is indexed (or failed). They send no status events;
+// the caller reports RUNNING / SUCCEEDED / FAILED itself.
+type SyncIndexer interface {
+	IndexesSynchronously() bool
+}
+
+// Warmer is implemented by providers that keep a search index in memory;
+// the api process warms it up at start.
+type Warmer interface {
+	Warmup(ctx context.Context) error
+}
+
+// Maintainer is implemented by providers with background housekeeping;
+// the consumer process runs it at start.
+type Maintainer interface {
+	Maintain(ctx context.Context) error
+}
+
+// BuiltinRAG is RAG_PROVIDER=builtin: PandaWiki's own retrieval engine,
+// storing chunks and vectors in the MySQL business database.
+type BuiltinRAG struct {
+	engine *builtin.Engine
+	store  *builtin.MySQLStore
+	models builtin.Models
+	logger *log.Logger
+	mdConv *converter.Converter
+}
+
+func NewBuiltinRAG(cfg *config.Config, logger *log.Logger, db *pg.DB) (*BuiltinRAG, error) {
+	if db == nil || !db.IsMySQL() {
+		return nil, errors.New("RAG_PROVIDER=builtin requires DB_DRIVER=mysql")
+	}
+	l := logger.WithModule("store.rag.builtin")
+	store := builtin.NewMySQLStore(db.DB, l.Logger)
+	models := builtin.NewStoreModels(store, l.Logger)
+	return &BuiltinRAG{
+		engine: builtin.NewEngine(store, models, l.Logger, builtin.Config{}),
+		store:  store,
+		models: models,
+		logger: l,
+		mdConv: NewHTML2MDConverter(),
+	}, nil
+}
+
+func (s *BuiltinRAG) IndexesSynchronously() bool { return true }
+
+func (s *BuiltinRAG) Warmup(ctx context.Context) error { return s.engine.Warmup(ctx) }
+
+func (s *BuiltinRAG) Maintain(ctx context.Context) error { return s.store.PurgeOrphans(ctx) }
+
+func (s *BuiltinRAG) CreateKnowledgeBase(ctx context.Context) (string, error) {
+	return s.engine.CreateDataset(ctx)
+}
+
+func (s *BuiltinRAG) DeleteKnowledgeBase(ctx context.Context, datasetID string) error {
+	return s.engine.DeleteDataset(ctx, datasetID)
+}
+
+// aclFor maps PandaWiki's answerable group ids: nil means open to everyone,
+// an empty list means nobody, otherwise those groups.
+func aclFor(groupIDs []int, tags []string) builtin.DocACL {
+	return builtin.DocACL{Open: groupIDs == nil, Groups: groupIDs, Tags: tags}
+}
+
+func (s *BuiltinRAG) UpsertRecords(ctx context.Context, req *UpsertRecordsRequest) (string, error) {
+	markdown := req.Content
+	if utils.IsLikelyHTML(req.Content) {
+		var err error
+		markdown, err = s.mdConv.ConvertString(req.Content)
+		if err != nil {
+			return "", fmt.Errorf("convert html to markdown failed: %w", err)
+		}
+	}
+	docID, err := s.engine.IndexDocument(ctx, builtin.IndexRequest{
+		DatasetID: req.DatasetID,
+		DocID:     req.DocID,
+		Title:     req.Title,
+		Markdown:  markdown,
+		ACL:       aclFor(req.GroupIDs, req.Tags),
+	})
+	if err != nil {
+		if errors.Is(err, builtin.ErrNoEmbeddingModel) || errors.Is(err, builtin.ErrModelMismatch) {
+			return docID, fmt.Errorf("%w: %w", ErrPermanent, err)
+		}
+		return docID, err
+	}
+	return docID, nil
+}
+
+func (s *BuiltinRAG) QueryRecords(ctx context.Context, req *QueryRecordsRequest) (string, []*domain.NodeContentChunk, error) {
+	var history []builtin.Turn
+	for _, msg := range req.HistoryMsgs {
+		switch msg.Role {
+		case schema.User, schema.Assistant:
+			history = append(history, builtin.Turn{Role: string(msg.Role), Content: msg.Content})
+		}
+	}
+	query, results, err := s.engine.Search(ctx, builtin.SearchRequest{
+		DatasetID: req.DatasetID,
+		Query:     req.Query,
+		History:   history,
+		Access:    builtin.Access{Groups: req.GroupIDs, Tags: req.Tags},
+		Threshold: req.SimilarityThreshold,
+		MaxPerDoc: req.MaxChunksPerDoc,
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	chunks := make([]*domain.NodeContentChunk, len(results))
+	for i, r := range results {
+		content := r.Content
+		if r.Path != "" {
+			content = r.Path + "\n\n" + r.Content
+		}
+		chunks[i] = &domain.NodeContentChunk{ID: strconv.FormatInt(r.ChunkID, 10), DocID: r.DocID, Seq: uint(r.Seq), Content: content}
+	}
+	s.logger.Info("retrieve chunks result", log.Int("chunks count", len(chunks)), log.String("query", query))
+	return query, chunks, nil
+}
+
+func (s *BuiltinRAG) DeleteRecords(ctx context.Context, datasetID string, docIDs []string) error {
+	return s.engine.DeleteDocuments(ctx, datasetID, docIDs)
+}
+
+func (s *BuiltinRAG) UpdateDocumentGroupIDs(ctx context.Context, datasetID string, docID string, groupIds []int) error {
+	docs, err := s.engine.GetDocuments(ctx, datasetID, []string{docID})
+	if err != nil {
+		return fmt.Errorf("update document group IDs failed: %w", err)
+	}
+	var tags []string
+	if len(docs) == 1 {
+		tags = docs[0].ACL.Tags
+	}
+	if err := s.engine.SetDocumentACL(ctx, datasetID, docID, aclFor(groupIds, tags)); err != nil {
+		return fmt.Errorf("update document group IDs failed: %w", err)
+	}
+	return nil
+}
+
+func (s *BuiltinRAG) ListDocuments(ctx context.Context, datasetID string, documentIDs []string) ([]Document, error) {
+	docs, err := s.engine.GetDocuments(ctx, datasetID, documentIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Document, len(docs))
+	for i, d := range docs {
+		meta := DocumentMetadata{}
+		if !d.ACL.Open {
+			meta.GroupIDs = d.ACL.Groups
+			if meta.GroupIDs == nil {
+				meta.GroupIDs = []int{}
+			}
+		}
+		out[i] = Document{
+			ID:          d.ID,
+			Name:        d.Title,
+			DatasetID:   d.DatasetID,
+			Status:      d.Status,
+			ProgressMsg: d.Message,
+			MetaData:    meta,
+			Tags:        d.ACL.Tags,
+		}
+	}
+	return out, nil
+}
+
+// ---- models ----
+
+func modelRecord(id string, m *domain.Model) *builtin.ModelRecord {
+	params := m.Parameters.Map()
+	raw, _ := json.Marshal(params)
+	return &builtin.ModelRecord{
+		ID:         id,
+		Type:       string(m.Type),
+		Provider:   string(m.Provider),
+		Model:      m.Model,
+		BaseURL:    m.BaseURL,
+		APIKey:     m.APIKey,
+		APIHeader:  m.APIHeader,
+		APIVersion: m.APIVersion,
+		Parameters: string(raw),
+		IsActive:   m.IsActive,
+		IsDefault:  true,
+	}
+}
+
+func domainModel(r builtin.ModelRecord) *domain.Model {
+	return &domain.Model{
+		ID:         r.ID,
+		Model:      r.Model,
+		Provider:   domain.ModelProvider(r.Provider),
+		BaseURL:    r.BaseURL,
+		APIKey:     r.APIKey,
+		APIHeader:  r.APIHeader,
+		APIVersion: r.APIVersion,
+		Type:       domain.ModelType(r.Type),
+		IsActive:   r.IsActive,
+	}
+}
+
+func (s *BuiltinRAG) saveModel(ctx context.Context, rec *builtin.ModelRecord) error {
+	defer s.models.Invalidate()
+	return s.store.SaveModel(ctx, rec)
+}
+
+func (s *BuiltinRAG) AddModel(ctx context.Context, model *domain.Model) (string, error) {
+	id := uuid.NewString()
+	if err := s.saveModel(ctx, modelRecord(id, model)); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (s *BuiltinRAG) UpdateModel(ctx context.Context, model *domain.Model) error {
+	if model.ID == "" {
+		return errors.New("model id is required")
+	}
+	return s.saveModel(ctx, modelRecord(model.ID, model))
+}
+
+// UpsertModel replaces the default model of the model's type.
+func (s *BuiltinRAG) UpsertModel(ctx context.Context, model *domain.Model) error {
+	list, err := s.store.ListModels(ctx)
+	if err != nil {
+		return err
+	}
+	id := ""
+	for _, r := range list {
+		if r.Type == string(model.Type) && r.IsDefault {
+			id = r.ID
+			break
+		}
+	}
+	if id == "" {
+		id = uuid.NewString()
+	}
+	return s.saveModel(ctx, modelRecord(id, model))
+}
+
+func (s *BuiltinRAG) DeleteModel(ctx context.Context, model *domain.Model) error {
+	defer s.models.Invalidate()
+	return s.store.DeleteModel(ctx, model.ID)
+}
+
+func (s *BuiltinRAG) GetDefaultEmbeddingModel(ctx context.Context) (*domain.Model, error) {
+	list, err := s.store.ListModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range list {
+		if r.Type == string(domain.ModelTypeEmbedding) && r.IsDefault {
+			m := domainModel(r)
+			m.ID, m.APIKey = "", ""
+			return m, nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *BuiltinRAG) GetModelList(ctx context.Context) ([]*domain.Model, error) {
+	list, err := s.store.ListModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*domain.Model, len(list))
+	for i, r := range list {
+		out[i] = domainModel(r)
+	}
+	return out, nil
+}
+
+var (
+	_ RAGService  = (*BuiltinRAG)(nil)
+	_ SyncIndexer = (*BuiltinRAG)(nil)
+	_ Warmer      = (*BuiltinRAG)(nil)
+	_ Maintainer  = (*BuiltinRAG)(nil)
+)

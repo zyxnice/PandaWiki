@@ -35,11 +35,11 @@ func createApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	ragService, err := rag.NewRAGService(configConfig, logger)
+	db, err := pg.NewDB(configConfig)
 	if err != nil {
 		return nil, err
 	}
-	db, err := pg.NewDB(configConfig)
+	ragService, err := rag.NewRAGService(configConfig, logger, db)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func createApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	ragDocUpdateHandler, err := mq3.NewRagDocUpdateHandler(mqConsumer, logger, nodeRepository)
+	ragDocUpdateHandler, err := mq3.NewRagDocUpdateHandler(mqConsumer, logger, nodeRepository, configConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -99,6 +99,9 @@ func createApp() (*App, error) {
 		Config:          configConfig,
 		MQHandlers:      mqHandlers,
 		StatCronHandler: cronHandler,
+		RAG:             ragService,
+		NodeUsecase:     nodeUsecase,
+		Logger:          logger,
 	}
 	return app, nil
 }
@@ -110,4 +113,7 @@ type App struct {
 	Config          *config.Config
 	MQHandlers      *mq3.MQHandlers
 	StatCronHandler *mq3.CronHandler
+	RAG             rag.RAGService
+	NodeUsecase     *usecase.NodeUsecase
+	Logger          *log.Logger
 }

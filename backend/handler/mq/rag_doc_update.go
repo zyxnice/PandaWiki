@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
@@ -19,11 +20,16 @@ type RagDocUpdateHandler struct {
 	nodeRepo *pg.NodeRepository
 }
 
-func NewRagDocUpdateHandler(consumer mq.MQConsumer, logger *log.Logger, nodeRepo *pg.NodeRepository) (*RagDocUpdateHandler, error) {
+func NewRagDocUpdateHandler(consumer mq.MQConsumer, logger *log.Logger, nodeRepo *pg.NodeRepository, cfg *config.Config) (*RagDocUpdateHandler, error) {
 	h := &RagDocUpdateHandler{
 		consumer: consumer,
 		logger:   logger.WithModule("mq.rag_doc_update"),
 		nodeRepo: nodeRepo,
+	}
+	// Only raglite publishes these events (and creates their stream); the
+	// built-in engine reports document status from the vector handler.
+	if cfg.RAG.Provider != "ct" {
+		return h, nil
 	}
 	if err := consumer.RegisterHandler(domain.RagDocUpdateTopic, h.HandleRagDocUpdate); err != nil {
 		return nil, err

@@ -60,7 +60,7 @@ func createApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	ragService, err := rag.NewRAGService(configConfig, logger)
+	ragService, err := rag.NewRAGService(configConfig, logger, db)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +209,7 @@ func createApp() (*App, error) {
 		Config:        configConfig,
 		Logger:        logger,
 		Telemetry:     client,
+		RAG:           ragService,
 	}
 	return app, nil
 }
@@ -222,4 +223,5 @@ type App struct {
 	Config        *config.Config
 	Logger        *log.Logger
 	Telemetry     *telemetry.Client
+	RAG           rag.RAGService
 }

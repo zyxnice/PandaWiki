@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
+	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/setup"
+	"github.com/chaitin/panda-wiki/store/rag"
 )
 
 // @title panda-wiki API
@@ -21,6 +24,15 @@ func main() {
 	}
 	if err := setup.CheckInitCert(); err != nil {
 		panic(err)
+	}
+	if w, ok := app.RAG.(rag.Warmer); ok {
+		// Load the retrieval index in the background, batch by batch;
+		// searches that arrive earlier wait for it.
+		go func() {
+			if err := w.Warmup(context.Background()); err != nil {
+				app.Logger.Error("warm up retrieval index failed; it is loaded on the first search", log.Error(err))
+			}
+		}()
 	}
 	port := app.Config.HTTP.Port
 	app.Logger.Info(fmt.Sprintf("Starting server on port %d", port))

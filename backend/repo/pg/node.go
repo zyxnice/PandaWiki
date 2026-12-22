@@ -1597,3 +1597,19 @@ func (r *NodeRepository) GetNodeStats(ctx context.Context, kbId string) (*v1.Nod
 
 	return &stats, nil
 }
+
+// ListLatestDocumentReleases pages (by node_id) through the newest release
+// of every document node of a knowledge base. Plain SQL that runs on
+// PostgreSQL, MySQL 5.7 and 8.0 (no DISTINCT ON, no window functions).
+func (r *NodeRepository) ListLatestDocumentReleases(ctx context.Context, kbID, afterNodeID string, limit int) ([]*domain.NodeRelease, error) {
+	var rows []*domain.NodeRelease
+	if err := r.db.WithContext(ctx).Raw(`SELECT r.id, r.node_id, r.kb_id, r.doc_id FROM node_releases r
+		JOIN nodes n ON n.id = r.node_id
+		WHERE r.kb_id = ? AND n.type = ? AND r.node_id > ?
+		AND r.updated_at = (SELECT MAX(r2.updated_at) FROM node_releases r2 WHERE r2.node_id = r.node_id)
+		ORDER BY r.node_id, r.id LIMIT ?`, kbID, domain.NodeTypeDocument, afterNodeID, limit).
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}

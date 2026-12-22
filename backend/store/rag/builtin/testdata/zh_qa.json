@@ -1,0 +1,93 @@
+{
+  "docs": [
+    {
+      "id": "doc-vpn",
+      "title": "VPN 使用指南",
+      "markdown": "# VPN 使用指南\n\n## 安装客户端\n\n公司 VPN 使用 OpenVPN 客户端。Windows 和 macOS 都可以在内网门户下载安装包，安装后导入 IT 部门发放的配置文件。\n\n## 连接失败怎么办\n\n如果连接时提示证书过期，请在内网门户重新申请证书。如果提示认证失败，请确认使用的是域账号和最新的动态口令。连续输错 5 次密码，账号会被锁定 30 分钟。\n\n## 网速慢\n\n在家办公网速慢时，可以切换到上海或深圳的接入点，选择延迟最低的节点。"
+    },
+    {
+      "id": "doc-leave",
+      "title": "请假制度",
+      "markdown": "# 请假制度\n\n## 年假\n\n员工入职满一年后享有 5 天带薪年假，满十年 10 天。年假可以分次使用，最小单位为半天，当年未休完的年假可以顺延到次年 3 月底。\n\n## 病假\n\n病假需要在企业微信提交申请，并在三个工作日内补交医院出具的病假证明。\n\n## 审批流程\n\n三天以内的假期由直属主管审批，超过三天还需要部门负责人审批。"
+    },
+    {
+      "id": "doc-reimburse",
+      "title": "差旅报销流程",
+      "markdown": "# 差旅报销流程\n\n出差回来后 30 天内在财务系统提交报销单，附上发票和行程单。\n\n## 住宿标准\n\n一线城市住宿每晚不超过 600 元，其他城市不超过 400 元。超出标准的部分需要个人承担，特殊情况需提前申请。\n\n## 交通\n\n高铁二等座、飞机经济舱可以全额报销。市内打车需要注明事由。"
+    },
+    {
+      "id": "doc-redis",
+      "title": "PandaWiki 部署：Redis 配置",
+      "markdown": "# Redis 配置\n\nPandaWiki 默认使用公司已有的 Redis。\n\n## 环境变量\n\n| 变量 | 说明 |\n| --- | --- |\n| REDIS_ADDR | Redis 地址，例如 r-xxx.redis.rds.aliyuncs.com:6379 |\n| REDIS_KEY_PREFIX | key 前缀，默认 pandawiki: |\n| REDIS_DB | 使用的库编号，集群版只能用 0 |\n\n## 账号格式\n\n阿里云 Redis 5.0 的自定义账号写成 账号:密码 填到 REDIS_PASSWORD。"
+    },
+    {
+      "id": "doc-mysql",
+      "title": "MySQL 建库和账号",
+      "markdown": "# MySQL 建库和账号\n\nPandaWiki 只使用自己的库，账号只需要这个库的权限。\n\n```sql\nCREATE DATABASE pandawiki DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;\nCREATE USER 'pandawiki'@'%' IDENTIFIED BY '强密码';\nGRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES ON pandawiki.* TO 'pandawiki'@'%';\n```\n\n连接池上限默认 10，可以通过 DB_MAX_OPEN_CONNS 调整。"
+    },
+    {
+      "id": "doc-printer",
+      "title": "打印机故障处理",
+      "markdown": "# 打印机故障处理\n\n## 卡纸\n\n打开前盖，按箭头方向慢慢抽出卡住的纸张，不要用力撕扯。\n\n## 无法打印\n\n先确认电脑和打印机在同一个网络，再检查打印队列里是否有卡住的任务。错误代码 E-1043 表示硒鼓寿命已到，需要联系行政更换硒鼓。"
+    },
+    {
+      "id": "doc-onboard",
+      "title": "新员工入职须知",
+      "markdown": "# 新员工入职须知\n\n入职第一天请携带身份证、学历证明和银行卡，到前台领取工牌和电脑。\n\n## 账号开通\n\nIT 会在入职当天开通企业微信、邮箱和域账号，初始密码通过短信发送，首次登录后必须修改。"
+    },
+    {
+      "id": "doc-salary",
+      "title": "薪资发放说明",
+      "acl": [7],
+      "markdown": "# 薪资发放说明\n\n工资每月 10 日发放到工资卡，遇节假日提前。绩效奖金按季度发放。\n\n个人所得税由公司代扣代缴，工资条可以在人事系统查看。"
+    },
+    {
+      "id": "doc-security",
+      "title": "信息安全规范",
+      "markdown": "# 信息安全规范\n\n## 密码要求\n\n密码长度不少于 12 位，必须包含大小写字母、数字和符号，每 90 天更换一次。禁止把密码写在便签上或发到群里。\n\n## 数据外发\n\n客户数据禁止通过个人网盘或微信外发，必须使用公司的加密传输平台。"
+    },
+    {
+      "id": "doc-meeting",
+      "title": "会议室预订",
+      "markdown": "# 会议室预订\n\n会议室在企业微信的“会议室”应用里预订，最多可以提前两周预订。\n\n## 取消\n\n不用的会议室请提前取消，连续三次预订后未使用的，将暂停预订权限一个月。"
+    },
+    {
+      "id": "doc-wifi",
+      "title": "办公室无线网络",
+      "markdown": "# 办公室无线网络\n\n员工使用 Corp-WiFi，用域账号登录。访客使用 Guest-WiFi，密码每周一更新，贴在前台。\n\n手机连不上 Corp-WiFi 时，请在设置里忽略网络后重新输入域账号。"
+    },
+    {
+      "id": "doc-expense-closed",
+      "title": "并购项目说明（保密）",
+      "acl": [],
+      "markdown": "# 并购项目说明\n\n这是保密文档，任何人都不应该通过检索看到。项目代号：青鸟。"
+    }
+  ],
+  "questions": [
+    {"q": "VPN 连不上提示证书过期怎么办", "expect": "doc-vpn"},
+    {"q": "密码输错几次会锁定账号", "expect": "doc-vpn"},
+    {"q": "年假有几天", "expect": "doc-leave"},
+    {"q": "没休完的年假可以留到明年吗", "expect": "doc-leave"},
+    {"q": "病假需要什么证明", "expect": "doc-leave"},
+    {"q": "出差住宿标准是多少", "expect": "doc-reimburse"},
+    {"q": "报销单要在多少天内提交", "expect": "doc-reimburse"},
+    {"q": "REDIS_KEY_PREFIX 是什么", "expect": "doc-redis"},
+    {"q": "阿里云 Redis 账号密码怎么填", "expect": "doc-redis"},
+    {"q": "MySQL 账号需要哪些权限", "expect": "doc-mysql"},
+    {"q": "连接池上限怎么调整", "expect": "doc-mysql"},
+    {"q": "打印机卡纸怎么处理", "expect": "doc-printer"},
+    {"q": "E-1043", "expect": "doc-printer"},
+    {"q": "入职第一天要带什么", "expect": "doc-onboard"},
+    {"q": "企业微信和邮箱什么时候开通", "expect": "doc-onboard"},
+    {"q": "密码有什么要求", "expect": "doc-security"},
+    {"q": "客户数据可以用微信发吗", "expect": "doc-security"},
+    {"q": "会议室怎么预订", "expect": "doc-meeting"},
+    {"q": "访客 WiFi 密码", "expect": "doc-wifi"},
+    {"q": "锁", "expect": "doc-vpn"}
+  ],
+  "acl_questions": [
+    {"q": "工资几号发", "expect": "doc-salary", "groups": [7]},
+    {"q": "工资几号发", "forbid": "doc-salary", "groups": [3]},
+    {"q": "并购项目代号青鸟", "forbid": "doc-expense-closed", "groups": [1, 2, 3, 7]}
+  ]
+}

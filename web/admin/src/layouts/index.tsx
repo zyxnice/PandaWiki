@@ -2,6 +2,7 @@ import { Box } from '@mui/material';
 import { Outlet, useLocation } from 'react-router-dom';
 import Header from '@/components/Header';
 import Sidebar from '@/components/Sidebar';
+import { pathAllowedFor } from '@/components/Sidebar/menus';
 import KBCreate from '@/components/KB/KBCreate';
 import CreateWikiModal from '@/components/CreateWikiModal';
 import { getApiV1ModelList } from '@/request/Model';
@@ -87,6 +88,16 @@ const useAuth = (hasAuth: boolean) => {
 
 export const MainLayout = () => {
   useAuth(true);
+  const { pathname } = useLocation();
+  const { kb_id, kbDetail } = useAppSelector(state => state.config);
+  // render a page only once the permission on the current knowledge base is
+  // known and allows it: otherwise e.g. a data operator landing on "/" (the
+  // document page) requests document APIs and gets permission errors before
+  // the sidebar redirects to a page of their own
+  const pageAllowed =
+    !!kb_id &&
+    kbDetail?.id === kb_id &&
+    pathAllowedFor(pathname, kbDetail.perm);
   return (
     <>
       <Box
@@ -109,7 +120,7 @@ export const MainLayout = () => {
             color: 'text.primary',
           }}
         >
-          <Outlet />
+          {pageAllowed && <Outlet />}
         </Box>
       </Box>
       {/* <KBCreate /> */}

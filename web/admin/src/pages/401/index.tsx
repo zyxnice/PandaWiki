@@ -38,15 +38,22 @@ const Index = () => {
         没有权限访问
       </Typography>
       <Typography variant='body2' color='text.secondary' textAlign='center'>
-        你的账号没有访问相关Wiki站点的权限。如需访问，请联系管理员为你开通。
+        你的账号还没有被分配任何 Wiki
+        站点。请联系系统管理员或该站点的负责人把你添加为成员，添加后点“重新进入”。
       </Typography>
       <StyledActions>
         <Button variant='contained' onClick={() => navigate('/')}>
-          返回首页
+          重新进入
         </Button>
-        {/* <Button variant='outlined' onClick={() => navigate('/login')}>
-          去登录
-        </Button> */}
+        <Button
+          variant='outlined'
+          onClick={() => {
+            localStorage.removeItem('panda_wiki_token');
+            navigate('/login');
+          }}
+        >
+          退出登录
+        </Button>
       </StyledActions>
     </StyledContainer>
   );

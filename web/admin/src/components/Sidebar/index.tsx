@@ -2,99 +2,14 @@ import Logo from '@/assets/images/logo.png';
 import Qrcode from '@/assets/images/qrcode.png';
 
 import { Box, Button, Stack, Typography, useTheme } from '@mui/material';
-import { ConstsUserKBPermission } from '@/request/types';
 import { Modal } from '@ctzhian/ui';
 import { useState, useMemo, useEffect } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import Avatar from '../Avatar';
 import Version from './Version';
 import { useAppSelector } from '@/store';
-import {
-  IconBangzhuwendang1,
-  IconNeirongguanli,
-  IconTongjifenxi1,
-  IconJushou,
-  IconGongxian,
-  IconPaperFull,
-  IconDuihualishi1,
-  IconChilun,
-  IconGroup,
-  IconGithub,
-} from '@panda-wiki/icons';
-
-const MENUS = [
-  {
-    label: '文档',
-    value: '/',
-    pathname: 'document',
-    icon: IconNeirongguanli,
-    show: true,
-    perms: [
-      ConstsUserKBPermission.UserKBPermissionFullControl,
-      ConstsUserKBPermission.UserKBPermissionDocManage,
-    ],
-  },
-  {
-    label: '统计',
-    value: '/stat',
-    pathname: 'stat',
-    icon: IconTongjifenxi1,
-    show: true,
-    perms: [
-      ConstsUserKBPermission.UserKBPermissionFullControl,
-      ConstsUserKBPermission.UserKBPermissionDataOperate,
-    ],
-  },
-  {
-    label: '贡献',
-    value: '/contribution',
-    pathname: 'contribution',
-    icon: IconGongxian,
-    show: true,
-    perms: [ConstsUserKBPermission.UserKBPermissionFullControl],
-  },
-  {
-    label: '问答',
-    value: '/conversation',
-    pathname: 'conversation',
-    icon: IconDuihualishi1,
-    show: true,
-    perms: [
-      ConstsUserKBPermission.UserKBPermissionFullControl,
-      ConstsUserKBPermission.UserKBPermissionDataOperate,
-    ],
-  },
-  {
-    label: '反馈',
-    value: '/feedback',
-    pathname: 'feedback',
-    icon: IconJushou,
-    show: true,
-    perms: [
-      ConstsUserKBPermission.UserKBPermissionFullControl,
-      ConstsUserKBPermission.UserKBPermissionDataOperate,
-    ],
-  },
-  {
-    label: '发布',
-    value: '/release',
-    pathname: 'release',
-    icon: IconPaperFull,
-    show: true,
-    perms: [
-      ConstsUserKBPermission.UserKBPermissionFullControl,
-      ConstsUserKBPermission.UserKBPermissionDocManage,
-    ],
-  },
-  {
-    label: '设置',
-    value: '/setting',
-    pathname: 'application-setting',
-    icon: IconChilun,
-    show: true,
-    perms: [ConstsUserKBPermission.UserKBPermissionFullControl],
-  },
-];
+import { MENUS, isMenuPath } from './menus';
+import { IconBangzhuwendang1, IconGroup, IconGithub } from '@panda-wiki/icons';
 
 const Sidebar = () => {
   const { pathname } = useLocation();
@@ -109,12 +24,7 @@ const Sidebar = () => {
   }, [kbDetail]);
 
   useEffect(() => {
-    const menu = menus.find(it => {
-      if (it.value === '/') {
-        return pathname === '/';
-      }
-      return pathname.startsWith(it.value);
-    });
+    const menu = menus.find(it => isMenuPath(it, pathname));
 
     if (!menu && menus.length > 0) {
       navigate(menus[0].value);

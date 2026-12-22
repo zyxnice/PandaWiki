@@ -46,7 +46,10 @@ jobs:
           cache-dependency-path: 'backend/go.sum'
       - name: Unit tests (storage / upstream / crawler auth / wecom sso / shared redis on miniredis / built-in retrieval)
         working-directory: backend
-        run: go test -race ./config ./store/s3 ./store/cache/... ./store/pg ./store/rag/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./repo/pg ./server/http ./utils ./domain
+        run: go test -race ./config ./store/s3 ./store/cache/... ./store/pg ./store/rag/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./pkg/ratelimit ./repo/pg ./server/http ./utils ./domain
+      - name: Login limits and concurrent logins (verbose)
+        working-directory: backend
+        run: go test -race -count=1 -v ./pkg/ratelimit ./handler/v1 -run 'Test(Reserve|Release|OnlyRealFailures|TakeBack|Login)'
       - name: NATS on emptyDir (server replaced by one with an empty store; producer re-creates streams, consumer exits to re-subscribe)
         working-directory: backend
         run: |

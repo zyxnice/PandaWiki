@@ -1,4 +1,4 @@
-import { FILE_SESSION_RENEW_MS, openFileSession } from '@/utils/fileSession';
+import { keepFileSession } from '@/utils/fileSession';
 import { useEffect, useState } from 'react';
 
 /**
@@ -12,20 +12,13 @@ export const useFileSession = (token: string) => {
   useEffect(() => {
     if (!token) return;
     let stopped = false;
-    const renew = () => openFileSession(token);
-    renew().then(() => {
+    const session = keepFileSession(token);
+    session.ready.then(() => {
       if (!stopped) setOpenedFor(token);
     });
-    const timer = setInterval(renew, FILE_SESSION_RENEW_MS);
-    // timers do not run while the computer sleeps
-    const onVisible = () => {
-      if (!document.hidden) renew();
-    };
-    document.addEventListener('visibilitychange', onVisible);
     return () => {
       stopped = true;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
+      session.stop();
     };
   }, [token]);
 

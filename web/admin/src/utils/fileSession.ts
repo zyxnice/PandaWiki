@@ -33,8 +33,37 @@ export const openFileSession = (token: string): Promise<void> => {
   ]).then(() => clearTimeout(timer));
 };
 
+const storedToken = () => localStorage.getItem('panda_wiki_token');
+
+/**
+ * Issues the cookie of the login token and renews it until stopped. ready
+ * resolves when the first request is over, whatever came of it.
+ *
+ * Every tab of the console does this for the login it was opened with, and
+ * they share one cookie: once another tab has logged out, or in as somebody
+ * else, the stored token is no longer this one, and renewing would bring
+ * back the cookie of a login that has ended.
+ */
+export const keepFileSession = (token: string) => {
+  const renew = () =>
+    storedToken() === token ? openFileSession(token) : Promise.resolve();
+  const timer = setInterval(renew, FILE_SESSION_RENEW_MS);
+  // timers do not run while the computer sleeps
+  const onVisible = () => {
+    if (!document.hidden) void renew();
+  };
+  document.addEventListener('visibilitychange', onVisible);
+  return {
+    ready: renew(),
+    stop: () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    },
+  };
+};
+
 /** Ends the cookie at logout; call it while the token is still stored. */
 export const closeFileSession = () => {
-  const token = localStorage.getItem('panda_wiki_token');
+  const token = storedToken();
   if (token) void request('DELETE', token);
 };

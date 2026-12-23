@@ -39,6 +39,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   delete globalThis.window;
   delete globalThis.localStorage;
+  delete globalThis.document;
 });
 
 const stubBrowser = ({ token = 'tok', basename = '', respond } = {}) => {
@@ -47,6 +48,7 @@ const stubBrowser = ({ token = 'tok', basename = '', respond } = {}) => {
   globalThis.window = { __BASENAME__: basename };
   globalThis.localStorage = {
     getItem: key => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
     removeItem: key => store.delete(key),
   };
   globalThis.fetch = (url, init) => {
@@ -85,6 +87,47 @@ test('without the cookie the console still opens: errors and hangs pass', async 
   t.mock.timers.tick(1);
   await opened;
   assert.equal(shown, true);
+});
+
+test('a tab renews the cookie only while its login is the stored one', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const calls = stubBrowser();
+  const listeners = new Set();
+  globalThis.document = {
+    hidden: false,
+    addEventListener: (_, fn) => listeners.add(fn),
+    removeEventListener: (_, fn) => listeners.delete(fn),
+  };
+  const show = () => listeners.forEach(fn => fn());
+  const tab = session.keepFileSession('tok');
+  await tab.ready;
+  assert.equal(calls.length, 1);
+  t.mock.timers.tick(session.FILE_SESSION_RENEW_MS);
+  show();
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(c => c.headers.Authorization === 'Bearer tok'));
+  document.hidden = true;
+  show();
+  assert.equal(calls.length, 3);
+  document.hidden = false;
+
+  // another tab logs out, then in as somebody else
+  localStorage.removeItem('panda_wiki_token');
+  t.mock.timers.tick(session.FILE_SESSION_RENEW_MS);
+  show();
+  assert.equal(calls.length, 3);
+  localStorage.setItem('panda_wiki_token', 'other');
+  t.mock.timers.tick(session.FILE_SESSION_RENEW_MS);
+  show();
+  assert.equal(calls.length, 3);
+
+  localStorage.setItem('panda_wiki_token', 'tok');
+  show();
+  assert.equal(calls.length, 4);
+  tab.stop();
+  t.mock.timers.tick(session.FILE_SESSION_RENEW_MS);
+  assert.equal(listeners.size, 0);
+  assert.equal(calls.length, 4);
 });
 
 test('logging out ends the cookie with the token that is about to go', () => {

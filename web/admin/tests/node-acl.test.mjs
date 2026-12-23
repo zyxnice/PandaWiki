@@ -219,13 +219,20 @@ test('answer scope wider than the visit scope is flagged', () => {
 });
 
 test('the attachment note follows the attachment access mode', () => {
-  const text = a.attachmentWarning;
+  const text = (mode, supported = true) =>
+    a.attachmentWarning(mode && { mode, supported });
   // not known yet, or not loaded: as when it is off
   assert.equal(text(undefined), text('off'));
   assert.match(text('off'), /附件链接仍可直接打开/);
   assert.match(text('observe'), /附件链接仍可直接打开.*只统计、不拦截/);
   assert.doesNotMatch(text('enforce'), /仍可直接打开/);
   assert.match(text('enforce'), /拿到链接也打不开/);
+  // files that do not pass the API: open, and nothing to switch on, also
+  // when a mode was stored before
+  for (const mode of ['off', 'observe', 'enforce']) {
+    assert.match(text(mode, false), /附件链接仍可直接打开.*不支持/);
+    assert.doesNotMatch(text(mode, false), /设置|打不开|观察/);
+  }
 });
 
 test('restricted settings and groups with bots are warned about', () => {

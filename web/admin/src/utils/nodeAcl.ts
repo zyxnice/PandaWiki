@@ -1,7 +1,7 @@
 // Document and folder permissions (backend handler/v1/node.go): the
 // confirmation of a change that lets more people in, and the warnings of
 // the permission dialog. Kept free of UI imports so it can be unit tested.
-import type { FileAccessMode } from '../request/fileAccess';
+import type { FileAccess } from '../request/fileAccess';
 import { BOT_MEMBER_WARNING, BOT_SOURCE_TYPES } from './authGroup';
 
 export type PermLevel = 'open' | 'partial' | 'closed';
@@ -93,11 +93,17 @@ export async function withWidenConfirm<T>(
 
 /**
  * What a restricted document means for its pictures and attachments, by the
- * attachment access mode of the knowledge base; while the mode is not known
- * the text for off (the default) is shown.
+ * attachment access setting of the knowledge base; while it is not known
+ * the text for off (the default) is shown. Where files do not pass through
+ * the API nothing is refused, whatever mode was stored before.
  */
-export const attachmentWarning = (mode?: FileAccessMode): string => {
-  switch (mode) {
+export const attachmentWarning = (
+  access?: Pick<FileAccess, 'mode' | 'supported'>,
+): string => {
+  if (access && !access.supported) {
+    return '附件链接仍可直接打开：当前部署不支持附件访问控制，拿到链接的人不登录也能打开图片和附件。';
+  }
+  switch (access?.mode) {
     case 'enforce':
       return '图片和附件跟随文档：不能访问这篇文档的人，拿到链接也打不开（同一个文件还用在其他能访问的文档里时除外）。';
     case 'observe':

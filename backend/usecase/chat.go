@@ -241,8 +241,9 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		onChunkAC, flushBuffer := u.CreateAcOnChunk(&answer, eventCh, wordFilter)
 
 		var chatErr error
+		thinking := 0
 		if req.AppType == domain.AppTypeOpenAIAPI {
-			chatErr = u.chatWithoutThinking(ctx, chatModel, messages, &usage, onChunkAC, eventCh)
+			thinking, chatErr = u.chatWithoutThinking(ctx, chatModel, messages, &usage, onChunkAC, eventCh)
 		} else {
 			chatErr = u.llmUsecase.ChatWithAgent(ctx, chatModel, messages, &usage, onChunkAC)
 		}
@@ -250,6 +251,11 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		// 处理缓冲区中剩余的内容
 		if flushBuffer != nil {
 			flushBuffer(ctx, "data")
+		}
+		if thinking > 0 {
+			// masking replaces characters one by one, so the count still fits
+			answer = string([]rune(answer)[thinking:])
+			eventCh <- domain.SSEEvent{Type: "answer", Content: answer}
 		}
 
 		// save assistant answer to conversation message

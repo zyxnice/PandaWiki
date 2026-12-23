@@ -348,6 +348,11 @@ func (h *ShareChatHandler) answerOpenAI(ctx context.Context, c echo.Context, kbI
 			if err != nil {
 				return gone(err)
 			}
+		case "answer":
+			// the answer without the thinking it started with, which only
+			// showed at its end tag; what a stream has sent stays sent
+			answer.Reset()
+			answer.WriteString(event.Content)
 		case "thinking":
 			if !req.Stream || time.Since(sent) < openAIThinkingPing {
 				continue

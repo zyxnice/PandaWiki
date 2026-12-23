@@ -461,6 +461,9 @@ func TestIntegrationOpenAIThinking(t *testing.T) {
 		deltas               []string
 	}{
 		{"own field", "DeepSeek", "Step one\ntwo", fields},
+		{"end tag in the thinking", "DeepSeek", "Step one", []string{`{"reasoning_content":"tag </think> SECRET-THOUGHT"}`, `{"content":"Step one"}`}},
+		{"thinking and text in one piece", "DeepSeek", "Step one", []string{`{"reasoning_content":"SECRET-THOUGHT","content":"Step"}`, `{"content":" one"}`}},
+		{"thinking again after text", "DeepSeek", "Step one", []string{`{"reasoning_content":"SECRET-THOUGHT"}`, `{"content":"Step"}`, `{"reasoning_content":"SECRET-THOUGHT"}`, `{"content":" one"}`}},
 		{"tags", "OpenAI", "Step one\ntwo", []string{`{"content":"\n"}`, `{"content":"<think>"}`, `{"content":"SECRET-THOUGHT"}`, `{"content":"</think>"}`,
 			`{"content":"\n\n"}`, `{"content":"Step "}`, `{"content":"one\n"}`, `{"content":"two"}`}},
 		{"tags in pieces", "OpenAI", "Step one\ntwo", []string{`{"content":"<th"}`, `{"content":"ink>SECRET-THOUGHT</"}`, `{"content":"think>\nStep "}`, `{"content":"one\ntwo"}`}},
@@ -489,6 +492,30 @@ func TestIntegrationOpenAIThinking(t *testing.T) {
 		env.waitIdle()
 	}
 
+	// a model that only writes the end tag: the JSON answer and the record are
+	// the text after it; a stream has sent the rest by then, up to the tag
+	provider("OpenAI")
+	respond(`{"content":"SECRET-THOUGHT 先看"}`, `{"content":"文档一</th"}`, `{"content":"ink>\n\nStep "}`, `{"content":"one"}`)
+	for _, words := range [][]string{nil, {"think", "看文"}} {
+		env.must(env.words.SaveBlockWords(env.ctx, env.k1.ID, words))
+		rec := env.complete(env.k1.ID, key, askHi)
+		if got := rec.Body.String(); rec.Code != 200 || !strings.Contains(got, `"content":"Step one"`) || strings.Contains(got, "THOUGHT") {
+			t.Errorf("only an end tag: %d %s", rec.Code, got)
+		}
+		env.waitIdle()
+		if got := recorded(); got != "Step one" {
+			t.Errorf("only an end tag: recorded %q", got)
+		}
+		rec = env.complete(env.k1.ID, key, `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		if got := streamed(rec.Body.String()); rec.Code != 200 || !strings.HasSuffix(got, ">\n\nStep one") {
+			t.Errorf("only an end tag, stream: %d %q", rec.Code, got)
+		}
+		env.waitIdle()
+		if got := recorded(); got != "Step one" {
+			t.Errorf("only an end tag, stream: recorded %q", got)
+		}
+	}
+
 	// a blocked word inside the tag does not break it
 	provider("DeepSeek")
 	respond(fields...)
@@ -504,7 +531,17 @@ func TestIntegrationOpenAIThinking(t *testing.T) {
 	}
 	env.must(env.words.SaveBlockWords(env.ctx, env.k1.ID, nil))
 
-	// the web page gets the thinking as before
+	// the web page gets the thinking as before, and all of the text
+	respond(`{"reasoning_content":"SECRET-THOUGHT"}`, `{"reasoning_content":" end","content":"Step "}`, `{"content":"one"}`)
+	page := ""
+	for _, e := range env.chat(&domain.ChatRequest{KBID: env.k1.ID, AppType: domain.AppTypeWeb, Message: "hi"}) {
+		if e.Type == "data" {
+			page += e.Content
+		}
+	}
+	if want := "<think>SECRET-THOUGHT end</think>\nStep one"; page != want || recorded() != want {
+		t.Errorf("web answer %q, recorded %q, want %q", page, recorded(), want)
+	}
 	respond(fields...)
 	if got := eventsJSON(env.chat(&domain.ChatRequest{KBID: env.k1.ID, AppType: domain.AppTypeWeb, Message: "hi"})); !strings.Contains(got, "SECRET-THOUGHT") || strings.Contains(got, `"thinking"`) {
 		t.Errorf("web answer: %s", got)

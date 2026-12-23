@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -130,6 +131,10 @@ func (u *AppUsecase) AuthenticateOpenAIBot(ctx context.Context, kbID, key string
 // reasoning model is left out, of the record too. It is taken out before
 // onChunk looks for blocked words, which could change the tags. Each piece
 // left out is reported as an empty "thinking" event.
+//
+// thinking is the number of characters, from the start of what onChunk got,
+// that turned out to be thinking only when their end tag came
+// (loneThinkingEnd).
 func (u *ChatUsecase) chatWithoutThinking(
 	ctx context.Context,
 	chatModel model.BaseChatModel,
@@ -137,20 +142,30 @@ func (u *ChatUsecase) chatWithoutThinking(
 	usage *schema.TokenUsage,
 	onChunk func(ctx context.Context, dataType, chunk string) error,
 	eventCh chan<- domain.SSEEvent,
-) error {
+) (thinking int, err error) {
 	filter := newThinkingStreamFilter()
-	err := u.llmUsecase.ChatWithAgent(ctx, chatModel, messages, usage, func(ctx context.Context, dataType, chunk string) error {
-		if chunk = filter.Append(chunk); chunk == "" {
+	var passed strings.Builder
+	pass := func(chunk string) error {
+		if chunk == "" {
 			eventCh <- domain.SSEEvent{Type: "thinking"}
 			return nil
 		}
-		return onChunk(ctx, dataType, chunk)
+		passed.WriteString(chunk)
+		return onChunk(ctx, "data", chunk)
+	}
+	err = u.llmUsecase.streamAnswer(ctx, chatModel, messages, usage, func(string) error {
+		filter.ThinkingApart()
+		return pass("")
+	}, func(chunk string) error {
+		return pass(filter.Append(chunk))
 	})
-	if err != nil {
-		return err
+	if err == nil {
+		if rest := filter.Flush(); rest != "" {
+			err = pass(rest)
+		}
 	}
-	if rest := filter.Flush(); rest != "" {
-		return onChunk(ctx, "data", rest)
+	if !filter.thought {
+		thinking = loneThinkingEnd(passed.String())
 	}
-	return nil
+	return thinking, err
 }

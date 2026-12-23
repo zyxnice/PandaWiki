@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	stdlog "log"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 
 	"github.com/chaitin/panda-wiki/config"
@@ -328,6 +330,84 @@ func TestIntegrationAPITokenCreateDuringRemoval(t *testing.T) {
 		must(t, e.db.Model(&domain.APIToken{}).Where("kb_id = ? AND user_id = ?", kb, u.ID).Count(&n).Error)
 		if n != 0 {
 			t.Fatalf("round %d: %d tokens left after the removal (create: %v)", i, n, createErr)
+		}
+	}
+}
+
+// TestIntegrationAPITokenLockOrder: changing the permission of a token and
+// creating one while their creator is being removed, by any of the three
+// ways, wait for the removal instead of ending in a deadlock.
+func TestIntegrationAPITokenLockOrder(t *testing.T) {
+	e := newITEnv(t)
+	ctx := e.ctx
+	sock, _ := fakeCaddyAdmin(t)
+	users := NewUserRepository(e.db, e.logger)
+	kbRepo := NewKnowledgeBaseRepository(e.db, &config.Config{CaddyAPI: sock}, e.logger, nil)
+	wecom := NewWecomAuthRepo(e.db, e.logger)
+	r := NewAPITokenRepo(e.db, e.logger, e.cache)
+	kb, _, _ := e.newKB(t, kbRepo, users, "tok-lock")
+	t.Cleanup(func() { e.db.Where("kb_id = ?", kb).Delete(&domain.APIToken{}) })
+
+	for i, c := range []struct {
+		name   string
+		remove func(userID, wecomID string) error
+	}{
+		{"removed from the knowledge base", func(userID, _ string) error { return kbRepo.DeleteKBUser(ctx, kb, userID) }},
+		{"account deleted", func(userID, _ string) error { return users.DeleteUser(ctx, userID) }},
+		{"left the corp", func(_, wecomID string) error {
+			_, err := wecom.RemoveConsoleMemberships(ctx, wecomID)
+			return err
+		}},
+	} {
+		u := &domain.User{ID: uuid.NewString(), Account: e.id(fmt.Sprintf("tok-lock-%d", i)), Password: "Passw0rd!", Role: consts.UserRoleUser}
+		wecomID := e.id(fmt.Sprintf("tok-lock-wecom-%d", i))
+		must(t, users.CreateUser(ctx, u, consts.LicenseEditionEnterprise))
+		must(t, e.db.Create(&domain.UserIdentity{UserID: u.ID, SourceType: consts.SourceTypeWeCom, UnionID: wecomID, Name: "it"}).Error)
+		t.Cleanup(func() { e.db.Where("user_id = ?", u.ID).Delete(&domain.UserIdentity{}) })
+		member := &domain.KBUsers{KBId: kb, UserId: u.ID, Perm: consts.UserKBPermissionFullControl}
+		must(t, kbRepo.CreateKBUser(ctx, member))
+		newToken := func() *domain.APIToken {
+			return &domain.APIToken{ID: uuid.NewString(), Name: "lock", UserID: u.ID, Token: e.id(uuid.NewString()), KbId: kb, Permission: consts.UserKBPermissionDocManage}
+		}
+		tok := newToken()
+		must(t, r.Create(ctx, tok, 1000))
+
+		// while the membership is held, the removal queues for it first, then
+		// the others; each has then locked all it locks before the membership
+		held := e.db.Begin()
+		must(t, held.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&domain.KBUsers{}, member.ID).Error)
+		var wg sync.WaitGroup
+		start := func(run func()) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				run()
+			}()
+			time.Sleep(400 * time.Millisecond)
+		}
+		var removeErr, updateErr, createErr error
+		start(func() { removeErr = c.remove(u.ID, wecomID) })
+		start(func() {
+			perm := consts.UserKBPermissionDataOperate
+			updateErr = r.Update(ctx, kb, tok.ID, nil, &perm, time.Now())
+		})
+		start(func() { createErr = r.Create(ctx, newToken(), 1000) })
+		must(t, held.Rollback().Error)
+		wg.Wait()
+
+		if removeErr != nil {
+			t.Errorf("%s: %v", c.name, removeErr)
+		}
+		if !errors.Is(updateErr, domain.ErrAPITokenNotFound) && !errors.Is(updateErr, domain.ErrAPITokenPermission) {
+			t.Errorf("%s: update: %v", c.name, updateErr)
+		}
+		if !errors.Is(createErr, domain.ErrAPITokenPermission) {
+			t.Errorf("%s: create: %v", c.name, createErr)
+		}
+		var n int64
+		must(t, e.db.Model(&domain.APIToken{}).Where("user_id = ?", u.ID).Count(&n).Error)
+		if n != 0 {
+			t.Errorf("%s: %d tokens left", c.name, n)
 		}
 	}
 }

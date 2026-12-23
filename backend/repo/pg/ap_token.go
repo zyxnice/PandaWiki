@@ -116,9 +116,20 @@ func lockCreatorPermTx(tx *gorm.DB, kbID, userID string) (consts.UserKBPermissio
 	if roles[0] == consts.UserRoleAdmin {
 		return consts.UserKBPermissionFullControl, nil
 	}
+	// Locked by its id, not by kb_id and user_id: InnoDB would then lock the
+	// entry of that index before the row, while deleting the memberships of an
+	// account (by user_id alone) takes the row first, and the two could
+	// deadlock.
+	var ids []int64
+	if err := tx.Model(&domain.KBUsers{}).Where("kb_id = ? AND user_id = ?", kbID, userID).Limit(1).Pluck("id", &ids).Error; err != nil {
+		return "", fmt.Errorf("get creator membership: %w", err)
+	}
+	if len(ids) == 0 {
+		return consts.UserKBPermissionNull, nil
+	}
 	var perms []consts.UserKBPermission
 	if err := tx.Model(&domain.KBUsers{}).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-		Where("kb_id = ? AND user_id = ?", kbID, userID).Limit(1).Pluck("perm", &perms).Error; err != nil {
+		Where("id = ?", ids[0]).Limit(1).Pluck("perm", &perms).Error; err != nil {
 		return "", fmt.Errorf("get creator permission: %w", err)
 	}
 	if len(perms) == 0 {
@@ -151,6 +162,20 @@ func (r *APITokenRepo) ListByKB(ctx context.Context, kbID string, limit int) ([]
 func (r *APITokenRepo) Update(ctx context.Context, kbID, id string, name *string, perm *consts.UserKBPermission, now time.Time) error {
 	var stored string
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var creator consts.UserKBPermission
+		if perm != nil {
+			// the creator's membership before the token, the order in which
+			// removing a member takes them; the other order can deadlock.
+			// The creator of a token never changes, the rest is read again
+			// once the token is locked.
+			t, err := getAPITokenTx(tx, kbID, id)
+			if err != nil {
+				return err
+			}
+			if creator, err = lockCreatorPermTx(tx, kbID, t.UserID); err != nil {
+				return err
+			}
+		}
 		t, err := lockAPITokenTx(tx, kbID, id)
 		if err != nil {
 			return err
@@ -161,10 +186,6 @@ func (r *APITokenRepo) Update(ctx context.Context, kbID, id string, name *string
 			updates["name"] = *name
 		}
 		if perm != nil && *perm != t.Permission {
-			creator, err := lockCreatorPermTx(tx, kbID, t.UserID)
-			if err != nil {
-				return err
-			}
 			if !domain.KBPermCovers(creator, *perm) {
 				return domain.ErrAPITokenPermission
 			}
@@ -202,9 +223,12 @@ func (r *APITokenRepo) Delete(ctx context.Context, kbID, id string) error {
 }
 
 func lockAPITokenTx(tx *gorm.DB, kbID, id string) (*domain.APIToken, error) {
+	return getAPITokenTx(tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}), kbID, id)
+}
+
+func getAPITokenTx(tx *gorm.DB, kbID, id string) (*domain.APIToken, error) {
 	var rows []domain.APIToken
-	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-		Where("id = ? AND kb_id = ?", id, kbID).Limit(1).Find(&rows).Error; err != nil {
+	if err := tx.Where("id = ? AND kb_id = ?", id, kbID).Limit(1).Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("get api token: %w", err)
 	}
 	if len(rows) == 0 {

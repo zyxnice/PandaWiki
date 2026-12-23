@@ -153,6 +153,9 @@ func createApp() (*App, error) {
 	mcpTokenHandler := v1.NewMCPTokenHandler(echo, baseHandler, logger, authMiddleware, mcpTokenUsecase)
 	authGroupUsecase := usecase.NewAuthGroupUsecase(authRepo, nodeUsecase, logger)
 	authGroupHandler := v1.NewAuthGroupHandler(echo, baseHandler, logger, authMiddleware, authGroupUsecase)
+	wecomDeptSyncRepo := pg2.NewWecomDeptSyncRepo(db, logger)
+	wecomDeptSyncUsecase := usecase.NewWecomDeptSyncUsecase(wecomDeptSyncRepo, cacheCache, wecomAuthUsecase, nodeUsecase, logger)
+	authGroupSyncHandler := v1.NewAuthGroupSyncHandler(echo, baseHandler, logger, authMiddleware, wecomDeptSyncUsecase)
 	mcpAuditRepo := pg2.NewMCPAuditRepo(db, logger)
 	mcpDocUsecase := usecase.NewMCPDocUsecase(nodeRepository, nodeUsecase, navRepository, mcpAuditRepo, cacheCache, logger)
 	mcpHandler := mcp.NewHandler(echo, configConfig, authMiddleware, mcpDocUsecase, cacheCache, logger)
@@ -173,6 +176,7 @@ func createApp() (*App, error) {
 		WecomLoginHandler:    wecomLoginHandler,
 		MCPTokenHandler:      mcpTokenHandler,
 		AuthGroupHandler:     authGroupHandler,
+		AuthGroupSyncHandler: authGroupSyncHandler,
 		MCPHandler:           mcpHandler,
 	}
 	shareNodeHandler := share.NewShareNodeHandler(baseHandler, echo, nodeUsecase, logger)

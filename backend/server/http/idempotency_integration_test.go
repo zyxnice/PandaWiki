@@ -11,10 +11,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	v1 "github.com/chaitin/panda-wiki/handler/v1"
@@ -175,7 +177,7 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 	env.must(env.db.Create(&domain.Nav{ID: nav, KbID: kb, Name: "nav", Position: 1}).Error)
 	env.must(env.db.Create(&domain.Nav{ID: otherNav, KbID: kb, Name: "other nav", Position: 2}).Error)
 	t.Cleanup(func() {
-		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}, &domain.Node{}, &domain.Nav{}, &domain.AuthGroup{}} {
+		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}, &domain.NodeDraftSnapshot{}, &domain.Node{}, &domain.Nav{}, &domain.AuthGroup{}} {
 			env.db.Where("kb_id IN ?", []string{env.kbA, env.kbB}).Delete(m)
 		}
 		env.db.Where("account LIKE ?", "it-"+tag+"%").Delete(&domain.User{})
@@ -263,6 +265,25 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 			// who created it does not know that a colleague found it
 			other:  func(id string) { edit(roleFull, id, `"content":"<p>from a colleague</p>"`) },
 			change: func(id string) { edit(roleDoc, id, `"content":"<p>mine</p>"`) }},
+		"document, written, then by a colleague": {target: "/api/v1/node", body: node(2, "D2", ""),
+			change: func(id string) {
+				edit(roleDoc, id, `"content":"<p>mine</p>"`)
+				edit(roleFull, id, `"content":"<p>mine!</p>"`)
+			}},
+		"document, written after a colleague and before another one": {target: "/api/v1/node", body: node(2, "D3", "<p>imported</p>"),
+			other: func(id string) {
+				edit(roleFull, id, `"content":"<p>from a colleague</p>"`)
+				edit(roleFull2, id, `"content":"<p>from another colleague</p>"`)
+			},
+			change: func(id string) {
+				edit(roleDoc, id, `"content":"<p>mine</p>"`)
+				edit(roleFull, id, `"content":"<p>from a colleague</p>"`)
+			}},
+		"document, written, then a colleague's icon": {target: "/api/v1/node", body: node(2, "D4", ""),
+			change: func(id string) {
+				edit(roleDoc, id, `"content":"<p>mine</p>"`)
+				edit(roleFull, id, `"emoji":"x"`)
+			}},
 		"release, document edited": {target: "/api/v1/knowledge_base/release", body: release("v1", `,"nav_ids":[]`),
 			other:  func(string) { edit(roleDoc, unrelated, `"content":"<p>two</p>"`) },
 			change: func(string) { edit(roleFull, doc, `"content":"<p>two</p>"`) }},
@@ -358,8 +379,23 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 		t.Errorf("published: %s", content)
 	}
 
+	// a token may only have a permission its creator has now, and the check
+	// before the route asks for less than that
+	setPerm := func(p consts.UserKBPermission) { // not the way of the console, which revokes the token
+		env.must(env.db.Model(&domain.KBUsers{}).Where("kb_id = ? AND user_id = ?", kb, env.users[roleFull]).Update("perm", p).Error)
+	}
+	key, body := uuid.NewString(), fmt.Sprintf(`{"kb_id":%q,"name":"it","permission":"full_control"}`, kb)
+	first := env.keyed(roleFull, key, "/api/v1/mcp_token", body)
+	setPerm(consts.UserKBPermissionDocManage)
+	lowered := env.keyed(roleFull, key, "/api/v1/mcp_token", body)
+	setPerm(consts.UserKBPermissionFullControl)
+	if !strings.Contains(first.Body.String(), `"success":true`) || lowered.Header().Get("Idempotency-Replayed") != "" ||
+		!strings.Contains(lowered.Body.String(), domain.ErrMCPTokenPermission.Error()) || strings.Contains(lowered.Body.String(), usecase.MCPTokenPrefix) {
+		t.Errorf("MCP token after the permission was lowered: %s, then %s", first.Body, lowered.Body)
+	}
+
 	// several at once after a change: still only one
-	key, body := uuid.NewString(), node(1, "at once", "")
+	key, body = uuid.NewString(), node(1, "at once", "")
 	env.keyed(roleDoc, key, "/api/v1/node", body)
 	env.must(env.db.Where("kb_id = ? AND name = ?", kb, "at once").Delete(&domain.Node{}).Error)
 	var wg sync.WaitGroup
@@ -376,6 +412,86 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 	if n != 1 {
 		t.Errorf("8 submissions at once after it was removed created %d folders, want 1", n)
 	}
+}
+
+// A release is made in two steps: the documents, then the site. The user edits
+// and saves a document in between and publishes again just like before, as the
+// answer to the first try was lost: the edit must be published, not only said
+// to be.
+func TestIntegrationIdempotentReleaseEditedMeanwhile(t *testing.T) {
+	env := newDeptEnv(t)
+	binder, validator := env.e.Binder, env.e.Validator
+	env.e = echo.New()
+	env.e.Binder, env.e.Validator = binder, validator
+	env.base = handler.NewBaseHandler(env.e, env.logger, env.cfg, env.auth, nil, captcha.NewCaptcha())
+	nodeRepo, navRepo := pgrepo.NewNodeRepository(env.db, env.logger), pgrepo.NewNavRepository(env.db, env.logger)
+	between := &betweenSteps{reached: make(chan struct{}), goOn: make(chan struct{})}
+	vectors := mqrepo.NewRAGRepository(between)
+	kbUsecase, err := usecase.NewKnowledgeBaseUsecase(pgrepo.NewKnowledgeBaseRepository(env.db, env.cfg, env.logger, nil), nodeRepo, navRepo,
+		vectors, pgrepo.NewUserRepository(env.db, env.logger), noRAG{}, cacherepo.NewKBRepo(env.rdb), env.logger, env.cfg)
+	env.must(err)
+	v1.NewKnowledgeBaseHandler(env.base, env.e, kbUsecase, nil, env.auth, env.logger)
+	v1.NewNodeHandler(env.base, env.e, usecase.NewNodeUsecase(nodeRepo, navRepo, nil, vectors, nil, nil, nil, nil, env.logger, nil, nil, nil, nil, nil), env.auth, env.logger)
+	kb, nav := env.kbA, uuid.NewString()
+	env.must(env.db.Create(&domain.Nav{ID: nav, KbID: kb, Name: "nav", Position: 1}).Error)
+	t.Cleanup(func() {
+		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}, &domain.NodeDraftSnapshot{}, &domain.Node{}, &domain.Nav{}} {
+			env.db.Where("kb_id = ?", kb).Delete(m)
+		}
+	})
+	created := env.do(roleDoc, http.MethodPost, "/api/v1/node", fmt.Sprintf(`{"kb_id":%q,"nav_id":%q,"type":2,"name":"d","content":"<p>one</p>"}`, kb, nav))
+	doc := idOf(created.Data)
+	if doc == "" {
+		t.Fatalf("no document: %s", created.Body)
+	}
+
+	key, body := uuid.NewString(), fmt.Sprintf(`{"kb_id":%q,"tag":"v1","message":"m","node_ids":[%q]}`, kb, doc)
+	publish := func() <-chan *httptest.ResponseRecorder {
+		answer := make(chan *httptest.ResponseRecorder, 1)
+		go func() { answer <- env.keyed(roleDoc, key, "/api/v1/knowledge_base/release", body) }()
+		return answer
+	}
+	first := publish()
+	<-between.reached
+	if r := env.do(roleDoc, http.MethodPut, "/api/v1/node/detail", fmt.Sprintf(`{"id":%q,"kb_id":%q,"content":"<p>two</p>"}`, doc, kb)); !r.Success {
+		t.Fatalf("edit: %s", r.Body)
+	}
+	second := publish()
+	select {
+	case r := <-second:
+		t.Fatalf("did not wait for the first: %s", r.Body)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(between.goOn)
+	a, b := <-first, <-second
+	if !strings.Contains(a.Body.String(), `"success":true`) || !strings.Contains(b.Body.String(), `"success":true`) ||
+		a.Body.String() == b.Body.String() || b.Header().Get("Idempotency-Replayed") != "" {
+		t.Errorf("first %s, second %s", a.Body, b.Body)
+	}
+	var content string
+	env.must(env.db.Model(&domain.NodeRelease{}).Where("node_id = ?", doc).Order("updated_at DESC, id DESC").Limit(1).Pluck("content", &content).Error)
+	if content != "<p>two</p>" {
+		t.Errorf("said to be published, but the site shows %s", content)
+	}
+	// and that one is remembered like any other
+	if c := <-publish(); c.Body.String() != b.Body.String() || c.Header().Get("Idempotency-Replayed") == "" {
+		t.Errorf("nothing changed, but it was carried out again: %s", c.Body)
+	}
+}
+
+// betweenSteps is the message queue of a release, which gets the published
+// documents before the site is released. The first message waits for goOn.
+type betweenSteps struct {
+	once          sync.Once
+	reached, goOn chan struct{}
+}
+
+func (b *betweenSteps) Produce(context.Context, string, string, []byte) error {
+	b.once.Do(func() {
+		close(b.reached)
+		<-b.goOn
+	})
+	return nil
 }
 
 // idOf is the id in the data of an answer, "" when there is none.

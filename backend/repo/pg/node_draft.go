@@ -220,6 +220,20 @@ func (r *NodeRepository) GetNodeDraftConflict(ctx context.Context, kbID, nodeID 
 	return draftConflict(db, &cur, domain.NodeDraftVersion(cur.Name, cur.Content, cur.Meta.ContentType), last)
 }
 
+// WroteEarlierDraft reports whether the snapshots of node nodeID of kbID show
+// that userID wrote in it: userID replaced a draft, or wrote one that somebody
+// else replaced (other than version created, which the node was created with).
+// Who wrote the current draft is not in the snapshots but in the node.
+func (r *NodeRepository) WroteEarlierDraft(ctx context.Context, kbID, nodeID, userID, created string) (bool, error) {
+	var ids []int64
+	err := r.db.WithContext(ctx).Model(&domain.NodeDraftSnapshot{}).
+		Where("node_id = ? AND kb_id = ?", nodeID, kbID).
+		Where("(operator_id = ? OR (editor_id = ? AND version <> ?))", userID, userID, created).
+		Limit(1).
+		Pluck("id", &ids).Error
+	return len(ids) > 0, err
+}
+
 // setDraftStamp wraps metaExpr (a nodes.meta expression with its args) so
 // that it also records the stamp of dw, a write of cur after which
 // nodes.edit_time is editTime. The stamp stays when the draft does not

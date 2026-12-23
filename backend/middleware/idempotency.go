@@ -97,6 +97,9 @@ type idempotencyRecord struct {
 	id    [sha256.Size]byte
 	quota string
 	done  chan struct{}
+	// what was submitted, while under way: those who wait for the answer
+	// share it instead of keeping their own, up to limits.body each
+	request []byte
 
 	status      int
 	contentType string
@@ -124,8 +127,9 @@ func newIdempotency(logger *log.Logger, limits idempotencyLimits) *Idempotency {
 var idempotencyKeyRe = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
 // Unchanged tells whether what an earlier request created (SetCreated) is
-// still there as that request asked for. c is the repeated request, with the
-// same body.
+// still there as that request asked for, and the caller could still ask for
+// it, as far as the handler itself checks that. c is the repeated request,
+// with the same body.
 type Unchanged func(c echo.Context, created string) (bool, error)
 
 // SetCreated is called by the handler of a protected route once it has
@@ -142,7 +146,9 @@ func SetCreated(c echo.Context, created string) { c.Set(ctxKeyCreated, created) 
 // has been worked on or removed meanwhile, the user knows of it, and the same
 // submission is a new one: answering "created" from memory would hide that
 // nothing was created or published this time. So unchanged is asked before an
-// earlier answer is given; nil for what the caller cannot change afterwards.
+// earlier answer is given, also when the first request was still under way
+// (what it did first may be changed before it is done); nil for what the
+// caller cannot change afterwards.
 func (m *Idempotency) Once(unchanged Unchanged) echo.MiddlewareFunc {
 	// a method value: the same function on every route, see the test above
 	return onceRoute{m, unchanged}.handle
@@ -182,25 +188,47 @@ func (o onceRoute) handle(next echo.HandlerFunc) echo.HandlerFunc {
 
 		r := c.Request()
 		id := idempotencyID(withoutCaptcha(body), who, key, r.Method, r.URL.Path, r.URL.RawQuery)
+		// altogether, however many requests it waits for
+		wait := time.NewTimer(m.limits.wait)
+		defer wait.Stop()
 		for {
 			m.mu.Lock()
 			rec, again := m.records[id]
 			if !again {
-				rec = &idempotencyRecord{id: id, quota: quota, done: make(chan struct{})}
+				rec = &idempotencyRecord{id: id, quota: quota, done: make(chan struct{}), request: body}
 				m.records[id] = rec
 			}
+			shared := rec.request
 			m.mu.Unlock()
 			if !again {
 				return m.run(c, rec, next)
 			}
-			current, err := o.current(c, rec)
+
+			if bytes.Equal(shared, body) { // not with another captcha
+				body = shared
+			}
+			r.Body = http.NoBody // see idempotencyRecord.request
+			select {
+			case <-rec.done:
+			case <-r.Context().Done():
+				return c.NoContent(http.StatusRequestTimeout) // nobody is listening
+			case <-wait.C:
+				// 5xx: still not known, so the page keeps its key
+				c.Response().Header().Set(echo.HeaderRetryAfter, "5")
+				return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{Message: "上一次提交还在处理，请稍后再点一次，不会重复创建"})
+			}
+			if o.unchanged == nil || rec.created == "" {
+				return m.repeat(c, rec)
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			unchanged, err := o.unchanged(c, rec.created)
 			if err != nil {
 				m.logger.Error("cannot tell whether what a repeated request created has changed",
 					log.String("route", c.Path()), log.Error(err))
 				// 5xx: the page keeps its key
 				return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{Message: "暂时查不到上一次提交的结果，请稍后再点一次，不会重复创建"})
 			}
-			if current {
+			if unchanged {
 				return m.repeat(c, rec)
 			}
 			// of several at once, the first carries it out, the others wait
@@ -211,19 +239,6 @@ func (o onceRoute) handle(next echo.HandlerFunc) echo.HandlerFunc {
 			r.Body = io.NopCloser(bytes.NewReader(body)) // read by unchanged
 		}
 	}
-}
-
-// current tells whether the answer of rec, if it has one, is still true.
-func (o onceRoute) current(c echo.Context, rec *idempotencyRecord) (bool, error) {
-	select {
-	case <-rec.done:
-	default:
-		return true, nil // still under way
-	}
-	if o.unchanged == nil || rec.created == "" {
-		return true, nil
-	}
-	return o.unchanged(c, rec.created)
 }
 
 // AdvertiseIdempotency adds HeaderIdempotencySupported to the responses of
@@ -276,20 +291,8 @@ func (m *Idempotency) run(c echo.Context, rec *idempotencyRecord, next echo.Hand
 	return err
 }
 
-// repeat answers a request that was sent before, once the first one is done.
+// repeat answers a request that was sent before like the first one.
 func (m *Idempotency) repeat(c echo.Context, rec *idempotencyRecord) error {
-	c.Request().Body = http.NoBody // not needed any more: up to limits.body each
-	wait := time.NewTimer(m.limits.wait)
-	defer wait.Stop()
-	select {
-	case <-rec.done:
-	case <-c.Request().Context().Done():
-		return c.NoContent(http.StatusRequestTimeout) // nobody is listening
-	case <-wait.C:
-		// 5xx: still not known, so the page keeps its key
-		c.Response().Header().Set(echo.HeaderRetryAfter, "5")
-		return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{Message: "上一次提交还在处理，请稍后再点一次，不会重复创建"})
-	}
 	// neither the key nor the content: both may lead to a secret
 	m.logger.Info("repeated request answered from memory",
 		log.String("method", c.Request().Method), log.String("route", c.Path()), log.Int("status", rec.status))
@@ -302,7 +305,7 @@ func (m *Idempotency) repeat(c echo.Context, rec *idempotencyRecord) error {
 func (m *Idempotency) answer(rec *idempotencyRecord, status int, contentType string, body []byte, keep bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rec.status, rec.contentType, rec.body = status, contentType, body
+	rec.status, rec.contentType, rec.body, rec.request = status, contentType, body, nil
 	close(rec.done)
 	if !keep {
 		delete(m.records, rec.id)

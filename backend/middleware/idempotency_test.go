@@ -157,6 +157,11 @@ func TestIdempotencyAnswersARepeatedRequestFromMemory(t *testing.T) {
 	if first.Header().Get("Idempotency-Replayed") != "" || again.Header().Get("Idempotency-Replayed") != "true" {
 		t.Fatal("only the second answer is marked")
 	}
+	for _, rec := range env.m.records {
+		if rec.request != nil {
+			t.Fatal("what was submitted is kept after the answer")
+		}
+	}
 	// what is answered is neither logged nor is the key
 	if logs := env.logs.String(); strings.Contains(logs, "secret") || strings.Contains(logs, idemKey) || !strings.Contains(logs, "/things") {
 		t.Fatalf("logs: %s", logs)
@@ -612,6 +617,92 @@ func TestIdempotencyAfterChanges(t *testing.T) {
 	env.send(idemReq{key: idemKey})
 	env.send(idemReq{key: idemKey})
 	env.wantRuns(1, "refusal")
+}
+
+// What the first request did may be changed before all of it is done, e.g. a
+// document that was just published is edited while the release is being made.
+// Who asks again meanwhile must not be told that the edit was published.
+func TestIdempotencyChangedWhileUnderWay(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	const body = `{"name":"a"}`
+	started, release := make(chan struct{}), make(chan struct{})
+	env.handle = func(c echo.Context, n int64) error {
+		if b, err := io.ReadAll(c.Request().Body); err != nil || string(b) != body {
+			t.Errorf("run %d: body %q, %v", n, b, err)
+		}
+		if n == 1 {
+			close(started)
+			<-release
+		}
+		SetCreated(c, fmt.Sprintf("id-%d", n))
+		return c.JSON(http.StatusOK, n)
+	}
+	var asked atomic.Int64
+	env.unchanged = func(c echo.Context, created string) (bool, error) {
+		asked.Add(1)
+		if b, err := io.ReadAll(c.Request().Body); err != nil || string(b) != body {
+			t.Errorf("asked about %s: body %q, %v", created, b, err)
+		}
+		return created != "id-1", nil
+	}
+	answers := make(chan string, 10)
+	send := func() {
+		rec := env.send(idemReq{key: idemKey, body: body})
+		answers <- strings.TrimSpace(rec.Body.String()) + rec.Header().Get("Idempotency-Replayed")
+	}
+	go send()
+	<-started
+	for range 9 {
+		go send()
+	}
+	time.Sleep(50 * time.Millisecond) // they wait now, or ask right afterwards
+	close(release)
+	count := map[string]int{}
+	for range 10 {
+		count[<-answers]++
+	}
+	// the first, one that is carried out anew, and those who get its answer
+	if count["1"] != 1 || count["2"] != 1 || count["2true"] != 8 || asked.Load() == 0 {
+		t.Fatalf("answers %v", count)
+	}
+	env.wantRuns(2, "changed while under way")
+}
+
+// However often it has to wait, a request is answered before nginx gives up.
+func TestIdempotencyWaitsOnlySoLongAltogether(t *testing.T) {
+	const wait = time.Second
+	env := newIdemEnv(t, func(l *idempotencyLimits) { l.wait = wait })
+	started, over := make(chan int64, 2), make(chan struct{})
+	env.handle = func(c echo.Context, n int64) error {
+		started <- n
+		if n == 1 {
+			time.Sleep(wait * 7 / 10)
+		} else {
+			<-over
+		}
+		SetCreated(c, fmt.Sprintf("id-%d", n))
+		return c.JSON(http.StatusOK, n)
+	}
+	env.unchanged = func(_ echo.Context, created string) (bool, error) { return created != "id-1", nil }
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer close(over)
+	send := func(codes chan int) {
+		defer wg.Done()
+		codes <- env.send(idemReq{key: idemKey}).Code
+	}
+	wg.Add(3)
+	go send(make(chan int, 1))
+	<-started
+	begin, codes := time.Now(), make(chan int, 2)
+	go send(codes) // both wait for the first; then one is
+	go send(codes) // carried out, and the other waits for that one
+	if code := <-codes; code != http.StatusServiceUnavailable {
+		t.Fatalf("code %d", code)
+	}
+	if took := time.Since(begin); took < wait/2 || took > wait*3/2 {
+		t.Fatalf("answered after %v, want about %v", took, wait)
+	}
 }
 
 // Readers of the web app need no login: what is kept of their requests while

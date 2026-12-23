@@ -9,6 +9,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import nextServer from 'next/server.js';
 import ts from 'typescript';
 import * as uuid from 'uuid';
 
@@ -42,7 +43,12 @@ let answer = () => OK;
 const backend = http.createServer(async (req, res) => {
   let body = '';
   for await (const chunk of req) body += chunk;
-  hits.push({ url: req.url, key: req.headers['idempotency-key'], body });
+  hits.push({
+    url: req.url,
+    key: req.headers['idempotency-key'],
+    cookie: req.headers.cookie,
+    body,
+  });
   const { status, body: data, html, replayed } = await answer(hits.length);
   if (status === 'drop') return req.socket.destroy();
   if (status === 'cut') {
@@ -203,4 +209,58 @@ test('on the server requests of different readers never meet', async () => {
   }
   assert.equal(hits.length, 2);
   assert.equal(hits[0].key, undefined);
+});
+
+// In production, too, comments and feedback reach the backend through here.
+test('src/proxy.ts forwards what the protection needs, both ways', async () => {
+  const { NextRequest } = nextServer;
+  const target = globalThis.window._BASE_PATH_;
+  const { TARGET } = process.env;
+  process.env.TARGET = target;
+  const nothing = async () => null;
+  try {
+    const { proxy } = load('src/proxy.ts', {
+      uuid,
+      'next/server': nextServer,
+      './request/ShareApp': { getShareV1AppWidgetInfo: nothing },
+      '@/request/ShareApp': { getShareV1AppWebInfo: nothing },
+      '@/request/ShareNode': {},
+      '@/request/ShareStat': {},
+      '@/utils': { getBasePath: () => '' },
+      '@/utils/tree': {},
+    });
+    for (const url of ['/share/v1/comment', '/share/pro/v1/document/feedback'])
+      for (const replayed of [false, true]) {
+        hits = [];
+        answer = () => ({ ...OK, replayed });
+        const res = await proxy(
+          new NextRequest(`https://wiki.example${url}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Idempotency-Key': 'key-0123456789abcdef',
+              Cookie: 'x-pw-session-id=reader-0123456789',
+            },
+            body: '{"content":"a"}',
+          }),
+        );
+        assert.deepEqual(hits, [
+          {
+            url,
+            key: 'key-0123456789abcdef',
+            cookie: 'x-pw-session-id=reader-0123456789',
+            body: '{"content":"a"}',
+          },
+        ]);
+        assert.deepEqual(await res.json(), OK.body);
+        assert.equal(res.headers.get('idempotency-supported'), '1');
+        assert.equal(
+          res.headers.get('idempotency-replayed'),
+          replayed ? 'true' : null,
+        );
+      }
+  } finally {
+    if (TARGET === undefined) delete process.env.TARGET;
+    else process.env.TARGET = TARGET;
+  }
 });

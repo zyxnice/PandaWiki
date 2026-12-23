@@ -89,8 +89,17 @@ func (h *MCPTokenHandler) Create(c echo.Context) error {
 	return h.NewResponseWithData(c, resp)
 }
 
-// createdUnchanged: the token is not revoked (see middleware.Unchanged).
+// createdUnchanged: the token is not revoked, and the caller still has its
+// permission, which the check in front of the route does not ask for: it could
+// not be used otherwise (see middleware.Unchanged).
 func (h *MCPTokenHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
+	var req domain.MCPTokenCreateReq
+	if err := c.Bind(&req); err != nil {
+		return false, err
+	}
+	if ok, err := h.usecase.MayCreate(callerID(c), &req); err != nil || !ok {
+		return false, err
+	}
 	items, err := h.usecase.ListMine(c.Request().Context(), callerID(c))
 	return slices.ContainsFunc(items, func(t *domain.MCPTokenListItem) bool {
 		return t.ID == id && t.RevokedAt == nil

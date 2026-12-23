@@ -83,7 +83,7 @@ const BYPASSES = [
   [
     'app/src/proxy.ts',
     'const proxyRes = await fetch(targetUrl.toString(), fetchOptions);',
-    'development only, on the server: forwards what the browser sent, with its headers and those of the answer',
+    'in production too, on the server: Caddy sends /share/* here, except for a few addresses such as asking a question. It forwards what the browser sent through the request layer. The headers have to pass both ways, or comments and feedback lose their protection (app/tests/write-guard.test.mjs)',
   ],
   [
     'app/src/request/pro/otherCustomer.ts',

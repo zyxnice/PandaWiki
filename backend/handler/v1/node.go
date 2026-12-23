@@ -143,9 +143,10 @@ func (h *NodeHandler) CreateNode(c echo.Context) error {
 }
 
 // createdUnchanged: the document or folder is there, under the name and in
-// the place asked for, and the caller has not written in it since. What a
-// colleague wrote in it does not count: the caller may not know that it was
-// created at all, and would get a second one. See middleware.Unchanged.
+// the place asked for, and the caller has not written in it since, no matter
+// who else did afterwards. What only colleagues wrote does not count: the
+// caller may not know that it was created at all, and would get a second one.
+// See middleware.Unchanged.
 func (h *NodeHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
 	req := &domain.CreateNodeReq{}
 	if err := c.Bind(req); err != nil {
@@ -158,9 +159,16 @@ func (h *NodeHandler) createdUnchanged(c echo.Context, id string) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	written := node.EditorId == callerID(c) &&
-		node.Version != domain.NodeDraftVersion(req.Name, req.Content, lo.FromPtr(req.ContentType))
-	return node.Name == req.Name && node.ParentID == req.ParentID && node.NavId == req.NavId && !written, nil
+	if node.Name != req.Name || node.ParentID != req.ParentID || node.NavId != req.NavId {
+		return false, nil
+	}
+	caller, created := callerID(c), domain.NodeDraftVersion(req.Name, req.Content, lo.FromPtr(req.ContentType))
+	// EditorId: who changed anything last; EditorID: who wrote the draft
+	if node.Version != created && (node.EditorId == caller || node.Meta.EditorID == caller) {
+		return false, nil
+	}
+	wrote, err := h.usecase.WroteEarlierDraft(c.Request().Context(), req.KBID, id, caller, created)
+	return !wrote, err
 }
 
 // NodeStats

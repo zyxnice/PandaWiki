@@ -39,13 +39,16 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 	}
 	nodeIDStr := nodeID.String()
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if req.ParentID != "" || req.CopyFrom != "" {
-			// the parent cannot be deleted or moved, nor the permissions the
-			// new node takes changed, between their read and the insert
-			// (lock order: knowledge base, then nodes)
-			if err := lockNodeTreeTx(tx, req.KBID); err != nil {
-				return err
-			}
+		// Always the tree lock first (lock order: knowledge base, then
+		// nodes). The parent cannot be deleted or moved, nor the
+		// permissions the new node takes changed, between their read and
+		// the insert. Also at the top level: when the positions there are
+		// used up, the create renumbers every top-level node from the order
+		// it read, which must not undo a move committed meanwhile nor lock
+		// those rows against a release or a permission change in another
+		// order.
+		if err := lockNodeTreeTx(tx, req.KBID); err != nil {
+			return err
 		}
 		// check count
 		var count int64

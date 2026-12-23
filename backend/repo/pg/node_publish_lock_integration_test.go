@@ -15,14 +15,20 @@ import (
 	"github.com/chaitin/panda-wiki/internal/mysqlit"
 )
 
-// waitLockWaiters waits until n transactions wait for a row or table lock.
-func (g *groupFixture) waitLockWaiters(t *testing.T, n int) {
+// lockWaitPoll: MySQL refreshes information_schema.innodb_trx only when it
+// has not been read for 0.1 s, so polling faster would read a stale copy
+// forever.
+const lockWaitPoll = 150 * time.Millisecond
+
+// lockWaiters returns a counter of the transactions waiting for a row or
+// table lock (call it at most every lockWaitPoll).
+func (g *groupFixture) lockWaiters(t *testing.T) func() int {
 	t.Helper()
 	var admin *sql.DB
 	if g.db.IsMySQL() {
 		admin, _ = mysqlit.Admin(t) // information_schema.innodb_trx needs PROCESS
 	}
-	count := func() int {
+	return func() int {
 		var got int
 		if admin != nil {
 			must(t, admin.QueryRow("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'").Scan(&got))
@@ -31,12 +37,18 @@ func (g *groupFixture) waitLockWaiters(t *testing.T, n int) {
 		must(t, g.db.Raw("SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&got).Error)
 		return got
 	}
+}
+
+// waitLockWaiters waits until n transactions wait for a row or table lock.
+func (g *groupFixture) waitLockWaiters(t *testing.T, n int) {
+	t.Helper()
+	count := g.lockWaiters(t)
 	deadline := time.Now().Add(10 * time.Second)
 	for count() < n {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d transactions did not start waiting for a lock", n)
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(lockWaitPoll)
 	}
 }
 

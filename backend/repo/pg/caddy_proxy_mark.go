@@ -53,9 +53,20 @@ func (r *KnowledgeBaseRepository) StartCaddySync(ctx context.Context, retry time
 	}()
 }
 
+// proxyMarkPaths are the requests that the front end passes on to the api
+// with the visitor's headers: /share/* and the pages whose views it reports
+// (web/app/src/proxy.ts), at the root or below a base path of one segment.
+// Only these carry the mark. Others must not: the official front end hands
+// /monitoring, also spelled /_next/data/<build>/monitoring.json, over to a
+// Sentry host that the visitor chooses, with all headers. So this lists what
+// needs the mark, not what must not have it.
+//
+// Caddy matches the decoded path without "//", "." and "..".
+const proxyMarkPaths = `(?is)^(/[^/]+)?/(share/.+|welcome|auth/login|(node|chat)(/.*)?)/?$`
+
 // proxyMarkHeaders are the header changes of a Caddy reverse_proxy handler
-// for consts.HeaderProxyMark: set to mark on the way to the front end,
-// removed ("") where Caddy talks to the api or the file store itself. Either
+// for consts.HeaderProxyMark: set to mark for proxyMarkPaths, removed ("")
+// on every other route to the front end, the api or the file store. Either
 // way a value sent by the client does not get through. It belongs to
 // reverse_proxy, not to a headers handler in front of it: reverse_proxy first
 // drops every header the client names in Connection.

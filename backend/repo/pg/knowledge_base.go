@@ -255,7 +255,13 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 									},
 								},
 							},
+							// what the front end passes on to the api
 							{
+								"match": []map[string]any{
+									{
+										"path_regexp": map[string]any{"pattern": proxyMarkPaths},
+									},
+								},
 								"handle": []map[string]any{
 									{
 										"handler": "headers",
@@ -271,6 +277,25 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 											{"dial": app},
 										},
 										"headers": proxyMarkHeaders(r.config.HTTP.ProxyMark),
+									},
+								},
+							},
+							{
+								"handle": []map[string]any{
+									{
+										"handler": "headers",
+										"request": map[string]any{
+											"set": map[string][]any{
+												"X-KB-ID": {kb.ID},
+											},
+										},
+									},
+									{
+										"handler": "reverse_proxy",
+										"upstreams": []map[string]any{
+											{"dial": app},
+										},
+										"headers": proxyMarkHeaders(""),
 									},
 								},
 							},

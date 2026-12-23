@@ -15,6 +15,7 @@ type proxyMarkKey struct{}
 
 // Results of checkProxyMark, also the values of proxy_mark in the log.
 const (
+	proxyMarkOff   = "off"   // PROXY_MARK_ENABLED is not set
 	proxyMarkNone  = "none"  // not through Caddy and the front end
 	proxyMarkValid = "valid" // through the Caddy this process configured
 	proxyMarkWrong = "wrong" // from an earlier api process, or made up
@@ -34,11 +35,13 @@ func checkProxyMark(want string) echo.MiddlewareFunc {
 		return func(c echo.Context) error {
 			r := c.Request()
 			got := r.Header.Values(consts.HeaderProxyMark)
-			if len(got) == 0 {
-				return next(c)
-			}
 			state := proxyMarkWrong
-			if want != "" && len(got) == 1 && subtle.ConstantTimeCompare([]byte(got[0]), []byte(want)) == 1 {
+			switch {
+			case want == "":
+				state = proxyMarkOff
+			case len(got) == 0:
+				return next(c)
+			case len(got) == 1 && subtle.ConstantTimeCompare([]byte(got[0]), []byte(want)) == 1:
 				state = proxyMarkValid
 			}
 			r.Header.Del(consts.HeaderProxyMark)

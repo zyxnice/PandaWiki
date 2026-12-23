@@ -232,8 +232,11 @@ func warnMissingProxy(next echo.IPExtractor, logger *log.Logger) echo.IPExtracto
 		if prev := last.Load(); now-prev >= 600 && last.CompareAndSwap(prev, now) {
 			mark := proxyMarkState(r)
 			advice := "add the proxy to TRUSTED_PROXY_CIDRS (or the ALB addresses to the knowledge base's trusted proxies for Caddy)"
-			if mark == proxyMarkWrong {
+			switch mark {
+			case proxyMarkWrong:
 				advice = "Caddy still has the configuration of another api process, restart the api if this goes on"
+			case proxyMarkOff:
+				advice = "if the peer is the front end, turn on PROXY_MARK_ENABLED (see deploy/ack/README.md 6 first); otherwise " + advice
 			}
 			logger.Warn("request came through a proxy but its client address is private: "+advice,
 				log.String("client_ip", ip), log.String("peer", r.RemoteAddr), log.String("proxy_mark", mark),

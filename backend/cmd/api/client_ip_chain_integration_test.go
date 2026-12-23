@@ -3,15 +3,24 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,12 +47,17 @@ import (
 //	cd backend && PW_IT_APP_IMAGE=panda-wiki-app:chain \
 //	  go test -count=1 -tags integration ./cmd/api -run IntegrationClientIPChain -v
 //
+// PW_IT_APP_OFFICIAL_IMAGE=<the official image in deploy/ack/kustomization.yaml>
+// adds the tests of what that front end sends out of the cluster. It is
+// given names that lead to a container of the test; nothing real is called.
+//
 // Everything it creates is named pw-chain-<random>-* and removed at the end.
 const (
 	chainCaddyImage = "caddy:2.10-alpine" // deploy/ack/kustomization.yaml
 	chainHost       = "wiki.example.com"
 	chainVisitor    = "203.0.113.9"
 	chainWarning    = "its client address is private"
+	vendorSentry    = "sentry.baizhi.cloud" // where the official front end reports errors
 )
 
 type chain struct {
@@ -51,7 +65,8 @@ type chain struct {
 	prefix string
 	alb    string // address of the test process as the containers see it
 	port   string // published port 80 of the "pod" (Caddy)
-	kb     string
+	kb     *domain.KnowledgeBase
+	base   string // base path of the site
 	db     *pg.DB
 	client *http.Client
 	seen   bytes.Buffer // every response a browser received
@@ -114,18 +129,18 @@ func buildLinux(t *testing.T, arch, pkg string) string {
 	return out
 }
 
-func startChain(t *testing.T) *chain {
+// startChain starts the chain with the front end of appImage and the api
+// settings apiEnv ("KEY=value"). reachable are the names of hosts outside
+// the cluster that the front end reaches: they lead to the container
+// "outside", which logs every request with its headers and body.
+func startChain(t *testing.T, appImage string, apiEnv []string, reachable ...string) *chain {
 	t.Helper()
-	appImage := os.Getenv("PW_IT_APP_IMAGE")
-	if appImage == "" {
-		t.Skip("PW_IT_APP_IMAGE not set (see the comment in this file)")
-	}
 	c := &chain{t: t, prefix: "pw-chain-" + uuid.NewString()[:8], client: &http.Client{
 		Timeout:       30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 	t.Cleanup(func() {
-		for _, s := range []string{"intruder", "consumer", "app", "api", "caddy", "pod", "pg", "redis", "nats"} {
+		for _, s := range []string{"intruder", "outside", "consumer", "app", "api", "caddy", "pod", "pg", "redis", "nats"} {
 			_, _ = c.tryDocker("rm", "-f", "-v", c.name(s))
 		}
 		_, _ = c.tryDocker("volume", "rm", c.name("run"), c.name("config"))
@@ -171,7 +186,7 @@ func startChain(t *testing.T) *chain {
 	if err := c.db.Create(kb).Error; err != nil {
 		t.Fatal(err)
 	}
-	c.kb = kb.ID
+	c.kb = kb
 	if err := c.db.Create(&domain.App{ID: uuid.NewString(), KBID: kb.ID, Name: "chain", Type: domain.AppTypeWeb, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -205,6 +220,9 @@ func startChain(t *testing.T) *chain {
 		"-e", "UPSTREAM_API=127.0.0.1:8000", "-e", "UPSTREAM_APP=" + c.name("app") + ":3010",
 		"-e", "TRUSTED_PROXY_CIDRS=" + c.alb,
 	}
+	for _, e := range apiEnv {
+		backend = append(backend, "-e", e)
+	}
 	create := func(name, bin string, network []string) {
 		t.Helper()
 		args := append([]string{"create", "--name", c.name(name)}, network...)
@@ -219,9 +237,59 @@ func startChain(t *testing.T) *chain {
 	create("api", apiBin, pod)
 	create("consumer", consumerBin, net) // started by the test, with Caddy's socket within reach
 	c.docker("start", c.name("api"))
-	run("app", append(net, "-e", "TARGET=http://"+c.name("pod")+":8000", appImage)...)
+	app := append([]string{"create", "--name", c.name("app"), "-e", "TARGET=http://" + c.name("pod") + ":8000", "-e", "NODE_EXTRA_CA_CERTS=/ca.pem"}, net...)
+	cert, key := selfSigned(t, reachable)
+	if len(reachable) > 0 {
+		run("outside", append(net, "--user", "0", "-e", "CERT="+cert, "-e", "KEY="+key, appImage, "node", "-e", outsideServer)...)
+		c.eventually("the host outside the cluster", 20*time.Second, func() bool { return strings.Contains(c.logs("outside"), "listening") })
+	}
+	if !slices.Contains(reachable, vendorSentry) {
+		app = append(app, "--add-host", vendorSentry+":127.0.0.1") // hostAliases in deploy/ack/app.yaml
+	}
+	for _, host := range reachable {
+		app = append(app, "--add-host", host+":"+c.ip("outside"))
+	}
+	c.docker(append(app, appImage)...)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, []byte(cert), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.docker("cp", ca, c.name("app")+":/ca.pem")
+	c.docker("start", c.name("app"))
 	c.eventually("the site", time.Minute, c.up)
 	return c
+}
+
+// outsideServer is a host outside the cluster: it logs one JSON line for
+// every request.
+const outsideServer = `require('https').createServer({cert: process.env.CERT, key: process.env.KEY}, (req, res) => {
+  const chunks = [];
+  req.on('data', d => chunks.push(d));
+  req.on('end', () => {
+    let body = Buffer.concat(chunks);
+    try { body = require('zlib').unzipSync(body); } catch {}
+    console.log(JSON.stringify({host: req.headers.host, url: req.url, headers: req.headers, body: body.toString()}));
+    res.end('{}');
+  });
+}).listen(443, () => console.log('listening'));`
+
+func selfSigned(t *testing.T, hosts []string) (cert, key string) {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: hosts, IsCA: true, BasicConstraintsValid: true,
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour)}
+	c, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kb, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c})), string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb}))
 }
 
 // up reports whether a request passes the whole chain.
@@ -272,7 +340,7 @@ func (c *chain) browse(uri, visitor string, own map[string]string) int {
 func (c *chain) intrude(target, uri string, headers ...string) {
 	c.t.Helper()
 	args := []string{"exec", c.name("intruder"), "wget", "-q", "-T", "10", "-O", "-",
-		"--header", "Host: " + chainHost, "--header", "X-KB-ID: " + c.kb}
+		"--header", "Host: " + chainHost, "--header", "X-KB-ID: " + c.kb.ID}
 	for _, h := range headers {
 		args = append(args, "--header", h)
 	}
@@ -305,7 +373,7 @@ func (c *chain) logged(probe string) (ip string) {
 func (c *chain) share(visitor string, own map[string]string) string {
 	c.t.Helper()
 	probe := uuid.NewString()
-	c.browse("/share/v1/app/web/info?probe="+probe, visitor, own)
+	c.browse(c.base+"/share/v1/app/web/info?probe="+probe, visitor, own)
 	return c.logged(probe)
 }
 
@@ -318,7 +386,7 @@ func (c *chain) page(visitor string, own map[string]string) (ip string) {
 	for k, v := range own {
 		headers[k] = v
 	}
-	c.browse("/welcome", visitor, headers)
+	c.browse(c.base+"/welcome", visitor, headers)
 	c.eventually("page view of "+session, 10*time.Second, func() bool {
 		var rows []domain.StatPage
 		if err := c.db.Where("session_id = ?", session).Find(&rows).Error; err != nil {
@@ -330,6 +398,16 @@ func (c *chain) page(visitor string, own map[string]string) (ip string) {
 		return len(rows) > 0
 	})
 	return ip
+}
+
+// setBase moves the site below a base path, as the access settings of the
+// knowledge base do.
+func (c *chain) setBase(path string) {
+	c.t.Helper()
+	c.base, c.kb.AccessSettings.BaseURL = path, "https://"+chainHost+path
+	if err := c.db.Model(c.kb).Update("access_settings", c.kb.AccessSettings).Error; err != nil {
+		c.t.Fatal(err)
+	}
 }
 
 // mark reads the current proxy mark from the configuration Caddy saved.
@@ -350,7 +428,11 @@ func (c *chain) want(what, got, want string) {
 }
 
 func TestIntegrationClientIPChain(t *testing.T) {
-	c := startChain(t)
+	image := os.Getenv("PW_IT_APP_IMAGE")
+	if image == "" {
+		t.Skip("PW_IT_APP_IMAGE not set (see the comment in this file)")
+	}
+	c := startChain(t, image, []string{"PROXY_MARK_ENABLED=true"})
 	intruder, app := c.ip("intruder"), c.ip("app")
 	const forged = "198.51.100.66"
 
@@ -371,6 +453,13 @@ func TestIntegrationClientIPChain(t *testing.T) {
 	} {
 		c.want("/share, "+name, c.share(chainVisitor, own), chainVisitor)
 		c.want("page view, "+name, c.page(chainVisitor, own), chainVisitor)
+	}
+	c.setBase("/docs")
+	c.want("/share request below a base path", c.share(chainVisitor, nil), chainVisitor)
+	c.want("page view below a base path", c.page(chainVisitor, nil), chainVisitor)
+	c.setBase("")
+	for _, uri := range []string{"/", "/welcome", "/node", "/node/none", "/chat", "/auth/login", "/widget", "/feedback", "/h5-chat", "/nothing/here"} {
+		c.browse(uri, chainVisitor, nil)
 	}
 	if out := c.logs("api"); strings.Contains(out, chainWarning) {
 		t.Errorf("warning logged for a correct setup:\n%s", out)
@@ -468,6 +557,115 @@ func TestIntegrationClientIPChain(t *testing.T) {
 			}
 		}
 	}
+}
+
+// officialImage is the front end built upstream, which deploy/ack uses by
+// default. Unlike the self-built one it reports to Sentry: its server sends
+// errors with all headers of the request to vendorSentry, and /monitoring
+// passes a visitor's request on to the Sentry host its query names.
+func officialImage(t *testing.T) string {
+	t.Helper()
+	image := os.Getenv("PW_IT_APP_OFFICIAL_IMAGE")
+	if image == "" {
+		t.Skip("PW_IT_APP_OFFICIAL_IMAGE not set (see the comment in this file)")
+	}
+	return image
+}
+
+// sentOutside returns the hosts and URLs of the requests with visitor's
+// address that reached a host outside the cluster, and fails if any request
+// there has the proxy mark (or only its header).
+func (c *chain) sentOutside(visitor string) []string {
+	c.t.Helper()
+	var requests []string
+	mark := c.mark()
+	for _, line := range strings.Split(c.logs("outside"), "\n") {
+		var r struct{ Host, URL string }
+		if json.Unmarshal([]byte(line), &r) != nil {
+			continue // "listening"
+		}
+		if strings.Contains(line, visitor) {
+			requests = append(requests, r.Host+r.URL)
+		}
+		if strings.Contains(strings.ToLower(line), strings.ToLower(consts.HeaderProxyMark)) || (mark != "" && strings.Contains(line, mark)) {
+			c.t.Errorf("the proxy mark was sent to %s%s", r.Host, r.URL)
+		}
+	}
+	return requests
+}
+
+// deploy/ack with the official front end: it is still told the visitors'
+// addresses, and the request it passes on to a Sentry host does not
+// contain the mark.
+func TestIntegrationClientIPChainOfficialFrontEnd(t *testing.T) {
+	const tunnel = "o1.ingest.sentry.io"
+	c := startChain(t, officialImage(t), []string{"PROXY_MARK_ENABLED=true"}, tunnel, "o1.ingest.us.sentry.io")
+	if c.mark() == "" {
+		t.Fatal("no proxy mark in Caddy's configuration")
+	}
+	c.want("/share request", c.share(chainVisitor, nil), chainVisitor)
+	c.want("page view", c.page(chainVisitor, nil), chainVisitor)
+	build := c.docker("exec", c.name("app"), "cat", "/app/app/dist/BUILD_ID")
+	for _, path := range []string{
+		"/monitoring", "/monitoring/", "/Monitoring", "//monitoring", "/%6donitoring", "/share/../monitoring", "/node/%2e%2e/monitoring",
+		"/node/.%2e/monitoring", "/node/%2e%2e%2fmonitoring", "/node/..%5cmonitoring", "/node/%252e%252e/monitoring", "/node/..;/monitoring", "/node//../monitoring",
+		"/_next/data/" + build + "/monitoring.json", "/panda-wiki-app-assets/_next/data/" + build + "/monitoring.json",
+	} {
+		for _, query := range []string{"?o=1&p=2", "?o=1&p=2&r=us", "?o=1&p=2&x=%zz;"} {
+			c.rawGet(path+query, map[string]string{consts.HeaderProxyMark: "guess"})
+		}
+	}
+	got := c.sentOutside(chainVisitor)
+	t.Logf("%d requests were passed on", len(got))
+	if !slices.ContainsFunc(got, func(r string) bool { return strings.HasPrefix(r, tunnel) }) {
+		t.Error("no request was passed on, so this checks nothing")
+	}
+}
+
+// Other deployments, such as docker-compose, do not set PROXY_MARK_ENABLED.
+// The official front end can reach vendorSentry there and reports the
+// headers of a failed page: there is no mark that it could send, and
+// addresses are recorded as without this feature.
+func TestIntegrationClientIPChainNoMarkByDefault(t *testing.T) {
+	c := startChain(t, officialImage(t), nil, vendorSentry)
+	own := map[string]string{consts.HeaderProxyMark: "guess"}
+	c.want("/share request", c.share(chainVisitor, own), c.ip("app"))
+	c.want("page view", c.page(chainVisitor, own), c.ip("app"))
+	probe := uuid.NewString()
+	c.browse("/sitemap.xml?probe="+probe, chainVisitor, own)
+	c.want("route from Caddy straight to the api", c.logged(probe), chainVisitor)
+	if c.mark() != "" {
+		t.Error("Caddy has a proxy mark")
+	}
+	c.docker("stop", "-t", "5", c.name("api"))
+	c.eventually("an error report with the headers of a page request", time.Minute, func() bool {
+		c.browse("/feedback", chainVisitor, own)
+		return len(c.sentOutside(chainVisitor)) > 0
+	})
+}
+
+// rawGet sends a path to Caddy as it is written.
+func (c *chain) rawGet(uri string, own map[string]string) {
+	c.t.Helper()
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+c.port, 10*time.Second)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	req := "GET " + uri + " HTTP/1.1\r\nHost: " + chainHost + "\r\nConnection: close\r\nX-Forwarded-For: " + chainVisitor + "\r\n"
+	for k, v := range own {
+		req += k + ": " + v + "\r\n"
+	}
+	if _, err := io.WriteString(conn, req+"\r\n"); err != nil {
+		c.t.Fatal(err)
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		c.t.Fatalf("GET %s: %v", uri, err)
+	}
+	c.t.Logf("GET %s: %s", uri, strings.TrimSpace(line))
+	_, _ = io.Copy(io.Discard, conn)
 }
 
 // foreignHosts asks for pages under the name of a host that listens for

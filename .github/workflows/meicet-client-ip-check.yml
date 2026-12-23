@@ -1,7 +1,8 @@
 # Runs the real chain of deploy/ack in containers (Caddy -> front end -> api)
 # and checks the client address the api records for page views and /share
 # requests, forged headers, restarts, and that the proxy mark stays out of
-# responses and logs (backend/cmd/api/client_ip_chain_integration_test.go).
+# responses, logs and what the official front end sends to Sentry
+# (backend/cmd/api/client_ip_chain_integration_test.go).
 # Separate from the image builds because it needs both the front end and the
 # api; only runs when one of the files involved changes.
 name: Meicet Client IP Check
@@ -92,4 +93,6 @@ jobs:
         working-directory: backend
         env:
           PW_IT_APP_IMAGE: panda-wiki-app:chain
+          # v3.88.0, as in deploy/ack/kustomization.yaml
+          PW_IT_APP_OFFICIAL_IMAGE: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-app@sha256:c89dbea27e3475cb6768437f2f31dea86bd52464c4b757a0393c230a6b8aca35
         run: go test -count=1 -tags integration ./cmd/api -run IntegrationClientIPChain -v

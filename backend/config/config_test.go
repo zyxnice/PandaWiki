@@ -126,7 +126,7 @@ func TestNewConfigDefaults(t *testing.T) {
 }
 
 func TestOverrideWithEnvRejectsMalformedBool(t *testing.T) {
-	for _, key := range []string{"S3_EXTERNAL", "S3_USE_SSL", "S3_ALLOW_PUBLIC_POLICY", "S3_SEND_CONTENT_MD5", "TELEMETRY_ENABLED"} {
+	for _, key := range []string{"S3_EXTERNAL", "S3_USE_SSL", "S3_ALLOW_PUBLIC_POLICY", "S3_SEND_CONTENT_MD5", "TELEMETRY_ENABLED", "PROXY_MARK_ENABLED"} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, "yes")
 			if err := overrideWithEnv(&Config{}); err == nil || !strings.Contains(err.Error(), key) {
@@ -157,9 +157,22 @@ func TestNewConfigFailsOnMalformedBool(t *testing.T) {
 	}
 }
 
+// There is no proxy mark unless it is asked for: with the official front end
+// it would reach an outside host (see HTTPConfig.ProxyMark).
+func TestProxyMarkIsOffByDefault(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, v := range []string{"", "false"} {
+		t.Setenv("PROXY_MARK_ENABLED", v)
+		if c, err := NewConfig(); err != nil || c.HTTP.ProxyMark != "" {
+			t.Errorf("PROXY_MARK_ENABLED=%q: %v, a mark of %d characters", v, err, len(c.HTTP.ProxyMark))
+		}
+	}
+}
+
 // Every process has its own proxy mark; it cannot be set from outside.
 func TestProxyMarkIsRandom(t *testing.T) {
 	t.Chdir(t.TempDir())
+	t.Setenv("PROXY_MARK_ENABLED", "true")
 	if err := os.WriteFile("config.yml", []byte("http:\n  proxymark: fixed\n  proxy_mark: fixed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

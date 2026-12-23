@@ -143,15 +143,16 @@ func TestNoProxyMarkConfigured(t *testing.T) {
 	}
 }
 
-// The warning says what to do: a proxy that is not listed, or Caddy with
-// the mark of another api process.
+// The warning says what to do: a proxy that is not listed, Caddy with the
+// mark of another api process, or a deployment without marks.
 func TestWarnMissingProxyAdvice(t *testing.T) {
 	const mark = "MARKOFTHISPROCESS"
-	for _, c := range []struct{ name, peer, xff, mark, want string }{
-		{"new ALB address", "10.86.2.5:1", "203.0.113.9, 172.19.66.31", mark, "TRUSTED_PROXY_CIDRS"},
-		{"old mark", "10.86.2.5:1", "203.0.113.9, 172.19.66.29", "MARKOFTHEPREVIOUS", "restart the api"},
+	for _, c := range []struct{ name, own, peer, xff, mark, want string }{
+		{"new ALB address", mark, "10.86.2.5:1", "203.0.113.9, 172.19.66.31", mark, "TRUSTED_PROXY_CIDRS"},
+		{"old mark", mark, "10.86.2.5:1", "203.0.113.9, 172.19.66.29", "MARKOFTHEPREVIOUS", "restart the api"},
+		{"front end, marks turned off", "", "10.86.2.5:1", "203.0.113.9, 172.19.66.29", "MARKOFTHEPREVIOUS", "PROXY_MARK_ENABLED"},
 	} {
-		e, logs := markServer(t, mark)
+		e, logs := markServer(t, c.own)
 		askIP(t, e, c.peer, http.Header{"X-Forwarded-For": {c.xff}, consts.HeaderProxyMark: {c.mark}})
 		if !strings.Contains(logs.String(), c.want) {
 			t.Errorf("%s: no %q in\n%s", c.name, c.want, logs)

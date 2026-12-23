@@ -117,18 +117,20 @@ func (u *CommentUsecase) GetCommentListByNodeID(ctx context.Context, kbID, nodeI
 	// get ip address
 	ipAddressMap := make(map[string]*domain.IPAddress)
 	lo.Map(comments, func(comment *domain.ShareCommentListItem, _ int) *domain.ShareCommentListItem {
-		if _, ok := ipAddressMap[comment.Info.RemoteIP]; !ok {
-			ipAddress, err := u.ipRepo.GetIPAddress(ctx, comment.Info.RemoteIP)
+		// readers see masked addresses, on every comment of an address
+		remoteIP := comment.Info.RemoteIP
+		comment.Info.RemoteIP = maskIP(remoteIP)
+		if _, ok := ipAddressMap[remoteIP]; !ok {
+			ipAddress, err := u.ipRepo.GetIPAddress(ctx, remoteIP)
 			if err != nil {
-				u.logger.Error("get ip address failed", log.Error(err), log.String("ip", comment.Info.RemoteIP))
+				u.logger.Error("get ip address failed", log.Error(err), log.String("ip", remoteIP))
 				return comment
 			}
-			ipAddressMap[comment.Info.RemoteIP] = ipAddress
+			ipAddressMap[remoteIP] = ipAddress
 			comment.IPAddress = ipAddress
-			comment.Info.RemoteIP = maskIP(comment.Info.RemoteIP)
 			comment.IPAddress.IP = maskIP(comment.IPAddress.IP)
 		} else {
-			comment.IPAddress = ipAddressMap[comment.Info.RemoteIP]
+			comment.IPAddress = ipAddressMap[remoteIP]
 		}
 		if _, ok := authMap[comment.Info.AuthUserID]; ok { // moderate userinfo
 			comment.Info.UserName = authMap[comment.Info.AuthUserID].AuthUserInfo.Username

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -39,8 +40,9 @@ func reverseProxies(v any, found map[string][]map[string]any) {
 	}
 }
 
-// The front end gets the mark, always instead of the client's value; the
-// api and the file store never get the header, whoever sent it.
+// The front end gets the mark, always instead of the client's value, on the
+// route of proxyMarkPaths only. Its other route, the api and the file store
+// never get the header, whoever sent it.
 func TestCaddyConfigProxyMark(t *testing.T) {
 	cfg := &config.Config{Upstreams: config.UpstreamsConfig{API: "api:1", App: "app:1", StaticFile: "files:1"}}
 	for _, mark := range []string{"MARKOFTHISPROCESS", ""} {
@@ -55,20 +57,34 @@ func TestCaddyConfigProxyMark(t *testing.T) {
 		if len(found["api:1"]) == 0 || len(found["app:1"]) == 0 || len(found["files:1"]) == 0 || len(found) != 3 {
 			t.Fatalf("unexpected upstreams: %v", found)
 		}
+		marked := 0
 		for dial, handlers := range found {
-			want := map[string]any{"delete": []any{consts.HeaderProxyMark}}
-			if dial == "app:1" && mark != "" {
-				want = map[string]any{"set": map[string]any{consts.HeaderProxyMark: []any{mark}}}
-			}
-			wantJSON, _ := json.Marshal(map[string]any{"request": want})
 			for _, h := range handlers {
-				if got, _ := json.Marshal(h["headers"]); string(got) != string(wantJSON) {
-					t.Errorf("mark %q, %s: headers %s, want %s", mark, dial, got, wantJSON)
+				got, _ := json.Marshal(h["headers"])
+				switch string(got) {
+				case `{"request":{"delete":["` + consts.HeaderProxyMark + `"]}}`:
+				case `{"request":{"set":{"` + consts.HeaderProxyMark + `":["MARKOFTHISPROCESS"]}}}`:
+					marked++
+					if dial != "app:1" {
+						t.Errorf("%s gets the mark", dial)
+					}
+				default:
+					t.Errorf("mark %q, %s: headers %s", mark, dial, got)
 				}
 			}
 		}
-		if n := strings.Count(body, "MARKOFTHISPROCESS"); n != len(found["app:1"]) && mark != "" {
-			t.Errorf("the mark appears %d times, want only the %d routes to the front end", n, len(found["app:1"]))
+		routes := markedRoutes(parsed["apps"])
+		want := 0
+		if mark != "" {
+			want = 2 // the site, and the first site again as the default
+		}
+		if marked != want || len(routes) != want || strings.Count(body, "MARKOFTHISPROCESS") != want {
+			t.Errorf("mark %q: set by %d handlers in %d routes, want %d", mark, marked, len(routes), want)
+		}
+		for _, m := range routes {
+			if got, _ := json.Marshal(m); !strings.Contains(string(got), `"path_regexp":{"pattern":`) {
+				t.Errorf("a route with the mark matches %s", got)
+			}
 		}
 		// Caddy's log leaves the header out
 		if !strings.Contains(body, `"request\u003eheaders\u003e`+consts.HeaderProxyMark+`":{"filter":"delete"}`) {
@@ -77,6 +93,52 @@ func TestCaddyConfigProxyMark(t *testing.T) {
 	}
 	if consts.HeaderProxyMark != http.CanonicalHeaderKey(consts.HeaderProxyMark) {
 		t.Error("the log filter needs the canonical header name")
+	}
+}
+
+// markedRoutes returns the matchers of the routes that set the mark
+// themselves (not in a route below them).
+func markedRoutes(v any) (matchers []any) {
+	switch v := v.(type) {
+	case []any:
+		for _, x := range v {
+			matchers = append(matchers, markedRoutes(x)...)
+		}
+	case map[string]any:
+		if handlers, ok := v["handle"].([]any); ok {
+			for _, h := range handlers {
+				if b, _ := json.Marshal(h.(map[string]any)["headers"]); strings.Contains(string(b), "MARKOFTHISPROCESS") {
+					matchers = append(matchers, v["match"])
+				}
+			}
+		}
+		for _, x := range v {
+			matchers = append(matchers, markedRoutes(x)...)
+		}
+	}
+	return matchers
+}
+
+// proxyMarkPaths are the requests web/app/src/proxy.ts passes on to the api
+// with the visitor's headers. The rest, /monitoring above all, has no mark.
+func TestProxyMarkPaths(t *testing.T) {
+	re := regexp.MustCompile(proxyMarkPaths)
+	for want, paths := range map[bool][]string{
+		true: {
+			"/share/v1/app/web/info", "/share/pro/v1/auth/info", "/docs/share/v1/comment", "/welcome", "/docs/welcome", "/welcome/",
+			"/node", "/node/0197c0de", "/docs/node/0197c0de", "/chat", "/chat/0197c0de", "/docs/chat", "/auth/login", "/docs/auth/login",
+		},
+		false: {
+			"/", "/docs", "/monitoring", "/monitoring/", "/Monitoring", "/docs/monitoring", "/share", "/share/",
+			"/_next/data/build/monitoring.json", "/panda-wiki-app-assets/_next/data/build/monitoring.json", "/panda-wiki-app-assets/_next/static/a.js",
+			"/feedback", "/h5-chat", "/widget", "/home", "/welcomes", "/nodes", "/a/b/node", "/monitoring/x/node", "/auth/logout", "node",
+		},
+	} {
+		for _, p := range paths {
+			if got := re.MatchString(p); got != want {
+				t.Errorf("%s: mark %v, want %v", p, got, want)
+			}
+		}
 	}
 }
 

@@ -109,25 +109,40 @@ func (u *WecomAuthUsecase) fetchMember(ctx context.Context, userID string) (*wec
 func (u *WecomAuthUsecase) classifyMember(ctx context.Context, userID string) (*wecomauth.User, memberState, error) {
 	member, err := u.api.GetUser(ctx, userID)
 	if err != nil {
-		var apiErr *wecomauth.APIError
-		if errors.As(err, &apiErr) {
-			switch apiErr.Code {
-			case 60111: // userid not found: deleted from the corp
-				return nil, memberLeft, nil
-			case 60011: // no privilege: outside the visible range of the app
-				return nil, memberRefused, nil
-			}
-		}
-		return nil, 0, err
+		state, err := memberStateOfError(err)
+		return nil, state, err
 	}
 	member.UserID = userID
-	switch member.Status {
+	if state := memberStateOfStatus(member.Status); state != memberInCorp {
+		return nil, state, nil
+	}
+	return member, memberInCorp, nil
+}
+
+// memberStateOfError is what a failed lookup says about the member; the
+// error is returned when it says nothing.
+func memberStateOfError(err error) (memberState, error) {
+	var apiErr *wecomauth.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case 60111: // userid not found: deleted from the corp
+			return memberLeft, nil
+		case 60011: // no privilege: outside the visible range of the app
+			return memberRefused, nil
+		}
+	}
+	return 0, err
+}
+
+// memberStateOfStatus maps the status WeCom returns for a member.
+func memberStateOfStatus(status int) memberState {
+	switch status {
 	case 0, 1: // 0: not returned
-		return member, memberInCorp, nil
+		return memberInCorp
 	case 5:
-		return nil, memberLeft, nil
+		return memberLeft
 	default: // 2 disabled, 4 not activated
-		return nil, memberRefused, nil
+		return memberRefused
 	}
 }
 

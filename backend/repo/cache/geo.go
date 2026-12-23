@@ -6,11 +6,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/store/pg"
-	"github.com/chaitin/panda-wiki/utils"
 )
 
 type GeoRepo struct {
@@ -49,8 +47,9 @@ func (r *GeoRepo) GetLast24HourGeo(ctx context.Context, kbID string) (map[string
 	counts := make(map[string]int64)
 	now := time.Now()
 
-	// Get data for the last 24 hours
-	for i := 0; i < 24; i++ {
+	// the last 24 whole hours and the current one, the period the visits
+	// kept one by one cover; earlier hours are in stat_page_hours
+	for i := 0; i <= 24; i++ {
 		targetTime := now.Add(-time.Duration(i) * time.Hour)
 		key := fmt.Sprintf("geo:%s:%s", kbID, targetTime.Format("2006-01-02-15"))
 
@@ -67,25 +66,5 @@ func (r *GeoRepo) GetLast24HourGeo(ctx context.Context, kbID string) (map[string
 			counts[field] += valueInt
 		}
 	}
-	return counts, nil
-}
-
-func (r *GeoRepo) GetGeoByHour(ctx context.Context, kbID string, startHour int64) (map[string]int64, error) {
-	counts := make(map[string]int64)
-
-	geoCounts := make([]domain.MapStrInt64, 0)
-	if err := r.db.WithContext(ctx).Model(&domain.StatPageHour{}).
-		Select("geo_count").
-		Where("kb_id = ?", kbID).
-		Where("hour >= ? and hour < ?", utils.GetTimeHourOffset(-startHour), utils.GetTimeHourOffset(-24)).
-		Pluck("geo_count", &geoCounts).Error; err != nil {
-		return nil, err
-	}
-	for i := range geoCounts {
-		for k, v := range geoCounts[i] {
-			counts[k] += v
-		}
-	}
-
 	return counts, nil
 }

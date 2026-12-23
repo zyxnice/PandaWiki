@@ -562,15 +562,18 @@ const Wrap = ({
             <IconZiti sx={{ fontSize: 12 }} />
             {characterCount} 字
           </Stack>
-          <Stack
-            direction={'row'}
-            alignItems={'center'}
-            gap={0.5}
-            sx={{ fontSize: 12, color: 'text.tertiary' }}
-          >
-            <IconPageview1 sx={{ fontSize: 12 }} />
-            浏览量 {nodeDetail?.pv}
-          </Stack>
+          {/* 0: no visits, or they could not be counted in time */}
+          {!!nodeDetail?.pv && (
+            <Stack
+              direction={'row'}
+              alignItems={'center'}
+              gap={0.5}
+              sx={{ fontSize: 12, color: 'text.tertiary' }}
+            >
+              <IconPageview1 sx={{ fontSize: 12 }} />
+              浏览量 {nodeDetail.pv}
+            </Stack>
+          )}
         </Stack>
         <Box
           sx={{

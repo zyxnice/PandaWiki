@@ -62,6 +62,19 @@ func (c *Client) ListDepartmentMembers(ctx context.Context, departmentID int64) 
 	return resp.UserList, nil
 }
 
+// MemberStatus returns the status of a member as /cgi-bin/user/get gives it
+// (1 active, 2 disabled, 4 not activated, 5 left; 0 when not returned). The
+// rest of the profile is not decoded.
+func (c *Client) MemberStatus(ctx context.Context, userID string) (int, error) {
+	var resp struct {
+		Status int `json:"status"`
+	}
+	if err := c.callWithToken(ctx, "/cgi-bin/user/get", url.Values{"userid": {userID}}, &resp); err != nil {
+		return 0, err
+	}
+	return resp.Status, nil
+}
+
 // DirectorySource reads the corp directory (*Client).
 type DirectorySource interface {
 	ListDepartments(ctx context.Context) ([]Department, error)

@@ -8,6 +8,7 @@ import { useAppSelector } from '@/store';
 import { putApiV1App } from '@/request/App';
 import { PROFESSION_VERSION_PERMISSION } from '@/constant/version.ts';
 import VersionMask from '@/components/VersionMask';
+import { useFeatureValueSupported } from '@/hooks';
 
 interface CardWebStatsProps {
   id: string;
@@ -22,6 +23,9 @@ interface StatsFormData {
 const CardWebStats = ({ data, id, refresh }: CardWebStatsProps) => {
   const [isEdit, setIsEdit] = useState(false);
   const { kb_id } = useAppSelector(state => state.config);
+  // implemented by this repository (IMPLEMENTED_FEATURES), not tied to the
+  // license edition
+  const enabled = useFeatureValueSupported('trafficAnalysis');
   const { handleSubmit, control, setValue } = useForm<StatsFormData>({
     defaultValues: {
       pv_enable: 2,
@@ -49,7 +53,9 @@ const CardWebStats = ({ data, id, refresh }: CardWebStatsProps) => {
 
   return (
     <SettingCardItem title='统计分析' isEdit={isEdit} onSubmit={onSubmit}>
-      <VersionMask permission={PROFESSION_VERSION_PERMISSION}>
+      <VersionMask
+        permission={enabled ? undefined : PROFESSION_VERSION_PERMISSION}
+      >
         <FormItem label='文档浏览量'>
           <Controller
             control={control}
@@ -77,6 +83,10 @@ const CardWebStats = ({ data, id, refresh }: CardWebStatsProps) => {
             )}
           />
         </FormItem>
+        <Box sx={{ fontSize: 12, lineHeight: '20px', color: 'text.tertiary' }}>
+          展示后，前台文档页会显示这篇文档的累计浏览次数，能打开文档的人都看得到。每打开一次计一次，同一个人重复打开也重复计；以前的次数在每天零点后入账，今天的约每分钟更新一次；一篇文档当天超过
+          2 万次时先显示 2 万次，零点后按实际次数入账。
+        </Box>
       </VersionMask>
     </SettingCardItem>
   );

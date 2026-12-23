@@ -1,46 +1,29 @@
-import { TrendData } from '@/api';
 import { getApiV1StatBrowsers } from '@/request/Stat';
 import Nodata from '@/assets/images/nodata.png';
 import Card from '@/components/Card';
 import PieTrend from '@/components/PieTrend';
 import { chartColor } from '@/constant/enums';
-import { useAppSelector } from '@/store';
 import { Box, Stack } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { DomainBrowserCount } from '@/request/types';
+import { useMemo } from 'react';
 import { ActiveTab } from '.';
+import { emptyText, useStat } from './useStat';
+
+/** The five highest counts with their chart colors. */
+const topFive = (list: DomainBrowserCount[] = []) =>
+  [...list]
+    .sort((a, b) => b.count! - a.count!)
+    .slice(0, 5)
+    .map((it, idx) => ({
+      name: it.name!,
+      count: it.count!,
+      color: chartColor[idx],
+    }));
 
 const ClientStat = ({ tab }: { tab: ActiveTab }) => {
-  const { kb_id = '' } = useAppSelector(state => state.config);
-  const [osList, setOsList] = useState<(TrendData & { color: string })[]>([]);
-  const [browserList, setBrowserList] = useState<
-    (TrendData & { color: string })[]
-  >([]);
-
-  useEffect(() => {
-    if (!kb_id) return;
-    getApiV1StatBrowsers({ kb_id, day: tab }).then(res => {
-      setOsList(
-        (res.os || [])
-          .sort((a, b) => b.count! - a.count!)
-          .slice(0, 5)
-          .map((it, idx) => ({
-            name: it.name!,
-            count: it.count!,
-            color: chartColor[idx],
-          })),
-      );
-      setBrowserList(
-        (res.browser || [])
-          .sort((a, b) => b.count! - a.count!)
-          .slice(0, 5)
-          .map((it, idx) => ({
-            name: it.name!,
-            count: it.count!,
-            color: chartColor[idx],
-          })),
-      );
-    });
-  }, [tab, kb_id]);
+  const { data, state } = useStat(tab, getApiV1StatBrowsers);
+  const osList = useMemo(() => topFive(data?.os), [data]);
+  const browserList = useMemo(() => topFive(data?.browser), [data]);
 
   return (
     <Card
@@ -139,7 +122,7 @@ const ClientStat = ({ tab }: { tab: ActiveTab }) => {
           sx={{ fontSize: 12, color: 'text.disabled' }}
         >
           <img src={Nodata} width={100} />
-          暂无数据
+          {emptyText(state)}
         </Stack>
       )}
     </Card>

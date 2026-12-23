@@ -4,30 +4,25 @@ import Nodata from '@/assets/images/nodata.png';
 import Card from '@/components/Card';
 import PieTrend from '@/components/PieTrend';
 import { AppType, chartColor } from '@/constant/enums';
-import { useAppSelector } from '@/store';
 import { Box, Stack } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 import { ActiveTab } from '.';
+import { emptyText, useStat } from './useStat';
 
 const QAReferer = ({ tab }: { tab: ActiveTab }) => {
-  const { kb_id = '' } = useAppSelector(state => state.config);
-  const [list, setList] = useState<TrendData[]>([]);
-
-  useEffect(() => {
-    if (!kb_id) return;
-    getApiV1StatConversationDistribution({ kb_id, day: tab }).then(res => {
-      setList(
-        (res || [])
-          .filter(it => AppType[it.app_type as keyof typeof AppType])
-          .map((it, idx) => ({
-            count: it.count!,
-            name: AppType[it.app_type as keyof typeof AppType].label,
-            color: chartColor[idx],
-          }))
-          .sort((a, b) => b.count - a.count),
-      );
-    });
-  }, [tab, kb_id]);
+  const { data, state } = useStat(tab, getApiV1StatConversationDistribution);
+  const list = useMemo<TrendData[]>(
+    () =>
+      (data || [])
+        .filter(it => AppType[it.app_type as keyof typeof AppType])
+        .map((it, idx) => ({
+          count: it.count!,
+          name: AppType[it.app_type as keyof typeof AppType].label,
+          color: chartColor[idx],
+        }))
+        .sort((a, b) => b.count - a.count),
+    [data],
+  );
 
   return (
     <Card
@@ -95,7 +90,7 @@ const QAReferer = ({ tab }: { tab: ActiveTab }) => {
           sx={{ height: 220, fontSize: 12, color: 'text.disabled' }}
         >
           <img src={Nodata} width={100} />
-          暂无数据
+          {emptyText(state)}
         </Stack>
       )}
     </Card>

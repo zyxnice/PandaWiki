@@ -1,6 +1,7 @@
 package share
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -114,6 +115,9 @@ func (h *ShareCommentHandler) CreateComment(c echo.Context) error {
 	// 插入到数据库中
 	commentID, err := h.usecase.CreateComment(ctx, &req, kbID, remoteIP, commentStatus, userIDValue)
 	if err != nil {
+		if errors.Is(err, domain.ErrInvalidCommentParent) {
+			return h.NewResponseWithError(c, "回复的评论不存在", err)
+		}
 		return h.NewResponseWithError(c, "create comment failed", err)
 	}
 

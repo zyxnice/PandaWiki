@@ -347,7 +347,7 @@ test('the inherited permissions are described with their groups', () => {
       path.join(root, 'src/pages/document/component/DocPropertiesModal.tsx'),
       'utf8',
     ),
-    /不选用户组表示\$\{NO_GROUP_TEXT\[name\]\}/,
+    /groupChoiceHint\(field\.value, NO_GROUP_TEXT\[name\]\)/,
   );
   assert.equal(a.summaryRestricted(null), false, 'top level is open');
   assert.equal(

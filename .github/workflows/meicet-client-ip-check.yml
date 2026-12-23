@@ -24,6 +24,7 @@ on:
       - 'web/app/package.json'
       - 'web/app/src/proxy.ts'
       - 'web/app/src/request/httpClient.ts'
+      - 'web/app/src/utils/getBasePath.ts'
       - 'web/app/src/utils/getServerHeader.ts'
       - '.github/workflows/meicet-client-ip-check.yml'
   pull_request:
@@ -42,6 +43,7 @@ on:
       - 'web/app/package.json'
       - 'web/app/src/proxy.ts'
       - 'web/app/src/request/httpClient.ts'
+      - 'web/app/src/utils/getBasePath.ts'
       - 'web/app/src/utils/getServerHeader.ts'
       - '.github/workflows/meicet-client-ip-check.yml'
   workflow_dispatch:

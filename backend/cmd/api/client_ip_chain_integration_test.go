@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -70,8 +71,10 @@ type chain struct {
 	prefix string
 	alb    string // address of the test process as the containers see it
 	port   string // published port 80 of the "pod" (Caddy)
+	host   string // the site rawGet asks for
 	kb     *domain.KnowledgeBase
 	base   string // base path of the site
+	admin  string // the administrator's password
 	db     *pg.DB
 	client *http.Client
 	seen   bytes.Buffer // every response a browser received
@@ -140,7 +143,7 @@ func buildLinux(t *testing.T, arch, pkg string) string {
 // "outside", which logs every request with its headers and body.
 func startChain(t *testing.T, appImage string, apiEnv []string, reachable ...string) *chain {
 	t.Helper()
-	c := &chain{t: t, prefix: "pw-chain-" + uuid.NewString()[:8], client: &http.Client{
+	c := &chain{t: t, prefix: "pw-chain-" + uuid.NewString()[:8], host: chainHost, admin: uuid.NewString(), client: &http.Client{
 		Timeout:       30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -169,7 +172,7 @@ func startChain(t *testing.T, appImage string, apiEnv []string, reachable ...str
 	run("redis", append(net, "redis:6.2", "redis-server", "--requirepass", "pw")...)
 	run("nats", append(net, "-p", "127.0.0.1::4222", "nats:2.11-alpine", "-js")...)
 	// the pod: Caddy and the api share this container's network
-	run("pod", append(net, "-p", "127.0.0.1::80", chainCaddyImage, "sleep", "3600")...)
+	run("pod", append(net, "-p", "127.0.0.1::80", "-p", "127.0.0.1::8000", chainCaddyImage, "sleep", "3600")...)
 	run("intruder", append(net, chainCaddyImage, "sleep", "3600")...)
 	c.port = c.hostPort("pod", "80")
 	pod := []string{"--network", "container:" + c.name("pod")}
@@ -220,7 +223,7 @@ func startChain(t *testing.T, appImage string, apiEnv []string, reachable ...str
 		"-e", "REDIS_ADDR=" + c.name("redis") + ":6379", "-e", "REDIS_PASSWORD=pw",
 		"-e", "MQ_NATS_SERVER=nats://" + c.name("nats") + ":4222",
 		"-e", "S3_EXTERNAL=true", "-e", "S3_ENDPOINT=127.0.0.1:1", "-e", "S3_BUCKET=chain", "-e", "S3_SECRET_KEY=x",
-		"-e", "JWT_SECRET=chain", "-e", "ADMIN_PASSWORD=" + uuid.NewString(),
+		"-e", "JWT_SECRET=chain", "-e", "ADMIN_PASSWORD=" + c.admin,
 		"-e", "SENTRY_ENABLED=false", "-e", "TELEMETRY_ENABLED=false",
 		"-e", "UPSTREAM_API=127.0.0.1:8000", "-e", "UPSTREAM_APP=" + c.name("app") + ":3010",
 		"-e", "TRUSTED_PROXY_CIDRS=" + c.alb,
@@ -413,14 +416,43 @@ func (c *chain) page(visitor string, own map[string]string) (ip string) {
 	return ip
 }
 
-// setBase moves the site below a base path, as the access settings of the
-// knowledge base do.
+// setBase moves the site below a base path, as an administrator does: the
+// api stores it and configures Caddy.
 func (c *chain) setBase(path string) {
 	c.t.Helper()
 	c.base, c.kb.AccessSettings.BaseURL = path, "https://"+chainHost+path
-	if err := c.db.Model(c.kb).Update("access_settings", c.kb.AccessSettings).Error; err != nil {
+	call := func(method, uri, token string, body any) (data json.RawMessage) {
+		c.t.Helper()
+		b, err := json.Marshal(body)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		req, err := http.NewRequest(method, "http://127.0.0.1:"+c.hostPort("pod", "8000")+uri, bytes.NewReader(b))
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		r, err := c.client.Do(req)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var resp struct {
+			Success bool
+			Message string
+			Data    json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&resp); err != nil || !resp.Success {
+			c.t.Fatalf("%s %s: %s %s (%v)", method, uri, r.Status, resp.Message, err)
+		}
+		return resp.Data
+	}
+	var login struct{ Token string }
+	if err := json.Unmarshal(call(http.MethodPost, "/api/v1/user/login", "", map[string]string{"account": "admin", "password": c.admin}), &login); err != nil {
 		c.t.Fatal(err)
 	}
+	call(http.MethodPut, "/api/v1/knowledge_base/detail", login.Token, domain.UpdateKnowledgeBaseReq{ID: c.kb.ID, AccessSettings: &c.kb.AccessSettings})
 }
 
 // mark reads the current proxy mark from the configuration Caddy saved.
@@ -445,7 +477,8 @@ func (c *chain) want(what, got, want string) {
 // Which requests to the front end a real Caddy marks: only those whose path
 // is one of proxyMarkPaths both as the visitor sent it (which is what the
 // front end goes by) and decoded, with nothing in it that Caddy and Next.js
-// could take differently. One container and no front end, so this can try many.
+// could take differently, and still a page without the base path of the site.
+// One container and no front end, so this can try many.
 func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
 	if os.Getenv("PW_IT_APP_IMAGE") == "" && os.Getenv("PW_IT_APP_OFFICIAL_IMAGE") == "" {
 		t.Skip("PW_IT_APP_IMAGE not set (see the comment in this file)")
@@ -453,8 +486,26 @@ func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
 	const mark = "MARKOFTHISPROCESS"
 	c := &chain{t: t, prefix: "pw-chain-" + uuid.NewString()[:8], client: &http.Client{Timeout: 5 * time.Second}}
 	t.Cleanup(func() { _, _ = c.tryDocker("rm", "-f", "-v", c.name("pod")) })
+	const chinese = "/%E6%96%87%E6%A1%A3"
+	sites := map[string]string{chainHost: ""} // host: base_url
+	belowBase := map[string][]string{}        // host: base path, in every way that visitors may send it
+	for i, base := range [][]string{
+		{"/docs"}, {"/v1.0"}, {"/chat"}, {"/node"}, {"/share"}, {"/docs/chat"}, {"/docs/node"}, {"/docs/share"}, {"/auth"}, {"/monitoring"}, {"/chat/monitoring"}, {chinese, "/文档"}, {chinese + "/chat", "/文档/chat"},
+	} {
+		host := fmt.Sprintf("kb%d.example.com", i)
+		sites[host], belowBase[host] = "https://"+host+base[0], base
+	}
+	sites["trailing.example.com"], belowBase["trailing.example.com"] = " https://trailing.example.com/chat/ ", []string{"/chat"}
+	sites["unencoded.example.com"], belowBase["unencoded.example.com"] = "https://unencoded.example.com/文档/node", []string{chinese + "/node"}
+	sites["other.example.com"], belowBase["other.example.com"] = "https://other.example.com/a b", []string{"/a%20b"}
+	sites["path-only.example.com"], belowBase["path-only.example.com"] = "/chat", []string{"/chat"}
+	// nothing that Caddy may refuse, and all other sites with it
+	odd := []string{`https://a.example/{http.request.host}/"'\chat`, "/{http.request.host}", "https://a.example:x/chat", "a.example:8080/chat", "chat?x", "https://a.example/%zz"}
+	for i, baseURL := range odd {
+		sites[fmt.Sprintf("odd%d.example.com", i)] = baseURL
+	}
 	c.docker("create", "--name", c.name("pod"), "-p", "127.0.0.1::80", chainCaddyImage, "caddy", "run", "--config", "/pushed.json")
-	c.docker("cp", echoConfig(t, mark), c.name("pod")+":/pushed.json")
+	c.docker("cp", echoConfig(t, mark, sites), c.name("pod")+":/pushed.json")
 	c.docker("start", c.name("pod"))
 	c.port = c.hostPort("pod", "80")
 	c.eventually("Caddy", 20*time.Second, func() bool {
@@ -464,42 +515,69 @@ func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
 		}
 		return err == nil
 	})
+	check := func(host, want string, paths ...string) {
+		t.Helper()
+		c.host = host
+		for _, path := range paths {
+			if got := c.rawGet(path, map[string]string{consts.HeaderProxyMark: "guess"}); got != want {
+				t.Errorf("%s (base_url %q), GET %s: the front end gets %q, want %q", host, sites[host], path, got, want)
+			}
+		}
+	}
 
-	const chinese = "/%E6%96%87%E6%A1%A3"
-	marked := []string{
+	pages := []string{
 		"/share/v1/app/web/info", "/share/pro/v1/document/feedback", "/welcome", "/welcome/", "/node", "/node/", "/node/0197c0de", "/chat", "/chat/0197c0de", "/auth/login",
 		"/node" + chinese, "/node/文档", "/node/a%20b", "/node/100%25", "/node/a..b", "/node/.a", "/node/a.", "/node/...", "/node/a.b/c",
 	}
-	for _, path := range slices.Clone(marked) {
-		for _, base := range []string{"/docs", "/v1.0", chinese, "/文档"} {
-			marked = append(marked, base+path)
-		}
+	marked := slices.Clone(pages)
+	for _, path := range pages {
 		// the query is not part of the path
 		marked = append(marked, path+"?redirect=%2Fnode%2F1", path+`?u=https://a.example//b/../c%2e%2e%5c\..&x={y}`)
 	}
-	plain := append(monitoringSpellings("build"), "/", "/docs", chinese, "/docs/home", "/welcomes", "/a/b/node", "/share", "/%73hare/v1/app/web/info",
+	plain := append(monitoringSpellings("build"), "/", "/docs", "/docs/node/1", "/docs/share/v1/app/web/info", chinese, "/docs/home", "/welcomes", "/a/b/node", "/share", "/%73hare/v1/app/web/info",
 		"/monitoring?/node/1", "/node/{a%2Fb/../../monitoring?x=}", "http://"+chainHost+"/monitoring",
 		"/node/a%2Fb", "/node/a%2fb", "/node/a%5Cb", "/node/a%5cb", `/node/a\b`, "/node/a%2Eb", "/node/a%2eb",
 		"/node//a", "//node/a", "/node/a//", "/node/./a", "/node/../node", "/node/a/..", "/node/a/.", "/docs/../node/a", "/share/v1/../v1/app/web/info",
 	)
-	for want, paths := range map[string][]string{mark: marked, consts.ProxyMarkFrontEndOnly: plain} {
-		for _, path := range paths {
-			if got := c.rawGet(path, map[string]string{consts.HeaderProxyMark: "guess"}); got != want {
-				t.Errorf("GET %s: the front end gets %q, want %q", path, got, want)
+	// The front end may already know another base path than Caddy, or still
+	// the old one, while an administrator changes it.
+	for _, page := range []string{"/node", "/chat", "/share", "/docs/node", "/docs/chat", "/docs/share"} {
+		for _, name := range monitoringNames {
+			plain = append(plain, page+name)
+		}
+	}
+	check(chainHost, mark, marked...)
+	check(chainHost, consts.ProxyMarkFrontEndOnly, plain...)
+	check(chainHost, "", "/share/v1/chat/completions", "/sitemap.xml") // routes to the api itself
+
+	// The front end takes the base path off first: what is left counts.
+	for host, bases := range belowBase {
+		for _, base := range bases {
+			for _, page := range pages {
+				check(host, mark, base+page)
+			}
+			check(host, consts.ProxyMarkFrontEndOnly, base, base+"/", base+"/0197c0de", base+"/v1/app/web/info", base+"/login", base+"/_next/data/build/node/1.json")
+			for _, name := range slices.Concat(monitoringNames, monitoringSpellings("build")) {
+				check(host, consts.ProxyMarkFrontEndOnly, base+name)
+			}
+		}
+		check(host, consts.ProxyMarkFrontEndOnly, monitoringSpellings("build")...)
+		// the site also answers without its base path, e.g. WeCom's callback
+		for _, page := range pages {
+			if !strings.HasPrefix(page+"/", bases[0]+"/") {
+				check(host, mark, page)
 			}
 		}
 	}
-	// routes to the api itself: no header at all
-	for _, path := range []string{"/share/v1/chat/completions", "/sitemap.xml"} {
-		if got := c.rawGet(path, map[string]string{consts.HeaderProxyMark: "guess"}); got != "" {
-			t.Errorf("GET %s: the api gets %q", path, got)
-		}
+	for i := range odd {
+		check(fmt.Sprintf("odd%d.example.com", i), mark, "/share/v1/app/web/info", "/node/0197c0de")
 	}
 }
 
 // echoConfig is a file with the configuration that the api would push for
-// one site, where every upstream answers with the proxy mark it received.
-func echoConfig(t *testing.T, mark string) string {
+// sites (host: base_url), where every upstream answers with the proxy mark
+// it received.
+func echoConfig(t *testing.T, mark string, sites map[string]string) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "cdy") // unix socket paths are short on macOS
 	if err != nil {
@@ -520,9 +598,12 @@ func echoConfig(t *testing.T, mark string) string {
 	})}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	site := &domain.KnowledgeBaseListItem{ID: "kb", AccessSettings: domain.AccessSettings{Hosts: []string{chainHost}, Ports: []int{80}}}
-	kbs := repo.NewKnowledgeBaseRepository(nil, cfg, &log.Logger{Logger: slog.Default()}, nil)
-	if err := kbs.SyncKBAccessSettingsToCaddy(context.Background(), []*domain.KnowledgeBaseListItem{site}); err != nil {
+	var kbs []*domain.KnowledgeBaseListItem
+	for host, baseURL := range sites {
+		kbs = append(kbs, &domain.KnowledgeBaseListItem{ID: host, AccessSettings: domain.AccessSettings{Hosts: []string{host}, Ports: []int{80}, BaseURL: baseURL}})
+	}
+	r := repo.NewKnowledgeBaseRepository(nil, cfg, &log.Logger{Logger: slog.Default()}, nil)
+	if err := r.SyncKBAccessSettingsToCaddy(context.Background(), kbs); err != nil {
 		t.Fatal(err)
 	}
 	var caddy struct {
@@ -549,13 +630,17 @@ func echoConfig(t *testing.T, mark string) string {
 	return file
 }
 
+// monitoringNames are the plain ones of monitoringSpellings, without anything
+// ambiguous.
+var monitoringNames = []string{"/monitoring", "/Monitoring", "/monitoring/", "/monitoring.rsc", "/monitoring.json", "/monitoring.segments/_tree.segment.rsc", "/monitoring.segments/node/x.segment.rsc"}
+
 // monitoringSpellings are paths that Next.js takes for /monitoring, which the
 // official front end passes on to a Sentry host. Many of them look like a
 // page or a /share request once they are decoded, as Caddy matches them:
 // an encoded slash is a separator there, so ".." goes up less far.
 func monitoringSpellings(build string) []string {
 	paths := []string{
-		"/monitoring", "/monitoring/", "/Monitoring", "//monitoring", "/%6donitoring", "/share/../monitoring", "/node/%2e%2e/monitoring",
+		"/monitoring", "/monitoring/", "/Monitoring", "/monitoring.rsc", "/monitoring.segments/node/x.segment.rsc", "/monitoring.segments/share/x.segment.rsc", "//monitoring", "/%6donitoring", "/share/../monitoring", "/node/%2e%2e/monitoring",
 		"/node/.%2e/monitoring", "/node/%2e%2e%2fmonitoring", "/node/..%5cmonitoring", "/node//../monitoring",
 		"/_next/data/" + build + "/monitoring.json", "/panda-wiki-app-assets/_next/data/" + build + "/monitoring.json",
 	}
@@ -758,33 +843,76 @@ func TestIntegrationClientIPChainOfficialFrontEnd(t *testing.T) {
 		// most of these get the mark: Next.js must not decode them once more
 		"/node/%252e%252e/monitoring", "/node/a%252Fb/monitoring", "/node/%252e%252e%252fmonitoring", "/node/..;/monitoring", "/monitoring/node", "/monitoring/welcome",
 		"/docs/node/%252e%252e/monitoring", "/docs/node/%252e%252e/%252e%252e/monitoring", "/docs/share/%252e%252e/monitoring", "/docs/monitoring")
-	for _, base := range []string{"", "/docs"} {
-		c.setBase(base)
-		for i, path := range paths {
+	type try struct{ site, path string }
+	var tries []try
+	ask := func(site string, paths []string) {
+		t.Helper()
+		for _, path := range paths {
 			for _, query := range []string{"?o=1&p=%d", "?o=1&p=%d&r=us", "?o=1&p=%d&x=%%zz;"} {
-				c.rawGet(path+fmt.Sprintf(query, i), map[string]string{consts.HeaderProxyMark: "guess"})
+				c.rawGet(path+fmt.Sprintf(query, len(tries)), map[string]string{consts.HeaderProxyMark: "guess"})
 			}
+			tries = append(tries, try{site, path})
 		}
+	}
+	below := func(base string, paths []string) (all []string) {
+		for _, path := range paths {
+			all = append(all, base+path)
+		}
+		return all
+	}
+	c.setBase("")
+	ask("", paths)
+	// the front end takes the base path off before it looks at the path
+	for _, base := range []string{"/docs", "/chat", "/node", "/share", "/docs/chat", "/docs/node", "/docs/share"} {
+		c.setBase(base)
+		ask(base, slices.Concat(paths, below(base, monitoringNames), below(base, paths)))
+	}
+	// an administrator changes the base path, and Caddy is not there yet
+	c.setBase("")
+	for _, base := range []string{"/chat", "/node", "/share"} {
+		settings := c.kb.AccessSettings
+		settings.BaseURL += base
+		if err := c.db.Model(&domain.KnowledgeBase{}).Where("id = ?", c.kb.ID).Update("access_settings", settings).Error; err != nil {
+			t.Fatal(err)
+		}
+		ask("late "+base, below(base, monitoringNames))
 	}
 	got := c.sentOutside(chainVisitor)
-	passedOn := 0
-	for i, path := range paths {
-		if slices.ContainsFunc(got, func(r string) bool { return strings.HasPrefix(r, fmt.Sprintf("%s/api/%d/", tunnel, i)) }) {
-			passedOn++
-			t.Logf("passed on (p=%d): %s", i, path)
+	outside := map[string]bool{}
+	for _, r := range got {
+		if parts := strings.Split(r, "/"); len(parts) > 2 { // <host>/api/<p>/envelope
+			outside[parts[2]] = true
 		}
 	}
-	t.Logf("%d requests of %d paths were passed on", len(got), passedOn)
-	if passedOn < 20 {
+	passedOn, plain := map[string]int{}, map[string]bool{}
+	for i, try := range tries {
+		if !outside[strconv.Itoa(i)] {
+			continue
+		}
+		passedOn[try.site]++
+		if base := strings.TrimPrefix(try.site, "late "); try.path == base+"/monitoring" {
+			plain[try.site] = true
+		}
+		if try.site == "" || strings.HasSuffix(try.path, "rsc") {
+			t.Logf("passed on (p=%d), site %q: %s", i, try.site, try.path)
+		}
+	}
+	t.Logf("%d requests of %d were passed on; paths by site: %v", len(got), 3*len(tries), passedOn)
+	if passedOn[""] < 20 {
 		t.Error("hardly any path was passed on, so this checks nothing")
+	}
+	for _, site := range []string{"", "/chat", "/node", "/share", "/docs/chat", "/docs/node", "/docs/share", "late /chat", "late /node", "late /share"} {
+		if !plain[site] {
+			t.Errorf("site %q: /monitoring below the base path was not passed on, so this checks nothing", site)
+		}
 	}
 }
 
 // basePaths visits the site below base paths, also one that browsers send
-// encoded.
+// encoded and ones that end like a page.
 func (c *chain) basePaths() {
 	c.t.Helper()
-	for _, base := range []string{"/docs", "/文档"} {
+	for _, base := range []string{"/docs", "/文档", "/chat", "/node", "/share", "/docs/chat"} {
 		c.setBase(base)
 		c.want("/share request below "+base, c.share(chainVisitor, nil), chainVisitor)
 		c.want("page view below "+base, c.page(chainVisitor, nil), chainVisitor)
@@ -876,7 +1004,7 @@ func (c *chain) rawGet(uri string, own map[string]string) string {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	req := "GET " + uri + " HTTP/1.1\r\nHost: " + chainHost + "\r\nConnection: close\r\nX-Forwarded-For: " + chainVisitor + "\r\n"
+	req := "GET " + uri + " HTTP/1.1\r\nHost: " + c.host + "\r\nConnection: close\r\nX-Forwarded-For: " + chainVisitor + "\r\n"
 	for k, v := range own {
 		req += k + ": " + v + "\r\n"
 	}

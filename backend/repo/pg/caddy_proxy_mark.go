@@ -3,6 +3,9 @@ package pg
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -66,31 +69,83 @@ func (r *KnowledgeBaseRepository) StartCaddySync(ctx context.Context, retry time
 // /auth/login.rsc. They are not listed: no page uses them, and the api refuses
 // what comes through them (frontEndOnlyHeaders).
 //
-// Both the path as sent and the decoded one have to match (proxyMarkMatcher).
-const proxyMarkPaths = `(?is)^(/[^/]+)?/(share/.+|welcome|auth/login|(node|chat)(/.*)?)/?$`
+// The path as sent and the decoded one have to match, and what is left
+// without the base path of the knowledge base has to be one of proxyMarkPages
+// (proxyMarkMatcher).
+const (
+	proxyMarkPaths = `(?is)^(/[^/]+)?` + markedPages
+	proxyMarkPages = `(?is)^` + markedPages
+	markedPages    = `/(share/.+|welcome|auth/login|(node|chat)(/.*)?)/?$`
+)
 
 // ambiguousPath finds what makes Caddy and the front end disagree about a
 // path as sent: encoded dots, slashes and backslashes, backslashes, "//",
 // and the segments "." and "..".
 const ambiguousPath = `(?i)%2e|%2f|%5c|\\|//|/\.\.?(/|$)`
 
-// proxyMarkMatcher matches the requests that get the mark. Caddy's path
-// matchers first decode the path and then resolve "//", "." and "..", the
-// front end resolves them in the path as sent:
+// sentryPath finds the path that the official front end hands over to Sentry
+// below another one. While an administrator changes the base path, Caddy and
+// the front end know different ones for a moment, and /chat/monitoring can be
+// either a page or /monitoring below /chat. No page has that name.
+const sentryPath = `(?i)/monitoring([./]|$)`
+
+// proxyMarkMatcher matches the requests that get the mark, for a knowledge
+// base with this base_url.
+//
+// Caddy's path matchers first decode the path and then resolve "//", "." and
+// "..", the front end resolves them in the path as sent:
 // /node/a%2Fb/../../monitoring is /node/monitoring to Caddy, but /monitoring
 // to the front end. So the path as sent has to be one of proxyMarkPaths as
 // well, and must not contain anything ambiguous. Browsers never send such a
 // path for a page; it is served like the paths that need no mark.
 //
-// The path as sent is only safe to read in an expression: vars_regexp would
-// first replace {placeholders} that the visitor put into it.
-func proxyMarkMatcher() map[string]any {
+// The front end then takes the base path off and goes by the rest
+// (stripBasePath in web/app/src/proxy.ts): below the base path /chat,
+// /chat/monitoring is not a page but /monitoring. So the rest has to be one of
+// proxyMarkPages. {http.request.uri} is what Caddy sends to the front end: the
+// path as sent, or encoded if the client did not do that.
+//
+// These paths are only safe to read in an expression: vars_regexp would first
+// replace {placeholders} that the visitor put into them.
+func proxyMarkMatcher(baseURL string) map[string]any {
+	page := "uri"
+	if base := frontEndBasePath(baseURL); base != "" {
+		page = fmt.Sprintf(`(uri == %q ? "/" : uri.startsWith(%q) ? uri.substring(%d) : uri)`, base, base+"/", len(base))
+	}
 	return map[string]any{
 		"path_regexp": map[string]any{"pattern": proxyMarkPaths},
 		"expression": "cel.bind(sent, {http.request.orig_uri}.split('?', 2)[0], " +
-			"sent.matches(r'" + proxyMarkPaths + "') && !sent.matches(r'" + ambiguousPath + "'))",
+			"cel.bind(uri, {http.request.uri}.split('?', 2)[0], " +
+			"cel.bind(page, " + page + ", " +
+			"sent.matches(r'" + proxyMarkPaths + "') && !sent.matches(r'" + ambiguousPath + "') && " +
+			"page.matches(r'" + proxyMarkPages + "') && !page.matches(r'" + sentryPath + "'))))",
 	}
 }
+
+// frontEndBasePath is the base path that the front end reads from the base_url
+// of a knowledge base, as in web/app/src/utils/getBasePath.ts; "" if there is
+// none, or none that a request can have.
+func frontEndBasePath(baseURL string) string {
+	base := "/" + strings.TrimPrefix(baseURL, "/") // not a URL: taken as the path
+	if u, err := url.Parse(strings.TrimSpace(baseURL)); err == nil && u.IsAbs() {
+		if base = u.RawPath; base == "" { // the default encoding is as written
+			base = u.EscapedPath()
+		}
+		base = encodedInPath.ReplaceAllStringFunc(strings.TrimSuffix(base, "/"), url.PathEscape)
+	}
+	if !requestPath.MatchString(base) {
+		return ""
+	}
+	return base
+}
+
+var (
+	// what URL() of JavaScript encodes in a path
+	encodedInPath = regexp.MustCompile("[^!-~]|[\"<>`{}]")
+	// The paths that Caddy passes on as they are, without empty segments. They
+	// mean nothing else in a string of an expression.
+	requestPath = regexp.MustCompile(`^(/[][\w.~!$&'()*+,;=:@%-]+)+$`)
+)
 
 // proxyMarkHeaders are the header changes of a Caddy reverse_proxy handler
 // for consts.HeaderProxyMark: set to mark for proxyMarkMatcher, removed ("")

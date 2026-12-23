@@ -135,7 +135,7 @@ func markedRoutes(v any) (matchers []any) {
 // proxyMarkPaths are the requests web/app/src/proxy.ts passes on to the api
 // with the visitor's headers. The rest, /monitoring above all, has no mark.
 func TestProxyMarkPaths(t *testing.T) {
-	re := regexp.MustCompile(proxyMarkPaths)
+	re, pages := regexp.MustCompile(proxyMarkPaths), regexp.MustCompile(proxyMarkPages)
 	for want, paths := range map[bool][]string{
 		true: {
 			"/share/v1/app/web/info", "/share/pro/v1/auth/info", "/docs/share/v1/comment", "/welcome", "/docs/welcome", "/welcome/",
@@ -153,6 +153,47 @@ func TestProxyMarkPaths(t *testing.T) {
 			if got := re.MatchString(p); got != want {
 				t.Errorf("%s: mark %v, want %v", p, got, want)
 			}
+			// without the base path nothing may be left in front
+			if below := strings.HasPrefix(p, "/docs/"); pages.MatchString(p) != (want && !below) {
+				t.Errorf("%s: a page is %v", p, !want || below)
+			}
+		}
+	}
+}
+
+// While Caddy and the front end know different base paths, these can be the
+// path that the official front end hands over to Sentry.
+func TestSentryPath(t *testing.T) {
+	re := regexp.MustCompile(sentryPath)
+	for want, paths := range map[bool][]string{
+		true:  {"/chat/monitoring", "/chat/Monitoring", "/share/monitoring/", "/node/monitoring.rsc", "/docs/chat/monitoring.segments/_tree.segment.rsc", "/monitoring.segments/node/a.segment.rsc"},
+		false: {"/chat/0197c0de", "/node/monitoring-guide", "/node/app-monitoring", "/share/v1/app/web/info", "/welcome"},
+	} {
+		for _, p := range paths {
+			if got := re.MatchString(p); got != want {
+				t.Errorf("%s: %v, want %v", p, got, want)
+			}
+		}
+	}
+}
+
+// The expected values are what web/app/src/utils/getBasePath.ts returns, or ""
+// where that is nothing a request can begin with.
+func TestFrontEndBasePath(t *testing.T) {
+	for baseURL, want := range map[string]string{
+		"": "", "https://a.example": "", "https://a.example/": "", "http://a.example:8080?x=/b": "",
+		"https://a.example/docs": "/docs", "https://a.example/docs/": "/docs", " https://a.example:8443/chat/ ": "/chat", "HTTPS://A.example/Docs/chat#x": "/Docs/chat",
+		"https://a.example/文档": "/%E6%96%87%E6%A1%A3", "https://a.example/%E6%96%87/node": "/%E6%96%87/node", "https://a.example/%e6%96%87": "/%e6%96%87",
+		"https://a.example/文档(新)/a b": "/%E6%96%87%E6%A1%A3(%E6%96%B0)/a%20b", "https://a.example/it's[1]": "/it's[1]", "https://a.example/a%28b": "/a%28b",
+		`https://a.example/{http.request.host}/"`: "/%7Bhttp.request.host%7D/%22",
+		// not URLs: used as they are
+		"/chat": "/chat", "chat": "/chat", "a.example/chat": "/a.example/chat",
+		"/chat/": "", "//a.example/chat": "", "/文档": "", "/{http.request.host}": "", `/"'\`: "", "https://a.example:x/chat": "", "a.example:8080/chat": "",
+		// no request can begin with these
+		"https://a.example//chat": "", "https://a.example/docs//": "", "https://a.example/a|b": "",
+	} {
+		if got := frontEndBasePath(baseURL); got != want {
+			t.Errorf("%q: base path %q, want %q", baseURL, got, want)
 		}
 	}
 }

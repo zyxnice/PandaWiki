@@ -257,7 +257,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 							},
 							// what the front end passes on to the api
 							{
-								"match": []map[string]any{proxyMarkMatcher()},
+								"match": []map[string]any{proxyMarkMatcher(kb.AccessSettings.BaseURL)},
 								"handle": []map[string]any{
 									{
 										"handler": "headers",

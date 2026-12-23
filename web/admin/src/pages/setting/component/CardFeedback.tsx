@@ -3,7 +3,10 @@ import {
   DomainKnowledgeBaseDetail,
 } from '@/request/types';
 import { useAppSelector } from '@/store';
-import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
+import {
+  isFeatureImplemented,
+  PROFESSION_VERSION_PERMISSION,
+} from '@/constant/version';
 import {
   Box,
   Chip,
@@ -334,7 +337,15 @@ const DocumentContribution = ({
 
   return (
     <SettingCardItem title='文档贡献' isEdit={isEdit} onSubmit={onSubmit}>
-      <FormItem label='文档贡献' permission={PROFESSION_VERSION_PERMISSION}>
+      <FormItem
+        label='文档贡献'
+        tooltip='开启后，访客可以提交新文档，或对能打开的文档提交修改。提交内容在“贡献”页审核，采纳后只写入草稿'
+        permission={
+          isFeatureImplemented('contribute')
+            ? undefined
+            : PROFESSION_VERSION_PERMISSION
+        }
+      >
         <Controller
           control={control}
           name='is_enable'

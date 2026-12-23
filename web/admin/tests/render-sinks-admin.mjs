@@ -306,11 +306,6 @@ export const ADMIN_SINKS = [
     "<StyledImage src={NoPermissionImg} alt='no-permission' />",
     NOTE.STATIC_IMG,
   ],
-  [
-    'pages/contribution/index.tsx',
-    '<img src={record?.avatar || Logo} width={16} />',
-    NOTE.IMG,
-  ],
   ['pages/conversation/Detail.tsx', 'src={item.favicon}', NOTE.IMG],
   ['pages/conversation/Detail.tsx', 'href={item.url}', NOTE.AI_SOURCE],
   ['pages/conversation/Detail.tsx', 'src={getBasePath(url)}', NOTE.IMG],

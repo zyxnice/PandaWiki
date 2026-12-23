@@ -116,7 +116,11 @@ export const getStoredNodeDraft = async (target: {
   };
 };
 
-export type DraftSnapshotSource = 'admin' | 'mcp' | 'restore';
+export type DraftSnapshotSource =
+  | 'admin'
+  | 'mcp'
+  | 'restore'
+  | 'contribution';
 
 export type DraftSnapshotItem = {
   id: number;
@@ -204,4 +208,5 @@ export const DRAFT_SOURCE_LABEL: Record<DraftSnapshotSource, string> = {
   admin: '后台编辑',
   mcp: 'MCP',
   restore: '恢复',
+  contribution: '采纳贡献',
 };

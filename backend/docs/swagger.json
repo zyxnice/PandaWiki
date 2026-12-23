@@ -341,6 +341,103 @@
                 }
             }
         },
+        "/api/pro/v1/block": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "读取知识库的敏感词表。需要知识库完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "block"
+                ],
+                "summary": "读取敏感词",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.BlockWordsResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "用 block_words 整份替换知识库的敏感词表，空数组表示清空。需要知识库完全控制权限。\n保存时去掉空行和重复的词；最多 1000 个，每个最多 50 个字，超出时拒绝保存。返回实际保存的词表。\n只作用于 AI 问答：提问包含敏感词时不回答，回答中的敏感词替换为 🚫；区分大小写和全角半角。不过滤搜索、评论和文档。\n保存后立即生效；同时运行的其他进程最多 5 秒后生效。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "block"
+                ],
+                "summary": "保存敏感词",
+                "parameters": [
+                    {
+                        "description": "body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.SaveBlockWordsReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.BlockWordsResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/pro/v1/node/release/detail": {
             "get": {
                 "security": [
@@ -445,6 +542,103 @@
                                             "items": {
                                                 "$ref": "#/definitions/domain.NodeReleaseListItem"
                                             }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/prompt": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "读取知识库的智能问答和智能摘要提示词；没有自定义的返回默认提示词。需要知识库完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "prompt"
+                ],
+                "summary": "读取提示词",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.Prompt"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "整份替换知识库的提示词设置，返回保存后的内容。需要知识库完全控制权限。\n提示词为空（或与默认提示词相同）时恢复默认。智能问答提示词按 Go 模板解析，只能使用 Question、Documents、CurrentDate 三个变量；\n保存前会试解析和试渲染，不合法时拒绝保存并说明位置。智能摘要提示词原样发送，不支持变量。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "prompt"
+                ],
+                "summary": "保存提示词",
+                "parameters": [
+                    {
+                        "description": "body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.UpdatePromptReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.Prompt"
                                         }
                                     }
                                 }
@@ -4494,6 +4688,84 @@
                 }
             }
         },
+        "/api/v1/stat/trend": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "最近 7、30 或 90 个自然日每天的访问和问答数，日期按 tz_offset 指定的时区划分。\n数据来自按小时的汇总，当前这个小时还没有汇总；某天没有任何汇总时各项为 null，表示没有数据，不是 0。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "stat"
+                ],
+                "summary": "按天趋势",
+                "parameters": [
+                    {
+                        "enum": [
+                            1,
+                            7,
+                            30,
+                            90
+                        ],
+                        "type": "integer",
+                        "x-enum-varnames": [
+                            "StatDay1",
+                            "StatDay7",
+                            "StatDay30",
+                            "StatDay90"
+                        ],
+                        "description": "天数，含今天",
+                        "name": "day",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "maximum": 840,
+                        "minimum": -720,
+                        "type": "integer",
+                        "description": "划分日期的时区比 UTC 早多少分钟，东八区是 480；默认 0",
+                        "name": "tz_offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/v1.StatTrendDay"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/user": {
             "get": {
                 "description": "GetUser",
@@ -7151,6 +7423,18 @@
                 }
             }
         },
+        "domain.BlockWordsResp": {
+            "type": "object",
+            "properties": {
+                "words": {
+                    "description": "敏感词，没有时为空数组",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "domain.BrandGroup": {
             "type": "object",
             "properties": {
@@ -9505,6 +9789,35 @@
                 }
             }
         },
+        "domain.Prompt": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "description": "智能问答提示词（自定义），按模板解析；没有自定义时是默认提示词",
+                    "type": "string"
+                },
+                "enable_preset": {
+                    "description": "true：智能问答用下面几个开关组合的提示词，不用 content",
+                    "type": "boolean"
+                },
+                "enable_preset_auto_language": {
+                    "description": "允许AI自动匹配用户提问的语言进行回复",
+                    "type": "boolean"
+                },
+                "enable_preset_general_info": {
+                    "description": "允许AI结合通用知识进行补充回答",
+                    "type": "boolean"
+                },
+                "enable_preset_reference": {
+                    "description": "在回答中显示引用来源",
+                    "type": "boolean"
+                },
+                "summary_content": {
+                    "description": "智能摘要提示词，原样发送给模型；没有自定义时是默认提示词",
+                    "type": "string"
+                }
+            }
+        },
         "domain.ProviderModelListItem": {
             "type": "object",
             "properties": {
@@ -9602,6 +9915,25 @@
                 },
                 "success": {
                     "type": "boolean"
+                }
+            }
+        },
+        "domain.SaveBlockWordsReq": {
+            "type": "object",
+            "required": [
+                "block_words",
+                "kb_id"
+            ],
+            "properties": {
+                "block_words": {
+                    "description": "完整的词表，必传；空数组表示清空。最多 1000 个，每个最多 50 个字",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "kb_id": {
+                    "type": "string"
                 }
             }
         },
@@ -10055,6 +10387,39 @@
                     "type": "number"
                 },
                 "summary": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.UpdatePromptReq": {
+            "type": "object",
+            "required": [
+                "kb_id"
+            ],
+            "properties": {
+                "content": {
+                    "description": "智能问答提示词，最多 10000 个字；空表示恢复默认",
+                    "type": "string"
+                },
+                "enable_preset": {
+                    "description": "默认 false",
+                    "type": "boolean"
+                },
+                "enable_preset_auto_language": {
+                    "description": "以下三个开关不传时为 true",
+                    "type": "boolean"
+                },
+                "enable_preset_general_info": {
+                    "type": "boolean"
+                },
+                "enable_preset_reference": {
+                    "type": "boolean"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "summary_content": {
+                    "description": "智能摘要提示词，最多 5000 个字；空表示恢复默认",
                     "type": "string"
                 }
             }
@@ -11948,6 +12313,43 @@
                     "type": "integer"
                 },
                 "session_count": {
+                    "type": "integer"
+                },
+                "truncated": {
+                    "description": "true：近 24 小时的访问记录太多，只统计了其中最新的一部分",
+                    "type": "boolean"
+                }
+            }
+        },
+        "v1.StatTrendDay": {
+            "type": "object",
+            "properties": {
+                "conversation_count": {
+                    "description": "问答次数，没有数据时为 null",
+                    "type": "integer"
+                },
+                "date": {
+                    "description": "日期，2006-01-02",
+                    "type": "string"
+                },
+                "expected_hours": {
+                    "description": "应有的小时数：以前的日期是 24，今天是已经过完的小时数",
+                    "type": "integer"
+                },
+                "hours": {
+                    "description": "有数据的小时数",
+                    "type": "integer"
+                },
+                "ip_count": {
+                    "description": "独立 IP 数，按小时去重后相加，没有数据时为 null",
+                    "type": "integer"
+                },
+                "page_visit_count": {
+                    "description": "访问次数，没有数据时为 null",
+                    "type": "integer"
+                },
+                "session_count": {
+                    "description": "访问用户数，按小时去重后相加，没有数据时为 null",
                     "type": "integer"
                 }
             }

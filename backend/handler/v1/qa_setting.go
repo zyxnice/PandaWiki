@@ -128,7 +128,7 @@ func (h *QASettingHandler) GetPrompt(c echo.Context) error {
 //
 //	@Summary		保存提示词
 //	@Description	整份替换知识库的提示词设置，返回保存后的内容。需要知识库完全控制权限。
-//	@Description	提示词为空（或与默认提示词相同）时恢复默认。智能问答提示词按模板解析，只能使用 {{.Question}}、{{.Documents}}、{{.CurrentDate}}；
+//	@Description	提示词为空（或与默认提示词相同）时恢复默认。智能问答提示词按 Go 模板解析，只能使用 Question、Documents、CurrentDate 三个变量；
 //	@Description	保存前会试解析和试渲染，不合法时拒绝保存并说明位置。智能摘要提示词原样发送，不支持变量。
 //	@Tags			prompt
 //	@Accept			json

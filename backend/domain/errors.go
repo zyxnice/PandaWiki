@@ -52,3 +52,28 @@ var ErrKBMemberChangeDenied = errors.New("members with full control can only be 
 // ErrWecomAccountPassword: accounts named "wecom:..." belong to WeCom login;
 // they cannot be created by hand or get a password.
 var ErrWecomAccountPassword = errors.New("wecom accounts sign in with WeCom only")
+
+// User group (auth_groups) errors, returned by the group API with a message
+// the administrator can act on.
+var (
+	// ErrAuthGroupSynced: a group synced from an organization (sync_id set)
+	// is read-only (name, members, place); groups cannot be put under it.
+	ErrAuthGroupSynced = errors.New("synced auth group is read-only")
+	// ErrAuthGroupHasChildren: a group with sub-groups cannot be deleted.
+	ErrAuthGroupHasChildren = errors.New("auth group has sub-groups")
+	// ErrInvalidAuthGroupParent: the parent is not a group of the knowledge
+	// base, or is the group itself or one of its sub-groups.
+	ErrInvalidAuthGroupParent = errors.New("invalid auth group parent")
+	// ErrInvalidAuthGroupSibling: prev_id / next_id is not a group under the
+	// new parent.
+	ErrInvalidAuthGroupSibling = errors.New("invalid auth group sibling")
+	// ErrInvalidAuthMember: a member id that is not a visitor identity
+	// (auths) of the knowledge base.
+	ErrInvalidAuthMember = errors.New("invalid auth group member")
+	// ErrAuthGroupTooManyMembers: more direct members than
+	// MaxAuthGroupMembers.
+	ErrAuthGroupTooManyMembers = errors.New("too many auth group members")
+)
+
+// ErrInvalidAuthGroupName: a user group name that is empty after trimming.
+var ErrInvalidAuthGroupName = errors.New("invalid auth group name")

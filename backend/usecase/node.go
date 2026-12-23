@@ -627,7 +627,26 @@ func (u *NodeUsecase) NodePermissionsEdit(ctx context.Context, req v1.NodePermis
 		}
 	}
 
-	nodeReleases, err := u.nodeRepo.GetLatestNodeReleaseByNodeIDs(ctx, req.KbId, req.IDs)
+	return u.SyncRetrievalGroups(ctx, req.KbId, req.IDs)
+}
+
+// SyncRetrievalGroups updates the copy of the answerable permission in the
+// retrieval index for the published documents among nodeIDs of kbID, after
+// their permissions or grants changed. Answers check the live permissions,
+// so a narrower permission is in effect at once; a wider one needs this
+// update (sent through the message queue, written directly when sending
+// fails).
+func (u *NodeUsecase) SyncRetrievalGroups(ctx context.Context, kbID string, nodeIDs []string) error {
+	for _, chunk := range lo.Chunk(lo.Uniq(nodeIDs), ragSyncChunkSize) {
+		if err := u.syncRetrievalGroups(ctx, kbID, chunk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (u *NodeUsecase) syncRetrievalGroups(ctx context.Context, kbID string, nodeIDs []string) error {
+	nodeReleases, err := u.nodeRepo.GetLatestNodeReleaseByNodeIDs(ctx, kbID, nodeIDs)
 	if err != nil {
 		return fmt.Errorf("get latest node release failed: %w", err)
 	}
@@ -639,7 +658,7 @@ func (u *NodeUsecase) NodePermissionsEdit(ctx context.Context, req v1.NodePermis
 				continue
 			}
 			nodeVectorContentRequests = append(nodeVectorContentRequests, &domain.NodeReleaseVectorRequest{
-				KBID:   req.KbId,
+				KBID:   kbID,
 				NodeID: nodeRelease.NodeID,
 				DocID:  nodeRelease.DocID,
 				Action: "update_group_ids",
@@ -648,7 +667,7 @@ func (u *NodeUsecase) NodePermissionsEdit(ctx context.Context, req v1.NodePermis
 
 		if len(nodeVectorContentRequests) != 0 {
 			if err := u.ragRepo.AsyncUpdateNodeReleaseVector(ctx, nodeVectorContentRequests); err != nil {
-				return u.fallback.syncGroups(ctx, req.KbId, nodeReleases, err)
+				return u.fallback.syncGroups(ctx, kbID, nodeReleases, err)
 			}
 		}
 	}

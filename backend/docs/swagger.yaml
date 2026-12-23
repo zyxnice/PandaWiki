@@ -3326,6 +3326,248 @@ definitions:
       total:
         type: integer
     type: object
+  v1.AuthGroupCreateReq:
+    properties:
+      ids:
+        description: |-
+          IDs: the direct members, visitor identities (auths.id) of the
+          knowledge base, at most domain.MaxAuthGroupMembers
+        items:
+          type: integer
+        type: array
+      kb_id:
+        type: string
+      name:
+        description: 'Name: 1 to 100 characters'
+        maxLength: 100
+        minLength: 1
+        type: string
+      parent_id:
+        description: |-
+          ParentID: a manual (not synced) group of the knowledge base; empty or 0
+          for a top-level group
+        type: integer
+    required:
+    - kb_id
+    - name
+    type: object
+  v1.AuthGroupCreateResp:
+    properties:
+      id:
+        type: integer
+    type: object
+  v1.AuthGroupDeleteResp:
+    properties:
+      node_count:
+        description: |-
+          NodeCount: documents and folders that had a grant to the group (the
+          grants are deleted with it)
+        type: integer
+    type: object
+  v1.AuthGroupDetailResp:
+    properties:
+      auth_ids:
+        description: |-
+          AuthIDs: the direct members; only for callers with full control of
+          the knowledge base (others get null)
+        items:
+          type: integer
+        type: array
+      auths:
+        description: |-
+          Auths: the direct members; only for callers with full control of the
+          knowledge base (others get the count only)
+        items:
+          $ref: '#/definitions/github_com_chaitin_panda-wiki_api_auth_v1.AuthItem'
+        type: array
+      bots:
+        description: |-
+          Bots: the bot, widget and API identities (their source types) among
+          the members of the group and of its sub-groups. Whoever can use one of
+          them gets what the group may read or ask about.
+        items:
+          $ref: '#/definitions/consts.SourceType'
+        type: array
+      children:
+        items:
+          $ref: '#/definitions/v1.AuthGroupListItem'
+        type: array
+      count:
+        description: 'Count: number of direct members'
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
+      node_count:
+        description: 'NodeCount: documents and folders with a grant to this group'
+        type: integer
+      parent:
+        $ref: '#/definitions/v1.AuthGroupListItem'
+      parent_id:
+        type: integer
+      path:
+        description: 'Path: names from the top-level group down to this one, joined
+          by "/"'
+        type: string
+      position:
+        type: number
+      source_type:
+        $ref: '#/definitions/consts.SourceType'
+      sync_id:
+        description: 'SyncID: id in the synced organization; empty for a manual group'
+        type: string
+    type: object
+  v1.AuthGroupListItem:
+    properties:
+      auth_ids:
+        description: |-
+          AuthIDs: the direct members; only for callers with full control of
+          the knowledge base (others get null)
+        items:
+          type: integer
+        type: array
+      bots:
+        description: |-
+          Bots: the bot, widget and API identities (their source types) among
+          the members of the group and of its sub-groups. Whoever can use one of
+          them gets what the group may read or ask about.
+        items:
+          $ref: '#/definitions/consts.SourceType'
+        type: array
+      count:
+        description: 'Count: number of direct members'
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
+      parent_id:
+        type: integer
+      path:
+        description: 'Path: names from the top-level group down to this one, joined
+          by "/"'
+        type: string
+      position:
+        type: number
+      source_type:
+        $ref: '#/definitions/consts.SourceType'
+      sync_id:
+        description: 'SyncID: id in the synced organization; empty for a manual group'
+        type: string
+    type: object
+  v1.AuthGroupListResp:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/v1.AuthGroupListItem'
+        type: array
+      total:
+        type: integer
+    type: object
+  v1.AuthGroupMoveReq:
+    properties:
+      id:
+        type: integer
+      kb_id:
+        type: string
+      next_id:
+        type: integer
+      parent_id:
+        type: integer
+      prev_id:
+        type: integer
+    required:
+    - id
+    - kb_id
+    type: object
+  v1.AuthGroupTreeItem:
+    properties:
+      auth_ids:
+        description: |-
+          AuthIDs: the direct members; only for callers with full control of
+          the knowledge base (others get null)
+        items:
+          type: integer
+        type: array
+      bots:
+        description: |-
+          Bots: the bot, widget and API identities (their source types) among
+          the members of the group and of its sub-groups. Whoever can use one of
+          them gets what the group may read or ask about.
+        items:
+          $ref: '#/definitions/consts.SourceType'
+        type: array
+      children:
+        items:
+          $ref: '#/definitions/v1.AuthGroupTreeItem'
+        type: array
+      count:
+        description: 'Count: number of direct members'
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: integer
+      level:
+        description: 'Level: depth, 0 for a top-level group'
+        type: integer
+      name:
+        type: string
+      parent_id:
+        type: integer
+      path:
+        description: 'Path: names from the top-level group down to this one, joined
+          by "/"'
+        type: string
+      position:
+        type: number
+      source_type:
+        $ref: '#/definitions/consts.SourceType'
+      sync_id:
+        description: 'SyncID: id in the synced organization; empty for a manual group'
+        type: string
+    type: object
+  v1.AuthGroupTreeResp:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/v1.AuthGroupTreeItem'
+        type: array
+    type: object
+  v1.AuthGroupUpdateReq:
+    properties:
+      add_auth_ids:
+        description: 'AddAuthIDs: members to add (already members are skipped)'
+        items:
+          type: integer
+        type: array
+      auth_ids:
+        description: 'AuthIDs: the new full member list; null keeps the members'
+        items:
+          type: integer
+        type: array
+      id:
+        type: integer
+      kb_id:
+        type: string
+      name:
+        description: 'Name: unchanged when empty'
+        maxLength: 100
+        type: string
+      remove_auth_ids:
+        description: 'RemoveAuthIDs: members to remove (non-members are skipped)'
+        items:
+          type: integer
+        type: array
+    required:
+    - id
+    - kb_id
+    type: object
   v1.AuthLoginSimpleReq:
     properties:
       password:
@@ -3982,6 +4224,200 @@ info:
   title: panda-wiki API
   version: "1.0"
 paths:
+  /api/pro/v1/auth/group/create:
+    post:
+      consumes:
+      - application/json
+      description: 创建手工用户组。需要知识库完全控制权限；上级必须是本知识库的手工用户组，成员必须是本知识库的访客身份。
+      parameters:
+      - description: group
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.AuthGroupCreateReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupCreateResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 创建用户组
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/delete:
+    delete:
+      description: 删除没有子用户组的手工用户组，同时删除它的文档授权；返回原来授权给它的文档数。需要知识库完全控制权限。
+      parameters:
+      - in: query
+        name: id
+        required: true
+        type: integer
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupDeleteResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 删除用户组
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/detail:
+    get:
+      description: 用户组、上级、子用户组和授权给它的文档数。需要文档管理权限；只有完全控制权限才返回成员详情，其他人只看到数量。
+      parameters:
+      - in: query
+        name: id
+        required: true
+        type: integer
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupDetailResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 用户组详情
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/list:
+    get:
+      description: 本知识库的用户组，按树的顺序；path 为从顶层到该组的名称。需要文档管理权限；只有完全控制权限才返回成员 ID。
+      parameters:
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      - in: query
+        minimum: 1
+        name: page
+        type: integer
+      - in: query
+        minimum: 1
+        name: per_page
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupListResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 用户组列表
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/move:
+    patch:
+      consumes:
+      - application/json
+      description: 把手工用户组移到 parent_id 下（0 为顶层），放在 prev_id 之后或 next_id 之前。成员会获得新上级组的全部授权。不能移到自己或子用户组下，不能移到同步来的用户组下。需要知识库完全控制权限。
+      parameters:
+      - description: move
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.AuthGroupMoveReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 移动用户组
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/tree:
+    get:
+      description: 本知识库的用户组树。需要文档管理权限；只有完全控制权限才返回成员 ID。
+      parameters:
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupTreeResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 用户组树
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/update:
+    patch:
+      consumes:
+      - application/json
+      description: 修改手工用户组的名称和成员。成员用 add_auth_ids / remove_auth_ids 增减（并发修改不会丢成员），或用
+        auth_ids 整体替换。同步来的用户组只读。需要知识库完全控制权限。
+      parameters:
+      - description: group
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.AuthGroupUpdateReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 更新用户组
+      tags:
+      - AuthGroup
   /api/pro/v1/node/release/detail:
     get:
       description: |-
@@ -4175,7 +4611,10 @@ paths:
       - in: query
         name: kb_id
         type: string
-      - enum:
+      - description: |-
+          SourceType: github (settings and members) or wecom (members; the
+          WeCom settings come from the environment)
+        enum:
         - dingtalk
         - feishu
         - wecom

@@ -298,15 +298,19 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'contentNoCopy',
   // 知识库成员的三档权限：完全控制、文档管理、数据运营
   'adminPermissionControl',
+  // 访客用户组（手工组的增删改、层级、成员）和文档、目录的访问权限
+  'visitorPermissionControl',
   // 'mcpToken'：MCP 服务上线时再加入
+  // 'authGroupSync'：企业微信部门同步上线时再加入
 ];
 
 /**
  * 本仓库新增、商业版没有对应项的功能入口，同样由 IMPLEMENTED_FEATURES 控制。
  * - mcpToken：侧边栏个人区域的“我的 MCP 密钥”。页面 /mcp-keys 和后端接口
  *   一直可用（便于测试），入口在 MCP 服务上线前隐藏。
+ * - authGroupSync：用户组页的“同步组织架构”。部门同步实现前隐藏。
  */
-export type ForkFeature = 'mcpToken';
+export type ForkFeature = 'mcpToken' | 'authGroupSync';
 
 export const isFeatureImplemented = (
   key: keyof VersionInfo['features'] | ForkFeature,

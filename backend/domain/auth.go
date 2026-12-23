@@ -58,6 +58,18 @@ func (AuthGroup) TableName() string {
 	return "auth_groups"
 }
 
+// MaxAuthGroupMembers caps the direct members of one user group. auth_ids is
+// rewritten as a whole and is a TEXT column on MySQL (64 KiB, about 8000
+// ids of 7 digits); the cap leaves room and keeps each write small.
+const MaxAuthGroupMembers = 5000
+
+// IsSynced reports whether the group was synced from an organization (WeCom,
+// DingTalk): its name, members and place are then managed by the sync and
+// read-only in the admin console, and manual groups cannot be put under it.
+func (g *AuthGroup) IsSynced() bool {
+	return g.SyncId != ""
+}
+
 type AuthConfig struct {
 	ID          uint              `gorm:"primaryKey;column:id"` // Unique identifier for the authentication configuration
 	KbID        string            `gorm:"column:kb_id;not null"  json:"kb_id"`

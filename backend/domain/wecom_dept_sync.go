@@ -70,6 +70,9 @@ type WecomDeptGroup struct {
 func (WecomDeptGroup) TableName() string { return "wecom_dept_groups" }
 
 const (
+	// WecomDeptSyncStatusQueued: switched on, the first round starts as soon
+	// as no other one is running. Only shown, never stored.
+	WecomDeptSyncStatusQueued  = "queued"
 	WecomDeptSyncStatusRunning = "running"
 	// WecomDeptSyncStatusSuccess: applied (possibly without any change)
 	WecomDeptSyncStatusSuccess = "success"
@@ -102,7 +105,8 @@ const (
 
 // WecomDeptSyncMaxDropPercent: a round in which the departments or the
 // members are fewer than after the last applied round by this many percent
-// or more is not applied unless an administrator confirms it.
+// or more, or in which that many of them are gone although others came
+// instead, is not applied unless an administrator confirms it.
 const WecomDeptSyncMaxDropPercent = 30
 
 // WecomDeptSyncPendingNames: at most this many names are kept in each list

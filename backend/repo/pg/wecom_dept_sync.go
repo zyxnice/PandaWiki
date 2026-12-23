@@ -88,14 +88,18 @@ func (r *WecomDeptSyncRepo) ListEnabledKBs(ctx context.Context) ([]string, error
 // ends a running round, removes the members of every synced group and marks
 // the groups disabled (the document grants stay): nobody keeps access
 // through a department nobody updates any more. The next round after
-// switching on again restores groups and members. It returns the groups it
-// disabled.
-func (r *WecomDeptSyncRepo) SetEnabled(ctx context.Context, kbID string, enabled bool, by string) ([]uint, error) {
-	var disabled []uint
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+// switching on again restores groups and members. It returns whether the
+// switch was the other way before, and the groups it disabled.
+func (r *WecomDeptSyncRepo) SetEnabled(ctx context.Context, kbID string, enabled bool, by string) (changed bool, disabled []uint, err error) {
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockNodeTreeTx(tx, kbID); err != nil {
 			return err
 		}
+		before, err := getWecomDeptSync(tx, kbID)
+		if err != nil {
+			return err
+		}
+		changed = enabled != (before != nil && before.Enabled)
 		now := time.Now()
 		row := domain.WecomDeptSync{KBID: kbID, Enabled: enabled, UpdatedBy: by, CreatedAt: now, UpdatedAt: now}
 		update := []string{"enabled", "updated_by", "updated_at"}
@@ -123,9 +127,9 @@ func (r *WecomDeptSyncRepo) SetEnabled(ctx context.Context, kbID string, enabled
 			Update("disabled_at", now).Error
 	})
 	if err != nil {
-		return nil, fmt.Errorf("switch wecom dept sync: %w", err)
+		return false, nil, fmt.Errorf("switch wecom dept sync: %w", err)
 	}
-	return disabled, nil
+	return changed, disabled, nil
 }
 
 // StartRun makes runID the round that may write the groups of kbID; false

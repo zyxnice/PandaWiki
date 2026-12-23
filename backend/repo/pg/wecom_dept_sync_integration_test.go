@@ -38,7 +38,7 @@ func newDeptSyncFixture(t *testing.T) *deptSyncFixture {
 // start switches the synchronization on and starts a round.
 func (f *deptSyncFixture) start(t *testing.T) {
 	t.Helper()
-	_, err := f.sync.SetEnabled(f.ctx, f.kb, true, "u1")
+	_, _, err := f.sync.SetEnabled(f.ctx, f.kb, true, "u1")
 	must(t, err)
 	f.run = uuid.NewString()
 	ok, err := f.sync.StartRun(f.ctx, f.kb, f.run, domain.WecomDeptSyncTriggerManual, time.Now())
@@ -176,18 +176,42 @@ func TestIntegrationWecomDeptSyncSwitch(t *testing.T) {
 
 	// a deleted knowledge base is not synchronized any more, and its rows go
 	gone, _, authCtx := (&itEnv{t: t, db: f.db, tag: uuid.NewString()[:8], ctx: ctx}).newKB(t, deptKBRepo(t, f), NewUserRepository(f.db, f.auths.logger), "gone")
-	_, err = f.sync.SetEnabled(ctx, gone, true, "u1")
+	// with the names and accounts the synchronization stored; those of other
+	// knowledge bases stay
+	kept := f.auth(t, f.kb, "kept")
+	keptGroup, err := f.auths.CreateAuthGroup(ctx, f.kb, "手工", 0, []uint{kept})
 	must(t, err)
-	must(t, f.db.Create(&domain.WecomDeptGroup{KBID: gone, DepartmentID: 1, AuthGroupID: 1 << 30, CreatedAt: now}).Error)
-	must(t, deptKBRepo(t, f).DeleteKnowledgeBase(authCtx, gone))
-	for _, m := range []any{&domain.WecomDeptSync{}, &domain.WecomDeptGroup{}} {
-		var n int64
+	for i, want := range []bool{true, false} {
+		if changed, _, err := f.sync.SetEnabled(ctx, gone, true, "u1"); err != nil || changed != want {
+			t.Errorf("switched on, time %d: changed %v %v", i+1, changed, err)
+		}
+	}
+	ok, err := f.sync.StartRun(ctx, gone, "run", domain.WecomDeptSyncTriggerManual, now)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	must(t, f.sync.CreateIdentities(ctx, gone, "run", []WecomMember{{UserID: "a", Name: "甲"}, {UserID: "b", Name: "乙"}}))
+	_, err = f.sync.WriteStructure(ctx, gone, "run", []WecomDepartment{dept(1, 0, "总部", 1)})
+	must(t, err)
+	_, err = f.wecom.UpsertKBAuth(ctx, gone, "a", "192.0.2.1", domain.AuthUserInfo{Username: "甲"})
+	must(t, err)
+	rows := func(m any) (n int64) {
 		must(t, f.db.Model(m).Where("kb_id = ?", gone).Count(&n).Error)
-		if n != 0 {
+		return n
+	}
+	if a, g := rows(&domain.Auth{}), rows(&domain.AuthGroup{}); a != 2 || g != 1 {
+		t.Fatalf("before the deletion: %d identities, %d groups", a, g)
+	}
+	must(t, deptKBRepo(t, f).DeleteKnowledgeBase(authCtx, gone))
+	for _, m := range []any{&domain.WecomDeptSync{}, &domain.WecomDeptGroup{}, &domain.AuthGroup{}, &domain.Auth{}} {
+		if n := rows(m); n != 0 {
 			t.Errorf("%T: %d rows of a deleted knowledge base", m, n)
 		}
 	}
-	if _, err := f.sync.SetEnabled(ctx, gone, true, "u1"); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if members(f.group(t, keptGroup.ID)) != fmt.Sprint([]uint{kept}) || f.db.Where("id = ?", kept).First(&domain.Auth{}).Error != nil {
+		t.Error("groups or identities of another knowledge base are gone")
+	}
+	if _, _, err := f.sync.SetEnabled(ctx, gone, true, "u1"); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Errorf("switch of a deleted knowledge base: %v", err)
 	}
 }
@@ -294,7 +318,7 @@ func TestIntegrationWecomDeptSyncStructure(t *testing.T) {
 	}
 
 	// switching off removes everybody and keeps groups and grants
-	off, err := f.sync.SetEnabled(f.ctx, f.kb, false, "u2")
+	_, off, err := f.sync.SetEnabled(f.ctx, f.kb, false, "u2")
 	must(t, err)
 	if len(off) != 4 {
 		t.Errorf("disabled by the switch: %v", off)
@@ -410,7 +434,7 @@ func TestIntegrationWecomDeptSyncStopped(t *testing.T) {
 			if stop == "another round" {
 				f.start(t)
 			} else {
-				_, err := f.sync.SetEnabled(f.ctx, f.kb, false, "u")
+				_, _, err := f.sync.SetEnabled(f.ctx, f.kb, false, "u")
 				must(t, err)
 			}
 			before := f.outline(t)
@@ -456,7 +480,7 @@ func TestIntegrationWecomDeptSyncLogin(t *testing.T) {
 		t.Errorf("unknown identity: %v %v", changed, err)
 	}
 	f.wantOutline(t, "unknown identity", "1<0:总部[] 2<1:研发[b] 3<1:市场[a] 4<1:旧部门[]!")
-	_, err = f.sync.SetEnabled(f.ctx, f.kb, false, "u")
+	_, _, err = f.sync.SetEnabled(f.ctx, f.kb, false, "u")
 	must(t, err)
 	if changed, err := f.sync.SetMemberDepartments(f.ctx, f.kb, ids["a"], []int64{2}); err != nil || changed {
 		t.Errorf("switched off: %v %v", changed, err)

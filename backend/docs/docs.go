@@ -271,7 +271,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回 429）；正在同步时拒绝。部门或人数比上次少 30% 以上时不写入，差异见 status 的 pending，确认后带上 pending.token 作为 confirm 再调用一次。",
+                "description": "按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回 429）；正在同步时拒绝。上次的部门或成员有 30% 以上这次不见了时不写入，差异见 status 的 pending，确认后带上 pending.token 作为 confirm 再调用一次；confirm 和 pending.token 不一致时拒绝，不会同步。",
                 "consumes": [
                     "application/json"
                 ],
@@ -316,7 +316,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "默认关闭。开启后立即同步一次，之后每小时一次。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要知识库完全控制权限。",
+                "description": "默认关闭。开启后马上同步一次（有其他知识库正在同步时排队，status 为 queued，轮到后自动开始），之后每小时一次；已经开启时再开启不会触发同步。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要知识库完全控制权限。",
                 "consumes": [
                     "application/json"
                 ],
@@ -355,7 +355,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "本知识库的部门同步开关、最近一次同步的结果和增减数量、没有执行的原因，以及等待确认的差异。需要知识库完全控制权限。",
+                "description": "本知识库的部门同步开关、最近一次同步的结果和增减数量（或正在排队、同步中）、没有执行的原因，以及等待确认的差异。需要知识库完全控制权限。",
                 "consumes": [
                     "application/json"
                 ],
@@ -11200,7 +11200,7 @@ const docTemplate = `{
             ],
             "properties": {
                 "confirm": {
-                    "description": "Confirm: the token of the pending changes (AuthGroupSyncPending) to\napply them although much disappears; if they are not the same any\nmore, nothing is written and the new ones are pending",
+                    "description": "Confirm: the token of the pending changes (AuthGroupSyncPending) to\napply them although much disappears; refused when it is not the\npending one. If they are not the same any more once WeCom was read\nagain, nothing is written and the new ones are pending",
                     "type": "string",
                     "maxLength": 64
                 },
@@ -11255,7 +11255,7 @@ const docTemplate = `{
             ],
             "properties": {
                 "enabled": {
-                    "description": "Enabled: true starts a round at once; false removes the members of\nevery synced group and marks the groups disabled (document grants stay)",
+                    "description": "Enabled: true starts a round at once, or as soon as no other one is\nrunning (nothing when it was on already); false removes the members of\nevery synced group and marks the groups disabled (document grants stay)",
                     "type": "boolean"
                 },
                 "kb_id": {
@@ -11300,7 +11300,7 @@ const docTemplate = `{
                     ]
                 },
                 "reason": {
-                    "description": "Reason code of a blocked or failed round, \"\" otherwise; Message is the\ntext to show",
+                    "description": "Reason code of a blocked or failed round, \"\" otherwise; Message is the\ntext to show, also set while queued",
                     "type": "string"
                 },
                 "result": {
@@ -11310,7 +11310,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status": {
-                    "description": "Status of the last round: \"\" before the first, running, success,\nblocked (stopped by a protection, nothing written), failed",
+                    "description": "Status of the last round: \"\" before the first, queued (just switched\non, waits for the round of another knowledge base), running, success,\nblocked (stopped by a protection, nothing written), failed",
                     "type": "string"
                 },
                 "trigger": {

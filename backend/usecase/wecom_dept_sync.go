@@ -39,11 +39,15 @@ const (
 	// the hourly round waits this long for a manual one to end
 	deptSyncLockWait = 10 * time.Minute
 	deptSyncLockPoll = 15 * time.Second
+	// how often the first round after switching on tries to start while
+	// another one is running
+	deptSyncQueuePoll = 5 * time.Second
 	// a round is given up after this long
 	deptSyncTimeout = 30 * time.Minute
 
 	// a knowledge base can be synchronized by hand once per
-	// deptSyncManualEvery; confirming a held-back round counts separately
+	// deptSyncManualEvery after its last round by hand or by switching on;
+	// confirming a held-back round counts separately
 	deptSyncManualKeyPrefix  = "wecom:deptsync:manual:"
 	deptSyncConfirmKeyPrefix = "wecom:deptsync:confirm:"
 	deptSyncManualEvery      = 2 * time.Minute
@@ -74,6 +78,7 @@ var (
 	ErrWecomDeptSyncRunning     = errors.New("正在同步企业微信部门，请稍后再试")
 	ErrWecomDeptSyncTooOften    = errors.New("刚刚同步过，请两分钟后再试")
 	ErrWecomDeptSyncUnavailable = errors.New("企业微信通讯录不可用，不能同步部门")
+	ErrWecomDeptSyncConfirm     = errors.New("等待确认的差异已经变了，请重新查看后再确认")
 )
 
 // deptSyncReasons: why a round was not applied, as the page shows it.
@@ -86,11 +91,14 @@ var deptSyncReasons = map[string]string{
 	domain.WecomDeptSyncReasonAllInRoot:      "企业微信显示所有人都只在根部门（成员授权模式下会这样），看不出谁在哪个部门，本次没有改动，请给自建应用按部门设置可见范围",
 	domain.WecomDeptSyncReasonTooManyMembers: "有部门的直属成员超过 5000 人，本次没有改动",
 	domain.WecomDeptSyncReasonTooLarge:       "部门或成员太多，超过了可以同步的上限，本次没有改动",
-	domain.WecomDeptSyncReasonDrop:           "部门或人数比上次少了 30% 以上，本次没有改动，请看过差异后决定是否执行",
+	domain.WecomDeptSyncReasonDrop:           "上次同步的部门或成员有 30% 以上这次不见了，本次没有改动，请看过差异后决定是否执行",
 	domain.WecomDeptSyncReasonLoginOff:       "这个知识库没有开启企业微信登录，本次没有同步",
 	domain.WecomDeptSyncReasonWriteFailed:    "写入时出错，可能只完成了一部分，下个整点后会自动补齐",
 	domain.WecomDeptSyncReasonInterrupted:    "同步中断（服务重启），下个整点后会自动补齐",
 }
+
+// deptSyncQueuedMessage: the text shown with WecomDeptSyncStatusQueued.
+const deptSyncQueuedMessage = "即将开始同步。有其他知识库正在同步时会等它结束，轮到后自动开始"
 
 // memberStatusSource tells whether members are active (*wecomauth.Client).
 type memberStatusSource interface {
@@ -134,6 +142,15 @@ type WecomDeptSyncUsecase struct {
 	// memory of this process, which is where the rounds run.
 	loginMu sync.Mutex
 	logins  map[string]deptSyncLogin
+
+	// queue: the knowledge bases switched on whose first round has not
+	// started, each with the number of its entry (queueSeq). In the memory
+	// of this process: after a restart the hourly round does them.
+	queueMu  sync.Mutex
+	queue    map[string]int
+	queueSeq int
+	// queueActive: a goroutine is working on the queue
+	queueActive bool
 }
 
 func NewWecomDeptSyncUsecase(repo *pg.WecomDeptSyncRepo, cache *cache.Cache, wecom *WecomAuthUsecase, nodes *NodeUsecase, logger *log.Logger) *WecomDeptSyncUsecase {
@@ -158,6 +175,7 @@ func newWecomDeptSyncUsecase(repo *pg.WecomDeptSyncRepo, cache *cache.Cache, wec
 		statusEvery: deptSyncStatusEvery,
 		lockRenew:   deptSyncLockRenew,
 		logins:      map[string]deptSyncLogin{},
+		queue:       map[string]int{},
 	}
 	wecom.onKBLogin = u.onLogin
 	return u
@@ -224,7 +242,8 @@ func (u *WecomDeptSyncUsecase) syncHourly() {
 // Status). confirm is the token of the held-back round an administrator
 // looked at ("" otherwise). Errors: domain.ErrWecomDeptSyncOff,
 // ErrWecomNotEnabledForKB, ErrWecomDeptSyncUnavailable,
-// ErrWecomDeptSyncRunning, ErrWecomDeptSyncTooOften.
+// ErrWecomDeptSyncRunning, ErrWecomDeptSyncTooOften,
+// ErrWecomDeptSyncConfirm.
 func (u *WecomDeptSyncUsecase) Sync(ctx context.Context, kbID, confirm string) error {
 	if !u.available() {
 		return ErrWecomDeptSyncUnavailable
@@ -238,6 +257,10 @@ func (u *WecomDeptSyncUsecase) Sync(ctx context.Context, kbID, confirm string) e
 	}
 	if s == nil || !s.Enabled {
 		return domain.ErrWecomDeptSyncOff
+	}
+	// only what is really waiting has the shorter limit of a confirmation
+	if confirm != "" && (s.Pending == nil || s.Pending.Token != confirm) {
+		return ErrWecomDeptSyncConfirm
 	}
 	return u.start(ctx, kbID, confirm)
 }
@@ -286,9 +309,9 @@ func (u *WecomDeptSyncUsecase) inBackground(f func(ctx context.Context)) {
 	}()
 }
 
-// SetEnabled switches the synchronization of kbID on (a round starts at
-// once, unless another is running: then the hourly one does it) or off
-// (the synced groups lose their members, see WecomDeptSyncRepo.SetEnabled).
+// SetEnabled switches the synchronization of kbID on (its first round starts
+// at once, or when the one that is running ends) or off (the synced groups
+// lose their members, see WecomDeptSyncRepo.SetEnabled).
 func (u *WecomDeptSyncUsecase) SetEnabled(ctx context.Context, kbID string, enabled bool, by string) error {
 	if enabled {
 		if !u.available() {
@@ -298,19 +321,93 @@ func (u *WecomDeptSyncUsecase) SetEnabled(ctx context.Context, kbID string, enab
 			return err
 		}
 	}
-	disabled, err := u.repo.SetEnabled(ctx, kbID, enabled, by)
+	changed, disabled, err := u.repo.SetEnabled(ctx, kbID, enabled, by)
 	if err != nil {
 		return err
 	}
 	u.logger.Info("wecom department sync switched", log.String("kb_id", kbID), log.Any("enabled", enabled), log.String("user_id", by))
-	if enabled {
-		if err := u.start(ctx, kbID, ""); err != nil {
-			u.logger.Warn("first wecom department sync left to the hourly one", log.String("kb_id", kbID), log.Error(err))
-		}
-		return nil
+	if !enabled {
+		u.inBackground(func(ctx context.Context) { u.updateIndex(ctx, kbID, disabled) })
+	} else if changed { // otherwise it is no way around the limit of Sync
+		u.enqueue(kbID)
 	}
-	u.inBackground(func(ctx context.Context) { u.updateIndex(ctx, kbID, disabled) })
 	return nil
+}
+
+// enqueue starts the first round of kbID as soon as no other one is running
+// (Status says so meanwhile). The limit of rounds by hand does not hold it
+// up: after switching off and on again the groups have no members until this
+// round. One goroutine does all that wait, together where possible, so
+// switching often gives one round after the other at most.
+func (u *WecomDeptSyncUsecase) enqueue(kbID string) {
+	u.queueMu.Lock()
+	defer u.queueMu.Unlock()
+	u.queueSeq++
+	u.queue[kbID] = u.queueSeq
+	if u.queueActive {
+		return
+	}
+	u.queueActive = true
+	u.background.Add(1)
+	go func() {
+		defer u.background.Done()
+		for {
+			u.runQueued()
+			if u.queueDone() {
+				return
+			}
+			_ = u.sleep(context.Background(), deptSyncQueuePoll)
+		}
+	}()
+}
+
+// runQueued runs one round for all that wait, if no other one is running.
+func (u *WecomDeptSyncUsecase) runQueued() {
+	ctx, cancel := context.WithTimeout(context.Background(), deptSyncTimeout)
+	defer cancel()
+	runID := uuid.NewString()
+	locked, err := u.lock(ctx, runID)
+	if err != nil {
+		u.logger.Warn("first wecom department sync waits: redis", log.Error(err))
+		return
+	}
+	if !locked {
+		return
+	}
+	u.queueMu.Lock()
+	kbIDs := lo.Keys(u.queue)
+	u.queueMu.Unlock()
+	for _, kbID := range kbIDs {
+		if err := u.cache.Set(ctx, deptSyncManualKeyPrefix+kbID, "1", deptSyncManualEvery).Err(); err != nil {
+			u.logger.Warn("count a wecom department sync failed", log.String("kb_id", kbID), log.Error(err))
+		}
+	}
+	u.runLocked(ctx, runID, kbIDs, domain.WecomDeptSyncTriggerManual, "", func() {})
+}
+
+// queueDone ends the goroutine of enqueue when nothing waits any more.
+func (u *WecomDeptSyncUsecase) queueDone() bool {
+	u.queueMu.Lock()
+	defer u.queueMu.Unlock()
+	u.queueActive = len(u.queue) > 0
+	return !u.queueActive
+}
+
+// queued returns the number of the entry of kbID, 0 when it does not wait.
+func (u *WecomDeptSyncUsecase) queued(kbID string) int {
+	u.queueMu.Lock()
+	defer u.queueMu.Unlock()
+	return u.queue[kbID]
+}
+
+// dequeue removes entry of kbID, but not a newer one: switched off and on
+// again meanwhile, it needs another round.
+func (u *WecomDeptSyncUsecase) dequeue(kbID string, entry int) {
+	u.queueMu.Lock()
+	defer u.queueMu.Unlock()
+	if u.queue[kbID] == entry {
+		delete(u.queue, kbID)
+	}
 }
 
 var (
@@ -369,11 +466,13 @@ func (u *WecomDeptSyncUsecase) runLocked(ctx context.Context, runID string, kbID
 	start := u.now()
 	var running []string
 	for _, kbID := range kbIDs {
+		entry := u.queued(kbID)
 		ok, err := u.repo.StartRun(ctx, kbID, runID, trigger, start)
 		if err != nil {
 			u.logger.Error("wecom department sync not started", log.String("kb_id", kbID), log.Error(err))
-			continue
+			continue // one that waits is tried again
 		}
+		u.dequeue(kbID, entry)
 		if !ok {
 			continue // switched off meanwhile
 		}
@@ -529,7 +628,8 @@ func (u *WecomDeptSyncUsecase) apply(ctx context.Context, runID, kbID string, co
 	}
 	want := corp.wanted(u.recentLogins())
 	diff := deptSyncCompare(corp, groups, identities, want)
-	if deptSyncDropped(last.Departments, len(corp.dir.Departments)) || deptSyncDropped(last.Members, corp.memberCount()) {
+	if deptSyncDropped(last.Departments, len(corp.dir.Departments), len(diff.removedGroups)) ||
+		deptSyncDropped(last.Members, corp.memberCount(), len(diff.removedMembers)) {
 		if confirm == "" || confirm != diff.token() {
 			pending, err := u.pending(ctx, kbID, corp, last, diff)
 			if err != nil {
@@ -750,5 +850,8 @@ func (u *WecomDeptSyncUsecase) Status(ctx context.Context, kbID string) (*v1.Aut
 		}
 	}
 	resp.Message = deptSyncReasons[resp.Reason]
+	if s.Enabled && u.queued(kbID) != 0 {
+		resp.Status, resp.Reason, resp.Message = domain.WecomDeptSyncStatusQueued, "", deptSyncQueuedMessage
+	}
 	return resp, nil
 }

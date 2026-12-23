@@ -128,6 +128,20 @@ func TestIntegrationDeptSyncAPI(t *testing.T) {
 	if r := send(roleFull, http.MethodPost, "/sync", run); r.Code != http.StatusTooManyRequests || r.Success {
 		t.Errorf("again at once: %d %s", r.Code, r.Body)
 	}
+	if r := send(roleFull, http.MethodPost, "/sync", map[string]any{"kb_id": env.kbA, "source_type": "wecom", "confirm": "x"}); r.Success || !strings.Contains(r.Message, "重新查看") {
+		t.Errorf("confirmed without anything to confirm: %s", r.Body)
+	}
+	// off and on again at once is not limited: the groups are empty
+	if r := send(roleFull, http.MethodPatch, "/sync/setting", map[string]any{"kb_id": env.kbA, "enabled": false}); !r.Success {
+		t.Fatalf("switch off: %s", r.Body)
+	}
+	if r := send(roleFull, http.MethodPatch, "/sync/setting", setting); !r.Success {
+		t.Fatalf("switch on again: %s", r.Body)
+	}
+	sync.Wait()
+	if r, s := status(roleFull, env.kbA); s.Status != domain.WecomDeptSyncStatusSuccess || s.Result.GroupsRestored != 3 || s.Result.MembersJoined != 8 {
+		t.Fatalf("on again: %s", r.Body)
+	}
 	if _, s := status(roleFullB, env.kbB); s.Enabled || s.Status != "" {
 		t.Errorf("the other knowledge base was switched on: %+v", s)
 	}

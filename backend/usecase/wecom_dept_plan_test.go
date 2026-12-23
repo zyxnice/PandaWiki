@@ -115,17 +115,20 @@ func TestDeptSyncCorpDepartments(t *testing.T) {
 	}
 }
 
-// 30 % fewer than the last time is held back, 29 % is not.
+// 30 % fewer than the last time is held back, 29 % is not; so is 30 % gone
+// although others came instead.
 func TestDeptSyncDropped(t *testing.T) {
 	for _, tc := range []struct {
-		last, now int
-		want      bool
+		last, now, gone int
+		want            bool
 	}{
-		{0, 0, false}, {0, 10, false}, {100, 100, false}, {100, 130, false},
-		{100, 71, false}, {100, 70, true}, {100, 0, true}, {10, 8, false}, {10, 7, true}, {3, 2, true}, {4, 3, false},
+		{0, 0, 0, false}, {0, 10, 0, false}, {0, 10, 5, false}, {100, 100, 0, false}, {100, 130, 0, false},
+		{100, 71, 29, false}, {100, 70, 30, true}, {100, 70, 0, true}, {100, 0, 100, true},
+		{10, 8, 2, false}, {10, 7, 3, true}, {3, 2, 1, true}, {4, 3, 1, false},
+		{100, 100, 29, false}, {100, 100, 30, true}, {100, 200, 100, true},
 	} {
-		if got := deptSyncDropped(tc.last, tc.now); got != tc.want {
-			t.Errorf("%d -> %d: %v", tc.last, tc.now, got)
+		if got := deptSyncDropped(tc.last, tc.now, tc.gone); got != tc.want {
+			t.Errorf("%d -> %d, %d gone: %v", tc.last, tc.now, tc.gone, got)
 		}
 	}
 }

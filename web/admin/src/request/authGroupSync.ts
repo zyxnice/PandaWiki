@@ -41,10 +41,11 @@ export type AuthGroupSyncStatus = {
   /** WeCom login is configured and on for this knowledge base */
   available: boolean;
   enabled: boolean;
-  /** the last round; '' before the first */
-  status: '' | 'running' | 'success' | 'blocked' | 'failed';
+  /** the last round; '' before the first; queued: just switched on, waits
+   * for the round of another knowledge base */
+  status: '' | 'queued' | 'running' | 'success' | 'blocked' | 'failed';
   reason: string;
-  /** text for reason */
+  /** text for reason, or for queued */
   message: string;
   trigger: '' | 'schedule' | 'manual';
   started_at?: string | null;

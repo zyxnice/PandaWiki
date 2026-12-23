@@ -43,7 +43,7 @@ func TestIntegrationAccessDeptSync(t *testing.T) {
 		env.db.Where("kb_id = ?", kb).Delete(&domain.WecomDeptSync{})
 		env.db.Where("kb_id = ?", kb).Delete(&domain.WecomDeptGroup{})
 	})
-	_, err := repo.SetEnabled(env.ctx, kb, true, "")
+	_, _, err := repo.SetEnabled(env.ctx, kb, true, "")
 	env.must(err)
 	round := func(what string, change func(c *wecomtest.Corp)) {
 		t.Helper()
@@ -121,7 +121,7 @@ func TestIntegrationAccessDeptSync(t *testing.T) {
 		c.Members["direct"].Departments = []int64{20}
 	})
 	want("department back", "direct")
-	_, err = repo.SetEnabled(env.ctx, kb, false, "")
+	_, _, err = repo.SetEnabled(env.ctx, kb, false, "")
 	env.must(err)
 	want("switched off")
 }

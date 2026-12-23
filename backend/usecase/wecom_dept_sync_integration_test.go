@@ -20,6 +20,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
 	"github.com/samber/lo"
+	"gorm.io/gorm"
 
 	v1 "github.com/chaitin/panda-wiki/api/auth/v1"
 	"github.com/chaitin/panda-wiki/config"
@@ -361,6 +362,21 @@ func TestIntegrationWecomDeptSyncProtections(t *testing.T) {
 				c.Members[fmt.Sprintf("mkt%d", i)].Departments = []int64{2}
 			}
 		}},
+		{"30% other members instead", domain.WecomDeptSyncStatusBlocked, domain.WecomDeptSyncReasonDrop, func(c *wecomtest.Corp) {
+			for i := range 3 {
+				delete(c.Members, fmt.Sprintf("be%d", i))
+				c.Members[fmt.Sprintf("other%d", i)] = &wecomtest.Member{Name: "别人", Status: 1, Departments: []int64{3}}
+			}
+		}},
+		{"30% other departments instead", domain.WecomDeptSyncStatusBlocked, domain.WecomDeptSyncReasonDrop, func(c *wecomtest.Corp) {
+			for i, d := range []int64{3, 4} {
+				c.Departments[d+10] = c.Departments[d]
+				delete(c.Departments, d)
+				for n := range 3 {
+					c.Members[fmt.Sprintf("%s%d", []string{"be", "mkt"}[i], n)].Departments = []int64{d + 10}
+				}
+			}
+		}},
 		{"too many members in a department", domain.WecomDeptSyncStatusBlocked, domain.WecomDeptSyncReasonTooManyMembers, func(c *wecomtest.Corp) {
 			for i := range domain.MaxAuthGroupMembers + 1 {
 				c.Members[fmt.Sprintf("x%d", i)] = &wecomtest.Member{Name: "x", Status: 1, Departments: []int64{2}}
@@ -395,8 +411,10 @@ func TestIntegrationWecomDeptSyncProtections(t *testing.T) {
 			}
 			// only a reduction can be confirmed
 			if c.reason != domain.WecomDeptSyncReasonDrop {
-				e.wantStatus("confirmed", e.sync("any"), c.status, c.reason)
-				e.wantOutline("after a confirmation", deptSyncStart)
+				e.tick()
+				if err := e.u.Sync(e.ctx, e.kb, "any"); !errors.Is(err, ErrWecomDeptSyncConfirm) {
+					t.Errorf("confirmed: %v", err)
+				}
 			}
 		})
 	}
@@ -437,16 +455,33 @@ func TestIntegrationWecomDeptSyncConfirm(t *testing.T) {
 		p.RemovedMembers != 3 || !slices.Equal(p.RemovedMemberNames, []string{"后端0", "后端1", "后端2"}) || p.GrantedNodes != 1 {
 		t.Fatalf("pending: %+v", p)
 	}
-	e.wantStatus("wrong token", e.sync("0123"), domain.WecomDeptSyncStatusBlocked, domain.WecomDeptSyncReasonDrop)
+	// another token starts nothing, so it is no way around the limit of
+	// rounds by hand either
+	e.corp.Calls("/cgi-bin/user/get")
+	for _, token := range []string{"0123", p.Token[1:], p.Token + "0"} {
+		if err := e.u.Sync(e.ctx, e.kb, token); !errors.Is(err, ErrWecomDeptSyncConfirm) {
+			t.Errorf("token %q: %v", token, err)
+		}
+	}
+	e.u.background.Wait()
+	if n := e.corp.Calls("/cgi-bin/user/get"); n != 0 || e.mr.Exists("pandawiki:"+deptSyncConfirmKeyPrefix+e.kb) {
+		t.Errorf("wrong token: %d calls", n)
+	}
 	e.wantOutline("wrong token", deptSyncStart)
 
 	// one more left since the administrator looked
 	e.corp.Update(func(c *wecomtest.Corp) { delete(c.Members, "mkt0") })
-	s = e.sync(p.Token)
+	// (the limit of rounds by hand is separate, a confirmation has its own)
+	deptSyncMust(t, e.u.Sync(e.ctx, e.kb, p.Token))
+	e.u.background.Wait()
+	s = e.status(e.kb)
 	e.wantStatus("changed since", s, domain.WecomDeptSyncStatusBlocked, domain.WecomDeptSyncReasonDrop)
 	e.wantOutline("changed since", deptSyncStart)
 	if s.Pending.RemovedMembers != 4 || s.Pending.Token == p.Token {
 		t.Fatalf("pending: %+v", s.Pending)
+	}
+	if err := e.u.Sync(e.ctx, e.kb, s.Pending.Token); !errors.Is(err, ErrWecomDeptSyncTooOften) {
+		t.Fatalf("confirmed twice at once: %v", err)
 	}
 	e.index.take()
 	s = e.sync(s.Pending.Token)
@@ -460,7 +495,11 @@ func TestIntegrationWecomDeptSyncConfirm(t *testing.T) {
 	}
 	// the confirmation was for this one round
 	e.corp.Update(func(c *wecomtest.Corp) { delete(c.Members, "mkt1"); delete(c.Members, "mkt2") })
-	e.wantStatus("next reduction", e.sync(p.Token), domain.WecomDeptSyncStatusBlocked, domain.WecomDeptSyncReasonDrop)
+	e.tick()
+	if err := e.u.Sync(e.ctx, e.kb, p.Token); !errors.Is(err, ErrWecomDeptSyncConfirm) {
+		t.Errorf("old token: %v", err)
+	}
+	e.wantStatus("next reduction", e.sync(""), domain.WecomDeptSyncStatusBlocked, domain.WecomDeptSyncReasonDrop)
 }
 
 // grant creates a document of kb open to the members of groups only.
@@ -580,11 +619,11 @@ func TestIntegrationWecomDeptSyncHourly(t *testing.T) {
 	kbs := []string{e.kb, e.newKB(), e.newKB()}
 	off, noLogin := e.newKB(), e.newKB()
 	for _, kb := range append(kbs[1:], noLogin) {
-		_, err := e.repo.SetEnabled(e.ctx, kb, true, "")
+		_, _, err := e.repo.SetEnabled(e.ctx, kb, true, "")
 		deptSyncMust(t, err)
 	}
 	deptSyncMust(t, e.db.Model(&domain.KnowledgeBase{}).Where("id = ?", noLogin).Update("access_settings", domain.AccessSettings{}).Error)
-	_, err := e.repo.SetEnabled(e.ctx, e.kb, true, "")
+	_, _, err := e.repo.SetEnabled(e.ctx, e.kb, true, "")
 	deptSyncMust(t, err)
 
 	sqlDB, err := e.db.DB.DB()
@@ -638,7 +677,7 @@ func TestIntegrationWecomDeptSyncHourly(t *testing.T) {
 func TestIntegrationWecomDeptSyncLockAndLimit(t *testing.T) {
 	e := newDeptSyncEnv(t)
 	other := e.newKB()
-	_, err := e.repo.SetEnabled(e.ctx, other, true, "")
+	_, _, err := e.repo.SetEnabled(e.ctx, other, true, "")
 	deptSyncMust(t, err)
 	e.enable(e.kb)
 	if err := e.u.Sync(e.ctx, e.kb, ""); !errors.Is(err, ErrWecomDeptSyncTooOften) {
@@ -646,12 +685,6 @@ func TestIntegrationWecomDeptSyncLockAndLimit(t *testing.T) {
 	}
 	if e.mr.Exists("pandawiki:" + deptSyncLockKey) {
 		t.Fatal("lock kept")
-	}
-	// a confirmation counts on its own
-	deptSyncMust(t, e.u.Sync(e.ctx, e.kb, "token"))
-	e.u.background.Wait()
-	if err := e.u.Sync(e.ctx, e.kb, "token"); !errors.Is(err, ErrWecomDeptSyncTooOften) {
-		t.Fatalf("confirmed twice: %v", err)
 	}
 	e.tick()
 
@@ -695,6 +728,137 @@ func TestIntegrationWecomDeptSyncLockAndLimit(t *testing.T) {
 		t.Error("hourly round without a lock")
 	}
 	e.mr.SetError("")
+}
+
+// holdRound makes the next round stop at its first WeCom call until the
+// returned function is called; reading is closed once it is there.
+func (e *deptSyncEnv) holdRound() (reading chan struct{}, release func()) {
+	reading, resume := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.corp.Update(func(c *wecomtest.Corp) {
+		c.Before = func(string, url.Values) { once.Do(func() { close(reading); <-resume }) }
+	})
+	return reading, func() { close(resume) }
+}
+
+// Switched on while another round is running: the first round waits for its
+// turn, which the status says, unless it is switched off again meanwhile.
+func TestIntegrationWecomDeptSyncFirstRoundWaits(t *testing.T) {
+	e := newDeptSyncEnv(t)
+	e.u.sleep = func(ctx context.Context, _ time.Duration) error { return sleepCtx(ctx, time.Millisecond) }
+	other, dropped := e.newKB(), e.newKB()
+	reading, release := e.holdRound()
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, e.kb, true, "admin"))
+	<-reading
+	for _, kb := range []string{other, dropped} {
+		deptSyncMust(t, e.u.SetEnabled(e.ctx, kb, true, "admin"))
+		if s := e.status(kb); !s.Enabled || s.Status != domain.WecomDeptSyncStatusQueued {
+			t.Errorf("switched on during another round: %+v", s)
+		}
+	}
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, other, false, "admin"))
+	if s := e.status(other); s.Enabled || s.Status != "" {
+		t.Errorf("switched off while waiting: %+v", s)
+	}
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, other, true, "admin"))
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, dropped, false, "admin"))
+	if len(e.groups(other)) != 0 {
+		t.Error("two rounds at once")
+	}
+	release()
+	e.u.background.Wait()
+	for _, kb := range []string{e.kb, other} {
+		e.wantStatus("after waiting", e.status(kb), domain.WecomDeptSyncStatusSuccess, "")
+		if got := e.outline(kb); got != deptSyncStart {
+			t.Errorf("%s: %s", kb, got)
+		}
+	}
+	if s := e.status(dropped); s.Status != "" || len(e.groups(dropped)) != 0 {
+		t.Errorf("switched off for good: %+v", s)
+	}
+	if e.mr.Exists("pandawiki:" + deptSyncLockKey) {
+		t.Error("lock kept")
+	}
+
+	// Redis is away for a moment: the round starts once it is back
+	e.mr.SetError("down")
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, dropped, true, "admin"))
+	if s := e.status(dropped); s.Status != domain.WecomDeptSyncStatusQueued {
+		t.Errorf("without redis: %+v", s)
+	}
+	e.mr.SetError("")
+	e.u.background.Wait()
+	if got := e.outline(dropped); got != deptSyncStart {
+		t.Errorf("redis is back: %s", got)
+	}
+
+	// so is the database: it is tried again
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, dropped, false, "admin"))
+	var refused atomic.Bool
+	deptSyncMust(t, e.db.Callback().Update().Before("gorm:update").Register("refuse_once", func(tx *gorm.DB) {
+		if m, ok := tx.Statement.Dest.(map[string]any); ok && m["status"] == domain.WecomDeptSyncStatusRunning && refused.CompareAndSwap(false, true) {
+			_ = tx.AddError(errors.New("database is away"))
+		}
+	}))
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, dropped, true, "admin"))
+	e.u.background.Wait()
+	if got := e.outline(dropped); !refused.Load() || got != deptSyncStart {
+		t.Errorf("database is back (refused: %v): %s", refused.Load(), got)
+	}
+}
+
+// Switched off and on again right after a round: everybody is back at once,
+// the limit of rounds by hand does not count. Switching on what is on
+// already starts nothing, so it is no way around that limit.
+func TestIntegrationWecomDeptSyncOnAgainAtOnce(t *testing.T) {
+	e := newDeptSyncEnv(t)
+	e.enable(e.kb)
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, e.kb, false, "admin"))
+	e.wantOutline("off", "1<0:示例公司[]! 2<1:研发[]! 3<2:后端[]! 4<1:市场[]!")
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, e.kb, true, "admin"))
+	e.u.background.Wait()
+	e.wantStatus("on again", e.status(e.kb), domain.WecomDeptSyncStatusSuccess, "")
+	e.wantOutline("on again", deptSyncStart)
+
+	e.corp.Calls("/cgi-bin/user/get")
+	e.tick()
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, e.kb, true, "admin"))
+	e.u.background.Wait()
+	if n := e.corp.Calls("/cgi-bin/user/get"); n != 0 {
+		t.Errorf("%d calls although it was on already", n)
+	}
+}
+
+// A knowledge base that waits is done by whatever round comes first, and
+// not again.
+func TestIntegrationWecomDeptSyncWaitsForHourly(t *testing.T) {
+	e := newDeptSyncEnv(t)
+	wake := make(chan struct{})
+	e.u.sleep = func(context.Context, time.Duration) error { <-wake; return nil }
+	deptSyncMust(t, e.mr.Set("pandawiki:"+deptSyncLockKey, "another process"))
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, e.kb, true, "admin"))
+	if s := e.status(e.kb); s.Status != domain.WecomDeptSyncStatusQueued {
+		t.Errorf("waiting: %+v", s)
+	}
+	// a round that began before it was switched off and on again does not
+	// take the new entry out of the queue
+	entry := e.u.queued(e.kb)
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, e.kb, false, "admin"))
+	deptSyncMust(t, e.u.SetEnabled(e.ctx, e.kb, true, "admin"))
+	e.u.dequeue(e.kb, entry)
+	if s := e.status(e.kb); s.Status != domain.WecomDeptSyncStatusQueued {
+		t.Errorf("switched off and on again: %+v", s)
+	}
+	e.mr.Del("pandawiki:" + deptSyncLockKey)
+	e.u.syncHourly()
+	e.wantStatus("hourly round", e.status(e.kb), domain.WecomDeptSyncStatusSuccess, "")
+	e.wantOutline("hourly round", deptSyncStart)
+	e.corp.Calls("/cgi-bin/user/get")
+	close(wake)
+	e.u.background.Wait()
+	if n := e.corp.Calls("/cgi-bin/user/get"); n != 0 {
+		t.Errorf("%d calls for a second round", n)
+	}
 }
 
 // A round interrupted at any time writes nothing more: switched off, or the

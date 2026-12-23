@@ -83,9 +83,23 @@ test('the result of a round names only what changed', () => {
     '新增部门 1 个，部门改名 2 个，部门调整上级 3 个，停用部门 4 个，恢复部门 5 个，新加入 6 人，移出 7 人，换部门 8 人',
   );
   // every state the backend sends has a text
-  for (const state of ['', 'running', 'success', 'blocked', 'failed']) {
+  for (const state of [
+    '',
+    'queued',
+    'running',
+    'success',
+    'blocked',
+    'failed',
+  ]) {
     assert.ok(s.SYNC_STATUS_TEXT[state], state);
+    // the page asks again while a round waits or runs, and starts no other
+    assert.equal(
+      s.isSyncBusy({ status: state }),
+      state === 'queued' || state === 'running',
+      state,
+    );
   }
+  assert.equal(s.isSyncBusy(null), false);
 });
 
 test('the confirmation of a large reduction lists what goes', () => {

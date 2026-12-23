@@ -6,6 +6,7 @@ import {
 } from '@/request/authGroupSync';
 import {
   SYNC_STATUS_TEXT,
+  isSyncBusy,
   syncPendingLines,
   syncResultText,
 } from '@/utils/authGroupSync';
@@ -21,16 +22,21 @@ import {
 import dayjs from 'dayjs';
 import { useEffect, useRef, useState } from 'react';
 
-// how often a running round is asked about
+// how often a waiting or running round is asked about
 const POLL_MS = 3000;
 
 const STATUS_COLOR: Record<AuthGroupSyncStatus['status'], string> = {
   '': 'text.secondary',
+  queued: 'info.main',
   running: 'info.main',
   success: 'success.main',
   blocked: 'warning.main',
   failed: 'error.main',
 };
+
+const MESSAGE_SEVERITY: Partial<
+  Record<AuthGroupSyncStatus['status'], 'info' | 'warning'>
+> = { queued: 'info', blocked: 'warning' };
 
 const time = (t?: string | null) =>
   t ? dayjs(t).format('YYYY-MM-DD HH:mm:ss') : '';
@@ -62,7 +68,7 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
       res => {
         if (stopped) return;
         setStatus(res);
-        if (res.status === 'running') {
+        if (isSyncBusy(res)) {
           timer = setTimeout(reload, POLL_MS);
           return;
         }
@@ -76,9 +82,9 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
         shownRound.current = finished;
       },
       () => {
-        // the request client already showed the error; a running round is
-        // asked about again, less often (say the api restarts)
-        if (!stopped && status?.status === 'running') {
+        // the request client already showed the error; a waiting or running
+        // round is asked about again, less often (say the api restarts)
+        if (!stopped && isSyncBusy(status)) {
           timer = setTimeout(reload, 5 * POLL_MS);
         }
       },
@@ -94,6 +100,7 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
 
   const { enabled, available } = status;
   const running = status.status === 'running';
+  const busy = isSyncBusy(status);
 
   const run = (call: () => Promise<unknown>, done?: string) => {
     setSaving(true);
@@ -114,7 +121,7 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
     Modal.confirm({
       title: next ? '开启部门同步' : '关闭部门同步',
       content: next
-        ? '开启后马上同步一次，之后每小时自动同步：自建应用可见范围内的每个部门对应一个用户组，并为在职成员建好访客身份。只读取姓名、账号和部门，不读取手机号、邮箱和职务。'
+        ? '开启后马上同步一次，之后每小时自动同步：自建应用可见范围内的每个部门对应一个用户组，并为在职成员建好访客身份。只使用姓名、账号、部门和在职状态，不保存、不使用手机号、邮箱和职务。'
         : '关闭后，同步来的用户组会清空成员并停用，只授权给这些用户组的文档将没有人能看到。授权记录会保留，再次开启后恢复。',
       okButtonProps: next ? undefined : { color: 'error' },
       onOk: () =>
@@ -123,7 +130,7 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
             setAuthGroupSync({ kb_id, enabled: next }).then(() => {
               if (!next) onChanged();
             }),
-          next ? '已开启，正在同步' : '已关闭',
+          next ? '已开启' : '已关闭', // the status says how far the round is
         ),
     });
   };
@@ -147,7 +154,7 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
         {enabled && (
           <Button
             size='small'
-            disabled={saving || running || !available}
+            disabled={saving || busy || !available}
             onClick={() => run(() => startAuthGroupSync({ kb_id }))}
           >
             {running ? '同步中…' : '立即同步'}
@@ -172,6 +179,7 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
               {SYNC_STATUS_TEXT[status.status] ?? status.status}
             </Box>
             {status.status &&
+              status.status !== 'queued' &&
               `，${status.trigger === 'manual' ? '手动' : '自动'}，${time(
                 running ? status.started_at : status.finished_at,
               )}`}
@@ -186,7 +194,7 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
         </Box>
       )}
       {enabled && status.message && (
-        <Alert severity={status.status === 'blocked' ? 'warning' : 'error'}>
+        <Alert severity={MESSAGE_SEVERITY[status.status] ?? 'error'}>
           {status.message}
           {status.pending && (
             <Button
@@ -202,11 +210,11 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
       )}
       {status.pending && (
         <Modal
-          title='部门或人数大幅减少'
+          title='大量部门或成员不见了'
           open={pendingOpen}
           width={600}
           okText='确认执行这一次'
-          okButtonProps={{ color: 'error', disabled: saving || running }}
+          okButtonProps={{ color: 'error', disabled: saving || busy }}
           onCancel={() => setPendingOpen(false)}
           onOk={() => {
             const confirm = status.pending!.token;

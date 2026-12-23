@@ -206,10 +206,12 @@ func (d deptSyncDiff) token() string {
 		lo.Map(d.removedMembers, func(i pg.WecomIdentity, _ int) string { return i.UserID }))
 }
 
-// deptSyncDropped reports whether now is fewer than last by
-// WecomDeptSyncMaxDropPercent or more.
-func deptSyncDropped(last, now int) bool {
-	return last > now && (last-now)*100 >= last*domain.WecomDeptSyncMaxDropPercent
+// deptSyncDropped reports whether WecomDeptSyncMaxDropPercent or more of the
+// last departments or members are missing: now is that much fewer, or gone
+// (those who would be removed) is that many although others came instead.
+func deptSyncDropped(last, now, gone int) bool {
+	missing := max(last-now, gone)
+	return last > 0 && missing > 0 && missing*100 >= last*domain.WecomDeptSyncMaxDropPercent
 }
 
 // deptSyncChanged returns the groups in use with other members than wanted:

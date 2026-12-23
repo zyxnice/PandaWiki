@@ -12,14 +12,16 @@ type AuthGroupSyncReq struct {
 	// SourceType: only wecom
 	SourceType string `json:"source_type" validate:"required,oneof=wecom"`
 	// Confirm: the token of the pending changes (AuthGroupSyncPending) to
-	// apply them although much disappears; if they are not the same any
-	// more, nothing is written and the new ones are pending
+	// apply them although much disappears; refused when it is not the
+	// pending one. If they are not the same any more once WeCom was read
+	// again, nothing is written and the new ones are pending
 	Confirm string `json:"confirm" validate:"omitempty,max=64"`
 }
 
 type AuthGroupSyncSettingReq struct {
 	KBID string `json:"kb_id" validate:"required"`
-	// Enabled: true starts a round at once; false removes the members of
+	// Enabled: true starts a round at once, or as soon as no other one is
+	// running (nothing when it was on already); false removes the members of
 	// every synced group and marks the groups disabled (document grants stay)
 	Enabled *bool `json:"enabled" validate:"required"`
 }
@@ -33,11 +35,12 @@ type AuthGroupSyncStatusResp struct {
 	Available bool `json:"available"`
 	// Enabled: off by default
 	Enabled bool `json:"enabled"`
-	// Status of the last round: "" before the first, running, success,
+	// Status of the last round: "" before the first, queued (just switched
+	// on, waits for the round of another knowledge base), running, success,
 	// blocked (stopped by a protection, nothing written), failed
 	Status string `json:"status"`
 	// Reason code of a blocked or failed round, "" otherwise; Message is the
-	// text to show
+	// text to show, also set while queued
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
 	// Trigger of the last round: schedule or manual

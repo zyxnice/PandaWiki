@@ -27,12 +27,17 @@ export const memberTimeText = (m: SyncedMember) =>
     : `${dayjs(m.created_at).fromNow()}加入，${dayjs(m.last_login_time).fromNow()}活跃`;
 
 export const SYNC_STATUS_TEXT: Record<AuthGroupSyncStatus['status'], string> = {
-  '': '还没有同步过',
+  '': '还没有同步过，下个整点后会自动同步，也可以点“立即同步”',
+  queued: '等待开始',
   running: '同步中',
   success: '成功',
   blocked: '未执行',
   failed: '失败',
 };
+
+/** a round is running or about to: ask again, do not start another */
+export const isSyncBusy = (s?: Pick<AuthGroupSyncStatus, 'status'> | null) =>
+  s?.status === 'queued' || s?.status === 'running';
 
 /** "新增部门 2 个，新加入 5 人": what a round changed */
 export function syncResultText(r?: AuthGroupSyncResult | null) {

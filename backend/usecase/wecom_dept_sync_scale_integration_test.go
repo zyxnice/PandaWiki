@@ -15,8 +15,11 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/pkg/wecomauth/wecomtest"
+	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
 )
 
 // sqlCounts counts the statements and transactions of a database and times
@@ -261,6 +264,13 @@ func TestIntegrationWecomDeptSyncScale(t *testing.T) {
 		deptSyncMust(t, e.u.SetEnabled(e.ctx, e.kb, false, ""))
 		e.u.background.Wait()
 	}, 60, 10)
+
+	// deleting the knowledge base takes all identities and groups with it
+	kbs := pgrepo.NewKnowledgeBaseRepository(e.db, &config.Config{CaddyAPI: fakeCaddy(t)}, log.NewLogger(&config.Config{}), nil)
+	round("deleted", func() { deptSyncMust(t, kbs.DeleteKnowledgeBase(e.ctx, e.kb)) }, 20, 1)
+	if n := len(e.identities(e.kb)) + len(e.groups(e.kb)); n != 0 {
+		t.Errorf("%d identities and groups left", n)
+	}
 
 	// the longest part of a round, without a database connection
 	t.Logf("asking WeCom about %d members takes at least %v in production", people, people*deptSyncStatusEvery)

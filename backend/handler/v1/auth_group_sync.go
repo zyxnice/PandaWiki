@@ -45,7 +45,7 @@ func (h *AuthGroupSyncHandler) syncError(c echo.Context, msg string, err error) 
 		return h.NewResponseWithError(c, "请先开启企业微信部门同步", nil)
 	case errors.Is(err, usecase.ErrWecomNotEnabledForKB):
 		return h.NewResponseWithError(c, "请先为这个知识库开启企业微信登录", nil)
-	case errors.Is(err, usecase.ErrWecomDeptSyncRunning), errors.Is(err, usecase.ErrWecomDeptSyncUnavailable):
+	case errors.Is(err, usecase.ErrWecomDeptSyncRunning), errors.Is(err, usecase.ErrWecomDeptSyncUnavailable), errors.Is(err, usecase.ErrWecomDeptSyncConfirm):
 		return h.NewResponseWithError(c, err.Error(), nil)
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return h.NewResponseWithError(c, "知识库不存在", nil)
@@ -56,7 +56,7 @@ func (h *AuthGroupSyncHandler) syncError(c echo.Context, msg string, err error) 
 // Sync
 //
 //	@Summary		手动同步企业微信部门
-//	@Description	按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回 429）；正在同步时拒绝。部门或人数比上次少 30% 以上时不写入，差异见 status 的 pending，确认后带上 pending.token 作为 confirm 再调用一次。
+//	@Description	按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回 429）；正在同步时拒绝。上次的部门或成员有 30% 以上这次不见了时不写入，差异见 status 的 pending，确认后带上 pending.token 作为 confirm 再调用一次；confirm 和 pending.token 不一致时拒绝，不会同步。
 //	@Tags			AuthGroup
 //	@Accept			json
 //	@Produce		json
@@ -82,7 +82,7 @@ func (h *AuthGroupSyncHandler) Sync(c echo.Context) error {
 // Status
 //
 //	@Summary		企业微信部门同步状态
-//	@Description	本知识库的部门同步开关、最近一次同步的结果和增减数量、没有执行的原因，以及等待确认的差异。需要知识库完全控制权限。
+//	@Description	本知识库的部门同步开关、最近一次同步的结果和增减数量（或正在排队、同步中）、没有执行的原因，以及等待确认的差异。需要知识库完全控制权限。
 //	@Tags			AuthGroup
 //	@Accept			json
 //	@Produce		json
@@ -108,7 +108,7 @@ func (h *AuthGroupSyncHandler) Status(c echo.Context) error {
 // Setting
 //
 //	@Summary		开关企业微信部门同步
-//	@Description	默认关闭。开启后立即同步一次，之后每小时一次。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要知识库完全控制权限。
+//	@Description	默认关闭。开启后马上同步一次（有其他知识库正在同步时排队，status 为 queued，轮到后自动开始），之后每小时一次；已经开启时再开启不会触发同步。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要知识库完全控制权限。
 //	@Tags			AuthGroup
 //	@Accept			json
 //	@Produce		json

@@ -57,9 +57,38 @@ export const MCP_SERVER_NAME = 'pandawiki';
 export const mcpEndpointURL = (origin: string, path = '/api/mcp') =>
   origin.replace(/\/+$/, '') + path;
 
-/** reads the token without echo, so it stays out of the screen and history */
+/**
+ * how the MCP service stands on the settings page. 'failed' (could not be
+ * read) is kept apart from 'off': the service may well be on
+ */
+export type MCPServiceState = 'loading' | 'on' | 'off' | 'failed';
+
+/**
+ * the state from the answer of GET /api/v1/mcp_token/service (null when the
+ * request failed). Only an explicit `enabled: false` means off.
+ */
+export const mcpServiceState = (
+  res: { enabled?: unknown } | null | undefined,
+): Exclude<MCPServiceState, 'loading'> => {
+  if (res?.enabled === true) return 'on';
+  if (res?.enabled === false) return 'off';
+  return 'failed';
+};
+
+/** bash / zsh: reads the token without echo, so it stays out of the screen and history */
 export const mcpTokenEnvCommand = () =>
   `read -rs ${MCP_TOKEN_ENV} && export ${MCP_TOKEN_ENV}`;
+
+/**
+ * Windows PowerShell 5.1 and PowerShell 7: asks for the token (shown as *)
+ * and stores it as an environment variable of the Windows user. The history
+ * gets this line only, never the token. One line on purpose: Read-Host
+ * would take the next pasted line as its answer. NetworkCredential turns
+ * the SecureString into text in both versions (ConvertFrom-SecureString
+ * -AsPlainText needs PowerShell 7).
+ */
+export const mcpTokenEnvCommandWindows = () =>
+  `[Environment]::SetEnvironmentVariable('${MCP_TOKEN_ENV}', [System.Net.NetworkCredential]::new('', (Read-Host 'MCP token' -AsSecureString)).Password, 'User')`;
 
 /** the Claude Code server entry: the header is expanded from the variable */
 export const claudeCodeServer = (url: string) => ({
@@ -68,9 +97,14 @@ export const claudeCodeServer = (url: string) => ({
   headers: { Authorization: `Bearer \${${MCP_TOKEN_ENV}}` },
 });
 
-/** adds the server for every project (single quotes: the shell keeps ${...}) */
+/**
+ * adds the server for every project; the same line for bash, zsh and
+ * PowerShell 5.1 / 7. Single quotes: all of them keep ${...} as it is. No
+ * double quotes (so no `mcp add-json`): PowerShell 5.1 drops them when it
+ * calls a program. --header takes any number of values, so it comes last.
+ */
 export const claudeCodeCommand = (url: string) =>
-  `claude mcp add-json --scope user ${MCP_SERVER_NAME} '${JSON.stringify(claudeCodeServer(url))}'`;
+  `claude mcp add --transport http --scope user ${MCP_SERVER_NAME} ${url} --header 'Authorization: ${claudeCodeServer(url).headers.Authorization}'`;
 
 /** the same server in a project's .mcp.json */
 export const claudeCodeProjectFile = (url: string) =>

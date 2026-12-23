@@ -110,8 +110,11 @@ func (e *NodeAccessEvaluator) allowed(id string, level consts.NodeAccessPerm, na
 // CheckNodes returns the visitor's access to each of nodeIDs in kbID. Ids
 // that are not in the latest release of kbID get the zero NodeAccess (also
 // when absent from the map), like CanOpen. The retrieval index alone does
-// not tell: a new version is indexed before its release is written, and
-// stays there when writing the release fails.
+// not tell: before publishing became one transaction (see
+// KnowledgeBaseRepository.PublishRelease) a release that failed halfway
+// left new documents in it. This is about documents, not their versions: a
+// new version such a release left of a published document is used for
+// answers until the next release puts it on the site.
 func (u *ShareAccessUsecase) CheckNodes(ctx context.Context, kbID string, v domain.ShareVisitor, nodeIDs []string) (map[string]domain.NodeAccess, error) {
 	return u.AnswerScope(kbID, v).CheckNodes(ctx, nodeIDs)
 }

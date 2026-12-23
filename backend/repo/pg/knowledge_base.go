@@ -703,17 +703,37 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 
 // CreateKBRelease creates a release with every published node and all navs.
 func (r *KnowledgeBaseRepository) CreateKBRelease(ctx context.Context, release *domain.KBRelease) error {
-	return r.CreateKBReleaseWithNavs(ctx, release, nil)
+	_, err := r.PublishRelease(ctx, release, nil, nil)
+	return err
 }
 
-// CreateKBReleaseWithNavs creates a release with every published node and
-// the navs of domain.PlanNavRelease (ticked nil = all as they are now).
-func (r *KnowledgeBaseRepository) CreateKBReleaseWithNavs(ctx context.Context, release *domain.KBRelease, ticked []string) error {
+// PublishRelease publishes the drafts of nodeIDs and creates a release with
+// every published node and the navs of domain.PlanNavRelease (ticked nil =
+// all as they are now, else they must pass checkReleaseNavsTx). It returns
+// the ids of the new node versions, for the caller to have them indexed.
+//
+// It is one transaction: a version that no release has would still be
+// indexed, and search and answers would show what the site does not.
+func (r *KnowledgeBaseRepository) PublishRelease(ctx context.Context, release *domain.KBRelease, ticked, nodeIDs []string) ([]string, error) {
+	var versionIDs []string
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// one release at a time: what stays as it is comes from the previous
-		// one, which must be the one this release follows
+		// one, which must be the one this release follows; and no node moves
+		// to another nav once the navs are checked
 		if err := lockNodeTreeTx(tx, release.KBID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+		if ticked != nil {
+			if err := checkReleaseNavsTx(tx, release.KBID, ticked, nodeIDs); err != nil {
+				return err
+			}
+		}
+		if len(nodeIDs) > 0 {
+			var err error
+			versionIDs, err = createNodeReleasesTx(tx, release.KBID, release.PublisherId, nodeIDs)
+			if err != nil {
+				return fmt.Errorf("publish nodes: %w", err)
+			}
 		}
 		prev, prevNavs, err := latestReleaseTx(tx, release.KBID)
 		if err != nil {
@@ -823,9 +843,9 @@ func (r *KnowledgeBaseRepository) CreateKBReleaseWithNavs(ctx context.Context, r
 
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return versionIDs, nil
 }
 
 func (r *KnowledgeBaseRepository) GetKBReleaseList(ctx context.Context, kbID string, offset, limit int) (int64, []domain.KBReleaseListItemResp, error) {

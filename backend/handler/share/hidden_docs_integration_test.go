@@ -3,8 +3,6 @@
 package share
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,13 +13,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/domain"
-	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
-	mqrepo "github.com/chaitin/panda-wiki/repo/mq"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
-	"github.com/chaitin/panda-wiki/usecase"
 )
 
 // different in every answer: the trace id of an error, and the id and time of
@@ -85,13 +79,8 @@ func TestIntegrationFileAccessReleaseNavs(t *testing.T) {
 		for i, l := range labels {
 			ids[i] = env.node[l]
 		}
-		if err := env.kbs.CheckReleaseNavs(env.ctx, kb.ID, ticked, ids); err != nil {
-			return err
-		}
-		_, err := env.nodes.CreateNodeReleases(env.ctx, kb.ID, env.users[consoleDoc], ids)
-		env.must(err)
-		env.must(env.kbs.CreateKBReleaseWithNavs(env.ctx, &domain.KBRelease{ID: uuid.NewString(), KBID: kb.ID, Tag: "v", Message: "m", CreatedAt: time.Now()}, ticked))
-		return nil
+		_, err := env.kbs.PublishRelease(env.ctx, &domain.KBRelease{ID: uuid.NewString(), KBID: kb.ID, Tag: "v", Message: "m", PublisherId: env.users[consoleDoc]}, ticked, ids)
+		return err
 	}
 	// refusals are reused for 2 seconds
 	settle := func() { time.Sleep(2500 * time.Millisecond) }
@@ -127,8 +116,8 @@ func TestIntegrationFileAccessReleaseNavs(t *testing.T) {
 	if err := release([]string{}, "N"); !errors.As(err, &refused) {
 		t.Fatalf("a document of an unreleased nav published: %v", err)
 	}
-	// published, but its release failed halfway; the next one leaves the
-	// nav out again
+	// published, but its release failed halfway, as it could before they
+	// were one transaction; the next one leaves the nav out again
 	_, err = env.nodes.CreateNodeReleases(env.ctx, kb.ID, env.users[consoleDoc], []string{id})
 	env.must(err)
 	check("release failed halfway", []string{onD, onFD}, []string{laterD, onN})
@@ -251,24 +240,12 @@ func TestIntegrationHiddenLooksMissing(t *testing.T) {
 	}
 }
 
-// vectorQueue is a message queue that keeps what is sent to index documents.
-type vectorQueue struct {
-	requests []domain.NodeReleaseVectorRequest
-}
-
-func (q *vectorQueue) Produce(_ context.Context, _, _ string, value []byte) error {
-	var r domain.NodeReleaseVectorRequest
-	if err := json.Unmarshal(value, &r); err != nil {
-		return err
-	}
-	q.requests = append(q.requests, r)
-	return nil
-}
-
-// A release that fails halfway leaves the version made of a new document in
-// the retrieval index, but the document is in no release: until one has it,
-// neither answers nor search results use it, exactly as if it did not
-// exist, and earlier answers built on it are hidden.
+// Before publishing became one transaction, a release that failed halfway
+// left the version made of a new document in the retrieval index, but in no
+// release: until one has it, neither answers nor search results use it,
+// exactly as if it did not exist, and earlier answers built on it are
+// hidden. (That a failed release leaves nothing now: see
+// TestIntegrationFailedReleaseChangesNothing of handler/mq.)
 func TestIntegrationHalfReleasedNotAnswered(t *testing.T) {
 	env := newFileEnv(t)
 	kb := env.k1
@@ -281,31 +258,15 @@ func TestIntegrationHalfReleasedNotAnswered(t *testing.T) {
 	env.must(env.db.Model(&domain.Node{}).Where("id = ?", id).Update("permissions", perms(pOpen, pOpen, pOpen)).Error)
 	env.draft(kb, "N")
 
-	// writing the release fails when the new version is on its way to the
-	// index
-	queue := &vectorQueue{}
-	kbUC, err := usecase.NewKnowledgeBaseUsecase(env.kbs, env.nodes, pgrepo.NewNavRepository(env.db, env.logger), mqrepo.NewRAGRepository(queue),
-		pgrepo.NewUserRepository(env.db, env.logger), env.rag, cacherepo.NewKBRepo(env.rdb), env.logger, env.cfg)
-	env.must(err)
-	release := func(ticked []string, nodeIDs ...string) error {
-		_, err := kbUC.CreateKBRelease(env.ctx, &domain.CreateKBReleaseReq{KBID: kb.ID, Message: "m", Tag: "v", NodeIDs: nodeIDs, NavIDs: ticked}, env.users[consoleDoc])
+	release := func(ticked []string) error {
+		_, err := env.kbs.PublishRelease(env.ctx, &domain.KBRelease{ID: uuid.NewString(), KBID: kb.ID, Tag: "v", Message: "m", PublisherId: env.users[consoleDoc]}, ticked, nil)
 		return err
 	}
-	const hook = "it:broken_release"
-	broken := errors.New("the database is gone")
-	env.must(env.db.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
-		if tx.Statement.Table == "kb_releases" {
-			_ = tx.AddError(broken)
-		}
-	}))
-	err = release([]string{nav.ID}, id)
-	env.must(env.db.Callback().Create().Remove(hook))
-	if !errors.Is(err, broken) || len(queue.requests) != 1 {
-		t.Fatalf("release: %v, %d documents to index", err, len(queue.requests))
-	}
-	// what the consumer does with it
+	// a version, indexed by the consumer, but no release
+	versions, err := env.nodes.CreateNodeReleases(env.ctx, kb.ID, env.users[consoleDoc], []string{id})
+	env.must(err)
 	docID := "doc-" + id
-	env.must(env.nodes.UpdateNodeReleaseDocID(env.ctx, queue.requests[0].NodeReleaseID, docID))
+	env.must(env.nodes.UpdateNodeReleaseDocID(env.ctx, versions[0], docID))
 	env.must(env.nodes.UpdateNodeDocID(env.ctx, id, docID))
 	env.rag.mu.Lock()
 	env.rag.docs[kb.DatasetID] = append(env.rag.docs[kb.DatasetID], &domain.NodeContentChunk{

@@ -206,7 +206,7 @@ func TestIntegrationAccessDetailReadsOnce(t *testing.T) {
 			grants++
 		}
 		if strings.Contains(q, "kb_release_node_releases") && strings.Contains(q, "node_releases.parent_id") &&
-			!strings.Contains(q, "kb_release_node_releases.node_id IN") {
+			!strings.Contains(q, "node_releases.node_id IN") {
 			walks++
 		}
 	}

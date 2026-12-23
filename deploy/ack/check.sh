@@ -9,12 +9,19 @@ trap 'rm -rf "$work"' EXIT
 
 fail() { echo "FAIL [$1]: $2" >&2; exit 1; }
 
+# all of TRUSTED_PROXY_CIDRS in file $1: however it is quoted, with spaces
+# after the commas (the backend skips them) or folded over several lines
+proxies() {
+  awk '/^  TRUSTED_PROXY_CIDRS:/{on=1; sub(/^[^:]*:/, ""); print; next} !/^    /{on=0} on' "$1" \
+    | sed 's/ #.*//' | tr -d "\"' \n"
+}
+
 # README, comments and this script show example values, never those of the
 # environment the manifests are filled in for
 awk '/^ *- host:/{print $3}' "$here/ingress.yaml" | sed -E 's/^[^.]+\.(.+\..+)$/\1/' > "$work/own"
-{ awk -F'"' '/^  TRUSTED_PROXY_CIDRS:/{print $2}' "$here/configmap.yaml" | tr ',' '\n'
+{ proxies "$here/configmap.yaml" | tr ',' '\n'; echo
   grep -oE 'cidr: *[0-9.]+' "$here/networkpolicy.yaml" | sed 's/cidr: *//'
-} | awk -F. '{print; print $1"."$2".*"}' >> "$work/own"
+} | awk -F. 'NF > 1 {print; print $1"."$2".*"}' >> "$work/own"
 grep -vE '(^|\.)example\.(com|org|net)$|^(192\.0\.2|198\.51\.100|203\.0\.113)\.|^(192\.0|198\.51|203\.0)\.\*$|^0\.0\.' "$work/own" | sort -u > "$work/own.real" || true
 { cat "$here/README.md" "$here/check.sh"
   find "$here" -name '*.yaml' -exec grep -hoE '(^|[[:space:]])#.*' {} +
@@ -44,7 +51,7 @@ for variant in base redis; do
   # /share requests through the admin console never carry a client-chosen
   # knowledge base (both /share locations clear X-KB-ID)
   [ "$(grep -c 'proxy_set_header X-KB-ID "";' "$out")" = 2 ] || fail "$variant" "admin nginx must clear X-KB-ID on /share"
-  tp=$(awk '/TRUSTED_PROXY_CIDRS:/{print $2}' "$out")
+  tp=$(proxies "$out")
   [ -n "$tp" ] || fail "$variant" "TRUSTED_PROXY_CIDRS empty"
   # single addresses only: a range would trust pods or nodes as well
   case "${tp//\/32/}" in */*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses: $tp";; esac

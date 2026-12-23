@@ -67,6 +67,36 @@ func TestContributeRefusesNewResources(t *testing.T) {
 		"md youtube in a list": {true, "- :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\"} :::"},
 		"md unknown container": {true, ":::tip\ntext\n:::"},
 		"md spaced container":  {true, "::: warning 注意\ntext\n:::"},
+		// a blank line right after the name of a tag does not end it
+		"md blank line in a tag":  {true, "<iframe\n\nsrc=\"https://img.example.com/f\"></iframe>"},
+		"md tag over a fence":     {true, "<div\n\n```\n>\n<img src=\"https://img.example.com/a.png\">\n```"},
+		"md end tag over a fence": {true, "</div\n\n```\n>\n<img src=\"https://img.example.com/a.png\">\n```"},
+		"md tag in a quote":       {true, "\n> <iframe\n> src=\"https://img.example.com/f\"></iframe>"},
+		"md name and value apart": {true, "\n> <img src\n> =\n> \"https://img.example.com/a.png\">"},
+		"md cut before =":         {true, "1. a\n   <img src\n x=\"https://img.example.com/a.png\">"},
+		"md cut before a name":    {true, "1. a\n   <img alt=\"\"\n xsrc=\"https://img.example.com/a.png\">"},
+		"md download over lines":  {true, "<a\nhref=\"https://img.example.com/a.zip\"\ndownload>x</a>"},
+		// white space only the editor knows, a link that is none
+		"md vertical tab":         {true, "![x](\vhttps://img.example.com/a.png)"},
+		"md form feed":            {true, "![x](\fhttps://img.example.com/a.png)"},
+		"md no-break space":       {true, "![x](\u00a0https://img.example.com/a.png)"},
+		"md inline image is none": {true, "![r](" + contributeOldFile + " x)\n\n[r]: https://img.example.com/a.png"},
+		// fences in a list whose lines are cut or trimmed
+		"md fence of a formula":   {true, "a\n~~~$$\n<img src=\"https://img.example.com/a.png\">\n~~~"},
+		"md fence in no item":     {true, "a\n   10. b\n        ```\n        <img src=\"https://img.example.com/a.png\">\n\n        ```"},
+		"md item on no level":     {true, "   - 1. a\n    10. b\n\n        * `<img src=\"https://img.example.com/a.png\">`"},
+		"md item too deep":        {true, "- a\n        1) b\n\n        ~~~\n        <img src=\"https://img.example.com/a.png\">\n        ~~~"},
+		"md quote under a list":   {true, "- a\n  10. b\n> c\n> ```\n> <img src=\"https://img.example.com/a.png\">\n> ```"},
+		"md quote after a list":   {true, "- a\n> 例：\n>\n> ```html\n> <img src=\"https://img.example.com/a.png\">\n> ```"},
+		"md quote in an item":     {true, "- > 例：\n>\n> ```html\n> <img src=\"https://img.example.com/a.png\">\n> ```"},
+		"md first line moved":     {true, "1. a\n\n   - a\n        1) b\n\n        ~~~\n           <img src=\"https://img.example.com/a.png\">\n        ~~~"},
+		"md text left of a list":  {true, "- a\n  - b\nc\n    ```\n    <img src=\"https://img.example.com/a.png\">\n    ```"},
+		"md quote after text":     {true, "- a\nb\n> c\n> ```\n> <img src=\"https://img.example.com/a.png\">\n> ```"},
+		"md two marks, two texts": {true, "2. 1. a\n a\n\n   - a\n        1) b\n\n        ~~~\n           <img src=\"https://img.example.com/a.png\">\n        ~~~"},
+		"md two marks on a line":  {true, "2. 1. a\n\n   - a\n        1) b\n\n        ~~~\n           <img src=\"https://img.example.com/a.png\">\n        ~~~"},
+		"md fence cut off":        {true, "1. a\n   1. b\n   ```\n   <img src=\"https://img.example.com/a.png\">\n   ```"},
+		"md fence cut in a list":  {true, "1. a\n\n ```\n <img src=\"https://img.example.com/a.png\">\n ```"},
+		"md fences turned over":   {true, "1. a\n\n        ```\n        x\n        ```\n\n   ```\n   <img src=\"https://img.example.com/a.png\">\n   ```"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := base
@@ -121,12 +151,17 @@ func TestContributeAllowsCodeExamples(t *testing.T) {
 		"例：\n\n```html\n%s\n```\n", "例：\n```\n%s\n```", "~~~vue\n%s\n~~~", "1. a\n   ```\n   b\n   ```\n2. c\n\n```html\n%s\n```\n",
 		"````md\n```mermaid\ngraph TD\n```\n%s\n````", ":::details\n:::detailsContent\n\n用 `%s`\n\n:::\n:::",
 	}
-	nested := []string{
-		"1. a\n   - 用 `%s`", "- [ ] a `%s`", "- a\n\n  ```html\n  %s\n\n  x\n  ```\n- b", "1. a\n   ```\n   %s\n   ```\n2. b", ":::alert\n用 `%s`\n:::",
-	}
+	plain = append(plain,
+		"- a\n  - 写法是 `%s`", "1. a\n   - 用 `%s`", "1. a\n   1. 用 `%s`\n   2. b", "- [ ] a `%s`", "- [ ] a\n  - [x] b `%s`\n\n    c `%[1]s`", "- a\n\n  再用 `%s`", "- a\n    - b\n        - `%s`",
+		"- a\n\n  ```html\n  %s\n\n  x\n  ```\n- b", "1. a\n\n   ```html\n   %s\n   ```\n\n2. b", "1. a\n   ```\n   %s\n\n   b\n   ```\n2. b", "10. a\n\n    ```\n    %s\n    ```\n11. b",
+		"1. a\n\n    ```\n    %s\n    ```", "- a\n  - b\n\n    ```\n    %s\n    ```\n  - `%[1]s`", "- a\n  - b\n\n  ```\n  %s\n  ```", "1. a\n   - b\n\n     ```\n     %s\n     ```", "1. a\n\n   ```\n   b\n   ```\n\n   ~~~\n   %s\n   ~~~", "1. a\n   1. b\n      ```\n      %s\n      ```", "10. a\n    ```\n    %s\n    ```",
+		"> 例：\n>\n> ```html\n> %s\n> ```", "> ```\n> %s\n>\n> a\n> ```\n\nb", "> - a\n>\n>   ```\n>   %s\n>   ```\n> - `%[1]s`",
+		"参数 [可选]，写法是 `%s`", "a[0] 和 [文档](https://a.example/b) `%s`",
+	)
+	nested := []string{":::alert\n用 `%s`\n:::", "- a\n  > 用 `%s`"}
 	for _, code := range []string{
 		"<img>", "<iframe>", "<video>", "@click", `<a @click="go(1)" :style="{color: c}">`, "<img>、<iframe></iframe>",
-		`<img src="https://a.example/x.png">`, `<iframe src="https://a.example/"></iframe>`, `<p style="position: fixed">`, "![x](https://a.example/x.png)", ":::youtube {} :::",
+		`<img src="https://a.example/x.png">`, `<iframe src="https://a.example/"></iframe>`, `<script src="https://a.example/a.js"></script>`, `<img src={logo} />`, `<img :src="logo">`, `<p style="position: fixed">`, "![x](https://a.example/x.png)", ":::youtube {} :::",
 	} {
 		forms := plain
 		if !strings.ContainsAny(code, "/=!:") || strings.Contains(code, "@") {
@@ -181,7 +216,12 @@ func TestContributeFlowcharts(t *testing.T) {
 		"html code block":        {false, "", `<pre><code class="language-mermaid">graph TD</code></pre>`, false},
 		"html code block edited": {false, `<pre><code class="language-mermaid">graph TD</code></pre>`, `<pre><code class="language-mermaid">graph LR</code></pre>`, false},
 		// the editor cuts two characters off the closing line and reads on
-		"closing line cut off": {true, list, strings.TrimSuffix(list, "   ```\n") + " ```\n   C-->D\n   ```\n", false},
+		"closing line not known": {true, "1. a\n\n      ```mermaid\n      graph TD\n      ```\n", "1. a\n\n      ```mermaid\n      graph TD\n      ```\n   C-->D\n   ```\n", false},
+		"kept deep in a list":    {true, "- a\n  - b\n\n    ```mermaid\n    x\n    ```\n- c", "- 改\n  - 改\n\n    ```mermaid\n    x\n    ```\n- 改", true},
+		"lazy line deep in":      {true, "- a\n  - b\n\n    ```mermaid\n    x\n    ```\n- c", "- a\n  - b\n\n    ```mermaid\n    x\ny\n    ```\n- c", false},
+		"quote in a declaration": {true, "a\n\n> ```mermaid\n> x\n> ```\n", "<!x\n> ```mermaid\n> x\n> ```\n\ny", false},
+		"kept in a quote":        {true, "a\n\n> ```mermaid\n> x\n> ```\n", "改\n\n> ```mermaid\n> x\n> ```\n", true},
+		"closing line cut off":   {true, list, strings.TrimSuffix(list, "   ```\n") + " ```\n   C-->D\n   ```\n", false},
 	} {
 		why := contributeProblem(c.md, c.base, c.body)
 		if c.ok && why != "" || !c.ok && !strings.Contains(why, "投稿暂不支持新增或修改流程图，请在正文里用文字说明") {
@@ -220,6 +260,7 @@ func TestContributeMatchesEditor(t *testing.T) {
 	const ok = "https://ok.example/k.png"
 	// adjacent lines may be joined or cut differently
 	contains := func(source, code string) bool {
+		source, code = strings.ReplaceAll(source, "\t", "    "), strings.ReplaceAll(code, "\t", "    ")
 		for _, l := range strings.Split(code, "\n") {
 			_, after, found := strings.Cut(source, strings.TrimSpace(l))
 			if !found {
@@ -229,7 +270,7 @@ func TestContributeMatchesEditor(t *testing.T) {
 		}
 		return true
 	}
-	loading, drawing, accepted, wrong := 0, 0, 0, 0
+	loading, drawing, accepted, plain, wrong := 0, 0, 0, 0, 0
 	for _, r := range readRenderRows(t) {
 		var loads, draws []string
 		z := xhtml.NewTokenizer(strings.NewReader(r.DOM))
@@ -246,11 +287,14 @@ func TestContributeMatchesEditor(t *testing.T) {
 			}
 			loads = append(loads, attrs["src"], attrs["srcset"], attrs["poster"], attrs["data-url"])
 			if attrs["data-type"] == "flow" {
-				draws = append(draws, attrs["data-code"])
+				draws = append(draws, strings.TrimSuffix(attrs["data-code"], "</body"))
 			}
 		}
 		// (the editor ends a tag that is not finished with its own "</body>")
-		loads = slices.DeleteFunc(loads, func(a string) bool { return a == "" || strings.TrimSuffix(a, "</body") == ok })
+		loads = slices.DeleteFunc(loads, func(a string) bool {
+			a = strings.Trim(strings.TrimSuffix(a, "</body"), " \t\n\v\f")
+			return a == "" || a == ok
+		})
 		why := contributeProblem(true, "![]("+ok+")", r.MD)
 		refs := newContributeRefs(true, r.MD)
 		known := func(code string) bool {
@@ -271,6 +315,9 @@ func TestContributeMatchesEditor(t *testing.T) {
 		}
 		loading += min(len(loads), 1)
 		drawing += min(len(draws), 1)
+		if len(loads)+len(draws) == 0 {
+			plain++
+		}
 		if why == "" {
 			accepted++
 		}
@@ -281,6 +328,7 @@ func TestContributeMatchesEditor(t *testing.T) {
 	if loading < 1000 || drawing < 500 || accepted < 200 {
 		t.Errorf("too few samples of a kind: %d load something, %d draw a flowchart, %d are accepted", loading, drawing, accepted)
 	}
+	t.Logf("%d samples load something, %d draw a flowchart, %d do neither; %d are accepted", loading, drawing, plain, accepted)
 }
 
 // The editor copies some attributes into a style as they are: they may not
@@ -390,9 +438,14 @@ func TestContributePerformance(t *testing.T) {
 		"text": "普通文字 text ", "tags": "<b x>", "links": "[a](b) ", "percent": "%25", "entities": "&amp;", "files": "/static-file/a ",
 		"attributes": "<b x=1;>", "styles": "<b style=a:b;c:d>", "flowcharts": "- ```mermaid\n  style a b:c\n", "openers": "```mermaid\n",
 		"images": "![a", "references": "![a][b]", "definitions": "[a]: b\n", "fences": "```\na\n```\n\n", "code": "a `b` c\n", "lists": "- a `b`\n",
-		"list fences": "- a\n  ```\n  b\n  ```\n", "ordered": "1. ", "backticks": "`", "open tags": "<b ", "open tags on lines": "<b\n", "containers": ":::a\n", "blank lines": "\n",
+		"list fences": "- a\n  ```\n  b\n  ```\n", "ordered": "1. ", "backticks": "`", "open tags": "<b ", "open tags on lines": "<b\n", "names": "<b src\n", "values": "<b src=", "open values": "<b src=\"", "names of data": "<b data-", "classes": "<b class=mermaid ",
+		"downloads": "<b download href=a ", "deep flowcharts": "- a\n  - b\n\n    ```mermaid\n", "nested lists": "- a\n  1. b `c`\n\n     d\n", "quotes": "> a `b`\n", "containers": ":::a\n", "blank lines": "\n",
 	} {
-		body := strings.Repeat(unit, MCPMaxDocBytes/len(unit))
+		size := MCPMaxDocBytes
+		if raceSlowdown > 1 {
+			size /= 4 // the package has to finish in 10 minutes
+		}
+		body := strings.Repeat(unit, size/len(unit))
 		for _, md := range []bool{false, true} {
 			start := time.Now()
 			contributeProblem(md, "", body)

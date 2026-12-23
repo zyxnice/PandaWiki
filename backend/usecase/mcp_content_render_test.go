@@ -22,6 +22,8 @@ type mcpRenderRow struct {
 	DOM string `json:"dom"`
 	// Example: a code example that must stay writable
 	Example bool `json:"example"`
+	// Contribution: written for the check of contributions
+	Contribution bool `json:"contribution"`
 }
 
 // readRenderRows reads the samples. MCP_MARKDOWN_RENDER names another file
@@ -62,6 +64,9 @@ func TestMCPMarkdownMatchesEditor(t *testing.T) {
 	rows := readRenderRows(t)
 	escaped, examples, refused := 0, 0, 0
 	for _, r := range rows {
+		if r.Contribution {
+			continue // nothing harmful in it, only addresses a contribution may not add
+		}
 		got := CheckMCPContent(true, "", r.MD)
 		if len(got) > 0 {
 			refused++

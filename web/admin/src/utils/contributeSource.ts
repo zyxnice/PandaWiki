@@ -112,9 +112,10 @@ export function changedPart(text: string, other: string) {
 }
 
 // Addresses of other sites. Browsers take one or more "/" or "\" after the
-// name of the protocol, and none at all.
+// name of the protocol, and none at all. (The name is of limited length: a
+// long word would be read again from each of its letters.)
 const ADDRESS =
-  /(?:[a-z][a-z0-9+.-]*:)?[\\/]{2,}[^\s<>]+|(?:https?|wss?|ftp|file|data|blob|javascript|vbscript|mailto|tel|sms):[^\s<>]+|www\.[^\s<>]+/gi;
+  /(?:[a-z][a-z0-9+.-]{0,30}:)?[\\/]{2,}[^\s<>]+|(?:https?|wss?|ftp|file|data|blob|javascript|vbscript|mailto|tel|sms):[^\s<>]+|www\.[^\s<>]+/gi;
 
 /** the site an address leads to, '' when there is none */
 const siteOf = (address: string) => {
@@ -187,8 +188,14 @@ export function externalAddresses(source: string): Set<string> {
         const list =
           siteOf(whole) === siteOf(address) ? [address] : [address, whole];
         for (const a of list) {
-          // already listed as it was written in an outer layer
-          if (!own.some(seen => seen.includes(a))) own.push(a);
+          // already listed as it was written in an outer layer (long ones
+          // are only looked for as a whole, the search could take minutes)
+          if (
+            !own.some(
+              seen => seen === a || (a.length < 300 && seen.includes(a)),
+            )
+          )
+            own.push(a);
         }
       }
       const next = decode(text, entities);

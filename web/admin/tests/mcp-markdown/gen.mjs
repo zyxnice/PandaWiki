@@ -205,6 +205,11 @@ for (const p of payloads) {
   // line, so the payload stands between two blocks
   for (const o of ['$$x$$', '$$\nx\n$$', ':::alert\na\n:::'])
     samples.add(`${o}\`\`\`js\nfoo\n\`\`\`\n${p}\n\`\`\``);
+  // a formula begins on the line of the fence
+  samples.add(`a\n~~~$$\n${p}\n~~~`);
+  // a blank line right after the name of a tag does not end its block
+  for (const o of ['<div', '</div', '- <div', '> <div', 'a\n<iframe'])
+    samples.add(`${o}\n\n\`\`\`\n>\n${p}\n\`\`\``);
 }
 
 // 2. a construct opening before the code and closing inside it:
@@ -561,6 +566,7 @@ for (let i = 0; i < randomCount; i++) {
 //    they may not add, in code the editor may read differently, in tags,
 //    images and definitions over several lines, and flowcharts whose end is
 //    not where it seems. The Go test allows the address with "ok".
+const others = samples.size;
 const added = [
   '<img src="https://new.example/x.png">',
   '![x](https://new.example/y.png)',
@@ -594,6 +600,40 @@ for (const a of added) {
   samples.add(`<b>\`${a}\`</b>`);
   samples.add(`- \`\`\`html\n  ${a}\n  \`\`\`\n- b\n\n\`\`\`\n${a}\n\`\`\``);
 }
+// a list that starts after one character, and a tag that goes on over a blank
+// line or a fence
+samples.add(`（1. a\n\n \`\`\`\n ${added[0]}\n \`\`\``);
+for (const name of ['div', '/div', 'iframe', 'b']) {
+  samples.add(`<${name}\n\n\`\`\`\n>\n${added[0]}\n\`\`\``);
+  samples.add(`<${name}\n\n${added[0].slice(5)}`);
+}
+samples.add(
+  '<div\n\ndata-type="flow" data-code="graph TD&#10;X--&gt;Y"></div>',
+);
+samples.add('1. a\n   <img src\n x="https://new.example/x.png">');
+samples.add(
+  '![r](https://ok.example/k.png x)\n\n[r]: https://new.example/x.png',
+);
+// white space of every kind, line breaks and marks at every place of a tag
+// or an image
+const breaks = [
+  '\n',
+  '\n\n',
+  '\n> ',
+  '\n  ',
+  '\t',
+  '\v',
+  '\f',
+  '\u00a0',
+  '\ufeff',
+];
+for (const a of added.slice(0, 3)) {
+  for (const b of breaks) {
+    for (const at of [a.indexOf(' '), a.indexOf('src'), a.indexOf('http')]) {
+      if (at > 0) samples.add(a.slice(0, at) + b + a.slice(at).trimStart());
+    }
+  }
+}
 samples.add('<img src=https://new.example/x.png');
 samples.add('1. a\n   <img title=\n "x src=https://new.example/x.png" >');
 samples.add(
@@ -619,6 +659,7 @@ const words = [
   '&#96;',
   ':::details',
   'https://a.example/',
+  ...['<div\n\n', '</p\n\n', '[可选]', '[a]: x "\n\n', '1. ', '\n    '],
 ];
 const listMarks = ['- ', '* ', '1. ', '10. ', '1) ', '- [ ] ', '> ', '> 1. '];
 const indentOf = m =>
@@ -666,17 +707,32 @@ const tagParts = [
   ...['</b>', ' src=https://new.example/x.png', ' src="https://new.example/x"'],
   ...['src=https://ok.example/k.png', 'x', ' ', '\n', '\n ', '\n  ', '\n   '],
   ...['\n > ', '\n\n', '\n\n   ', '`', '<!--', '-->', '\\', '\t', '&quot;'],
+  ...['<iframe', '<div', '</iframe>', '</div>', 'src', '=', '/', '```', '\f'],
+  ...[' data-type=flow', ' data-code="graph TD"', ' data-code=x', ' download'],
+  ...[' href="https://new.example/a.zip"', '"https://new.example/x"', '\v'],
 ];
 const imageParts = [
   ...['![a', '![', '[b', ']', '](', '](', ')', '(https://new.example/x.png)'],
   ...['](https://new.example/x.png)', '](https://ok.example/k.png)', ' '],
   ...['<https://new.example/x.png>', '\n', '\n ', '\n   ', '\\', '\\]', '`'],
   ...['"t"', '[r]', '\n\n[r]: https://new.example/x.png', '<b>', '!', '\n- '],
+  ...['\v', '\f', '\u00a0', '\u3000', '\t', '](\v', 'x', '\n\n', '&#11;'],
 ];
+// a tag or image with something put in at random places
+const mutated = () => {
+  let s = pick(added);
+  for (let k = 1 + rand(3); k > 0; k--) {
+    const at = rand(s.length + 1);
+    s =
+      s.slice(0, at) + pick([...breaks, ...breaks, ...tagParts]) + s.slice(at);
+  }
+  return s;
+};
 const flowStarts = [
   ...['', '', '- a\n  ', '1. a\n   ', '1. a\n\n   ', '- [ ] a\n  ', '> ', '- '],
   ...['   ', '$$x$$', 'a\n', '1. a\n   1. b\n      ', ':::details\n', '```\n'],
   ...['<div>\n\n', '> 1. a\n>    ', '\t', '<!-- a\n', '1. a\n  '],
+  ...['1. a\n\n      ', '- a\n  1. b\n\n       ', '- a\n  - b\n    ', '<!x\n>'],
 ];
 const flowEnds = [
   ...['```', '```', '```', ' ```', '   ```', '    ```', '````', '~~~', '``'],
@@ -702,11 +758,102 @@ const flowchart = () => {
   if (rand(2)) lines.push((rand(2) ? ind : '') + pick(flowEnds));
   return lines.join('\n');
 };
+// code in lists and quotes, near the border between code and text: shapes
+// that are code and shapes that were taken for it, changed at a few places
+// (@@: what a contribution may not add)
+const shapes = [
+  '- a\n  - 写法是 `@@`',
+  '1. a\n   1. 用 `@@`\n   2. b',
+  '- [ ] a `@@`\n\n  `@@`\n  - [x] b `@@`',
+  '- a\n    - b\n        - `@@`',
+  '2. 1. a\n a\n\n   - a\n        1) b\n\n        ~~~\n           @@\n        ~~~',
+  '- a\n\n  ```html\n  @@\n\n  x\n  ```\n- b',
+  '1. a\n\n   ```html\n   @@\n   ```\n\n2. b',
+  '1. a\n   ```\n   @@\n\n   b\n   ```\n2. b',
+  '1. a\n   1. b\n      ```\n      @@\n      ```\n2. c',
+  '10. a\n    ```\n    @@\n    ```\nb\n    - c `@@`',
+  '10. a\n    - b\n      - c `@@`\n\n        ```\n        @@\n        ```',
+  '- a\n  - b\n\n    ```\n    @@\n    ```\n  - `@@`',
+  '1. a\n\n   ```\n   b\n   ```\n\n   ~~~\n   @@\n   ~~~',
+  '- [ ] a\n      - b\n        1. c `@@`\n\n           ```\n           @@\n           ```',
+  '1. a\n\n   b\n\n   - c\n\n     d `@@`\n2. e',
+  '> 例：\n>\n> ```html\n> @@\n> ```',
+  '> ```\n> @@\n>\n> a\n> ```\n\nb',
+  '> - a\n>\n>   ```\n>   @@\n>   ```\n> - `@@`',
+  '> 1. a\n>    - `@@`\n>\n>    b `@@`',
+  '例：\n> `@@`\n\n- a\n\n> - b\n>   1. c\n>\n>      `@@`',
+  ':::details\n- a `@@`\n\n  ```\n  @@\n  ```\n:::',
+  '   - 1. a\n    10. b\n\n        * `@@`',
+  '- a\n        1) b\n\n        ~~~\n        @@\n        x\n        ~~~',
+  '1. a\n\n   - a\n        1) b\n\n        ~~~\n           @@\n        x\n        ~~~',
+  '- a\n  10. b\n> c\n> ```\n> @@\n> ```',
+  '- > 例：\n>\n> ```html\n> @@\n> ```',
+  '> 例：\n- a\n>\n> ```html\n> @@\n> ```',
+  'a\n   10. b\n        ```\n        @@\n\n        ```',
+  '1. a\n   1. b\n   ```\n   @@\n   ```',
+  '1. a\n\n        ```\n        x\n        ```\n\n   ```\n   @@\n   ```',
+];
+for (const s of shapes)
+  for (const a of added) samples.add(s.replaceAll('@@', a));
+const nearMarks = [
+  ...listMarks,
+  '2. ',
+  '- 1. ',
+  '1. - ',
+  '-   ',
+  '1.\t',
+  '（1. ',
+];
+const near = () => {
+  let lines = pick(shapes).split('\n');
+  if (rand(3) === 0) {
+    // all of it in one more item or quote
+    const mark = pick(nearMarks);
+    const ind = mark.startsWith('>')
+      ? mark
+      : ' '.repeat(Math.max(1, mark.length + pick([0, 0, 0, -1, 1])));
+    const head = rand(2) ? [mark + 'a'] : [mark + lines.shift()];
+    lines = [...head, ...lines.map(l => ind + l)];
+  }
+  for (let k = 1 + rand(4); k > 0; k--) {
+    const at = rand(lines.length);
+    const mark = pick(nearMarks);
+    const change = rand(7);
+    if (change === 0) lines[at] = ' '.repeat(1 + rand(3)) + lines[at];
+    if (change === 1) lines[at] = lines[at].replace(/^ {1,2}/, '');
+    if (change === 2) lines[at] = lines[at].replace(/^ */, '$&' + mark);
+    if (change === 3)
+      lines[at] = lines[at].replace(/^( *)(?:[-*]|\d+[.)])\s/, '$1' + mark);
+    if (change === 4)
+      lines.splice(at, 0, pick(['', '', '>', '  ', 'a', '   a', '  `x`']));
+    if (change === 5)
+      lines.splice(
+        at,
+        0,
+        ...pick(shapes)
+          .split('\n')
+          .slice(0, 1 + rand(6)),
+      );
+    if (change === 6)
+      for (let j = at, to = at + rand(5); j <= to && j < lines.length; j++)
+        lines[j] = pick(['> ', ' ', '  ', '   ']) + lines[j];
+  }
+  const text = lines.join('\n');
+  return (rand(3) ? text : text.replace(/```.*/, '```mermaid')).replaceAll(
+    '@@',
+    () => pick([...added, 'x', 'A-->B']),
+  );
+};
 for (let i = 0; i < randomCount; i++) {
   samples.add(contributed());
+  samples.add(near());
+  samples.add(near());
   samples.add(
-    pick(['', '1. a\n   ', '- a\n  ']) + '<img ' + some(12, tagParts),
+    pick(['', '1. a\n   ', '- a\n  ']) +
+      pick(['<img ', '<img', '<iframe', '<div']) +
+      some(12, tagParts),
   );
+  samples.add(pick(['', '> ', '1. a\n   ', '- a\n  ', 'a\n\n']) + mutated());
   samples.add(pick(['', '1. a\n   ', '- a\n  ']) + '![' + some(12, imageParts));
   samples.add(flowchart());
 }
@@ -729,7 +876,10 @@ for (let i = 0; i < list.length; i += 2000) {
 }
 await browser.close();
 const exampleSet = new Set(examples);
-for (const r of rows) if (exampleSet.has(r.md)) r.example = true;
+for (const [i, r] of rows.entries()) {
+  if (exampleSet.has(r.md)) r.example = true;
+  if (i >= others) r.contribution = true;
+}
 // one sample per line, gzipped (the JSON is several MB)
 const json = `{"generator":"web/admin/tests/mcp-markdown/gen.mjs","rows":[\n${rows.map(r => JSON.stringify(r)).join(',\n')}\n]}\n`;
 writeFileSync(out, gzipSync(json, { level: 9 }));

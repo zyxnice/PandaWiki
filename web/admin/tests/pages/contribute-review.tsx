@@ -276,6 +276,24 @@ const active = () => {
     newAddresses('', 'https://a.example/'.repeat(55_000));
     newAddresses('', '%2525&amp;'.repeat(100_000));
     out.addressesMs = performance.now() - started;
+    // one long word: read once, not again from each of its characters
+    const words = ['a', 'a.', 'a+b', '%25', '&#', '="', '//a', '\\u{'].map(
+      unit => unit.repeat(200_000 / unit.length),
+    );
+    words.push('\\'.repeat(100_000) + '"'.repeat(100_000));
+    out.words = [];
+    for (const word of words) {
+      started = performance.now();
+      newAddresses('', word);
+      (out.words as unknown[]).push({
+        word: word.slice(0, 4),
+        ms: performance.now() - started,
+      });
+    }
+    started = performance.now();
+    const word = await show({ content: `<p>${'a'.repeat(1 << 20)}</p>` });
+    out.wordMs = performance.now() - started;
+    await word.done();
 
     // addresses of other sites, however they are written
     const written: Record<string, string> = {

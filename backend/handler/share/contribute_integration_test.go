@@ -312,8 +312,25 @@ func TestIntegrationContributeContent(t *testing.T) {
 	env.refused("long title", env.send(env.k0.ID, "", add), "标题最多")
 	add.Name = " "
 	env.refused("no title", env.send(env.k0.ID, "", add), "标题不能为空")
+	doc := func(body string) v1.SubmitContributeReq {
+		return v1.SubmitContributeReq{Type: consts.ContributeTypeAdd, Name: "新文档", Content: body, ContentType: "md"}
+	}
+	for what, c := range map[string]struct{ body, want string }{
+		"page in a tag with a blank line":      {"<iframe\n\nsrc=\"https://img.example.com/f\"></iframe>", "请删除：https://img.example.com/f"},
+		"flowchart in a tag with a blank line": {"<div\n\ndata-type=\"flow\" data-code=\"graph TD;A--&gt;B\"></div>", "投稿暂不支持新增或修改流程图，请在正文里用文字说明"},
+		"image after a vertical tab":           {"![x](\vhttps://img.example.com/a.png)", "特殊写法的图片"},
+	} {
+		env.refused(what, env.send(env.k0.ID, "", doc(c.body)), c.want)
+	}
 	if n := env.count(); n != 0 {
 		t.Fatalf("%d contributions stored by refused submissions", n)
+	}
+	for what, body := range map[string]string{
+		"code in a numbered list": "1. 写：\n\n   ```html\n   <img src=\"https://img.example.com/a.png\">\n   ```\n2. 保存",
+		"code in a nested list":   "- 标签\n  - 图片写成 `<img src=\"https://img.example.com/a.png\">`",
+		"code in a quote":         "> 例：\n>\n> ```html\n> <iframe src=\"https://img.example.com/f\"></iframe>\n> ```",
+	} {
+		env.accepted(what, env.send(env.k0.ID, "", doc(body)))
 	}
 	env.accepted("text around the image", env.send(env.k0.ID, "", env.edit("D0", image+`<p>补充 <a href="https://example.com">链接</a></p>`)))
 }

@@ -200,6 +200,10 @@ test(
     assert.ok(out.huge.whole, 'a very long document is shown completely');
     assert.ok(out.huge.ms < 20_000, `very long document: ${out.huge.ms} ms`);
     assert.ok(out.addressesMs < 20_000, `addresses: ${out.addressesMs} ms`);
+    assert.equal(out.words.length, 9);
+    for (const { word, ms } of out.words)
+      assert.ok(ms < 3000, `a long word of ${word}: ${ms} ms`);
+    assert.ok(out.wordMs < 20_000, `one long word: ${out.wordMs} ms`);
 
     const found = out.addresses;
     assert.deepEqual(found.plain, [

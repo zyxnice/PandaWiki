@@ -350,7 +350,11 @@ func (u *ContributeUsecase) approveNew(ctx context.Context, req *v1.ContributeAu
 		if err != nil {
 			return "", err
 		}
-		if p := parents[req.ParentID]; p != nil && p.NavID != "" {
+		p := parents[req.ParentID]
+		if p == nil {
+			return "", domain.ErrInvalidParentNode
+		}
+		if p.NavID != "" {
 			navID = p.NavID
 		}
 	}

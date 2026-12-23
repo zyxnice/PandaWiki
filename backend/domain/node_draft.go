@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -36,7 +37,7 @@ func NodeDraftVersion(name, content, contentType string) string {
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
-// NodeDraftSource is the kind of write that replaced a draft.
+// NodeDraftSource is the kind of write that wrote or replaced a draft.
 type NodeDraftSource string
 
 const (
@@ -46,6 +47,10 @@ const (
 	NodeDraftSourceMCP NodeDraftSource = "mcp"
 	// NodeDraftSourceRestore: a draft snapshot was restored
 	NodeDraftSourceRestore NodeDraftSource = "restore"
+	// NodeDraftSourceImport: the document was created with a body in the
+	// admin console (imported files and pages). Only the source of a draft's
+	// content, never of a write that replaces one.
+	NodeDraftSourceImport NodeDraftSource = "import"
 )
 
 func (s NodeDraftSource) Valid() bool {
@@ -89,9 +94,10 @@ type NodeDraftSnapshot struct {
 	// Version: NodeDraftVersion of the replaced draft
 	Version string `json:"version"`
 	// EditorID, EditedAt: who last changed the title or body of the
-	// replaced draft (NodeDraftContentEditor; "" when not known) and when it
-	// was last written (nodes.updated_at at the time); EditedAt is nil when
-	// unknown
+	// replaced draft and when (NodeDraftAuthorOf); "" / nil when not
+	// recorded. In rows written by older versions EditedAt is the last write
+	// of the document of any kind (nodes.updated_at at the time), which is not
+	// earlier; NodeDraftStamp.Timed tells the two apart.
 	EditorID string     `json:"editor_id"`
 	EditedAt *time.Time `json:"edited_at"`
 	// Source, OperatorID: the write that replaced it and who made it
@@ -107,15 +113,24 @@ func (NodeDraftSnapshot) TableName() string {
 
 // NodeDraftSnapshotListItem is a snapshot without its body.
 type NodeDraftSnapshotListItem struct {
-	ID              int64           `json:"id"`
-	NodeID          string          `json:"node_id"`
-	Name            string          `json:"name"`
-	ContentType     string          `json:"content_type"`
-	ContentSize     int64           `json:"content_size"` // bytes
-	Version         string          `json:"version"`
-	EditorID        string          `json:"editor_id"`
-	EditorAccount   string          `json:"editor_account"` // "" when the account no longer exists
-	EditedAt        *time.Time      `json:"edited_at"`
+	ID            int64  `json:"id"`
+	NodeID        string `json:"node_id"`
+	Name          string `json:"name"`
+	ContentType   string `json:"content_type"`
+	ContentSize   int64  `json:"content_size"` // bytes
+	Version       string `json:"version"`
+	EditorID      string `json:"editor_id"`
+	EditorAccount string `json:"editor_account"` // "" when the account no longer exists
+	// EditedAt: when this content was saved; null when not recorded
+	EditedAt *time.Time `json:"edited_at"`
+	// EditedBefore: a time this content was saved at the latest, in place of
+	// edited_at in records of older versions (they kept the document's last
+	// write of any kind, e.g. a publish); null otherwise
+	EditedBefore *time.Time `json:"edited_before" gorm:"-"`
+	// ContentSource: how EditorID wrote this content; "" when not recorded
+	ContentSource NodeDraftSource `json:"content_source" gorm:"-"`
+	// Source, OperatorID, OperatorAccount, CreatedAt: the write that
+	// replaced this content: how, by whom and when
 	Source          NodeDraftSource `json:"source"`
 	OperatorID      string          `json:"operator_id"`
 	OperatorAccount string          `json:"operator_account"` // "" when the account no longer exists
@@ -204,11 +219,12 @@ type NodeDraftConflict struct {
 	// CurrentVersion: the draft's version now
 	CurrentVersion string `json:"current_version"`
 	// EditorID, EditorAccount: who last changed the title or body
-	// (NodeDraftContentEditor); both "" when not known, the account also
-	// when it no longer exists
+	// (NodeDraftAuthorOf); both "" when not known, the account also when it
+	// no longer exists
 	EditorID      string `json:"editor_id"`
 	EditorAccount string `json:"editor_account"`
-	// UpdatedAt: when the node was last written (nodes.updated_at)
+	// UpdatedAt: when they did; when that was not recorded, when the node
+	// was last written (nodes.updated_at)
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -225,12 +241,14 @@ func (e *NodeDraftConflictError) Is(target error) bool { return target == ErrNod
 // NodeDraftSnapshotPolicy decides whether replacing a draft takes a
 // snapshot of it. last is the node's newest snapshot (nil when it has none).
 //
-// Every write that changes the title or body either takes a snapshot whose
-// operator is the writer, or continues the writer's own edit (the newest
-// snapshot was taken by the same person through the same source). So the
-// newest snapshot's operator is always the last person who changed the
-// draft's title or body (see NodeDraftContentEditor); nodes.editor_id is
-// not used, since summary and emoji saves rewrite it.
+// Once a node has a snapshot, every write that changes the title or body
+// either takes a snapshot whose operator is the writer, or continues the
+// writer's own edit (the newest snapshot was taken by the same person
+// through the same source). So the newest snapshot's operator and source
+// are always those of the last change of the draft's title or body. Who
+// wrote a draft that has no snapshot yet (a new document, or one whose
+// snapshots expired) is only in its NodeDraftStamp; see NodeDraftAuthorOf.
+// nodes.editor_id is not used, since summary and emoji saves rewrite it.
 //
 // A snapshot is taken unless:
 //   - the writer continues their own edit within NodeDraftSnapshotInterval
@@ -257,15 +275,132 @@ func NodeDraftSnapshotPolicy(cur NodeDraftSnapshotCandidate, w NodeDraftSnapshot
 	return now.Sub(last.CreatedAt) >= NodeDraftSnapshotInterval
 }
 
-// NodeDraftContentEditor is the user who last changed the title or body of
-// a draft: the operator of its newest snapshot (see NodeDraftSnapshotPolicy).
-// Without a snapshot it is not known ("", shown without a name):
-// nodes.editor_id may name someone who only changed the summary or icon.
-func NodeDraftContentEditor(last *NodeDraftSnapshot) string {
-	if last == nil {
-		return ""
+// NodeDraftStamp records in nodes.meta who last wrote the title or body of
+// the draft. Every write of them sets it in the same UPDATE; writes of
+// other fields (summary, emoji, position) leave it alone. It only counts
+// while Version is the version of the stored draft: versions of PandaWiki
+// that do not know the stamp write the draft without it.
+type NodeDraftStamp struct {
+	// Version: NodeDraftVersion of the draft the stamp is about
+	Version  string `json:"draft_version,omitempty"`
+	EditorID string `json:"draft_editor_id,omitempty"`
+	// Source: "" when not recorded
+	Source NodeDraftSource `json:"draft_source,omitempty"`
+	// EditedAt: time of the write (RFC 3339)
+	EditedAt string `json:"draft_edited_at,omitempty"`
+	// FirstSnapshotID, FirstSnapshotSource: the newest snapshot taken when
+	// the node had none, and how its content was written. Every other
+	// snapshot has that in the one before it (NodeDraftContentSource).
+	FirstSnapshotID     string          `json:"draft_first_snapshot_id,omitempty"`
+	FirstSnapshotSource NodeDraftSource `json:"draft_first_snapshot_source,omitempty"`
+	// TimedFrom, TimedTo: ids of the oldest and the newest snapshot of the
+	// last ones taken in a row with a stamp: their EditedAt is when their
+	// content was saved. In the others it is only known not to be earlier.
+	TimedFrom string `json:"draft_timed_from,omitempty"`
+	TimedTo   string `json:"draft_timed_to,omitempty"`
+	// RowTime: nodes.edit_time (RFC 3339) while the stamp is about the stored
+	// draft; every write that keeps the stamp and changes that column updates
+	// it, so another value there means a write without a stamp came later
+	RowTime string `json:"draft_row_time,omitempty"`
+}
+
+// NewNodeDraftStamp is the stamp of a draft written by userID through source
+// (without the fields about snapshots and the row).
+func NewNodeDraftStamp(version, userID string, source NodeDraftSource, now time.Time) NodeDraftStamp {
+	return NodeDraftStamp{Version: version, EditorID: userID, Source: source, EditedAt: now.UTC().Format(time.RFC3339Nano)}
+}
+
+// SnapshotTaken returns s, the stamp of the write that took snapshot id,
+// with the range of timed snapshots: that of prev, the stamp before,
+// continued when last, the snapshot before (nil: none), is its newest one.
+func (s NodeDraftStamp) SnapshotTaken(id int64, prev NodeDraftStamp, last *NodeDraftSnapshot) NodeDraftStamp {
+	s.TimedTo = strconv.FormatInt(id, 10)
+	s.TimedFrom = s.TimedTo
+	if last != nil && prev.TimedFrom != "" && prev.TimedTo == strconv.FormatInt(last.ID, 10) {
+		s.TimedFrom = prev.TimedFrom
 	}
-	return last.OperatorID
+	return s
+}
+
+// Timed reports whether EditedAt of the node's snapshot id is when its
+// content was saved (and not just a time that is not earlier).
+func (s NodeDraftStamp) Timed(id int64) bool {
+	from, err1 := strconv.ParseInt(s.TimedFrom, 10, 64)
+	to, err2 := strconv.ParseInt(s.TimedTo, 10, 64)
+	return err1 == nil && err2 == nil && from <= id && id <= to
+}
+
+// EditedTime is EditedAt as a local time (like the ones read from the
+// database), nil when not recorded.
+func (s NodeDraftStamp) EditedTime() *time.Time {
+	t, err := time.Parse(time.RFC3339Nano, s.EditedAt)
+	if err != nil {
+		return nil
+	}
+	t = t.Local()
+	return &t
+}
+
+// NodeDraftRowTime is RowTime for an edit_time.
+func NodeDraftRowTime(editTime time.Time) string { return editTime.Format(time.RFC3339Nano) }
+
+// NodeDraftEditedAt is when the title or body of a draft was last edited:
+// EditedAt of its stamp. Without a stamp, or when a version that does not
+// know it wrote the draft later, there is only editTime (nodes.edit_time):
+// when the document was created or, once published, last changed in any way.
+// (Such a write to a document that was never published leaves edit_time, and
+// so the time here, as it was.)
+func NodeDraftEditedAt(stamp NodeDraftStamp, editTime time.Time) time.Time {
+	t := stamp.EditedTime()
+	if t == nil {
+		return editTime
+	}
+	row, err := time.Parse(time.RFC3339Nano, stamp.RowTime)
+	// the column has no time zone on PostgreSQL: the same clock reading
+	const clock = "2006-01-02T15:04:05.999999"
+	if err != nil || (!row.Equal(editTime) && row.Format(clock) != editTime.Format(clock)) {
+		return editTime
+	}
+	return *t
+}
+
+// NodeDraftAuthor is who last changed the title or body of a draft, how and
+// when; "" / nil for what was not recorded.
+type NodeDraftAuthor struct {
+	EditorID string
+	Source   NodeDraftSource
+	EditedAt *time.Time
+}
+
+// NodeDraftAuthorOf is the author of the draft with version version: the
+// stamp when it is about that draft and agrees with the node's newest
+// snapshot (last, nil when it has none), otherwise the operator of that
+// snapshot (see NodeDraftSnapshotPolicy; the time is then not known). Never
+// a guess: nodes.editor_id and nodes.updated_at may be of a summary, icon or
+// publish.
+func NodeDraftAuthorOf(stamp NodeDraftStamp, version string, last *NodeDraftSnapshot) NodeDraftAuthor {
+	if stamp.EditorID != "" && stamp.Version == version &&
+		(last == nil || (last.OperatorID == stamp.EditorID && last.Source == stamp.Source)) {
+		return NodeDraftAuthor{EditorID: stamp.EditorID, Source: stamp.Source, EditedAt: stamp.EditedTime()}
+	}
+	if last != nil {
+		return NodeDraftAuthor{EditorID: last.OperatorID, Source: last.Source}
+	}
+	return NodeDraftAuthor{}
+}
+
+// NodeDraftContentSource is how the content of snapshot s was written: the
+// source of the write that took the snapshot before it (prev, nil when it
+// is gone or never was), or, for the first one, what the node's stamp
+// recorded. "" when not known.
+func NodeDraftContentSource(s, prev *NodeDraftSnapshotListItem, stamp NodeDraftStamp) NodeDraftSource {
+	if stamp.FirstSnapshotID == strconv.FormatInt(s.ID, 10) {
+		return stamp.FirstSnapshotSource
+	}
+	if prev != nil && prev.OperatorID != "" && prev.OperatorID == s.EditorID {
+		return prev.Source
+	}
+	return ""
 }
 
 // NodeDraftSnapshotCandidate is the draft about to be replaced.

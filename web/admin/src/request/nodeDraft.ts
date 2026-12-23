@@ -24,7 +24,10 @@ export type DraftConflict = {
   editor_id: string;
   /** last editor's account, '' when the account no longer exists */
   editor_account: string;
-  /** when the document was last written (ISO time) */
+  /**
+   * when the editor wrote it; when that was not recorded, when the document
+   * was last written (ISO time)
+   */
   updated_at: string;
 };
 
@@ -116,7 +119,10 @@ export const getStoredNodeDraft = async (target: {
   };
 };
 
+/** the kind of write that replaced a draft */
 export type DraftSnapshotSource = 'admin' | 'mcp' | 'restore';
+/** the kind of write that wrote a draft; '' when not recorded */
+export type DraftContentSource = DraftSnapshotSource | 'import' | '';
 
 export type DraftSnapshotItem = {
   id: number;
@@ -127,10 +133,17 @@ export type DraftSnapshotItem = {
   /** body size in bytes */
   content_size: number;
   version: string;
-  /** who last wrote the kept draft, and when (null when unknown) */
+  /** who wrote the kept draft, when and how ('' / null when not recorded) */
   editor_id: string;
   editor_account: string;
   edited_at: string | null;
+  /**
+   * records of older versions, in place of edited_at: a time it was written
+   * at the latest (they kept the document's last write of any kind)
+   */
+  edited_before?: string | null;
+  /** missing in answers of an older backend */
+  content_source?: DraftContentSource;
   /** the write that replaced it: where from, by whom, when */
   source: DraftSnapshotSource;
   operator_id: string;
@@ -200,8 +213,12 @@ export const restoreDraftFromRelease = (body: {
     silentErrorCodes: [DRAFT_CONFLICT_CODE],
   });
 
-export const DRAFT_SOURCE_LABEL: Record<DraftSnapshotSource, string> = {
+export const DRAFT_SOURCE_LABEL: Record<
+  Exclude<DraftContentSource, ''>,
+  string
+> = {
   admin: '后台编辑',
   mcp: 'MCP',
   restore: '恢复',
+  import: '导入',
 };

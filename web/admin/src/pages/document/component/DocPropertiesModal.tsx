@@ -52,6 +52,7 @@ import {
   botGroupsWarning,
   inheritSources,
   isRestricted,
+  NO_GROUP_TEXT,
   permissionEditKey,
   permissionSummaryText,
   summaryRestricted,
@@ -529,7 +530,7 @@ const DocPropertiesModal = ({
               <TextField
                 {...params}
                 placeholder={placeholder}
-                helperText={groupChoiceHint(field.value)}
+                helperText={groupChoiceHint(field.value, NO_GROUP_TEXT[name])}
               />
             )}
           />

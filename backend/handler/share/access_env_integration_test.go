@@ -169,6 +169,8 @@ type fakeRAG struct {
 	docs map[string][]*domain.NodeContentChunk // dataset id -> chunks
 	// only: when set, only chunks of these node ids are retrieved
 	only map[string]bool
+	// stale: the index still has every document as answerable for everyone
+	stale bool
 	// groups: doc id -> answerable groups written to the index directly
 	groups map[string][]int
 	// asked: the question and the history (used to rewrite it) of the last
@@ -198,7 +200,7 @@ func (f *fakeRAG) retrieveOnly(nodeIDs ...string) {
 func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest) (string, []*domain.NodeContentChunk, error) {
 	f.mu.Lock()
 	chunks := f.docs[req.DatasetID]
-	only := f.only
+	only, stale := f.only, f.stale
 	var asked strings.Builder
 	for _, m := range req.HistoryMsgs {
 		fmt.Fprintf(&asked, "[%s] %s\n", m.Role, m.Content)
@@ -212,6 +214,10 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 			continue
 		}
 		if only != nil && !only[n.ID] {
+			continue
+		}
+		if stale {
+			out = append(out, c)
 			continue
 		}
 		// like the built-in retrieval (store/rag/builtin_authority.go):

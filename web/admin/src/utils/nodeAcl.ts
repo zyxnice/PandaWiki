@@ -226,6 +226,13 @@ const LEVEL_NAMES: Record<string, string> = {
 
 type GroupName = { name?: string };
 
+/** what a partial level without a user group means, by its group list */
+export const NO_GROUP_TEXT = {
+  visible_groups: '谁都不能看到',
+  visitable_groups: '谁都不能打开',
+  answerable_groups: '谁都不能问答',
+} as const;
+
 /** the permissions of a document or folder (GET /api/v1/node/permission) */
 export type PermissionSummary = {
   permissions?: PermissionEditBody['permissions'];
@@ -241,16 +248,16 @@ export type PermissionSummary = {
  */
 export function permissionSummaryText(perm?: PermissionSummary | null) {
   const p = perm ? perm.permissions || {} : {};
-  const level = (l: unknown, groups?: GroupName[]) => {
+  const level = (l: unknown, field: keyof typeof NO_GROUP_TEXT) => {
     const text = perm ? LEVEL_NAMES[String(l || '')] || '完全禁止' : '完全开放';
     if (!perm || l !== 'partial') return text;
-    const names = (groups || []).map(g => g.name).filter(Boolean);
-    return `${text}（${names.length ? names.join('、') : '未选用户组，谁都不能'}）`;
+    const names = (perm[field] || []).map(g => g.name).filter(Boolean);
+    return `${text}（${names.length ? names.join('、') : `未选用户组，${NO_GROUP_TEXT[field]}`}）`;
   };
-  return `导航内可见 ${level(p.visible, perm?.visible_groups)}，可被访问 ${level(
+  return `导航内可见 ${level(p.visible, 'visible_groups')}，可被访问 ${level(
     p.visitable,
-    perm?.visitable_groups,
-  )}，可被问答 ${level(p.answerable, perm?.answerable_groups)}`;
+    'visitable_groups',
+  )}，可被问答 ${level(p.answerable, 'answerable_groups')}`;
 }
 
 /** true when the permissions (null: the top level, open) are not all open */

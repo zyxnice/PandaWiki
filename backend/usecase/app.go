@@ -1098,15 +1098,16 @@ func (u *AppUsecase) GetRecommendNodesByIds(ctx context.Context, kbId string, no
 	return filterNodesByPermissions(nodes, e), nil
 }
 
-// GetRecommendNodesByNavIds returns the nodes of the navs navIds of kbId
-// that the visitor of e (created for kbId) may see.
+// GetRecommendNodesByNavIds returns the navs navIds of kbId as they are in
+// the live release (name, documents), with the nodes that the visitor of e
+// (created for kbId) may see. Navs that are not in it are left out.
 func (u *AppUsecase) GetRecommendNodesByNavIds(ctx context.Context, kbId string, navIds []string, e *NodeAccessEvaluator) ([]*domain.RecommendNodeListResp, error) {
 	// a visitor without the knowledge base's login sees no catalog names
 	if e.signedOut || len(navIds) == 0 {
 		return []*domain.RecommendNodeListResp{}, nil
 	}
 
-	navList, err := u.navRepo.GetListByIds(ctx, kbId, navIds)
+	navList, err := u.navRepo.GetReleaseList(ctx, kbId)
 	if err != nil {
 		return nil, err
 	}
@@ -1135,6 +1136,9 @@ func (u *AppUsecase) GetRecommendNodesByNavIds(ctx context.Context, kbId string,
 
 	recommendNodes := make([]*domain.RecommendNodeListResp, 0, len(navIds))
 	for _, navId := range navIds {
+		if _, ok := navMap[navId]; !ok {
+			continue
+		}
 		recommendNodes = append(recommendNodes, &domain.RecommendNodeListResp{
 			NavId:          navId,
 			NavName:        navMap[navId],

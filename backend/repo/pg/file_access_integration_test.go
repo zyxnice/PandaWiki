@@ -207,11 +207,21 @@ func TestIntegrationFileRefsFollowDraft(t *testing.T) {
 	must(t, err)
 	f.wantRefs(t, "restore", domain.FileRefDraft, id, domain.ExtractFileKeys(restored.Content)...)
 
+	// a published version, restored after the draft went on without its files
+	f.update(t, ctx, f.userA, id, imgs(a, c))
+	published, err := f.repo.CreateNodeReleases(ctx, f.kb, f.userA, []string{id})
+	must(t, err)
+	f.update(t, ctx, f.userA, id, imgs(b))
+	_, err = f.repo.RestoreNodeDraftFromRelease(ctx, &domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: id, ReleaseID: published[0], UserID: f.userA, BaseVersion: f.version(t, id)})
+	must(t, err)
+	f.wantRefs(t, "restored version", domain.FileRefDraft, id, a, c)
+
 	f.update(t, ctx, f.userA, id, "<p>none</p>")
 	f.wantRefs(t, "all removed", domain.FileRefDraft, id)
 
-	// a save that fails to register its files saves nothing
-	before := f.node(t, id)
+	// a save that fails to register its files saves nothing, also not who
+	// wrote the draft and when, nor a draft record
+	before, records := f.node(t, id), len(f.snaps(t, id))
 	const hook = "it_fail_file_refs"
 	must(t, f.db.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
 		if tx.Statement.Table == (domain.FileRef{}).TableName() {
@@ -220,10 +230,13 @@ func TestIntegrationFileRefsFollowDraft(t *testing.T) {
 	}))
 	t.Cleanup(func() { _ = f.db.Callback().Create().Remove(hook) })
 	content := imgs(c)
-	if _, err := f.repo.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: id, KBID: f.kb, Content: &content}, f.userA); err == nil {
+	if _, err := f.repo.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: id, KBID: f.kb, Content: &content}, f.userB); err == nil {
 		t.Error("save without registration must fail")
 	}
-	if _, err := f.repo.UpdateNodeDraft(ctx, &domain.NodeDraftWrite{KBID: f.kb, NodeID: id, UserID: f.userA, Source: domain.NodeDraftSourceMCP, BaseVersion: f.version(t, id), Content: &content}); err == nil {
+	if _, err := f.repo.RestoreNodeDraftFromRelease(ctx, &domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: id, ReleaseID: published[0], UserID: f.userB, BaseVersion: f.version(t, id)}); err == nil {
+		t.Error("restore without registration must fail")
+	}
+	if _, err := f.repo.UpdateNodeDraft(ctx, &domain.NodeDraftWrite{KBID: f.kb, NodeID: id, UserID: f.userB, Source: domain.NodeDraftSourceMCP, BaseVersion: f.version(t, id), Content: &content}); err == nil {
 		t.Error("draft write without registration must fail")
 	}
 	if _, err := f.repo.Create(ctx, &domain.CreateNodeReq{KBID: f.kb, NavId: f.nav, Name: "doc", Type: domain.NodeTypeDocument, Content: content, MaxNode: 1 << 20}, f.userA); err == nil {
@@ -231,6 +244,8 @@ func TestIntegrationFileRefsFollowDraft(t *testing.T) {
 	}
 	if after := f.node(t, id); after.Content != before.Content {
 		t.Errorf("content changed to %q although its files were not registered", after.Content)
+	} else if after.Meta != before.Meta || after.EditorId != before.EditorId || len(f.snaps(t, id)) != records {
+		t.Errorf("draft recorded as written although its files were not registered: %+v, was %+v", after.Meta, before.Meta)
 	}
 	var n int64
 	must(t, f.db.Model(&domain.Node{}).Where("kb_id = ? AND content = ?", f.kb, content).Count(&n).Error)

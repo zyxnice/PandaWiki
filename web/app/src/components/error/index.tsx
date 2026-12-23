@@ -6,25 +6,13 @@ import BlockImg from '@/assets/images/block.png';
 import { SxProps, Stack } from '@mui/material';
 import Image from 'next/image';
 import { useStore } from '@/provider';
+import { errorKey, errorTitle } from '@/utils/errorText';
 
-const CODE_MAP = {
-  40003: {
-    title: '无权限访问',
-    img: NoPermissionImg,
-  },
-  403: {
-    title: '当前网站已关闭访问',
-    img: BlockImg,
-  },
-  40004: {
-    title: '页面不存在',
-    img: NotFoundImg,
-  },
-};
-
-const DEFAULT_ERROR = {
-  title: '页面出错了',
-  img: ErrorPng,
+// 文字在 utils/errorText.ts，和标签页标题共用
+const CODE_IMG: Record<string, typeof ErrorPng> = {
+  40003: NoPermissionImg,
+  403: BlockImg,
+  40004: NotFoundImg,
 };
 
 export default function Error({
@@ -37,8 +25,10 @@ export default function Error({
   sx?: SxProps;
 }) {
   const { mobile } = useStore();
-  const errorInfo =
-    CODE_MAP[(error.code ?? error.message) as '40003'] || DEFAULT_ERROR;
+  const errorInfo = {
+    title: errorTitle(error),
+    img: CODE_IMG[errorKey(error)] || ErrorPng,
+  };
   return (
     <Stack
       flex={1}

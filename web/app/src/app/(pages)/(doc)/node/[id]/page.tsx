@@ -1,6 +1,7 @@
 import { getShareV1NodeDetail } from '@/request/ShareNode';
 import type { V1ShareNodeDetailResp } from '@/request/types';
 import { formatMeta } from '@/utils';
+import { errorTitle, PageError } from '@/utils/errorText';
 import Doc from '@/views/node';
 import { ResolvingMetadata } from 'next';
 
@@ -8,22 +9,19 @@ export interface PageProps {
   params: Promise<{ id: string }>;
 }
 
-const defaultNode = {
-  name: '无权访问',
-  meta: { summary: '无权访问' },
-};
-
 export async function generateMetadata(
   { params }: PageProps,
   parent: ResolvingMetadata,
 ) {
   const { id } = await params;
-  let node: { name?: string; meta?: { summary?: string } } = defaultNode;
+  let node: { name?: string; meta?: { summary?: string } } | undefined;
   try {
     const res = await getShareV1NodeDetail({ id, format: 'json' });
-    node = (res as V1ShareNodeDetailResp) ?? defaultNode;
-  } catch {
-    // 使用默认 node
+    node = (res as V1ShareNodeDetailResp) ?? undefined;
+  } catch (err) {
+    // 和页面上显示的错误说法一致
+    const title = errorTitle(err as PageError);
+    node = { name: title, meta: { summary: title } };
   }
   return await formatMeta(
     { title: node?.name, description: node?.meta?.summary },

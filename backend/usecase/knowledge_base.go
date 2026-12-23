@@ -237,6 +237,12 @@ func (u *KnowledgeBaseUsecase) DeleteKnowledgeBase(ctx context.Context, kbID str
 }
 
 func (u *KnowledgeBaseUsecase) CreateKBRelease(ctx context.Context, req *domain.CreateKBReleaseReq, userId string) (string, error) {
+	if req.NavIDs != nil {
+		// refuse before anything is published
+		if err := u.repo.CheckReleaseNavs(ctx, req.KBID, req.NavIDs, req.NodeIDs); err != nil {
+			return "", err
+		}
+	}
 	if len(req.NodeIDs) > 0 {
 		// create published nodes
 		releaseIDs, err := u.nodeRepo.CreateNodeReleases(ctx, req.KBID, userId, req.NodeIDs)
@@ -267,7 +273,7 @@ func (u *KnowledgeBaseUsecase) CreateKBRelease(ctx context.Context, req *domain.
 		PublisherId: userId,
 		CreatedAt:   time.Now(),
 	}
-	if err := u.repo.CreateKBRelease(ctx, release); err != nil {
+	if err := u.repo.CreateKBReleaseWithNavs(ctx, release, req.NavIDs); err != nil {
 		return "", fmt.Errorf("failed to create kb release: %w", err)
 	}
 

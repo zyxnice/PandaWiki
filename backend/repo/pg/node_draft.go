@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -62,57 +63,56 @@ func lockNodeForDraftTx(tx *gorm.DB, kbID, nodeID string) (*domain.Node, error) 
 	return &cur, nil
 }
 
+// draftWrite is a checked draft write: its result, and what the caller sets
+// in nodes.meta together with the draft (setDraftStamp).
+type draftWrite struct {
+	domain.NodeDraftWriteResult
+	// stamp: who wrote the new draft; nil when the draft does not change
+	stamp *domain.NodeDraftStamp
+	// stamped: the draft before the write is the one its stamp is about
+	stamped bool
+}
+
 // prepareDraftWriteTx checks the version of the locked draft cur against
 // the write and keeps a snapshot of cur when the write replaces it (per
-// domain.NodeDraftSnapshotPolicy). The caller then writes the draft.
-func (r *NodeRepository) prepareDraftWriteTx(tx *gorm.DB, cur *domain.Node, c draftChange) (*domain.NodeDraftWriteResult, error) {
+// domain.NodeDraftSnapshotPolicy). The caller then writes the draft and,
+// in the same UPDATE, its stamp (setDraftStamp).
+func (r *NodeRepository) prepareDraftWriteTx(tx *gorm.DB, cur *domain.Node, c draftChange) (*draftWrite, error) {
 	curVersion := domain.NodeDraftVersion(cur.Name, cur.Content, cur.Meta.ContentType)
 	newVersion := domain.NodeDraftVersion(c.name, c.content, c.contentType)
-	res := &domain.NodeDraftWriteResult{Version: newVersion, Changed: newVersion != curVersion}
+	res := &draftWrite{NodeDraftWriteResult: domain.NodeDraftWriteResult{Version: newVersion, Changed: newVersion != curVersion},
+		stamped: cur.Meta.Version == curVersion}
 	if !res.Changed && c.baseVersion == nil {
 		return res, nil
 	}
 
-	// the newest snapshot: who last changed the title or body (see
-	// domain.NodeDraftSnapshotPolicy), and the snapshot policy
-	var last []domain.NodeDraftSnapshot
-	if err := tx.Model(&domain.NodeDraftSnapshot{}).
-		Select("id, version, source, operator_id, created_at").
-		Where("node_id = ?", cur.ID).
-		Order("id DESC").
-		Limit(1).
-		Find(&last).Error; err != nil {
+	// the newest snapshot, for the snapshot policy and the author
+	lastSnap, err := lastDraftSnapshot(tx, cur.ID)
+	if err != nil {
 		return nil, err
 	}
-	var lastSnap *domain.NodeDraftSnapshot
-	if len(last) > 0 {
-		lastSnap = &last[0]
-	}
-	contentEditor := domain.NodeDraftContentEditor(lastSnap)
 
 	// a write that leaves the draft as it is never conflicts (e.g. a retry
 	// of a save whose response was lost, or a summary-only update)
 	if c.baseVersion != nil && *c.baseVersion != curVersion && (res.Changed || c.otherChanges) {
-		conflict := domain.NodeDraftConflict{CurrentVersion: curVersion, EditorID: contentEditor, UpdatedAt: cur.UpdatedAt}
-		if contentEditor != "" {
-			var accounts []string
-			if err := tx.Model(&domain.User{}).Where("id = ?", contentEditor).Limit(1).Pluck("account", &accounts).Error; err != nil {
-				return nil, err
-			}
-			if len(accounts) > 0 {
-				conflict.EditorAccount = accounts[0]
-			}
+		conflict, err := draftConflict(tx, cur, curVersion, lastSnap)
+		if err != nil {
+			return nil, err
 		}
-		return nil, &domain.NodeDraftConflictError{Conflict: conflict}
+		return nil, &domain.NodeDraftConflictError{Conflict: *conflict}
 	}
 	if nodeDraftCheckedHook != nil {
 		nodeDraftCheckedHook()
 	}
-	if !res.Changed || cur.Type == domain.NodeTypeFolder {
+	if !res.Changed {
 		return res, nil
 	}
 
 	now := time.Now()
+	res.stamp = lo.ToPtr(domain.NewNodeDraftStamp(newVersion, c.writer.UserID, c.writer.Source, now))
+	if cur.Type == domain.NodeTypeFolder {
+		return res, nil
+	}
 	candidate := domain.NodeDraftSnapshotCandidate{Version: curVersion, Name: cur.Name, Content: cur.Content}
 	writer := c.writer
 	writer.Name = c.name
@@ -120,6 +120,7 @@ func (r *NodeRepository) prepareDraftWriteTx(tx *gorm.DB, cur *domain.Node, c dr
 		return res, nil
 	}
 
+	author := domain.NodeDraftAuthorOf(cur.Meta.NodeDraftStamp, curVersion, lastSnap)
 	snap := &domain.NodeDraftSnapshot{
 		KBID:        cur.KBID,
 		NodeID:      cur.ID,
@@ -128,19 +129,20 @@ func (r *NodeRepository) prepareDraftWriteTx(tx *gorm.DB, cur *domain.Node, c dr
 		ContentType: cur.Meta.ContentType,
 		ContentSize: int64(len(cur.Content)),
 		Version:     curVersion,
-		EditorID:    contentEditor,
+		EditorID:    author.EditorID,
+		EditedAt:    author.EditedAt,
 		Source:      c.writer.Source,
 		OperatorID:  c.writer.UserID,
 		CreatedAt:   now,
-	}
-	if !cur.UpdatedAt.IsZero() {
-		editedAt := cur.UpdatedAt
-		snap.EditedAt = &editedAt
 	}
 	if err := tx.Create(snap).Error; err != nil {
 		return nil, fmt.Errorf("save draft snapshot: %w", err)
 	}
 	res.SnapshotID = snap.ID
+	*res.stamp = res.stamp.SnapshotTaken(snap.ID, cur.Meta.NodeDraftStamp, lastSnap)
+	if lastSnap == nil {
+		res.stamp.FirstSnapshotID, res.stamp.FirstSnapshotSource = strconv.FormatInt(snap.ID, 10), author.Source
+	}
 
 	// per-node retention: count and total size, oldest first
 	var sizes []domain.NodeDraftSnapshotSize
@@ -161,14 +163,106 @@ func (r *NodeRepository) prepareDraftWriteTx(tx *gorm.DB, cur *domain.Node, c dr
 	return res, nil
 }
 
-// draftWriteUpdates is the column update of a draft write of cur by userID.
-func draftWriteUpdates(cur *domain.Node, userID string, res *domain.NodeDraftWriteResult) map[string]any {
-	updates := map[string]any{"editor_id": userID}
-	if res.Changed && cur.Status != domain.NodeStatusUnreleased {
-		updates["status"] = domain.NodeStatusDraft
-		updates["edit_time"] = time.Now()
+// lastDraftSnapshot is the newest snapshot of node nodeID without its body,
+// nil when it has none.
+func lastDraftSnapshot(tx *gorm.DB, nodeID string) (*domain.NodeDraftSnapshot, error) {
+	var last []domain.NodeDraftSnapshot
+	if err := tx.Model(&domain.NodeDraftSnapshot{}).
+		Select("id, version, source, operator_id, created_at").
+		Where("node_id = ?", nodeID).
+		Order("id DESC").
+		Limit(1).
+		Find(&last).Error; err != nil {
+		return nil, err
 	}
-	return updates
+	if len(last) == 0 {
+		return nil, nil
+	}
+	return &last[0], nil
+}
+
+// draftConflict describes the draft of cur (version curVersion, newest
+// snapshot last) to a writer whose base version is out of date.
+func draftConflict(tx *gorm.DB, cur *domain.Node, curVersion string, last *domain.NodeDraftSnapshot) (*domain.NodeDraftConflict, error) {
+	author := domain.NodeDraftAuthorOf(cur.Meta.NodeDraftStamp, curVersion, last)
+	conflict := &domain.NodeDraftConflict{CurrentVersion: curVersion, EditorID: author.EditorID, UpdatedAt: cur.UpdatedAt}
+	if author.EditedAt != nil {
+		conflict.UpdatedAt = *author.EditedAt
+	}
+	if author.EditorID != "" {
+		var accounts []string
+		if err := tx.Model(&domain.User{}).Where("id = ?", author.EditorID).Limit(1).Pluck("account", &accounts).Error; err != nil {
+			return nil, err
+		}
+		if len(accounts) > 0 {
+			conflict.EditorAccount = accounts[0]
+		}
+	}
+	return conflict, nil
+}
+
+// GetNodeDraftConflict describes the current draft of node nodeID of kbID to
+// a writer whose base version is out of date (the same answer as a refused
+// UpdateNodeDraft). gorm.ErrRecordNotFound when there is no such node.
+func (r *NodeRepository) GetNodeDraftConflict(ctx context.Context, kbID, nodeID string) (*domain.NodeDraftConflict, error) {
+	db := r.db.WithContext(ctx)
+	var cur domain.Node
+	if err := db.Model(&domain.Node{}).
+		Where("id = ?", nodeID).
+		Where("kb_id = ?", kbID).
+		First(&cur).Error; err != nil {
+		return nil, err
+	}
+	last, err := lastDraftSnapshot(db, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return draftConflict(db, &cur, domain.NodeDraftVersion(cur.Name, cur.Content, cur.Meta.ContentType), last)
+}
+
+// setDraftStamp wraps metaExpr (a nodes.meta expression with its args) so
+// that it also records the stamp of dw, a write of cur after which
+// nodes.edit_time is editTime. The stamp stays when the draft does not
+// change.
+func (r *NodeRepository) setDraftStamp(metaExpr string, args []any, cur *domain.Node, dw *draftWrite, editTime time.Time) (string, []any) {
+	set := func(key, value string) {
+		metaExpr = r.db.JSONSetText(metaExpr, key)
+		args = append(args, value)
+	}
+	stamp := dw.stamp
+	if stamp != nil || (dw.stamped && !editTime.Equal(cur.EditTime)) {
+		set("draft_row_time", domain.NodeDraftRowTime(editTime))
+	}
+	if stamp == nil {
+		return metaExpr, args
+	}
+	set("draft_version", stamp.Version)
+	set("draft_editor_id", stamp.EditorID)
+	set("draft_source", string(stamp.Source))
+	set("draft_edited_at", stamp.EditedAt)
+	if stamp.FirstSnapshotID != "" {
+		set("draft_first_snapshot_id", stamp.FirstSnapshotID)
+		set("draft_first_snapshot_source", string(stamp.FirstSnapshotSource))
+	}
+	if stamp.TimedTo != "" {
+		set("draft_timed_from", stamp.TimedFrom)
+		set("draft_timed_to", stamp.TimedTo)
+	}
+	return metaExpr, args
+}
+
+// draftWriteUpdates is the column update of a write of cur by userID that
+// changes something of it, and nodes.edit_time after it.
+func draftWriteUpdates(cur *domain.Node, userID string) (map[string]any, time.Time) {
+	updates := map[string]any{"editor_id": userID}
+	if cur.Status == domain.NodeStatusUnreleased {
+		return updates, cur.EditTime
+	}
+	// as precise as the column
+	now := time.Now().Truncate(time.Microsecond)
+	updates["status"] = domain.NodeStatusDraft
+	updates["edit_time"] = now
+	return updates, now
 }
 
 // UpdateNodeDraft replaces the title and/or body of a node's draft after
@@ -201,14 +295,15 @@ func (r *NodeRepository) UpdateNodeDraft(ctx context.Context, w *domain.NodeDraf
 			baseVersion: &w.BaseVersion,
 			writer:      domain.NodeDraftSnapshotWriter{UserID: w.UserID, Source: w.Source},
 		}
-		res, err = r.prepareDraftWriteTx(tx, cur, c)
+		dw, err := r.prepareDraftWriteTx(tx, cur, c)
 		if err != nil {
 			return err
 		}
+		res = &dw.NodeDraftWriteResult
 		if !res.Changed {
 			return nil
 		}
-		updates := draftWriteUpdates(cur, w.UserID, res)
+		updates, editTime := draftWriteUpdates(cur, w.UserID)
 		updates["name"] = c.name
 		updates["content"] = c.content
 		if w.Content != nil {
@@ -216,6 +311,8 @@ func (r *NodeRepository) UpdateNodeDraft(ctx context.Context, w *domain.NodeDraf
 				return err
 			}
 		}
+		metaExpr, metaArgs := r.setDraftStamp(r.db.JSONOrEmpty("meta"), nil, cur, dw, editTime)
+		updates["meta"] = gorm.Expr(metaExpr, metaArgs...)
 		return tx.Model(&domain.Node{}).Where("id = ?", cur.ID).Where("kb_id = ?", cur.KBID).Updates(updates).Error
 	})
 	if err != nil {
@@ -315,7 +412,7 @@ func (r *NodeRepository) restoreDraft(ctx context.Context, req *domain.NodeDraft
 			contentType = domain.ContentTypeHTML
 		}
 		// meta keys to change, in a fixed order (one JSON set per key)
-		metaExpr, metaArgs := "meta", []any{}
+		metaExpr, metaArgs := r.db.JSONOrEmpty("meta"), []any{}
 		setMeta := func(key, cur string, want *string) {
 			if want != nil && *want != cur {
 				metaExpr = r.db.JSONSetText(metaExpr, key)
@@ -335,14 +432,16 @@ func (r *NodeRepository) restoreDraft(ctx context.Context, req *domain.NodeDraft
 			otherChanges: otherChanges,
 			writer:       domain.NodeDraftSnapshotWriter{UserID: req.UserID, Source: domain.NodeDraftSourceRestore},
 		}
-		res, err = r.prepareDraftWriteTx(tx, cur, c)
+		dw, err := r.prepareDraftWriteTx(tx, cur, c)
 		if err != nil {
 			return err
 		}
+		res = &dw.NodeDraftWriteResult
 		if !res.Changed && !otherChanges {
 			return nil
 		}
-		updates := draftWriteUpdates(cur, req.UserID, &domain.NodeDraftWriteResult{Changed: true})
+		updates, editTime := draftWriteUpdates(cur, req.UserID)
+		metaExpr, metaArgs = r.setDraftStamp(metaExpr, metaArgs, cur, dw, editTime)
 		if res.Changed {
 			updates["name"] = c.name
 			updates["content"] = c.content
@@ -379,18 +478,26 @@ func (r *NodeRepository) draftSnapshotQuery(ctx context.Context, kbID, nodeID st
 		Where("s.kb_id = ?", kbID)
 }
 
+// setDraftSnapshotOrigin sets how and when the content of s was saved, as
+// far as the node's stamp and prev, the snapshot before s (nil: none),
+// tell.
+func setDraftSnapshotOrigin(s, prev *domain.NodeDraftSnapshotListItem, stamp domain.NodeDraftStamp) {
+	s.ContentSource = domain.NodeDraftContentSource(s, prev, stamp)
+	if !stamp.Timed(s.ID) {
+		s.EditedAt, s.EditedBefore = nil, s.EditedAt
+	}
+}
+
 // ListNodeDraftSnapshots lists the snapshots of node nodeID of kbID, newest
 // first, without bodies. gorm.ErrRecordNotFound when the node is not one
 // of kbID.
 func (r *NodeRepository) ListNodeDraftSnapshots(ctx context.Context, kbID, nodeID string) ([]*domain.NodeDraftSnapshotListItem, error) {
-	var ids []string
+	var node domain.Node
 	if err := r.db.WithContext(ctx).Model(&domain.Node{}).
+		Select("id, meta").
 		Where("id = ?", nodeID).Where("kb_id = ?", kbID).
-		Limit(1).Pluck("id", &ids).Error; err != nil {
+		First(&node).Error; err != nil {
 		return nil, err
-	}
-	if len(ids) == 0 {
-		return nil, gorm.ErrRecordNotFound
 	}
 	items := make([]*domain.NodeDraftSnapshotListItem, 0)
 	if err := r.draftSnapshotQuery(ctx, kbID, nodeID).
@@ -399,6 +506,13 @@ func (r *NodeRepository) ListNodeDraftSnapshots(ctx context.Context, kbID, nodeI
 		Limit(draftSnapshotScanRows).
 		Scan(&items).Error; err != nil {
 		return nil, err
+	}
+	for i, s := range items {
+		var prev *domain.NodeDraftSnapshotListItem
+		if i+1 < len(items) {
+			prev = items[i+1]
+		}
+		setDraftSnapshotOrigin(s, prev, node.Meta.NodeDraftStamp)
 	}
 	return items, nil
 }
@@ -418,6 +532,28 @@ func (r *NodeRepository) GetNodeDraftSnapshot(ctx context.Context, kbID, nodeID 
 	if len(items) == 0 {
 		return nil, domain.ErrNodeDraftSnapshotNotFound
 	}
+	// what the node and the snapshot before this one say about its content
+	var node domain.Node
+	if err := r.db.WithContext(ctx).Model(&domain.Node{}).
+		Select("id, meta").
+		Where("id = ?", nodeID).Where("kb_id = ?", kbID).
+		Limit(1).Find(&node).Error; err != nil {
+		return nil, err
+	}
+	var before []*domain.NodeDraftSnapshotListItem
+	if err := r.draftSnapshotQuery(ctx, kbID, nodeID).
+		Select(draftSnapshotListColumns).
+		Where("s.id < ?", id).
+		Order("s.id DESC").
+		Limit(1).
+		Scan(&before).Error; err != nil {
+		return nil, err
+	}
+	var prev *domain.NodeDraftSnapshotListItem
+	if len(before) > 0 {
+		prev = before[0]
+	}
+	setDraftSnapshotOrigin(&items[0].NodeDraftSnapshotListItem, prev, node.Meta.NodeDraftStamp)
 	return items[0], nil
 }
 

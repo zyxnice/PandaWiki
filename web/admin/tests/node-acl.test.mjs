@@ -2,6 +2,7 @@
 // change that widens access, and the warnings of the permission dialog.
 // Run: pnpm test.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -340,15 +341,29 @@ test('the inherited permissions are described with their groups', () => {
     }),
     '导航内可见 完全开放，可被访问 部分开放（研发、市场），可被问答 完全禁止',
   );
-  assert.match(
+  assert.equal(
     t({
       permissions: {
         visible: 'partial',
-        visitable: 'open',
-        answerable: 'open',
+        visitable: 'partial',
+        answerable: 'partial',
       },
+      visitable_groups: [],
     }),
-    /部分开放（未选用户组，谁都不能）/,
+    '导航内可见 部分开放（未选用户组，谁都不能看到），可被访问 部分开放（未选用户组，谁都不能打开），可被问答 部分开放（未选用户组，谁都不能问答）',
+  );
+  // the hint under an empty group picker of the permission dialog
+  assert.deepEqual(a.NO_GROUP_TEXT, {
+    visible_groups: '谁都不能看到',
+    visitable_groups: '谁都不能打开',
+    answerable_groups: '谁都不能问答',
+  });
+  assert.match(
+    fs.readFileSync(
+      path.join(root, 'src/pages/document/component/DocPropertiesModal.tsx'),
+      'utf8',
+    ),
+    /groupChoiceHint\(field\.value, NO_GROUP_TEXT\[name\]\)/,
   );
   assert.equal(a.summaryRestricted(null), false, 'top level is open');
   assert.equal(

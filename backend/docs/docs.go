@@ -8853,6 +8853,13 @@ const docTemplate = `{
                 "message": {
                     "type": "string"
                 },
+                "nav_ids": {
+                    "description": "NavIDs: the unreleased navs (new, renamed or moved) to publish with this\nrelease; a new nav that is not listed stays unreleased, any other one\nkeeps its published name and position. A new nav must be listed when\nnode_ids has nodes of it. Omitted or null = all navs.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "node_ids": {
                     "description": "create release after these nodes published",
                     "type": "array",
@@ -10099,6 +10106,14 @@ const docTemplate = `{
                     "description": "bytes",
                     "type": "integer"
                 },
+                "content_source": {
+                    "description": "ContentSource: how EditorID wrote this content; \"\" when not recorded",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
+                },
                 "content_type": {
                     "type": "string"
                 },
@@ -10106,6 +10121,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "edited_at": {
+                    "description": "EditedAt: when this content was saved; null when not recorded",
+                    "type": "string"
+                },
+                "edited_before": {
+                    "description": "EditedBefore: a time this content was saved at the latest, in place of\nedited_at in records of older versions (they kept the document's last\nwrite of any kind, e.g. a publish); null otherwise",
                     "type": "string"
                 },
                 "editor_account": {
@@ -10132,7 +10152,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "source": {
-                    "$ref": "#/definitions/domain.NodeDraftSource"
+                    "description": "Source, OperatorID, OperatorAccount, CreatedAt: the write that\nreplaced this content: how, by whom and when",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
                 },
                 "version": {
                     "type": "string"
@@ -10146,6 +10171,14 @@ const docTemplate = `{
                     "description": "bytes",
                     "type": "integer"
                 },
+                "content_source": {
+                    "description": "ContentSource: how EditorID wrote this content; \"\" when not recorded",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
+                },
                 "content_type": {
                     "type": "string"
                 },
@@ -10153,6 +10186,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "edited_at": {
+                    "description": "EditedAt: when this content was saved; null when not recorded",
+                    "type": "string"
+                },
+                "edited_before": {
+                    "description": "EditedBefore: a time this content was saved at the latest, in place of\nedited_at in records of older versions (they kept the document's last\nwrite of any kind, e.g. a publish); null otherwise",
                     "type": "string"
                 },
                 "editor_account": {
@@ -10179,7 +10217,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "source": {
-                    "$ref": "#/definitions/domain.NodeDraftSource"
+                    "description": "Source, OperatorID, OperatorAccount, CreatedAt: the write that\nreplaced this content: how, by whom and when",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
                 },
                 "version": {
                     "type": "string"
@@ -10191,12 +10234,14 @@ const docTemplate = `{
             "enum": [
                 "admin",
                 "mcp",
-                "restore"
+                "restore",
+                "import"
             ],
             "x-enum-varnames": [
                 "NodeDraftSourceAdmin",
                 "NodeDraftSourceMCP",
-                "NodeDraftSourceRestore"
+                "NodeDraftSourceRestore",
+                "NodeDraftSourceImport"
             ]
         },
         "domain.NodeListItemResp": {
@@ -11856,7 +11901,12 @@ const docTemplate = `{
                 "count": {
                     "type": "integer"
                 },
+                "in_release": {
+                    "description": "on the site, maybe still with an earlier name or position",
+                    "type": "boolean"
+                },
                 "is_released": {
+                    "description": "on the site as it is now",
                     "type": "boolean"
                 },
                 "list": {

@@ -202,19 +202,19 @@ func TestIntegrationE2EBusinessFlow(t *testing.T) {
 		check(stats.CreateStatPage(ctx, &domain.StatPage{KBID: kb.ID, NodeID: docID, UserID: auth.ID, SessionID: "s", Scene: domain.StatPageSceneNodeDetail, IP: "10.1.1.1", BrowserName: "Chrome", BrowserOS: "Windows", RefererHost: "intranet", CreatedAt: time.Now()}))
 	}
 	check(stats.UpsertNodeStats(ctx, docID, 4))
-	ns, err := nodes.GetNodeStatsByNodeId(ctx, docID)
+	ns, err := nodes.GetNodeStatsByNodeId(ctx, kb.ID, docID)
 	check(err)
 	if ns.PV != 7 {
 		t.Fatalf("pv: %d", ns.PV)
 	}
-	hot, err := stats.GetHotPages(ctx, kb.ID)
+	recent, err := stats.SumRecentVisits(ctx, kb.ID)
 	check(err)
-	if len(hot) != 1 || hot[0].Count != 3 {
-		t.Fatalf("hot pages: %+v", hot)
+	if len(recent.Pages) != 1 || recent.Pages[docID] != 3 {
+		t.Fatalf("hot pages: %+v", recent)
 	}
 
 	// 7. comments
-	check(comments.CreateComment(ctx, &domain.Comment{ID: uuid.NewString(), KbID: kb.ID, NodeID: docID, Content: "写得好", Info: domain.CommentInfo{AuthUserID: auth.ID, UserName: "张三"}, CreatedAt: time.Now()}))
+	check(comments.CreateComment(ctx, &domain.Comment{ID: uuid.NewString(), KbID: kb.ID, NodeID: docID, Content: "写得好", Info: domain.CommentInfo{AuthUserID: auth.ID, UserName: "张三"}, Status: domain.CommentStatusAccepted, CreatedAt: time.Now()}))
 	list, total, err := comments.GetCommentList(ctx, kb.ID, docID)
 	check(err)
 	if total != 1 || list[0].Info.UserName != "张三" {

@@ -63,6 +63,7 @@ type mcpNodeStore interface {
 	Create(ctx context.Context, req *domain.CreateNodeReq, userID string) (string, error)
 	UpdateNodeDraft(ctx context.Context, w *domain.NodeDraftWrite) (*domain.NodeDraftWriteResult, error)
 	ListNodeDraftSnapshots(ctx context.Context, kbID, nodeID string) ([]*domain.NodeDraftSnapshotListItem, error)
+	GetNodeDraftConflict(ctx context.Context, kbID, nodeID string) (*domain.NodeDraftConflict, error)
 	RestoreNodeDraftSnapshot(ctx context.Context, req *domain.NodeDraftRestore) (*domain.NodeDraftWriteResult, error)
 }
 
@@ -272,6 +273,9 @@ func (u *MCPDocUsecase) groupedPerms(ctx context.Context, kbID string, perms map
 	return grouped, nil
 }
 
+// UpdatedAt of the three answers below is the same time: when the title or
+// body was last edited (domain.NodeDraftEditedAt).
+
 type MCPTreeItem struct {
 	ID         string    `json:"id"`
 	Title      string    `json:"title"`
@@ -360,9 +364,13 @@ type MCPDraftItem struct {
 	Version     string     `json:"version"`
 	Editor      string     `json:"editor"`
 	EditedAt    *time.Time `json:"edited_at"`
-	ReplacedBy  string     `json:"replaced_by"`
-	Source      string     `json:"source"`
-	CreatedAt   time.Time  `json:"created_at"`
+	// ContentSource: how Editor wrote this content; "" when not recorded
+	ContentSource string `json:"content_source"`
+	// ReplacedBy, Source, CreatedAt: the write that replaced it: by whom,
+	// how and when
+	ReplacedBy string    `json:"replaced_by"`
+	Source     string    `json:"source"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 type MCPListDraftsResp struct {
@@ -589,17 +597,17 @@ func decodeCursor(s string, v any) error {
 	return nil
 }
 
-// draftConflict describes the current draft of n for a client whose
-// base version is out of date. Who last changed the title or body is the
-// operator of the newest draft record, as for the repository's own
-// conflicts; without a record it is not known (nodes.editor_id may name
-// someone who only changed the summary).
-func (u *MCPDocUsecase) draftConflict(ctx context.Context, kbID string, n *v1.NodeDetailResp, cur string) *MCPToolError {
-	c := domain.NodeDraftConflict{CurrentVersion: cur, UpdatedAt: n.UpdatedAt}
-	if snaps, err := u.nodes.ListNodeDraftSnapshots(ctx, kbID, n.ID); err == nil && len(snaps) > 0 {
-		c.EditorID, c.EditorAccount = snaps[0].OperatorID, snaps[0].OperatorAccount
+// draftConflict refuses a write of document id whose base version is out of
+// date, like the repository's own check.
+func (u *MCPDocUsecase) draftConflict(ctx context.Context, kbID, id string) error {
+	c, err := u.nodes.GetNodeDraftConflict(ctx, kbID, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errMCPNotFound
 	}
-	return conflictError(&c)
+	if err != nil {
+		return err
+	}
+	return conflictError(c)
 }
 
 func conflictError(c *domain.NodeDraftConflict) *MCPToolError {
@@ -669,7 +677,7 @@ func (u *MCPDocUsecase) SearchDocs(ctx context.Context, c *domain.MCPCaller, req
 	}
 	for _, r := range rows {
 		resp.Items = append(resp.Items, MCPSearchItem{ID: r.ID, Title: r.Name, Type: mcpNodeType(r.Type), Status: MCPDocStatus(r.Status),
-			ParentID: r.ParentID, Snippet: plainSnippet(r.Snippet), UpdatedAt: r.EditTime, Access: mcpAccess(r.Permissions, grouped[r.ID])})
+			ParentID: r.ParentID, Snippet: plainSnippet(r.Snippet), UpdatedAt: r.EditedAt(), Access: mcpAccess(r.Permissions, grouped[r.ID])})
 	}
 	return resp, nil
 }
@@ -739,7 +747,7 @@ func (u *MCPDocUsecase) ListTree(ctx context.Context, c *domain.MCPCaller, req *
 	}
 	for _, r := range rows {
 		resp.Items = append(resp.Items, MCPTreeItem{ID: r.ID, Title: r.Name, Type: mcpNodeType(r.Type), Status: MCPDocStatus(r.Status),
-			NavID: r.NavID, ParentID: r.ParentID, ChildCount: r.ChildCount, UpdatedAt: r.EditTime, Access: mcpAccess(r.Permissions, grouped[r.ID])})
+			NavID: r.NavID, ParentID: r.ParentID, ChildCount: r.ChildCount, UpdatedAt: r.EditedAt(), Access: mcpAccess(r.Permissions, grouped[r.ID])})
 	}
 	// the navs, also for an empty knowledge base: create_doc at the root
 	// needs one
@@ -787,7 +795,7 @@ func (u *MCPDocUsecase) ReadDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	row.BaseVersion = version
 	ct := mcpContentType(n.Meta.ContentType)
 	resp = &MCPReadResp{ID: n.ID, Title: n.Name, Type: mcpNodeType(n.Type), ContentType: ct, Status: MCPDocStatus(n.Status),
-		Version: version, ParentID: n.ParentID, NavID: n.NavId, Editor: n.EditorAccount, UpdatedAt: n.UpdatedAt,
+		Version: version, ParentID: n.ParentID, NavID: n.NavId, Editor: n.EditorAccount, UpdatedAt: domain.NodeDraftEditedAt(n.Meta.NodeDraftStamp, n.EditTime),
 		Access: mcpAccess(n.Permissions, grouped[n.ID]), View: "raw", Notice: MCPUntrustedNotice}
 	body := n.Content
 	if view == "markdown" && ct == domain.ContentTypeHTML && body != "" {
@@ -845,7 +853,7 @@ func (u *MCPDocUsecase) ListDrafts(ctx context.Context, c *domain.MCPCaller, req
 		}
 		resp.Items = append(resp.Items, MCPDraftItem{ID: s.ID, Title: s.Name, ContentType: mcpContentType(s.ContentType),
 			SizeBytes: s.ContentSize, Version: s.Version, Editor: s.EditorAccount, EditedAt: s.EditedAt,
-			ReplacedBy: s.OperatorAccount, Source: string(s.Source), CreatedAt: s.CreatedAt})
+			ContentSource: string(s.ContentSource), ReplacedBy: s.OperatorAccount, Source: string(s.Source), CreatedAt: s.CreatedAt})
 	}
 	return resp, nil
 }
@@ -901,7 +909,7 @@ func (u *MCPDocUsecase) CreateDoc(ctx context.Context, c *domain.MCPCaller, req 
 		var err error
 		id, err = u.nodes.Create(ctx, &domain.CreateNodeReq{
 			KBID: c.KBID, NavId: navID, ParentID: req.ParentID, Type: domain.NodeTypeDocument,
-			Name: title, Content: req.Content, ContentType: &ct,
+			Name: title, Content: req.Content, ContentType: &ct, Source: domain.NodeDraftSourceMCP,
 			MaxNode: domain.GetBaseEditionLimitation(ctx).MaxNode,
 		}, c.UserID)
 		switch {
@@ -1023,7 +1031,7 @@ func (u *MCPDocUsecase) UpdateDoc(ctx context.Context, c *domain.MCPCaller, req 
 	}
 	cur := domain.NodeDraftVersion(n.Name, n.Content, n.Meta.ContentType)
 	if req.BaseVersion != cur {
-		return nil, u.draftConflict(ctx, c.KBID, n, cur)
+		return nil, u.draftConflict(ctx, c.KBID, n.ID)
 	}
 	var body *string
 	switch {

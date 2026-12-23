@@ -33,7 +33,6 @@ import (
 	kbv1 "github.com/chaitin/panda-wiki/api/kb/v1"
 	navv1 "github.com/chaitin/panda-wiki/api/nav/v1"
 	nodev1 "github.com/chaitin/panda-wiki/api/node/v1"
-	statv1 "github.com/chaitin/panda-wiki/api/stat/v1"
 	userv1 "github.com/chaitin/panda-wiki/api/user/v1"
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
@@ -736,9 +735,6 @@ func TestIntegrationAllRepos(t *testing.T) {
 		if cnt != 1 || len(items) != 1 || items[0].Question != "怎么用？" || items[0].ConversationInfo.UserInfo.NickName != "访客" {
 			t.Fatalf("feedback list (LATERAL): %d %+v", cnt, items)
 		}
-		if _, err := convs.GetConversationDistributionByHour(ctx, kbID, 24*7); err != nil {
-			t.Fatal(err)
-		}
 		if m := mustRet[map[domain.AppType]int64](t)(convs.GetConversationCountByAppType(ctx)); m[domain.AppTypeWeb] < 1 {
 			t.Fatalf("count by app type: %v", m)
 		}
@@ -757,24 +753,12 @@ func TestIntegrationAllRepos(t *testing.T) {
 		}
 		lastHour := now.Add(-time.Hour).Truncate(time.Hour).Add(5 * time.Minute)
 		must(t, stats.CreateStatPage(ctx, &domain.StatPage{KBID: kbID, NodeID: docB, SessionID: "old", Scene: domain.StatPageSceneNodeDetail, IP: "10.9.9.9", BrowserName: "Safari", BrowserOS: "iOS", RefererHost: "c.com", CreatedAt: lastHour}))
-		if hp := mustRet[[]*domain.HotPage](t)(stats.GetHotPages(ctx, kbID)); len(hp) == 0 || hp[0].NodeID != docA || hp[0].Count != 3 {
-			t.Fatalf("hot pages: %+v", hp)
-		}
-		if _, err := stats.GetHotPagesNoLimit(ctx, kbID); err != nil {
-			t.Fatal(err)
-		}
 		// GetHotScene scans into a map, which gorm cannot do ("Scan called
 		// without calling Next") on either database; it is unused upstream.
 		_, _ = stats.GetHotScene(ctx, kbID)
-		if h := mustRet[[]*domain.HotRefererHost](t)(stats.GetHotRefererHosts(ctx, kbID)); len(h) == 0 || h[0].RefererHost != "a.com" {
-			t.Fatalf("referer hosts: %+v", h)
-		}
-		if b := mustRet[*domain.HotBrowser](t)(stats.GetHotBrowsers(ctx, kbID)); b == nil || len(b.Browser) == 0 {
-			t.Fatalf("browsers: %+v", b)
-		}
-		c := mustRet[*statv1.StatCountResp](t)(stats.GetStatPageCount(ctx, kbID))
-		if c.IPCount != 4 || c.PageVisitCount != 4 {
-			t.Fatalf("stat count: %+v", c)
+		if c := mustRet[*domain.StatRecent](t)(stats.SumRecentVisits(ctx, kbID)); c.IPCount != 4 || c.PageVisitCount != 4 || c.SessionCount != 4 ||
+			c.Pages[docA] != 3 || c.RefererHosts["a.com"] != 2 || c.Browsers["Chrome"] != 3 || c.OS["iOS"] != 1 || c.Truncated {
+			t.Fatalf("recent visits: %+v", c)
 		}
 		ic := mustRet[[]*domain.InstantCountResp](t)(stats.GetInstantCount(ctx, kbID))
 		var icTotal int64
@@ -796,7 +780,7 @@ func TestIntegrationAllRepos(t *testing.T) {
 		}
 		must(t, stats.UpsertNodeStats(ctx, docA, 5))
 		must(t, stats.UpsertNodeStats(ctx, docA, 2))
-		if ns := mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(ctx, docA)); ns.PV != 7+3 { // node_stats + today's stat_pages
+		if ns := mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(ctx, kbID, docA)); ns.PV != 7+3 { // node_stats + today's stat_pages
 			t.Fatalf("upsert node stats (ON CONFLICT): %+v", ns)
 		}
 		// hourly aggregation
@@ -836,20 +820,10 @@ func TestIntegrationAllRepos(t *testing.T) {
 		if ok := mustRet[bool](t)(stats.CheckStatPageHourExists(ctx, kbID, hour)); !ok {
 			t.Fatal("hour exists (time zone round trip)")
 		}
-		if h := mustRet[map[string]int64](t)(stats.GetHotRefererHostsByHour(ctx, kbID, 24*7)); h["z.com"] != 4 || h["a.com"] != 2 {
-			t.Fatalf("referer by hour: %v", h)
-		}
-		if h := mustRet[map[string]int64](t)(stats.GetHotPagesByHour(ctx, kbID, 24*7)); h[docA] < 5 {
-			t.Fatalf("pages by hour: %v", h)
-		}
-		if c := mustRet[*statv1.StatCountResp](t)(stats.GetStatPageCountByHour(ctx, kbID, 24*7)); c.PageVisitCount < 7 {
-			t.Fatalf("count by hour: %+v", c)
-		}
-		if b := mustRet[*domain.HotBrowser](t)(stats.GetHotBrowsersByHour(ctx, kbID, 24*7)); b == nil {
-			t.Fatal("browsers by hour")
-		}
-		if d := mustRet[map[domain.AppType]int64](t)(convs.GetConversationDistributionByHour(ctx, kbID, 24*7)); d[domain.AppTypeWeb] != 3 {
-			t.Fatalf("distribution by hour: %v", d)
+		if h := mustRet[*domain.StatHours](t)(stats.SumStatHours(ctx, kbID, utils.GetTimeHourOffset(-24*7), utils.GetTimeHourOffset(-24), utils.GetTimeHourOffset(0))); len(h.Hours) != 1 ||
+			!h.Hours[0].Hour.Equal(hour) || h.IPCount != 9 || h.SessionCount != 8 || h.PageVisitCount != 7 || h.ConversationCount != 1 || h.Geo["北京"] != 1 ||
+			h.Conversations["1"] != 3 || h.RefererHosts["z.com"] != 4 || h.Pages[docA] != 5 || h.Browsers["Edge"] != 6 || h.OS["Linux"] != 2 {
+			t.Fatalf("hourly rows: %+v", h)
 		}
 		must(t, e.db.WithContext(ctx).Create(&domain.StatPageHour{KbID: kbID, Hour: now.AddDate(0, 0, -91).Truncate(time.Hour)}).Error)
 		must(t, stats.CleanupOldHourlyStats(ctx))
@@ -865,7 +839,7 @@ func TestIntegrationAllRepos(t *testing.T) {
 	t.Run("comments", func(t *testing.T) {
 		c := &domain.Comment{ID: uuid.NewString(), KbID: kbID, NodeID: docA, Content: "评论", Info: domain.CommentInfo{UserName: "访客"}, PicUrls: pq.StringArray{"p.png"}, Status: domain.CommentStatusAccepted, CreatedAt: time.Now()}
 		must(t, comments.CreateComment(ctx, c))
-		c2 := &domain.Comment{ID: uuid.NewString(), KbID: kbID, NodeID: docA, Content: "无图", CreatedAt: time.Now()}
+		c2 := &domain.Comment{ID: uuid.NewString(), KbID: kbID, NodeID: docA, Content: "无图", Status: domain.CommentStatusAccepted, CreatedAt: time.Now()}
 		must(t, comments.CreateComment(ctx, c2))
 		l, n, err := comments.GetCommentList(ctx, kbID, docA)
 		must(t, err)

@@ -38,14 +38,33 @@ func NewCommentUsecase(commentRepo *pg.CommentRepository, logger *log.Logger,
 }
 
 // canComment reports whether the visitor may read and write the comments
-// of nodeID: the node must be a node of kbID that the visitor may open.
+// of nodeID: the node must be a published node of kbID that the visitor may
+// open.
 func (u *CommentUsecase) canComment(ctx context.Context, kbID, nodeID string, authID uint) error {
-	access, err := u.access.CheckNodes(ctx, kbID, domain.ShareVisitor{AuthID: authID}, []string{nodeID})
+	ok, err := u.access.CanOpen(ctx, kbID, domain.ShareVisitor{AuthID: authID}, nodeID)
 	if err != nil {
 		return err
 	}
-	if !access[nodeID].Visitable {
+	if !ok {
 		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// checkReply returns domain.ErrInvalidCommentParent unless the comments a
+// reply names (parent_id, root_id; both optional) are comments readers see
+// on the same document.
+func (u *CommentUsecase) checkReply(ctx context.Context, kbID string, req *domain.CommentReq) error {
+	ids := lo.Uniq(lo.Compact([]string{req.ParentID, req.RootID}))
+	if len(ids) == 0 {
+		return nil
+	}
+	n, err := u.CommentRepo.CountAcceptedComments(ctx, kbID, req.NodeID, ids)
+	if err != nil {
+		return err
+	}
+	if n != int64(len(ids)) {
+		return domain.ErrInvalidCommentParent
 	}
 	return nil
 }
@@ -57,6 +76,9 @@ func (u *CommentUsecase) CreateComment(ctx context.Context, commentReq *domain.C
 	// the node id comes from the request: it must be a node of the
 	// knowledge base of the X-KB-ID header that the visitor may open
 	if err := u.canComment(ctx, KbID, commentReq.NodeID, userID); err != nil {
+		return "", err
+	}
+	if err := u.checkReply(ctx, KbID, commentReq); err != nil {
 		return "", err
 	}
 
@@ -117,7 +139,11 @@ func (u *CommentUsecase) GetCommentListByNodeID(ctx context.Context, kbID, nodeI
 	// get ip address
 	ipAddressMap := make(map[string]*domain.IPAddress)
 	lo.Map(comments, func(comment *domain.ShareCommentListItem, _ int) *domain.ShareCommentListItem {
-		// readers see masked addresses, on every comment of an address
+		// readers get the author's name and masked address, not the
+		// author's user id and email
+		authUserID := comment.Info.AuthUserID
+		comment.Info.AuthUserID = 0
+		comment.Info.Email = ""
 		remoteIP := comment.Info.RemoteIP
 		comment.Info.RemoteIP = maskIP(remoteIP)
 		if _, ok := ipAddressMap[remoteIP]; !ok {
@@ -132,10 +158,9 @@ func (u *CommentUsecase) GetCommentListByNodeID(ctx context.Context, kbID, nodeI
 		} else {
 			comment.IPAddress = ipAddressMap[remoteIP]
 		}
-		if _, ok := authMap[comment.Info.AuthUserID]; ok { // moderate userinfo
-			comment.Info.UserName = authMap[comment.Info.AuthUserID].AuthUserInfo.Username
-			comment.Info.Avatar = authMap[comment.Info.AuthUserID].AuthUserInfo.AvatarUrl
-			comment.Info.Email = authMap[comment.Info.AuthUserID].AuthUserInfo.Email
+		if _, ok := authMap[authUserID]; ok { // moderate userinfo
+			comment.Info.UserName = authMap[authUserID].AuthUserInfo.Username
+			comment.Info.Avatar = authMap[authUserID].AuthUserInfo.AvatarUrl
 		}
 		return comment
 	})
@@ -191,6 +216,12 @@ func (u *CommentUsecase) CommentDelete(ctx context.Context, req *domain.CommentD
 		return err
 	}
 	return nil
+}
+
+// ModerateComments approves or rejects comments; see
+// domain.CommentModerateListReq.
+func (u *CommentUsecase) ModerateComments(ctx context.Context, req *domain.CommentModerateListReq) error {
+	return u.CommentRepo.ModerateComments(ctx, req.KbID, req.IDs, req.Status)
 }
 
 func maskIP(ip string) string {

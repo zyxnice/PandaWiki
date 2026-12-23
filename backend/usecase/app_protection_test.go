@@ -47,13 +47,21 @@ func TestValidateAppSettingsWatermarkAndCopy(t *testing.T) {
 		t.Errorf("stored value replaced: %v", err)
 	}
 
+	// comment moderation can be turned on and off
+	moderated := domain.AppSettings{WebAppCommentSettings: domain.WebAppCommentSettings{IsEnable: true, ModerationEnable: true}}
+	if err := validate(domain.AppSettings{}, moderated); err != nil {
+		t.Errorf("comment moderation on: %v", err)
+	}
+	if err := validate(moderated, domain.AppSettings{}); err != nil {
+		t.Errorf("comment moderation off: %v", err)
+	}
+
 	// switches that stay off still refuse their settings
 	for name, next := range map[string]domain.AppSettings{
-		"comment moderation": {WebAppCommentSettings: domain.WebAppCommentSettings{ModerationEnable: true}},
-		"MCP server":         {MCPServerSettings: domain.MCPServerSettings{IsEnabled: true}},
-		"bot API":            {OpenAIAPIBotSettings: domain.OpenAIAPIBotSettings{IsEnabled: true}},
-		"custom copyright":   {WidgetBotSettings: domain.WidgetBotSettings{CopyrightHideEnabled: true}},
-		"advanced bot":       {WechatServiceLogo: "logo.png"},
+		"MCP server":       {MCPServerSettings: domain.MCPServerSettings{IsEnabled: true}},
+		"bot API":          {OpenAIAPIBotSettings: domain.OpenAIAPIBotSettings{IsEnabled: true}},
+		"custom copyright": {WidgetBotSettings: domain.WidgetBotSettings{CopyrightHideEnabled: true}},
+		"advanced bot":     {WechatServiceLogo: "logo.png"},
 	} {
 		if err := validate(domain.AppSettings{}, next); !errors.Is(err, domain.ErrPermissionDenied) {
 			t.Errorf("%s: %v, want ErrPermissionDenied", name, err)
@@ -64,8 +72,9 @@ func TestValidateAppSettingsWatermarkAndCopy(t *testing.T) {
 	// decides
 	limited := context.WithValue(ctx, domain.ContextKeyEditionLimitation, []byte(`{"max_kb":1}`))
 	for name, next := range map[string]domain.AppSettings{
-		"watermark": {WatermarkSetting: consts.WatermarkVisible},
-		"copy":      {CopySetting: consts.CopySettingDisabled},
+		"watermark":  {WatermarkSetting: consts.WatermarkVisible},
+		"copy":       {CopySetting: consts.CopySettingDisabled},
+		"moderation": {WebAppCommentSettings: domain.WebAppCommentSettings{ModerationEnable: true}},
 	} {
 		if err := u.validateAppSettings(limited, &domain.App{}, &domain.UpdateAppReq{Settings: &next}); !errors.Is(err, domain.ErrPermissionDenied) {
 			t.Errorf("%s without the switch: %v", name, err)

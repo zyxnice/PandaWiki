@@ -247,7 +247,7 @@ func TestIntegrationMySQLOlderImageStartsOnNewerSchema(t *testing.T) {
 	for _, c := range []struct {
 		before int
 		table  string
-	}{{4, "node_draft_snapshots"}, {6, "node_acl_inherits"}} {
+	}{{4, "node_draft_snapshots"}, {6, "node_acl_inherits"}, {10, "wecom_dept_syncs"}} {
 		var older []mysqlMigration
 		for _, m := range all {
 			if m.version < c.before || m.version >= 100 {

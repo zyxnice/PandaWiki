@@ -2,7 +2,6 @@ import NoData from '@/assets/images/nodata.png';
 import { DndContext } from '@dnd-kit/core';
 import AccountCircleIcon from '@mui/icons-material/AccountCircle';
 import { Box, IconButton, Menu, MenuItem, Stack } from '@mui/material';
-import dayjs from 'dayjs';
 import React, {
   createContext,
   useContext,
@@ -20,14 +19,13 @@ import {
 import { ItemChangedReason } from '@/components/TreeDragSortable/types';
 import { treeSx } from '@/constant/styles';
 import { getApiProV1AuthGroupDetail } from '@/request/pro/AuthGroup';
-import {
-  GithubComChaitinPandaWikiProApiAuthV1AuthGroupTreeItem,
-  ConstsSourceType,
-} from '@/request/pro/types';
+import { GithubComChaitinPandaWikiProApiAuthV1AuthGroupTreeItem } from '@/request/pro/types';
 import { useAppSelector } from '@/store';
+import { memberTableHeight } from '@/utils/authGroup';
 import { Modal, Table } from '@ctzhian/ui';
 import { ColumnType } from '@ctzhian/ui/dist/Table';
 import { IconGengduo, IconYonghuwenjianjia } from '@panda-wiki/icons';
+import { MemberName, MemberTime } from '../MemberCells';
 
 type TreeNode = {
   id: string | number;
@@ -39,12 +37,14 @@ type TreeNode = {
   isRoot?: boolean;
   count?: number;
   sync_id?: string;
+  /** a synced group whose department is gone or whose sync is off */
+  disabled?: boolean;
 };
 
 export interface GroupTreeProps {
   data: GithubComChaitinPandaWikiProApiAuthV1AuthGroupTreeItem[];
   onDelete?: (id: number) => void;
-  onClickMembers: (
+  onClickMembers?: (
     item: GithubComChaitinPandaWikiProApiAuthV1AuthGroupTreeItem,
   ) => void;
   onMove?: (args: {
@@ -57,9 +57,8 @@ export interface GroupTreeProps {
     item: GithubComChaitinPandaWikiProApiAuthV1AuthGroupTreeItem,
     type: 'add' | 'edit',
   ) => void;
+  /** synced groups: read-only */
   sync?: boolean;
-  onSync?: () => void;
-  sourceType?: ConstsSourceType;
 }
 
 interface IContext {
@@ -71,14 +70,14 @@ interface IContext {
     item: TreeNode,
   ) => void;
   sync: boolean;
-  onSync?: () => void;
-  sourceType?: ConstsSourceType;
 }
 
 const AppContext = createContext<IContext | null>(null);
 
 const mapToTree = (
-  list: GithubComChaitinPandaWikiProApiAuthV1AuthGroupTreeItem[],
+  list: (GithubComChaitinPandaWikiProApiAuthV1AuthGroupTreeItem & {
+    disabled?: boolean;
+  })[],
   parentId: string | number | null = null,
 ): TreeNode[] => {
   return (list || []).map(it => ({
@@ -89,6 +88,9 @@ const mapToTree = (
     auth_ids: it.auth_ids,
     count: it.count,
     sync_id: it.sync_id,
+    disabled: it.disabled,
+    // hundreds of departments: only the top two levels are open
+    collapsed: !!it.sync_id && parentId !== null,
     children: mapToTree(it.children || [], it.id!),
   }));
 };
@@ -100,7 +102,7 @@ const TreeItem = React.forwardRef<
   const { item } = props;
   const context = useContext(AppContext);
   if (!context) throw new Error('TreeItem 必须在 AppContext.Provider 内部使用');
-  const { onClickMembers, handleMenuOpen, sync, onSync, sourceType } = context;
+  const { onClickMembers, handleMenuOpen, sync } = context;
   return (
     <Box
       sx={[
@@ -142,7 +144,12 @@ const TreeItem = React.forwardRef<
               sx={{ pr: 2 }}
             >
               <Box sx={{ fontSize: 14 }}>
-                <Box>{item.name}</Box>
+                <Box
+                  sx={item.disabled ? { color: 'text.disabled' } : undefined}
+                >
+                  {item.name}
+                  {item.disabled && '（已停用）'}
+                </Box>
               </Box>
 
               <Stack
@@ -187,25 +194,6 @@ const TreeItem = React.forwardRef<
                     </IconButton>
                   </Box>
                 )}
-                {sync &&
-                  item.isRoot &&
-                  onSync &&
-                  (sourceType === ConstsSourceType.SourceTypeDingTalk ||
-                    sourceType === ConstsSourceType.SourceTypeWeCom) && (
-                    <Box
-                      sx={{
-                        fontSize: 14,
-                        color: 'primary.main',
-                        cursor: 'pointer',
-                      }}
-                      onClick={e => {
-                        e.stopPropagation();
-                        onSync?.();
-                      }}
-                    >
-                      同步
-                    </Box>
-                  )}
               </Stack>
             </Stack>
           </TreeItemWrapper>
@@ -221,8 +209,6 @@ const GroupTree = ({
   onMove,
   onEdit,
   sync = false,
-  onSync,
-  sourceType,
 }: GroupTreeProps) => {
   const itemsData = useMemo(() => mapToTree(data), [data]);
   const { kbDetail } = useAppSelector(state => state.config);
@@ -311,9 +297,7 @@ const GroupTree = ({
   };
 
   return (
-    <AppContext.Provider
-      value={{ onClickMembers, handleMenuOpen, sync, onSync, sourceType }}
-    >
+    <AppContext.Provider value={{ onClickMembers, handleMenuOpen, sync }}>
       <GroupModal
         open={isModalOpen}
         onCancel={handleModalClose}
@@ -487,7 +471,11 @@ const GroupModal = ({
             {record.type === 'group' && (
               <IconYonghuwenjianjia sx={{ fontSize: 16, color: 'info.main' }} />
             )}
-            {text}
+            {record.type === 'user' ? (
+              <MemberName name={text} member={record} />
+            ) : (
+              text
+            )}
           </Stack>
         );
       },
@@ -497,10 +485,7 @@ const GroupModal = ({
       dataIndex: 'created_at',
       render: (text: string, record) => {
         return record.type === 'user' ? (
-          <Box sx={{ color: 'text.secondary' }}>
-            {dayjs(text).fromNow()}加入，
-            {dayjs(record.last_login_time).fromNow()}活跃
-          </Box>
+          <MemberTime member={record} />
         ) : (
           <Box sx={{ color: 'text.secondary' }}>共 {record.count} 个成员</Box>
         );
@@ -518,6 +503,7 @@ const GroupModal = ({
       res.auths?.forEach(it => {
         arr.push({
           ...it,
+          key: `user-${it.id}`,
           type: 'user',
           name: it.username,
         });
@@ -525,6 +511,7 @@ const GroupModal = ({
       res.children?.forEach(it => {
         arr.push({
           ...it,
+          key: `group-${it.id}`,
           type: 'group',
         });
       });
@@ -546,7 +533,8 @@ const GroupModal = ({
         columns={columns}
         dataSource={groupList}
         showHeader={false}
-        rowKey='id'
+        rowKey='key'
+        height={memberTableHeight(groupList.length, '400px')}
         size='small'
         sx={{
           '.MuiTableContainer-root': {

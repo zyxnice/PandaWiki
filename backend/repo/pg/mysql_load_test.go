@@ -201,8 +201,8 @@ func TestLoadMySQL(t *testing.T) {
 			_, err := nodes.GetNodeReleaseListByKBID(ctx, kb.ID)
 			return err
 		}},
-		{"hot_pages", 5, func(*rand.Rand) error {
-			_, err := stats.GetHotPages(ctx, kb.ID)
+		{"recent_visits", 5, func(*rand.Rand) error {
+			_, err := stats.SumRecentVisits(ctx, kb.ID)
 			return err
 		}},
 		// Far more admin searches than real use (1% of 200 ops/s = 2/s). Each

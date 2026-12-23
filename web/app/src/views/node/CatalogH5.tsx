@@ -144,6 +144,13 @@ const CatalogH5 = () => {
           {tree.map(item => (
             <CatalogFolder key={item.id} item={item} />
           ))}
+          {tree.length === 0 && debouncedSearchTerm.trim() && (
+            <Box
+              sx={{ fontSize: 14, color: 'text.tertiary', textAlign: 'center' }}
+            >
+              暂无相关结果
+            </Box>
+          )}
         </Box>
       </Box>
     </Box>

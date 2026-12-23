@@ -114,6 +114,25 @@ func (u *ShareAccessUsecase) CheckNodes(ctx context.Context, kbID string, v doma
 	return u.AnswerScope(kbID, v).CheckNodes(ctx, nodeIDs)
 }
 
+// CanOpen reports whether the visitor may open the page of nodeID: it is
+// published (in the latest release of kbID) and visitable for the visitor.
+// Everything readers write about a document (comments, feedback) asks it.
+func (u *ShareAccessUsecase) CanOpen(ctx context.Context, kbID string, v domain.ShareVisitor, nodeID string) (bool, error) {
+	published, err := u.nodeRepo.GetNodeReleaseParentsByIDs(ctx, kbID, []string{nodeID})
+	if err != nil {
+		return false, fmt.Errorf("get published document: %w", err)
+	}
+	node, ok := published[nodeID]
+	if !ok {
+		return false, nil
+	}
+	e, err := u.Evaluator(ctx, kbID, v)
+	if err != nil {
+		return false, err
+	}
+	return e.Access(nodeID, node.Permissions).Visitable, nil
+}
+
 // BotVisitor returns the visitor a bot / widget of sourceType acts as in
 // kbID: the knowledge base's own bot identity (which an administrator can
 // add to user groups), or an anonymous visitor (open documents only) when

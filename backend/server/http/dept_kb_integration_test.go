@@ -1054,6 +1054,10 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewUserHandler(e, base, env.logger, nil, env.auth, env.cfg, env.rdb)
 	v1.NewWecomLoginHandler(e, base, env.logger, nil, nil)
 	v1.NewMCPTokenHandler(e, base, env.logger, env.auth, nil)
+	v1.NewAuthGroupHandler(e, base, env.logger, env.auth, nil)
+	v1.NewAuthGroupSyncHandler(e, base, env.logger, env.auth, nil)
+	v1.NewDocFeedbackHandler(e, base, env.logger, env.auth, nil)
+	v1.NewQASettingHandler(e, base, env.logger, env.auth, nil)
 
 	kbBody := `{"kb_id":"` + A + `"}`
 	q := "?kb_id=" + A
@@ -1131,6 +1135,30 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"GET", "/api/v1/stat/hot_pages" + q, "", needData},
 		{"GET", "/api/v1/stat/referer_hosts" + q, "", needData},
 		{"GET", "/api/v1/stat/browsers" + q, "", needData},
+		{"GET", "/api/v1/stat/trend" + q, "", needData},
+		{"GET", "/api/v1/node/draft/snapshot/list" + q, "", needDoc},
+		{"GET", "/api/v1/node/draft/snapshot/detail" + q, "", needDoc},
+		{"POST", "/api/v1/node/draft/snapshot/restore", kbBody, needDoc},
+		{"POST", "/api/v1/node/draft/release/restore", kbBody, needDoc},
+		{"GET", "/api/pro/v1/node/release/list" + q, "", needDoc},
+		{"GET", "/api/pro/v1/node/release/detail" + q, "", needDoc},
+		{"POST", "/api/pro/v1/auth/group/create", kbBody, needFull},
+		{"PATCH", "/api/pro/v1/auth/group/update", kbBody, needFull},
+		{"PATCH", "/api/pro/v1/auth/group/move", kbBody, needFull},
+		{"DELETE", "/api/pro/v1/auth/group/delete" + q, "", needFull},
+		{"GET", "/api/pro/v1/auth/group/list" + q, "", needDoc},
+		{"GET", "/api/pro/v1/auth/group/tree" + q, "", needDoc},
+		{"GET", "/api/pro/v1/auth/group/detail" + q, "", needDoc},
+		{"POST", "/api/pro/v1/auth/group/sync", kbBody, needFull},
+		{"GET", "/api/pro/v1/auth/group/sync/status" + q, "", needFull},
+		{"PATCH", "/api/pro/v1/auth/group/sync/setting", kbBody, needFull},
+		{"POST", "/api/pro/v1/comment_moderate", kbBody, needData},
+		{"GET", "/api/pro/v1/document/list" + q, "", needData},
+		{"DELETE", "/api/pro/v1/document/feedback" + q, "", needData},
+		{"GET", "/api/pro/v1/block" + q, "", needFull},
+		{"POST", "/api/pro/v1/block", kbBody, needFull},
+		{"GET", "/api/pro/v1/prompt" + q, "", needFull},
+		{"PUT", "/api/pro/v1/prompt", kbBody, needFull},
 		{"GET", "/api/v1/user", "", needLogin},
 		{"GET", "/api/v1/user/list", "", needAdmin},
 		{"POST", "/api/v1/user/create", "{}", needAdmin},
@@ -1141,6 +1169,34 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"POST", "/api/v1/mcp_token/revoke", `{"id":"x"}`, needLogin + needSession},
 		{"GET", "/api/v1/mcp_token/kb/list" + q, "", needFull + needSession},
 		{"POST", "/api/v1/mcp_token/kb/revoke", `{"kb_id":"` + A + `","id":"x"}`, needFull + needSession},
+	}
+	// a route added without a line above fails here
+	elsewhere := map[string]bool{
+		// signing in: no account yet
+		"POST /api/v1/user/login": true, "POST /api/v1/user/login/captcha/challenge": true, "POST /api/v1/user/login/captcha/redeem": true,
+		"GET /api/v1/user/login/wecom/config": true, "POST /api/v1/user/login/wecom": true, "POST /api/v1/user/login/wecom/exchange": true,
+		// upload callback of the crawler, with its own token (not an account)
+		"POST /api/v1/file/upload/anydoc": true,
+		// below, and crawler results (see above)
+		"POST /api/v1/file/upload": true, "GET /api/v1/crawler/result": true, "POST /api/v1/crawler/results": true,
+	}
+	listed := map[string]bool{}
+	for _, r := range routes {
+		path, _, _ := strings.Cut(r.path, "?")
+		listed[r.method+" "+path] = true
+	}
+	registered := map[string]bool{}
+	for _, rt := range e.Routes() {
+		k := rt.Method + " " + rt.Path
+		registered[k] = true
+		if strings.HasPrefix(rt.Path, "/api/") && rt.Method != echo.RouteNotFound && !listed[k] && !elsewhere[k] {
+			t.Errorf("%s is not in the route matrix", k)
+		}
+	}
+	for k := range elsewhere {
+		if !registered[k] {
+			t.Errorf("%s is no route", k)
+		}
 	}
 	// callers: the accounts, and API tokens of A (created by a member with
 	// full control) that may do what a member with their permission may

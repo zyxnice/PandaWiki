@@ -134,6 +134,9 @@ type NodeMeta struct {
 	LastSummaryRequestID  string `json:"-"`
 	LastVectorContentKey  string `json:"-"`
 	LastVectorRequestID   string `json:"-"`
+	// NodeDraftStamp: who last wrote the draft (nodes only); internal state,
+	// not part of the API
+	NodeDraftStamp `json:"-"`
 }
 
 // nodeMetaFields 是 NodeMeta 的持久化形态。幂等标记属于内部状态，不进入 API/Swagger。
@@ -145,6 +148,7 @@ type nodeMetaFields struct {
 	LastSummaryRequestID  string `json:"last_summary_request_id,omitempty"`
 	LastVectorContentKey  string `json:"last_vector_content_key,omitempty"`
 	LastVectorRequestID   string `json:"last_vector_request_id,omitempty"`
+	NodeDraftStamp
 }
 
 func (d NodeMeta) Value() (driver.Value, error) {
@@ -184,6 +188,9 @@ type CreateNodeReq struct {
 	// otherwise (and without CopyFrom) the new node takes its parent
 	// folder's permissions (open at the top level) and follows them.
 	CopyFrom string `json:"copy_from"`
+	// Source: how the first draft is written, for the draft records (set by
+	// the caller, not the request); "" = not recorded
+	Source NodeDraftSource `json:"-"`
 	// ConfirmWiden: a copy whose permissions (its parent folder's) let more
 	// people in than the original's answers code 40010 with the impact and
 	// creates nothing; see MoveNodeReq.ConfirmWiden

@@ -213,6 +213,10 @@ type WecomAuthUsecase struct {
 	// pickerCache holds whether members shown by the picker are active in
 	// WeCom (guarded by memberMu)
 	pickerCache map[string]memberCheck
+
+	// onKBLogin, when set, is told about every member who signed in to a
+	// knowledge base (WecomDeptSyncUsecase corrects their synced groups)
+	onKBLogin func(ctx context.Context, kbID string, authID uint, member *wecomauth.User)
 }
 
 type memberCheck struct {
@@ -413,6 +417,9 @@ func (u *WecomAuthUsecase) ShareCallback(ctx context.Context, hostKbID, code, st
 		return nil, "", err
 	}
 	u.rememberMember(member.UserID, true)
+	if u.onKBLogin != nil {
+		u.onKBLogin(ctx, st.KbID, auth.ID, member)
+	}
 	u.logger.Info("wecom kb login", log.String("kb_id", st.KbID), log.String("userid", member.UserID))
 	if crossDomain {
 		ticket, err := randomToken()

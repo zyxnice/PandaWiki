@@ -6,6 +6,7 @@ import {
 } from '@/components/TreeDragSortable';
 import RAG_SOURCES from '@/constant/rag';
 import { treeSx } from '@/constant/styles';
+import { isSubmitKey, useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { postApiV1Node, putApiV1NodeDetail } from '@/request/Node';
 import { ConstsNodeAccessPerm } from '@/request/types';
 import { useAppSelector } from '@/store';
@@ -225,10 +226,74 @@ const TreeItem = React.forwardRef<
     }
   }, [selected, data, relativeSelect, onSelectChange, selectionModel]);
 
+  // the row being typed in: a new document or folder, or another name
+  const [saving, save] = useSubmitOnce(async () => {
+    if (item.name) {
+      await putApiV1NodeDetail({
+        id: item.id,
+        kb_id: id,
+        nav_id: (item as { nav_id?: string }).nav_id || nav_id || '',
+        name: value,
+        emoji,
+      }).then(() => {
+        message.success('更新成功');
+        const temp = [...data];
+        updateTree(temp, item.id, {
+          ...item,
+          name: value,
+          emoji,
+          isEditting: false,
+          status: item.name === value ? item.status : 1,
+          updated_at: dayjs().toString(),
+        });
+        updateData?.(temp);
+        refresh?.();
+      });
+    } else {
+      if (value === '') {
+        message.error('文档名称不能为空');
+        return;
+      }
+      await postApiV1Node({
+        name: value,
+        content: '',
+        kb_id: id,
+        nav_id: nav_id || '',
+        parent_id: item.parentId,
+        type: item.type,
+        emoji,
+        content_type: item.content_type,
+      }).then(res => {
+        message.success('创建成功');
+        const temp = [...data];
+        const newItem = {
+          ...item,
+          id: res.id,
+          name: value,
+          emoji,
+          isEditting: false,
+          updated_at: dayjs().toString(),
+        };
+        if (item.type === 1) {
+          newItem.children = [];
+        }
+        updateTree(temp, item.id, newItem);
+        updateData?.(temp);
+        refresh?.();
+        // 滚动到保存后的项
+        setTimeout(() => {
+          scrollToItem?.(res.id);
+        }, 100);
+      });
+    }
+  });
+
+  // not on [item]: it is a new object each time the tree is drawn, which
+  // would empty the input
   useEffect(() => {
     setValue(item.name);
     setEmoji(item.emoji);
-  }, [item]);
+  }, [item.id, item.name, item.emoji, isEditting]);
 
   useEffect(() => {
     if (isEditting && inputRef.current) {
@@ -364,73 +429,20 @@ const TreeItem = React.forwardRef<
                     onMouseDown={e => e.stopPropagation()}
                     onTouchStart={e => e.stopPropagation()}
                     onChange={e => setValue(e.target.value)}
+                    onKeyDown={e => {
+                      if (!isSubmitKey(e)) return;
+                      e.preventDefault();
+                      save();
+                    }}
+                    slotProps={{ htmlInput: { readOnly: saving } }}
                   />
                   <Button
                     variant='contained'
                     size='small'
+                    loading={saving}
                     onClick={e => {
                       e.stopPropagation();
-                      if (item.name) {
-                        putApiV1NodeDetail({
-                          id: item.id,
-                          kb_id: id,
-                          nav_id:
-                            (item as { nav_id?: string }).nav_id ||
-                            nav_id ||
-                            '',
-                          name: value,
-                          emoji,
-                        }).then(() => {
-                          message.success('更新成功');
-                          const temp = [...data];
-                          updateTree(temp, item.id, {
-                            ...item,
-                            name: value,
-                            emoji,
-                            isEditting: false,
-                            status: item.name === value ? item.status : 1,
-                            updated_at: dayjs().toString(),
-                          });
-                          updateData?.(temp);
-                          refresh?.();
-                        });
-                      } else {
-                        if (value === '') {
-                          message.error('文档名称不能为空');
-                          return;
-                        }
-                        postApiV1Node({
-                          name: value,
-                          content: '',
-                          kb_id: id,
-                          nav_id: nav_id || '',
-                          parent_id: item.parentId,
-                          type: item.type,
-                          emoji,
-                          content_type: item.content_type,
-                        }).then(res => {
-                          message.success('创建成功');
-                          const temp = [...data];
-                          const newItem = {
-                            ...item,
-                            id: res.id,
-                            name: value,
-                            emoji,
-                            isEditting: false,
-                            updated_at: dayjs().toString(),
-                          };
-                          if (item.type === 1) {
-                            newItem.children = [];
-                          }
-                          updateTree(temp, item.id, newItem);
-                          updateData?.(temp);
-                          refresh?.();
-                          // 滚动到保存后的项
-                          setTimeout(() => {
-                            scrollToItem?.(res.id);
-                          }, 100);
-                        });
-                      }
+                      save();
                     }}
                   >
                     保存
@@ -438,6 +450,7 @@ const TreeItem = React.forwardRef<
                   <Button
                     variant='outlined'
                     size='small'
+                    disabled={saving}
                     onClick={e => {
                       e.stopPropagation();
                       if (!item.name) {

@@ -646,6 +646,17 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 		if err := tx.Where("kb_id = ?", kbID).Delete(&domain.NodeACLInherit{}).Error; err != nil {
 			return err
 		}
+		if err := deleteWecomDeptSyncTx(tx, kbID); err != nil {
+			return err
+		}
+		// the user groups and visitor identities: with the department
+		// synchronization the names and accounts of all members, also of
+		// those who never signed in
+		for _, m := range []any{&domain.AuthGroup{}, &domain.Auth{}} {
+			if err := tx.Where("kb_id = ?", kbID).Delete(m).Error; err != nil {
+				return err
+			}
+		}
 		if kbDeleteNodesHook != nil {
 			kbDeleteNodesHook()
 		}
@@ -677,8 +688,32 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 	return nil
 }
 
+// CreateKBRelease creates a release with every published node and all navs.
 func (r *KnowledgeBaseRepository) CreateKBRelease(ctx context.Context, release *domain.KBRelease) error {
+	return r.CreateKBReleaseWithNavs(ctx, release, nil)
+}
+
+// CreateKBReleaseWithNavs creates a release with every published node and
+// the navs of domain.PlanNavRelease (ticked nil = all as they are now).
+func (r *KnowledgeBaseRepository) CreateKBReleaseWithNavs(ctx context.Context, release *domain.KBRelease, ticked []string) error {
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// one release at a time: what stays as it is comes from the previous
+		// one, which must be the one this release follows
+		if err := lockNodeTreeTx(tx, release.KBID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		prev, prevNavs, err := latestReleaseTx(tx, release.KBID)
+		if err != nil {
+			return err
+		}
+		if release.CreatedAt.IsZero() {
+			release.CreatedAt = time.Now()
+		}
+		// the newest release is the live one: later than the previous one even
+		// if this one waited for it, or was sent by a server with a slower clock
+		if prev != nil && release.CreatedAt.Sub(prev.CreatedAt) < time.Millisecond {
+			release.CreatedAt = prev.CreatedAt.Add(time.Millisecond)
+		}
 		// create new release
 		if err := tx.Create(release).Error; err != nil {
 			return err
@@ -724,9 +759,22 @@ func (r *KnowledgeBaseRepository) CreateKBRelease(ctx context.Context, release *
 			navIDMap[n.ID] = n.NavID
 		}
 
-		kbReleaseNodeReleases := make([]*domain.KBReleaseNodeRelease, len(nodeReleases))
-		for i, nodeRelease := range nodeReleases {
-			kbReleaseNodeReleases[i] = &domain.KBReleaseNodeRelease{
+		navs, err := kbNavsTx(tx, release.KBID)
+		if err != nil {
+			return err
+		}
+		plan := domain.PlanNavRelease(navs, prevNavs, ticked)
+		leftOut, err := keepReleasedNavs(tx, &plan, navIDMap, prev, prevNavs)
+		if err != nil {
+			return err
+		}
+
+		kbReleaseNodeReleases := make([]*domain.KBReleaseNodeRelease, 0, len(nodeReleases))
+		for _, nodeRelease := range nodeReleases {
+			if leftOut[nodeRelease.NodeID] {
+				continue
+			}
+			kbReleaseNodeReleases = append(kbReleaseNodeReleases, &domain.KBReleaseNodeRelease{
 				ID:            uuid.New().String(),
 				KBID:          release.KBID,
 				ReleaseID:     release.ID,
@@ -734,38 +782,28 @@ func (r *KnowledgeBaseRepository) CreateKBRelease(ctx context.Context, release *
 				NodeReleaseID: nodeRelease.ID,
 				NavID:         navIDMap[nodeRelease.NodeID],
 				CreatedAt:     time.Now(),
-			}
+			})
 		}
 		batch := 2000
 		if r.db.IsMySQL() {
 			batch = mysqlBatchSize
 		}
-		if err := tx.CreateInBatches(&kbReleaseNodeReleases, batch).Error; err != nil {
-			return err
+		if len(kbReleaseNodeReleases) > 0 {
+			if err := tx.CreateInBatches(&kbReleaseNodeReleases, batch).Error; err != nil {
+				return err
+			}
 		}
 
-		// snapshot current navs into nav_releases
-		var navs []*domain.Nav
-		if err := tx.Where("kb_id = ?", release.KBID).
-			Order("position ASC").
-			Find(&navs).Error; err != nil {
-			return err
-		}
-		if len(navs) > 0 {
-			navReleases := make([]*domain.NavRelease, len(navs))
+		// snapshot the navs into nav_releases
+		if len(plan.Navs) > 0 {
 			now := time.Now()
-			for i, nav := range navs {
-				navReleases[i] = &domain.NavRelease{
-					ID:        uuid.New().String(),
-					NavID:     nav.ID,
-					ReleaseID: release.ID,
-					KbID:      release.KBID,
-					Name:      nav.Name,
-					Position:  nav.Position,
-					CreatedAt: now,
-				}
+			for _, nav := range plan.Navs {
+				nav.ID = uuid.New().String()
+				nav.ReleaseID = release.ID
+				nav.KbID = release.KBID
+				nav.CreatedAt = now
 			}
-			if err := tx.CreateInBatches(&navReleases, 2000).Error; err != nil {
+			if err := tx.CreateInBatches(&plan.Navs, 2000).Error; err != nil {
 				return err
 			}
 		}

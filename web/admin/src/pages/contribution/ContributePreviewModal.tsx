@@ -47,7 +47,7 @@ const sourceTitle = (title: string, contentType?: string) =>
  * 一条贡献的查看和审核。默认显示“原文对照”：旧内容和提交内容的源代码，只作为
  * 文本显示。只有在这里显示过、并且查过没有新增图片和流程图等（ContributeCheck）的
  * 内容才能采纳：采纳时带上它的版本，后端核对。
- * “渲染预览”只供参考。
+ * “渲染预览”只供参考，也要查过以后才能看：它会加载正文里的图片。
  */
 const ContributePreviewModal = ({
   open,
@@ -150,11 +150,17 @@ const ContributePreviewModal = ({
   };
   const old = side && compared[side];
 
-  const viewButton = (label: string, active: boolean, show: () => void) => (
+  const viewButton = (
+    label: string,
+    active: boolean,
+    show: () => void,
+    disabled = false,
+  ) => (
     <Button
       key={label}
       size='small'
       variant={active ? 'contained' : 'outlined'}
+      disabled={disabled}
       onClick={show}
     >
       {label}
@@ -287,9 +293,7 @@ const ContributePreviewModal = ({
               </Box>
             )}
 
-            {canApprove(detail) && (
-              <ContributeCheck detail={detail} onPassed={onPassed} />
-            )}
+            <ContributeCheck detail={detail} onPassed={onPassed} />
 
             <Stack
               direction='row'
@@ -302,7 +306,12 @@ const ContributePreviewModal = ({
             </Stack>
             <Stack direction='row' gap={1}>
               {viewButton('原文对照', !preview, () => setPreview(false))}
-              {viewButton('渲染预览', preview, () => setPreview(true))}
+              {viewButton(
+                '渲染预览',
+                preview,
+                () => setPreview(true),
+                checked !== detail,
+              )}
               {!preview && sides.length > 1 && (
                 <Stack direction='row' gap={1} sx={{ ml: 'auto' }}>
                   {sides.map(it =>

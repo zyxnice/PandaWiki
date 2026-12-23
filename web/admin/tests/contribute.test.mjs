@@ -4,8 +4,8 @@
 // browser (tests/pages/contribute-review.tsx): the source is shown letter for
 // letter next to the original, new addresses are listed, hostile content
 // never runs or loads anything, only what was shown and adds no picture,
-// flowchart... can be approved, and replacing a draft that changed since needs
-// an explicit confirmation.
+// flowchart... can be approved or previewed, and replacing a draft that changed
+// since needs an explicit confirmation.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -309,6 +309,8 @@ test(
       }[name];
       assert.equal(seen.waited, true, `${name}: not before the check`);
       assert.equal(seen.approve, !added, name);
+      // a preview would load the picture
+      assert.equal(seen.preview, !added, name);
       // the click opened the confirmation, or nothing
       assert.equal(seen.dialogs, added ? 1 : 2, name);
       if (added) assert.match(seen.said, added);
@@ -316,8 +318,15 @@ test(
     }
     assert.equal(unreadable.waited, true);
     assert.equal(unreadable.approve, false);
+    assert.equal(unreadable.preview, false);
     assert.equal(unreadable.dialogs, 1);
     assert.match(unreadable.said, /解析不了这篇内容.*不能采纳/);
+
+    assert.deepEqual(out.others.rejected, { preview: true });
+    for (const name of ['rejected picture', 'picture, original deleted']) {
+      assert.equal(out.others[name].preview, false, name);
+      assert.match(out.others[name].said, /1 处是新增的，不能渲染预览/, name);
+    }
 
     assert.equal(Object.keys(out.covered).length, 3);
     for (const [name, seen] of Object.entries(out.covered)) {

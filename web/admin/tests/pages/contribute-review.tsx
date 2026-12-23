@@ -188,7 +188,9 @@ const active = () => {
       for (const view of ['', '和提交时的原文对照', '渲染预览']) {
         if (view) await click(view);
         seen[view] = {
-          shown: page.text().includes('TEXT_END'),
+          shown:
+            page.text().includes('TEXT_END') &&
+            !!document.querySelector('.ProseMirror') === (view === '渲染预览'),
           active: active(),
         };
       }
@@ -485,8 +487,25 @@ const active = () => {
       (out.checks as Record<string, unknown>)[name] = {
         waited: waiting.length > 0 && !waiting.includes(false),
         approve: !button.disabled,
+        preview: !buttons('渲染预览')[0].disabled,
         dialogs: document.querySelectorAll('.MuiDialog-root').length,
         said: page.text().match(/^.*(?:新增的，|用时太长).*$(?:\n.*)?/m)?.[0],
+      };
+      await page.done();
+    }
+
+    // what cannot be approved (any more) is checked before a preview as well
+    const others: Record<string, Partial<ContributeDetail>> = {
+      rejected: { status: 'rejected' },
+      'rejected picture': { status: 'rejected', content: picture },
+      'picture, original deleted': { original_node: null, content: picture },
+    };
+    out.others = {};
+    for (const [name, detail] of Object.entries(others)) {
+      page = await show(detail);
+      (out.others as Record<string, unknown>)[name] = {
+        preview: !buttons('渲染预览')[0].disabled,
+        said: page.text().match(/^.*新增的，.*$/m)?.[0],
       };
       await page.done();
     }

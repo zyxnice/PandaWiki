@@ -20,8 +20,8 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 		tables[c.table] = true
 		cols[c.table+"."+c.name] = c
 	}
-	if len(tables) != 37 {
-		t.Fatalf("%d tables parsed, want 37", len(tables))
+	if len(tables) != 41 {
+		t.Fatalf("%d tables parsed, want 41", len(tables))
 	}
 	primaries := 0
 	for _, idx := range s.indexes {
@@ -56,6 +56,9 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 	}
 	if c := cols["node_acl_inherits.inherit"]; c.dataType != "tinyint" || c.nullable {
 		t.Fatalf("node_acl_inherits.inherit: %+v", c)
+	}
+	if c := cols["file_refs.key_hash"]; c.dataType != "varbinary" || c.length != 64 || c.nullable {
+		t.Fatalf("file_refs.key_hash: %+v", c)
 	}
 	if c := cols["mcp_audit_logs.id"]; c.dataType != "bigint" || c.nullable {
 		t.Fatalf("mcp_audit_logs.id: %+v", c)

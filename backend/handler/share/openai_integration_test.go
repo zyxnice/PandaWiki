@@ -448,6 +448,15 @@ func TestIntegrationOpenAIRequestLimits(t *testing.T) {
 	}
 }
 
+func waitFor(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(15 * time.Second):
+		t.Fatalf("waited in vain for %s", what)
+	}
+}
+
 // waitIdle waits until no answer is being generated.
 func (env *accessEnv) waitIdle() {
 	env.t.Helper()
@@ -512,7 +521,10 @@ func TestIntegrationOpenAIRateLimits(t *testing.T) {
 	started := make(chan struct{}, 2)
 	env.llm.setRespond(func(w http.ResponseWriter, _ *http.Request) {
 		started <- struct{}{}
-		<-hold
+		select {
+		case <-hold:
+		case <-time.After(20 * time.Second):
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"content":"ok"}}]}`+"\n\ndata: [DONE]\n\n")
 	})
@@ -526,8 +538,8 @@ func TestIntegrationOpenAIRateLimits(t *testing.T) {
 			}
 		}()
 	}
-	<-started
-	<-started
+	waitFor(t, started, "the first held question")
+	waitFor(t, started, "the second held question")
 	refused("at the same time", env.complete(env.k1.ID, key, askHi))
 	close(hold)
 	wg.Wait()
@@ -656,16 +668,12 @@ func TestIntegrationOpenAIClientGone(t *testing.T) {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
 		}()
-		<-started
+		waitFor(t, started, "the model call")
 		if _, ok := env.chatH.botLimit.Acquire(env.k1.ID); ok {
 			t.Fatal("an answer under way holds no place")
 		}
 		cancel()
-		select {
-		case <-stopped:
-		case <-time.After(10 * time.Second):
-			t.Fatalf("stream %v: the model call goes on after the client left", stream)
-		}
+		waitFor(t, stopped, fmt.Sprintf("the end of the model call after the client left (stream %v)", stream))
 		env.waitIdle()
 		if n := chatsRunning(); n != 0 {
 			t.Fatalf("stream %v: %d chats are still running after giving their place back", stream, n)
@@ -694,11 +702,7 @@ func TestIntegrationOpenAIClientGone(t *testing.T) {
 	_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nX-KB-ID: %s\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
 		completionsPath, env.k1.ID, key, len(streamHi), streamHi)
 	env.must(err)
-	select {
-	case <-stopped:
-	case <-time.After(15 * time.Second):
-		t.Fatal("a client that reads nothing keeps the answer going")
-	}
+	waitFor(t, stopped, "the end of an answer whose client reads nothing")
 	env.waitIdle()
 	env.llm.setRespond(nil)
 

@@ -33,12 +33,23 @@ func NewNodeRepository(db *pg.DB, logger *log.Logger) *NodeRepository {
 }
 
 func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, userId string) (string, error) {
+	return r.createNode(ctx, req, userId, nil)
+}
+
+// createNode creates a node; first (optional) runs at the start of the same
+// transaction with the id of the new node.
+func (r *NodeRepository) createNode(ctx context.Context, req *domain.CreateNodeReq, userId string, first func(tx *gorm.DB, nodeID string) error) (string, error) {
 	nodeID, err := uuid.NewV7()
 	if err != nil {
 		return "", err
 	}
 	nodeIDStr := nodeID.String()
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if first != nil {
+			if err := first(tx, nodeIDStr); err != nil {
+				return err
+			}
+		}
 		if req.ParentID != "" || req.CopyFrom != "" {
 			// the parent cannot be deleted or moved, nor the permissions the
 			// new node takes changed, between their read and the insert

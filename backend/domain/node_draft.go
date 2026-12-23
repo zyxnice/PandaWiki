@@ -46,11 +46,13 @@ const (
 	NodeDraftSourceMCP NodeDraftSource = "mcp"
 	// NodeDraftSourceRestore: a draft snapshot was restored
 	NodeDraftSourceRestore NodeDraftSource = "restore"
+	// NodeDraftSourceContribution: a reader's change was approved
+	NodeDraftSourceContribution NodeDraftSource = "contribution"
 )
 
 func (s NodeDraftSource) Valid() bool {
 	switch s {
-	case NodeDraftSourceAdmin, NodeDraftSourceMCP, NodeDraftSourceRestore:
+	case NodeDraftSourceAdmin, NodeDraftSourceMCP, NodeDraftSourceRestore, NodeDraftSourceContribution:
 		return true
 	}
 	return false

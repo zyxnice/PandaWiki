@@ -7,8 +7,6 @@
 - 只要编辑器的渲染结果里有有害内容（加载非 http(s) 地址的 iframe、embed、object，`javascript:`、`vbscript:`、`data:text/html` 地址，流程图的回调、脚本地址和安全设置等），后端检查就必须拒绝这个样本。编辑器会丢掉 `script` 标签和事件属性，所以只出现这些不算。
 - 标记为代码示例的样本必须能通过检查。
 
-前台投稿的检查（`backend/usecase/contribute_content.go`）用同一批样本，由 `TestContributeMatchesEditor` 核对：只要渲染结果会加载原文没有的地址（图片、音视频、附件、内嵌页面），就必须拒绝；渲染出来的每个流程图，检查都必须认出来，而且代码完整。只为投稿生成的样本带 `contribution` 标记，里面没有有害内容，`TestMCPMarkdownMatchesEditor` 会跳过。
-
 每个样本记录三种渲染结果：
 
 - `marked`：前端锁定版本的 marked，选项与编辑器相同（gfm，不开 breaks，不开 pedantic）。
@@ -33,7 +31,7 @@ PLAYWRIGHT_CORE=<playwright-core 的 index.mjs 路径> node tests/mcp-markdown/g
 OUT=$PWD/../../backend/usecase/testdata/local-1.json.gz RANDOM_COUNT=100000 SEED=1 \
   PLAYWRIGHT_CORE=<...> node tests/mcp-markdown/gen.mjs
 cd ../../backend
-MCP_MARKDOWN_RENDER=testdata/local-1.json.gz go test ./usecase -run MatchesEditor -v
+MCP_MARKDOWN_RENDER=testdata/local-1.json.gz go test ./usecase -run TestMCPMarkdownMatchesEditor -v
 rm usecase/testdata/local-1.json.gz   # 不要提交
 ```
 
@@ -46,5 +44,4 @@ rm usecase/testdata/local-1.json.gz   # 不要提交
 - 跨行的引用式链接地址；
 - 流程图：各种块结构里的 mermaid 代码块和 HTML 流程图节点；
 - 行内代码前的 `~` `^` `$` 等标记、行内代码跨过空列表项（含制表符）、引用后接缩进行；
-- 用固定种子随机拼出的片段，以及按行随机加上引用、列表、缩进等前缀的片段；
-- 投稿：代码、多行标签和图片里的新地址，公式或容器后面紧跟的代码块，结束位置容易看错的流程图；标签名后面的空行，在标签和图片的任意位置插入空行、各种空白和引用、列表标记；多层列表和引用里的代码，HTML 标签、注释、引用定义、公式后面和 `:::` 容器里的代码，以及在这些写法上随机改动几处缩进、标记、空行得到的片段（最容易发现“看着是代码、其实不是”的写法）。
+- 用固定种子随机拼出的片段，以及按行随机加上引用、列表、缩进等前缀的片段。

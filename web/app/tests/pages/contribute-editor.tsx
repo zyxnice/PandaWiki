@@ -494,6 +494,9 @@ const WRITTEN = ORIGINAL + '\n__粗__ 和 *斜*  \n\n\n+ 丙\n';
 // the preview cannot read this at all (a list without text in a quote)
 const UNREADABLE = WRITTEN + '\n> 1. \n说明\n';
 const write = (text: string) => () => ace()!.setValue(text);
+// what a contribution can only keep, not add
+const CHART = '```mermaid\ngraph TD\nA-->B\n```\n';
+const PICTURE = '![图](https://pic.example/x.png)\n';
 
 (window as unknown as { result: unknown }).result = (async () => ({
   written: {
@@ -509,6 +512,22 @@ const write = (text: string) => () => ace()!.setValue(text);
       'html',
       '<p>原文</p>',
       () => typeInEditor('改过'),
+      'keys',
+    ),
+  },
+  added: {
+    chart: await change('md', ORIGINAL, write(ORIGINAL + CHART), 'keys'),
+    chartChanged: await change(
+      'md',
+      CHART,
+      write(CHART.replace('B', 'C')),
+      'button',
+    ),
+    picture: await change('md', ORIGINAL, write(ORIGINAL + PICTURE), 'button'),
+    kept: await change(
+      'md',
+      CHART + PICTURE,
+      write(PICTURE + '\n改过\n\n' + CHART),
       'keys',
     ),
   },

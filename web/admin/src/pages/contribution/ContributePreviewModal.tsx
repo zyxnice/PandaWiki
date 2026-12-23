@@ -24,6 +24,7 @@ import { Box, Button, CircularProgress, Stack, TextField } from '@mui/material';
 import { IconWenjian } from '@panda-wiki/icons';
 import dayjs from 'dayjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import ContributeCheck from './ContributeCheck';
 import ContributePreview from './ContributePreview';
 import DocModal from './DocModal';
 import SourceDiff from './SourceDiff';
@@ -44,7 +45,8 @@ const sourceTitle = (title: string, contentType?: string) =>
 
 /**
  * 一条贡献的查看和审核。默认显示“原文对照”：旧内容和提交内容的源代码，只作为
- * 文本显示。只有在这里显示过的内容才能采纳：采纳时带上它的版本，后端核对。
+ * 文本显示。只有在这里显示过、并且查过没有新增图片和流程图等（ContributeCheck）的
+ * 内容才能采纳：采纳时带上它的版本，后端核对。
  * “渲染预览”只供参考。
  */
 const ContributePreviewModal = ({
@@ -60,6 +62,8 @@ const ContributePreviewModal = ({
   const [side, setSide] = useState<ContributeSide>();
   // “原文对照”显示过的内容的版本
   const [shownVersion, setShownVersion] = useState('');
+  // 查过没有新增图片、流程图等的内容
+  const [checked, setChecked] = useState<ContributeDetail | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [docModalOpen, setDocModalOpen] = useState(false);
@@ -75,6 +79,7 @@ const ContributePreviewModal = ({
     setDetail(null);
     setPreview(false);
     setShownVersion('');
+    setChecked(null);
     try {
       const res = await getContributeDetail({ kb_id, id });
       setDetail(res);
@@ -124,6 +129,7 @@ const ContributePreviewModal = ({
     () => setShownVersion(detail?.content_version ?? ''),
     [detail],
   );
+  const onPassed = useCallback(() => setChecked(detail), [detail]);
 
   const approveChange = () =>
     audit(
@@ -192,7 +198,9 @@ const ContributePreviewModal = ({
                 <Button
                   size='small'
                   variant='contained'
-                  disabled={!canApprove(detail) || !shownVersion}
+                  disabled={
+                    !canApprove(detail) || !shownVersion || checked !== detail
+                  }
                   onClick={() =>
                     detail.type === 'add'
                       ? setDocModalOpen(true)
@@ -277,6 +285,10 @@ const ContributePreviewModal = ({
               >
                 {notice}
               </Box>
+            )}
+
+            {canApprove(detail) && (
+              <ContributeCheck detail={detail} onPassed={onPassed} />
             )}
 
             <Stack

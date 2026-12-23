@@ -3,8 +3,9 @@
 // (src/utils/contribute.ts, contributeSource.ts), and the real dialog in a
 // browser (tests/pages/contribute-review.tsx): the source is shown letter for
 // letter next to the original, new addresses are listed, hostile content
-// never runs or loads anything, only what was shown can be approved, and
-// replacing a draft that changed since needs an explicit confirmation.
+// never runs or loads anything, only what was shown and adds no picture,
+// flowchart... can be approved, and replacing a draft that changed since needs
+// an explicit confirmation.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -273,6 +274,7 @@ test(
     assert.equal(out.changed.sent.length, 1);
     assert.equal(out.changed.closed, 0);
     assert.match(out.changed.text, /和提交时依据的发布版本不同/);
+    assert.equal(out.changed.checkedAgain, true);
 
     assert.match(out.deleted.text, /原文已被删除/);
     assert.equal(out.deleted.approveDisabled, true);
@@ -293,6 +295,29 @@ test(
     assert.match(out.handled.text, /已离开的用户/);
     assert.match(out.handled.text, /理由甲/);
     assert.deepEqual(out.handled.buttons, [0, 0, 1]);
+
+    const { unreadable, ...checks } = out.checks;
+    assert.equal(Object.keys(checks).length, 11);
+    for (const [name, seen] of Object.entries(checks)) {
+      const added = {
+        flowchart: /流程图：graph TD/,
+        'flowchart changed': /流程图：graph TD/,
+        picture: /图片：https:\/\/pic\.example\/x\.png（“P”附近）/,
+        'picture of the draft': /1 处是新增的，不能采纳/,
+        'picture, original unknown': /1 处是新增的，不能采纳/,
+        'picture in a new document': /1 处是新增的，不能采纳/,
+      }[name];
+      assert.equal(seen.waited, true, `${name}: not before the check`);
+      assert.equal(seen.approve, !added, name);
+      // the click opened the confirmation, or nothing
+      assert.equal(seen.dialogs, added ? 1 : 2, name);
+      if (added) assert.match(seen.said, added);
+      else assert.equal(seen.said, undefined);
+    }
+    assert.equal(unreadable.waited, true);
+    assert.equal(unreadable.approve, false);
+    assert.equal(unreadable.dialogs, 1);
+    assert.match(unreadable.said, /解析不了这篇内容.*不能采纳/);
 
     assert.equal(Object.keys(out.covered).length, 3);
     for (const [name, seen] of Object.entries(out.covered)) {

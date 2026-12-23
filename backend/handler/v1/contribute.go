@@ -138,6 +138,7 @@ func (h *ContributeHandler) Detail(c echo.Context) error {
 //	@Description	修改类替换原文草稿的正文，被替换的草稿存入草稿记录。base_version 是审核人看到的草稿版本，
 //	@Description	草稿已不是这个版本时返回 40009（data=domain.NodeDraftConflict）；草稿和提交时依据的发布版本不同时需要
 //	@Description	overwrite=true 才会覆盖。拒绝可以带理由。需要知识库文档管理权限。
+//	@Description	本接口不检查正文是否新增了图片、内嵌页面、流程图等：后台审核页面用编辑器核对，有新增就不能通过；直接调用时要自己核对。
 //	@Description	正文里的站内文件按草稿登记；审核人不为投稿里的链接担保，属于其他知识库的文件不会因此能打开。
 //	@Tags			Contribute
 //	@Accept			json

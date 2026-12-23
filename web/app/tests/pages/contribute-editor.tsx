@@ -6,7 +6,8 @@ import DocFab from '@/components/docFab';
 import { StoreContext } from '@/provider';
 import { ThemeStoreProvider } from '@/provider/themeStore';
 import DocEditor from '@/views/editor';
-import type { ReactNode } from 'react';
+import { EditorMarkdown, useTiptap } from '@ctzhian/tiptap';
+import { useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { route } from './contribute-editor-stubs';
 
@@ -94,7 +95,14 @@ const typeReason = () =>
 const ace = () =>
   document.querySelector<
     HTMLElement & {
-      env: { editor: { getValue(): string; setValue(v: string): void } };
+      env: {
+        editor: {
+          getValue(): string;
+          setValue(v: string): void;
+          navigateFileEnd(): void;
+          insert(text: string): void;
+        };
+      };
     }
   >('.ace_editor')?.env.editor;
 const typeInEditor = (text: string) => {
@@ -205,10 +213,10 @@ const markdown = async () => {
     labelled('插入').find(el => el.tagName === 'BUTTON'),
   )) as Element;
   click(insertButton);
-  await until('insert menu', () => popovers().includes('流程图'));
+  await until('insert menu', () => popovers().includes('数学公式'));
   const insert = popovers();
   click(document.querySelector('.MuiBackdrop-root')!);
-  await until('menu closed', () => !popovers().includes('流程图'));
+  await until('menu closed', () => !popovers().includes('数学公式'));
 
   // the icon buttons are named by their tooltips only
   const row = insertButton.closest('.MuiStack-root')!.parentElement!;
@@ -329,6 +337,74 @@ const change = async (
   return report;
 };
 
+/** the Markdown editor alone; its user hands the text back late */
+const typing = async () => {
+  const long = Array.from(
+    { length: 100 },
+    (_, i) => `## 第 ${i} 节\n\n- 一段 **说明** 文字\n- [链接](/n/${i})\n`,
+  ).join('\n');
+  const added = '正常速度打字一个都不能丢'.repeat(2);
+  let replace: (text: string) => void = () => {};
+  const reported: string[] = [];
+  const Page = () => {
+    const [value, setValue] = useState(long);
+    const { editor } = useTiptap({
+      editable: false,
+      contentType: 'markdown',
+      content: long,
+    });
+    replace = setValue;
+    if (!editor) return null;
+    return (
+      <EditorMarkdown
+        editor={editor}
+        value={value}
+        onAceChange={text => {
+          reported.push(text);
+          setTimeout(() => setValue(text), 30);
+        }}
+        height='300px'
+        defaultDisplayMode='split'
+      />
+    );
+  };
+  const stop = await show(<Page />);
+  await until('text box', ace);
+  await wait(300);
+  const box = ace()!;
+  const last = () => editorText()!.innerText.trim().split('\n').pop();
+  const before = last();
+  box.navigateFileEnd();
+  let previewWhileTyping = before;
+  for (const c of added) {
+    box.insert(c);
+    await wait(20);
+    if (last() !== before) previewWhileTyping = last();
+  }
+  const typed = box.getValue();
+  await until('preview', () => last() !== before);
+  await wait(200);
+  const report = {
+    expected: long + added,
+    typed,
+    kept: box.getValue(),
+    reported: reported.pop(),
+    before,
+    previewWhileTyping,
+    previewAfter: last(),
+    replaced: '',
+    asked: false,
+  };
+  // another document text from outside is taken over, and is not an edit
+  reported.length = 0;
+  replace('# 换成别的内容\n');
+  await wait(200);
+  report.replaced = box.getValue();
+  report.asked = reported.length > 0;
+  await stop();
+  return report;
+};
+
 /** opens the editor for an existing item of the catalog */
 const open = async (data: Record<string, unknown>) => {
   const stop = await start(
@@ -382,6 +458,7 @@ const write = (text: string) => () => ace()!.setValue(text);
       'keys',
     ),
   },
+  typing: await typing(),
   menus: await menus(),
   markdown: await markdown(),
   expired: await submit({

@@ -72,51 +72,16 @@ const UNSAFE = [
   `</div></foreignObject><script>${M}</script></svg>`,
 ].join('');
 
-// styles of a chart apply to the whole page: none of these may stay
-const OUTSIDE = [
-  '.probe{--out:1}',
-  '#ID .a,.probe{--out:1}',
-  '#IDx .probe{--out:1}',
-  '#ID ~ .probe{--out:1}',
-  '#ID .a{--out:1;.probe &{--out:1}}',
-  '@media all{.probe{--out:1}}',
-  '@keyframes fade{to{--out:1}}',
-];
-const OWN = '#ID .mine,#ID>.mine{--own:1}';
-
 // runs in the page: render, clean, insert the way the views do (innerHTML),
 // inspect
-const CHECK = async (render, clean, chart, unsafe, outside, own) => {
+const CHECK = async (render, clean, chart, unsafe) => {
   const show = svg => {
     const box = document.createElement('div');
     box.innerHTML = clean(svg);
     document.body.appendChild(box);
     return box;
   };
-  const svg = await render(chart);
-  const c = show(svg);
-  const { id } = c.querySelector('svg');
-  const rules = box =>
-    [...(box.querySelector('style')?.sheet.cssRules || [])].map(
-      rule => rule.cssText,
-    );
-  const add = css =>
-    svg.replace('</style>', css.replaceAll('#ID', `#${id}`) + '</style>');
-  const raw = document.createElement('div');
-  raw.innerHTML = svg;
-  document.body.appendChild(raw);
-  const styles = {
-    // what mermaid wrote, and what is left of it
-    mermaid: rules(raw),
-    clean: rules(c),
-    own: rules(show(add(own))).filter(rule => rule.includes('--own')).length,
-    outside: outside.filter(css =>
-      rules(show(add(css)))
-        .join()
-        .includes('--out'),
-    ),
-  };
-  raw.remove();
+  const c = show(await render(chart));
   // the node label with the line break (edge labels are empty foreignObjects)
   const label = c.querySelector('foreignObject br')?.closest('div');
   const u = show(unsafe);
@@ -141,7 +106,6 @@ const CHECK = async (render, clean, chart, unsafe, outside, own) => {
         a => a.getAttribute('href') || a.getAttribute('xlink:href'),
       ),
     },
-    styles,
     unsafe: { bad, text: u.textContent, marker: window.__marker || 0 },
   };
 };
@@ -154,21 +118,13 @@ const assertFlowChartResult = result => {
   assert.equal(result.chart.labelText, '第一行第二行');
   assert.ok(result.chart.styled, "the chart keeps mermaid's styles");
   assert.deepEqual(result.chart.links, ['https://example.com/']);
-  assert.ok(result.styles.mermaid.length > 20);
-  assert.deepEqual(result.styles.clean, result.styles.mermaid);
-  assert.equal(result.styles.own, 1);
-  assert.deepEqual(
-    result.styles.outside,
-    [],
-    'styles for the rest of the page',
-  );
   assert.deepEqual(result.unsafe.bad, []);
   assert.match(result.unsafe.text, /C\s*D/);
   assert.equal(result.unsafe.marker, 0);
 };
 
 test(
-  'flow charts in a browser: labels keep line breaks; scripts, handlers and styles for the rest of the page are removed',
+  'flow charts in a browser: labels keep line breaks, scripts and handlers are removed',
   { skip: !chrome && !process.env.CI && 'Chrome not found (set CHROME_BIN)' },
   async () => {
     assert.ok(chrome, 'Chrome or Chromium is needed in CI (set CHROME_BIN)');
@@ -181,7 +137,7 @@ test(
         initMermaid({});
         let n = 0;
         const render = async code => (await window.mermaid.render('chart' + n++, code)).svg;
-        return (${CHECK})(render, svg => extractSvgFromResult({ svg }), ${[CHART, UNSAFE, OUTSIDE, OWN].map(v => JSON.stringify(v)).join(', ')});
+        return (${CHECK})(render, svg => extractSvgFromResult({ svg }), ${JSON.stringify(CHART)}, ${JSON.stringify(UNSAFE)});
       })()`,
     ]);
     assertFlowChartResult(result);

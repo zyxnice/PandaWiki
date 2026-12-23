@@ -1,19 +1,19 @@
 diff --git a/dist/EditorMarkdown/Toolbar.d.ts b/dist/EditorMarkdown/Toolbar.d.ts
-index cbe91ece2e928e1efd11a58724a334f31449708e..969a7a9ee2d1a089f00e1d85544e22698d68c3a4 100644
+index cbe91ece2e928e1efd11a58724a334f31449708e..0c6632b3cd147d08c4fbd2746cee33804c105519 100644
 --- a/dist/EditorMarkdown/Toolbar.d.ts
 +++ b/dist/EditorMarkdown/Toolbar.d.ts
 @@ -4,6 +4,8 @@ interface EditorMarkdownToolbarProps {
      aceEditorRef: React.RefObject<AceEditor>;
      isExpend?: boolean;
      onFileUpload: (file: File, expectedType?: 'image' | 'video' | 'audio' | 'attachment') => void;
-+    /** 是否显示“上传文件”和图片按钮，默认显示（PandaWiki 补丁） */
-+    showUpload?: boolean;
++    /** 不显示的按钮和菜单项，用它们的 id 或 key（PandaWiki 补丁） */
++    hiddenTools?: string[];
  }
 -declare const EditorMarkdownToolbar: ({ aceEditorRef, isExpend, onFileUpload }: EditorMarkdownToolbarProps) => React.JSX.Element;
-+declare const EditorMarkdownToolbar: ({ aceEditorRef, isExpend, onFileUpload, showUpload }: EditorMarkdownToolbarProps) => React.JSX.Element;
++declare const EditorMarkdownToolbar: ({ aceEditorRef, isExpend, onFileUpload, hiddenTools }: EditorMarkdownToolbarProps) => React.JSX.Element;
  export default EditorMarkdownToolbar;
 diff --git a/dist/EditorMarkdown/Toolbar.js b/dist/EditorMarkdown/Toolbar.js
-index 871489ca960a694ffd12b6d96d1a5140ff49e50a..d803958a91716a09ab571e067df66b98eb420706 100644
+index 871489ca960a694ffd12b6d96d1a5140ff49e50a..2124d5e613f5a1eeb64334816666031b91a7ef2b 100644
 --- a/dist/EditorMarkdown/Toolbar.js
 +++ b/dist/EditorMarkdown/Toolbar.js
 @@ -14,7 +14,10 @@ import { insertBlockTool, insertHeadingTool, insertInlineTool } from "./util";
@@ -22,9 +22,9 @@ index 871489ca960a694ffd12b6d96d1a5140ff49e50a..d803958a91716a09ab571e067df66b98
      isExpend = _ref.isExpend,
 -    onFileUpload = _ref.onFileUpload;
 +    onFileUpload = _ref.onFileUpload,
-+    // PandaWiki 补丁：不能上传时不显示“上传文件”和图片按钮
-+    _ref$showUpload = _ref.showUpload,
-+    showUpload = _ref$showUpload === void 0 ? true : _ref$showUpload;
++    // PandaWiki 补丁：不能用的按钮和菜单项可以不显示
++    _ref$hiddenTools = _ref.hiddenTools,
++    hiddenTools = _ref$hiddenTools === void 0 ? [] : _ref$hiddenTools;
    var imageInputRef = React.useRef(null);
    var videoInputRef = React.useRef(null);
    var audioInputRef = React.useRef(null);
@@ -34,7 +34,7 @@ index 871489ca960a694ffd12b6d96d1a5140ff49e50a..d803958a91716a09ab571e067df66b98
      }
 -  }]);
 +  }]).filter(function (it) {
-+    return showUpload || it.id !== 'image';
++    return !hiddenTools.includes(it.id);
 +  });
    return /*#__PURE__*/React.createElement(Stack, {
      direction: 'row',
@@ -45,47 +45,102 @@ index 871489ca960a694ffd12b6d96d1a5140ff49e50a..d803958a91716a09ab571e067df66b98
        }
 -    }]
 +    }].filter(function (it) {
-+      return showUpload || it.key !== 'upload-file';
++      return !hiddenTools.includes(it.key);
 +    })
    }), /*#__PURE__*/React.createElement(Divider, {
      sx: {
        mx: 0.5,
 diff --git a/dist/EditorMarkdown/index.d.ts b/dist/EditorMarkdown/index.d.ts
-index 91deb0060bf77fdabb23cd79630a99beefb59c6c..01cb96bed5824a0f66ef259768d492bae9039225 100644
+index 91deb0060bf77fdabb23cd79630a99beefb59c6c..74d3df98679a7bb7539935bb78163db50d78f798 100644
 --- a/dist/EditorMarkdown/index.d.ts
 +++ b/dist/EditorMarkdown/index.d.ts
 @@ -21,6 +21,8 @@ interface EditorMarkdownProps {
      defaultDisplayMode?: DisplayMode;
      splitMode?: boolean;
      showToolbar?: boolean;
-+    /** 工具栏是否显示“上传文件”和图片按钮，默认显示（PandaWiki 补丁） */
-+    showUpload?: boolean;
++    /** 工具栏里不显示的按钮和菜单项，用它们的 id 或 key（PandaWiki 补丁） */
++    hiddenTools?: string[];
      showLineNumbers?: boolean;
      onAceChange?: (value: string) => void;
      onTiptapChange?: (value: string) => void;
 diff --git a/dist/EditorMarkdown/index.js b/dist/EditorMarkdown/index.js
-index 664f38226860cacb7306b121f446d281899433a0..ea7ab89071498771a10ed3afe16d7fca42c39c16 100644
+index 664f38226860cacb7306b121f446d281899433a0..b0f52c55d12b29b78a75daa862809f1a9df613b7 100644
 --- a/dist/EditorMarkdown/index.js
 +++ b/dist/EditorMarkdown/index.js
-@@ -45,6 +45,8 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+@@ -45,6 +45,7 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
      defaultDisplayMode = _ref$defaultDisplayMo === void 0 ? 'edit' : _ref$defaultDisplayMo,
      _ref$showToolbar = _ref.showToolbar,
      showToolbar = _ref$showToolbar === void 0 ? true : _ref$showToolbar,
-+    _ref$showUpload = _ref.showUpload,
-+    showUpload = _ref$showUpload === void 0 ? true : _ref$showUpload,
++    hiddenTools = _ref.hiddenTools,
      _ref$showLineNumbers = _ref.showLineNumbers,
      showLineNumbers = _ref$showLineNumbers === void 0 ? true : _ref$showLineNumbers;
    var theme = useTheme();
-@@ -430,7 +432,8 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+@@ -76,15 +77,41 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+   var EditorHeight = useMemo(function () {
+     return isExpend ? 'calc(100vh - 45px)' : height;
+   }, [isExpend, height]);
++  // PandaWiki 补丁：输入框以用户输入为准。value 只在挂载时，和外部换成了别的内容时写入输入框；
++  // 使用方慢一拍传回来的是之前输入的内容，写入会盖掉后面输入的字。
++  // 预览很慢（长文档要几百毫秒），停止输入后才更新。
++  var initialValueRef = useRef(value);
++  var typedRef = useRef([]); // 交给使用方、还没有传回来的内容
++  var previewTimerRef = useRef(undefined);
+   var onChange = function onChange(value) {
+-    // flush sync execution
+-    setTimeout(function () {
+-      onAceChange === null || onAceChange === void 0 || onAceChange(value);
++    typedRef.current = typedRef.current.slice(-99).concat(value);
++    onAceChange === null || onAceChange === void 0 || onAceChange(value);
++    clearTimeout(previewTimerRef.current);
++    previewTimerRef.current = setTimeout(function () {
+       editor.commands.setContent(value, {
+         contentType: 'markdown'
+       });
+-    }, 0);
++    }, 300);
+   };
++  useEffect(function () {
++    return function () {
++      return clearTimeout(previewTimerRef.current);
++    };
++  }, []);
++  useEffect(function () {
++    var ace = aceEditorRef.current;
++    var typed = typedRef.current.lastIndexOf(value);
++    if (typed >= 0) {
++      typedRef.current = typedRef.current.slice(typed + 1);
++      return;
++    }
++    if (!ace || typeof value !== 'string' || ace.editor.getValue() === value) return;
++    var selection = ace.editor.session.selection.toJSON();
++    ace.silent = true; // 不是用户输入，不触发 onChange
++    ace.editor.setValue(value);
++    ace.silent = false;
++    ace.editor.session.selection.fromJSON(selection);
++  }, [value]);
+   var handleFileUpload = /*#__PURE__*/function () {
+     var _ref2 = _asyncToGenerator( /*#__PURE__*/_regeneratorRuntime().mark(function _callee(file, expectedType) {
+       var url, content;
+@@ -430,7 +457,8 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
    }, /*#__PURE__*/React.createElement(EditorMarkdownToolbar, {
      isExpend: isExpend,
      aceEditorRef: aceEditorRef,
 -    onFileUpload: handleFileUpload
 +    onFileUpload: handleFileUpload,
-+    showUpload: showUpload
++    hiddenTools: hiddenTools
    }), /*#__PURE__*/React.createElement(Stack, {
      direction: 'row',
      alignItems: 'center',
+@@ -521,7 +549,8 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+     ref: aceEditorRef,
+     mode: "markdown",
+     theme: "github",
+-    value: value,
++    defaultValue: initialValueRef.current,
++    value: null,
+     onChange: onChange,
+     name: "project-doc-editor",
+     wrapEnabled: true,
 diff --git a/dist/component/ImageViewer/Toolbar.js b/dist/component/ImageViewer/Toolbar.js
 index 372e985cb1915ddb4f9c3ec132c488ef08dfa639..764d7ecc0ca60f62780aad6030fa9995c2b3fe90 100644
 --- a/dist/component/ImageViewer/Toolbar.js
@@ -182,7 +237,7 @@ index 8c1c70b18026f0d98698bec7478a530f504546dd..37573022a5ac202d30b41a0eabfb7ccf
 + */
 +export declare const sanitizeMermaidSvg: (svg: string) => string;
 diff --git a/dist/extension/component/Flow/utils.js b/dist/extension/component/Flow/utils.js
-index c7ac08d7a7c790235c85cb7b3765b806669395eb..7fb80ff2e8d1f9409db50b71e22eede77843d5e2 100644
+index c7ac08d7a7c790235c85cb7b3765b806669395eb..9ec628fa7de95b76c4efd1e0c8e81ac03f5a4bf9 100644
 --- a/dist/extension/component/Flow/utils.js
 +++ b/dist/extension/component/Flow/utils.js
 @@ -6,6 +6,7 @@ function _toPropertyKey(t) { var i = _toPrimitive(t, "string"); return "symbol"
@@ -222,7 +277,7 @@ index c7ac08d7a7c790235c85cb7b3765b806669395eb..7fb80ff2e8d1f9409db50b71e22eede7
      });
      mermaid.initialize(_mergedConfig);
      globalMermaidConfig = _mergedConfig;
-@@ -65,5 +69,67 @@ export var generateMermaidId = function generateMermaidId() {
+@@ -65,5 +69,34 @@ export var generateMermaidId = function generateMermaidId() {
   * 从 mermaid 渲染结果中提取 SVG
   */
  export var extractSvgFromResult = function extractSvgFromResult(result) {
@@ -251,43 +306,10 @@ index c7ac08d7a7c790235c85cb7b3765b806669395eb..7fb80ff2e8d1f9409db50b71e22eede7
 +    foreignobject: true
 +  }
 +};
-+
-+/**
-+ * 图里的 <style> 插入页面后对整个页面生效，而流程图代码能改变它的内容（主题变量、classDef、类图的类名）。
-+ * 只保留选择器限定在这张图（#id）里的规则，以及 mermaid 自己的两个动画；
-+ * 其他 @ 规则和嵌套规则 mermaid 不会生成，+ 和 ~ 能选到图后面的元素，都去掉。
-+ */
-+var MERMAID_KEYFRAMES = ['edge-animation-frame', 'dash'];
-+var scopeMermaidStyle = function scopeMermaidStyle(css, id) {
-+  // 放在不显示的文档里解析：不影响页面，也不加载里面的地址
-+  var style = document.implementation.createHTMLDocument('').createElement('style');
-+  style.textContent = css;
-+  style.ownerDocument.head.appendChild(style);
-+  if (!id || !style.sheet) return '';
-+  return Array.from(style.sheet.cssRules).filter(function (rule) {
-+    if (rule.type === 7) return MERMAID_KEYFRAMES.includes(rule.name);
-+    if (rule.type !== 1 || rule.cssRules && rule.cssRules.length) return false;
-+    return rule.selectorText.split(',').every(function (selector) {
-+      var rest = selector.trim();
-+      return rest.startsWith("#".concat(id)) && /^($|[\s>.:[])[^+~]*$/.test(rest.slice(id.length + 1));
-+    });
-+  }).map(function (rule) {
-+    return rule.cssText;
-+  }).join('\n');
-+};
 +var mermaidSvgPurifier = null;
 +export var sanitizeMermaidSvg = function sanitizeMermaidSvg(svg) {
 +  if (!svg || typeof window === 'undefined') return '';
-+  if (!mermaidSvgPurifier) {
-+    mermaidSvgPurifier = DOMPurify(window);
-+    if (mermaidSvgPurifier.isSupported) {
-+      mermaidSvgPurifier.addHook('uponSanitizeElement', function (node, data) {
-+        if (data.tagName !== 'style') return;
-+        var root = node.ownerDocument.querySelector('svg');
-+        node.textContent = scopeMermaidStyle(node.textContent || '', root && root.getAttribute('id'));
-+      });
-+    }
-+  }
++  if (!mermaidSvgPurifier) mermaidSvgPurifier = DOMPurify(window);
 +  if (!mermaidSvgPurifier.isSupported) return '';
 +  return mermaidSvgPurifier.sanitize(svg, MERMAID_SVG_PURIFY_CONFIG);
  };

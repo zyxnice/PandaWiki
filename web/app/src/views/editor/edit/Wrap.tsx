@@ -316,7 +316,7 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
             </Stack>
           </Stack>
           <Box sx={{ mb: 2, fontSize: 12, color: 'text.tertiary' }}>
-            暂不支持新增图片、附件、音视频和内嵌页面，只能保留原文里已有的。
+            暂不支持新增图片、附件、音视频和内嵌页面，也不支持新增或修改流程图，只能保留原文里已有的；流程请在正文里用文字说明。
           </Box>
           {editorRef.editor && (
             <Box sx={{ ...(fixedToc && { display: 'flex' }) }}>
@@ -333,8 +333,8 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
                     });
                   }}
                   height='calc(100vh - 340px)'
-                  // 不能上传：不显示“上传文件”和图片按钮；粘贴和拖入文件明确提示，不插入内容
-                  showUpload={false}
+                  // 不能用的不显示；粘贴和拖入文件明确提示，不插入内容
+                  hiddenTools={['image', 'upload-file', 'flowchart']}
                   onUpload={() => {
                     message.error(UPLOAD_UNSUPPORTED);
                     return Promise.reject(new Error(UPLOAD_UNSUPPORTED));

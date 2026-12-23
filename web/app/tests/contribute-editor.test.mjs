@@ -1,8 +1,8 @@
 // Run with: node --test tests/contribute-editor.test.mjs (needs Chrome or
 // Chromium; CHROME_BIN picks one).
 // The contribution editor in a real browser (tests/pages/contribute-editor.tsx):
-// it offers nothing that needs an upload or a foreign page, Markdown is
-// submitted as it was written, a login that ran out never costs the reader
+// it offers nothing that needs an upload, a foreign page or a flowchart,
+// Markdown keeps every character typed and is submitted as it was written, a login that ran out never costs the reader
 // the text, and folders cannot be edited.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,7 +21,8 @@ const styles = fs.readFileSync(
   createRequire(import.meta.url).resolve('@ctzhian/tiptap/dist/index.css'),
   'utf8',
 );
-const UNSUPPORTED = /图片|视频|音频|附件|上传|Excalidraw|Bilibili|Iframe/i;
+const UNSUPPORTED =
+  /图片|视频|音频|附件|上传|流程图|Excalidraw|Bilibili|Iframe/i;
 
 test(
   'contribution editor',
@@ -43,7 +44,7 @@ test(
       const { menus } = seen;
       assert.equal(menus.insertButtons, 1, 'one insert button');
       assert.doesNotMatch(menus.insert, UNSUPPORTED);
-      assert.match(menus.insert, /表格[^]*Mermaid 流程图[^]*数学公式/);
+      assert.match(menus.insert, /表格[^]*数学公式/);
       // the menu that opens on "/" cannot be filtered, so there is none
       assert.equal(menus.slash.trim(), '');
       assert.match(menus.emptyHint, /写点什么吧/);
@@ -55,10 +56,22 @@ test(
 
     await t.test('the Markdown toolbar offers no upload and no image', () => {
       const { insert, tools } = seen.markdown;
-      assert.match(insert, /Mermaid 流程图/);
+      assert.match(insert, /数学公式/);
       assert.doesNotMatch(insert, UNSUPPORTED);
       assert.match(tools, /加粗[^]*链接/);
       assert.doesNotMatch(tools, UNSUPPORTED);
+    });
+
+    await t.test('no character typed into a long document is lost', () => {
+      const w = seen.typing;
+      assert.equal(w.typed, w.expected);
+      assert.equal(w.kept, w.expected);
+      assert.equal(w.reported, w.expected);
+      // the slow preview waits until the typing stops
+      assert.equal(w.previewWhileTyping, w.before);
+      assert.match(w.previewAfter, /一个都不能丢$/);
+      assert.equal(w.replaced, '# 换成别的内容\n');
+      assert.equal(w.asked, false);
     });
 
     await t.test('Markdown is submitted as written, by button and keys', () => {

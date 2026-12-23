@@ -171,13 +171,16 @@ const Wrap = ({
     draftTarget,
   ]);
 
+  // from the latest detail: this also runs when a save comes back, and must
+  // not put back the Markdown text of when the save started
   const updateDetail = (value: V1NodeDetailResp) => {
-    setNodeDetail({
-      ...nodeDetail,
+    nodeDetailRef.current = {
+      ...nodeDetailRef.current,
       updated_at: dayjs().format('YYYY-MM-DD HH:mm:ss'),
       status: 1,
       ...value,
-    });
+    };
+    setNodeDetail(nodeDetailRef.current);
   };
 
   const handleUpload = async (

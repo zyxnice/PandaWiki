@@ -132,6 +132,14 @@ func TestIntegrationOpenAIBotAdmin(t *testing.T) {
 		t.Fatalf("switched off: enabled=%v, key kept %v", s.IsEnabled, s.SecretKey == key2)
 	}
 
+	// settings refused for another app are not logged either
+	webID := read(env.do(roleFull, "GET", "/api/v1/app/detail?kb_id="+A+"&type=1", "")).ID
+	b, _ = json.Marshal(domain.UpdateAppReq{KbID: A, Settings: &domain.AppSettings{
+		OpenAIAPIBotSettings: domain.OpenAIAPIBotSettings{IsEnabled: true, SecretKey: "typed-in-key"}}})
+	if r := env.do(roleFull, "PUT", "/api/v1/app?id="+webID, string(b)); r.Success {
+		t.Errorf("API settings saved for the web app: %s", r.Body)
+	}
+
 	text := logs.String()
 	if !strings.Contains(text, "openai bot key reset") {
 		t.Fatal("logs not captured")

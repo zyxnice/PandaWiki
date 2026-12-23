@@ -566,6 +566,13 @@ func TestIntegrationOpenAIFailures(t *testing.T) {
 		_, _ = fmt.Fprint(w, "data: "+inner+"\n\n")
 	}
 	const streamHi = `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	// always the same message, whatever the reason was
+	internal := func(where string, status, gotStatus int, body []byte) {
+		t.Helper()
+		if m := openAIErr(t, where, status, "internal_error", gotStatus, body); m != errOpenAIAnswer.message {
+			t.Errorf("%s: message %q", where, m)
+		}
+	}
 	leaks := func(where, body string) {
 		t.Helper()
 		for _, s := range []string{inner, env.llm.srv.URL, "127.0.0.1", "failed", "error:", "gorm", "SELECT"} {
@@ -582,7 +589,7 @@ func TestIntegrationOpenAIFailures(t *testing.T) {
 	} {
 		env.llm.setRespond(c.respond)
 		rec := env.complete(env.k1.ID, key, c.body)
-		openAIErr(t, name, 500, "internal_error", rec.Code, rec.Body.Bytes())
+		internal(name, 500, rec.Code, rec.Body.Bytes())
 		leaks(name, rec.Body.String())
 	}
 	env.llm.setRespond(midway)
@@ -592,7 +599,7 @@ func TestIntegrationOpenAIFailures(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "partial") || strings.Contains(rec.Body.String(), "[DONE]") {
 		t.Errorf("stream failing midway: %d %s", rec.Code, rec.Body)
 	}
-	openAIErr(t, "stream failing midway", 200, "internal_error", rec.Code, []byte(last))
+	internal("stream failing midway", 200, rec.Code, []byte(last))
 	leaks("stream failing midway", rec.Body.String())
 
 	// no model configured
@@ -601,13 +608,18 @@ func TestIntegrationOpenAIFailures(t *testing.T) {
 	env.must(env.db.Model(&domain.Model{}).Where("id IN ?", models).Update("type", "it-none").Error)
 	rec = env.complete(env.k1.ID, key, streamHi)
 	env.must(env.db.Model(&domain.Model{}).Where("id IN ?", models).Update("type", domain.ModelTypeChat).Error)
-	openAIErr(t, "no model", 500, "internal_error", rec.Code, rec.Body.Bytes())
+	internal("no model", 500, rec.Code, rec.Body.Bytes())
 
 	// too slow
 	old := openAIAnswerTimeout
 	openAIAnswerTimeout = 300 * time.Millisecond
 	defer func() { openAIAnswerTimeout = old }()
-	env.llm.setRespond(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	env.llm.setRespond(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(20 * time.Second):
+		}
+	})
 	rec = env.complete(env.k1.ID, key, streamHi)
 	openAIErr(t, "too slow", 504, "timeout", rec.Code, rec.Body.Bytes())
 	env.waitIdle()

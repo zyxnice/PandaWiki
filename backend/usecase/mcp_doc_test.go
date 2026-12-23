@@ -497,7 +497,8 @@ func TestMCPMoveDocAccessWiden(t *testing.T) {
 	}
 	env.mover.change = &domain.NodeACLChange{ChangedIDs: []string{"d1", "d2"}, Impact: domain.NodeACLImpact{Changed: 2}}
 	resp, err = env.uc.MoveDoc(context.Background(), env.caller, &domain.MCPMoveDocReq{DocID: "d1", ParentID: &f1})
-	if err != nil || !strings.Contains(resp.Message, "2 个跟随上级目录权限的文档或目录已改用新目录的权限") {
+	if err != nil || !strings.Contains(resp.Message, "2 个跟随上级目录权限的文档或目录已改用新目录的权限（不会让更多人看到）") ||
+		strings.Contains(resp.Message, "收紧") {
 		t.Fatalf("move that narrowed 2: %+v %v", resp, err)
 	}
 

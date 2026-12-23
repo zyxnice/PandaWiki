@@ -1215,9 +1215,11 @@ func (u *MCPDocUsecase) MoveDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	}
 	msg := "已移动；同一目录内的顺序会立即影响前台目录，上级目录的变化在下次发布后生效。"
 	if change != nil && len(change.ChangedIDs) > 0 {
-		// a move that would let more people in is refused above, so what
-		// changed only narrowed
-		msg += fmt.Sprintf("%d 个跟随上级目录权限的文档或目录已改用新目录的权限（只会收紧）", len(change.ChangedIDs))
+		// a move that would let more people in is refused above, so nobody
+		// gets in who could not before; this is not always narrower in
+		// words (closed to partial without any user group lets nobody in
+		// either)
+		msg += fmt.Sprintf("%d 个跟随上级目录权限的文档或目录已改用新目录的权限（不会让更多人看到）", len(change.ChangedIDs))
 	}
 	return &MCPWriteResp{ID: req.DocID, Changed: true, Message: msg}, nil
 }

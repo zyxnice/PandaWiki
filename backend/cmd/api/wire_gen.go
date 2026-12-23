@@ -154,7 +154,7 @@ func createApp() (*App, error) {
 	authGroupUsecase := usecase.NewAuthGroupUsecase(authRepo, nodeUsecase, logger)
 	authGroupHandler := v1.NewAuthGroupHandler(echo, baseHandler, logger, authMiddleware, authGroupUsecase)
 	mcpAuditRepo := pg2.NewMCPAuditRepo(db, logger)
-	mcpDocUsecase := usecase.NewMCPDocUsecase(nodeRepository, navRepository, mcpAuditRepo, cacheCache, logger)
+	mcpDocUsecase := usecase.NewMCPDocUsecase(nodeRepository, nodeUsecase, navRepository, mcpAuditRepo, cacheCache, logger)
 	mcpHandler := mcp.NewHandler(echo, configConfig, authMiddleware, mcpDocUsecase, cacheCache, logger)
 	apiHandlers := &v1.APIHandlers{
 		UserHandler:          userHandler,

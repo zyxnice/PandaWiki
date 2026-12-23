@@ -115,6 +115,38 @@ func (l *fakeMCPLimiter) FirstThisMinute(_ context.Context, key string) (bool, e
 	return first, nil
 }
 
+// fakeMCPMover answers moves with err and records them.
+type fakeMCPMover struct {
+	events *[]string
+	moved  []domain.MoveNodeReq
+	err    error
+}
+
+func (m *fakeMCPMover) MoveNode(_ context.Context, req *domain.MoveNodeReq) error {
+	*m.events = append(*m.events, "move")
+	m.moved = append(m.moved, *req)
+	return m.err
+}
+
+// GetNodeBriefs: d1 at the root and the folder f1 of kb.
+func (f *fakeMCPNodes) GetNodeBriefs(_ context.Context, kb string, ids []string) (map[string]*domain.MCPNodeBrief, error) {
+	out := map[string]*domain.MCPNodeBrief{}
+	for _, id := range ids {
+		switch {
+		case kb != "kb":
+		case id == f.node.ID:
+			out[id] = &domain.MCPNodeBrief{ID: id, KBID: kb, Type: domain.NodeTypeDocument}
+		case id == "f1":
+			out[id] = &domain.MCPNodeBrief{ID: id, KBID: kb, Type: domain.NodeTypeFolder}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeMCPNodes) GetNodeSiblingNeighbor(context.Context, string, string, string, string, bool) (string, error) {
+	return "", nil
+}
+
 type fakeMCPNavs struct{}
 
 func (fakeMCPNavs) GetList(context.Context, string) ([]navv1.NavListResp, error) { return nil, nil }
@@ -122,6 +154,7 @@ func (fakeMCPNavs) GetList(context.Context, string) ([]navv1.NavListResp, error)
 type mcpDocEnv struct {
 	uc     *MCPDocUsecase
 	nodes  *fakeMCPNodes
+	mover  *fakeMCPMover
 	audit  *fakeMCPAudit
 	lim    *fakeMCPLimiter
 	events []string
@@ -134,7 +167,8 @@ func newMCPDocEnv(body string) *mcpDocEnv {
 		Name: "doc", Content: body, Meta: domain.NodeMeta{ContentType: domain.ContentTypeMD}, EditorAccount: "editor", UpdatedAt: time.Now()}}
 	env.audit = &fakeMCPAudit{events: &env.events}
 	env.lim = &fakeMCPLimiter{d: ratelimit.MCPDecision{Allowed: true}}
-	env.uc = newMCPDocUsecase(env.nodes, fakeMCPNavs{}, env.audit, env.lim, &log.Logger{Logger: slog.Default()})
+	env.mover = &fakeMCPMover{events: &env.events}
+	env.uc = newMCPDocUsecase(env.nodes, env.mover, fakeMCPNavs{}, env.audit, env.lim, &log.Logger{Logger: slog.Default()})
 	return env
 }
 
@@ -423,5 +457,41 @@ func TestMCPAuditKeyRefusalOncePerMinute(t *testing.T) {
 	}
 	if len(env.audit.rows) != mcpMinuteSetMax-1 {
 		t.Fatalf("bounded: %d rows", len(env.audit.rows))
+	}
+}
+
+// A move goes through the console's move (permissions recomputed, index
+// synced) and never confirms a widening: one that would widen access is
+// refused, telling to use the console.
+func TestMCPMoveDocAccessWiden(t *testing.T) {
+	env := newMCPDocEnv("body")
+	f1 := "f1"
+	resp, err := env.uc.MoveDoc(context.Background(), env.caller, &domain.MCPMoveDocReq{DocID: "d1", ParentID: &f1})
+	if err != nil || !resp.Changed {
+		t.Fatalf("move: %+v %v", resp, err)
+	}
+	if len(env.mover.moved) != 1 || env.mover.moved[0] != (domain.MoveNodeReq{ID: "d1", KbID: "kb", ParentID: "f1"}) {
+		t.Fatalf("moved %+v", env.mover.moved)
+	}
+
+	for _, refusal := range []error{
+		fmt.Errorf("move: %w", &domain.NodeACLWidenError{Impact: domain.NodeACLImpact{Changed: 3, Widened: 2, Token: "t"}}),
+		&domain.NodeACLTooManyError{Changed: 2500, Widened: 2500},
+	} {
+		env.mover.err = refusal
+		root := ""
+		_, err = env.uc.MoveDoc(context.Background(), env.caller, &domain.MCPMoveDocReq{DocID: "d1", ParentID: &root})
+		var te *MCPToolError
+		if !errors.As(err, &te) || te.Reason != domain.MCPAuditReasonAccessWiden || !strings.HasPrefix(te.Msg, "访问范围会变大，请到后台操作") {
+			t.Fatalf("widening move: %v", err)
+		}
+		if last := env.audit.rows[len(env.audit.rows)-1]; last.Result != domain.MCPAuditRefused || last.Reason != domain.MCPAuditReasonAccessWiden {
+			t.Errorf("audit of the refused move: %+v", last)
+		}
+	}
+	for _, m := range env.mover.moved {
+		if m.ConfirmWiden != "" {
+			t.Errorf("MCP move sent a confirmation: %+v", m)
+		}
 	}
 }

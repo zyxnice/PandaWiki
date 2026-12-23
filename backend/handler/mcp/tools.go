@@ -20,11 +20,17 @@ const serverInstructions = "这是 PandaWiki 的文档维护服务。你使用�
 	"修改流程：read_doc 读取文档拿到 version，修改时把 version 原样作为 base_version 传给 update_doc；" +
 	"如果返回版本冲突，说明别人刚改过，请重新读取、基于最新内容再改，不要覆盖别人的修改。" +
 	"改坏了可以用 list_drafts 找到之前的草稿记录，用 restore_draft 恢复。" +
+	"read_doc、search_docs、list_tree 返回的 access 是文档在前台的访问范围；不要把访问范围小的文档里的内容写进访问范围更大的文档。" +
 	usecase.MCPUntrustedNotice
 
 const toolVersionNote = "返回的 version 是草稿版本号（标题、正文、格式的哈希）。"
 
 const toolScopeNote = "只能访问这个密钥的知识库；文档 id 来自 list_tree 或 search_docs。"
+
+// toolAccessNote explains the access field of read_doc, search_docs and
+// list_tree, and what not to do with restricted content.
+const toolAccessNote = "access 是这篇文档或目录在前台的访问范围：scope 为 open（开放，谁都能打开）、partial（部分开放，只有指定的用户组能打开）或 closed（完全禁止，前台谁都不能打开），visible、answerable 分别是导航内可见和可被问答的范围。" +
+	"不要把 partial 或 closed 文档里的内容写进访问范围更大的文档（例如开放的文档），也不要用摘抄、改写或汇总的方式这样做：那会让本来不能看的人看到这些内容。"
 
 func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool) *server.MCPServer {
 	s := server.NewMCPServer("PandaWiki", "1.0.0",
@@ -36,7 +42,7 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 
 	s.AddTool(mcp.NewTool("search_docs",
 		mcp.WithDescription("在本知识库的草稿里按标题和正文搜索（区分大小写，按文档 id 排序），每页最多 20 条，返回片段而不是全文。"+
-			toolScopeNote+usecase.MCPUntrustedNotice),
+			toolScopeNote+toolAccessNote+usecase.MCPUntrustedNotice),
 		mcp.WithString("query", mcp.Required(), mcp.Description("要搜索的文字，最多 100 个字"), mcp.MaxLength(100)),
 		mcp.WithNumber("limit", mcp.Description("每页条数，默认 10，最多 20"), mcp.Min(1), mcp.Max(20)),
 		mcp.WithString("cursor", mcp.Description("翻页：上一页返回的 next_cursor")),
@@ -46,7 +52,7 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 	s.AddTool(mcp.NewTool("list_tree",
 		mcp.WithDescription("列出本知识库某个目录下的直接子项（目录和文档，按前台顺序），每页最多 200 条；不传 parent_id 时列根目录。每次都返回知识库的栏目（navs，空库也有），create_doc 建在根目录时从中选 nav_id。"+
 			"目录的 child_count 是直接子项数，继续传它的 id 查看下一层。status：unpublished 未发布，draft_changed 有未发布的修改，published 已发布。"+
-			usecase.MCPUntrustedNotice),
+			toolAccessNote+usecase.MCPUntrustedNotice),
 		mcp.WithString("parent_id", mcp.Description("目录 id；不传表示根目录")),
 		mcp.WithString("nav_id", mcp.Description("只列这个栏目的项（可选）")),
 		mcp.WithNumber("limit", mcp.Description("每页条数，默认 100，最多 200"), mcp.Min(1), mcp.Max(200)),
@@ -58,7 +64,7 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 		mcp.WithDescription("读取一篇文档的草稿：标题、content_type（md 为 Markdown，html 为编辑器的 HTML）、version 和正文。"+
 			"正文较长时分页返回：用 offset / max_chars 按字符取，next_offset 为 -1 表示已到末尾。"+
 			"HTML 文档可以用 view=markdown 取一份转换后的 Markdown 便于阅读，但它有损（附件、任务列表、合并单元格、公式等会丢失格式），只能用来阅读，修改时必须基于 view=raw 的原文。"+
-			toolVersionNote+toolScopeNote+usecase.MCPUntrustedNotice),
+			toolVersionNote+toolScopeNote+toolAccessNote+usecase.MCPUntrustedNotice),
 		mcp.WithString("doc_id", mcp.Required(), mcp.Description("文档 id")),
 		mcp.WithString("view", mcp.Description("raw（默认，原文）或 markdown（HTML 转 Markdown，有损，只读）"), mcp.Enum("raw", "markdown")),
 		mcp.WithNumber("offset", mcp.Description("从第几个字符开始，默认 0"), mcp.Min(0)),
@@ -69,7 +75,8 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 	s.AddTool(mcp.NewTool("create_doc",
 		mcp.WithDescription("在本知识库新建一篇未发布的文档草稿，默认 Markdown。建在已有目录下时传 parent_id（目录 id 来自 list_tree，type 为 folder），栏目跟随该目录；"+
 			"不传 parent_id 表示建在根目录：知识库只有一个栏目时自动用它，有多个栏目时必须用 nav_id 指定（栏目来自 list_tree 的 navs）。"+
-			"不会发布；权限等设置沿用后台新建文档的默认值。单篇正文最多 1 MB。"+
+			"不会发布；访问权限跟随所在目录（在根目录时为开放），和后台新建文档一样。单篇正文最多 1 MB。"+
+			"不要把访问范围更小的文档（read_doc 等返回的 access）里的内容写进来。"+
 			"注意：新建不是幂等的，调用超时或没有拿到结果时，文档可能已经建好；请先用 search_docs 搜标题或用 list_tree 查看目录，确认没有再重试，否则会建出重复的文档。"+
 			usecase.MCPContentRules),
 		mcp.WithString("title", mcp.Required(), mcp.Description("标题，最多 255 个字，不能换行")),
@@ -84,6 +91,7 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 		mcp.WithDescription("修改一篇文档的草稿（不会发布）。必须带上 read_doc 返回的 version 作为 base_version；文档在你读取后被别人改过时返回版本冲突（含当前版本、最后编辑人和时间），这时要重新读取再改。"+
 			"content 整篇替换正文；edits 按原文局部替换：每处 old_text 必须与当前正文逐字一致且只出现一次（没找到或出现多次都会整次拒绝，不会猜），多处按顺序依次替换。content 和 edits 只能选一个，可以同时改 title。"+
 			"不改摘要、栏目、权限，不发布；正文里已有的图片和附件引用请原样保留。单篇正文最多 1 MB。写入前会保存一份被覆盖的草稿，可用 list_drafts / restore_draft 找回。"+
+			"不要把访问范围更小的文档（read_doc 等返回的 access）里的内容写进这篇文档。"+
 			usecase.MCPContentRules),
 		mcp.WithString("doc_id", mcp.Required(), mcp.Description("文档 id")),
 		mcp.WithString("base_version", mcp.Required(), mcp.Description("read_doc 返回的 version")),
@@ -104,7 +112,8 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 	s.AddTool(mcp.NewTool("move_doc",
 		mcp.WithDescription("移动本知识库的一篇文档或一个目录：换到同一栏目下的另一个目录或根目录，或调整它在目录里的顺序。"+
 			"注意：同一目录内的排序会立即影响前台目录的显示顺序（不需要发布）；换上级目录在下次发布后才在前台生效。"+
-			"不能移到别的知识库、别的栏目，也不能移到它自己或它的子目录下。不传 after_id / before_id 时放到目录末尾。"),
+			"不能移到别的知识库、别的栏目，也不能移到它自己或它的子目录下。不传 after_id / before_id 时放到目录末尾。"+
+			"跟随上级目录权限的文档和目录会改用新目录的权限；会让访问范围变大（更多人能看到、打开或问答）的移动一律拒绝，需要人到后台操作并确认。"),
 		mcp.WithString("doc_id", mcp.Required(), mcp.Description("要移动的文档或目录 id")),
 		mcp.WithString("parent_id", mcp.Description("目标目录 id；空字符串表示根目录；不传表示留在原目录（只调整顺序）")),
 		mcp.WithString("after_id", mcp.Description("放在目标目录里这个项之后（可选）")),
@@ -122,7 +131,8 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 	), t.listDrafts)
 
 	s.AddTool(mcp.NewTool("restore_draft",
-		mcp.WithDescription("把文档的草稿恢复成某条草稿记录（标题、正文和格式），不会发布。和 update_doc 一样必须带当前的 version 作为 base_version，冲突时不会覆盖；恢复前的草稿会另存为一条新的草稿记录。"),
+		mcp.WithDescription("把文档的草稿恢复成某条草稿记录（标题、正文和格式），不会发布。和 update_doc 一样必须带当前的 version 作为 base_version，冲突时不会覆盖；恢复前的草稿会另存为一条新的草稿记录。"+
+			usecase.MCPRestoreUncheckedNote),
 		mcp.WithString("doc_id", mcp.Required(), mcp.Description("文档 id")),
 		mcp.WithNumber("draft_id", mcp.Required(), mcp.Description("list_drafts 返回的 draft_id")),
 		mcp.WithString("base_version", mcp.Required(), mcp.Description("read_doc 返回的当前 version")),

@@ -29,6 +29,7 @@ import {
   codexConfig,
   grantableMCPPerms,
   mcpEndpointURL,
+  mcpServiceState,
   mcpTokenEnvCommand,
   mcpTokenEnvCommandWindows,
   MCP_TOKEN_DAYS,
@@ -273,13 +274,18 @@ const McpKeys = () => {
   // members and system administrators
   const managesKB = isAdmin || kbDetail?.perm === 'full_control';
 
-  // the MCP service switch; null until known
-  const [service, setService] = useState<MCPServiceStatus | null>(null);
-  useEffect(() => {
+  // the MCP service switch: undefined while it is read, null when it could
+  // not be read (which is said, and is not the same as off)
+  const [service, setService] = useState<MCPServiceStatus | null>();
+  const serviceState =
+    service === undefined ? 'loading' : mcpServiceState(service);
+  const loadService = () => {
+    setService(undefined);
     getMCPServiceStatus()
-      .then(res => setService(res))
+      .then(res => setService(res ?? null))
       .catch(() => setService(null));
-  }, []);
+  };
+  useEffect(loadService, []);
   const endpoint = mcpEndpointURL(
     window.location.origin,
     service?.path || '/api/mcp',
@@ -398,9 +404,25 @@ const McpKeys = () => {
 
   return (
     <Stack gap={2} sx={{ pb: 2 }}>
-      {service && !service.enabled && (
+      {serviceState === 'off' && (
         <Alert severity='warning'>
-          MCP 服务目前已关闭（MCP_ENABLED=false），密钥暂时无法使用。
+          MCP
+          服务目前已关闭（MCP_ENABLED=false），密钥暂时无法使用；服务开启后，本页才显示客户端配置方法。
+        </Alert>
+      )}
+      {serviceState === 'failed' && (
+        <Alert severity='error'>
+          <Stack direction={'row'} flexWrap={'wrap'} columnGap={1}>
+            没有读到 MCP
+            服务状态，不代表服务已关闭。读到服务已开启后，本页才显示客户端配置方法。
+            <Button
+              size='small'
+              sx={{ p: 0, minWidth: 0 }}
+              onClick={loadService}
+            >
+              重新读取
+            </Button>
+          </Stack>
         </Alert>
       )}
       <Card>
@@ -460,7 +482,7 @@ const McpKeys = () => {
         </Card>
       )}
 
-      {service?.enabled && <ClientSetup url={endpoint} />}
+      {serviceState === 'on' && <ClientSetup url={endpoint} />}
 
       <Modal
         title='创建 MCP 密钥'
@@ -580,8 +602,9 @@ const McpKeys = () => {
               {formatTime(created.expires_at)}。
               <br />
               使用方法：把密钥设为环境变量 {MCP_TOKEN_ENV}，再按本页「接入
-              Claude Code /
-              Codex」配置客户端；不要把密钥直接写进命令或配置文件。
+              Claude Code / Codex」配置客户端
+              {serviceState !== 'on' && '（读到服务已开启后才显示）'}
+              ；不要把密钥直接写进命令或配置文件。
             </Box>
           </Stack>
         )}

@@ -1,9 +1,10 @@
 // "我的 MCP 密钥": which permissions a token may get, name checks, that the
 // sidebar entry follows IMPLEMENTED_FEATURES and the backend's MCP switch
 // while the page itself is not redirected away, and that the client
-// set-up never carries the token. "MCP 设置" in the settings: the three
-// states of the service are told apart (in a real browser: needs Chrome or
-// Chromium, CHROME_BIN picks one). Run: pnpm test.
+// set-up never carries the token. "MCP 设置" in the settings and the key
+// page: the three states of the service are told apart, and the settings
+// promise the client set-up only where the key page has it (in a real
+// browser: needs Chrome or Chromium, CHROME_BIN picks one). Run: pnpm test.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -163,7 +164,7 @@ test('MCP service state: only an explicit enabled=false is off', () => {
 });
 
 test(
-  'the settings page tells on, off and not readable apart; the key page has the Windows set-up',
+  'the settings and the key page tell on, off and not readable apart; the address is copied; the Windows set-up',
   { skip: !chrome && !process.env.CI && 'no Chrome or Chromium installed' },
   async () => {
     const r = await evaluateInChrome(chrome, [
@@ -179,7 +180,8 @@ test(
       // the state's label, and no other
       assert.deepEqual(labels, [said[state]], answer);
       // the address, the way to the keys; nothing of the paid edition, no form
-      assert.ok(text.includes('/api/mcp'), answer);
+      assert.ok(text.includes(r.endpoint), answer);
+      assert.deepEqual(r.settings[answer].copied, [r.endpoint], answer);
       assert.equal(path, '/mcp-keys', answer);
       assert.doesNotMatch(text, /版可用|使用方法|启用|禁用|访问口令/, answer);
       assert.equal(r.settings[answer].inputs, 0, answer);
@@ -189,14 +191,34 @@ test(
     }
     assert.deepEqual(r.retried, ['已开启'], 'read again after a failure');
 
+    // the client set-up is on the key page only while the service is on;
+    // otherwise the page says why it is missing, and neither the settings
+    // nor a new key send the reader to it as if it were there
+    for (const [answer, state] of Object.entries(mode)) {
+      const { text, created } = r.keys[answer];
+      const on = state === 'on';
+      assert.equal(/接入 Claude Code/.test(text), on, answer);
+      assert.equal(/本页才显示客户端配置方法/.test(text), !on, answer);
+      assert.equal(/服务目前已关闭/.test(text), state === 'off', answer);
+      assert.equal(/不代表服务已关闭/.test(text), state === 'failed', answer);
+      assert.equal(/重新读取/.test(text), state === 'failed', answer);
+      assert.match(created, /接入 Claude Code/, answer);
+      assert.equal(/读到服务已开启后才显示/.test(created), !on, answer);
+      const setting = r.settings[answer].text;
+      assert.equal(/客户端配置方法也在那里/.test(setting), on, answer);
+      assert.equal(/服务开启时，那里才显示/.test(setting), !on, answer);
+    }
+    assert.match(r.keysRetried, /接入 Claude Code/);
+    assert.doesNotMatch(r.keysRetried, /不代表服务已关闭/);
+
     for (const text of [
       m.mcpTokenEnvCommand(),
       m.mcpTokenEnvCommandWindows(),
       m.claudeCodeCommand(r.endpoint),
     ]) {
-      assert.ok(r.keys.includes(text), text);
+      assert.ok(r.keys.on.text.includes(text), text);
     }
-    assert.match(r.keys, /全部关闭后重新打开/);
+    assert.match(r.keys.on.text, /全部关闭后重新打开/);
   },
 );
 

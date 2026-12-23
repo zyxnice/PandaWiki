@@ -200,10 +200,22 @@ func (r *AuthRepo) CreateAuth(ctx context.Context, auth *domain.Auth) error {
 // transaction, removes it from the members of the knowledge base's user
 // groups: an id can be handed out again (MySQL 5.7 sets AUTO_INCREMENT back
 // to the largest id + 1 when it restarts), and the next identity must not
-// inherit the deleted one's groups. The groups are locked in id order, as
-// UpdateAuthGroup locks one, so concurrent member changes are kept.
+// inherit the deleted one's groups.
+//
+// It takes the knowledge base lock first (lockNodeTreeTx), like every
+// change that adds members (CreateAuthGroup, UpdateAuthGroup): under READ
+// COMMITTED a member check that ran before this delete committed would see
+// the identity still there, and a group locked here only if it already
+// held the id, so the id could be added back to another group. Holding
+// the same lock, one of them waits for the other's commit: an addition
+// after the delete fails its member check, a delete after the addition
+// sees and cleans that group. The knowledge base row is always locked
+// before group rows, so the two cannot deadlock.
 func (r *AuthRepo) DeleteAuth(ctx context.Context, kbID string, authId int64) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockNodeTreeTx(tx, kbID); err != nil {
+			return err
+		}
 		if err := tx.Where("kb_id = ? and id = ?", kbID, authId).Delete(&domain.Auth{}).Error; err != nil {
 			return err
 		}

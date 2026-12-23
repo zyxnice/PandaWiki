@@ -24,7 +24,10 @@ import (
 // first (lockNodeTreeTx, the same lock as document tree changes): under
 // READ COMMITTED "X under Y" and "Y under X" could otherwise both pass their
 // cycle check. Member changes lock the group row and rewrite auth_ids from
-// the locked value, so concurrent additions are all kept.
+// the locked value, so concurrent additions are all kept. Changes that may
+// add members (create, member changes) also take the knowledge base lock
+// first, as DeleteAuth does: their member check then cannot pass on an
+// identity whose delete is not yet committed (see DeleteAuth).
 
 const authGroupPositionGap = 1000.0
 
@@ -209,9 +212,16 @@ func (c AuthGroupMemberChange) empty() bool {
 // UpdateAuthGroup renames group id of kbID (name "" keeps the name) and
 // changes its members. Synced groups are refused with
 // domain.ErrAuthGroupSynced. The members are rewritten from the locked row,
-// so a concurrent change of other members is kept.
+// so a concurrent change of other members is kept. A member change takes
+// the knowledge base lock first (before the group row, the order every
+// lock holder uses), so it serializes with DeleteAuth; a rename does not.
 func (r *AuthRepo) UpdateAuthGroup(ctx context.Context, kbID string, id uint, name string, members AuthGroupMemberChange) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if !members.empty() {
+			if err := lockNodeTreeTx(tx, kbID); err != nil {
+				return err
+			}
+		}
 		var g domain.AuthGroup
 		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
 			Where("kb_id = ? AND id = ?", kbID, id).First(&g).Error; err != nil {

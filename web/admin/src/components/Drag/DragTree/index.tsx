@@ -6,8 +6,7 @@ import {
 } from '@/components/TreeDragSortable';
 import { ItemChangedReason } from '@/components/TreeDragSortable/types';
 import { moveNode } from '@/request/nodeAcl';
-import { withWidenConfirm } from '@/utils/nodeAcl';
-import { askWidenConfirm } from '@/utils/widenConfirm';
+import { runWithWidenConfirm } from '@/utils/widenConfirm';
 import { useAppSelector } from '@/store';
 import { AppContext, DragTreeProps, getSiblingItemIds } from '@/utils/drag';
 import { forwardRef, useImperativeHandle, useRef } from 'react';
@@ -86,17 +85,15 @@ const DragTree = forwardRef<DragTreeHandle, DragTreeProps>(
               );
               // a move that widens access is confirmed first; declined or
               // failed: the tree is reloaded (the drop is undone)
-              withWidenConfirm(
-                confirm_widen =>
-                  moveNode({
-                    id: id as string,
-                    parent_id: parentId as string,
-                    next_id: nextItemId as string,
-                    prev_id: prevItemId as string,
-                    kb_id: kb_id,
-                    confirm_widen,
-                  }),
-                askWidenConfirm,
+              runWithWidenConfirm(confirm_widen =>
+                moveNode({
+                  id: id as string,
+                  parent_id: parentId as string,
+                  next_id: nextItemId as string,
+                  prev_id: prevItemId as string,
+                  kb_id: kb_id,
+                  confirm_widen,
+                }),
               )
                 .then(({ done }) => {
                   if (done) updateData?.(newItems);

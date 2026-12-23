@@ -3,8 +3,7 @@ import Card from '@/components/Card';
 import DragTree from '@/components/Drag/DragTree';
 import { getApiV1NavList } from '@/request/Nav';
 import { batchMoveNodes, moveNodesToNav } from '@/request/nodeAcl';
-import { withWidenConfirm } from '@/utils/nodeAcl';
-import { askWidenConfirm } from '@/utils/widenConfirm';
+import { runWithWidenConfirm } from '@/utils/widenConfirm';
 import { DomainNodeListItemResp, V1NavListResp } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { convertToTree } from '@/utils/drag';
@@ -78,10 +77,8 @@ const MoveDocs = ({
         return;
       }
       const parent_id = folderIds.includes('root') ? '' : folderIds[0];
-      withWidenConfirm(
-        confirm_widen =>
-          batchMoveNodes({ ids, parent_id, kb_id, confirm_widen }),
-        askWidenConfirm,
+      runWithWidenConfirm(confirm_widen =>
+        batchMoveNodes({ ids, parent_id, kb_id, confirm_widen }),
       ).then(({ done }) => {
         if (!done) return;
         message.success('移动成功');
@@ -104,9 +101,8 @@ const MoveDocs = ({
       nav_id: targetNavId,
     };
 
-    withWidenConfirm(
-      confirm_widen => moveNodesToNav({ ...payload, confirm_widen }),
-      askWidenConfirm,
+    runWithWidenConfirm(confirm_widen =>
+      moveNodesToNav({ ...payload, confirm_widen }),
     ).then(({ done }) => {
       if (!done) return;
       message.success('移动成功');

@@ -620,9 +620,28 @@ func (h *NodeHandler) aclErrorResponse(c echo.Context, err error) (bool, error) 
 		resp.Data = widen.Impact
 		return true, c.JSON(http.StatusOK, domain.PWResponse(resp))
 	case errors.Is(err, domain.ErrNodeACLTooManyChanges):
-		return true, h.NewResponseWithError(c, fmt.Sprintf("一次放大访问范围的改动最多涉及 %d 个文档或文件夹，请分批调整", domain.MaxNodeACLChanges), nil)
+		return true, h.NewResponseWithError(c, tooManyACLChangesMessage(err), nil)
 	}
 	return false, nil
+}
+
+// tooManyACLChangesMessage explains a refusal for touching too many
+// documents. The limit counts every document the change touches, also the
+// narrowed ones, once one of them widens: a mixed change is told so, with
+// the way out (narrowing alone is not limited).
+func tooManyACLChangesMessage(err error) string {
+	var tm *domain.NodeACLTooManyError
+	if errors.As(err, &tm) && tm.Widened < tm.Changed {
+		return fmt.Sprintf("这次改动共涉及 %d 个文档或文件夹（其中 %d 个访问范围会变大），"+
+			"超过了含放大的改动一次最多 %d 个的上限（按总数计，收紧的也算在内）。"+
+			"请把收紧和放开分开操作：只收紧的改动不限数量，放开的部分再分批调整。",
+			tm.Changed, tm.Widened, domain.MaxNodeACLChanges)
+	}
+	if tm != nil {
+		return fmt.Sprintf("这次改动会放大 %d 个文档或文件夹的访问范围，超过了一次最多 %d 个的上限，请分批调整。",
+			tm.Changed, domain.MaxNodeACLChanges)
+	}
+	return fmt.Sprintf("一次放大访问范围的改动最多涉及 %d 个文档或文件夹，请分批调整。", domain.MaxNodeACLChanges)
 }
 
 // NodeRestudy 文档重新学习

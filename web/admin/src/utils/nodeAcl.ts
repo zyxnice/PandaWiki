@@ -52,12 +52,26 @@ export function copyWidenConfirmText(impact: NodeACLImpact) {
 /** how many times a confirmed change refused again (impact changed) is asked about */
 const MAX_WIDEN_ASKS = 3;
 
+export const WIDEN_UNSTABLE_TEXT = '范围一直在变化，请刷新后重试';
+
+/**
+ * The impact of a widening change kept changing between the question and
+ * the confirmation (MAX_WIDEN_ASKS times): nothing was written.
+ */
+export class WidenUnstableError extends Error {
+  constructor() {
+    super(WIDEN_UNSTABLE_TEXT);
+    this.name = 'WidenUnstableError';
+  }
+}
+
 /**
  * Runs a permission change, a move or a copy; when the backend answers that
  * it widens access, asks (ask) with the impact and runs it again with its
  * token. If the impact changed in between, the backend refuses again with
- * the new one, which is asked about again (up to MAX_WIDEN_ASKS times).
- * done is false when the user declined (nothing was written).
+ * the new one, which is asked about again; after MAX_WIDEN_ASKS such
+ * rounds it gives up with WidenUnstableError. done is false when the user
+ * declined (nothing was written).
  */
 export async function withWidenConfirm<T>(
   run: (confirmWiden?: string) => Promise<T>,
@@ -68,7 +82,8 @@ export async function withWidenConfirm<T>(
     try {
       return { done: true, value: await run(token) };
     } catch (err) {
-      if (!isWidenRefusal(err) || asks >= MAX_WIDEN_ASKS) throw err;
+      if (!isWidenRefusal(err)) throw err;
+      if (asks >= MAX_WIDEN_ASKS) throw new WidenUnstableError();
       if (!(await ask(err.data))) return { done: false };
       token = err.data.token;
     }

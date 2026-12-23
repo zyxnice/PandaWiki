@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -351,5 +352,232 @@ func TestIntegrationAuthGroupConcurrentMoves(t *testing.T) {
 		if gx.ParentID != nil && gy.ParentID != nil {
 			t.Fatalf("round %d: cycle %d <-> %d", round, x.ID, y.ID)
 		}
+	}
+}
+
+// txPause holds a transaction of the repository at one statement until
+// released: a gorm callback registered after kind ("create", "update",
+// "delete", "query") runs in that statement's transaction and, when the context
+// carries the pause and the table matches, signals reached and waits.
+type txPause struct {
+	table   string
+	reached chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+type txPauseKey struct{}
+
+func pauseTx(t *testing.T, db *gorm.DB, kind, table string) (*txPause, context.Context) {
+	t.Helper()
+	p := &txPause{table: table, reached: make(chan struct{}), release: make(chan struct{})}
+	name := fmt.Sprintf("it_pause_%s_%s_%s", kind, table, uuid.NewString()[:8])
+	hook := func(tx *gorm.DB) {
+		q, ok := tx.Statement.Context.Value(txPauseKey{}).(*txPause)
+		if !ok || q != p || tx.Statement.Table != p.table || tx.Error != nil {
+			return
+		}
+		p.once.Do(func() {
+			close(p.reached)
+			<-p.release
+		})
+	}
+	switch kind {
+	case "create":
+		must(t, db.Callback().Create().After("gorm:create").Register(name, hook))
+		t.Cleanup(func() { _ = db.Callback().Create().Remove(name) })
+	case "update":
+		must(t, db.Callback().Update().After("gorm:update").Register(name, hook))
+		t.Cleanup(func() { _ = db.Callback().Update().Remove(name) })
+	case "delete":
+		must(t, db.Callback().Delete().After("gorm:delete").Register(name, hook))
+		t.Cleanup(func() { _ = db.Callback().Delete().Remove(name) })
+	case "query":
+		must(t, db.Callback().Query().After("gorm:query").Register(name, hook))
+		t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
+	default:
+		t.Fatalf("pause kind %q", kind)
+	}
+	return p, context.WithValue(context.Background(), txPauseKey{}, p)
+}
+
+// race runs first until it is paused, then second, gives second a moment
+// to finish on its own (it does unless it waits for first's locks), then
+// lets first commit; it returns both errors.
+func race(t *testing.T, p *txPause, first, second func() error) (errFirst, errSecond error) {
+	t.Helper()
+	firstDone, secondDone := make(chan struct{}), make(chan struct{})
+	go func() { defer close(firstDone); errFirst = first() }()
+	select {
+	case <-p.reached:
+	case <-firstDone:
+		t.Fatalf("first transaction finished without reaching the pause: %v", errFirst)
+	case <-time.After(10 * time.Second):
+		t.Fatal("first transaction never reached the pause")
+	}
+	go func() { defer close(secondDone); errSecond = second() }()
+	select {
+	case <-secondDone:
+	case <-time.After(time.Second):
+	}
+	close(p.release)
+	<-firstDone
+	<-secondDone
+	return errFirst, errSecond
+}
+
+// Deleting a visitor identity while another administrator adds it to a
+// group (or creates a group with it) leaves no deleted identity in any
+// group, whichever transaction gets there first. "Delete first" pauses
+// DeleteAuth once it has read the groups to clean, just before it commits.
+func TestIntegrationDeleteAuthRacesMemberAdd(t *testing.T) {
+	g := newGroupFixture(t)
+	has := func(id, a uint) bool {
+		return slices.Contains([]int64(g.group(t, id).AuthIDs), int64(a))
+	}
+	gone := func(t *testing.T, a uint) {
+		t.Helper()
+		var n int64
+		must(t, g.db.Model(&domain.Auth{}).Where("id = ?", a).Count(&n).Error)
+		if n != 0 {
+			t.Errorf("identity %d not deleted", a)
+		}
+		var ids []uint
+		must(t, g.db.Model(&domain.AuthGroup{}).Where("kb_id = ?", g.kb).Where(g.db.IntArrayContains("auth_ids"), a).Pluck("id", &ids).Error)
+		if len(ids) > 0 {
+			t.Errorf("deleted identity %d still in groups %v", a, ids)
+		}
+	}
+	// added after the delete committed: the member check refuses it
+	notMember := func(t *testing.T, what string, err error) {
+		t.Helper()
+		wantErr(t, what, err, domain.ErrInvalidAuthMember)
+	}
+
+	t.Run("delete first, then add to a group", func(t *testing.T) {
+		a := g.auth(t, g.kb, "a")
+		grp := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "g", 0, nil))
+		p, ctx := pauseTx(t, g.db.DB, "query", "auth_groups")
+		errDel, errAdd := race(t, p,
+			func() error { return g.auths.DeleteAuth(ctx, g.kb, int64(a)) },
+			func() error {
+				return g.auths.UpdateAuthGroup(g.ctx, g.kb, grp.ID, "", AuthGroupMemberChange{Add: []uint{a}})
+			})
+		must(t, errDel)
+		notMember(t, "add", errAdd)
+		if has(grp.ID, a) {
+			t.Errorf("group %d took identity %d while it was being deleted (add: %v)", grp.ID, a, errAdd)
+		}
+		gone(t, a)
+	})
+
+	t.Run("delete first, then replace the members", func(t *testing.T) {
+		a, b := g.auth(t, g.kb, "a"), g.auth(t, g.kb, "b")
+		grp := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "g", 0, []uint{b}))
+		p, ctx := pauseTx(t, g.db.DB, "query", "auth_groups")
+		errDel, errSet := race(t, p,
+			func() error { return g.auths.DeleteAuth(ctx, g.kb, int64(a)) },
+			func() error {
+				return g.auths.UpdateAuthGroup(g.ctx, g.kb, grp.ID, "", AuthGroupMemberChange{Replace: &[]uint{a, b}})
+			})
+		must(t, errDel)
+		notMember(t, "replace", errSet)
+		if has(grp.ID, a) {
+			t.Errorf("group %d took identity %d while it was being deleted (replace: %v)", grp.ID, a, errSet)
+		}
+		gone(t, a)
+	})
+
+	t.Run("delete first, then create a group with it", func(t *testing.T) {
+		a := g.auth(t, g.kb, "a")
+		p, ctx := pauseTx(t, g.db.DB, "query", "auth_groups")
+		var created *domain.AuthGroup
+		errDel, errCreate := race(t, p,
+			func() error { return g.auths.DeleteAuth(ctx, g.kb, int64(a)) },
+			func() (err error) {
+				created, err = g.auths.CreateAuthGroup(g.ctx, g.kb, "new", 0, []uint{a})
+				return err
+			})
+		must(t, errDel)
+		notMember(t, "create", errCreate)
+		if created != nil && has(created.ID, a) {
+			t.Errorf("group %d created with identity %d while it was being deleted", created.ID, a)
+		}
+		gone(t, a)
+	})
+
+	t.Run("add to a group first, then delete", func(t *testing.T) {
+		a := g.auth(t, g.kb, "a")
+		grp := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "g", 0, nil))
+		p, ctx := pauseTx(t, g.db.DB, "update", "auth_groups")
+		errAdd, errDel := race(t, p,
+			func() error {
+				return g.auths.UpdateAuthGroup(ctx, g.kb, grp.ID, "", AuthGroupMemberChange{Add: []uint{a}})
+			},
+			func() error { return g.auths.DeleteAuth(g.ctx, g.kb, int64(a)) })
+		must(t, errAdd)
+		must(t, errDel)
+		if has(grp.ID, a) {
+			t.Errorf("group %d keeps identity %d deleted after it was added", grp.ID, a)
+		}
+		gone(t, a)
+	})
+
+	t.Run("create a group with it first, then delete", func(t *testing.T) {
+		a := g.auth(t, g.kb, "a")
+		p, ctx := pauseTx(t, g.db.DB, "create", "auth_groups")
+		var created *domain.AuthGroup
+		errCreate, errDel := race(t, p,
+			func() (err error) {
+				created, err = g.auths.CreateAuthGroup(ctx, g.kb, "new", 0, []uint{a})
+				return err
+			},
+			func() error { return g.auths.DeleteAuth(g.ctx, g.kb, int64(a)) })
+		must(t, errCreate)
+		must(t, errDel)
+		if has(created.ID, a) {
+			t.Errorf("group %d keeps identity %d deleted after the group was created", created.ID, a)
+		}
+		gone(t, a)
+	})
+}
+
+// DeleteAuth only touches the groups of its own knowledge base: a group of
+// another knowledge base listing the same id (ids are global, but nothing
+// stops stored data from holding it) keeps it.
+func TestIntegrationDeleteAuthOtherKBGroups(t *testing.T) {
+	g := newGroupFixture(t)
+	a := g.auth(t, g.kb, "a")
+	mine := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "mine", 0, []uint{a}))
+	other := newTreeKB(t, g.db)
+	x := g.auth(t, other, "x")
+	theirs := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, other, "theirs", 0, []uint{x}))
+	t.Cleanup(func() { g.db.Where("kb_id = ?", other).Delete(&domain.AuthGroup{}) })
+	// the member check refuses a's id in the other knowledge base: written
+	// directly, as stale or imported data would be
+	must(t, g.db.Model(&domain.AuthGroup{}).Where("id = ?", theirs.ID).
+		Update("auth_ids", pq.Int64Array{int64(a), int64(x)}).Error)
+	before := g.group(t, theirs.ID)
+
+	// it neither reads nor locks that group: with the other group's row
+	// locked elsewhere, the delete does not wait for it
+	hold := g.db.Begin()
+	must(t, hold.Error)
+	var locked domain.AuthGroup
+	must(t, hold.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Where("id = ?", theirs.ID).First(&locked).Error)
+	ctx, cancel := context.WithTimeout(g.ctx, 3*time.Second)
+	err := g.auths.DeleteAuth(ctx, g.kb, int64(a))
+	cancel()
+	must(t, hold.Rollback().Error)
+	if err != nil {
+		t.Fatalf("delete with another knowledge base's group locked: %v", err)
+	}
+	if got := g.group(t, mine.ID); len(got.AuthIDs) != 0 {
+		t.Errorf("own group after the delete: %s", members(got))
+	}
+	after := g.group(t, theirs.ID)
+	if members(after) != members(before) || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Errorf("another knowledge base's group changed: %s (updated %v), was %s (updated %v)",
+			members(after), after.UpdatedAt, members(before), before.UpdatedAt)
 	}
 }

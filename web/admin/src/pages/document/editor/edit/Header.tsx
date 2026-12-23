@@ -6,8 +6,8 @@ import { copyNode } from '@/request/nodeAcl';
 import { DomainCreateNodeReq, V1NodeDetailResp } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { addOpacityToColor, getShortcutKeyText } from '@/utils';
-import { copyWidenConfirmText, withWidenConfirm } from '@/utils/nodeAcl';
-import { askWidenConfirm } from '@/utils/widenConfirm';
+import { copyWidenConfirmText } from '@/utils/nodeAcl';
+import { runWithWidenConfirm } from '@/utils/widenConfirm';
 import { Ellipsis, message } from '@ctzhian/ui';
 import {
   Box,
@@ -300,9 +300,9 @@ const Header = ({
                       emoji: detail.meta?.emoji,
                       copy_from: detail.id || '',
                     };
-                    withWidenConfirm(
+                    runWithWidenConfirm(
                       confirm_widen => copyNode({ ...req, confirm_widen }),
-                      impact => askWidenConfirm(impact, copyWidenConfirmText),
+                      copyWidenConfirmText,
                     ).then(({ done, value }) => {
                       if (!done || !value) return;
                       message.success('复制成功');

@@ -10,6 +10,7 @@ import { createServer } from 'vite';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let vite;
 let a;
+let w;
 
 before(async () => {
   vite = await createServer({
@@ -20,10 +21,18 @@ before(async () => {
     server: { middlewareMode: true, hmr: false, ws: false },
     optimizeDeps: { noDiscovery: true, include: [] },
     resolve: {
-      alias: [{ find: /^@\//, replacement: path.join(root, 'src') + '/' }],
+      alias: [
+        // records toasts and answers the dialog instead of rendering them
+        {
+          find: /^@ctzhian\/ui$/,
+          replacement: path.join(root, 'tests/ui-stub.mjs'),
+        },
+        { find: /^@\//, replacement: path.join(root, 'src') + '/' },
+      ],
     },
   });
   a = await vite.ssrLoadModule('/src/utils/nodeAcl.ts');
+  w = await vite.ssrLoadModule('/src/utils/widenConfirm.ts');
 });
 
 after(async () => {
@@ -89,7 +98,8 @@ test('an impact that changed after the confirmation is asked about again', async
   assert.deepEqual(declined, { done: false });
   assert.deepEqual(calls, [undefined, 't1'], 'the second impact declined');
 
-  // a backend that keeps refusing is not asked about forever
+  // an impact that keeps changing is not asked about forever: it gives up
+  // with its own error (the refusal itself has no toast)
   let n = 0;
   await assert.rejects(
     a.withWidenConfirm(
@@ -99,9 +109,55 @@ test('an impact that changed after the confirmation is asked about again', async
       },
       async () => true,
     ),
-    e => e.code === 40010,
+    e =>
+      e instanceof a.WidenUnstableError &&
+      e.message === '范围一直在变化，请刷新后重试',
   );
-  assert.ok(n <= 4, `sent ${n} times`);
+  assert.equal(n, 4, 'sent once and again after each of 3 confirmations');
+});
+
+test('the confirmation dialog: an impact that keeps changing is told, not silent', async () => {
+  globalThis.__toasts = [];
+  globalThis.__confirms = [];
+  globalThis.__confirmAnswer = true;
+  let n = 0;
+  const res = await w.runWithWidenConfirm(async () => {
+    n++;
+    throw refusal(n, `t${n}`);
+  });
+  assert.deepEqual(res, { done: false });
+  assert.equal(globalThis.__confirms.length, 3, 'asked 3 times');
+  assert.match(globalThis.__confirms[2].content, /3 个文档或文件夹/);
+  assert.deepEqual(globalThis.__toasts, [
+    ['error', '范围一直在变化，请刷新后重试'],
+  ]);
+
+  // confirmed once and applied: no toast; the dialog text can be replaced
+  globalThis.__toasts = [];
+  globalThis.__confirms = [];
+  const ok = await w.runWithWidenConfirm(async token => {
+    if (token !== 't1') throw refusal(1, 't1');
+    return 'ok';
+  }, a.copyWidenConfirmText);
+  assert.deepEqual(ok, { done: true, value: 'ok' });
+  assert.match(globalThis.__confirms[0].content, /副本会使用所在文件夹的权限/);
+  assert.deepEqual(globalThis.__toasts, []);
+
+  // declined: nothing more, no toast; other errors are passed on
+  globalThis.__confirmAnswer = false;
+  const no = await w.runWithWidenConfirm(async () => {
+    throw refusal(1, 't1');
+  });
+  assert.deepEqual(no, { done: false });
+  assert.deepEqual(globalThis.__toasts, []);
+  globalThis.__confirmAnswer = true;
+  const other = { success: false, code: 40003, message: 'x' };
+  await assert.rejects(
+    w.runWithWidenConfirm(async () => {
+      throw other;
+    }),
+    e => e === other,
+  );
 });
 
 test('a change that does not widen is sent once, other errors are passed on', async () => {

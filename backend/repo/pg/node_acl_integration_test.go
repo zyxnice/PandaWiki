@@ -270,6 +270,15 @@ func TestIntegrationNodeACLCreateAndCopy(t *testing.T) {
 	}
 	_, err = g.repo.Create(g.ctx, copyReq("yes"), "u")
 	wantWiden(t, "copy with a made-up token", err, 1)
+	// moving the original to the top level widens the same document from
+	// and to the same permissions; its confirmation is not one for a copy
+	_, err = g.repo.MoveNodeBetweenACL(g.ctx, inheritingDoc, "", "", "", g.kb, "")
+	moveImpact := wantWiden(t, "move the original to the top level", err, 1)
+	if moveImpact.Token == impact.Token {
+		t.Error("a move and a copy of the same widening have the same token")
+	}
+	_, err = g.repo.Create(g.ctx, copyReq(moveImpact.Token), "u")
+	wantWiden(t, "copy with the token of a move", err, 1)
 	var after int64
 	must(t, g.db.Model(&domain.Node{}).Where("kb_id = ?", g.kb).Count(&after).Error)
 	if after != before {
@@ -426,6 +435,26 @@ func TestIntegrationNodeACLChangeLimit(t *testing.T) {
 		t.Fatalf("confirmed widening of 5 with a limit of 3: %v", err)
 	}
 	g.wantACL(t, "after the refusals", f, aclOf(pClosed))
+
+	// a mixed change over the limit (3 narrowed, 1 widened, limit 3) is
+	// refused with both counts; done apart, the narrowing goes through and
+	// the widening is asked about
+	var open []string
+	for i := 0; i < 3; i++ {
+		open = append(open, g.create(t, "", domain.NodeTypeDocument, ""))
+	}
+	closed := g.create(t, "", domain.NodeTypeDocument, "")
+	_ = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{closed}, ACL: aclOf(pClosed)}))
+	_, err = g.edit(NodeACLEdit{IDs: append(slices.Clone(open), closed), ACL: aclOf(pPartial, dev)})
+	var tm *domain.NodeACLTooManyError
+	if !errors.As(err, &tm) || !errors.Is(err, domain.ErrNodeACLTooManyChanges) || tm.Changed != 4 || tm.Widened != 1 {
+		t.Fatalf("mixed change of 4 with a limit of 3: %v", err)
+	}
+	if c := mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: open, ACL: aclOf(pPartial, dev)})); c.Impact.Changed != 3 {
+		t.Errorf("the narrowing alone: %+v", c.Impact)
+	}
+	_, err = g.edit(NodeACLEdit{IDs: []string{closed}, ACL: aclOf(pPartial, dev)})
+	wantWiden(t, "the widening alone", err, 1)
 }
 
 // 43: a folder's permission edit racing with moves into it and new

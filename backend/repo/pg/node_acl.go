@@ -318,7 +318,7 @@ func recomputeNodeACLTx(tx *gorm.DB, kbID string, rc aclRecompute) (*domain.Node
 		// narrows always goes through in one step (see
 		// domain.MaxNodeACLChanges for its lock time and binary log)
 		if change.Impact.Changed > maxNodeACLChanges {
-			return nil, domain.ErrNodeACLTooManyChanges
+			return nil, &domain.NodeACLTooManyError{Changed: change.Impact.Changed, Widened: change.Impact.Widened}
 		}
 		// the confirmation holds for the widening the user was shown: the
 		// same documents widening from and to the same permissions

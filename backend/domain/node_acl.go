@@ -181,8 +181,24 @@ const MaxNodeACLChanges = 2000
 
 // ErrNodeACLTooManyChanges: the change would let more people in and
 // rewrite the permissions of more than MaxNodeACLChanges documents and
-// folders at once; nothing was written.
+// folders at once; nothing was written. Returned as *NodeACLTooManyError.
 var ErrNodeACLTooManyChanges = errors.New("too many documents change permissions at once")
+
+// NodeACLTooManyError is ErrNodeACLTooManyChanges with the counts: Changed
+// documents and folders would change (the number over the limit), Widened
+// of them would let more people in. Changed > Widened is a change that
+// narrows some and widens others: done as two changes, the narrowing one is
+// not limited.
+type NodeACLTooManyError struct {
+	Changed int
+	Widened int
+}
+
+func (e *NodeACLTooManyError) Error() string {
+	return fmt.Sprintf("%s: %d would change, %d of them widen", ErrNodeACLTooManyChanges, e.Changed, e.Widened)
+}
+
+func (e *NodeACLTooManyError) Is(target error) bool { return target == ErrNodeACLTooManyChanges }
 
 // ErrInvalidNodePermission: a permission level other than open, partial or
 // closed, or no levels given.

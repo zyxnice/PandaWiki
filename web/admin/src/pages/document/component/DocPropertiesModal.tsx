@@ -54,9 +54,8 @@ import {
   permissionEditKey,
   permissionSummaryText,
   summaryRestricted,
-  withWidenConfirm,
 } from '@/utils/nodeAcl';
-import { askWidenConfirm } from '@/utils/widenConfirm';
+import { runWithWidenConfirm } from '@/utils/widenConfirm';
 
 interface DocPropertiesModalProps {
   open: boolean;
@@ -271,9 +270,8 @@ const DocPropertiesModal = ({
     try {
       if (permChanged) {
         // a change that lets more people in is confirmed first
-        const { done } = await withWidenConfirm(
-          confirm_widen => editNodePermission({ ...body, confirm_widen }),
-          askWidenConfirm,
+        const { done } = await runWithWidenConfirm(confirm_widen =>
+          editNodePermission({ ...body, confirm_widen }),
         );
         if (!done) return;
       }

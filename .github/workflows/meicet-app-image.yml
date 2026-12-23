@@ -83,7 +83,7 @@ jobs:
 
       - name: No external reporting in the build output, SOURCE_CODE_URL check
         working-directory: web/app
-        run: node --test tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs tests/watermark.test.mjs tests/copy-protection.test.mjs tests/safe-rendering.test.mjs tests/login-redirect.test.mjs tests/render-sinks.test.mjs tests/flow-chart-browser.test.mjs
+        run: node --test tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs tests/watermark.test.mjs tests/copy-protection.test.mjs tests/safe-rendering.test.mjs tests/login-redirect.test.mjs tests/render-sinks.test.mjs tests/flow-chart-browser.test.mjs tests/doc-feedback.test.mjs
 
       - name: Image name
         id: image

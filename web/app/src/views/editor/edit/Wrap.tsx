@@ -25,6 +25,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { useWrapContext } from '..';
+import { additionsProblem } from './additionsProblem';
 import AIGenerate from './AIGenerate';
 import ConfirmModal from './ConfirmModal';
 import Header from './Header';
@@ -152,9 +153,19 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
         content,
       });
     }
-    if (checkRequiredFields(content)) {
-      setConfirmModalOpen(true);
+    if (!checkRequiredFields(content) || !editorRef.editor) return;
+    const { refused, warning } = additionsProblem(
+      editorRef.editor,
+      isMarkdown,
+      defaultDetail.content || '',
+      content,
+    );
+    if (refused) {
+      message.error(refused, 10);
+      return;
     }
+    if (warning) message.warning(warning, 10);
+    setConfirmModalOpen(true);
   };
 
   // 编辑器自带的快捷键 Ctrl/⌘+2～5 插入图片、视频、音频、附件的上传框，这里不能用

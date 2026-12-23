@@ -22,15 +22,16 @@ type mcpRenderRow struct {
 	DOM string `json:"dom"`
 	// Example: a code example that must stay writable
 	Example bool `json:"example"`
-	// Contribution: written for the check of contributions
-	Contribution bool `json:"contribution"`
 }
 
-// readRenderRows reads the samples. MCP_MARKDOWN_RENDER names another file
-// of the same format, e.g. a large random set from gen.mjs (see
-// web/admin/tests/mcp-markdown/README.md).
-func readRenderRows(t *testing.T) []mcpRenderRow {
-	t.Helper()
+// Every sample the editor would render with something harmful (other
+// pages in frames, script addresses, flowchart callbacks: harmfulTag; the
+// editor drops scripts and event handlers) must be refused by the Markdown
+// check, whatever the two parsers think is code.
+//
+// MCP_MARKDOWN_RENDER names another file of the same format, e.g. a large
+// random set from gen.mjs (see web/admin/tests/mcp-markdown/README.md).
+func TestMCPMarkdownMatchesEditor(t *testing.T) {
 	name := "testdata/mcp_markdown_render.json.gz"
 	if env := os.Getenv("MCP_MARKDOWN_RENDER"); env != "" {
 		name = env
@@ -53,20 +54,8 @@ func readRenderRows(t *testing.T) []mcpRenderRow {
 	if len(f.Rows) < 1000 {
 		t.Fatalf("only %d samples", len(f.Rows))
 	}
-	return f.Rows
-}
-
-// Every sample the editor would render with something harmful (other
-// pages in frames, script addresses, flowchart callbacks: harmfulTag; the
-// editor drops scripts and event handlers) must be refused by the Markdown
-// check, whatever the two parsers think is code.
-func TestMCPMarkdownMatchesEditor(t *testing.T) {
-	rows := readRenderRows(t)
 	escaped, examples, refused := 0, 0, 0
-	for _, r := range rows {
-		if r.Contribution {
-			continue // nothing harmful in it, only addresses a contribution may not add
-		}
+	for _, r := range f.Rows {
 		got := CheckMCPContent(true, "", r.MD)
 		if len(got) > 0 {
 			refused++
@@ -93,5 +82,5 @@ func TestMCPMarkdownMatchesEditor(t *testing.T) {
 	if examples < 10 {
 		t.Errorf("only %d code examples", examples)
 	}
-	t.Logf("%d samples, %d refused, %d code examples", len(rows), refused, examples)
+	t.Logf("%d samples, %d refused, %d code examples", len(f.Rows), refused, examples)
 }

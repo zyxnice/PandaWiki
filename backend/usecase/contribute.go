@@ -117,6 +117,35 @@ func (u *ContributeUsecase) Submit(ctx context.Context, kbID string, authID uint
 	return c.Id, nil
 }
 
+// checkContributeBody refuses a body that no page may show, the same as every
+// body written from outside the console (CheckMCPContent); base is the
+// original, "" for a new document. What else a contribution may not add
+// (pictures, embedded pages, flowcharts... the original does not have) depends
+// on how the editor reads the body, so it is checked with the editor itself:
+// for the visitor before submitting, and in the page of the reviewer, who
+// cannot approve otherwise (web/packages/ui/src/contributeCheck).
+func checkContributeBody(markdown bool, base, body string) error {
+	if !markdown && !utils.IsLikelyHTML(body) {
+		// the pages would turn it into HTML as if it were Markdown
+		return &ContributeRefusal{Msg: "正文不是编辑器生成的格式，请刷新页面后重试"}
+	}
+	findings := CheckMCPContent(markdown, base, body)
+	if len(findings) == 0 {
+		return nil
+	}
+	const show = 5
+	more := ""
+	if len(findings) > show {
+		more = fmt.Sprintf("；另有 %d 处", len(findings)-show)
+		findings = findings[:show]
+	}
+	list := make([]string, len(findings))
+	for i, f := range findings {
+		list[i] = f.String()
+	}
+	return &ContributeRefusal{Msg: "正文含有不允许的内容：" + strings.Join(list, "；") + more}
+}
+
 // fillEdit checks that the visitor may read the document to change, exactly
 // as its page does, and sets what the change is based on. It returns the
 // body the visitor was shown.

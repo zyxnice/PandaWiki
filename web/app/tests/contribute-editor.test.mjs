@@ -84,11 +84,35 @@ test(
       assert.notEqual(w.unreadableKeys.preview, '', 'the preview failed');
       assert.equal(w.unreadableKeys.sent, w.unreadable);
       assert.equal(w.unreadableKeys.kept, w.unreadable);
+      assert.match(w.unreadableKeys.page, /审核时可能无法采纳/);
+      assert.doesNotMatch(w.keys.page, /审核时可能无法采纳/);
       // cleared means empty, not the original again
       assert.equal(w.cleared.asked, false);
       assert.equal(w.cleared.kept, '');
       assert.match(w.cleared.page, /请先输入文档内容/);
       assert.match(w.html.sent, /^<p[^>]*>(?:改过原文|原文改过)<\/p>$/);
+    });
+
+    await t.test('new flowcharts and pictures are pointed out', () => {
+      const { chart, chartChanged, picture, kept } = seen.added;
+      for (const it of [chart, chartChanged, picture]) {
+        assert.equal(it.asked, false);
+        assert.equal(it.sent, undefined);
+      }
+      for (const it of [chart, chartChanged])
+        assert.match(
+          it.page,
+          /投稿暂不支持新增或修改流程图，请在正文里用文字说明/,
+        );
+      assert.match(chart.page, /流程图：graph TD\s+A-->B（“乙”附近）/);
+      assert.match(
+        picture.page,
+        /只能保留原文里已有的图片[^]*图片：https:\/\/pic\.example\/x\.png/,
+      );
+      // the text stays in the editor
+      assert.match(picture.kept, /pic\.example/);
+      // what the original has may stay, wherever it goes
+      assert.match(kept.sent, /改过/);
     });
 
     await t.test('a login that ran out keeps the text', () => {

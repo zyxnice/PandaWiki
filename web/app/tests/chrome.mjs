@@ -38,8 +38,10 @@ export function findChrome() {
  * @param scripts scripts run one after another in a blank page (like
  *   <script> tags); the value of the last one (a promise is awaited) is
  *   returned and must be JSON-serialisable
+ * @param requests when given, nothing is loaded: the address of every request
+ *   the page tries is put in this list, and the request fails
  */
-export async function evaluateInChrome(chrome, scripts) {
+export async function evaluateInChrome(chrome, scripts, requests) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-chrome-'));
   const args = [
     '--headless=new',
@@ -71,6 +73,15 @@ export async function evaluateInChrome(chrome, scripts) {
     while ((end = buffer.indexOf('\0')) !== -1) {
       const message = JSON.parse(buffer.slice(0, end));
       buffer = buffer.slice(end + 1);
+      if (message.method === 'Fetch.requestPaused') {
+        const { requestId, request } = message.params;
+        requests.push(request.url);
+        send(
+          'Fetch.failRequest',
+          { requestId, errorReason: 'BlockedByClient' },
+          message.sessionId,
+        ).catch(() => {});
+      }
       const waiter = pending.get(message.id);
       if (!waiter) continue;
       pending.delete(message.id);
@@ -102,6 +113,7 @@ export async function evaluateInChrome(chrome, scripts) {
       targetId,
       flatten: true,
     });
+    if (requests) await send('Fetch.enable', {}, sessionId);
     let value;
     for (const expression of scripts) {
       const { result, exceptionDetails } = await send(

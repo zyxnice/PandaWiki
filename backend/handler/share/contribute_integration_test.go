@@ -289,10 +289,7 @@ func TestIntegrationContributeContent(t *testing.T) {
 		"script":             {image + `<script>alert(1)</script>`, "不允许"},
 		"event attribute":    {image + `<p onclick="alert(1)">x</p>`, "不允许"},
 		"javascript address": {image + `<a href="java&#10;script:alert(1)">x</a>`, "不允许"},
-		"new uploaded file":  {image + `<img src="/static-file/` + env.k0.ID + `/other.png">`, "暂不支持新增图片"},
-		"new external image": {image + `<img src="https://img.example.com/a.png">`, "暂不支持新增图片"},
-		"new flowchart":      {image + `<div data-type="flow" data-code="graph TD;A--&gt;B"></div>`, "投稿暂不支持新增或修改流程图，请在正文里用文字说明"},
-		"link to a file":     {image + `<a href="/static-file/` + env.k0.ID + `/other.pdf">x</a>`, "站内文件"},
+		"not HTML":           {"![x](https://img.example.com/a.png)", "不是编辑器生成的格式"},
 		"unchanged":          {image, "没有修改"},
 		"blank":              {" \n", "不能为空"},
 		"too long":           {strings.Repeat("a", 1<<20+1), "1 MB"},
@@ -315,28 +312,22 @@ func TestIntegrationContributeContent(t *testing.T) {
 	doc := func(body string) v1.SubmitContributeReq {
 		return v1.SubmitContributeReq{Type: consts.ContributeTypeAdd, Name: "新文档", Content: body, ContentType: "md"}
 	}
-	for what, c := range map[string]struct{ body, want string }{
-		"page in a tag with a blank line":      {"<iframe\n\nsrc=\"https://img.example.com/f\"></iframe>", "跨行的标签属性"},
-		"flowchart in a tag with a blank line": {"<div\n\ndata-type=\"flow\" data-code=\"graph TD;A--&gt;B\"></div>", "投稿暂不支持新增或修改流程图，请在正文里用文字说明"},
-		"image after a vertical tab":           {"![x](\vhttps://img.example.com/a.png)", "特殊写法的图片"},
-		"page in a quote after a tag":          {"<br>\n> 示例：\n>\n> ```html\n> <iframe src=\"https://img.example.com/f\"></iframe>\n> ```", "请删除：https://img.example.com/f"},
-		"flowchart in a quote after a tag":     {"</div>\n> 示例：\n>\n> ```html\n> <div data-type=\"flow\" data-code=\"graph TD;A--&gt;B\"></div>\n> ```", "投稿暂不支持新增或修改流程图，请在正文里用文字说明"},
-		"attribute moved by a list":            {"1. a\n   <img alt=\"\"\n\u3000xsrc=\"https://img.example.com/a.png\">", "跨行的标签属性"},
-		"video in a container that goes on":    {":::alert {\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\"} :::", "扩展块"},
-	} {
-		env.refused(what, env.send(env.k0.ID, "", doc(c.body)), c.want)
+	env.refused("script address in Markdown", env.send(env.k0.ID, "", doc("a\n\n[x](javascript:alert(1))")), "不允许")
+	if n := env.count(); n != 0 {
+		t.Fatalf("%d contributions stored by refused submissions", n)
 	}
 	slow := doc(strings.Repeat("::: a {", (1<<20)/7))
 	slow.CaptchaToken = solveCaptcha(t, env.cap)
 	start := time.Now()
-	env.refused("many containers", env.send(env.k0.ID, "", slow), "扩展块")
+	env.accepted("many containers", env.send(env.k0.ID, "", slow))
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("many containers: %s", d)
 	}
-	if n := env.count(); n != 0 {
-		t.Fatalf("%d contributions stored by refused submissions", n)
-	}
 	for what, body := range map[string]string{
+		// only the editor knows what is shown: the page of the reviewer
+		// offers no approval for these two
+		"picture":                 "![x](https://img.example.com/a.png)",
+		"flowchart":               "```mermaid\ngraph TD\nA-->B\n```",
 		"code in a numbered list": "1. 写：\n\n   ```html\n   <img src=\"https://img.example.com/a.png\">\n   ```\n2. 保存",
 		"code in a nested list":   "- 标签\n  - 图片写成 `<img src=\"https://img.example.com/a.png\">`",
 		"code after a comment":    "<!-- 注 -->\n\n```html\n<img src=\"https://img.example.com/a.png\">\n```",

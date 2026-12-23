@@ -377,7 +377,12 @@ const active = () => {
     await click('采纳');
     await click('采纳');
     await wait(500);
-    out.changed = { sent, text: page.text(), ...page.state };
+    out.changed = {
+      sent,
+      text: page.text(),
+      checkedAgain: !buttons('采纳')[0].disabled,
+      ...page.state,
+    };
     answer = () => ({ success: true, data: {} });
     await page.done();
 
@@ -428,6 +433,64 @@ const active = () => {
     };
     await page.done();
 
+    // what the original does not have cannot be approved, nor what is not
+    // checked yet or cannot be read
+    const picture = '<p>P <img src="https://pic.example/x.png"></p>';
+    const chart = '```mermaid\ngraph TD\nA-->B\n```\n';
+    const md = { emoji: '', content_type: 'md' };
+    const checks: Record<string, Partial<ContributeDetail>> = {
+      text: {},
+      picture: { content: picture },
+      'picture of the original': { content: picture, base_content: picture },
+      // (the draft is not what the submitter saw)
+      'picture of the draft': {
+        content: picture,
+        original_node: { ...base.original_node!, content: picture },
+      },
+      'picture of the draft, original unknown': {
+        content: picture,
+        base_content: null,
+        original_node: { ...base.original_node!, content: picture },
+      },
+      'picture, original unknown': { content: picture, base_content: null },
+      'picture in a new document': {
+        type: 'add',
+        original_node: null,
+        base_content: null,
+        content: picture,
+      },
+      'new document': { type: 'add', original_node: null, base_content: null },
+      flowchart: { meta: md, content: chart, base_content: 'graph TD' },
+      'flowchart changed': {
+        meta: md,
+        content: chart.replace('B', 'C'),
+        base_content: chart,
+      },
+      'flowchart as text': { meta: md, content: chart.replace(/`/g, '') },
+      unreadable: { meta: md, content: '> '.repeat(20_000) + 'x' },
+    };
+    out.checks = {};
+    for (const [name, detail] of Object.entries(checks)) {
+      const waiting: boolean[] = [];
+      const seen = new MutationObserver(() => {
+        if (document.body.textContent?.includes('正在检查有没有新增'))
+          waiting.push(buttons('采纳')[0].disabled);
+      });
+      seen.observe(document.body, { childList: true, subtree: true });
+      page = await show(detail);
+      seen.disconnect();
+      const button = buttons('采纳')[0];
+      button.click();
+      await wait(100);
+      (out.checks as Record<string, unknown>)[name] = {
+        waited: waiting.length > 0 && !waiting.includes(false),
+        approve: !button.disabled,
+        dialogs: document.querySelectorAll('.MuiDialog-root').length,
+        said: page.text().match(/^.*(?:新增的，|用时太长).*$(?:\n.*)?/m)?.[0],
+      };
+      await page.done();
+    }
+
     // content that styles itself over the page stays in its box: the
     // buttons are still the ones that are clicked
     const over = 'position:fixed;inset:0;z-index:99999;background:#fff';
@@ -438,7 +501,8 @@ const active = () => {
     };
     out.covered = {};
     for (const [name, content] of Object.entries(covers)) {
-      page = await show({ content });
+      // in the original as well, or it could not be approved
+      page = await show({ content, base_content: content });
       await click('渲染预览');
       await wait(600);
       const at = (x: number, y: number) =>
@@ -489,7 +553,11 @@ const active = () => {
     };
     out.preview = {};
     for (const [type, content] of Object.entries(shown)) {
-      page = await show({ meta: { emoji: '', content_type: type }, content });
+      page = await show({
+        meta: { emoji: '', content_type: type },
+        content,
+        base_content: content,
+      });
       const inSource = loads.splice(0);
       await click('渲染预览');
       await wait(800);

@@ -98,6 +98,7 @@ const TrendChart = ({
           type: 'bar',
           barMaxWidth: 24,
           barCategoryGap: '30%',
+          emphasis: { disabled: true }, // the lighter colors mean something here
           data: days.map(day => ({
             value: trendValue(day, metric) ?? '-',
             itemStyle: {
@@ -113,6 +114,7 @@ const TrendChart = ({
           barGap: '-100%',
           barMaxWidth: 24,
           silent: true,
+          emphasis: { disabled: true },
           itemStyle: { color: NONE_COLOR },
           data: days.map(day => (trendState(day) === 'none' ? 1 : '-')),
         },

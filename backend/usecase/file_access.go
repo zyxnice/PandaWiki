@@ -552,11 +552,13 @@ type InternalFiles interface {
 }
 
 // InternalFileURL returns the address under which an internal service
-// fetches the uploaded file key for knowledge base kbID. Where files are
-// protected the address carries a signature for this one file, valid for
-// ttl, and only a file that kbID may use, or that the calling console
-// account may open, gets one (ErrFileNotUsable). The address must not get
-// into prompts, answers or logs (domain.RedactFileSignatures).
+// fetches the uploaded file key for knowledge base kbID. In any mode but
+// off the address carries a signature for this one file, valid for ttl.
+// Only a file that kbID may use, or that the calling console account may
+// open, gets one: enforcing refuses others (ErrFileNotUsable), observing
+// returns the plain address, which is counted when it is fetched. The
+// address must not get into prompts, answers or logs
+// (domain.RedactFileSignatures).
 func (u *FileAccessUsecase) InternalFileURL(ctx context.Context, kbID, key string, ttl time.Duration) (string, error) {
 	key, err := NormalizeStaticFileKey(key)
 	if err != nil {
@@ -570,27 +572,43 @@ func (u *FileAccessUsecase) InternalFileURL(ctx context.Context, kbID, key strin
 		return u.config.StaticFileInternalURL(key), nil
 	}
 	own, err := u.repo.GetOwnership(ctx, key)
-	if err != nil {
-		return "", err
-	}
-	if effectiveFileMode(modes, kbID, own) != domain.FileAccessEnforce {
+	mode := effectiveFileMode(modes, kbID, own)
+	if mode == domain.FileAccessOff {
 		return u.config.StaticFileInternalURL(key), nil
 	}
-	if !own.BelongsTo(kbID) {
-		info := domain.GetAuthInfoFromCtx(ctx)
-		if info == nil || info.IsToken {
-			return "", ErrFileNotUsable
-		}
-		ok, err := u.consoleMayOpen(ctx, info.UserId, own)
-		if err != nil {
+	if err == nil {
+		err = u.internalMayFetch(ctx, kbID, own)
+	}
+	if err != nil {
+		if mode == domain.FileAccessEnforce {
 			return "", err
 		}
-		if !ok {
-			return "", ErrFileNotUsable
+		// observing gets in nobody's way: the request then counts as one
+		// that enforcing would have refused
+		if !errors.Is(err, ErrFileNotUsable) {
+			u.logger.Warn("file access check failed, address not signed", log.String("kb_id", kbID), log.Error(err))
 		}
+		return u.config.StaticFileInternalURL(key), nil
 	}
 	signed := u.signer.Sign(key, time.Now().Add(ttl))
 	return u.config.StaticFileInternalURL((&url.URL{Path: signed}).EscapedPath()), nil
+}
+
+// internalMayFetch returns nil when an internal service may fetch the file
+// for kbID (see InternalFileURL), otherwise ErrFileNotUsable.
+func (u *FileAccessUsecase) internalMayFetch(ctx context.Context, kbID string, own domain.FileOwnership) error {
+	if own.BelongsTo(kbID) {
+		return nil
+	}
+	info := domain.GetAuthInfoFromCtx(ctx)
+	if info == nil || info.IsToken {
+		return ErrFileNotUsable
+	}
+	ok, err := u.consoleMayOpen(ctx, info.UserId, own)
+	if err == nil && !ok {
+		err = ErrFileNotUsable
+	}
+	return err
 }
 
 // RegisterUpload records a file that was just stored under key.
@@ -640,22 +658,24 @@ func (u *FileAccessUsecase) checkVisitorFiles(ctx context.Context, kbID string, 
 	if err != nil {
 		return nil, err
 	}
-	var keys []string
+	var named []string
 	for _, p := range paths {
-		found := domain.ExtractFileKeys(`"` + p + `"`)
-		usable := false
-		if len(found) == 1 {
-			own, err := u.repo.GetOwnership(ctx, found[0])
-			if err != nil {
-				return nil, err
-			}
-			usable = own.BelongsTo(kbID) && own.FromVisitor() && mine(own)
+		if found := domain.ExtractFileKeys(`"` + p + `"`); len(found) == 1 {
+			named = append(named, found[0])
 		}
-		if usable {
-			keys = append(keys, found[0])
-		} else if modes[kbID] == domain.FileAccessEnforce {
-			return nil, ErrFileNotUsable
+	}
+	owned, err := u.repo.GetOwnerships(ctx, named)
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	for _, k := range named {
+		if own := owned[k]; own.BelongsTo(kbID) && own.FromVisitor() && mine(own) {
+			keys = append(keys, k)
 		}
+	}
+	if len(keys) < len(paths) && modes[kbID] == domain.FileAccessEnforce {
+		return nil, ErrFileNotUsable
 	}
 	return keys, nil
 }

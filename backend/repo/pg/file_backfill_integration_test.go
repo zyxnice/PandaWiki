@@ -276,6 +276,68 @@ func TestIntegrationFileBackfillLaterPass(t *testing.T) {
 	}
 }
 
+// A step looks at a limited number of rows also when none of them has to be
+// read: it moves on past them instead of searching the rest of the table.
+func TestIntegrationFileBackfillStepIsBounded(t *testing.T) {
+	f := newFileFixture(t)
+	scan := backfillScanRows
+	backfillScanRows = 10
+	t.Cleanup(func() { backfillScanRows = scan })
+	f.restartBackfill(t, time.Now())
+	old := time.Now().Add(-24 * time.Hour)
+	doc := f.doc(t, f.kb, "doc", "<p>x</p>", "html", f.userA, domain.NodeStatusPublished)
+	deletedKB := uuid.NewString()
+	for range 25 {
+		f.release(t, f.kb, doc, "old", "<p>x</p>", domain.NodeMeta{}, f.userA, f.userA, old)
+		f.release(t, deletedKB, uuid.NewString(), "gone", "<p>x</p>", domain.NodeMeta{}, f.userA, f.userA, old)
+	}
+	var all []string
+	must(t, f.db.Model(&domain.NodeRelease{}).Order("id").Pluck("id", &all).Error)
+
+	// steps returns the positions a pass goes through in the published
+	// versions
+	steps := func() (positions []string) {
+		t.Helper()
+		must(t, f.files.StartBackfillPass(f.ctx))
+		for more := true; more; {
+			var err error
+			more, err = f.files.BackfillStep(f.ctx)
+			must(t, err)
+			st, err := f.files.GetBackfillState(f.ctx)
+			must(t, err)
+			if st.Phase == backfillPhaseRelease && st.CursorID != "" {
+				positions = append(positions, st.CursorID)
+			}
+		}
+		return positions
+	}
+	check := func(pass string, positions []string) {
+		t.Helper()
+		from := -1
+		for _, p := range positions {
+			at := slices.Index(all, p)
+			if at <= from || at > from+backfillScanRows {
+				t.Errorf("%s: a step went from row %d to %d", pass, from, at)
+			}
+			from = at
+		}
+		if from != len(all)-1 {
+			t.Errorf("%s: stopped at row %d of %d", pass, from, len(all))
+		}
+	}
+	check("first pass", steps())
+	check("nothing changed", steps())
+
+	// one changed version among them is found
+	key := unregistered("")
+	changed := all[len(all)-3]
+	must(t, f.db.Model(&domain.NodeRelease{}).Where("id = ?", changed).
+		UpdateColumns(map[string]any{"kb_id": f.kb, "node_id": doc, "content": imgs(key), "updated_at": time.Now()}).Error)
+	check("one changed", steps())
+	f.wantRefs(t, "changed version", domain.FileRefRelease, changed, key)
+	f.wantBelongs(t, "changed version", key, f.kb, true)
+}
+
 // The first pass goes through every kind of content.
 func TestIntegrationFileBackfillPhases(t *testing.T) {
 	f := newFileFixture(t)

@@ -36,10 +36,19 @@ func NewFileBackfillHandler(logger *log.Logger, repo *pg.FileAccessRepository) *
 
 func (h *FileBackfillHandler) run(ctx context.Context) {
 	for {
+		h.cleanup(ctx)
 		h.pass(ctx)
 		if !sleep(ctx, fileBackfillInterval) {
 			return
 		}
+	}
+}
+
+// cleanup deletes what is left of deleted knowledge bases. It counts for
+// nothing, so what cannot be deleted now is deleted an hour later.
+func (h *FileBackfillHandler) cleanup(ctx context.Context) {
+	if err := h.repo.DeleteOrphanFileRows(ctx); err != nil {
+		h.logger.Error("delete files of deleted knowledge bases failed", log.Error(err))
 	}
 }
 

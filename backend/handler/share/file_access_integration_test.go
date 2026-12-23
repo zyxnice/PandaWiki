@@ -640,6 +640,64 @@ func TestIntegrationFileAccessVisitorPictures(t *testing.T) {
 	env.eventually("comment on an open document", env.k0, "", first, true, 5*time.Second)
 }
 
+// A comment costs the server little, whatever a visitor puts into its
+// pictures, also where attachment access is off.
+func TestIntegrationCommentPicturesBounded(t *testing.T) {
+	env := newFileEnv(t)
+	const hook = "it_count_file_queries"
+	var queries atomic.Int64
+	env.must(env.db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == (domain.FileOwner{}).TableName() || tx.Statement.Table == (domain.FileRef{}).TableName() {
+			queries.Add(1)
+		}
+	}))
+	t.Cleanup(func() { _ = env.db.Callback().Query().Remove(hook) })
+	saved := func() (n int64) {
+		env.must(env.db.Model(&domain.Comment{}).Where("kb_id = ?", env.k0.ID).Count(&n).Error)
+		return n
+	}
+	pics := func(n int) []string {
+		paths := make([]string, n)
+		for i := range paths {
+			paths[i] = "/static-file/" + env.k0.ID + "/" + uuid.NewString() + ".png"
+		}
+		return paths
+	}
+
+	// as many as the site lets a visitor add
+	own := "/static-file/" + env.upload(env.k0, "browser1")
+	queries.Store(0)
+	if msg := env.comment(env.k0, "browser1", "D0", append(pics(8), own)...); msg != "" {
+		t.Errorf("9 pictures refused: %s", msg)
+	}
+	if n := queries.Load(); n != 1 {
+		t.Errorf("%d queries for the owners of 9 pictures, want 1", n)
+	}
+	before := saved()
+	for name, paths := range map[string][]string{
+		"10 pictures":     pics(10),
+		"2000 pictures":   pics(2000),
+		"a long path":     {"/static-file/" + env.k0.ID + "/" + strings.Repeat("a", 1000) + ".png"},
+		"repeated prefix": {"/" + strings.Repeat("static-file/", 20_000)},
+	} {
+		queries.Store(0)
+		start := time.Now()
+		msg := env.comment(env.k0, "browser1", "D0", paths...)
+		if took := time.Since(start); took > 3*time.Second {
+			t.Errorf("%s: took %v", name, took)
+		}
+		if msg == "" {
+			t.Errorf("%s: accepted", name)
+		}
+		if n := queries.Load(); n != 0 {
+			t.Errorf("%s: %d queries before it was refused", name, n)
+		}
+	}
+	if n := saved(); n != before {
+		t.Errorf("%d refused comments saved", n-before)
+	}
+}
+
 // The attachment cookie of the admin console.
 func TestIntegrationFileAccessConsoleSession(t *testing.T) {
 	env := newFileEnv(t)
@@ -848,10 +906,35 @@ func TestIntegrationFileAccessInternalURL(t *testing.T) {
 	if got := address(env.ctx, mine); got != plain {
 		t.Errorf("off: %s", got)
 	}
+	// observing: signed like enforcing would, so that fetching it is not
+	// counted as a request that enforcing refuses
 	env.mode(env.k1, domain.FileAccessObserve)
-	if got := address(env.ctx, mine); got != plain {
-		t.Errorf("observe: %s", got)
+	counted := func() (n int64) {
+		t.Helper()
+		s, err := env.files.GetSetting(env.ctx, env.k1.ID, false)
+		env.must(err)
+		for _, d := range s.Denied {
+			n += d.Observed + d.Refused
+		}
+		return n
 	}
+	observed := address(env.ctx, mine)
+	if observed == plain || !strings.HasSuffix(observed, "/"+mine) {
+		t.Errorf("observe: %s", observed)
+	}
+	if rec := env.do(http.MethodGet, strings.TrimPrefix(observed, "http://api.internal"), "", "", ""); rec.Code != http.StatusOK || counted() != 0 {
+		t.Errorf("observe, signed address: %d, %d counted", rec.Code, counted())
+	}
+	// what enforcing would refuse still works, and is counted
+	plainForeign := "http://api.internal/static-file/" + foreign
+	if got := address(env.ctx, foreign); got != plainForeign {
+		t.Errorf("observe, file of another knowledge base: %s", got)
+	}
+	env.mode(env.k2, domain.FileAccessObserve)
+	if got := address(env.ctx, foreign); got != plainForeign {
+		t.Errorf("observe in both, file of another knowledge base: %s", got)
+	}
+	env.mode(env.k2, domain.FileAccessOff)
 	env.mode(env.k1, domain.FileAccessEnforce)
 	signed := address(env.ctx, mine)
 	if signed == plain || !strings.HasSuffix(signed, "/"+mine) {

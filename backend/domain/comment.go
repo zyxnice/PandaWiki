@@ -59,6 +59,9 @@ func (d *CommentInfo) Scan(value any) error {
 	return json.Unmarshal(bytes, d)
 }
 
+// CommentReq is a visitor's comment. PicUrls are the paths of uploaded
+// pictures (/static-file/...): required but may be empty, at most 9 (what
+// the site lets a visitor add) of at most 512 characters each.
 type CommentReq struct {
 	NodeID       string   `json:"node_id" validate:"required"`
 	Content      string   `json:"content" validate:"required"`
@@ -66,7 +69,7 @@ type CommentReq struct {
 	ParentID     string   `json:"parent_id"`
 	RootID       string   `json:"root_id"`
 	CaptchaToken string   `json:"captcha_token"`
-	PicUrls      []string `json:"pic_urls"  validate:"required"`
+	PicUrls      []string `json:"pic_urls"  validate:"required,max=9,dive,max=512"`
 }
 
 type CommentListReq struct {

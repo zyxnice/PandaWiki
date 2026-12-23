@@ -638,7 +638,7 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 		if err := tx.Where("kb_id = ?", kbID).Delete(&domain.NodeACLInherit{}).Error; err != nil {
 			return err
 		}
-		if err := deleteKBFilesTx(tx, kbID); err != nil {
+		if err := tx.Where("kb_id = ?", kbID).Delete(&domain.FileAccessSetting{}).Error; err != nil {
 			return err
 		}
 		if kbDeleteNodesHook != nil {
@@ -669,6 +669,7 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 	}
 	// draft snapshots in small batches after the commit
 	cleanupKBDraftSnapshots(ctx, r.db.DB, r.logger, kbID)
+	cleanupKBFiles(ctx, r.db.DB, r.logger, kbID)
 	return nil
 }
 

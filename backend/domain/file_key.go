@@ -57,6 +57,8 @@ const (
 	// maxFileKeyLength: object keys are at most 1024 bytes; longer matches
 	// are not links to files
 	maxFileKeyLength = 1024
+	// maxFilePathLength is the longest such key with every byte escaped
+	maxFilePathLength = 3 * maxFileKeyLength
 )
 
 // ContentMayHaveFiles reports whether text can contain a link to an
@@ -71,6 +73,10 @@ func ContentMayHaveFiles(text string) bool {
 // in front of it, with the query and fragment removed and the escaping of
 // the page (HTML entities) and of the URL (percent encoding) undone, as a
 // browser does.
+//
+// The time taken grows with the length of text only, whatever it contains:
+// in front of a link only the text since the previous one is looked at, and
+// behind it no more than a key can be long.
 func ExtractFileKeys(text string) []string {
 	if !ContentMayHaveFiles(text) {
 		return nil
@@ -79,7 +85,8 @@ func ExtractFileKeys(text string) []string {
 	text = strings.ReplaceAll(html.UnescapeString(text), `\/`, "/")
 	var keys []string
 	seen := map[string]bool{}
-	for pos := 0; ; {
+	var delim rune
+	for pos, before := 0, 0; ; {
 		i := strings.Index(text[pos:], Bucket)
 		if i < 0 {
 			return keys
@@ -98,16 +105,10 @@ func ExtractFileKeys(text string) []string {
 		default:
 			continue
 		}
-		raw := cutFileURL(rest, urlDelimiter(text[:start]))
-		if j := strings.IndexAny(raw, "?#"); j >= 0 {
-			raw = raw[:j]
-		}
-		if encoded {
-			if j := strings.IndexByte(raw, '&'); j >= 0 {
-				raw = raw[:j]
-			}
-		}
-		if len(raw) > 3*maxFileKeyLength {
+		delim = urlDelimiter(text[before:start], delim)
+		before = start
+		raw, ok := cutFilePath(rest, delim, encoded)
+		if !ok {
 			continue
 		}
 		if dec, err := url.PathUnescape(raw); err == nil {
@@ -123,8 +124,9 @@ func ExtractFileKeys(text string) []string {
 }
 
 // urlDelimiter returns the character in front of the URL that before ends
-// in: a quote, "(", "<", or 0 for a bare link.
-func urlDelimiter(before string) rune {
+// in: a quote, "(", "<", or 0 for a bare link. When before is all part of
+// the URL, it is the one of the text in front of before (outer).
+func urlDelimiter(before string, outer rune) rune {
 	for len(before) > 0 {
 		r, size := utf8.DecodeLastRuneInString(before)
 		if unicode.IsSpace(r) {
@@ -138,45 +140,51 @@ func urlDelimiter(before string) rune {
 		}
 		before = before[:len(before)-size]
 	}
-	return 0
+	return outer
 }
 
-// cutFileURL returns the part of s that belongs to the URL opened by delim.
-func cutFileURL(s string, delim rune) string {
+// cutFilePath returns the part of s that belongs to the path of the URL
+// opened by delim, without its query and fragment. encoded: the URL is a
+// parameter of another one. ok is false when the path is too long for an
+// object key; s is not read any further then.
+func cutFilePath(s string, delim rune, encoded bool) (path string, ok bool) {
 	depth := 0
 	for i, r := range s {
-		if r == '\n' || r == '\r' || r == '\\' {
-			return s[:i]
+		if i > maxFilePathLength {
+			return "", false
+		}
+		if r == '\n' || r == '\r' || r == '\\' || r == '?' || r == '#' || (encoded && r == '&') {
+			return s[:i], true
 		}
 		switch delim {
 		case '"', '\'', '`':
 			// quoted: spaces and brackets are part of the URL
 			if r == delim {
-				return s[:i]
+				return s[:i], true
 			}
 			continue
 		case '<':
 			if r == '>' {
-				return s[:i]
+				return s[:i], true
 			}
 			continue
 		}
 		if unicode.IsSpace(r) {
-			return s[:i]
+			return s[:i], true
 		}
 		switch r {
 		case '"', '\'', '`', '<', '>', ']', '}':
-			return s[:i]
+			return s[:i], true
 		case '(':
 			depth++
 		case ')':
 			if depth == 0 {
-				return s[:i]
+				return s[:i], true
 			}
 			depth--
 		}
 	}
-	return s
+	return s, len(s) <= maxFilePathLength
 }
 
 // ExtractJSONFileKeys returns the object keys linked from any string in the

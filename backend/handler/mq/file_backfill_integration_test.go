@@ -112,4 +112,26 @@ func TestIntegrationFileBackfillTaskResumes(t *testing.T) {
 	if strings.Contains(out.String(), kb) {
 		t.Fatalf("a file or knowledge base in the log: %s", out.String())
 	}
+
+	// what is left of knowledge bases that no longer exist goes when the
+	// task starts
+	deleted := uuid.NewString()
+	must(db.Create(&domain.FileOwner{KeyHash: domain.FileKeyHash(deleted), KBID: deleted, Kind: domain.FileOwnerUpload, CreatedAt: time.Now()}).Error)
+	t.Cleanup(func() { db.Where("kb_id = ?", deleted).Delete(&domain.FileOwner{}) })
+	third, end := context.WithCancel(ctx)
+	defer end()
+	go second.run(third)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var left int64
+		must(db.Model(&domain.FileOwner{}).Where("kb_id = ?", deleted).Count(&left).Error)
+		if left == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("rows of a deleted knowledge base were not deleted")
+		}
+	}
+	if registered() != docs {
+		t.Fatalf("%d of %d files left", registered(), docs)
+	}
 }

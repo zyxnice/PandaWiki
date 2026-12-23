@@ -37,10 +37,12 @@ func (r *FileAccessRepository) RegisterUpload(ctx context.Context, key, kbID str
 // GetModes returns the knowledge bases whose mode is not off.
 func (r *FileAccessRepository) GetModes(ctx context.Context) (map[string]domain.FileAccessMode, error) {
 	var rows []domain.FileAccessSetting
-	if err := r.db.WithContext(ctx).Model(&domain.FileAccessSetting{}).
-		Select("kb_id, mode").
-		Where("mode <> ?", domain.FileAccessOff).
-		Find(&rows).Error; err != nil {
+	if err := r.db.WithContext(ctx).Table("file_access_settings AS s").
+		Select("s.kb_id, s.mode").
+		// an older image deletes a knowledge base without its setting
+		Joins("JOIN knowledge_bases kb ON kb.id = s.kb_id").
+		Where("s.mode <> ?", domain.FileAccessOff).
+		Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("get file access modes: %w", err)
 	}
 	modes := make(map[string]domain.FileAccessMode, len(rows))
@@ -78,6 +80,12 @@ func (r *FileAccessRepository) GetOwnership(ctx context.Context, key string) (do
 		return domain.FileOwnership{}, err
 	}
 	return owned[key], nil
+}
+
+// GetOwnerships is GetOwnership for several keys, with the same two
+// queries.
+func (r *FileAccessRepository) GetOwnerships(ctx context.Context, keys []string) (map[string]domain.FileOwnership, error) {
+	return loadFileOwnershipTx(r.db.WithContext(ctx), keys)
 }
 
 // GetConsoleRights returns what admin-console account userID may do in

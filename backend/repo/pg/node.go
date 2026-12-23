@@ -38,6 +38,7 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		return "", err
 	}
 	nodeIDStr := nodeID.String()
+	fileKeys := domain.ExtractFileKeys(req.Content)
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if req.ParentID != "" || req.CopyFrom != "" {
 			// the parent cannot be deleted or moved, nor the permissions the
@@ -176,7 +177,7 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		if err := tx.Create(node).Error; err != nil {
 			return err
 		}
-		if err := saveDraftFilesTx(tx, req.KBID, nodeIDStr, req.Content, "", fileWriterFromCtx(ctx, userId)); err != nil {
+		if err := saveDraftFilesTx(tx, req.KBID, nodeIDStr, fileKeys, "", fileWriterFromCtx(ctx, userId)); err != nil {
 			return err
 		}
 		if err := replaceNodeGrantsTx(tx, []string{nodeIDStr}, func(string) domain.NodeACL { return acl }); err != nil {
@@ -286,6 +287,7 @@ func (r *NodeRepository) GetNodeReleasePublisherMap(ctx context.Context, kbID st
 // snapshot (domain.NodeDraftSnapshotPolicy) in the same transaction.
 func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.UpdateNodeReq, userId string) (*domain.NodeDraftWriteResult, error) {
 	var draftRes *domain.NodeDraftWriteResult
+	fileKeys := domain.ExtractFileKeys(lo.FromPtr(req.Content))
 	// Use transaction to ensure data consistency
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Get current node data with row-level lock
@@ -310,7 +312,7 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		if req.Content != nil && *req.Content != currentNode.Content {
 			updateMap["content"] = *req.Content
 			updateStatus = true
-			if err := saveDraftFilesTx(tx, req.KBID, req.ID, *req.Content, currentNode.Content, fileWriterFromCtx(ctx, userId)); err != nil {
+			if err := saveDraftFilesTx(tx, req.KBID, req.ID, fileKeys, currentNode.Content, fileWriterFromCtx(ctx, userId)); err != nil {
 				return err
 			}
 		}
@@ -438,9 +440,6 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 		if err := deleteNodeACLTx(tx, kbID, allIDs); err != nil {
 			return err
 		}
-		if err := deleteNodeFileRefsTx(tx, kbID, allIDs); err != nil {
-			return err
-		}
 
 		if r.db.IsMySQL() {
 			nodeDocIDs, err := deleteReturningDocIDsMySQL(tx, &domain.Node{}, "id", allIDs, func(q *gorm.DB) *gorm.DB {
@@ -474,7 +473,7 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 					docIDs = append(docIDs, docID)
 				}
 			}
-			return nil
+			return deleteNodeFileRefsTx(tx, kbID, allIDs)
 		}
 
 		var nodes []*domain.Node
@@ -509,7 +508,7 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 				docIDs = append(docIDs, nodeRelease.DocID)
 			}
 		}
-		return nil
+		return deleteNodeFileRefsTx(tx, kbID, allIDs)
 	}); err != nil {
 		return nil, err
 	}

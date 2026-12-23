@@ -53,6 +53,42 @@ func TestExtractFileKeys(t *testing.T) {
 	}
 }
 
+// Finding the links takes time in proportion to the length of the text,
+// whatever it contains (well under a second here).
+func TestExtractFileKeysLongInput(t *testing.T) {
+	for _, unit := range []string{"static-file/", "static-file/a,", "static-file/(", "static-file/()", "static-file%2F", `static-file\/`} {
+		text := "/" + strings.Repeat(unit, 240_000/len(unit)) + ` <img src="/static-file/kb/a.png">`
+		start := time.Now()
+		keys := ExtractFileKeys(text)
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%d bytes of %q took %v", len(text), unit, took)
+		}
+		if !slices.Contains(keys, "kb/a.png") {
+			t.Errorf("the link behind %q was not found", unit)
+		}
+	}
+}
+
+// What is in front of a link decides where it ends, also when it was looked
+// at for the link before.
+func TestExtractFileKeysNested(t *testing.T) {
+	for text, want := range map[string][]string{
+		`"/static-file/kb/a 1.png,/static-file/kb/b 2.png"`:   {"kb/a 1.png,/static-file/kb/b 2.png", "kb/b"},
+		"/static-file/kb/a.png|/static-file/kb/b 2.png":       {"kb/a.png|/static-file/kb/b", "kb/b"},
+		`"/static-file/kb/a(/static-file/kb/b 2.png)c d"`:     {"kb/a(/static-file/kb/b 2.png)c d", "kb/b"},
+		`"/static-file/kb/a.png" /static-file/kb/b 2.png`:     {"kb/a.png", "kb/b"},
+		`"/static-file/kb/a.png?x=/static-file/kb/b 2.png" c`: {"kb/a.png", "kb/b 2.png"},
+	} {
+		if got := ExtractFileKeys(text); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", text, got, want)
+		}
+	}
+	// a query of any length does not hide the file it belongs to
+	if got := ExtractFileKeys(`<a href="/static-file/kb/a.png?x=` + strings.Repeat("a", 5000) + `">`); !slices.Equal(got, []string{"kb/a.png"}) {
+		t.Errorf("long query: %q", got)
+	}
+}
+
 // Whatever a browser requests for a link must be the key registered for it.
 func TestExtractedKeyIsTheRequestedKey(t *testing.T) {
 	for _, link := range []string{"/static-file/kb/a.png", "/static-file//kb/a.png"} {

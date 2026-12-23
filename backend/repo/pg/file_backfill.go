@@ -37,9 +37,12 @@ const (
 )
 
 // The first pass reads everything. Later passes look for documents and
-// settings an older image changed; comments, questions and snapshots are
-// only read once, up to the creation of the tables: later ones without a
-// record were refused, not missed.
+// settings an older image changed. Comments, questions and snapshots are
+// only read once, up to the creation of the tables: a later one names a
+// file that was refused, or was sent while an older image ran, and nothing
+// tells the two apart. Registering them would let a visitor open somebody
+// else's file by naming it, so they stay closed to readers (see
+// deploy/ack/README.md, section 11).
 var (
 	backfillFirstPass = []string{backfillPhaseDraft, backfillPhaseRelease, backfillPhaseSnapshot, backfillPhaseSite, backfillPhaseComment, backfillPhaseQuestion}
 	backfillLaterPass = []string{backfillPhaseDraft, backfillPhaseRelease, backfillPhaseSite}
@@ -47,7 +50,7 @@ var (
 
 const (
 	backfillStateID = 1
-	// rows per page: bodies are LONGTEXT, the small tables are read faster
+	// rows read per page: bodies are LONGTEXT, the small tables are read faster
 	backfillBodyRows  = 20
 	backfillSmallRows = 500
 	// backfillOverlap: later passes start this much before the last one, for
@@ -189,41 +192,74 @@ const backfillBody = "CASE WHEN t.content LIKE '%" + domain.Bucket + "%' THEN t.
 
 const backfillLiveKB = "EXISTS (SELECT 1 FROM knowledge_bases kb WHERE kb.id = t.kb_id)"
 
-type backfillDoc struct {
-	ID      string
-	KBID    string `gorm:"column:kb_id"`
-	NodeID  string
-	Content string
-}
+// backfillScanRows is how many rows one step looks at to find those to read
+// (a variable for tests).
+var backfillScanRows = 1000
 
-// backfillDocumentsTx registers a page of drafts or published versions.
+// backfillDocumentsTx registers a page of drafts or published versions. It
+// looks at the next rows by primary key, whatever they hold, and reads the
+// bodies of at most backfillBodyRows of them. No index leads to the rows of
+// a later pass (updated_at has none) or of existing knowledge bases
+// (deleting one leaves its versions in the table): a query for just those
+// would read on to the end of the table when there are none, and could
+// never finish within the statement timeout.
 func (r *FileAccessRepository) backfillDocumentsTx(tx *gorm.DB, st *domain.FileBackfillState) (string, int, error) {
 	table, nodeID, refType := "nodes AS t", "t.id", domain.FileRefDraft
 	if st.Phase == backfillPhaseRelease {
 		table, nodeID, refType = "node_releases AS t", "t.node_id", domain.FileRefRelease
 	}
-	query := tx.Table(table).
-		Select("t.id, t.kb_id, "+nodeID+" AS node_id, "+backfillBody).
-		// versions of a deleted knowledge base stay in the table (EXISTS,
-		// not a join: the read then always follows the primary key)
-		Where("t.id > ? AND "+backfillLiveKB, st.CursorID)
+	wanted, args := backfillLiveKB, []any{}
 	if st.CoveredAt != nil {
-		query = query.Where("t.updated_at >= ?", st.CoveredAt.Add(-backfillOverlap))
+		wanted += " AND t.updated_at >= ?"
+		args = append(args, st.CoveredAt.Add(-backfillOverlap))
 	}
-	var docs []backfillDoc
-	if err := query.Order("t.id").Limit(backfillBodyRows).Scan(&docs).Error; err != nil {
-		return "", 0, fmt.Errorf("read documents: %w", err)
+	var scan []struct {
+		ID     string
+		Wanted int
 	}
-	if len(docs) == 0 {
+	if err := tx.Table(table).
+		Select("t.id, CASE WHEN "+wanted+" THEN 1 ELSE 0 END AS wanted", args...).
+		Where("t.id > ?", st.CursorID).
+		Order("t.id").Limit(backfillScanRows).Scan(&scan).Error; err != nil {
+		return "", 0, fmt.Errorf("look for documents: %w", err)
+	}
+	if len(scan) == 0 {
 		return "", 0, nil
 	}
-	rows := lo.Map(docs, func(d backfillDoc, _ int) legacyLinks {
-		return legacyLinks{
+	var ids []string
+	for i, s := range scan {
+		if s.Wanted == 0 {
+			continue
+		}
+		if ids = append(ids, s.ID); len(ids) == backfillBodyRows {
+			scan = scan[:i+1]
+			break
+		}
+	}
+	last, looked := scan[len(scan)-1].ID, len(scan)
+	if len(ids) == 0 {
+		return last, looked, nil
+	}
+	var docs []struct {
+		ID      string
+		KBID    string `gorm:"column:kb_id"`
+		NodeID  string
+		Content string
+	}
+	if err := tx.Table(table).
+		Select("t.id, t.kb_id, "+nodeID+" AS node_id, "+backfillBody).
+		Where("t.id IN ?", ids).
+		Scan(&docs).Error; err != nil {
+		return "", 0, fmt.Errorf("read documents: %w", err)
+	}
+	rows := make([]legacyLinks, 0, len(docs))
+	for _, d := range docs {
+		rows = append(rows, legacyLinks{
 			content: fileContent{kbID: d.KBID, refType: refType, refID: d.ID, nodeID: d.NodeID},
 			keys:    domain.ExtractFileKeys(d.Content),
-		}
-	})
-	return docs[len(docs)-1].ID, len(docs), registerLegacyTx(tx, refType, rows)
+		})
+	}
+	return last, looked, registerLegacyTx(tx, refType, rows)
 }
 
 // backfillSnapshotsTx lets the knowledge base keep the files of a page of
@@ -272,13 +308,13 @@ func (r *FileAccessRepository) backfillSitesTx(tx *gorm.DB, st *domain.FileBackf
 		return "", 0, nil
 	}
 	for _, app := range apps {
-		keys, err := domain.ExtractJSONFileKeys(app.Settings)
+		keys, err := siteFileKeys(&app.Settings)
 		if err != nil {
-			return "", 0, fmt.Errorf("read site settings: %w", err)
+			return "", 0, err
 		}
 		// also when keys is empty: an older image may have removed links
 		c := fileContent{kbID: app.KBID, refType: domain.FileRefSite, refID: app.ID}
-		if err := saveFileRefsTx(tx, c, keys, keys, domain.FileWriter{OwnKBOnly: true}); err != nil {
+		if err := saveFileRefsTx(tx, c, keys, func() ([]string, error) { return keys, nil }, domain.FileWriter{OwnKBOnly: true}); err != nil {
 			return "", 0, err
 		}
 	}

@@ -57,7 +57,7 @@ func TestOverrideWithEnv(t *testing.T) {
 		"S3_ACCESS_KEY":                "ak",
 		"S3_SECRET_KEY":                "sk",
 		"S3_REGION":                    "cn-hangzhou",
-		"S3_BUCKET":                    "meiquc-wiki",
+		"S3_BUCKET":                    "example-wiki",
 		"S3_USE_SSL":                   "true",
 		"S3_BUCKET_LOOKUP":             "dns",
 		"S3_EXTERNAL":                  "1",
@@ -83,7 +83,7 @@ func TestOverrideWithEnv(t *testing.T) {
 	}
 	want := S3Config{
 		Endpoint: "oss-cn-hangzhou-internal.aliyuncs.com", AccessKey: "ak", SecretKey: "sk",
-		Region: "cn-hangzhou", Bucket: "meiquc-wiki", UseSSL: true, BucketLookup: "dns",
+		Region: "cn-hangzhou", Bucket: "example-wiki", UseSSL: true, BucketLookup: "dns",
 		External: true, InternalBaseURL: "http://panda-wiki-api:8000", SendContentMD5: true,
 	}
 	if !reflect.DeepEqual(c.S3, want) {

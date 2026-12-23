@@ -8,6 +8,7 @@ import NoData from '@/assets/images/nodata.png';
 import Card from '@/components/Card';
 import { FormItem } from '@/components/Form';
 import KeyGuide from '@/components/KeyGuide';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { getApiV1KnowledgeBaseDetail } from '@/request/KnowledgeBase';
 import {
   getKBMCPTokens,
@@ -305,7 +306,6 @@ const McpKeys = () => {
   });
   // the permission on the chosen knowledge base (undefined while loading)
   const [formKBPerm, setFormKBPerm] = useState<string | undefined>();
-  const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState<MCPTokenCreateResp | null>(null);
 
   const loadMine = () => {
@@ -356,7 +356,7 @@ const McpKeys = () => {
   const perms =
     formKBPerm === undefined ? [] : grantableMCPPerms(formKBPerm, isAdmin);
 
-  const submit = () => {
+  const submit = async () => {
     if (!form.kb_id) {
       message.error('请选择知识库');
       return;
@@ -370,20 +370,18 @@ const McpKeys = () => {
       message.error('你在该知识库没有文档管理或完全控制权限，不能创建密钥');
       return;
     }
-    setSubmitting(true);
-    postMCPToken({
+    await postMCPToken({
       kb_id: form.kb_id,
       name: name.name,
       permission: form.permission,
       expires_in_days: form.days,
-    })
-      .then(res => {
-        setCreateOpen(false);
-        setCreated(res);
-        reload();
-      })
-      .finally(() => setSubmitting(false));
+    }).then(res => {
+      setCreateOpen(false);
+      setCreated(res);
+      reload();
+    });
   };
+  const [submitting, onSubmit] = useSubmitOnce(submit, createOpen);
 
   const revoke = (t: MCPTokenItem, inKB: boolean) => {
     Modal.confirm({
@@ -491,8 +489,10 @@ const McpKeys = () => {
       <Modal
         title='创建 MCP 密钥'
         open={createOpen}
-        onCancel={() => setCreateOpen(false)}
-        onOk={submit}
+        // closed and opened again, it could be submitted a second time
+        onCancel={() => !submitting && setCreateOpen(false)}
+        cancelButtonProps={{ disabled: submitting }}
+        onOk={onSubmit}
         okText='创建'
         okButtonProps={{ loading: submitting }}
         width={520}

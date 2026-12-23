@@ -21,9 +21,11 @@ const handleFooterProps = (setting: any) => {
       ...(setting.footer_settings || {}),
       brand_logo: getBasePath(setting.footer_settings?.brand_logo || ''),
     },
-    showBrand: setting.web_app_custom_style?.show_brand_info || false,
     customStyle: {
       ...(setting.web_app_custom_style || {}),
+      // 上游署名始终显示，和前台一致：后端返回给前台的固定是 true，
+      // 以前存过 false 的站点也一样。这里只影响预览，不改已存的设置
+      show_brand_info: true,
       social_media_accounts:
         setting.web_app_custom_style?.social_media_accounts?.map(
           (item: any) => ({

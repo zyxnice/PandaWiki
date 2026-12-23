@@ -202,7 +202,7 @@ func SeedBusinessTables(t *testing.T, dsn string) {
 		"CREATE TABLE users (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, account VARCHAR(64) NOT NULL, password VARCHAR(128) NOT NULL, role VARCHAR(16) NOT NULL DEFAULT 'member', created_at DATETIME NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 		"INSERT INTO users (account, password, role, created_at) VALUES ('alice', 'x1', 'admin', '2024-01-02 03:04:05'), ('bob', 'x2', 'member', NULL), ('Alice ', 'x3', 'member', '2025-06-07 08:09:10')",
 		"CREATE TABLE settings (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, `key` VARCHAR(64) NOT NULL, value TEXT NULL, UNIQUE KEY uk_key (`key`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
-		"INSERT INTO settings (`key`, value) VALUES ('site_name', '美测'), ('theme', 'dark')",
+		"INSERT INTO settings (`key`, value) VALUES ('site_name', '示例站点'), ('theme', 'dark')",
 		"CREATE TABLE migrations (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, name VARCHAR(191) NOT NULL, batch INT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 		"INSERT INTO migrations (name, batch) VALUES ('2019_01_01_create_users', 1), ('2020_02_02_add_role', 2)",
 		"CREATE TABLE system_settings (`key` VARCHAR(191) NOT NULL PRIMARY KEY, value JSON NULL, description VARCHAR(255) NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",

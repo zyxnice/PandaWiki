@@ -1,5 +1,6 @@
 import Card from '@/components/Card';
 import DragTree from '@/components/Drag/DragTree';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { postApiV1KnowledgeBaseRelease } from '@/request/KnowledgeBase';
 import { getApiV1NodeListGroupNav } from '@/request/Node';
 import {
@@ -8,6 +9,7 @@ import {
 } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { convertToTree } from '@/utils/drag';
+import { defaultReleaseMessage } from '@/utils/releaseHistory';
 import { releaseSelection, unreleasedNavs } from '@/utils/releaseNav';
 import { message, Modal } from '@ctzhian/ui';
 import { Box, Checkbox, IconButton, Stack, TextField } from '@mui/material';
@@ -98,7 +100,7 @@ const VersionPublish = ({
     });
   };
 
-  const onSubmit = handleSubmit(data => {
+  const submit = handleSubmit(async data => {
     const { nav_ids, node_ids } = releaseSelection(
       navs,
       selected,
@@ -109,7 +111,7 @@ const VersionPublish = ({
     // 有选中的文档/文件夹或未发布目录时，允许提交。nav_ids 总是要传：不传表示
     // 发布全部目录，包括打开窗口之后别人刚建的
     if (node_ids.length > 0 || nav_ids.length > 0) {
-      postApiV1KnowledgeBaseRelease({
+      await postApiV1KnowledgeBaseRelease({
         kb_id,
         ...data,
         nav_ids,
@@ -129,16 +131,14 @@ const VersionPublish = ({
       );
     }
   });
+  const [submitting, onSubmit] = useSubmitOnce(submit, open);
 
   useEffect(() => {
     const curTime = dayjs();
     if (open) {
       getData();
       setValue('tag', curTime.format('YYYY-MM-DD HH:mm:ss'));
-      setValue(
-        'message',
-        `${curTime.format('YYYY 年 MM 月 DD 日 HH 时 mm 分 ss 秒')}发布`,
-      );
+      setValue('message', defaultReleaseMessage(curTime));
     }
   }, [open, kb_id]);
 
@@ -150,9 +150,12 @@ const VersionPublish = ({
     <Modal
       title='发布新版本'
       open={open}
-      onCancel={onClose}
+      // closed and opened again, it could be submitted a second time
+      onCancel={() => !submitting && onClose()}
+      cancelButtonProps={{ disabled: submitting }}
       onOk={onSubmit}
       okButtonProps={{
+        loading: submitting,
         disabled: navs.length === 0 && list.length === 0,
       }}
     >

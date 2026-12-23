@@ -1,0 +1,76 @@
+// Run: pnpm test (needs Chrome or Chromium; CHROME_BIN picks one).
+// Clicking "添加" in "添加目录" and pressing Enter right after it created two
+// directories with the same name. Every dialog that creates something sends
+// one request at a time, cannot be closed (and opened again) meanwhile,
+// keeps what was entered after an error, and does nothing more once it is
+// saved: a double click on "添加" still hit the button while the dialog faded
+// out. Runs tests/pages/submit-once.tsx in a real browser; more on
+// DocAddByCustomText in doc-create.test.mjs.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { bundlePage } from './browser-page.mjs';
+import { evaluateInChrome, findChrome } from './chrome.mjs';
+
+const chrome = findChrome();
+const skip = !chrome && !process.env.CI && 'no Chrome or Chromium installed';
+
+let result;
+const run = async () =>
+  (result ||= evaluateInChrome(chrome, [
+    // a blank page has no address the requests could be relative to
+    "window.__BASENAME__ = 'http://backend'",
+    await bundlePage('submit-once.tsx'),
+    'window.submitOnce',
+  ]));
+
+const dialogs = {
+  addNav: ['添加目录', 'POST /api/v1/nav/add'],
+  renameNav: ['修改目录', 'PATCH /api/v1/nav/update'],
+  folder: ['创建文件夹', 'POST /api/v1/node'],
+  userGroup: ['添加用户组', 'POST /api/pro/v1/auth/group/create'],
+  member: ['添加新管理员', 'POST /api/v1/user/create', true],
+  mcpKey: ['创建 MCP 密钥', 'POST /api/v1/mcp_token', true],
+  inviteAccount: [
+    '添加 Wiki 站管理员',
+    'POST /api/v1/knowledge_base/user/invite',
+  ],
+  inviteWecom: [
+    '添加 Wiki 站管理员（企业微信成员）',
+    'POST /api/v1/knowledge_base/user/invite/wecom/batch',
+  ],
+  publish: ['发布新版本', 'POST /api/v1/knowledge_base/release'],
+  restudy: ['学习文档', 'POST /api/v1/node/restudy'],
+  wiki: ['创建 Wiki 站点', 'POST /api/v1/knowledge_base', true],
+};
+
+for (const [name, [title, request, showsMore]] of Object.entries(dialogs)) {
+  test(`${title}: one request at a time, nothing lost`, { skip }, async () => {
+    const r = (await run())[name];
+    assert.deepEqual(r.slow, { open: true, ok: false, sent: [request] });
+    assert.deepEqual(
+      r.afterError,
+      { open: true, ok: true, sent: [request] },
+      'after an error it can be submitted again',
+    );
+    assert.deepEqual(r.again.sent, [request, request]);
+    assert.deepEqual(
+      r.done.sent,
+      [request, request],
+      'nothing is sent while the dialog closes',
+    );
+    if (!showsMore) assert.equal(r.done.open, false, 'closed once it is saved');
+    // it does not turn into another dialog while it closes
+    if (name !== 'wiki') assert.equal(r.titles.length, 1, r.titles.join());
+  });
+}
+
+test('what comes after creating is shown', { skip }, async () => {
+  const r = await run();
+  assert.ok(r.memberPassword, 'the password of the new member');
+  assert.ok(r.mcpKeyShown, 'the new MCP key');
+  assert.ok(r.wikiNextStep, 'the next step of the new knowledge base');
+});
+
+test('batch import: every folder is created once', { skip }, async () => {
+  assert.deepEqual((await run()).imported, ['目录一', '目录二']);
+});

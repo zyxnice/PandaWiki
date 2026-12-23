@@ -11,6 +11,7 @@ import { postApiV1Node, putApiV1NodeDetail } from '@/request/Node';
 import { ConstsNodeAccessPerm } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { AppContext, updateTree } from '@/utils/drag';
+import { withIdleTimeout } from '@/utils/idleTimeout';
 import {
   handleMultiSelect,
   handleParentControlledSelect,
@@ -39,6 +40,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { checkSentRows, patchSentRow } from './sentRows';
 import TreeMenu from './TreeMenu';
 
 const StyledTag = styled('div')<{ color: keyof Theme['palette'] }>(
@@ -97,6 +99,24 @@ const VISIBLE_PERMISSIONS_MAP = {
   },
 } as const;
 
+/** how long creating may go without any progress (ms) */
+const CREATE_TIMEOUT = 30000;
+
+/**
+ * The server answered that it did not create it. Anything else (no answer,
+ * timeout, an error of a gateway in between) leaves that open.
+ */
+const isRefused = (error: unknown) => {
+  const { success, status = 0 } = (error || {}) as {
+    success?: boolean;
+    status?: number;
+  };
+  return success === false || (status >= 400 && status < 500);
+};
+
+const unknownText = (name: string) =>
+  `没有收到服务器的回应，“${name}”可能已经建成。请先刷新列表看一下，确实没有再重新创建。`;
+
 const TreeItem = React.forwardRef<
   HTMLDivElement,
   TreeItemComponentProps<ITreeItem>
@@ -123,6 +143,7 @@ const TreeItem = React.forwardRef<
     scrollToItem,
   } = context;
 
+  const { creating } = item;
   const [value, setValue] = useState(item.name);
   const [emoji, setEmoji] = useState(item.emoji);
   const isEditting = item.isEditting ?? false;
@@ -227,7 +248,9 @@ const TreeItem = React.forwardRef<
   }, [selected, data, relativeSelect, onSelectChange, selectionModel]);
 
   // the row being typed in: a new document or folder, or another name
-  const [saving, save] = useSubmitOnce(async () => {
+  const [submitting, save] = useSubmitOnce(async () => {
+    // this row may be a new drawing of the one that was sent
+    if (creating && creating.state !== 'refused') return;
     if (item.name) {
       await putApiV1NodeDetail({
         id: item.id,
@@ -254,45 +277,65 @@ const TreeItem = React.forwardRef<
         message.error('文档名称不能为空');
         return;
       }
-      await postApiV1Node({
-        name: value,
-        content: '',
-        kb_id: id,
-        nav_id: nav_id || '',
-        parent_id: item.parentId,
-        type: item.type,
-        emoji,
-        content_type: item.content_type,
-      }).then(res => {
-        message.success('创建成功');
-        const temp = [...data];
-        const newItem = {
-          ...item,
-          id: res.id,
-          name: value,
-          emoji,
-          isEditting: false,
-          updated_at: dayjs().toString(),
-        };
-        if (item.type === 1) {
-          newItem.children = [];
+      const typed = { name: value, emoji };
+      const set = (state: 'sending' | 'refused' | 'unknown') =>
+        patchSentRow(item, { creating: { state, ...typed } });
+      set('sending');
+      let res;
+      try {
+        res = await withIdleTimeout(
+          hooks =>
+            postApiV1Node(
+              {
+                name: value,
+                content: '',
+                kb_id: id,
+                nav_id: nav_id || '',
+                parent_id: item.parentId,
+                type: item.type,
+                emoji,
+                content_type: item.content_type,
+              },
+              hooks,
+            ),
+          CREATE_TIMEOUT,
+        );
+      } catch (error) {
+        if (isRefused(error)) {
+          set('refused'); // the request client showed why
+        } else {
+          set('unknown');
+          // also for when the row is not on the page any more
+          message.error(unknownText(value), 10);
         }
-        updateTree(temp, item.id, newItem);
-        updateData?.(temp);
-        refresh?.();
-        // 滚动到保存后的项
-        setTimeout(() => {
-          scrollToItem?.(res.id);
-        }, 100);
-      });
+        return;
+      }
+      const newId = res.id;
+      message.success('创建成功');
+      patchSentRow(item, {
+        id: newId,
+        name: value,
+        emoji,
+        isEditting: false,
+        creating: undefined,
+        updated_at: dayjs().toString(),
+        ...(item.type === 1 && { children: [] }),
+      }); // the page loads the list again (DocPageListContainer)
+      // 滚动到保存后的项
+      setTimeout(() => {
+        scrollToItem?.(newId);
+      }, 100);
     }
   });
+  const saving = submitting || creating?.state === 'sending';
+  const unknown = creating?.state === 'unknown';
 
   // not on [item]: it is a new object each time the tree is drawn, which
   // would empty the input
   useEffect(() => {
-    setValue(item.name);
-    setEmoji(item.emoji);
+    setValue(creating?.name ?? item.name);
+    setEmoji(creating?.emoji ?? item.emoji);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id, item.name, item.emoji, isEditting]);
 
   useEffect(() => {
@@ -434,39 +477,66 @@ const TreeItem = React.forwardRef<
                       e.preventDefault();
                       save();
                     }}
-                    slotProps={{ htmlInput: { readOnly: saving } }}
+                    slotProps={{ htmlInput: { readOnly: saving || unknown } }}
+                    error={!!creating && !saving}
+                    helperText={
+                      unknown
+                        ? unknownText(creating.name)
+                        : creating?.state === 'refused' &&
+                          !saving &&
+                          '没有建成，可以修改后再保存'
+                    }
                   />
-                  <Button
-                    variant='contained'
-                    size='small'
-                    loading={saving}
-                    onClick={e => {
-                      e.stopPropagation();
-                      save();
-                    }}
-                  >
-                    保存
-                  </Button>
-                  <Button
-                    variant='outlined'
-                    size='small'
-                    disabled={saving}
-                    onClick={e => {
-                      e.stopPropagation();
-                      if (!item.name) {
-                        removeItem(item.id);
-                      } else {
-                        const temp = [...data];
-                        updateTree(temp, item.id, {
-                          ...item,
-                          isEditting: false,
-                        });
-                        updateData?.(temp);
-                      }
-                    }}
-                  >
-                    取消
-                  </Button>
+                  {unknown ? (
+                    <Button
+                      variant='contained'
+                      size='small'
+                      onClick={e => {
+                        e.stopPropagation();
+                        checkSentRows([item.id]); // goes when it is loaded
+                        refresh?.();
+                      }}
+                    >
+                      刷新列表
+                    </Button>
+                  ) : (
+                    <Button
+                      variant='contained'
+                      size='small'
+                      loading={saving}
+                      onClick={e => {
+                        e.stopPropagation();
+                        save();
+                      }}
+                    >
+                      保存
+                    </Button>
+                  )}
+                  {/* not when it may exist: without the row, a list from
+                      before it was created would look as if it does not */}
+                  {!unknown && (
+                    <Button
+                      variant='outlined'
+                      size='small'
+                      disabled={saving}
+                      onClick={e => {
+                        e.stopPropagation();
+                        if (!item.name) {
+                          patchSentRow(item, { creating: undefined });
+                          removeItem(item.id);
+                        } else {
+                          const temp = [...data];
+                          updateTree(temp, item.id, {
+                            ...item,
+                            isEditting: false,
+                          });
+                          updateData?.(temp);
+                        }
+                      }}
+                    >
+                      取消
+                    </Button>
+                  )}
                 </Stack>
               ) : (
                 <Stack

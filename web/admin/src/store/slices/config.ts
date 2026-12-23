@@ -12,6 +12,7 @@ export interface config {
   user: V1UserInfoResp;
   kb_id: string;
   nav_id: string;
+  /** always the open-source edition: this repository has no license endpoint */
   license: DomainLicenseResp;
   kbList: KnowledgeBaseListItem[] | null;
   modelList: GithubComChaitinPandaWikiDomainModelListItem[] | null;
@@ -81,9 +82,6 @@ const configSlice = createSlice({
     setModelStatus(state, { payload }) {
       state.modelStatus = payload;
     },
-    setLicense(state, { payload }) {
-      state.license = payload;
-    },
     setAppPreviewData(state, { payload }) {
       state.appPreviewData = payload;
     },
@@ -109,7 +107,6 @@ export const {
   setKbList,
   setKbC,
   setModelStatus,
-  setLicense,
   setAppPreviewData,
   setKbDetail,
   setRefreshAdminRequest,

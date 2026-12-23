@@ -51,6 +51,8 @@ const BatchActionBar = (props: BatchActionBarProps) => {
 
   // 使用 ref 记录已经处理过的文件 UUID，避免重复上传
   const uploadedUuidsRef = useRef<Set<string>>(new Set());
+  // 正在导入的条目：data 要到下一次渲染才更新，连点两次会把同一条导入两遍
+  const importingUuidsRef = useRef<Set<string>>(new Set());
 
   const {
     parseErrorCount,
@@ -159,7 +161,9 @@ const BatchActionBar = (props: BatchActionBarProps) => {
 
     // 过滤掉文件夹中 folderReq 为 false 的项
     itemsToImport = itemsToImport.filter(
-      item => item.file || item.folderReq !== false,
+      item =>
+        (item.file || item.folderReq !== false) &&
+        !importingUuidsRef.current.has(item.uuid),
     );
 
     if (itemsToImport.length === 0) {
@@ -174,6 +178,7 @@ const BatchActionBar = (props: BatchActionBarProps) => {
     );
 
     const itemUuids = itemsToImport.map(item => item.uuid);
+    itemUuids.forEach(uuid => importingUuidsRef.current.add(uuid));
 
     setData(prev =>
       prev.map(item =>
@@ -308,6 +313,8 @@ const BatchActionBar = (props: BatchActionBarProps) => {
                 : prevItem,
             ),
           );
+        } finally {
+          importingUuidsRef.current.delete(item.uuid);
         }
       });
     }

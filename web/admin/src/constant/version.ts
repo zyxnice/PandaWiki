@@ -26,28 +26,24 @@ export const VersionInfoMap = {
     label: '开源版',
     image: freeVersion,
     bgColor: '#8E9DAC',
-    nextVersion: ConstsLicenseEdition.LicenseEditionProfession,
   },
   [ConstsLicenseEdition.LicenseEditionProfession]: {
     permission: ConstsLicenseEdition.LicenseEditionProfession,
     label: '专业版',
     image: proVersion,
     bgColor: '#0933BA',
-    nextVersion: ConstsLicenseEdition.LicenseEditionBusiness,
   },
   [ConstsLicenseEdition.LicenseEditionBusiness]: {
     permission: ConstsLicenseEdition.LicenseEditionBusiness,
     label: '商业版',
     image: businessVersion,
     bgColor: '#382A79',
-    nextVersion: ConstsLicenseEdition.LicenseEditionEnterprise,
   },
   [ConstsLicenseEdition.LicenseEditionEnterprise]: {
     permission: ConstsLicenseEdition.LicenseEditionEnterprise,
     label: '企业版',
     image: enterpriseVersion,
     bgColor: '#21222D',
-    nextVersion: undefined,
   },
 };
 
@@ -318,6 +314,14 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'apiCall',
   // 附件访问控制：受限文档里的图片和附件不能凭链接打开
   'fileAccess',
+  // AI 问答的免责声明：前台、网页挂件、企业微信机器人的回答页面
+  'aiDisclaimer',
+  // 网页挂件和企业微信机器人的高级配置（不含版权信息）
+  'webWidgetRobot',
+  'wecomQARobot',
+  'wecomServiceRobot',
+  // 认证方式里的 GitHub 登录
+  'githubLogin',
 ];
 
 /**
@@ -329,13 +333,24 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
  * - documentFeedback：反馈设置里的“文档反馈”开关和反馈页的“文档反馈”。
  * - authGroupSync：认证设置里的“企业微信部门”（部门同步为访客用户组）。
  * - fileAccess：安全设置里的“附件访问控制”。默认关闭，按知识库开启。
+ * - aiDisclaimer：反馈设置里的“免责声明”。
+ * - contribute：侧边栏的“贡献”和反馈设置里的“文档贡献”。还没有做完，不在清单里，
+ *   所以不显示；加进清单就会出现。
+ * - githubLogin：认证方式里的 GitHub（钉钉、飞书、OAuth、CAS、LDAP 登录没有
+ *   实现，不在这里，也不显示）。
+ *
+ * 版权信息（“本网站由 PandaWiki 提供技术支持”等上游署名）始终保留，不提供隐藏
+ * 或替换的入口，不要加到这里。
  */
 export type ForkFeature =
   | 'mcpToken'
   | 'authGroupSync'
   | 'commentAudit'
   | 'documentFeedback'
-  | 'fileAccess';
+  | 'fileAccess'
+  | 'aiDisclaimer'
+  | 'contribute'
+  | 'githubLogin';
 
 export const isFeatureImplemented = (
   key: keyof VersionInfo['features'] | ForkFeature,

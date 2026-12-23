@@ -15,6 +15,9 @@ func TestBaseEditionLimitationDefaultHasNoQuantityCaps(t *testing.T) {
 	if l.MaxNode != math.MaxInt {
 		t.Errorf("MaxNode = %d, want unlimited", l.MaxNode)
 	}
+	if l.MaxSSOUser != math.MaxInt {
+		t.Errorf("MaxSSOUser = %d, want unlimited", l.MaxSSOUser)
+	}
 	if l.MaxAdmin != math.MaxInt64 {
 		t.Errorf("MaxAdmin = %d, want unlimited", l.MaxAdmin)
 	}
@@ -32,6 +35,7 @@ func TestBaseEditionLimitationDefaultKeepsFeatureSwitches(t *testing.T) {
 	want := BaseEditionLimitation{MaxKb: math.MaxInt, MaxNode: math.MaxInt, MaxAdmin: math.MaxInt64,
 		AllowAdminPerm: true, AllowCommentAudit: true, AllowWatermark: true, AllowCopyProtection: true, AllowNodeStats: true,
 		AllowOpenAIBotSettings: true}
+	want.MaxSSOUser, want.AllowCustomDisclaimer, want.AllowAdvancedBot = math.MaxInt, true, true
 	if l != want {
 		t.Fatalf("unexpected default limitation %+v", l)
 	}

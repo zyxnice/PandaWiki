@@ -55,6 +55,7 @@ import {
   NO_GROUP_TEXT,
   permissionEditKey,
   permissionSummaryText,
+  SEARCH_NOTE,
   summaryRestricted,
 } from '@/utils/nodeAcl';
 import {
@@ -207,6 +208,11 @@ const DocPropertiesModal = ({
   const restricted = custom
     ? isRestricted([watchVisible, watchVisitable, effAnswerable])
     : (preview || []).some(item => summaryRestricted(item.perm));
+  const searchRestricted = custom
+    ? isRestricted([effAnswerable])
+    : (preview || []).some(item =>
+        isRestricted([item.perm?.permissions?.answerable]),
+      );
   const sources = isBatch ? inheritSources(data) : [data?.[0]?.parent_id || ''];
 
   const onGenerateSummary = () => {
@@ -757,6 +763,9 @@ const DocPropertiesModal = ({
 
             {(answerWarning || botWarning || restricted) && (
               <Stack gap={1}>
+                {searchRestricted && (
+                  <Alert severity='info'>{SEARCH_NOTE}</Alert>
+                )}
                 {answerWarning && (
                   <Alert severity='warning'>{ANSWER_WIDER_WARNING}</Alert>
                 )}

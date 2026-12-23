@@ -61,7 +61,6 @@ func TestValidateAppSettingsWatermarkAndCopy(t *testing.T) {
 		"MCP server":       {MCPServerSettings: domain.MCPServerSettings{IsEnabled: true}},
 		"bot API":          {OpenAIAPIBotSettings: domain.OpenAIAPIBotSettings{IsEnabled: true}},
 		"custom copyright": {WidgetBotSettings: domain.WidgetBotSettings{CopyrightHideEnabled: true}},
-		"advanced bot":     {WechatServiceLogo: "logo.png"},
 	} {
 		if err := validate(domain.AppSettings{}, next); !errors.Is(err, domain.ErrPermissionDenied) {
 			t.Errorf("%s: %v, want ErrPermissionDenied", name, err)
@@ -75,6 +74,8 @@ func TestValidateAppSettingsWatermarkAndCopy(t *testing.T) {
 		"watermark":  {WatermarkSetting: consts.WatermarkVisible},
 		"copy":       {CopySetting: consts.CopySettingDisabled},
 		"moderation": {WebAppCommentSettings: domain.WebAppCommentSettings{ModerationEnable: true}},
+		"bot logo":   {WechatServiceLogo: "logo.png"},
+		"bot text":   {WeChatAppAdvancedSetting: domain.WeChatAppAdvancedSetting{TextResponseEnable: true}},
 	} {
 		if err := u.validateAppSettings(limited, &domain.App{}, &domain.UpdateAppReq{Settings: &next}); !errors.Is(err, domain.ErrPermissionDenied) {
 			t.Errorf("%s without the switch: %v", name, err)

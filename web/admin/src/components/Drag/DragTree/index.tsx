@@ -14,7 +14,8 @@ import {
   getSiblingItemIds,
   updateTree,
 } from '@/utils/drag';
-import { forwardRef, useCallback, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { onSentRowPatch } from './sentRows';
 import TreeItem from './TreeItem';
 
 export type DragTreeHandle = {
@@ -48,14 +49,14 @@ const DragTree = forwardRef<DragTreeHandle, DragTreeProps>(
     // the tree now, for an answer that comes after it was drawn again
     const dataRef = useRef(data);
     dataRef.current = data;
-    const patchItem = useCallback(
-      (id: string, patch: Partial<ITreeItem>) => {
+    useEffect(() => {
+      if (!updateData) return;
+      return onSentRowPatch((id, patch) => {
         const temp = [...dataRef.current];
         updateTree(temp, id, patch);
-        updateData?.(temp);
-      },
-      [updateData],
-    );
+        updateData(temp);
+      });
+    }, [updateData]);
 
     // 暴露滚动方法
     useImperativeHandle(ref, () => ({
@@ -71,7 +72,6 @@ const DragTree = forwardRef<DragTreeHandle, DragTreeProps>(
           menu,
           data,
           updateData,
-          patchItem,
           refresh,
           readOnly,
           selected,

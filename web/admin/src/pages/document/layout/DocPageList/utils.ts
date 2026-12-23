@@ -180,23 +180,13 @@ export function reopenFolders(
 }
 
 /**
- * 重新加载的树里保留还在等服务器回应的新建行：切回浏览器标签页就会重新加载，
- * 行没了会让人以为没有提交，再建一篇
+ * 把点过“保存”的新建行放回它所在的文件夹：重新加载、切换目录、搜索都会换掉
+ * 整棵树，行没了会让人以为没有提交，再建一篇。文件夹不在这棵树里的不放
  */
-export function keepSendingRows(
-  old: ITreeItem[],
-  next: ITreeItem[],
-): ITreeItem[] {
-  const rows: ITreeItem[] = [];
-  const dfs = (nodes: ITreeItem[]) => {
-    nodes.forEach(n => {
-      if (n.creating?.state === 'sending') rows.push(n);
-      if (n.children?.length) dfs(n.children as ITreeItem[]);
-    });
-  };
-  dfs(old);
+export function putSentRows(tree: ITreeItem[], rows: ITreeItem[]): ITreeItem[] {
   return rows.reduce(
-    (tree, row) => applyMoveToTree(tree, [row], row.parentId || null),
-    next,
+    (next, row) =>
+      row.parentId ? applyMoveToTree(next, [row], row.parentId) : next,
+    tree,
   );
 }

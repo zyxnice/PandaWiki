@@ -40,6 +40,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { patchSentRow } from './sentRows';
 import TreeMenu from './TreeMenu';
 
 const StyledTag = styled('div')<{ color: keyof Theme['palette'] }>(
@@ -137,7 +138,6 @@ const TreeItem = React.forwardRef<
     relativeSelect = true,
     selectionModel = 'cascade-parent-sync',
     updateData,
-    patchItem,
     refresh,
     disabled,
     scrollToItem,
@@ -279,7 +279,7 @@ const TreeItem = React.forwardRef<
       }
       const typed = { name: value, emoji };
       const set = (state: 'sending' | 'refused' | 'unknown') =>
-        patchItem?.(item.id, { creating: { state, ...typed } });
+        patchSentRow(item, { creating: { state, ...typed } });
       set('sending');
       let res;
       try {
@@ -312,7 +312,7 @@ const TreeItem = React.forwardRef<
       }
       const newId = res.id;
       message.success('创建成功');
-      patchItem?.(item.id, {
+      patchSentRow(item, {
         id: newId,
         name: value,
         emoji,
@@ -320,8 +320,7 @@ const TreeItem = React.forwardRef<
         creating: undefined,
         updated_at: dayjs().toString(),
         ...(item.type === 1 && { children: [] }),
-      });
-      refresh?.();
+      }); // the page loads the list again (DocPageListContainer)
       // 滚动到保存后的项
       setTimeout(() => {
         scrollToItem?.(newId);
@@ -519,6 +518,7 @@ const TreeItem = React.forwardRef<
                     onClick={e => {
                       e.stopPropagation();
                       if (!item.name) {
+                        patchSentRow(item, { creating: undefined });
                         removeItem(item.id);
                       } else {
                         const temp = [...data];

@@ -13,7 +13,7 @@ import { ThemeProvider } from '@ctzhian/ui';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 
@@ -249,7 +249,8 @@ const send = async (name: string) => {
 const tryAgain = async () => {
   button('body', '保存')?.click();
   button('body', '保存')?.click();
-  enter(rowInput()!);
+  const input = rowInput();
+  if (input) enter(input);
   await sleep(100);
 };
 
@@ -351,6 +352,7 @@ w.docCreate = (async () => {
   // the list is loaded again meanwhile (coming back to the browser tab does
   // that): the row stays until the server answered
   let load: (names: string[]) => void = () => {};
+  let go: (nav: string) => void = () => {};
   const node = (id: string, name: string, type: 1 | 2) =>
     ({
       id,
@@ -362,6 +364,11 @@ w.docCreate = (async () => {
   const Page = () => {
     const [names, setNames] = useState(['已有的文档']);
     load = setNames;
+    const [nav, setNav] = useState('nav');
+    go = setNav;
+    // the list of a page that was left cannot be loaded any more
+    const shown = useRef(true);
+    useEffect(() => () => void (shown.current = false), []);
     const [groups, setGroups] = useState<
       { nav_id: string; list: DomainNodeListItemResp[] }[]
     >([]);
@@ -374,13 +381,18 @@ w.docCreate = (async () => {
             ...names.map(name => node(name, name, 2)),
           ],
         },
+        {
+          nav_id: 'other',
+          list: [{ ...node('else', '另一栏的文档', 2), parent_id: '' }],
+        },
+        { nav_id: 'empty', list: [] },
       ]);
     }, [names]);
     return (
       <DocPageList
         groups={groups}
-        nav_id='nav'
-        refresh={() => {}}
+        nav_id={nav}
+        refresh={() => shown.current && refreshed++}
         wikiUrl=''
         onPublishOpen={() => {}}
         onRagOpen={() => {}}
@@ -397,9 +409,14 @@ w.docCreate = (async () => {
     e?.click();
     await sleep(300);
   };
-  await press([...document.querySelectorAll<HTMLElement>('li button')].at(-1));
-  await press(menuItem('创建文件夹'));
-  await send('没有回应的目录');
+  /** a new folder in the folder of the list, saved */
+  const sendNew = async (name: string) => {
+    const buttons = document.querySelector('li')!.querySelectorAll('button');
+    await press([...buttons].at(-1));
+    await press(menuItem('创建文件夹'));
+    await send(name);
+  };
+  await sendNew('没有回应的目录');
   load(['已有的文档', '别人刚建的文档']);
   await sleep(300);
   await tryAgain();
@@ -412,6 +429,82 @@ w.docCreate = (async () => {
   load(['已有的文档']);
   await sleep(300);
   out.reloadedAfter = [reloadedAfter.refresh, lookRow().value ?? null];
+  close();
+
+  // another 栏目 is opened and then the first one again, from the list that is
+  // on the page already: the row is there, as is what became of it meanwhile
+  const visit = async (nav: string) => {
+    go(nav);
+    await sleep(300);
+  };
+  const switched: Record<string, unknown> = {};
+  close = await draw(<Page />);
+  for (const away of ['other', 'empty']) {
+    await sendNew('报销流程');
+    await visit(away);
+    const gone = lookRow().value === undefined;
+    await visit('nav');
+    await tryAgain();
+    const back = lookRow();
+    await visit(away);
+    await lost();
+    const told = toasts().includes('“报销流程”可能已经建成');
+    await visit('nav');
+    await tryAgain();
+    const unknown = lookRow();
+    // the list that is loaded now says whether it exists
+    await visit(away);
+    load(['已有的文档', '报销流程']);
+    await sleep(300);
+    await visit('nav');
+    const fresh = lookRow().value ?? null;
+
+    await sendNew('写错的名字');
+    await visit(away);
+    await refused();
+    await visit('nav');
+    const no = lookRow();
+    button('body', '取消')?.click();
+    await visit(away);
+    await visit('nav');
+    const cancelled = lookRow().value ?? null;
+
+    await sendNew('建成的目录');
+    await visit(away);
+    refreshed = 0;
+    await created('created-id');
+    await visit('nav');
+    switched[away] = {
+      gone,
+      back,
+      told,
+      unknown,
+      fresh,
+      no,
+      cancelled,
+      created: [refreshed, lookRow().value ?? null],
+    };
+  }
+  close();
+  out.switched = switched;
+
+  // the same with another page of the console: the list is loaded again
+  close = await draw(<Page />);
+  await sendNew('离开页面时在建的目录');
+  close();
+  close = await draw(<Page />);
+  await tryAgain();
+  const returned = lookRow();
+  await refused();
+  out.returned = [returned, lookRow()];
+  // created while another 栏目 is open on the page that was drawn anew
+  await tryAgain();
+  close();
+  close = await draw(<Page />);
+  await visit('other');
+  refreshed = 0;
+  await created('created-id');
+  out.returnedCreated = refreshed;
   close();
 
   out.opened = opened;

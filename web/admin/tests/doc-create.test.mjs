@@ -139,3 +139,54 @@ test(
     assert.deepEqual(reloadedAfter, [true, null]);
   },
 );
+
+test(
+  'row in the tree: opening another 栏目 or page meanwhile does not lose it',
+  { skip },
+  async () => {
+    const { switched, returned, returnedCreated } = await run();
+    const sending = name => ({
+      value: name,
+      readOnly: true,
+      save: false,
+      refresh: false,
+      hint: '',
+      requests: 1,
+    });
+    const refused = name => ({
+      value: name,
+      readOnly: false,
+      save: true,
+      refresh: false,
+      hint: '没有建成，可以修改后再保存',
+      requests: 1,
+    });
+    for (const [away, r] of Object.entries(switched)) {
+      assert.ok(r.gone, `${away}: not in the other list`);
+      assert.deepEqual(r.back, sending('报销流程'), away);
+      assert.ok(r.told, `${away}: a message`);
+      assert.deepEqual(
+        r.unknown,
+        {
+          value: '报销流程',
+          readOnly: true,
+          save: null,
+          refresh: true,
+          hint: '没有收到服务器的回应，“报销流程”可能已经建成。请先刷新列表看一下，确实没有再重新创建。',
+          requests: 1,
+        },
+        away,
+      );
+      assert.equal(r.fresh, null, `${away}: a fresh list replaces it`);
+      assert.deepEqual(r.no, refused('写错的名字'), away);
+      assert.equal(r.cancelled, null, `${away}: cancelled for good`);
+      assert.deepEqual(r.created, [1, null], `${away}: created, list loaded`);
+    }
+    assert.deepEqual(Object.keys(switched), ['other', 'empty']);
+    assert.deepEqual(returned, [
+      sending('离开页面时在建的目录'),
+      refused('离开页面时在建的目录'),
+    ]);
+    assert.equal(returnedCreated, 1, 'the list of the new page is loaded');
+  },
+);

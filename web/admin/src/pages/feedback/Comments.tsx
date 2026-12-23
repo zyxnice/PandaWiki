@@ -1,20 +1,14 @@
-import {
-  getApiV1KnowledgeBaseDetail,
-  getApiV1Comment,
-  postApiV1CommentDelete,
-} from '@/request';
-
-import {
-  postApiProV1CommentModerate,
-  DomainCommentStatus,
-} from '@/request/pro';
+import { getApiV1Comment, postApiV1CommentDelete } from '@/request';
+import { postCommentModerate } from '@/request/commentModerate';
 import { DomainCommentListItem } from '@/request/types';
 
 import NoData from '@/assets/images/nodata.png';
 import { tableSx } from '@/constant/styles';
+import { getBasePath } from '@/utils/getBasePath';
 import { useAppSelector } from '@/store';
 import {
   Box,
+  Button,
   IconButton,
   Stack,
   Menu,
@@ -23,11 +17,13 @@ import {
   alpha,
   ButtonBase,
 } from '@mui/material';
-import { Ellipsis, Table, Modal, message } from '@ctzhian/ui';
+import { Ellipsis, Image, Table, Modal, message } from '@ctzhian/ui';
 import { IconGengduo } from '@panda-wiki/icons';
-import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
+import { isFeatureImplemented } from '@/constant/version';
 import dayjs from 'dayjs';
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
+import SelectionBar, { SELECTION_BAR_HEIGHT } from './SelectionBar';
+import { useSiteUrl } from './useSiteUrl';
 
 // 自定义状态标签组件
 const StatusTag = ({ status }: { status: number }) => {
@@ -90,7 +86,6 @@ const ActionMenu = ({
   onApproveComment,
 }: {
   record: DomainCommentListItem;
-  onRefreshData: () => void;
   onDeleteComment: (id: string) => void;
   onRejectComment: (id: string) => void;
   onApproveComment: (id: string) => void;
@@ -141,28 +136,21 @@ const ActionMenu = ({
   );
 };
 
-const Comments = ({
-  commentStatus,
-  setShowCommentsFilter,
-}: {
-  commentStatus: number;
-  setShowCommentsFilter: (show: boolean) => void;
-}) => {
-  const { kb_id = '', license } = useAppSelector(state => state.config);
+/** pic_urls: uploaded pictures, not in the generated type yet. */
+type CommentListItem = DomainCommentListItem & { pic_urls?: string[] };
+
+const Comments = ({ commentStatus }: { commentStatus: number }) => {
+  const { kb_id = '' } = useAppSelector(state => state.config);
   const [data, setData] = useState<DomainCommentListItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
-  const [baseUrl, setBaseUrl] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const baseUrl = useSiteUrl(kb_id);
 
-  const isEnableReview = useMemo(() => {
-    return PROFESSION_VERSION_PERMISSION.includes(license.edition!);
-  }, [license.edition]);
-
-  useEffect(() => {
-    setShowCommentsFilter(isEnableReview);
-  }, [isEnableReview]);
+  // implemented by this repository, not tied to the license edition
+  const isEnableReview = isFeatureImplemented('commentAudit');
 
   const onDeleteComment = (id: string) => {
     Modal.confirm({
@@ -178,46 +166,30 @@ const Comments = ({
       onOk: () => {
         postApiV1CommentDelete({ kb_id, ids: [id] }).then(() => {
           message.success('删除成功');
-          if (page === 1) {
-            getData({});
-          } else {
-            setPage(1);
-          }
+          refresh();
         });
       },
     });
   };
 
-  const onRejectComment = (id: string) => {
+  const moderate = (ids: string[], status: 1 | -1) => {
+    const action = status === 1 ? '通过' : '拒绝';
     Modal.confirm({
-      title: '拒绝评论',
-      content: '确定要拒绝该评论吗？',
-      okText: '拒绝',
+      title: `${action}评论`,
+      content:
+        (ids.length > 1
+          ? `确定要${action}选中的 ${ids.length} 条评论吗？`
+          : `确定要${action}该评论吗？`) +
+        (status === 1 ? '通过后读者可以看到。' : '拒绝后读者看不到。'),
+      okText: action,
       onOk: () => {
-        postApiProV1CommentModerate({
-          ids: [id],
-          status: DomainCommentStatus.CommentStatusReject,
-        }).then(() => {
-          message.success('拒绝成功');
-          getData({});
-        });
-      },
-    });
-  };
-
-  const onApproveComment = (id: string) => {
-    Modal.confirm({
-      title: '通过评论',
-      content: '确定要通过该评论吗？',
-      okText: '通过',
-      onOk: () => {
-        postApiProV1CommentModerate({
-          ids: [id],
-          status: DomainCommentStatus.CommentStatusAccepted,
-        }).then(() => {
-          message.success('通过成功');
-          getData({});
-        });
+        postCommentModerate({ kb_id, ids, status })
+          .then(() => message.success(`${action}成功`))
+          .catch(() => {
+            // refused (e.g. one was deleted meanwhile): the request client
+            // has shown why, the list shows what is left
+          })
+          .finally(refresh);
       },
     });
   };
@@ -226,7 +198,7 @@ const Comments = ({
     {
       dataIndex: 'node_name',
       title: '文档',
-      width: 300,
+      width: 220,
       render: (text: string, record: DomainCommentListItem) => {
         return (
           <Ellipsis
@@ -246,7 +218,7 @@ const Comments = ({
     isEnableReview && {
       dataIndex: 'status',
       title: '状态',
-      width: 160,
+      width: 100,
       render: (status: number) => {
         return <StatusTag status={status} />;
       },
@@ -254,7 +226,7 @@ const Comments = ({
     {
       dataIndex: 'info',
       title: '姓名',
-      width: 160,
+      width: 120,
       render: (text: DomainCommentListItem['info']) => {
         return <Box>{text?.user_name}</Box>;
       },
@@ -262,14 +234,45 @@ const Comments = ({
     {
       dataIndex: 'content',
       title: '评论内容',
-      render: (text: DomainCommentListItem['content']) => {
-        return text;
+      render: (
+        text: DomainCommentListItem['content'],
+        record: CommentListItem,
+      ) => {
+        const pictures = (record.pic_urls || []).filter(url =>
+          url.startsWith('/static-file/'),
+        );
+        return (
+          <>
+            {text}
+            {pictures.length > 0 && (
+              <Image.PreviewGroup>
+                <Stack direction='row' flexWrap='wrap' gap={1} sx={{ mt: 1 }}>
+                  {pictures.map(url => (
+                    <Image
+                      key={url}
+                      alt='评论图片'
+                      src={getBasePath(url)}
+                      width={60}
+                      height={60}
+                      style={{
+                        borderRadius: '4px',
+                        objectFit: 'cover',
+                        cursor: 'pointer',
+                      }}
+                      referrerPolicy='no-referrer'
+                    />
+                  ))}
+                </Stack>
+              </Image.PreviewGroup>
+            )}
+          </>
+        );
       },
     },
     {
       dataIndex: 'ip_address',
       title: '来源 IP',
-      width: 220,
+      width: 160,
       render: (ip_address: DomainCommentListItem['ip_address']) => {
         const {
           city = '',
@@ -290,7 +293,7 @@ const Comments = ({
     {
       dataIndex: 'created_at',
       title: '发布时间',
-      width: 220,
+      width: 180,
       render: (text: string) => {
         return text ? dayjs(text).format('YYYY-MM-DD HH:mm:ss') : '';
       },
@@ -299,17 +302,14 @@ const Comments = ({
     {
       dataIndex: 'opt',
       title: '操作',
-      width: 120,
+      width: 80,
       render: (text: string, record: DomainCommentListItem) => {
-        return isEnableReview && record.status === 0 ? (
+        return isEnableReview ? (
           <ActionMenu
             record={record}
             onDeleteComment={onDeleteComment}
-            onRefreshData={() => {
-              getData({});
-            }}
-            onRejectComment={onRejectComment}
-            onApproveComment={onApproveComment}
+            onRejectComment={id => moderate([id], -1)}
+            onApproveComment={id => moderate([id], 1)}
           />
         ) : (
           <ButtonBase
@@ -355,13 +355,28 @@ const Comments = ({
           : paramCommentStatus || commentStatus,
     })
       .then(res => {
+        const current = paramPage || page;
+        if (!res.data?.length && res.total && current > 1) {
+          // the last comments of this page were deleted or left the filter
+          setPage(1);
+          getData({
+            paramKbId,
+            paramPage: 1,
+            paramPageSize,
+            paramCommentStatus,
+          });
+          return;
+        }
         setData(res.data || []);
         setTotal(res.total || 0);
+        setSelected([]);
       })
       .finally(() => {
         setLoading(false);
       });
   };
+
+  const refresh = () => getData({});
 
   useEffect(() => {
     if (!kb_id) return;
@@ -373,86 +388,81 @@ const Comments = ({
     });
   }, [kb_id, commentStatus]);
 
-  useEffect(() => {
-    if (kb_id) {
-      getApiV1KnowledgeBaseDetail({ id: kb_id }).then(res => {
-        if (res.access_settings?.base_url) {
-          setBaseUrl(res!.access_settings!.base_url!);
-        } else {
-          let defaultUrl: string = '';
-          const host = res.access_settings?.hosts?.[0] || '';
-          if (!host) return;
-
-          if (
-            res.access_settings?.ssl_ports &&
-            res.access_settings?.ssl_ports.length > 0
-          ) {
-            defaultUrl = res.access_settings.ssl_ports.includes(443)
-              ? `https://${host}`
-              : `https://${host}:${res.access_settings.ssl_ports[0]}`;
-          } else if (
-            res.access_settings?.ports &&
-            res.access_settings?.ports.length > 0
-          ) {
-            defaultUrl = res.access_settings.ports.includes(80)
-              ? `http://${host}`
-              : `http://${host}:${res.access_settings.ports[0]}`;
-          }
-          setBaseUrl(defaultUrl);
-        }
-      });
-    }
-  }, [kb_id]);
+  const barHeight = selected.length ? SELECTION_BAR_HEIGHT : 0;
 
   return (
-    <Table
-      // @ts-expect-error 忽略类型错误
-      columns={columns}
-      dataSource={data}
-      rowKey='id'
-      height='calc(100vh - 148px)'
-      size='small'
-      sx={{
-        overflow: 'hidden',
-        ...tableSx,
-        '.MuiTableContainer-root': {
-          height: 'calc(100vh - 148px - 70px)',
-        },
-      }}
-      pagination={{
-        total,
-        page,
-        pageSize,
-        onChange: (page, pageSize) => {
-          setPage(page);
-          setPageSize(pageSize);
-          getData({
-            paramPage: page,
-            paramPageSize: pageSize,
-          });
-        },
-      }}
-      PaginationProps={{
-        sx: {
-          borderTop: '1px solid',
-          borderColor: 'divider',
-          p: 2,
-          '.MuiSelect-root': {
-            width: 100,
+    <>
+      {isEnableReview && (
+        <SelectionBar count={selected.length} onClear={() => setSelected([])}>
+          <Button size='small' onClick={() => moderate(selected, 1)}>
+            批量通过
+          </Button>
+          <Button
+            size='small'
+            color='error'
+            onClick={() => moderate(selected, -1)}
+          >
+            批量拒绝
+          </Button>
+        </SelectionBar>
+      )}
+      <Table
+        // @ts-expect-error 忽略类型错误
+        columns={columns}
+        dataSource={data}
+        rowKey='id'
+        height={`calc(100vh - ${148 + barHeight}px)`}
+        size='small'
+        sx={{
+          overflow: 'hidden',
+          ...tableSx,
+          '.MuiTableContainer-root': {
+            height: `calc(100vh - ${148 + 70 + barHeight}px)`,
           },
-        },
-      }}
-      renderEmpty={
-        loading ? (
-          <Box></Box>
-        ) : (
-          <Stack alignItems={'center'} sx={{ mt: 20 }}>
-            <img src={NoData} width={174} />
-            <Box>暂无数据</Box>
-          </Stack>
-        )
-      }
-    />
+        }}
+        rowSelection={
+          isEnableReview
+            ? {
+                selectedRowKeys: selected,
+                onChange: keys => setSelected(keys as string[]),
+              }
+            : undefined
+        }
+        pagination={{
+          total,
+          page,
+          pageSize,
+          onChange: (page, pageSize) => {
+            setPage(page);
+            setPageSize(pageSize);
+            getData({
+              paramPage: page,
+              paramPageSize: pageSize,
+            });
+          },
+        }}
+        PaginationProps={{
+          sx: {
+            borderTop: '1px solid',
+            borderColor: 'divider',
+            p: 2,
+            '.MuiSelect-root': {
+              width: 100,
+            },
+          },
+        }}
+        renderEmpty={
+          loading ? (
+            <Box></Box>
+          ) : (
+            <Stack alignItems={'center'} sx={{ mt: 20 }}>
+              <img src={NoData} width={174} />
+              <Box>暂无数据</Box>
+            </Stack>
+          )
+        }
+      />
+    </>
   );
 };
 

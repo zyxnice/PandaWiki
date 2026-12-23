@@ -698,6 +698,50 @@ func TestIntegrationCommentPicturesBounded(t *testing.T) {
 	}
 }
 
+// So does a question, on the site and in the widget: an over-long path is
+// refused before anything is looked for in it.
+func TestIntegrationQuestionPicturesBounded(t *testing.T) {
+	env := newFileEnv(t)
+	env.mode(env.k1, domain.FileAccessEnforce)
+	const hook = "it_count_question_file_queries"
+	var queries atomic.Int64
+	env.must(env.db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == (domain.FileOwner{}).TableName() {
+			queries.Add(1)
+		}
+	}))
+	t.Cleanup(func() { _ = env.db.Callback().Query().Remove(hook) })
+	longest := "/static-file/" + env.k1.ID + "/"
+	longest += strings.Repeat("a", 512-len(longest))
+	for _, endpoint := range []struct {
+		path    string
+		appType domain.AppType
+	}{{"message", domain.AppTypeWeb}, {"widget", domain.AppTypeWidget}} {
+		ask := func(paths ...string) string {
+			t.Helper()
+			body, err := json.Marshal(map[string]any{"message": "q", "app_type": endpoint.appType, "image_paths": paths, "captcha_token": solveCaptcha(t, env.cap)})
+			env.must(err)
+			return env.do(http.MethodPost, "/share/v1/chat/"+endpoint.path, env.k1.ID, "yi", string(body)).Body.String()
+		}
+		for name, paths := range map[string][]string{
+			"one character too long": {longest + "a"},
+			"repeated prefix":        {"/static-file/" + longest, "/" + strings.Repeat("static-file/", 20_000)},
+		} {
+			queries.Store(0)
+			if got := ask(paths...); !strings.Contains(got, "validate request failed") {
+				t.Errorf("%s, %s: %s", endpoint.path, name, got)
+			}
+			if n := queries.Load(); n != 0 {
+				t.Errorf("%s, %s: %d queries before it was refused", endpoint.path, name, n)
+			}
+		}
+		// the limit itself is not in the way
+		if got := ask(longest); strings.Contains(got, "validate request failed") {
+			t.Errorf("%s, longest path: %s", endpoint.path, got)
+		}
+	}
+}
+
 // The attachment cookie of the admin console.
 func TestIntegrationFileAccessConsoleSession(t *testing.T) {
 	env := newFileEnv(t)

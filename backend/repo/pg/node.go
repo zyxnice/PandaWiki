@@ -1012,7 +1012,8 @@ func (r *NodeRepository) GetRecommendNodeListByIDs(ctx context.Context, kbID str
 	return nodes, nil
 }
 
-// GetRecommendNodeListByNavIDs get node list by nav ids
+// GetRecommendNodeListByNavIDs lists the nodes that release releaseID of
+// kbID has in the navs navIds (not where the console has them now)
 func (r *NodeRepository) GetRecommendNodeListByNavIDs(ctx context.Context, kbID string, releaseID string, navIds []string) ([]*domain.RecommendNodeListResp, error) {
 	var nodes []*domain.RecommendNodeListResp
 	if err := r.db.WithContext(ctx).
@@ -1021,8 +1022,8 @@ func (r *NodeRepository) GetRecommendNodeListByNavIDs(ctx context.Context, kbID 
 		Joins("LEFT JOIN nodes ON nodes.id = node_releases.node_id").
 		Where("node_releases.kb_id = ?", kbID).
 		Where("kb_release_node_releases.release_id = ?", releaseID).
-		Where("nodes.nav_id IN ?", navIds).
-		Select("node_releases.node_id as id, node_releases.name, node_releases.type, " + r.db.JSONText("node_releases.meta", "summary") + " as summary, " + r.db.JSONText("node_releases.meta", "emoji") + " as emoji, node_releases.parent_id, node_releases.position, nodes.permissions, nodes.nav_id").
+		Where("kb_release_node_releases.nav_id IN ?", navIds).
+		Select("node_releases.node_id as id, node_releases.name, node_releases.type, " + r.db.JSONText("node_releases.meta", "summary") + " as summary, " + r.db.JSONText("node_releases.meta", "emoji") + " as emoji, node_releases.parent_id, node_releases.position, nodes.permissions, kb_release_node_releases.nav_id").
 		Order("node_releases.position ASC").
 		Find(&nodes).Error; err != nil {
 		return nil, err

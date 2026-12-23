@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -193,6 +194,17 @@ type HTTPConfig struct {
 	// always trusted. Empty means only loopback: behind a proxy every
 	// client then looks like the proxy.
 	TrustedProxyCIDRs []netip.Prefix `mapstructure:"-"`
+	// ProxyMark is a random value of this process, sent along by Caddy
+	// with the requests the front end passes on to the api
+	// (consts.HeaderProxyMark): a request that brings it back came through
+	// our own Caddy, so its peer, the front end, is believed like an entry
+	// of TrustedProxyCIDRs. Empty: no request is.
+	//
+	// Set only with PROXY_MARK_ENABLED=true (default false), because it
+	// depends on the front end not telling others: the official image
+	// reports the headers of failed pages to sentry.baizhi.cloud, which has
+	// to be blocked for it (deploy/ack/app.yaml does).
+	ProxyMark string `mapstructure:"-"`
 	// ShareChatPerMinute limits public chat/search requests per client IP
 	// (IPv6 per /64) and minute (SHARE_CHAT_RATE_PER_MIN, default 120,
 	// 0 turns it off). An office behind one NAT address shares it.
@@ -618,6 +630,11 @@ func overrideWithEnv(c *Config) error {
 			}
 			c.HTTP.TrustedProxyCIDRs = append(c.HTTP.TrustedProxyCIDRs, prefix)
 		}
+	}
+	var proxyMark bool
+	boolEnv("PROXY_MARK_ENABLED", &proxyMark, false)
+	if proxyMark {
+		c.HTTP.ProxyMark = rand.Text()
 	}
 	c.HTTP.ShareChatPerMinute = 120
 	intEnv("SHARE_CHAT_RATE_PER_MIN", &c.HTTP.ShareChatPerMinute)

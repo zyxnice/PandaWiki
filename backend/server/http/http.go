@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -69,6 +70,7 @@ func NewEcho(
 	e.HidePort = true
 
 	e.Binder = &MyBinder{}
+	e.Pre(checkProxyMark(config.HTTP.ProxyMark)) // before anything that logs or forwards headers
 	e.IPExtractor = warnMissingProxy(ClientIPExtractor(config.HTTP.TrustedProxyCIDRs), logger)
 	if len(config.HTTP.TrustedProxyCIDRs) == 0 {
 		logger.Warn("TRUSTED_PROXY_CIDRS is empty: X-Forwarded-For is only believed from loopback; behind other proxies every client looks like the proxy (login limits and statistics then share one address)")
@@ -131,6 +133,7 @@ func NewEcho(
 		},
 	}))
 
+	e.Use(refuseFrontEndOnly) // logged above, before anything else happens
 	e.Use(pwMiddleware.ReadOnly)
 	e.Use(sessionMiddleware.Session())
 
@@ -191,7 +194,8 @@ func (b *MyBinder) Bind(i interface{}, c echo.Context) (err error) {
 // address outside trusted is the client. A peer outside trusted is the
 // client itself, whatever headers it sent. Private networks as such are
 // not trusted: any pod or host in the VPC could otherwise claim to be
-// anyone.
+// anyone. The peer of a request that brought the right proxy mark is the
+// front end and counts as trusted for this request (see checkProxyMark).
 func ClientIPExtractor(trusted []netip.Prefix) echo.IPExtractor {
 	opts := []echo.TrustOption{
 		echo.TrustLoopback(true),
@@ -201,20 +205,28 @@ func ClientIPExtractor(trusted []netip.Prefix) echo.IPExtractor {
 	for _, p := range trusted {
 		opts = append(opts, echo.TrustIPRange(prefixToIPNet(p)))
 	}
-	return echo.ExtractIPFromXFFHeader(opts...)
+	extract := echo.ExtractIPFromXFFHeader(opts...)
+	return func(r *http.Request) string {
+		if peer, ok := markedPeer(r); ok {
+			return echo.ExtractIPFromXFFHeader(append(slices.Clone(opts), echo.TrustIPRange(prefixToIPNet(peer)))...)(r)
+		}
+		return extract(r)
+	}
 }
 
 // warnMissingProxy logs (at most every 10 minutes) when a request that
 // came through proxies (it carries X-Forwarded-For) resolves to a private
 // address: a proxy in front of the api is then missing from
 // TRUSTED_PROXY_CIDRS (for example the ALB got new addresses, or a Caddy
-// site lacks its trusted proxies), and every client behind it shares that
-// one address for the login and chat limits.
+// site lacks its trusted proxies), or Caddy sends the proxy mark of another
+// api process (proxy_mark=wrong), and every client behind it shares that
+// one address for the login and chat limits. Not for requests that
+// refuseFrontEndOnly refuses: visitors can cause them in a correct setup.
 func warnMissingProxy(next echo.IPExtractor, logger *log.Logger) echo.IPExtractor {
 	var last atomic.Int64
 	return func(r *http.Request) string {
 		ip := next(r)
-		if len(r.Header.Values(echo.HeaderXForwardedFor)) == 0 {
+		if len(r.Header.Values(echo.HeaderXForwardedFor)) == 0 || proxyMarkState(r) == proxyMarkFrontEndOnly {
 			return ip
 		}
 		a, err := netip.ParseAddr(ip)
@@ -223,8 +235,17 @@ func warnMissingProxy(next echo.IPExtractor, logger *log.Logger) echo.IPExtracto
 		}
 		now := time.Now().Unix()
 		if prev := last.Load(); now-prev >= 600 && last.CompareAndSwap(prev, now) {
-			logger.Warn("request came through a proxy but its client address is private: add the proxy to TRUSTED_PROXY_CIDRS (or the ALB addresses to the knowledge base's trusted proxies for Caddy)",
-				log.String("client_ip", ip), log.String("peer", r.RemoteAddr), log.String("x_forwarded_for", strings.Join(r.Header.Values(echo.HeaderXForwardedFor), ", ")))
+			mark := proxyMarkState(r)
+			advice := "add the proxy to TRUSTED_PROXY_CIDRS (or the ALB addresses to the knowledge base's trusted proxies for Caddy)"
+			switch mark {
+			case proxyMarkWrong:
+				advice = "Caddy still has the configuration of another api process, restart the api if this goes on"
+			case proxyMarkOff:
+				advice = "if the peer is the front end, turn on PROXY_MARK_ENABLED (see deploy/ack/README.md 6 first); otherwise " + advice
+			}
+			logger.Warn("request came through a proxy but its client address is private: "+advice,
+				log.String("client_ip", ip), log.String("peer", r.RemoteAddr), log.String("proxy_mark", mark),
+				log.String("x_forwarded_for", strings.Join(r.Header.Values(echo.HeaderXForwardedFor), ", ")))
 		}
 		return ip
 	}

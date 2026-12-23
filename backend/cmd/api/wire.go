@@ -9,6 +9,7 @@ import (
 	share "github.com/chaitin/panda-wiki/handler/share"
 	v1 "github.com/chaitin/panda-wiki/handler/v1"
 	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/repo/pg"
 	"github.com/chaitin/panda-wiki/server/http"
 	"github.com/chaitin/panda-wiki/store/rag"
 	"github.com/chaitin/panda-wiki/telemetry"
@@ -38,4 +39,5 @@ type App struct {
 	Logger        *log.Logger
 	Telemetry     *telemetry.Client
 	RAG           rag.RAGService
+	KBRepo        *pg.KnowledgeBaseRepository
 }

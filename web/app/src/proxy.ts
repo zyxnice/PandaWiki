@@ -205,6 +205,10 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
+// 新增会把访客请求头转给 api 的路径时，同时改 backend/repo/pg/caddy_proxy_mark.go
+// 的 markedPages：不在里面的路径，转给 api 的请求会被拒绝（404）。判断的是去掉
+// 基础路径之后的部分，改 stripBasePath 或 getBasePath 时同时改 frontEndBasePath。
+// 路径里有 %2F、%2E、%5C、\、//、. 或 .. 段时同样会被拒绝，这类内容要放进查询参数。
 export const config = {
   matcher: [
     '/',

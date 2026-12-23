@@ -142,8 +142,9 @@ func TestCaddyConfigOverwritesClientKBID(t *testing.T) {
 	for _, r := range routes {
 		walk(r.(map[string]any), false)
 	}
-	// chat, other api paths, uploaded files, app; for the host and by default
-	if proxied < 8 {
-		t.Fatalf("%d routes to the api or the app found, want at least 8", proxied)
+	// chat, other api paths, uploaded files, app with and without the proxy
+	// mark; for the host and by default
+	if proxied < 10 {
+		t.Fatalf("%d routes to the api or the app found, want at least 10", proxied)
 	}
 }

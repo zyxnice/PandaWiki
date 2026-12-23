@@ -243,6 +243,7 @@ func createApp() (*App, error) {
 		Logger:        logger,
 		Telemetry:     client,
 		RAG:           ragService,
+		KBRepo:        knowledgeBaseRepository,
 	}
 	return app, nil
 }
@@ -257,4 +258,5 @@ type App struct {
 	Logger        *log.Logger
 	Telemetry     *telemetry.Client
 	RAG           rag.RAGService
+	KBRepo        *pg2.KnowledgeBaseRepository
 }

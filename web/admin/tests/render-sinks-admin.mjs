@@ -724,11 +724,6 @@ export const ADMIN_SINKS = [
     'const resolveHref = (href: string): string => {',
     NOTE.LINKFIX,
   ],
-  [
-    'utils/index.ts',
-    'text = text.replace(mdRe, (_m, label: string, href: string) => {',
-    NOTE.LINKFIX,
-  ],
   ['utils/index.ts', 'href: string,', NOTE.LINKFIX],
   ['utils/index.ts', 'src: string,', NOTE.LINKFIX],
   ['utils/loadScript.ts', 'script.src = url;', NOTE.MAPSCRIPT],

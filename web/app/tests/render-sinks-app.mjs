@@ -402,6 +402,11 @@ export const APP_SINKS = [
   ],
   ['views/chat/ChatLoading.tsx', 'src={LoadingIcon.src}', NOTE.STATIC_IMG],
   ['views/editor/edit/AIGenerate.tsx', "action: 'rephrase',", NOTE.TYPE],
+  [
+    'views/editor/edit/ConfirmModal.tsx',
+    'window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;',
+    NOTE.CAP_WASM,
+  ],
   ['views/editor/index.tsx', "window.open('', '_self');", NOTE.EDITOR_CLOSE],
   ['views/editor/index.tsx', "window.location.href = '/';", NOTE.EDITOR_CLOSE],
   [

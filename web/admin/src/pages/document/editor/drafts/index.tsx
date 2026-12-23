@@ -15,6 +15,7 @@ import { useAppSelector } from '@/store';
 import {
   draftEditedText,
   draftPersonName,
+  draftReplacedText,
   NO_EDITOR_TEXT,
 } from '@/utils/draftRecord';
 import { Ellipsis, message, Modal } from '@ctzhian/ui';
@@ -207,9 +208,12 @@ const Drafts = () => {
             )}
           </Box>
           <Box>
-            {formatTime(snapshot.created_at)} 被{' '}
-            {draftPersonName(snapshot.operator_id, snapshot.operator_account)}{' '}
-            的{DRAFT_SOURCE_LABEL[snapshot.source] || snapshot.source}替换
+            {draftReplacedText(
+              snapshot.operator_id,
+              snapshot.operator_account,
+              formatTime(snapshot.created_at),
+              DRAFT_SOURCE_LABEL[snapshot.source] || snapshot.source,
+            )}
           </Box>
           <Box>{formatSize(snapshot.content_size)}</Box>
         </Stack>

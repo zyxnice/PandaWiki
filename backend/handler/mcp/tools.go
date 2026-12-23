@@ -29,7 +29,7 @@ const toolScopeNote = "只能访问这个密钥的知识库；文档 id 来自 l
 
 // toolAccessNote explains the access field of read_doc, search_docs and
 // list_tree, and what not to do with restricted content.
-const toolAccessNote = "access 是这篇文档或目录在前台的访问范围：scope 为 open（开放，谁都能打开）、partial（部分开放，只有指定的用户组能打开）或 closed（完全禁止，前台谁都不能打开），visible、answerable 分别是导航内可见和可被问答的范围。" +
+const toolAccessNote = "access 是这篇文档或目录在前台的访问范围：scope 为 open（开放，谁都能打开）、partial（部分开放，只有指定的用户组能打开）或 closed（完全禁止，前台谁都不能打开），visible、answerable 分别是导航内可见和可被问答的范围。部分开放但没有选择任何用户组时实际没人能访问，scope_text 和 note 会写明。" +
 	"不要把 partial 或 closed 文档里的内容写进访问范围更大的文档（例如开放的文档），也不要用摘抄、改写或汇总的方式这样做：那会让本来不能看的人看到这些内容。"
 
 func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool) *server.MCPServer {

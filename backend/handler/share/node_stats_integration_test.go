@@ -122,3 +122,61 @@ func TestIntegrationNodePageViewsCountedOnce(t *testing.T) {
 		t.Fatalf("document whose visits cannot be counted: %+v, %v", node, err)
 	}
 }
+
+// A document opens without its page views when counting them is slow, for
+// readers and in the admin console; they are shown once they are counted.
+func TestIntegrationNodePageViewsSlow(t *testing.T) {
+	env := newAccessEnv(t)
+	doc := env.node["D0"]
+	t.Cleanup(func() { env.db.Where("node_id = ?", doc).Delete(&domain.StatPage{}) })
+	env.showPageViews()
+	env.must(env.db.Create(&domain.StatPage{KBID: env.k0.ID, NodeID: doc, SessionID: uuid.NewString(), Scene: domain.StatPageSceneNodeDetail, CreatedAt: time.Now()}).Error)
+	var counts atomic.Int32
+	counted := make(chan struct{})
+	env.must(env.db.Callback().Query().Before("gorm:query").Register("it:slow_visits", func(tx *gorm.DB) {
+		if tx.Statement.Table == "node_stats" {
+			counts.Add(1)
+			select {
+			case <-counted:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}))
+	opened := func(what string, open func()) {
+		t.Helper()
+		start := time.Now()
+		open()
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s opened after %v", what, took)
+		}
+	}
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			opened("the page", func() {
+				if got := env.pageViews(doc); got != 0 {
+					t.Errorf("%d page views before they are counted", got)
+				}
+			})
+		}()
+	}
+	wg.Wait()
+	opened("the admin page", func() {
+		if node, err := env.nodeUC.GetNodeByKBID(env.ctx, doc, env.k0.ID, "raw"); err != nil || node.ID != doc || node.PV != 0 {
+			t.Errorf("admin page: %+v, %v", node, err)
+		}
+	})
+	close(counted)
+	deadline := time.Now().Add(5 * time.Second)
+	for env.pageViews(doc) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("no page views after they were counted")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := counts.Load(); n != 1 {
+		t.Errorf("counted %d times", n)
+	}
+}

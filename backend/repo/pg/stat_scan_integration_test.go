@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/utils"
@@ -84,6 +85,20 @@ func TestIntegrationStatVisitScan(t *testing.T) {
 	insert(12, other, now)
 	if got := mustRet[*domain.StatRecent](t)(stats.SumRecentVisits(e.ctx, small)); got.PageVisitCount != 0 || !got.Truncated {
 		t.Fatalf("too many visits before the newest ones of all: %+v", got)
+	}
+	// and no more rows than that are fetched, however many there are
+	insert(30, small, now.Add(-3*time.Hour))
+	insert(12, other, now)
+	var most int64
+	must(t, e.db.Callback().Query().After("gorm:query").Register("it:rows_read", func(tx *gorm.DB) {
+		if tx.Statement.Table == "stat_pages" {
+			most = max(most, tx.RowsAffected)
+		}
+	}))
+	got := mustRet[*domain.StatRecent](t)(stats.SumRecentVisits(e.ctx, small))
+	must(t, e.db.Callback().Query().Remove("it:rows_read"))
+	if got.PageVisitCount != 0 || !got.Truncated || most != statVisitSegment+1 {
+		t.Fatalf("one statement fetched %d visits, want %d at most: %+v", most, statVisitSegment+1, got)
 	}
 	// a knowledge base without visits
 	if got := mustRet[*domain.StatRecent](t)(stats.SumRecentVisits(e.ctx, none)); got.PageVisitCount != 0 || got.Truncated {

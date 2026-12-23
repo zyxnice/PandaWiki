@@ -75,6 +75,33 @@ func (s *statShare[T]) entry(key string) *statEntry[T] {
 	return e
 }
 
+// claim waits until the caller may use the entry of key: as it is while it
+// is fresh, otherwise with a free slot to scan for it. The caller calls
+// release when done.
+func (s *statShare[T]) claim(ctx context.Context, giveUp <-chan time.Time, slots chan struct{}, key string) (e *statEntry[T], fresh bool, release func(), err error) {
+	e = s.entry(key)
+	select {
+	case e.busy <- struct{}{}:
+	case <-giveUp:
+		return nil, false, nil, domain.ErrStatBusy
+	case <-ctx.Done():
+		return nil, false, nil, ctx.Err()
+	}
+	if time.Now().Before(e.expires) {
+		return e, true, func() { <-e.busy }, nil
+	}
+	select {
+	case slots <- struct{}{}:
+		return e, false, func() { <-slots; <-e.busy }, nil
+	case <-giveUp:
+		err = domain.ErrStatBusy
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	<-e.busy
+	return nil, false, nil, err
+}
+
 // get returns the result kept for key, or scans. Requests for the same key
 // wait for the one that is scanning. If that one fails, they get its error,
 // which is kept for statFailedAge, instead of scanning one after another;
@@ -84,25 +111,13 @@ func (s *statShare[T]) get(ctx context.Context, slots chan struct{}, key string,
 	var none T
 	wait := time.NewTimer(statScanWait)
 	defer wait.Stop()
-	e := s.entry(key)
-	select {
-	case e.busy <- struct{}{}:
-		defer func() { <-e.busy }()
-	case <-wait.C:
-		return none, domain.ErrStatBusy
-	case <-ctx.Done():
-		return none, ctx.Err()
+	e, fresh, release, err := s.claim(ctx, wait.C, slots, key)
+	if err != nil {
+		return none, err
 	}
-	if time.Now().Before(e.expires) {
+	defer release()
+	if fresh {
 		return e.value, e.err
-	}
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-wait.C:
-		return none, domain.ErrStatBusy
-	case <-ctx.Done():
-		return none, ctx.Err()
 	}
 	value, err := scan(ctx)
 	if err != nil {
@@ -113,6 +128,45 @@ func (s *statShare[T]) get(ctx context.Context, slots chan struct{}, key string,
 	}
 	e.value, e.err, e.expires = value, nil, time.Now().Add(age)
 	return value, nil
+}
+
+// getSoon is get for a figure nobody should have to wait for: after wait at
+// most it gives up with domain.ErrStatBusy. The scan goes on without the
+// request, for limit at most, and what it returns, also an error, is kept
+// for age for the requests to come.
+func (s *statShare[T]) getSoon(ctx context.Context, wait, limit time.Duration, slots chan struct{}, key string, age time.Duration, scan func(context.Context) (T, error)) (T, error) {
+	var none T
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	e, fresh, release, err := s.claim(ctx, timer.C, slots, key)
+	if err != nil {
+		return none, err
+	}
+	if fresh {
+		defer release()
+		return e.value, e.err
+	}
+	type result struct {
+		value T
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer release()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+		defer cancel()
+		value, err := scan(ctx)
+		e.value, e.err, e.expires = value, err, time.Now().Add(age)
+		done <- result{value, err}
+	}()
+	select {
+	case r := <-done:
+		return r.value, r.err
+	case <-timer.C:
+		return none, domain.ErrStatBusy
+	case <-ctx.Done():
+		return none, ctx.Err()
+	}
 }
 
 // recentVisits: the last 24 whole hours and the current one, from the

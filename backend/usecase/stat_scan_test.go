@@ -218,12 +218,85 @@ func TestStatShareFailedScan(t *testing.T) {
 	}
 }
 
+// getSoon does not wait for a slow scan; the scan goes on without its
+// request and later ones get the result.
+func TestStatShareSoon(t *testing.T) {
+	var share statShare[int]
+	slots := make(chan struct{}, 1)
+	const wait = 30 * time.Millisecond
+	var scans atomic.Int32
+	finish := make(chan struct{})
+	soon := func(ctx context.Context, key string, scan func(context.Context) (int, error)) (int, error) {
+		t.Helper()
+		start := time.Now()
+		v, err := share.getSoon(ctx, wait, time.Minute, slots, key, time.Minute, scan)
+		if took := time.Since(start); took > 20*wait {
+			t.Errorf("answered after %v", took)
+		}
+		return v, err
+	}
+	slow := func(ctx context.Context) (int, error) {
+		scans.Add(1)
+		select {
+		case <-finish:
+			return 7, nil
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+	// the first request leaves, too
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, err := soon(ctx, "a", slow); !errors.Is(err, domain.ErrStatBusy) {
+		t.Fatalf("slow scan: %v", err)
+	}
+	cancel()
+	// the same figure, and another one that gets no slot
+	for _, key := range []string{"a", "b"} {
+		if _, err := soon(context.Background(), key, slow); !errors.Is(err, domain.ErrStatBusy) {
+			t.Fatalf("%s while it is scanned: %v", key, err)
+		}
+	}
+	close(finish)
+	deadline := time.Now().Add(5 * time.Second)
+	v, err := soon(context.Background(), "a", slow)
+	for ; err != nil && time.Now().Before(deadline); v, err = soon(context.Background(), "a", slow) {
+		time.Sleep(time.Millisecond)
+	}
+	if v != 7 || err != nil || scans.Load() != 1 {
+		t.Fatalf("after the scan: %d %v, %d scans", v, err, scans.Load())
+	}
+
+	// a scan is given up after the limit; the failure is kept as well, so
+	// that a database that is too slow is not asked again at once
+	var tries atomic.Int32
+	hangs := func(ctx context.Context) (int, error) {
+		tries.Add(1)
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	for range 3 {
+		if _, err := share.getSoon(context.Background(), 5*time.Second, wait, slots, "c", time.Minute, hangs); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("scan over the limit: %v", err)
+		}
+	}
+	if tries.Load() != 1 || len(slots) != 0 {
+		t.Fatalf("%d scans, %d slots in use", tries.Load(), len(slots))
+	}
+	// a scan that is quick is waited for
+	if v, err := soon(context.Background(), "d", func(context.Context) (int, error) { return 3, nil }); v != 3 || err != nil {
+		t.Fatalf("quick scan: %d %v", v, err)
+	}
+}
+
 // Opening documents counts the visits of two of them at once, not more; the
-// next one opens without the number.
+// next one opens without the number, and soon.
 func TestPageViewsSlots(t *testing.T) {
-	old := statScanWait
-	t.Cleanup(func() { statScanWait = old })
-	statScanWait = 20 * time.Millisecond
+	if nodeViewsWait > time.Second {
+		t.Errorf("a document waits up to %v for its page views", nodeViewsWait)
+	}
+	old := nodeViewsWait
+	t.Cleanup(func() { nodeViewsWait = old })
+	nodeViewsWait = 20 * time.Millisecond
 	// without a repository: counting would panic
 	u := NewNodeUsecase(nil, nil, nil, nil, nil, nil, nil, nil, &log.Logger{Logger: slog.Default()}, nil, nil, nil, nil, nil)
 	for range 2 {
@@ -233,8 +306,12 @@ func TestPageViewsSlots(t *testing.T) {
 			t.Fatal("less than two slots")
 		}
 	}
+	start := time.Now()
 	if views := u.pageViews(context.Background(), "kb", "doc"); views != 0 {
 		t.Fatalf("%d page views", views)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("opened after %v", took)
 	}
 }
 

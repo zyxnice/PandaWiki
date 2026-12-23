@@ -333,23 +333,32 @@ func (u *NodeUsecase) fillShareNodeDetail(ctx context.Context, kbID, nodeId, for
 const (
 	nodeViewsAge  = time.Minute
 	nodeViewSlots = 2 // documents counted at the same time in this process
+	// nodeViewsLimit: a count is given up after this long
+	nodeViewsLimit = 10 * time.Second
 )
+
+// nodeViewsWait is how long opening a document waits for its page views (a
+// variable for the tests).
+var nodeViewsWait = 500 * time.Millisecond
 
 // pageViews returns the page views of a document of kbID. Counting reads
 // today's visits of the document, so a popular one is not counted every
 // time it is opened: its readers share one count, up to nodeViewsAge old.
-// The document opens without the number when it cannot be counted.
+// The document opens without the number (0) when it cannot be counted
+// within nodeViewsWait; a slow count goes on for the readers to come.
 func (u *NodeUsecase) pageViews(ctx context.Context, kbID, nodeID string) int64 {
-	views, err := u.views.get(ctx, u.viewSlots, kbID+"/"+nodeID, nodeViewsAge, func(ctx context.Context) (int64, error) {
+	views, _ := u.views.getSoon(ctx, nodeViewsWait, nodeViewsLimit, u.viewSlots, kbID+"/"+nodeID, nodeViewsAge, func(ctx context.Context) (int64, error) {
+		start := time.Now()
 		stats, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, kbID, nodeID)
-		if err != nil {
+		// here, not below: once per count, not per reader
+		if took := time.Since(start); err != nil {
+			u.logger.Error("count page views failed", log.Error(err), log.String("node_id", nodeID), log.Any("took", took.String()))
 			return 0, err
+		} else if took > nodeViewsWait {
+			u.logger.Warn("counting page views is slow, the document was opened without them", log.String("node_id", nodeID), log.Any("took", took.String()))
 		}
 		return stats.PV, nil
 	})
-	if err != nil {
-		u.logger.Error("count page views failed", log.Error(err), log.String("node_id", nodeID))
-	}
 	return views
 }
 

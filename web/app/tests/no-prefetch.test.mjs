@@ -3,9 +3,12 @@
 // next/link loads its page in advance as soon as it is on the screen, which
 // was counted as well: "下一篇" had a visit without being opened. The proxy
 // cannot tell such a request apart (Next removes its headers), so no link of
-// the site may do that.
+// the site may do that. What the browser itself loads in advance
+// (<link rel="prefetch">, e.g. added by an extension) says so and is not
+// counted.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -74,4 +77,57 @@ test('no page is loaded in advance: it would count as a visit', () => {
     ),
     [],
   );
+});
+
+test('a page the browser only loads in advance is no visit, opening it is one', async () => {
+  const { NextRequest, NextResponse } = createRequire(import.meta.url)(
+    'next/server',
+  );
+  let visits = 0;
+  const modules = {
+    'next/server': { NextResponse },
+    uuid: { v4: () => 'session' },
+    './request/ShareApp': {},
+    '@/request/ShareApp': { getShareV1AppWebInfo: async () => ({}) },
+    '@/request/ShareNode': {},
+    '@/request/ShareStat': { postShareV1StatPage: () => (visits += 1) },
+    '@/utils/tree': {},
+    '@/utils': {
+      getBasePath: () => '',
+      parsePathname: pathname => {
+        const [page, id] = pathname.split('/').filter(Boolean);
+        return { page, id };
+      },
+    },
+  };
+  const { outputText } = ts.transpileModule(
+    fs.readFileSync(path.join(src, 'proxy.ts'), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: 'es2022' } },
+  );
+  const mod = { exports: {} };
+  new Function('module', 'exports', 'require', outputText)(
+    mod,
+    mod.exports,
+    name => modules[name],
+  );
+  const visit = async headers => {
+    visits = 0;
+    const response = await mod.exports.proxy(
+      new NextRequest('http://wiki.example.com/node/d3', { headers }),
+    );
+    assert.equal(response.status, 200);
+    return visits;
+  };
+  // the headers of Chrome and Firefox
+  const prefetch = { 'sec-purpose': 'prefetch', 'sec-fetch-dest': 'empty' };
+  assert.equal(await visit({ ...prefetch, 'sec-fetch-mode': 'no-cors' }), 0);
+  // opened or refreshed, opened from a link of the site, or by a browser that
+  // sends none of these
+  const open = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+  assert.equal(await visit(open), 1);
+  assert.equal(await visit({ rsc: '1', 'sec-fetch-mode': 'cors' }), 1);
+  assert.equal(await visit({}), 1);
+  // the browser prepares the page to open it, without asking again then
+  for (const purpose of ['prefetch', 'prefetch;prerender'])
+    assert.equal(await visit({ ...open, 'sec-purpose': purpose }), 1, purpose);
 });

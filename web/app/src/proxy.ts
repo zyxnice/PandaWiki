@@ -49,6 +49,13 @@ const stripBasePath = (pathname: string, basePath: string) => {
   return pathname;
 };
 
+// 浏览器只是预先下载、还没有打开的页面（<link> 的 prefetch，例如扩展加的），真正打开时会
+// 重新请求。浏览器为马上要打开的页面提前发的请求（Sec-Fetch-Mode 是 navigate，例如地址栏
+// 的预渲染）打开时直接使用，不会再请求，所以不算在内，照常计一次访问
+const isPrefetch = (request: NextRequest) =>
+  request.headers.get('sec-purpose')?.startsWith('prefetch') &&
+  request.headers.get('sec-fetch-mode') !== 'navigate';
+
 const homeProxy = async (
   request: NextRequest,
   headers: Record<string, string>,
@@ -77,11 +84,11 @@ const homeProxy = async (
       }
     }
 
-    // 页面上报。预先加载（next/link 默认会做）的请求在这里分不出来：Next 去掉了
-    // 请求头里的 next-router-prefetch，会算成一次访问。所以站内链接都写
-    // prefetch={false}（tests/no-prefetch.test.mjs）
+    // 页面上报。next/link 默认的预先加载在这里分不出来：Next 去掉了请求头里的
+    // next-router-prefetch，会算成一次访问。所以站内链接都写 prefetch={false}
+    // （tests/no-prefetch.test.mjs）
     const pages = Object.keys(StatPage);
-    if (pages.includes(page) || pages.includes(id)) {
+    if ((pages.includes(page) || pages.includes(id)) && !isPrefetch(request)) {
       postShareV1StatPage(
         {
           scene: StatPage[page as keyof typeof StatPage],

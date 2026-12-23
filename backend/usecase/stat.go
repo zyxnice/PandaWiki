@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/jinzhu/copier"
 	"github.com/samber/lo"
@@ -73,6 +74,29 @@ func (u *StatUseCase) ValidateStatDay(statDay consts.StatDay) error {
 	}
 }
 
+// What the statistics call a document without a title to show. The id of a
+// visit is the one in the address the visitor opened, so one that is not
+// among the documents of the knowledge base was deleted, or never was one (a
+// mistyped or foreign link). Which of the two is not known: nothing is kept
+// for good of a deleted document. Its former title is not shown.
+const (
+	statDocGone     = "已删除或不存在的文档"
+	statDocUntitled = "（无标题）"
+)
+
+// statDocName: names are the titles of the existing documents by id
+// (GetNodeNameByNodeIDs).
+func statDocName(names map[string]string, id string) string {
+	name, ok := names[id]
+	switch {
+	case !ok:
+		return statDocGone
+	case strings.TrimSpace(name) == "":
+		return statDocUntitled
+	}
+	return name
+}
+
 func (u *StatUseCase) GetHotPages(ctx context.Context, kbID string, day consts.StatDay) ([]*domain.HotPage, error) {
 	counts, err := u.periodCounts(ctx, kbID, day,
 		func(r *domain.StatRecent) map[string]int64 { return r.Pages },
@@ -86,7 +110,7 @@ func (u *StatUseCase) GetHotPages(ctx context.Context, kbID string, day consts.S
 		return nil, err
 	}
 	return lo.Map(counts, func(c domain.BrowserCount, _ int) *domain.HotPage {
-		return &domain.HotPage{NodeID: c.Name, NodeName: docNames[c.Name], Count: c.Count}
+		return &domain.HotPage{NodeID: c.Name, NodeName: statDocName(docNames, c.Name), Count: c.Count}
 	}), nil
 }
 
@@ -199,7 +223,9 @@ func (u *StatUseCase) GetInstantPages(ctx context.Context, kbID string) ([]*doma
 	for _, page := range pages {
 		switch page.Scene {
 		case domain.StatPageSceneNodeDetail:
-			page.NodeName = docNames[page.NodeID]
+			if page.NodeID != "" { // /node without a document
+				page.NodeName = statDocName(docNames, page.NodeID)
+			}
 		case domain.StatPageSceneWelcome:
 			page.NodeName = "欢迎页"
 		case domain.StatPageSceneChat:

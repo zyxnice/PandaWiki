@@ -4,6 +4,7 @@
 // DevTools protocol on --remote-debugging-pipe.
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -38,8 +39,22 @@ export function findChrome() {
  * @param scripts scripts run one after another in a blank page (like
  *   <script> tags); the value of the last one (a promise is awaited) is
  *   returned and must be JSON-serialisable
+ * @param options.path when given, the page is an empty page at this path of a
+ *   local web server (http://127.0.0.1:port/path) instead of about:blank, so
+ *   relative addresses resolve as on the real site
  */
-export async function evaluateInChrome(chrome, scripts) {
+export async function evaluateInChrome(
+  chrome,
+  scripts,
+  { path: pagePath } = {},
+) {
+  const server =
+    pagePath &&
+    http.createServer((_, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><head></head><body></body></html>');
+    });
+  if (server) await new Promise(r => server.listen(0, '127.0.0.1', r));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-chrome-'));
   const args = [
     '--headless=new',
@@ -65,12 +80,14 @@ export async function evaluateInChrome(chrome, scripts) {
   const pending = new Map();
   let nextId = 0;
   let buffer = '';
+  let onLoad = null;
   browser.stdio[4].on('data', chunk => {
     buffer += chunk;
     let end;
     while ((end = buffer.indexOf('\0')) !== -1) {
       const message = JSON.parse(buffer.slice(0, end));
       buffer = buffer.slice(end + 1);
+      if (message.method === 'Page.loadEventFired') onLoad?.();
       const waiter = pending.get(message.id);
       if (!waiter) continue;
       pending.delete(message.id);
@@ -102,6 +119,16 @@ export async function evaluateInChrome(chrome, scripts) {
       targetId,
       flatten: true,
     });
+    if (server) {
+      await send('Page.enable', {}, sessionId);
+      const loaded = new Promise(r => (onLoad = r));
+      await send(
+        'Page.navigate',
+        { url: `http://127.0.0.1:${server.address().port}${pagePath}` },
+        sessionId,
+      );
+      await Promise.race([loaded, exited]);
+    }
     let value;
     for (const expression of scripts) {
       const { result, exceptionDetails } = await send(
@@ -118,6 +145,8 @@ export async function evaluateInChrome(chrome, scripts) {
     return value;
   } finally {
     clearTimeout(timer);
+    server?.closeAllConnections();
+    server?.close();
     await send('Browser.close').catch(() => {});
     // the profile can only be removed once Chrome has stopped writing to it
     const stop = setTimeout(() => browser.kill('SIGKILL'), 5000);

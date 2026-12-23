@@ -146,11 +146,17 @@ var (
 	ErrAPITokenInvalidName = errors.New("名称须为 1 到 64 个字")
 )
 
+// CtxAuthInfo is who sent a request, as the middleware in front found out.
 type CtxAuthInfo struct {
+	// IsToken: an API token or a personal MCP token, not a login
 	IsToken    bool
 	Permission consts.UserKBPermission
-	UserId     string
-	KBId       string
+	// UserId: the account, for a token its creator
+	UserId string
+	// KBId, TokenID: of tokens only; which knowledge base it is for, and
+	// which one of its creator's tokens it is (APIToken.ID, MCPToken.ID)
+	KBId    string
+	TokenID string
 }
 
 type contextKey string

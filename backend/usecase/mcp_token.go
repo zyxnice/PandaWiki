@@ -137,7 +137,7 @@ func (u *MCPTokenUsecase) Create(ctx context.Context, userID string, req *domain
 	if err != nil {
 		return nil, fmt.Errorf("get knowledge base: %w", err)
 	}
-	if ok, err := u.perms.ValidateKBPerm(req.KBID, userID, req.Permission); err != nil || !ok {
+	if ok, err := u.MayCreate(userID, req); err != nil || !ok {
 		u.logger.Info("mcp token refused: permission above the creator's", log.String("user_id", userID),
 			log.String("kb_id", req.KBID), log.String("permission", string(req.Permission)), log.Any("error", err))
 		return nil, domain.ErrMCPTokenPermission
@@ -169,6 +169,12 @@ func (u *MCPTokenUsecase) Create(ctx context.Context, userID string, req *domain
 		MCPTokenListItem: domain.MCPTokenListItem{MCPToken: *t, KBName: kb.Name, Status: domain.MCPTokenStatusActive},
 		Token:            token,
 	}, nil
+}
+
+// MayCreate tells whether userID has the permission req asks for on the
+// knowledge base now: a token cannot have more than its creator.
+func (u *MCPTokenUsecase) MayCreate(userID string, req *domain.MCPTokenCreateReq) (bool, error) {
+	return u.perms.ValidateKBPerm(req.KBID, userID, req.Permission)
 }
 
 func (u *MCPTokenUsecase) withStatus(items []*domain.MCPTokenListItem) []*domain.MCPTokenListItem {

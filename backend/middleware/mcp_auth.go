@@ -81,6 +81,7 @@ func (m *JWTMiddleware) AuthorizeMCP(next echo.HandlerFunc) echo.HandlerFunc {
 			Permission: tok.Permission,
 			UserId:     tok.UserID,
 			KBId:       tok.KBID,
+			TokenID:    tok.ID,
 		})
 		ctx = context.WithValue(ctx, domain.CtxMCPAuthInfoKey, &domain.MCPAuthInfo{
 			TokenID:    tok.ID,

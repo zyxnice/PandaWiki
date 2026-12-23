@@ -876,6 +876,7 @@ export interface DomainHotBrowser {
 export interface DomainHotPage {
   count?: number;
   node_id?: string;
+  /** 文档标题；文档已删除或不存在、没有标题时是说明文字 */
   node_name?: string;
   scene?: DomainStatPageScene;
 }

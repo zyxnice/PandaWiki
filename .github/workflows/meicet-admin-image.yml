@@ -65,9 +65,9 @@ jobs:
       - name: Lint changed admin files
         working-directory: web/admin
         run: |
-          files="src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx src/App.tsx src/request/httpError.ts src/request/license.ts src/components/Sidebar/AuthTypeModal.tsx src/pages/document/editor/history/index.tsx src/components/VersionDiff/index.tsx"
+          files="src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx src/App.tsx src/request/httpError.ts src/components/VersionMask/index.tsx src/components/Sidebar/Version.tsx src/components/Sidebar/AuthTypeModal.tsx src/pages/document/editor/history/index.tsx src/components/VersionDiff/index.tsx src/request/writeGuard.ts src/components/Drag/DragTree/TreeItem.tsx src/components/Drag/DragTree/sentRows.ts tests/pages/doc-create.tsx src/api/request.ts src/components/SourceFallback/index.tsx src/utils/index.ts src/pages/document/editor/edit/index.tsx tests/pages/editor-fallback.tsx tests/pages/editor-fallback-setup.ts tests/pages/markdown-compat.tsx tests/pages/markdown-editor.tsx tests/pages/version-diff.tsx tests/pages/version-diff-cases.ts"
           pnpm exec eslint $files
-          pnpm exec prettier --check $files tests/*.mjs
+          pnpm exec prettier --check $files tests/*.mjs tests/markdown-compat/*.mjs
 
       - name: Test request error toasts
         working-directory: web/admin

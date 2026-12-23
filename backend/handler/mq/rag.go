@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
@@ -44,6 +46,12 @@ func NewRAGMQHandler(consumer mq.MQConsumer, logger *log.Logger, rag rag.RAGServ
 	return h, nil
 }
 
+// HandleNodeContentVectorRequest handles one task of the vector queue. An
+// error brings the message back a minute later, up to four times, and until
+// then no other message is handled, of whatever knowledge base. So a message
+// whose knowledge base or document has been deleted meanwhile is done (nil):
+// it cannot succeed anymore. Only gorm.ErrRecordNotFound says so; any other
+// error, such as a database that does not answer, is returned to try again.
 func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg types.Message) error {
 	var request domain.NodeReleaseVectorRequest
 	err := json.Unmarshal(msg.GetData(), &request)
@@ -65,9 +73,13 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 	case "upsert":
 		h.logger.Debug("upsert node content vector request", "request", request)
 		nodeRelease, err := h.nodeRepo.GetNodeReleaseWithDirPathByID(ctx, request.NodeReleaseID)
-		if err != nil {
-			h.logger.Error("get node content by ids failed", log.Error(err))
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			h.logger.Info("node release is deleted, skip upsert", log.String("node_release_id", request.NodeReleaseID))
 			return nil
+		}
+		if err != nil {
+			h.logger.Error("get node release failed", log.String("node_release_id", request.NodeReleaseID), log.Error(err))
+			return err
 		}
 		if nodeRelease.Type == domain.NodeTypeFolder {
 			h.logger.Info("node is folder, skip upsert", log.Any("node_release_id", request.NodeReleaseID))
@@ -99,13 +111,22 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 				log.String("dedupe_key", dedupeKey))
 			return nil
 		}
+		// the versions of a deleted knowledge base are still there
 		kb, err := h.kbRepo.GetKnowledgeBaseByID(ctx, request.KBID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			h.logger.Info("kb is deleted, skip upsert", log.String("kb_id", request.KBID), log.String("node_release_id", request.NodeReleaseID))
+			return nil
+		}
 		if err != nil {
 			h.logger.Error("get kb failed", log.Error(err), log.String("kb_id", request.KBID))
 			return err
 		}
 
 		groupIds, err := h.nodeRepo.GetNodeAuthGroupIdsByNodeId(ctx, nodeRelease.NodeID, consts.NodePermNameAnswerable)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			h.logger.Info("node is deleted, skip upsert", log.String("node_id", nodeRelease.NodeID), log.String("node_release_id", request.NodeReleaseID))
+			return nil
+		}
 		if err != nil {
 			h.logger.Error("get groupIds failed", log.Error(err), log.String("kb_id", request.KBID))
 			return err
@@ -177,6 +198,10 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 	case "delete":
 		h.logger.Info("delete node content vector request", log.Any("request", request))
 		kb, err := h.kbRepo.GetKnowledgeBaseByID(ctx, request.KBID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			h.logger.Info("kb is deleted, skip delete", log.String("kb_id", request.KBID), log.String("doc_id", request.DocID))
+			return nil
+		}
 		if err != nil {
 			h.logger.Error("get kb failed", log.Error(err))
 			return err
@@ -189,9 +214,13 @@ func (h *RAGMQHandler) HandleNodeContentVectorRequest(ctx context.Context, msg t
 	case "summary":
 		h.logger.Info("summary node content vector request", log.Any("request", request))
 		node, err := h.nodeRepo.GetNodeByID(ctx, request.NodeID)
-		if err != nil {
-			h.logger.Error("get node by id failed", log.Error(err))
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			h.logger.Info("node is deleted, skip summary", log.String("node_id", request.NodeID))
 			return nil
+		}
+		if err != nil {
+			h.logger.Error("get node by id failed", log.String("node_id", request.NodeID), log.Error(err))
+			return err
 		}
 		// the node id comes from the summary request: never summarize a
 		// node of another knowledge base
@@ -300,6 +329,10 @@ func (h *RAGMQHandler) syncDocumentGroupIDs(ctx context.Context, request domain.
 				log.String("doc_id", docID))
 		}
 		groupIDs, err = h.nodeRepo.GetNodeAuthGroupIdsByNodeId(ctx, nodeID, consts.NodePermNameAnswerable)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			h.logger.Info("node is deleted, skip group update", log.String("node_id", nodeID))
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("get current node group ids failed: %w", err)
 		}
@@ -310,6 +343,10 @@ func (h *RAGMQHandler) syncDocumentGroupIDs(ctx context.Context, request domain.
 		return nil
 	}
 	kb, err := h.kbRepo.GetKnowledgeBaseByID(ctx, request.KBID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		h.logger.Info("kb is deleted, skip group update", log.String("kb_id", request.KBID), log.String("doc_id", docID))
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("get kb failed: %w", err)
 	}

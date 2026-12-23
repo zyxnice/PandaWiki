@@ -165,6 +165,9 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
           </Button>
         )}
       </Stack>
+      <Box sx={{ fontSize: 12, lineHeight: '20px', color: 'text.tertiary' }}>
+        开启后，每个部门对应一个用户组，组名和成员跟随企业微信更新，不能在这里手工改；手工建的用户组和里面的成员不受影响。关闭后，同步来的用户组会马上清空成员并停用，只授权给它们的文档访客就看不到了；授权记录会保留，再次开启并同步后恢复。
+      </Box>
       {!available && (
         <Alert severity='info'>
           {enabled

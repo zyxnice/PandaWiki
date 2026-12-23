@@ -1,5 +1,6 @@
 import { ITreeItem } from '@/api';
 import { type DragTreeHandle } from '@/components/Drag/DragTree';
+import { checkSentRows } from '@/components/Drag/DragTree/sentRows';
 import AddDocByType from '@/pages/document/component/AddDocByType';
 import DocDelete from '@/pages/document/component/DocDelete';
 import DocPropertiesModal from '@/pages/document/component/DocPropertiesModal';
@@ -72,6 +73,7 @@ const DocListModals = ({
       data={opraData}
       onDeleted={ids => {
         setData(prev => removeDeep(prev, new Set(ids)));
+        checkSentRows(ids);
         refresh();
       }}
     />

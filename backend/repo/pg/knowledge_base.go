@@ -38,24 +38,12 @@ type KnowledgeBaseRepository struct {
 }
 
 func NewKnowledgeBaseRepository(db *pg.DB, config *config.Config, logger *log.Logger, rag rag.RAGService) *KnowledgeBaseRepository {
-	r := &KnowledgeBaseRepository{
+	return &KnowledgeBaseRepository{
 		db:     db,
 		config: config,
 		logger: logger.WithModule("repo.pg.knowledge_base"),
 		rag:    rag,
 	}
-	ctx := context.Background()
-	kbList, err := r.GetKnowledgeBaseList(ctx)
-	if err != nil {
-		r.logger.Error("failed to get knowledge base list", "error", err)
-		return r
-	}
-	if len(kbList) > 0 {
-		if err := r.SyncKBAccessSettingsToCaddy(ctx, kbList); err != nil {
-			r.logger.Error("failed to sync kb access settings to caddy", "error", err)
-		}
-	}
-	return r
 }
 
 func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Context, kbList []*domain.KnowledgeBaseListItem) error {
@@ -189,6 +177,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 										"upstreams": []map[string]any{
 											{"dial": api},
 										},
+										"headers":        proxyMarkHeaders(""),
 										"flush_interval": -1,
 										"transport": map[string]any{
 											"protocol":      "http",
@@ -218,6 +207,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 										"upstreams": []map[string]any{
 											{"dial": api},
 										},
+										"headers": proxyMarkHeaders(""),
 									},
 								},
 							},
@@ -261,6 +251,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 														"upstreams": []map[string]any{
 															{"dial": staticFile},
 														},
+														"headers":        proxyMarkHeaders(""),
 														"flush_interval": -1,
 														"transport": map[string]any{
 															"protocol":      "http",
@@ -271,6 +262,27 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 												},
 											},
 										},
+									},
+								},
+							},
+							// what the front end passes on to the api
+							{
+								"match": []map[string]any{proxyMarkMatcher(kb.AccessSettings.BaseURL)},
+								"handle": []map[string]any{
+									{
+										"handler": "headers",
+										"request": map[string]any{
+											"set": map[string][]any{
+												"X-KB-ID": {kb.ID},
+											},
+										},
+									},
+									{
+										"handler": "reverse_proxy",
+										"upstreams": []map[string]any{
+											{"dial": app},
+										},
+										"headers": proxyMarkHeaders(r.config.HTTP.ProxyMark),
 									},
 								},
 							},
@@ -289,6 +301,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 										"upstreams": []map[string]any{
 											{"dial": app},
 										},
+										"headers": frontEndOnlyHeaders(r.config.HTTP.ProxyMark),
 									},
 								},
 							},
@@ -330,7 +343,8 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 		}
 	}
 	config := map[string]any{
-		"apps": apps,
+		"apps":    apps,
+		"logging": caddyLogging(),
 	}
 	newBody, _ := json.Marshal(config)
 	tr := &http.Transport{
@@ -353,7 +367,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		r.logger.Error("failed to update caddy config", "error", string(body))
+		r.logger.Error("failed to update caddy config", "error", r.hideProxyMark(string(body)))
 		return domain.ErrSyncCaddyConfigFailed
 	}
 	return nil
@@ -689,17 +703,37 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 
 // CreateKBRelease creates a release with every published node and all navs.
 func (r *KnowledgeBaseRepository) CreateKBRelease(ctx context.Context, release *domain.KBRelease) error {
-	return r.CreateKBReleaseWithNavs(ctx, release, nil)
+	_, err := r.PublishRelease(ctx, release, nil, nil)
+	return err
 }
 
-// CreateKBReleaseWithNavs creates a release with every published node and
-// the navs of domain.PlanNavRelease (ticked nil = all as they are now).
-func (r *KnowledgeBaseRepository) CreateKBReleaseWithNavs(ctx context.Context, release *domain.KBRelease, ticked []string) error {
+// PublishRelease publishes the drafts of nodeIDs and creates a release with
+// every published node and the navs of domain.PlanNavRelease (ticked nil =
+// all as they are now, else they must pass checkReleaseNavsTx). It returns
+// the ids of the new node versions, for the caller to have them indexed.
+//
+// It is one transaction: a version that no release has would still be
+// indexed, and search and answers would show what the site does not.
+func (r *KnowledgeBaseRepository) PublishRelease(ctx context.Context, release *domain.KBRelease, ticked, nodeIDs []string) ([]string, error) {
+	var versionIDs []string
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// one release at a time: what stays as it is comes from the previous
-		// one, which must be the one this release follows
+		// one, which must be the one this release follows; and no node moves
+		// to another nav once the navs are checked
 		if err := lockNodeTreeTx(tx, release.KBID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+		if ticked != nil {
+			if err := checkReleaseNavsTx(tx, release.KBID, ticked, nodeIDs); err != nil {
+				return err
+			}
+		}
+		if len(nodeIDs) > 0 {
+			var err error
+			versionIDs, err = createNodeReleasesTx(tx, release.KBID, release.PublisherId, nodeIDs)
+			if err != nil {
+				return fmt.Errorf("publish nodes: %w", err)
+			}
 		}
 		prev, prevNavs, err := latestReleaseTx(tx, release.KBID)
 		if err != nil {
@@ -809,9 +843,9 @@ func (r *KnowledgeBaseRepository) CreateKBReleaseWithNavs(ctx context.Context, r
 
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return versionIDs, nil
 }
 
 func (r *KnowledgeBaseRepository) GetKBReleaseList(ctx context.Context, kbID string, offset, limit int) (int64, []domain.KBReleaseListItemResp, error) {

@@ -544,6 +544,8 @@ const AiQaContent: React.FC<{
 
   const onSearch = (q: string, reset: boolean = false) => {
     if (loading || (!q.trim() && uploadedImages.length === 0)) return;
+    // at once, not in chatAnswer: a second click may come before the timeout
+    setLoading(true);
     setShouldAutoScroll(true); // 开始新搜索时，重置为自动滚动
     const newConversation = reset
       ? []

@@ -63,6 +63,13 @@ func NewCronHandler(logger *log.Logger, statRepo *pg.StatRepository, nodeRepo *p
 	}
 	h.logger.Info("add cron job", log.String("cron_id", "sync_rag_node_status"))
 
+	// 每10分钟把已经发布、但没能发给向量化队列的文档版本补发一次
+	if _, err := cron.AddFunc("5-59/10 * * * *", h.RequeueUnsentVersions); err != nil {
+		h.logger.Error("failed to add cron job for requeueing unsent versions", log.Error(err))
+		return nil, err
+	}
+	h.logger.Info("add cron job", log.String("cron_id", "requeue_unsent_versions"))
+
 	// 每天2点执行清理30天前的node_release_backup数据
 	if _, err := cron.AddFunc("0 2 * * *", h.CleanupOldNodeReleaseBackups); err != nil {
 		h.logger.Error("failed to add cron job for cleaning up old node release backups", log.Error(err))
@@ -129,6 +136,17 @@ func (h *CronHandler) SyncRagNodeStatus() {
 		return
 	}
 	h.logger.Info("sync rag node status successful")
+}
+
+func (h *CronHandler) RequeueUnsentVersions() {
+	n, err := h.nodeUseCase.RequeueUnsentVersions(context.Background())
+	if err != nil {
+		h.logger.Error("requeue unsent versions failed", log.Int("sent", n), log.Error(err))
+		return
+	}
+	if n > 0 {
+		h.logger.Warn("released documents had not been sent to the retrieval index, sent now", log.Int("documents", n))
+	}
 }
 
 func (h *CronHandler) CleanupOldNodeReleaseBackups() {

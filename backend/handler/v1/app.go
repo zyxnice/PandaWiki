@@ -126,6 +126,10 @@ func (h *AppHandler) UpdateApp(c echo.Context) error {
 		if errors.Is(err, domain.ErrOpenAIBotKeyMissing) || errors.Is(err, domain.ErrOpenAIBotKeyReadonly) {
 			return h.NewResponseWithError(c, err.Error(), nil)
 		}
+		var refused *domain.QASettingError
+		if errors.As(err, &refused) {
+			return h.NewResponseWithError(c, refused.Message, nil)
+		}
 		// not the settings themselves: they hold bot secrets
 		h.logger.Error("UpdateApp", log.String("app_id", id), log.String("kb_id", appRequest.KbID), log.Error(err))
 		return h.NewResponseWithErrCode(c, domain.ErrCodePermissionDenied)

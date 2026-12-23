@@ -1138,7 +1138,9 @@ func (r *NodeRepository) nodeReleaseParents(ctx context.Context, kbID string, id
 			Where("kb_release_node_releases.kb_id = ?", kbID).
 			Where("kb_release_node_releases.release_id = ?", kbRelease.ID)
 		if chunk != nil {
-			q = q.Where("kb_release_node_releases.node_id IN ?", chunk)
+			// not kb_release_node_releases.node_id: by that index MySQL
+			// reads the rows of these nodes in all releases ever made
+			q = q.Where("node_releases.node_id IN ?", chunk)
 		}
 		if err := q.Select("node_releases.node_id AS id, node_releases.parent_id, nodes.permissions").
 			Find(&rows).Error; err != nil {
@@ -1408,60 +1410,73 @@ func (r *NodeRepository) TraverseNodesByCursor(ctx context.Context, callback fun
 	return nil
 }
 
-// CreateNodeReleases create node releases
+// CreateNodeReleases creates a version of each of nodeIDs that is in no
+// release yet, and thus not on the site. To publish documents use
+// KnowledgeBaseRepository.PublishRelease.
 func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId string, nodeIDs []string) ([]string, error) {
-	releaseIDs := make([]string, 0)
-	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Take the tree lock first, like moves and permission changes. They
-		// update document rows in an order of their own (a moved node,
-		// then what inherits from it); a release locking its rows in id
-		// order without this lock could hold one of them and wait for
-		// another, a deadlock that fails one of the two.
-		if err := lockNodeTreeTx(tx, kbID); err != nil {
-			return err
-		}
-		// update node status to published and return node ids
-		var updatedNodes []*domain.Node
-		if err := tx.Model(&domain.Node{}).
-			Where("kb_id = ?", kbID).
-			Where("id IN ?", nodeIDs).
-			Update("status", domain.NodeStatusPublished).
-			Find(&updatedNodes).Error; err != nil {
-			return err
-		}
-		if len(updatedNodes) == 0 {
-			return nil
-		}
-		nodeReleases := make([]*domain.NodeRelease, len(updatedNodes))
-		for i, updatedNode := range updatedNodes {
-			// who wrote the draft is about the draft, not its published copy
-			meta := updatedNode.Meta
-			meta.NodeDraftStamp = domain.NodeDraftStamp{}
-			// create node release
-			nodeRelease := &domain.NodeRelease{
-				ID:          uuid.New().String(),
-				KBID:        kbID,
-				PublisherId: userId,
-				EditorId:    updatedNode.EditorId,
-				NodeID:      updatedNode.ID,
-				Type:        updatedNode.Type,
-				Name:        updatedNode.Name,
-				Meta:        meta,
-				Content:     updatedNode.Content,
-				ParentID:    updatedNode.ParentID,
-				Position:    updatedNode.Position,
-				CreatedAt:   updatedNode.CreatedAt,
-				UpdatedAt:   time.Now(),
-			}
-			nodeReleases[i] = nodeRelease
-			releaseIDs = append(releaseIDs, nodeRelease.ID)
-		}
-
-		if err := tx.CreateInBatches(&nodeReleases, 100).Error; err != nil {
-			return err
-		}
-		return saveReleaseFilesTx(tx, kbID, nodeReleases)
+	var releaseIDs []string
+	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		releaseIDs, err = createNodeReleasesTx(tx, kbID, userId, nodeIDs)
+		return err
 	}); err != nil {
+		return nil, err
+	}
+	return releaseIDs, nil
+}
+
+// createNodeReleasesTx makes the drafts of nodeIDs published versions and
+// returns the ids of these versions.
+func createNodeReleasesTx(tx *gorm.DB, kbID, userId string, nodeIDs []string) ([]string, error) {
+	releaseIDs := make([]string, 0)
+	// Take the tree lock first, like moves and permission changes. They
+	// update document rows in an order of their own (a moved node,
+	// then what inherits from it); a release locking its rows in id
+	// order without this lock could hold one of them and wait for
+	// another, a deadlock that fails one of the two.
+	if err := lockNodeTreeTx(tx, kbID); err != nil {
+		return nil, err
+	}
+	// update node status to published and return node ids
+	var updatedNodes []*domain.Node
+	if err := tx.Model(&domain.Node{}).
+		Where("kb_id = ?", kbID).
+		Where("id IN ?", nodeIDs).
+		Update("status", domain.NodeStatusPublished).
+		Find(&updatedNodes).Error; err != nil {
+		return nil, err
+	}
+	if len(updatedNodes) == 0 {
+		return releaseIDs, nil
+	}
+	nodeReleases := make([]*domain.NodeRelease, len(updatedNodes))
+	for i, updatedNode := range updatedNodes {
+		// who wrote the draft is about the draft, not its published copy
+		meta := updatedNode.Meta
+		meta.NodeDraftStamp = domain.NodeDraftStamp{}
+		// create node release
+		nodeRelease := &domain.NodeRelease{
+			ID:          uuid.New().String(),
+			KBID:        kbID,
+			PublisherId: userId,
+			EditorId:    updatedNode.EditorId,
+			NodeID:      updatedNode.ID,
+			Type:        updatedNode.Type,
+			Name:        updatedNode.Name,
+			Meta:        meta,
+			Content:     updatedNode.Content,
+			ParentID:    updatedNode.ParentID,
+			Position:    updatedNode.Position,
+			CreatedAt:   updatedNode.CreatedAt,
+			UpdatedAt:   time.Now(),
+		}
+		nodeReleases[i] = nodeRelease
+		releaseIDs = append(releaseIDs, nodeRelease.ID)
+	}
+
+	if err := tx.CreateInBatches(&nodeReleases, 100).Error; err != nil {
+		return nil, err
+	}
+	if err := saveReleaseFilesTx(tx, kbID, nodeReleases); err != nil {
 		return nil, err
 	}
 	return releaseIDs, nil

@@ -181,22 +181,13 @@ const CardKB = () => {
                   </MenuItem>
                 </Select>
 
-                <Tooltip
-                  title={
-                    it.role === 'admin'
-                      ? '超级管理员不可被修改权限'
-                      : '专业版可用'
-                  }
-                  placement='top'
-                  arrow
-                >
+                <Tooltip title='超级管理员不可被修改权限' placement='top' arrow>
                   <InfoIcon
                     sx={{
                       color: 'text.secondary',
                       fontSize: 14,
                       ml: 1,
-                      visibility:
-                        !isPro || it.role === 'admin' ? 'visible' : 'hidden',
+                      visibility: it.role === 'admin' ? 'visible' : 'hidden',
                     }}
                   />
                 </Tooltip>

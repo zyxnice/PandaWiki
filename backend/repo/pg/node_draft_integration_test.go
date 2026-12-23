@@ -386,6 +386,46 @@ func TestIntegrationNodeDraftSnapshotPolicy(t *testing.T) {
 	}
 }
 
+// Who wrote in a document, once somebody else has written in it as well.
+func TestIntegrationNodeDraftWroteEarlier(t *testing.T) {
+	f := newDraftFixture(t)
+	ctx := context.Background()
+	create := func(content string) (id, version string) {
+		t.Helper()
+		id, err := f.repo.Create(ctx, &domain.CreateNodeReq{KBID: f.kb, NavId: f.nav, Type: domain.NodeTypeDocument, Name: "d", Content: content, MaxNode: 1000, Source: domain.NodeDraftSourceAdmin}, f.userA)
+		must(t, err)
+		return id, domain.NodeDraftVersion("d", content, "")
+	}
+	write := func(id, content, user string) {
+		t.Helper()
+		_, err := f.save(t, id, content, user, nil)
+		must(t, err)
+	}
+	want := func(what, kb, id, created, user string, want bool) {
+		t.Helper()
+		if got, err := f.repo.WroteEarlierDraft(ctx, kb, id, user, created); err != nil || got != want {
+			t.Errorf("%s: %v (%v), want %v", what, got, err, want)
+		}
+	}
+
+	d, v := create("")
+	want("nobody wrote", f.kb, d, v, f.userA, false)
+	write(d, "a", f.userA)
+	write(d, "b", f.userB)
+	want("A wrote in the empty document, then B", f.kb, d, v, f.userA, true)
+	want("another knowledge base", newTreeKB(t, f.db), d, v, f.userA, false)
+
+	d, v = create("imported")
+	write(d, "b", f.userB)
+	want("only B wrote, A's import was replaced", f.kb, d, v, f.userA, false)
+	want("B replaced it", f.kb, d, v, f.userB, true)
+	write(d, "a", f.userA)
+	write(d, "b", f.userB)
+	want("A wrote between two edits of B", f.kb, d, v, f.userA, true)
+	other, v := create("imported")
+	want("another document", f.kb, other, v, f.userA, false)
+}
+
 func TestIntegrationNodeDraftSnapshotRetention(t *testing.T) {
 	f := newDraftFixture(t)
 	fake := func(nodeID string, n int, size int64, at time.Time) []int64 {

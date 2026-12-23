@@ -1,5 +1,7 @@
 import { postApiV1KnowledgeBaseRelease } from '@/request/KnowledgeBase';
 import { ConstsUserRole } from '@/request/types';
+import { isOutcomeUnknown } from '@/request/writeGuard';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { useAppDispatch, useAppSelector } from '@/store';
 import {
   setIsCreateWikiModalOpen,
@@ -40,13 +42,14 @@ const CreateWikiModal = () => {
   const [open, setOpen] = useState(false);
   const [activeStep, setActiveStep] = useState(0);
   const [nodeIds, setNodeIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
   const Step1ModelRef = useRef<{ onSubmit: () => Promise<void> }>(null);
   const step2ConfigRef = useRef<{ onSubmit: () => Promise<void> }>(null);
   const step3ImportRef = useRef<{
     onSubmit: () => Promise<Record<'id', string>[]>;
   }>(null);
   const step6DecorateRef = useRef<{ onSubmit: () => Promise<void> }>(null);
+  // the same for every try, or each would create a release
+  const releaseTagRef = useRef('');
 
   const onCancel = () => {
     dispatch(setKbC(false));
@@ -57,68 +60,39 @@ const CreateWikiModal = () => {
   };
 
   const onPublish = () => {
+    releaseTagRef.current ||= `${dayjs().format('YYYYMMDD')}-${Math.random().toString(36).substring(2, 8)}`;
     return postApiV1KnowledgeBaseRelease({
       kb_id,
       message: '创建 Wiki 站点',
-      tag: `${dayjs().format('YYYYMMDD')}-${Math.random().toString(36).substring(2, 8)}`,
+      tag: releaseTagRef.current,
       node_ids: nodeIds,
     });
   };
 
-  const handleNext = () => {
+  // resolves once the current step is done and the next one is shown
+  const next = async () => {
     if (activeStep === 0) {
-      setLoading(true);
-      Step1ModelRef.current
-        ?.onSubmit?.()
-        .then(() => {
-          setActiveStep(prev => prev + 1);
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      await Step1ModelRef.current?.onSubmit?.();
     } else if (activeStep === 1) {
-      setLoading(true);
-      step2ConfigRef.current
-        ?.onSubmit?.()
-        .then(() => {
-          setActiveStep(prev => prev + 1);
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      await step2ConfigRef.current?.onSubmit?.();
     } else if (activeStep === 2) {
-      setLoading(true);
-      step3ImportRef.current
-        ?.onSubmit?.()
-        .then(res => {
-          setNodeIds(res.map(item => item.id));
-          setActiveStep(prev => prev + 1);
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      const nodes = await step3ImportRef.current?.onSubmit?.();
+      setNodeIds((nodes || []).map(item => item.id));
     } else if (activeStep === 3) {
-      setLoading(true);
-      onPublish().finally(() => {
-        setActiveStep(prev => prev + 1);
-        setLoading(false);
+      // a failed release can be repeated on the release page; if it may have
+      // been created, the user was asked to click again: here
+      await onPublish().catch(error => {
+        if (isOutcomeUnknown(error)) throw error;
       });
-    } else if (activeStep === 4) {
-      setActiveStep(prev => prev + 1);
     } else if (activeStep === 5) {
-      setLoading(true);
-      step6DecorateRef.current
-        ?.onSubmit?.()
-        .then(() => {
-          setActiveStep(prev => prev + 1);
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      await step6DecorateRef.current?.onSubmit?.();
     } else if (activeStep === 6) {
       onCancel();
+      return;
     }
+    setActiveStep(prev => prev + 1);
   };
+  const [submitting, handleNext] = useSubmitOnce(next, open);
 
   const handleBack = () => {
     if (activeStep > 0) {
@@ -152,6 +126,7 @@ const CreateWikiModal = () => {
       setTimeout(() => {
         setNodeIds([]);
         setActiveStep(0);
+        releaseTagRef.current = '';
       }, 300);
     }
     dispatch(setIsCreateWikiModalOpen(open));
@@ -175,14 +150,15 @@ const CreateWikiModal = () => {
   return (
     <Modal
       open={open}
-      onCancel={onCancel}
+      // closed and opened again, it could be submitted a second time
+      onCancel={() => !submitting && onCancel()}
       title='创建 Wiki 站点'
       width={880}
       closable={activeStep === 1 && (kbList || []).length > 0}
       showCancel={false}
       okText={activeStep === steps.length - 1 ? '关闭' : '下一步'}
       // cancelText='上一步'
-      okButtonProps={{ loading }}
+      okButtonProps={{ loading: submitting }}
       onOk={handleNext}
       keyboard={activeStep === 1 && (kbList || []).length > 0}
     >

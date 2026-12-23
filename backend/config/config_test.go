@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ func TestOverrideWithEnv(t *testing.T) {
 		"S3_ACCESS_KEY":                "ak",
 		"S3_SECRET_KEY":                "sk",
 		"S3_REGION":                    "cn-hangzhou",
-		"S3_BUCKET":                    "meiquc-wiki",
+		"S3_BUCKET":                    "example-wiki",
 		"S3_USE_SSL":                   "true",
 		"S3_BUCKET_LOOKUP":             "dns",
 		"S3_EXTERNAL":                  "1",
@@ -82,7 +83,7 @@ func TestOverrideWithEnv(t *testing.T) {
 	}
 	want := S3Config{
 		Endpoint: "oss-cn-hangzhou-internal.aliyuncs.com", AccessKey: "ak", SecretKey: "sk",
-		Region: "cn-hangzhou", Bucket: "meiquc-wiki", UseSSL: true, BucketLookup: "dns",
+		Region: "cn-hangzhou", Bucket: "example-wiki", UseSSL: true, BucketLookup: "dns",
 		External: true, InternalBaseURL: "http://panda-wiki-api:8000", SendContentMD5: true,
 	}
 	if !reflect.DeepEqual(c.S3, want) {
@@ -125,7 +126,7 @@ func TestNewConfigDefaults(t *testing.T) {
 }
 
 func TestOverrideWithEnvRejectsMalformedBool(t *testing.T) {
-	for _, key := range []string{"S3_EXTERNAL", "S3_USE_SSL", "S3_ALLOW_PUBLIC_POLICY", "S3_SEND_CONTENT_MD5", "TELEMETRY_ENABLED"} {
+	for _, key := range []string{"S3_EXTERNAL", "S3_USE_SSL", "S3_ALLOW_PUBLIC_POLICY", "S3_SEND_CONTENT_MD5", "TELEMETRY_ENABLED", "PROXY_MARK_ENABLED"} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, "yes")
 			if err := overrideWithEnv(&Config{}); err == nil || !strings.Contains(err.Error(), key) {
@@ -153,5 +154,37 @@ func TestNewConfigFailsOnMalformedBool(t *testing.T) {
 	t.Setenv("S3_EXTERNAL", "ture")
 	if _, err := NewConfig(); err == nil {
 		t.Fatal("NewConfig should fail on S3_EXTERNAL=ture")
+	}
+}
+
+// There is no proxy mark unless it is asked for: with the official front end
+// it would reach an outside host (see HTTPConfig.ProxyMark).
+func TestProxyMarkIsOffByDefault(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, v := range []string{"", "false"} {
+		t.Setenv("PROXY_MARK_ENABLED", v)
+		if c, err := NewConfig(); err != nil || c.HTTP.ProxyMark != "" {
+			t.Errorf("PROXY_MARK_ENABLED=%q: %v, a mark of %d characters", v, err, len(c.HTTP.ProxyMark))
+		}
+	}
+}
+
+// Every process has its own proxy mark; it cannot be set from outside.
+func TestProxyMarkIsRandom(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("PROXY_MARK_ENABLED", "true")
+	if err := os.WriteFile("config.yml", []byte("http:\n  proxymark: fixed\n  proxy_mark: fixed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.HTTP.ProxyMark) < 26 || a.HTTP.ProxyMark == b.HTTP.ProxyMark {
+		t.Fatalf("proxy marks of %d and %d characters, equal: %v", len(a.HTTP.ProxyMark), len(b.HTTP.ProxyMark), a.HTTP.ProxyMark == b.HTTP.ProxyMark)
 	}
 }

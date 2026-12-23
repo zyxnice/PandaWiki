@@ -27,8 +27,6 @@ const Version = () => {
       });
   }, []);
 
-  if (latestVersion === undefined) return null;
-
   return (
     <>
       <Stack
@@ -53,25 +51,26 @@ const Version = () => {
         <Stack direction={'row'} gap={0.5}>
           <Box sx={{ width: 30, color: 'text.tertiary' }}>版本</Box>
           <Box sx={{ whiteSpace: 'nowrap' }}>{curVersion}</Box>
-          {latestVersion !== `v${curVersion}` && (
-            <Tooltip
-              placement='top'
-              arrow
-              title={
-                latestVersion === ''
-                  ? '无法获取最新版本'
-                  : '检测到新版本，点击查看'
-              }
-            >
-              <Box>
-                <LottieIcon
-                  id='version'
-                  src={latestVersion === '' ? HelpCenter : IconUpgrade}
-                  style={{ width: 16, height: 16 }}
-                />
-              </Box>
-            </Tooltip>
-          )}
+          {latestVersion !== undefined &&
+            latestVersion !== `v${curVersion}` && (
+              <Tooltip
+                placement='top'
+                arrow
+                title={
+                  latestVersion === ''
+                    ? '无法获取最新版本'
+                    : '检测到新版本，点击查看'
+                }
+              >
+                <Box>
+                  <LottieIcon
+                    id='version'
+                    src={latestVersion === '' ? HelpCenter : IconUpgrade}
+                    style={{ width: 16, height: 16 }}
+                  />
+                </Box>
+              </Tooltip>
+            )}
         </Stack>
       </Stack>
       <AuthTypeModal

@@ -1,8 +1,10 @@
 # PandaWiki on 阿里云 ACK（OSS + MySQL + 外部 Redis）部署手册
 
-目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.meiquc.cn`。用户上传的文件存阿里云 OSS（私有桶），业务数据、文档分片和向量都存公司现有的 MySQL（只用自己的库），缓存复用公司现有的 Redis。检索用本仓库内置的检索组件（第 14 节），不再部署闭源的 raglite、Qdrant 和集群内 PostgreSQL。**整套清单没有 PVC，不需要云盘**。集群内 Redis（第 13 节）是可选的 kustomize component，默认不启用。
+目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.example.com`。用户上传的文件存阿里云 OSS（私有桶），业务数据、文档分片和向量都存公司现有的 MySQL（只用自己的库），缓存复用公司现有的 Redis。检索用本仓库内置的检索组件（第 14 节），不再部署闭源的 raglite、Qdrant 和集群内 PostgreSQL。**整套清单没有 PVC，不需要云盘**。集群内 Redis（第 13 节）是可选的 kustomize component，默认不启用。
 
 本目录是 Kustomize 清单，直接用 `kubectl apply -k deploy/ack` 部署。所有 `CHANGE_ME` 都要替换。
+
+> 本文里的 `*.example.com`、`192.0.2.*`、`198.51.100.*` 都是示例，照着做时换成自己的域名和地址。清单里有几处不是 `CHANGE_ME`、而是维护者自己环境的值，部署前同样要改成自己的：`ingress.yaml` 的两个域名（`host` 和 `tls.hosts`）、`configmap.yaml` 的 `TRUSTED_PROXY_CIDRS` 和 `WECOM_ADMIN_CONSOLE_URL`、`networkpolicy.yaml` 的 ALB 网段（两个 `ipBlock`）。
 
 > 不要把真实密钥提交进仓库。`secret.yaml` 已加入 `.gitignore`。
 
@@ -31,7 +33,7 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 流量路径：
 
 ```
-用户 ─HTTPS─> ALB(*.meiquc.cn 证书) ─HTTP─> panda-wiki-caddy:80（api Pod 里的 Caddy）
+用户 ─HTTPS─> ALB(*.example.com 证书) ─HTTP─> panda-wiki-caddy:80（api Pod 里的 Caddy）
    ├─ /share/*、/mcp、/sitemap.xml ... ─> api (127.0.0.1:8000)
    ├─ /static-file/*                   ─> api ─(预签名 URL，VPC 内网)─> OSS 私有桶
    └─ 其余                             ─> panda-wiki-app:3010
@@ -87,7 +89,7 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - 归属检查：PandaWiki 第一次初始化时，先在库里建一张 `pandawiki_owner` 表作为归属标记，表注释里带一个固定的标识串（和建表一起原子生效）。以后每次启动都先看这个标记：
      - 有标记就继续；
      - 没有标记，只有**完全空**的库（没有任何表、视图、存储过程）才允许初始化；
-     - 库里有别的表，或者有一张同名的 `pandawiki_owner` 但注释不对，一律拒绝启动。所以 DSN 写错、指到美测等业务库时，业务库一个字节都不会被改。
+     - 库里有别的表，或者有一张同名的 `pandawiki_owner` 但注释不对，一律拒绝启动。所以 DSN 写错、指到其他业务库时，业务库一个字节都不会被改。
    - 标记是第一张建出来的表，所以首次初始化中途失败（比如等锁超时）后，下次启动仍能接着跑。**不要删 `pandawiki_owner`。**
 5. **表结构**：启动时自动执行 `backend/store/pg/migration_mysql/` 里的迁移，只在 `pandawiki` 库里建 PandaWiki 自己的表，不重建已有的表。
    - 多个进程同时启动时用 `GET_LOCK` 串行执行，后来的进程最多等 300 秒。迁移用单独的连接，读超时比等锁时间长，不受业务查询超时的限制。
@@ -161,19 +163,23 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 **必做的安全步骤**（不做的话部署会失败，或者后台有被撞库、客户端地址被伪造的风险）：
 
 1. **后台管理员强密码**：后台（admin）**对公网开放**，默认不限制来源 IP（第 6 节）。Secret 里的 `ADMIN_PASSWORD` 必须是长随机密码（`openssl rand -base64 24`），不要用任何能猜到的密码；之后在后台新建的管理员账号同样要用强密码。
-2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio 只对 crawler 开放，nats 只对 api/consumer/crawler 开放，可选的 redis 只对 api/consumer 开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条）。ALB 的来源网段已按运维核实的 vSwitch（`172.19.64.0/20`、`172.19.128.0/20`）写好。
+2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio 只对 crawler 开放，nats 只对 api/consumer/crawler 开放，可选的 redis 只对 api/consumer 开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条）。ALB 的来源网段要改成自己的 ALB 所在的 vSwitch（例如 `192.0.2.0/24`、`198.51.100.0/24`）。
 3. **NodePort 不能对公网放行**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 是 NodePort，节点上的端口（30000–32767）任何能连到节点的人都能直接访问、绕过 ALB。在 ACK 节点的**安全组**里，NodePort 端口范围只允许 **ALB 所在 vSwitch 网段**访问，不要放行 `0.0.0.0/0`，也不要放行办公网或其他 VPC 网段。否则外部可以不经过 ALB 直接打到后台（绕过 ALB 的 TLS 和访问控制）。它伪造的 `X-Forwarded-For` 不起作用（只有 ALB 的地址是可信代理），但这个口子仍然要关。
-4. **`TRUSTED_PROXY_CIDRS`**（configmap）：**只填 ALB 的内网地址**，现在是 `172.19.66.29,172.19.66.30,172.19.136.27,172.19.136.28`（已写在 configmap）。Caddy 和 admin nginx 都和 api 在同一个 Pod，经回环地址转发，回环始终可信，所以**不需要、也不要**填 Pod 网段（`10.86.0.0/16`）或节点所在的 vSwitch：填了之后集群里任何 Pod、任何节点都能伪造客户端地址。为什么这样取值见第 6 节「真实地址不能伪造」。
+4. **`TRUSTED_PROXY_CIDRS`**（configmap）：**只填 ALB 的内网地址**，例如 `192.0.2.11,192.0.2.12,198.51.100.11,198.51.100.12`（在 ALB 控制台看自己的，configmap 里现有的值要改掉）。Caddy 和 admin nginx 都和 api 在同一个 Pod，经回环地址转发，回环始终可信，所以**不需要、也不要**填 Pod 网段或节点所在的 vSwitch：填了之后集群里任何 Pod、任何节点都能伪造客户端地址。前台程序（`panda-wiki-app`）转来的请求也不靠地址信任，靠 Caddy 加的标记（`PROXY_MARK_ENABLED`，configmap 里已经开启，第 6 节）。为什么这样取值见第 6 节「真实地址不能伪造」。
    - `DB_DRIVER=mysql`（也就是本部署）下留空时 **api 拒绝启动**；格式写错同样启动失败。
-   - **ALB 的地址会变**（扩容、重建）。在 ALB 控制台看到地址变了，要同时改这里和每个知识库「访问设置」里的可信代理，然后重启 api。漏改时 api 每 10 分钟最多打一条告警 `request came through a proxy but its client address is private`，这时所有用户会共用 ALB 的地址计数（登录不会被锁，见第 6 节；前台问答限流会被大家共享）。
+   - **ALB 的地址会变**（扩容、重建）。在 ALB 控制台看到地址变了，要同时改这里和每个知识库「访问设置」里的可信代理，然后重启 api。漏改时 api 每 10 分钟最多打一条告警 `request came through a proxy but its client address is private`，这时所有用户会共用 ALB 的地址计数（登录不会被锁，见第 6 节；前台问答限流会被大家共享）。告警里的 `proxy_mark` 帮助判断原因：
+     - `valid`：`x_forwarded_for` 里有访客地址时，是这里的 ALB 地址没填全，把里面那个没列出的内网地址加上；只有一个 ALB 地址时，是知识库的可信代理没填（或没填全）；
+     - `wrong`：Caddy 还在用另一个 api 进程推送的配置，正常 10 秒左右自己更新，一直出现就重启 api；
+     - `none`：`peer` 是 `127.0.0.1` 时和 `valid` 一样处理；`peer` 是别的 Pod 时，是它没经过 Caddy、带着 `X-Forwarded-For` 直接调用了 api，这个头不会被采用（访客经过 Caddy 的请求都带标记头，不会落到这一项）；
+     - `off`：`PROXY_MARK_ENABLED` 没有开。`peer` 是前台 Pod 时，确认第 6 节「标记」里的前提后打开它，不要把 Pod 网段填进 `TRUSTED_PROXY_CIDRS`；其他情况和 `valid` 一样处理。
 5. **NodePort 保留来源地址**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 两个 Service 设了 `externalTrafficPolicy: Local`，kube-proxy 不做 SNAT，Pod 看到的来源是 ALB 的地址，而不是节点地址。代价是只有运行 api Pod 的那个节点响应这两个 NodePort。ACK 的 ALB Ingress Controller 支持 Instance（NodePort）模式下的 `Local`：它会跟随 Pod 所在节点更新服务器组（控制器的更新记录里专门修过 Local 模式下节点变化后的调谐问题，确认集群里的 ALB Ingress Controller 是较新的版本）。部署后在 ALB 控制台看这两个服务器组：只应该有 api Pod 所在的节点，或者其他节点健康检查不通过；api Pod 换节点后服务器组要跟着变。
-6. **部署后验证真实地址**（第 7 节第 14～16 条）：外部访问后台登录，api 日志里记录的是真实公网地址；集群内另一个 Pod 伪造请求头不生效。
+6. **部署后验证真实地址**（第 7 节第 14～17 条）：外部访问后台登录，api 日志里记录的是真实公网地址；集群内另一个 Pod 伪造请求头不生效。
 
 起不来先看依赖：api 依赖 MySQL、NATS、Redis、Caddy；consumer 依赖 MySQL、NATS、Redis。api 连不上 MySQL 会在 10 秒内退出，由 K8s 重启，依赖就绪后会自己恢复；不会无限重试、堆积连接。
 
 ## 6. 初始化（后台）
 
-1. 打开 `https://wiki-admin.meiquc.cn`（以 Ingress 里实际配置的域名为准），用 `admin` 和 Secret 里的 `ADMIN_PASSWORD` 登录。
+1. 打开 `https://wiki-admin.example.com`（以 Ingress 里实际配置的域名为准），用 `admin` 和 Secret 里的 `ADMIN_PASSWORD` 登录。
 
    **后台对公网开放**（老板的决定）：`ingress.yaml` 默认不再带来源 IP 白名单，任何人都能打开后台登录页。安全靠：
    - **强密码**（第 5 节必做第 1 条）。这是唯一不能省的一条。
@@ -193,23 +199,50 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
      | 后台 | ALB → 节点 NodePort → nginx | ALB 内网地址 A（`Local`，不 SNAT） | nginx 追加 A：`…, P, A` |
      | 后台 | nginx → api（同一个 Pod，`127.0.0.1:8000`） | `127.0.0.1` | 不变 |
      | 前台 | ALB → 节点 NodePort → Caddy | A | Caddy 信任 A（知识库「可信代理」里填了 ALB 地址）时保留原头并追加 A |
-     | 前台 | Caddy → api（同一个 Pod） | `127.0.0.1` | 不变 |
+     | 前台，直接转给 api 的路径（问答、`/mcp`、`/sitemap.xml`、`/static-file/*` 等） | Caddy → api（同一个 Pod） | `127.0.0.1` | 不变 |
+     | 前台，其他 `/share/*`，和会上报访问的页面（`/welcome`、`/node`、`/chat`、`/auth/login`） | Caddy → 前台程序（另一个 Pod） | api Pod 的地址 | 不变，另加标记头 `X-Pw-Proxy-Mark` |
+     | 前台，其余路径（静态资源、其他页面，以及写法有歧义的路径，见下面「标记」） | Caddy → 前台程序 | api Pod 的地址 | 不变，标记头写成固定值 `front-end-only`（不是标记，也不保密；访客自带的同名头会被覆盖） |
+     | 前台，加了标记的路径 | 前台程序 → api：浏览器的 `/share/*` 请求，和打开页面时的访问上报 | 前台 Pod 的地址 F | 原样带上，标记头也原样带上 |
 
-     api 依次跳过 `127.0.0.1`（回环）、A（ALB），得到 P。客户端自己写的 `X-Forwarded-For` 在 P 左边，`X-Real-IP` 被忽略。集群里其他 Pod 直连 `panda-wiki-api:8000` 时，来源是它自己的 Pod 地址（不可信），伪造的头不起作用；节点上的进程同理（`backend/server/http/client_ip_test.go` 的 `TestClientIPACKTopology`）。
+     api 依次跳过 `127.0.0.1`（回环）、A（ALB），得到 P。经过前台程序的请求，对端是 F：F 会变，又在 Pod 网段里，不能填进 `TRUSTED_PROXY_CIDRS`，所以看标记。标记对，说明请求经过了自己的 Caddy，这一次把 F 也当作可信的一跳，再按同样的规则往左找，得到 P；没有标记或者标记不对，F 就是客户端地址。前台程序渲染页面时自己发给 api 的请求（不是替浏览器转发的）不带这些头，日志里仍然是 F，不影响统计和限流。客户端自己写的 `X-Forwarded-For` 在 P 左边，`X-Real-IP` 被忽略。集群里其他 Pod 直连 `panda-wiki-api:8000` 时，来源是它自己的 Pod 地址（不可信），伪造的头不起作用；直连 `panda-wiki-app:3010` 时得到的是 F，也不是伪造的地址；节点上的进程同理（`backend/server/http/` 的 `client_ip_test.go`、`proxy_mark_test.go`；用真实 Caddy、前台和 api 串起来的测试是 `backend/cmd/api/client_ip_chain_integration_test.go`）。
+
+     **标记**（`backend/server/http/proxy_mark.go`、`backend/repo/pg/caddy_proxy_mark.go`）：
+     - 由 `PROXY_MARK_ENABLED` 开启，程序默认关闭，本目录的 configmap 里是 `"true"`。标记的值由 api 进程每次启动随机生成，只在内存和 Caddy 的配置里（Caddy 存在 `caddy-config` 这个 emptyDir 里），不用配置。
+     - **前台镜像两种都可以用**：官方的 `panda-wiki-app:v3.88.0`（`kustomization.yaml` 现在固定的）和本仓库构建的 `ghcr.io/zyxnice/panda-wiki-app`，不要求必须用自建的。互相替换时不用改这个开关，也不用重启 api。用官方镜像时必须保留 `app.yaml` 里的 `hostAliases`（下面「标记不能发到集群外面」）。官方出了新版本，换之前先用新镜像跑一遍链路测试（`PW_IT_APP_OFFICIAL_IMAGE=<新镜像>`，命令在测试文件开头），确认它没有新的外发出口。
+     - Caddy 只在上表那几类路径上加标记（`caddy_proxy_mark.go` 的 `proxyMarkPaths`），并覆盖访客自带的同名头；直接转给 api 或对象存储的路径删掉它。api 比较后就从请求里删掉，不会往下传。
+     - 判断时，访客发来的原始路径和解码后的路径都要符合，而且原始路径里不能有 `%2e`、`%2f`、`%5c`（不分大小写）、反斜杠、连续的斜杠，也不能有 `.` 或 `..` 这样的段；问号后面的参数不看。原因：Caddy 先解码再合并 `..`，前台程序按原始路径合并，`/node/a%2Fb/../../monitoring` 在 Caddy 看来是 `/node/monitoring`，在前台程序看来是 `/monitoring`，标记就会随着下面说的转发发到外面。浏览器打开正常页面时不会发出这些写法，中文路径（`%E4%B8%AD…`）不受影响。
+     - 还要去掉这个知识库自己的基础路径（「网址绝对路径前缀」里域名后面的部分），剩下的也必须是上表的路径。原因：前台程序先去掉基础路径再判断，基础路径是 `/chat` 时，`/chat/monitoring` 在它看来不是对话页，而是 `/monitoring`。所以每个知识库的规则不同，后台保存时随 Caddy 配置一起更新；带基础路径的知识库照常使用，包括以 `/chat`、`/node`、`/share` 结尾的。没有设置这个基础路径的知识库，`/x/node/…` 这样多出一段的路径不加标记，前台程序本来也没有这样的页面。保存的一瞬间前台程序和 Caddy 读到的基础路径可能不同，所以页面路径里带 `/monitoring` 的一律不加（`sentryPath`）。
+     - 转给前台程序的其他路径，这个头写成固定值 `front-end-only`，api 收到就返回 404，不查库、不计数，也不触发上面的告警。原因：同一个页面在 Next.js 里有很多写法（`/_next/data/x/share/v1/….json`、`/auth/login.rsc`、路径里带 `%2F` 或 `..`），Caddy 认不全，有歧义的写法也不加标记；不拒绝的话，访客用这些写法就会被记成 F，藏起自己的地址，还能多用一份限流额度。正常页面不会这样请求。日志里这类请求是 `REQUEST_ERROR … status=404`，`err` 里有 `not in proxyMarkPaths`；如果是正常功能触发的，说明前台程序新增了转发路径（在 `markedPages` 里补上），或者拼出了有歧义的路径（改前台程序，把特殊字符放进参数里），或者改了基础路径的算法（`frontEndBasePath` 要跟着改）。
+     - **标记不能发到集群外面**。自建的前台镜像不往外发任何东西。现在固定用的官方前台镜像带着 Sentry，有两个出口，都要堵住：
+       - 服务端出错时，会把这次请求的全部请求头报给 `sentry.baizhi.cloud`。靠 `app.yaml` 里的 `hostAliases` 拦住（NetworkPolicy 在 Flannel 上不生效）。**用官方镜像又开着 `PROXY_MARK_ENABLED` 时不能删掉这一段**，`check.sh` 会检查；
+       - `/monitoring?o=<数字>&p=<数字>` 会把访客的请求连同请求头转给 `o<数字>.ingest.sentry.io`，换成 `/_next/data/<构建号>/monitoring.json`、`/node/a%2Fb/../../monitoring` 等写法，或者在基础路径是 `/chat` 的知识库上用 `/chat/monitoring`，也一样，域名由访客决定，`hostAliases` 拦不住。所以标记只加在需要的、写法没有歧义、去掉基础路径后仍然符合的路径上，而不是逐个排除这些写法；这类请求照样会被转出去，但带的是固定值 `front-end-only`，没有标记。
+     - 标记不进日志：api 不记录请求头；访客中途断开时 Caddy 会把转发出去的请求头写进日志，所以推送的配置里带了一条日志过滤，去掉这个头。
+     - api 启动时先把带新标记的配置推给 Caddy，再开始接收请求，重启后的第一个请求就是新标记。重启那一刻还在前台程序里的请求带的是旧标记，按没有标记处理（记成 F），不会报错（固定值 `front-end-only` 不随重启变化，照常拒绝）。如果 Caddy 当时也在重启、推送不到，api 每 10 秒再推一次直到成功；这期间 Caddy 用自己保存的旧配置，站点照常访问，访客地址记成 F。
+     - 只有 api 推送 Caddy 配置，consumer 和 migrate 不推送。api 必须是单副本（第 9 节第 2 条）：前台程序经 Service 转回来的请求要落到推送配置的那个 api，标记才对得上。
+     - **升级**：
+       1. 在 `kustomization.yaml` 里把 api 和 consumer 换成包含这个功能的构建（合并进 main 之后 CI 推送的 digest；`sha-c1f08d6` 还没有这个功能，它不认识 `PROXY_MARK_ENABLED`，带着这个配置运行也没有影响）。前台镜像不用换。
+       2. 确认 configmap 里有 `PROXY_MARK_ENABLED: "true"`（本目录已经写好；自己另外维护 configmap 的要手工加），`app.yaml` 里的 `hostAliases` 还在，然后 `kubectl apply -k deploy/ack`。
+       3. 按第 7 节第 17 条检查。
+       - 漏加开关时表现和升级前一样，告警里是 `proxy_mark=off`。只改 configmap 不会重启 Pod：补上之后要 `kubectl apply -k deploy/ack`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。以前已经记下的地址不会改。
+     - **回退**到没有这个功能的版本：把 api 和 consumer 换回旧镜像再 `kubectl apply -k deploy/ack`，对这个功能不用做任何清理，前台镜像不用换（换旧镜像前要做的其他事见第 11 节）。旧程序启动时推送自己的配置，不带标记和日志过滤，收到同名头也不理会，也不认识 `PROXY_MARK_ENABLED`（可以留在 configmap 里）。之后再升级，直接换回新镜像即可。
+     - **只关掉这个功能**：把 configmap 里的开关改成 `"false"`，`kubectl apply -k deploy/ack`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。只用于临时处理，不要提交进仓库：`check.sh` 要求它是 `"true"`。
+     - 回退或关掉之后，表现回到原来的样子：经过前台程序的请求都记成 F，统计里地区是「保留地址」，前台限流由所有访客共用，告警重新出现。
+     - docker-compose 等其他部署默认不开，升级后表现和原来一样：官方前台镜像在那里能连上 `sentry.baizhi.cloud`，开了会把标记发出去。要打开，先把前台换成自建镜像，或者给官方前台容器加 `extra_hosts: ["sentry.baizhi.cloud:127.0.0.1"]`，再给 api 设 `PROXY_MARK_ENABLED=true`。打开后，经过前台程序的请求得到 Caddy 看到的客户端地址；直接转给 api 的请求不受影响，外层还有代理时仍然要填 `TRUSTED_PROXY_CIDRS`。api 和 consumer 要一起升级，旧的 consumer 启动时如果连得上 Caddy，会推送不带标记的配置。
+
      选择把 admin nginx 和 api 放进同一个 Pod，而不是在 nginx 和 api 之间加密钥头：改动只是部署文件（nginx 的 upstream 改成 `127.0.0.1:8000`），不改代码、没有新的密钥要管理；api 和 nginx 本来就一起重启（api 是单副本、Recreate）。
-     剩余风险：Flannel 下 NetworkPolicy 不生效，其他 Pod 仍然能直连 api:8000 调用接口，只是不能冒充别人的地址了。
+     剩余风险：Flannel 下 NetworkPolicy 不生效，其他 Pod 仍然能直连 api:8000 调用接口，只是不能冒充别人的地址了。能进 api Pod、前台 Pod，或者能抓它们之间流量的人看得到标记，在 api 下次重启之前可以用它冒充访客地址；标记只影响地址，不能用来登录，也没有别的权限。
    - **可选的来源 IP 白名单**：要限制到办公网/VPN 出口，在 `ingress.yaml` 里打开注释掉的 `alb.ingress.kubernetes.io/conditions.panda-wiki-nginx`（`SourceIp`），或者用 ALB 访问控制（ACL）。
    - 也可以只用企业微信登录后台（第 12 节），把 `admin` 密码保管好仅作应急。
 2. 新建知识库，在「访问设置」里：
-   - 域名：`wiki.meiquc.cn`
+   - 域名：`wiki.example.com`
    - HTTP 端口：**80**（Caddy 在 Pod 里监听这个端口，`panda-wiki-caddy` Service 指向 80）
    - HTTPS：**不要开**（TLS 在 ALB 终止）
-   - 可信代理（trusted proxies）：填 ALB 的地址 `172.19.66.29/32`、`172.19.66.30/32`、`172.19.136.27/32`、`172.19.136.28/32`（和 `TRUSTED_PROXY_CIDRS` 一致；`panda-wiki-caddy` 是 `externalTrafficPolicy: Local`，Caddy 看到的来源就是 ALB）。不填的话 Caddy 会丢掉 ALB 追加的客户端地址，前台访客全部显示成 ALB 的地址、共用一个问答限流，api 日志会出现上面那条告警。不要填整个 VPC 网段。
-3. 保存后 api 会把站点配置推给 Caddy。访问 `https://wiki.meiquc.cn` 验证。
+   - 可信代理（trusted proxies）：填 ALB 的地址，例如 `192.0.2.11/32`、`192.0.2.12/32`、`198.51.100.11/32`、`198.51.100.12/32`（和 `TRUSTED_PROXY_CIDRS` 一致；`panda-wiki-caddy` 是 `externalTrafficPolicy: Local`，Caddy 看到的来源就是 ALB）。不填的话 Caddy 会丢掉 ALB 追加的客户端地址，前台访客全部显示成 ALB 的地址、共用一个问答限流，api 日志会出现上面那条告警。不要填整个 VPC 网段。
+3. 保存后 api 会把站点配置推给 Caddy。访问 `https://wiki.example.com` 验证。
 4. 后台模型配置：按需配置大模型和向量模型。
 5. 再建知识库（本 fork 去掉了开源版「最多 1 个知识库、每个知识库最多 300 篇文档、最多 1 个管理员」的限制）：每个知识库用**不同的域名**、端口同样填 80、同样不开 HTTPS。Caddy 在 :80 上按 Host 分流，第一个知识库同时兜底未匹配的 Host。新域名还要：
    - 在 `ingress.yaml` 的 `panda-wiki` Ingress 里加一条同样指向 `panda-wiki-caddy:80` 的 `host` 规则，并加进 `tls.hosts`（文件里有注释掉的示例）；
-   - 解析到 ALB；证书要覆盖这个域名（`*.meiquc.cn` 只覆盖一级子域名）。
+   - 解析到 ALB；证书要覆盖这个域名（`*.example.com` 只覆盖一级子域名）。
    同一个域名+端口只能给一个知识库，重复会提示「端口或域名已被其他知识库占用」。
 
 ## 7. 验收清单（含 OSS 实测）
@@ -218,7 +251,7 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 |---|---|---|
 | 1 | 后台编辑文档，插入一张图片并保存 | 上传成功，图片在编辑器里能显示 |
 | 2 | OSS 控制台看桶 | 有 `<kb_id>/<uuid>.png` 对象；桶的读写权限仍然是「私有」 |
-| 3 | `curl -I https://wiki.meiquc.cn/static-file/<kb_id>/<uuid>.png` | `200`，`Content-Type: image/png`；没有 `x-oss-*` 响应头 |
+| 3 | `curl -I https://wiki.example.com/static-file/<kb_id>/<uuid>.png` | `200`，`Content-Type: image/png`；没有 `x-oss-*` 响应头 |
 | 4 | 不带签名直接访问 OSS 对象 URL | `403`（桶是私有的） |
 | 5 | 前台打开文档 | 图片正常显示 |
 | 6 | 上传一个 **大于 16MiB**（建议 50MB）的附件，然后下载 | 成功（走 OSS 分片上传）。如果上传失败且 api 日志里是 OSS 拒绝 `x-amz-checksum-*` 一类的错误，把 configmap 的 `S3_SEND_CONTENT_MD5` 改成 `"true"`，重启 api 后再试（这个开关已在本地 MinIO 上验证过分片上传） |
@@ -229,9 +262,10 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | 11 | 后台配好向量模型，发布一篇文档 | 文档状态从「学习中」变成「成功」；`rag_chunks` 里有这篇文档的分片 |
 | 12 | 前台 AI 问答问这篇文档里的内容；再把文档设成只对某个权限组可见，用组外的访客问同样的问题 | 第一次能引用到这篇文档；第二次引用不到 |
 | 13 | 连续发布几篇文档后马上 `kubectl -n panda-wiki delete pod -l app=panda-wiki-nats`，再 `rollout restart deploy/panda-wiki-consumer` | consumer 日志有 `re-enqueued unfinished documents`，这几篇最终都是「成功」 |
-| 14 | **真实地址（外部）**：在办公网以外（例如手机流量）打开后台登录页，故意输错一次密码；同时在 <https://ip.sb> 之类的网站看自己的公网地址。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep 'login failed'` | 日志里 `ip=` 是刚才看到的公网地址，不是 `172.19.*`、`10.86.*` 或 `127.0.0.1`。再带一个伪造头试一次：`curl -s https://wiki-admin.meiquc.cn/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4' -d '{"account":"nobody","password":"x"}'`，日志里仍然是真实公网地址，不是 `1.2.3.4`。前台同理：访问知识库后看 `REQUEST` 日志的 `remote_ip` |
-| 15 | **伪造无效（集群内）**：`kubectl -n panda-wiki run xff-test --rm -i --restart=Never --image=curlimages/curl -- curl -s http://panda-wiki-api:8000/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4, 172.19.66.29' -d '{"account":"nobody","password":"x"}'`（镜像拉不到时换成 ACR 里任意带 curl 的镜像） | api 日志里这次的 `ip=` 是 xff-test 这个 Pod 的地址（`10.86.*`），不是 `1.2.3.4`；冒充 ALB 地址也没用。测完 Pod 会自动删除 |
+| 14 | **真实地址（外部）**：在办公网以外（例如手机流量）打开后台登录页，故意输错一次密码；同时在 <https://ip.sb> 之类的网站看自己的公网地址。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep 'login failed'` | 日志里 `ip=` 是刚才看到的公网地址，不是 ALB 或 Pod 的内网地址，也不是 `127.0.0.1`。再带一个伪造头试一次：`curl -s https://wiki-admin.example.com/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4' -d '{"account":"nobody","password":"x"}'`，日志里仍然是真实公网地址，不是 `1.2.3.4`。前台见第 17 条 |
+| 15 | **伪造无效（集群内）**：`kubectl -n panda-wiki run xff-test --rm -i --restart=Never --image=curlimages/curl -- curl -s http://panda-wiki-api:8000/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4, 192.0.2.11' -d '{"account":"nobody","password":"x"}'`（`192.0.2.11` 换成自己的一个 ALB 地址；镜像拉不到时换成 ACR 里任意带 curl 的镜像） | api 日志里这次的 `ip=` 是 xff-test 这个 Pod 的地址，不是 `1.2.3.4`；冒充 ALB 地址也没用。测完 Pod 会自动删除 |
 | 16 | ALB 控制台看 `panda-wiki-caddy`、`panda-wiki-nginx` 对应的服务器组 | 只有 api Pod 所在节点健康；`kubectl delete pod -l app=panda-wiki-api` 让 Pod 换节点后服务器组跟着变，站点恢复访问 |
+| 17 | **真实地址（经过前台程序）**：在办公网以外用浏览器打开知识库的一个页面，再执行 `curl -s -o /dev/null 'https://<知识库域名>/share/v1/app/web/info?probe=1' -H 'X-Forwarded-For: 1.2.3.4' -H 'X-Pw-Proxy-Mark: guess'`，和 `curl -s -o /dev/null -w '%{http_code}\n' 'https://<知识库域名>/_next/data/x/share/v1/app/web/info.json?probe=4'`。集群内用第 15 条的方法起一个 Pod，带 `-H 'X-Forwarded-For: 1.2.3.4, 192.0.2.11' -H 'X-Pw-Proxy-Mark: guess' -H 'X-KB-ID: <知识库ID>'`（`192.0.2.11` 同样换成自己的一个 ALB 地址）访问 `http://panda-wiki-api:8000/share/v1/app/web/info?probe=2` 和 `http://panda-wiki-app:3010/share/v1/app/web/info?probe=3`。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep -E 'stat/page\|probe='`，再看后台「统计」里的访客地区 | `stat/page` 和 `probe=1` 的 `remote_ip` 是自己的公网地址，不是 ALB 或 Pod 的内网地址，也不是 `1.2.3.4`；新的访问在统计里有地区，不是「保留地址」。`probe=2` 是测试 Pod 的地址，`probe=3` 是前台 Pod 的地址。`probe=4` 返回 404。除了集群内这两条自己造的请求，不再出现 `its client address is private` 告警。`rollout restart deploy/panda-wiki-api` 之后再试一次 `probe=1`，结果相同。用官方前台镜像时再执行 `kubectl -n panda-wiki exec deploy/panda-wiki-app -- grep sentry.baizhi.cloud /etc/hosts`，应该是 `127.0.0.1`（第 6 节「标记」） |
 
 第 8 步如果失败，并且 api 日志里有 `/api/v1/file/upload/anydoc` 返回 401（日志里的 token 会显示成 `token=***`）：说明 crawler 没有带上 `?token=` 参数。这时**只能**把 crawler Pod 自己的固定 IP 以 `/32` 填进 `CRAWLER_UPLOAD_ALLOWED_CIDRS`（例如用 Terway 给 crawler 固定 IP，或者把 crawler 放到单独的 vSwitch 并只填这个 vSwitch），再重启 api。**不要填整个 Pod 网段或 vSwitch 网段**：admin nginx 也在里面，会让外部请求经 admin 转发后命中放行。
 
@@ -264,6 +298,7 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | `RAG_MAX_INDEX_CHUNKS` | `500000` | 同默认 | api 内存索引的分片上限（1024 维约 2 KB/片），到 70% 时日志告警，超过时该知识库拒绝加载并报错，不会撑爆内存反复重启；调大时同时调大 api 内存上限 |
 | `RAG_RECONCILE_INTERVAL_MINUTES` | `30` | 同默认 | consumer 按知识库数据对账检索表的间隔（残留分片清理不跟这个间隔，固定是启动时一次、之后每天一次） |
 | `TRUSTED_PROXY_CIDRS` | 空（只信任回环） | ALB 的 4 个地址，见第 5 节必做第 4 条 | 可信代理（地址或网段），逗号分隔；写错时启动失败；`DB_DRIVER=mysql` 时留空也启动失败（只有本机代理时填 `127.0.0.1/32`） |
+| `PROXY_MARK_ENABLED` | `false` | `true` | Caddy 给经前台程序转到 api 的请求加标记，api 据此得到真实访客地址（第 6 节「标记」）。两种前台镜像都可以；用官方镜像时，要像 `app.yaml` 那样把 `sentry.baizhi.cloud` 指到 `127.0.0.1`，否则请求头会随错误报告发到外面 |
 | `ADMIN_PASSWORD_LOGIN` | `true` | `true`（不要关：企业微信故障时靠本地管理员登录） | `false` 关闭后台账号密码登录；企业微信后台登录没配全时拒绝启动（第 6 节） |
 | `SHARE_CHAT_RATE_PER_MIN` | `120` | 同默认 | 前台问答和搜索每个客户端地址每分钟的请求数（IPv6 按 /64），`0` 关闭 |
 | `MCP_ENABLED` | `true` | 同默认 | 后台 `/api/mcp`（员工用 MCP 密钥从 Claude Code / Codex 维护草稿）的总开关，`false` 时返回 404 并隐藏「我的 MCP 密钥」入口；说明见 `docs/mcp-usage.md` |
@@ -289,7 +324,7 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | `SENTRY_ENABLED` | `true` | `false` | 关闭后端 Sentry 上报（sentry.baizhi.cloud）。和上游一样，只有值为 `true` 时开启 |
 | `TELEMETRY_ENABLED` | `true` | `false` | 关闭后端到 baizhi.cloud 的安装和使用统计上报 |
 
-布尔类型的变量（`S3_EXTERNAL`、`S3_USE_SSL`、`S3_ALLOW_PUBLIC_POLICY`、`S3_SEND_CONTENT_MD5`、`TELEMETRY_ENABLED`）只接受 `true/false/1/0` 这类值，写错（比如 `yes`）时 api 直接启动失败，不会静默回退。`REDIS_DB` 同理，必须是非负整数。
+布尔类型的变量（`S3_EXTERNAL`、`S3_USE_SSL`、`S3_ALLOW_PUBLIC_POLICY`、`S3_SEND_CONTENT_MD5`、`TELEMETRY_ENABLED`、`PROXY_MARK_ENABLED`）只接受 `true/false/1/0` 这类值，写错（比如 `yes`）时 api 直接启动失败，不会静默回退。`REDIS_DB` 同理，必须是非负整数。
 
 请求日志里 `token`、`code`、`secret`、`password`、`access_token` 这些查询参数的值会被替换成 `***`。
 
@@ -298,9 +333,13 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 ## 9. 已知限制和注意事项
 
 1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有其中的 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、贡献审核等）。下面这些同前缀的接口由本仓库自己实现，可以正常使用：企业微信登录（`/share/pro/v1/auth/wecom|info|logout` 和回调，见第 12 节）、评论审核（`/api/pro/v1/comment_moderate`）、文档反馈（`/share/pro/v1/document/feedback`、`/api/pro/v1/document/list|feedback`）、发布历史（`/api/pro/v1/node/release/*`）、访客用户组和部门同步（`/api/pro/v1/auth/group/*`）、敏感词和自定义提示词（`/api/pro/v1/block`、`/api/pro/v1/prompt`）、API Token（`/api/pro/v1/token/*`）；以 `backend/handler` 里注册的路由为准。官方前端调用没有实现的接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
+   - **后台不再有「专业版可用」「商业版可用」这类标记**：本仓库有完整代码的功能直接能用，包括 AI 问答免责声明（前台、网页挂件、企业微信机器人各有自己的）、企业微信机器人的问答返回类型、提示词、评价开关、微信客服机器人的转人工关键词、GitHub 登录、问答机器人 API、API Token、附件访问控制；没有实现或还没做完的（钉钉、飞书、OAuth、CAS、LDAP 登录，文档投稿等）不显示入口，以前存下的配置保留在数据库里。开关和理由见 `backend/domain/license.go` 的 `baseEditionLimitationDefault` 和 `web/admin/src/constant/version.ts` 的 `IMPLEMENTED_FEATURES`。
+   - **上游署名始终保留**：「本网站由 PandaWiki 提供技术支持」和页脚的 PandaWiki 信息没有设置入口，也不能通过接口隐藏或替换。
+   - **GitHub 登录**：任何 GitHub 用户都能登录，要限制就用访客用户组和文档权限。GitHub OAuth App 的回调地址填 `<知识库访问地址>/share/v1/openapi/github/callback`；api 要能访问 `github.com` 和 `api.github.com`（可以在后台填代理）。知识库要有固定的域名：监听方式里的域名只填了 `*`、也没填网址绝对路径前缀时，登录会被拒绝。知识库改成别的登录方式后，留着的 GitHub 配置不再放行任何人。
 2. **api 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy；后台登录和前台分享页的验证码题目存在进程内存里，多副本时大约一半的验证会失败。所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时后台和前台都会有短暂中断（admin nginx 也在这个 Pod 里）。
+   - 防重复提交的记录（请求头 `Idempotency-Key`，保留 1 小时）也只在 api 进程内存里：api 重启后就忘了，重启前断网、重启后再点一次的提交可能重复创建；多副本时第二次点击落到另一个副本也防不住。原因和范围见 `docs/adr/ADR-0001-idempotency-key.md`。升级时先更新 api，再更新 admin 和 app；顺序反了或 api 单独回退也能用，只是断网后的提示不再说「可以再点一次」，目录里新建没收到回应时也只能点「刷新列表」、没有「再试一次」。
 3. **前台上报（Sentry）**：
-   - 官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉：访客浏览器会把错误和会话回放（10% 的会话、出错时 100%）直接发到 `sentry.baizhi.cloud`，Next.js 服务端出错时也会上报。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，只挡得住服务端；浏览器端只能在网关层（或办公网 DNS）拦截。官方镜像的页脚还会加载一张看不见的 `release.baizhi.cloud/panda-wiki/icon.png`（宽高为 0），每次打开页面都会请求一次。
+   - 官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉：访客浏览器会把错误和会话回放（10% 的会话、出错时 100%）直接发到 `sentry.baizhi.cloud`，Next.js 服务端出错时也会上报。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，只挡得住服务端；浏览器端只能在网关层（或办公网 DNS）拦截。这段 `hostAliases` 同时防止第 6 节的标记随错误报告发出去，用官方镜像时不能删。官方镜像的页脚还会加载一张看不见的 `release.baizhi.cloud/panda-wiki/icon.png`（宽高为 0），每次打开页面都会请求一次。
    - 本仓库构建的 app 镜像（`.github/workflows/meicet-app-image.yml`，推到 `ghcr.io/zyxnice/panda-wiki-app`，tag 是 `sha-<提交>`，amd64 和 arm64）去掉了 Sentry（浏览器端、服务端、edge 都不初始化，构建时也不再上传 sourcemap），也不再加载那张图片；CI 会检查构建产物里没有 `sentry.baizhi.cloud`。除此之外和官方 v3.88.0 一致：同一个 Dockerfile，端口 3010，启动命令 `node app/server.js`，环境变量只用 `TARGET`（镜像里默认 `http://panda-wiki-api:8000`），没有 HEALTHCHECK（就绪探针还是 TCP 3010）。
    - 页脚多了一个「源代码」链接（AGPL-3.0 第 13 条），默认指向本仓库；挂件（`/widget`）和 `/h5-chat` 没有页脚，在底部放了一个小的「源代码」链接（挂件里隐藏版权信息时也保留）。部署修改过的版本时，用 app 的环境变量 `SOURCE_CODE_URL` 改成对应源码的地址（`app.yaml` 里有注释掉的示例）。只接受 `http://` 或 `https://` 开头的完整地址，其他值（`javascript:`、相对路径、`//host` 等）一律改用默认地址，并在 app 日志里警告一次。全局错误页拿不到这个配置，始终指向默认地址。
    - 切换：CI 推送 main 的构建后，按 `kustomization.yaml` 里 `panda-wiki-app` 下的注释把 `newName`/`newTag` 换成 ghcr 的镜像和 digest。回退：改回官方的 `newName`/`newTag` 即可，两者互相替换不涉及数据和配置变化。`hostAliases` 保留，回退到官方镜像时仍能挡住服务端上报。
@@ -311,8 +350,10 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
      - api 和 consumer 一直重连 NATS（每 2 秒一次，不会像客户端默认那样 2 分钟后放弃）；
      - api 发消息时发现 stream 不存在，会自己重建 stream 再发；
      - consumer 重连后（以及每 30 秒）检查自己的 JetStream 消费者，发现没了就退出，由 K8s 重启。重启时重建订阅，并扫描所有知识库的最新发布版本，把**没有学习完成**（没有学习记录、学习中、等待中）的文档重新入队，所以丢掉的任务会自动补上。日志里会有 `nats lost its state` 和 `re-enqueued unfinished documents`。
+     - 发布先在一个数据库事务里写完（失败就全部回滚，什么都不变），提交后才把文档发进队列。这时发不出去不算发布失败：网站已经是新版，问答和搜索先用旧版。consumer 每 10 分钟检查最近 24 小时的发布，把发布满 10 分钟、consumer 还没碰过的文档补发一次，日志里会有 `released documents had not been sent to the retrieval index`。
      - 学习失败的文档不会自动重新入队，在后台点「重新学习」。
-   - 向量化失败会自动重试：每个任务最多投递 5 次，期间文档显示「学习中」，消息里写第几次失败；最后一次仍失败（或者是没配向量模型、模型维度不一致这类重试也没用的错误）显示「学习失败」并附原因。
+     - 以前的版本发布中途失败时，没上线的内容可能已经进了索引：升级后每个知识库再发布一次（没发布的目录要勾上）就一致了，发布哪一篇都行，不用逐篇重发。没有待发布的内容时，「发布新版本」窗口里显示「暂无未发布文档或目录」，右下角的确认按钮是灰的、点不了：先改动任意一篇文档并保存，再发布。
+   - 向量化失败会自动重试：每个任务最多投递 5 次，期间文档显示「学习中」，消息里写第几次失败；最后一次仍失败（或者是没配向量模型、模型维度不一致这类重试也没用的错误）显示「学习失败」并附原因。任务是一条一条处理的，排队期间知识库或文档已经被删除的任务直接跳过，不重试，不影响后面的文档；数据库出错等情况仍按上面的次数重试。
 5. **ALB 空闲超时**：AI 问答是 SSE 长连接。在 AlbConfig 里把 HTTPS 监听的 `idleTimeout` 调大（例如 600 秒），并把后端读超时调到对应的值，否则长回答会被截断。
 6. **上传大小**：admin nginx 的上传上限是 1000m；ALB 本身没有更小的限制。
 7. **`/static-file/*` 默认不需要登录**：和官方 MinIO 公共读的行为一致，靠对象 key 里的 UUID 防止被猜到。需要限制时，在后台「设置 → 安全设置 → 附件访问控制」里按知识库打开（第 11 节第 6 条）。不管开没开，**OSS 桶只能给 PandaWiki 用，不要放任何其他数据**，RAM 用户的权限也只限这个桶；打开后也不要在 CDN 上缓存 `/static-file/*`。
@@ -350,10 +391,13 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - **回退期间访客在评论和提问里发的图片不补登记**：路径是访客自己提交的，旧镜像没有记录是谁上传的，补登记等于允许拿别人的文件路径给自己授权。强制模式下这些图片读者打不开，后台有文档管理权限的人能打开；需要给读者看的，请访客重新上传。
    - **回退期间不要删除「强制」的知识库**，等重新升级、补登记跑完（consumer 日志 `files of existing content registered`）再删。回退前已经登记的附件不受影响，知识库在回退期间删除后同样继续打不开。但回退期间在后台编辑器和设置页新上传的附件没有登记，路径里也不带知识库 ID；知识库这时删除，它的内容随之消失，重新升级后没有东西可以补登记，这些附件按没有登记的文件处理：**没有别的知识库是「强制」时，拿到链接就能打开**。已经这样删了的，只能由运维从对象存储里删掉这些文件。
 7. **附件访问控制、问答机器人 API、API Token 一起上线时**（两项功能对每个知识库默认都是关闭）：
-   - 配置：没有新增或改变的环境变量、ConfigMap 和 Secret 项。
-   - 路由：Caddy 的 `/static-file/*` 转发时多带站点所属的知识库（`X-KB-ID`，覆盖客户端自带的），api 启动时自动下发。后台 nginx 的 `/static-file/` 清掉 `X-KB-ID`（`nginx-configmap.yaml`；`api.yaml` 的 `panda-wiki/nginx-conf-rev` 已改成 3，`kubectl apply -k` 会带着重建 Pod）。`/share/v1/chat/completions` 和 `/api/pro/v1/token/*` 走原有的转发规则，域名、端口、ALB 都不用改。自己另外维护 nginx 的，要照样加上 `/static-file/` 的 `proxy_set_header X-KB-ID "";`。
-   - 数据库：只新建表。MySQL 执行 `000009`、`000011`；PostgreSQL 执行 `000049`、`000050`。
-   - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k deploy/ack`；app（前台）没有改动，可以不换。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度。
+   - 配置：这几项功能没有新增或改变的环境变量、ConfigMap 和 Secret 项。同一批构建里还有访客地址的「标记」，它新增 ConfigMap 项 `PROXY_MARK_ENABLED`（本目录已经写好），升级、检查和回退见第 6 节「标记」。后台放开的高级设置和 GitHub 登录（第 9 节第 1 条）没有新的配置项，也没有数据库迁移。
+   - 路由：Caddy 的 `/static-file/*` 转发时多带站点所属的知识库（`X-KB-ID`，覆盖客户端自带的），api 启动时自动下发。这条路径由 Caddy 直接转给 api，不带第 6 节的标记，也不需要：附件权限只看站点和登录，访客地址按第 6 节表里「直接转给 api 的路径」得到。后台 nginx 的 `/static-file/` 清掉 `X-KB-ID`（`nginx-configmap.yaml`；`api.yaml` 的 `panda-wiki/nginx-conf-rev` 已改成 3，`kubectl apply -k` 会带着重建 Pod）。`/share/v1/chat/completions` 和 `/api/pro/v1/token/*` 走原有的转发规则，域名、端口、ALB 都不用改。自己另外维护 nginx 的，要照样加上 `/static-file/` 的 `proxy_set_header X-KB-ID "";`。
+   - 数据库：启动时自动执行，只新建表，不改旧表。两种数据库的编号和顺序不一样：
+     - MySQL（本清单）：`000009` 建 `api_token_uses`（API Token 最近使用记录），`000011` 建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`）。升级后可以用只读账号核对：`SELECT version, applied_at FROM pw_schema_migrations WHERE version IN (9, 11) LIMIT 100;`，应该有两行。
+     - `DB_DRIVER=postgres`：`000049` 建附件访问控制的 4 张表，`000050` 建 `api_token_uses`。升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 50 和 false。
+     - 从更早的镜像升级时，中间缺的迁移会一起补上，不用逐个版本升。
+   - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k deploy/ack`；app（前台）没有因为这几项功能改动，可以不换；同一批里文档解析和导出的修复、企业微信机器人回答页的免责声明也改了前台，要让前台一起生效，就把 app 换成同一个提交构建的镜像（第 9 节第 3 条）。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度（登记完就不再显示）。以前的版本发布失败过的知识库，再发布一次（第 9 节第 4 条）。
    - 默认关闭时：附件照常凭链接打开，响应头不变，api 每 2 秒最多查一次各知识库的模式，不按附件查库；这次查询超过 0.1 秒没有结果，就按上次的结果放行，所以数据库卡住或连接池占满时附件也照常打开；保存、发布文档和上传文件时，在原来的事务里顺带登记附件归属；consumer 在后台分批登记历史内容，见第 6 条。
    - 已经在用的问答机器人 API（以前就启用的知识库）：密钥不变，继续可用，但开始执行每个知识库每分钟 60 次、同时 5 个等限制，出错时返回对应的状态码而不再一律是 400，答案里不再有思考内容。旧的 API Token 继续可用，但不能再用来管理成员、用户组和 Token。见 [docs/api-keys.md](../../docs/api-keys.md)。
    - 回退：先在后台关闭问答机器人 API（见第 4 节第 5 条 `000009` 的说明），并按第 4 条处理未通过的评论（回退到没有评论审核的版本时），再把 api、consumer、admin 一起换回旧镜像，`nginx-configmap.yaml` 也换回旧版本（不换也能用）。表不用删。`DB_DRIVER=postgres` 时先做第 5 条。附件访问控制按第 6 条。
@@ -373,8 +417,8 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 1. **建应用**：「应用管理 → 自建 → 创建应用」，名称例如「知识库」。**可见范围**选所有需要登录的人（不在可见范围内的人登录会失败）。
 2. **记下三个值**：应用详情页的 **AgentId** 和 **Secret**（Secret 要点「查看」，发到管理员的企业微信里），以及「我的企业 → 企业信息」最下面的 **企业ID**（corpid，`ww` 开头）。
-3. **可信域名**：应用详情页「网页授权及JS-SDK → 设置可信域名」，填 `wiki.meiquc.cn`。页面会让你下载一个 `WW_verify_xxxx.txt`：先把**文件名**和**文件内容**填进 `configmap.yaml` 里 `panda-wiki-wecom` 的 `WECOM_DOMAIN_VERIFY_FILE` / `WECOM_DOMAIN_VERIFY_CONTENT`，按 12.2 部署后，确认 `https://wiki.meiquc.cn/WW_verify_xxxx.txt` 能打开，再点「确定」完成验证。
-4. **授权回调域**：应用详情页「企业微信授权登录 → Web 网页」，授权回调域填 `wiki.meiquc.cn`。
+3. **可信域名**：应用详情页「网页授权及JS-SDK → 设置可信域名」，填 `wiki.example.com`。页面会让你下载一个 `WW_verify_xxxx.txt`：先把**文件名**和**文件内容**填进 `configmap.yaml` 里 `panda-wiki-wecom` 的 `WECOM_DOMAIN_VERIFY_FILE` / `WECOM_DOMAIN_VERIFY_CONTENT`，按 12.2 部署后，确认 `https://wiki.example.com/WW_verify_xxxx.txt` 能打开，再点「确定」完成验证。
+4. **授权回调域**：应用详情页「企业微信授权登录 → Web 网页」，授权回调域填 `wiki.example.com`。
 5. **企业可信 IP**：应用详情页「企业可信IP」，填 ACK 集群访问公网用的 NAT 网关 EIP。不填的话，调用企业微信接口会报 `60020`，登录失败。
 
 ### 12.2 把配置放进集群
@@ -386,7 +430,7 @@ kubectl apply -f deploy/ack/secret.yaml
 
 # 2) 非敏感配置：deploy/ack/configmap.yaml 里的 panda-wiki-wecom
 #    WECOM_CORP_ID=<企业ID>  WECOM_AGENT_ID=<AgentId>
-#    WECOM_CALLBACK_BASE_URL=https://wiki.meiquc.cn（默认留空；和上面两项、Secret 一起填）
+#    WECOM_CALLBACK_BASE_URL=https://wiki.example.com（默认留空；和上面两项、Secret 一起填）
 #    WECOM_ADMIN_USERIDS=<能登录后台的人的 userid，逗号分隔>
 #    （可选）WECOM_ALLOWED_USERIDS / WECOM_ALLOWED_DEPARTMENTS
 kubectl apply -k deploy/ack
@@ -405,8 +449,8 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
 | `WECOM_CORP_ID` | 企业ID（`ww...`）。留空就是不启用企业微信登录 |
 | `WECOM_AGENT_ID` | 自建应用 AgentId |
 | `WECOM_SECRET` | 自建应用 Secret，**只放在 Secret 里** |
-| `WECOM_CALLBACK_BASE_URL` | 默认留空。启用时填 `https://wiki.meiquc.cn`，必须和可信域名、授权回调域一致；和 `WECOM_CORP_ID`、`WECOM_AGENT_ID`、`WECOM_SECRET` 一起填 |
-| `WECOM_ADMIN_CONSOLE_URL` | 管理后台地址，例如 `https://wiki-admin.meiquc.cn`。后台登录完成后跳回这里 |
+| `WECOM_CALLBACK_BASE_URL` | 默认留空。启用时填 `https://wiki.example.com`，必须和可信域名、授权回调域一致；和 `WECOM_CORP_ID`、`WECOM_AGENT_ID`、`WECOM_SECRET` 一起填 |
+| `WECOM_ADMIN_CONSOLE_URL` | 管理后台地址，例如 `https://wiki-admin.example.com`。后台登录完成后跳回这里 |
 | `WECOM_ADMIN_USERIDS` | **谁是管理员**：能用企业微信登录后台的成员 userid（通讯录成员详情里的「账号」，不区分大小写），逗号分隔。留空时后台不显示企业微信登录 |
 | `WECOM_ALLOWED_USERIDS` | 前台白名单：允许访问知识库的 userid |
 | `WECOM_ALLOWED_DEPARTMENTS` | 前台白名单：允许访问知识库的部门 ID，**包含所有子部门** |
@@ -441,7 +485,7 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
     ```
     **一定要带上前缀**：共享 Redis 上 `session_*` 还有别的系统的会话。只清某一个知识库的会话：在后台改一下该知识库的访问设置并保存，只有这个知识库的访客要重新登录。
 - **头像和邮箱可能为空**：2022-06-20 之后新建的自建应用，企业微信接口不再返回头像和邮箱。所以成员列表里通常只有姓名，这不影响登录和白名单。
-- **授权数量**：开源版对「SSO 用户数」和「管理员数」的限制不作用于企业微信登录（走的是本仓库自己的代码）。知识库、文档数量的限制和本功能无关。
+- **没有数量限制**：本仓库的构建不限制登录用户、管理员、知识库和文档的数量。
 - **回调域名只有一个**：企业微信要求跳转地址的域名与应用的可信域名、授权回调域**完全一致**（含端口，不支持泛域名和子域名）。所以所有登录都先回到 `WECOM_CALLBACK_BASE_URL` 这个域名，管理后台登录完成后再跳回后台。
 
 ### 12.5 知识库用各自的域名

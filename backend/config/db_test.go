@@ -60,7 +60,7 @@ func TestCheckAPIServerNeedsTrustedProxies(t *testing.T) {
 	if err := c.CheckAPIServer(); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXY_CIDRS") {
 		t.Fatalf("want refusal, got %v", err)
 	}
-	t.Setenv("TRUSTED_PROXY_CIDRS", "172.19.66.29,172.19.66.30")
+	t.Setenv("TRUSTED_PROXY_CIDRS", "192.0.2.11,192.0.2.12")
 	parsed := &Config{}
 	if err := overrideWithEnv(parsed); err != nil {
 		t.Fatal(err)

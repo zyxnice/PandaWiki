@@ -115,13 +115,17 @@ test('the features are open in every edition, the others are not', () => {
     for (const key of ['sensitiveContentFilter', 'customAIPrompt']) {
       assert.equal(getFeatureValue(edition, key), FeatureStatus.SUPPORTED);
     }
-    assert.equal(
-      getFeatureValue(edition, 'trafficAnalysis'),
-      FeatureStatus.ADVANCED,
-    );
+    for (const key of [
+      'trafficAnalysis',
+      'webWidgetRobot',
+      'wecomQARobot',
+      'wecomServiceRobot',
+    ]) {
+      assert.equal(getFeatureValue(edition, key), FeatureStatus.ADVANCED);
+    }
   }
   // basic features that are not implemented further stay basic
-  assert.equal(getFeatureValue(0, 'webWidgetRobot'), FeatureStatus.BASIC);
+  assert.equal(getFeatureValue(0, 'feishuQARobot'), FeatureStatus.BASIC);
   assert.equal(
     getFeatureValue(0, 'customCopyright'),
     FeatureStatus.NOT_SUPPORTED,

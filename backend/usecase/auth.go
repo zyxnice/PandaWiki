@@ -150,10 +150,16 @@ func (u *AuthUsecase) ValidateRedirectUrl(ctx context.Context, kbId, redirectUrl
 	if err != nil {
 		return false, err
 	}
-	redirectURL, _ := url.Parse(redirectUrl)
+	redirectURL, err := url.Parse(redirectUrl)
+	if err != nil { // from the visitor: refused, not a server error
+		return false, nil
+	}
 
 	if kb.AccessSettings.BaseURL != "" {
-		baseUrl, _ := url.Parse(kb.AccessSettings.BaseURL)
+		baseUrl, err := url.Parse(kb.AccessSettings.BaseURL)
+		if err != nil {
+			return false, fmt.Errorf("parse base url of the knowledge base: %w", err)
+		}
 		if baseUrl.Hostname() != redirectURL.Hostname() {
 			return false, nil
 		}

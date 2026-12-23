@@ -18,6 +18,7 @@ import { useStore } from '@/provider';
 import Feedback from '@/components/feedback';
 import { ConstsSourceType, V1WechatAppInfoResp } from '@/request/types';
 import { useBasePath } from '@/hooks';
+import { answerDisclaimer, UPSTREAM_NOTICE } from '@/utils/answerDisclaimer';
 import SourceCodeLink from '@/components/sourceCodeLink';
 import {
   IconADiancaiWeixuanzhong2,
@@ -252,13 +253,7 @@ const H5Chat = () => {
     return appSetting?.feedback_enable ?? false;
   }, [appSetting]);
 
-  const disclaimerContent = useMemo(() => {
-    return (
-      appSetting?.disclaimer_content ??
-      kbDetail?.settings?.disclaimer_settings?.content ??
-      ''
-    );
-  }, [appSetting, kbDetail]);
+  const disclaimerContent = answerDisclaimer(appSetting, kbDetail?.settings);
 
   useEffect(() => {
     messagesContainerRef.current?.scrollTo({
@@ -483,6 +478,9 @@ const H5Chat = () => {
           color: 'text.disabled',
         }}
       >
+        {/* 免责声明可以自定义，上游署名始终保留 */}
+        {kbDetail?.settings?.conversation_setting?.copyright_info ||
+          UPSTREAM_NOTICE}{' '}
         <SourceCodeLink />
       </Box>
       <Feedback

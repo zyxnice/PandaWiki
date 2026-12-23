@@ -2,12 +2,14 @@ package v1
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/labstack/echo/v4"
 
 	v1 "github.com/chaitin/panda-wiki/api/kb/v1"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/middleware"
 )
 
 // KBUserList
@@ -46,8 +48,9 @@ func (h *KnowledgeBaseHandler) KBUserList(c echo.Context) error {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			param	body		v1.KBUserInviteReq	true	"Invite User Request"
-//	@Success		200		{object}	domain.Response
+//	@Param			Idempotency-Key	header		string				false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
+//	@Param			param			body		v1.KBUserInviteReq	true	"Invite User Request"
+//	@Success		200				{object}	domain.Response
 //	@Router			/api/v1/knowledge_base/user/invite [post]
 func (h *KnowledgeBaseHandler) KBUserInvite(c echo.Context) error {
 	var req v1.KBUserInviteReq
@@ -67,7 +70,19 @@ func (h *KnowledgeBaseHandler) KBUserInvite(c echo.Context) error {
 		return h.NewResponseWithError(c, "invite user to kb failed", err)
 	}
 
+	middleware.SetCreated(c, req.UserId)
 	return h.NewResponseWithData(c, nil)
+}
+
+// invitedUnchanged: the user is a member with the permission asked for (see
+// middleware.Unchanged).
+func (h *KnowledgeBaseHandler) invitedUnchanged(c echo.Context, id string) (bool, error) {
+	var req v1.KBUserInviteReq
+	if err := c.Bind(&req); err != nil {
+		return false, err
+	}
+	users, err := h.usecase.GetKBUserList(c.Request().Context(), v1.KBUserListReq{KBId: req.KBId})
+	return slices.ContainsFunc(users, func(u v1.KBUserListItemResp) bool { return u.ID == id && u.Perm == req.Perm }), err
 }
 
 // KBUserUpdate

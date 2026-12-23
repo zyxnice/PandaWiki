@@ -174,6 +174,17 @@ func (h *ShareWechatHandler) GetWechatAnswer(c echo.Context) error {
 		} // catch err
 	}
 
+	// the answer was saved before the channel closed; the page needs its id
+	// to rate it (the page opened later gets it above)
+	messages, err := h.conversationCase.GetWechatAnswerMessages(c.Request().Context(), kbID, conversationID)
+	if err != nil {
+		h.logger.Error("get wechat answer message id failed", log.Error(err), log.String("conversation_id", conversationID))
+	} else if len(messages) >= 2 {
+		if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "message_id", Content: messages[1].ID}); err != nil {
+			return err
+		}
+	}
+
 	return h.writeSSEEvent(c, domain.SSEEvent{Type: "done", Content: ""})
 }
 

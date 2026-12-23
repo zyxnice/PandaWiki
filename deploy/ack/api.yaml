@@ -120,7 +120,7 @@ spec:
     - {name: http, port: 8000, targetPort: 8000}
 ---
 # Public wiki entry: Caddy listening on the knowledge-base port (set to 80 in
-# the admin console). The Ingress for wiki.meiquc.cn points here.
+# the admin console). The Ingress of the public wiki points here.
 # NodePort: the company ALB uses Instance (NodePort) backends on this Flannel
 # cluster. Only this Service and panda-wiki-nginx are NodePort; everything
 # else stays ClusterIP. The node port is auto-assigned (kubectl get svc).

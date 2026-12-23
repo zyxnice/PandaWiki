@@ -113,7 +113,7 @@ metadata:
 data:
   WECOM_CORP_ID: "" # 企业ID, ww...  (CHANGE_ME to enable)
   WECOM_AGENT_ID: "" # 自建应用 AgentId, e.g. 1000002
-  # Fill in only when enabling WeCom login: https://wiki.meiquc.cn (= 可信域名
+  # Fill in only when enabling WeCom login: https://wiki.example.com (= 可信域名
   # / 授权回调域). WECOM_CORP_ID, WECOM_AGENT_ID, WECOM_SECRET and this one
   # must be set together, otherwise the api refuses to start.
   WECOM_CALLBACK_BASE_URL: ""

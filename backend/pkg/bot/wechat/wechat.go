@@ -10,7 +10,9 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/sbzhu/weworkapi_golang/wxbizmsgcrypt"
@@ -22,6 +24,9 @@ import (
 )
 
 const wechatMessageMaxBytes = 2000
+
+// noAnswerText is sent when the model failed before it said anything.
+const noAnswerText = "抱歉，没有得到回答，请稍后再试。"
 
 func NewWechatAppConfig(ctx context.Context, logger *log.Logger, kbId, CorpID, Token, EncodingAESKey, secret, agentID string) (*WechatConfig, error) {
 	return &WechatConfig{
@@ -145,32 +150,83 @@ func (cfg *WechatConfig) ProcessTextMessage(msg ReceivedMessage, GetQA bot.GetQA
 		return err
 	}
 
-	var fullResponse string
-	for content := range contentChan {
-		fullResponse += content
-		if len([]byte(fullResponse)) > wechatMessageMaxBytes { // wechat limit 2048 byte
-			if _, _, err := cfg.SendResponseToUser(fullResponse, msg.FromUserName, token); err != nil {
+	send := func(text string) error {
+		for text != "" {
+			var part string
+			part, text = splitMessage(text, wechatMessageMaxBytes)
+			if _, _, err := cfg.SendResponseToUser(part, msg.FromUserName, token); err != nil {
 				return err
 			}
-			fullResponse = ""
+		}
+		return nil
+	}
+
+	pending, thinking, sent := "", true, false
+	for content := range contentChan {
+		pending += content
+		if thinking {
+			if pending, thinking = withoutThinking(pending); thinking {
+				continue
+			}
+		}
+		for len(pending) > wechatMessageMaxBytes { // wechat limit 2048 byte
+			var part string
+			part, pending = splitMessage(pending, wechatMessageMaxBytes)
+			if err := send(part); err != nil {
+				return err
+			}
+			sent = true
 		}
 	}
-	if len([]byte(fullResponse+disclaimerContent)) > wechatMessageMaxBytes {
-		if _, _, err := cfg.SendResponseToUser(fullResponse, msg.FromUserName, token); err != nil {
-			return err
-		}
-		if _, _, err := cfg.SendResponseToUser(disclaimerContent, msg.FromUserName, token); err != nil {
-			return err
-		}
-	} else {
-		if disclaimerContent != "" {
-			fullResponse += fmt.Sprintf("\n%s", disclaimerContent)
-		}
-		if _, _, err := cfg.SendResponseToUser(fullResponse, msg.FromUserName, token); err != nil {
-			return err
-		}
+	if thinking {
+		pending = "" // the answer never began
 	}
-	return nil
+	if !sent && strings.TrimSpace(pending) == "" {
+		pending = noAnswerText
+	}
+	if withFooter := strings.TrimSpace(pending + "\n" + disclaimerContent); len(withFooter) <= wechatMessageMaxBytes {
+		return send(withFooter)
+	}
+	if err := send(pending); err != nil {
+		return err
+	}
+	return send(disclaimerContent)
+}
+
+// withoutThinking takes the thinking of a reasoning model off the start of
+// an answer (the answer page folds it, a message cannot). thinking: the
+// thinking goes on, or the text is still too short to tell; text then has to
+// be kept and extended.
+func withoutThinking(answer string) (text string, thinking bool) {
+	const begin, end = "<think>", "</think>"
+	trimmed := strings.TrimSpace(answer)
+	if strings.HasPrefix(begin, trimmed) {
+		return answer, true
+	}
+	if !strings.HasPrefix(trimmed, begin) {
+		return answer, false
+	}
+	if _, rest, ended := strings.Cut(answer, end); ended {
+		return strings.TrimLeft(rest, "\n "), false
+	}
+	return answer, true
+}
+
+// splitMessage cuts text in two: the first part has at most limit bytes and
+// ends at a line break if there is one in its second half, otherwise between
+// two characters.
+func splitMessage(text string, limit int) (string, string) {
+	if len(text) <= limit {
+		return text, ""
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	if i := strings.LastIndexByte(text[:cut], '\n'); i >= limit/2 {
+		return text[:i], text[i+1:]
+	}
+	return text[:cut], text[cut:]
 }
 
 // SendResponseToUser

@@ -2,6 +2,23 @@
 // which two versions a comparison shows, and whether a published version is
 // what the draft already is.
 import type { NodeReleaseItem } from '@/request/nodeRelease';
+import type { Dayjs } from 'dayjs';
+
+/** The description the publish window fills in when it is opened. */
+export const defaultReleaseMessage = (openedAt: Dayjs) =>
+  `${openedAt.format('YYYY 年 MM 月 DD 日 HH 时 mm 分 ss 秒')}发布`;
+
+/**
+ * The description of a version to show, '' when there is none worth showing:
+ * the one of defaultReleaseMessage reads like a second publish time, but is
+ * the time the window was opened, as the default version number is.
+ */
+export const shownReleaseMessage = (item: { release_message?: string }) => {
+  const message = item.release_message || '';
+  return /^\d{4} 年 \d\d 月 \d\d 日 \d\d 时 \d\d 分 \d\d 秒发布$/.test(message)
+    ? ''
+    : message;
+};
 
 /**
  * What the selected published version is compared with:

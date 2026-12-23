@@ -80,10 +80,10 @@ type WecomConfig struct {
 	// never be logged.
 	Secret string `mapstructure:"-"`
 	// CallbackBaseURL is the scheme+host registered as the trusted domain /
-	// OAuth callback domain of the WeCom app, e.g. https://wiki.meiquc.cn.
+	// OAuth callback domain of the WeCom app, e.g. https://wiki.example.com.
 	CallbackBaseURL string `mapstructure:"callback_base_url"`
 	// AdminConsoleURL is the admin console origin the admin login returns to,
-	// e.g. https://wiki-admin.meiquc.cn. Empty disables admin console login.
+	// e.g. https://wiki-admin.example.com. Empty disables admin console login.
 	AdminConsoleURL string `mapstructure:"admin_console_url"`
 	// AdminUserIDs are the WeCom userids that may sign in to the admin
 	// console. They get role "admin"; nobody else can use WeCom to sign in

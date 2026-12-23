@@ -62,7 +62,7 @@ func TestNewMinioClientExternalSkipsBucketSetup(t *testing.T) {
 func TestPresignVirtualHostedHTTPS(t *testing.T) {
 	cfg := &config.Config{S3: config.S3Config{
 		Endpoint: "oss-cn-hangzhou-internal.aliyuncs.com", AccessKey: "ak", SecretKey: "sk",
-		Region: "cn-hangzhou", Bucket: "meiquc-wiki", UseSSL: true, BucketLookup: "dns", External: true,
+		Region: "cn-hangzhou", Bucket: "example-wiki", UseSSL: true, BucketLookup: "dns", External: true,
 	}}
 	c, err := NewMinioClient(cfg)
 	if err != nil {
@@ -72,7 +72,7 @@ func TestPresignVirtualHostedHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Scheme != "https" || u.Host != "meiquc-wiki.oss-cn-hangzhou-internal.aliyuncs.com" {
+	if u.Scheme != "https" || u.Host != "example-wiki.oss-cn-hangzhou-internal.aliyuncs.com" {
 		t.Errorf("unexpected presigned URL %s", u)
 	}
 	if u.Path != "/kb/图片 1.png" {

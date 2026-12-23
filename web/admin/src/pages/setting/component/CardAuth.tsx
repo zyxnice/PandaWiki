@@ -29,9 +29,11 @@ import { ColumnType } from '@ctzhian/ui/dist/Table';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useAppSelector } from '@/store';
-import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
+import {
+  BUSINESS_VERSION_PERMISSION,
+  isFeatureImplemented,
+} from '@/constant/version';
 import { useFeatureValueSupported } from '@/hooks/useVersionFeature';
-import { VersionCanUse } from '@/components/VersionMask';
 import { SettingCardItem, FormItem, SecretTextField } from './Common';
 import { MemberName, MemberTime } from './MemberCells';
 import { memberTableHeight } from '@/utils/authGroup';
@@ -48,6 +50,40 @@ const EXTEND_CONSTS_SOURCE_TYPE = {
 
 type ExtendConstsSourceType =
   (typeof EXTEND_CONSTS_SOURCE_TYPE)[keyof typeof EXTEND_CONSTS_SOURCE_TYPE];
+
+const LOGIN_METHODS: { value: ExtendConstsSourceType; label: string }[] = [
+  { value: EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword, label: '密码认证' },
+  { value: EXTEND_CONSTS_SOURCE_TYPE.SourceTypeDingTalk, label: '钉钉登录' },
+  { value: EXTEND_CONSTS_SOURCE_TYPE.SourceTypeFeishu, label: '飞书登录' },
+  { value: EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom, label: '企业微信登录' },
+  { value: EXTEND_CONSTS_SOURCE_TYPE.SourceTypeOAuth, label: 'OAuth 登录' },
+  { value: EXTEND_CONSTS_SOURCE_TYPE.SourceTypeCAS, label: 'CAS 登录' },
+  { value: EXTEND_CONSTS_SOURCE_TYPE.SourceTypeLDAP, label: 'LDAP 登录' },
+  { value: EXTEND_CONSTS_SOURCE_TYPE.SourceTypeGitHub, label: 'GitHub 登录' },
+];
+
+// where GitHub sends the visitor back to: on the address the site is opened
+// with, without the path of the knowledge base. Empty when the site has no
+// domain of its own (listens on "*"): the backend then refuses the login,
+// whatever address the visitor uses.
+const githubCallbackUrl = (kb: DomainKnowledgeBaseDetail) => {
+  const { base_url, hosts, ssl_ports, ports } = kb.access_settings || {};
+  let origin = '';
+  const host = hosts?.find(it => it !== '*');
+  if (host) {
+    const https = !!ssl_ports?.length;
+    const list = (https ? ssl_ports : ports) || [];
+    const usual = https ? 443 : 80;
+    const port = !list.length || list.includes(usual) ? '' : `:${list[0]}`;
+    origin = `${https ? 'https' : 'http'}://${host}${port}`;
+  }
+  try {
+    if (base_url) origin = new URL(base_url).origin;
+  } catch {
+    // not a full address: the domain above
+  }
+  return origin && `${origin}/share/v1/openapi/github/callback`;
+};
 
 const CardAuth = ({ kb, refresh }: CardAuthProps) => {
   const { license, kb_id } = useAppSelector(state => state.config);
@@ -94,10 +130,9 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
   const userInfoUrl = watch('user_info_url');
   const enabled = watch('enabled');
 
-  const tips = '(联创版/企业版可用)';
-
-  // WeCom login implemented by this fork's backend (credentials from WECOM_* env)
-  const [wecomEnabled, setWecomEnabled] = useState(false);
+  // WeCom login implemented by this fork's backend (credentials from WECOM_*
+  // env); undefined until known
+  const [wecomEnabled, setWecomEnabled] = useState<boolean>();
   useEffect(() => {
     getWecomLoginConfig()
       .then(res => setWecomEnabled(!!res?.enabled))
@@ -121,13 +156,17 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
               value.enabled === '2' &&
               source_type !== EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword,
           },
-          source_type: value.source_type as ConstsSourceType,
+          // without a login the method is not shown either: keep the stored one
+          source_type:
+            value.enabled === '2'
+              ? (value.source_type as ConstsSourceType)
+              : kb.access_settings?.source_type,
           is_forbidden: value.enabled === '3',
         },
       }),
       value.enabled === '2' &&
       source_type !== EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword &&
-      !isLocalWecom
+      (isBusiness || source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeGitHub)
         ? isBusiness
           ? postApiProV1AuthSet({
               kb_id,
@@ -177,8 +216,27 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
 
   const isLocalWecom =
     !isBusiness &&
-    wecomEnabled &&
+    !!wecomEnabled &&
     source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom;
+
+  // the logins this repository implements: password, WeCom (turned on by the
+  // deployment) and GitHub. The others are not shown.
+  const isAvailable = (type?: string) =>
+    isBusiness ||
+    type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword ||
+    (type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom &&
+      wecomEnabled !== false) ||
+    (type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeGitHub &&
+      isFeatureImplemented('githubLogin'));
+
+  // the login the knowledge base uses now, if this deployment does not have
+  // it (saved by another build, or WeCom turned off): it stays selected and is
+  // named, instead of looking like a knowledge base with a password
+  const unavailable =
+    kb.access_settings?.enterprise_auth?.enabled &&
+    !isAvailable(kb.access_settings.source_type)
+      ? kb.access_settings.source_type
+      : undefined;
 
   // visitor user groups: implemented by this repository (see
   // IMPLEMENTED_FEATURES) for the logins whose members it lists (WeCom,
@@ -194,11 +252,11 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
 
   useEffect(() => {
     const kbSourceType = kb.access_settings?.source_type;
-    const source_type = isBusiness
-      ? kbSourceType || EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword
-      : wecomEnabled &&
-          kbSourceType === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom
-        ? EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom
+    const source_type =
+      kbSourceType &&
+      !kb.access_settings?.simple_auth?.enabled &&
+      (isAvailable(kbSourceType) || kbSourceType === unavailable)
+        ? kbSourceType
         : EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword;
     setValue('source_type', source_type);
     sourceTypeRef.current = source_type;
@@ -359,6 +417,14 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
               />
             )}
           />
+        </FormItem>
+        <FormItem label='回调地址'>
+          <Box sx={{ fontSize: 14, color: 'text.secondary' }}>
+            {githubCallbackUrl(kb)
+              ? `在 GitHub OAuth App 里填写 ${githubCallbackUrl(kb)} 。`
+              : 'GitHub 登录需要固定的域名：请先在“服务监听方式”填写域名，或在“网站基本信息”填写网址绝对路径前缀。'}
+            任何 GitHub 用户都能登录，需要限制时请设置用户组和文档权限。
+          </Box>
         </FormItem>
       </>
     );
@@ -890,64 +956,14 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
                       height: 52,
                     }}
                   >
-                    <MenuItem
-                      value={EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword}
-                    >
-                      密码认证
-                    </MenuItem>
-                    <MenuItem
-                      value={EXTEND_CONSTS_SOURCE_TYPE.SourceTypeDingTalk}
-                      disabled={!isBusiness}
-                    >
-                      钉钉登录{' '}
-                      <VersionCanUse permission={BUSINESS_VERSION_PERMISSION} />
-                    </MenuItem>
-                    <MenuItem
-                      value={EXTEND_CONSTS_SOURCE_TYPE.SourceTypeFeishu}
-                      disabled={!isBusiness}
-                    >
-                      飞书登录{' '}
-                      <VersionCanUse permission={BUSINESS_VERSION_PERMISSION} />
-                    </MenuItem>
-                    <MenuItem
-                      value={EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom}
-                      disabled={!isBusiness && !wecomEnabled}
-                    >
-                      企业微信登录{' '}
-                      {!wecomEnabled && (
-                        <VersionCanUse
-                          permission={BUSINESS_VERSION_PERMISSION}
-                        />
-                      )}
-                    </MenuItem>
-                    <MenuItem
-                      value={EXTEND_CONSTS_SOURCE_TYPE.SourceTypeOAuth}
-                      disabled={!isBusiness}
-                    >
-                      OAuth 登录{' '}
-                      <VersionCanUse permission={BUSINESS_VERSION_PERMISSION} />
-                    </MenuItem>
-                    <MenuItem
-                      value={EXTEND_CONSTS_SOURCE_TYPE.SourceTypeCAS}
-                      disabled={!isBusiness}
-                    >
-                      CAS 登录{' '}
-                      <VersionCanUse permission={BUSINESS_VERSION_PERMISSION} />
-                    </MenuItem>
-                    <MenuItem
-                      value={EXTEND_CONSTS_SOURCE_TYPE.SourceTypeLDAP}
-                      disabled={!isBusiness}
-                    >
-                      LDAP 登录{' '}
-                      <VersionCanUse permission={BUSINESS_VERSION_PERMISSION} />
-                    </MenuItem>
-                    <MenuItem
-                      value={EXTEND_CONSTS_SOURCE_TYPE.SourceTypeGitHub}
-                      disabled={!isBusiness}
-                    >
-                      GitHub 登录{' '}
-                      <VersionCanUse permission={BUSINESS_VERSION_PERMISSION} />
-                    </MenuItem>
+                    {LOGIN_METHODS.filter(
+                      it => isAvailable(it.value) || it.value === unavailable,
+                    ).map(it => (
+                      <MenuItem key={it.value} value={it.value}>
+                        {it.label}
+                        {it.value === unavailable && '（当前部署不支持）'}
+                      </MenuItem>
+                    ))}
                   </Select>
                 )}
               />
@@ -962,7 +978,15 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
               </FormItem>
             )}
 
-            {!isLocalWecom &&
+            {source_type === unavailable && (
+              <FormItem label=''>
+                <Box sx={{ fontSize: 14, color: 'warning.main' }}>
+                  访客现在无法登录：当前部署不支持这种登录方式。已保存的配置会保留，请改用其他登录方式。
+                </Box>
+              </FormItem>
+            )}
+
+            {isBusiness &&
               [
                 ConstsSourceType.SourceTypeDingTalk,
                 ConstsSourceType.SourceTypeFeishu,
@@ -1049,11 +1073,14 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
                 </>
               )}
 
-            {source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeOAuth &&
+            {isBusiness &&
+              source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeOAuth &&
               oauthForm()}
-            {source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeCAS &&
+            {isBusiness &&
+              source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeCAS &&
               casForm()}
-            {source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeLDAP &&
+            {isBusiness &&
+              source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeLDAP &&
               ldapForm()}
             {source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword &&
               passwordForm()}
@@ -1063,6 +1090,7 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
         )}
       </SettingCardItem>{' '}
       {enabled === '2' &&
+        source_type !== unavailable &&
         source_type !== EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword && (
           <>
             {showUserGroup && (

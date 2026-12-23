@@ -2,7 +2,8 @@
 # Requires a CNI that enforces NetworkPolicy (ACK Terway with NetworkPolicy
 # enabled, or Calico). Without enforcement these objects are no-ops.
 #
-# The ALB reaches pods from its vSwitches 172.19.64.0/20 and 172.19.128.0/20.
+# The ALB reaches pods from its vSwitches: the ipBlocks of allow-api, put in
+# the ranges of your own ALB.
 # Only the two entry points (Caddy :80, admin nginx :8080, both in the api
 # pod) accept them.
 apiVersion: networking.k8s.io/v1

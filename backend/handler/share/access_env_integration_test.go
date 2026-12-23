@@ -107,6 +107,10 @@ type accessEnv struct {
 	// it (K1 to K2 use another login)
 	corp  *wecomtest.Corp
 	wecom *usecase.WecomAuthUsecase
+	// base, cfg, files: for the attachment tests, which add their routes
+	base  *handler.BaseHandler
+	cfg   *config.Config
+	files *usecase.FileAccessUsecase
 }
 
 func newAccessDB(t *testing.T) *pg.DB {
@@ -566,6 +570,8 @@ func lo_values(m map[string]string) []string {
 func (env *accessEnv) wire() {
 	db, logger, rdb := env.db, env.logger, env.rdb
 	cfg := &config.Config{CaddyAPI: accessFakeCaddy(env.t)}
+	cfg.Auth.JWT.Secret = "it-secret-" + env.tag
+	env.cfg = cfg
 	nodeRepo := pgrepo.NewNodeRepository(db, logger)
 	navRepo := pgrepo.NewNavRepository(db, logger)
 	appRepo := pgrepo.NewAppRepository(db, logger)
@@ -619,14 +625,17 @@ func (env *accessEnv) wire() {
 	shareAuth := middleware.NewShareAuthMiddleware(logger, kbUC, env.wecom)
 	env.cap = captcha.NewCaptcha()
 	base := handler.NewBaseHandler(e, logger, cfg, nil, shareAuth, env.cap)
+	env.base = base
+	files := usecase.NewFileAccessUsecase(pgrepo.NewFileAccessRepository(db, logger), nodeRepo, kbRepo, access, rdb, cfg, logger)
+	env.files = files
 	NewShareAppHandler(e, base, logger, env.appUC)
 	NewShareSitemapHandler(e, base, usecase.NewSitemapUsecase(nodeRepo, kbRepo, access, logger), env.appUC, logger)
 	NewShareNodeHandler(base, e, nodeUC, logger)
 	NewShareNavHandler(base, e, usecase.NewNavUsecase(navRepo, nodeRepo, nil, kbRepo, env.rag, logger), logger)
-	NewShareCommentHandler(e, base, logger, usecase.NewCommentUsecase(pgrepo.NewCommentRepository(db, logger), logger, nodeRepo, ipRepo, authRepo, access), env.appUC)
+	NewShareCommentHandler(e, base, logger, usecase.NewCommentUsecase(pgrepo.NewCommentRepository(db, logger), logger, nodeRepo, ipRepo, authRepo, access), env.appUC, files)
 	NewShareDocFeedbackHandler(e, base, logger, usecase.NewDocumentFeedbackUsecase(pgrepo.NewDocumentFeedbackRepository(db, logger), nodeRepo, authRepo, ipRepo, access, logger), env.appUC, rdb)
 	NewShareConversationHandler(base, e, env.convUC, logger)
-	env.chatH = NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg)
+	env.chatH = NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg, files)
 	NewShareWechatHandler(e, base, logger, env.appUC, env.convUC, nil, nil, nil)
 	env.e = e
 }

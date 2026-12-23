@@ -104,7 +104,7 @@ func newStaticFileTestHandler(t *testing.T, endpoint string) (*echo.Echo, *FileH
 		t.Fatal(err)
 	}
 	logger := &log.Logger{Logger: slog.Default()}
-	h := &FileHandler{logger: logger, config: cfg, fileUsecase: usecase.NewFileUsecase(logger, client, cfg, nil, nil)}
+	h := &FileHandler{logger: logger, config: cfg, fileUsecase: usecase.NewFileUsecase(logger, client, cfg, nil, nil), fileAccess: &stubFileAccess{decision: usecase.FileDecision{Allowed: true}}}
 	e := echo.New()
 	e.GET("/static-file/*", h.StaticFile)
 	e.HEAD("/static-file/*", h.StaticFile)

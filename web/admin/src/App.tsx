@@ -1,3 +1,4 @@
+import { useFileSession } from '@/hooks';
 import router from '@/router';
 import { useAppDispatch } from '@/store';
 import { theme } from '@/themes';
@@ -20,6 +21,7 @@ function App() {
   const onlyAllowShareApi = loginPage;
 
   const token = localStorage.getItem('panda_wiki_token') || '';
+  const fileSessionReady = useFileSession(token);
 
   useEffect(() => {
     if (token) {
@@ -36,7 +38,7 @@ function App() {
 
   return (
     <ThemeProvider theme={theme} defaultMode='light' storageManager={null}>
-      {routerView}
+      {fileSessionReady || loginPage ? routerView : null}
     </ThemeProvider>
   );
 }

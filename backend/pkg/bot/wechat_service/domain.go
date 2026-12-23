@@ -22,6 +22,10 @@ type WechatServiceConfig struct {
 	logoUrl         string
 	// StaticFileBaseURL is the in-cluster base URL for "/static-file/..." paths.
 	StaticFileBaseURL string
+	// StaticFileURL returns the address to fetch a "/static-file/..." path
+	// from, with a signature where files are protected; nil: the base URL
+	// and the path. It must not be logged.
+	StaticFileURL func(path string) string
 	// db
 	WeRepo *pg.WechatRepository
 }

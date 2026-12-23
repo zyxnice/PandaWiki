@@ -316,6 +316,8 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'authGroupSync',
   // 问答机器人 API（每个知识库默认关闭）和 API Token
   'apiCall',
+  // 附件访问控制：受限文档里的图片和附件不能凭链接打开
+  'fileAccess',
 ];
 
 /**
@@ -326,12 +328,14 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
  * - commentAudit：反馈设置里的“评论审核”和评论列表的状态、通过、拒绝。
  * - documentFeedback：反馈设置里的“文档反馈”开关和反馈页的“文档反馈”。
  * - authGroupSync：认证设置里的“企业微信部门”（部门同步为访客用户组）。
+ * - fileAccess：安全设置里的“附件访问控制”。默认关闭，按知识库开启。
  */
 export type ForkFeature =
   | 'mcpToken'
   | 'authGroupSync'
   | 'commentAudit'
-  | 'documentFeedback';
+  | 'documentFeedback'
+  | 'fileAccess';
 
 export const isFeatureImplemented = (
   key: keyof VersionInfo['features'] | ForkFeature,

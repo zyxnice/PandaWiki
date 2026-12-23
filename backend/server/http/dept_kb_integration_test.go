@@ -1067,7 +1067,8 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewConversationHandler(e, base, env.logger, env.auth, nil)
 	v1.NewCrawlerHandler(e, base, env.auth, env.logger, env.cfg, nil, nil)
 	v1.NewCreationHandler(e, base, env.logger, nil)
-	v1.NewFileHandler(e, base, env.logger, env.auth, nil, env.cfg, nil)
+	v1.NewFileHandler(e, base, env.logger, env.auth, nil, env.cfg, nil, nil)
+	v1.NewFileAccessHandler(e, base, env.logger, env.auth, nil)
 	v1.NewKnowledgeBaseHandler(base, e, nil, nil, env.auth, env.logger)
 	v1.NewModelHandler(e, base, env.logger, env.auth, nil, nil)
 	v1.NewNavHandler(base, e, nil, env.auth, env.logger)
@@ -1081,6 +1082,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewDocFeedbackHandler(e, base, env.logger, env.auth, nil)
 	v1.NewQASettingHandler(e, base, env.logger, env.auth, nil)
 	v1.NewAPITokenHandler(e, base, env.logger, env.auth, nil)
+	v1.NewFileAccessHandler(e, base, env.logger, env.auth, nil)
 
 	kbBody := `{"kb_id":"` + A + `"}`
 	q := "?kb_id=" + A
@@ -1106,6 +1108,14 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"POST", "/api/v1/creation/tab-complete", `{"prefix":"x"}`, needAnyDoc},
 		{"POST", "/api/v1/file/upload/url", kbBody, needDoc},
 		{"POST", "/api/v1/file/upload/url", `{"url":"https://example.com/a.png"}`, needAnyDoc},
+		{"GET", "/api/v1/file/access" + q, "", needDoc},
+		{"PUT", "/api/v1/file/access", kbBody, needFull},
+		{"POST", "/api/v1/file/session", "", needLogin + needSession},
+		{"DELETE", "/api/v1/file/session", "", needLogin + needSession},
+		{"GET", "/api/v1/file/access" + q, "", needDoc},
+		{"PUT", "/api/v1/file/access", kbBody, needFull},
+		{"POST", "/api/v1/file/session", "", needLogin + needSession},
+		{"DELETE", "/api/v1/file/session", "", needLogin + needSession},
 		{"POST", "/api/v1/knowledge_base", kbBody, needAdmin},
 		{"GET", "/api/v1/knowledge_base/list", "", needLogin},
 		{"GET", "/api/v1/knowledge_base/detail?id=" + A, "", needMember},

@@ -530,31 +530,21 @@ func (u *FileUsecase) checkDeniedExtension(ctx context.Context, extensions ...st
 const staticFilePresignExpiry = 5 * time.Minute
 
 // ErrInvalidStaticFileKey is returned for empty keys or keys with path traversal.
-var ErrInvalidStaticFileKey = errors.New("invalid static file key")
+var ErrInvalidStaticFileKey = domain.ErrInvalidStaticFileKey
 
-// NormalizeStaticFileKey turns a request path ("/static-file/<key>" or "<key>")
-// into an object key, rejecting empty keys, directories and ".." segments.
+// NormalizeStaticFileKey: see domain.NormalizeStaticFileKey.
 func NormalizeStaticFileKey(p string) (string, error) {
-	key := strings.TrimPrefix(p, "/")
-	key = strings.TrimPrefix(key, domain.Bucket+"/")
-	key = strings.TrimLeft(key, "/")
-	if key == "" || strings.HasSuffix(key, "/") || strings.ContainsRune(key, '\x00') {
-		return "", ErrInvalidStaticFileKey
-	}
-	for _, seg := range strings.Split(key, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return "", ErrInvalidStaticFileKey
-		}
-	}
-	return key, nil
+	return domain.NormalizeStaticFileKey(p)
 }
 
-// PresignStaticFile returns a short-lived presigned URL for reading the object
-// behind "/static-file/<key>". method is GET or HEAD. The bucket stays private.
-func (u *FileUsecase) PresignStaticFile(ctx context.Context, method, requestPath string) (*url.URL, error) {
-	key, err := NormalizeStaticFileKey(requestPath)
-	if err != nil {
-		return nil, err
+// PresignStaticFile returns a short-lived presigned URL for reading object
+// key, exactly as returned by NormalizeStaticFileKey (which must not be
+// applied twice: "static-file/static-file/x" would become another object
+// than the one whose access was checked). method is GET or HEAD. The bucket
+// stays private.
+func (u *FileUsecase) PresignStaticFile(ctx context.Context, method, key string) (*url.URL, error) {
+	if same, err := NormalizeStaticFileKey("/" + domain.Bucket + "/" + key); err != nil || same != key {
+		return nil, ErrInvalidStaticFileKey
 	}
 	if method != http.MethodGet && method != http.MethodHead {
 		return nil, fmt.Errorf("unsupported method %s", method)

@@ -95,6 +95,7 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - 迁移完成后会按迁移文件逐项核对实际表结构：每一列的类型、长度、是否可空、`utf8mb4_bin` 排序规则、生成列表达式，以及主键、唯一键、普通索引和外键。手工建过或改过的表、半途补的表，只要有一处不一致就拒绝启动，并列出差异。
    - `000002` 只新建 `conversation_message_sources`（每条新回答用到了哪些文档，包括从送进模型的历史回答继承来的，以及当时是否给过模型标题和链接，用于按当前权限复核历史回答），不改旧表、不补录旧数据。回退时先换回旧镜像（旧镜像不读这张表），需要时再手工执行 `backend/store/pg/migration_mysql_down/000002_create_conversation_message_sources.sql`（删表并删掉 `pw_schema_migrations` 里版本 2 的记录）。
    - `000009` 只新建 `api_token_uses`（API Token 最近一次使用的时间和来源地址），不改旧表。回退到旧镜像不需要先处理这张表；新建的 API Token 在旧镜像上一律返回 401。**回退前先在后台关闭问答机器人 API**：旧镜像仍认现有密钥，没有新加的限制，后台也关不掉（两点都见 [docs/api-keys.md](../../docs/api-keys.md)）。需要时再手工执行 `backend/store/pg/migration_mysql_down/000009_create_api_token_uses.sql`。
+   - `000011` 只新建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`），不改旧表，旧镜像不读这些表。表里只存对象路径的哈希，不存链接。
 6. **对实例的影响**：
    - 连接池上限默认 api 和 consumer 各 10 个，空闲连接最多保留 2 个、1 分钟后关闭（`DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS`）。
    - 每条语句默认 10 秒超时（`DB_QUERY_TIMEOUT_SECONDS`），SELECT 还在服务端设了 `max_execution_time`。
@@ -314,7 +315,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - 向量化失败会自动重试：每个任务最多投递 5 次，期间文档显示「学习中」，消息里写第几次失败；最后一次仍失败（或者是没配向量模型、模型维度不一致这类重试也没用的错误）显示「学习失败」并附原因。
 5. **ALB 空闲超时**：AI 问答是 SSE 长连接。在 AlbConfig 里把 HTTPS 监听的 `idleTimeout` 调大（例如 600 秒），并把后端读超时调到对应的值，否则长回答会被截断。
 6. **上传大小**：admin nginx 的上传上限是 1000m；ALB 本身没有更小的限制。
-7. **`/static-file/*` 不需要登录**：和官方 MinIO 公共读的行为一致，靠对象 key 里的 UUID 防止被猜到。所以 **OSS 桶只能给 PandaWiki 用，不要放任何其他数据**，RAM 用户的权限也只限这个桶。
+7. **`/static-file/*` 默认不需要登录**：和官方 MinIO 公共读的行为一致，靠对象 key 里的 UUID 防止被猜到。需要限制时，在后台「设置 → 安全设置 → 附件访问控制」里按知识库打开（第 11 节第 6 条）。不管开没开，**OSS 桶只能给 PandaWiki 用，不要放任何其他数据**，RAM 用户的权限也只限这个桶；打开后也不要在 CDN 上缓存 `/static-file/*`。
 8. **镜像按 digest 固定**：`kustomization.yaml` 里 api、consumer、admin、可选的 redis 用 `digest:` 固定，tag 被覆盖也不影响。同步到 ACR 后 digest 不变（`skopeo copy --all` 或 ACR 的镜像同步会保留 manifest），只需改 `newName`。
 
 ## 10. 从现有 docker-compose 实例迁移（可选）
@@ -337,6 +338,14 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 5. **`DB_DRIVER=postgres` 的环境换回旧镜像前，要先改迁移版本号**（本清单用 MySQL，不需要这一步，直接换镜像）：PostgreSQL 的迁移工具遇到旧镜像里没有的版本会拒绝启动，日志是 `migrate db failed: no migration found for version 48`。
    - 先停掉新版本的 api 和 consumer（它们一启动又会升上去），再执行 `UPDATE schema_migrations SET version = 44;`，然后启动旧版本。`44` 是旧版本 `backend/store/pg/migration/` 里最大的编号，按实际要回退到的版本填。
    - 只改版本号，不删表：44 之后的迁移只新建表，旧版本不读。再次升级时迁移会重跑一遍，已经建好的表和数据保留。
+6. **附件访问控制**（升级后默认关闭，行为不变）：
+   - 需要 `S3_EXTERNAL=true`（附件由 api 转发，本目录的默认配置），并且 `UPSTREAM_STATIC_FILE` 和 `UPSTREAM_API` 相同。
+   - Caddy 的附件路由会带上站点所属的知识库，由 api 启动时下发，不用手工改。后台 nginx 的改动在 `nginx-configmap.yaml`（`/static-file/` 清掉客户端自带的 `X-KB-ID`），要和 api 一起发布。
+   - consumer 启动后在后台登记历史内容里的附件：按主键每批 20 篇，每批之间至少停 100 毫秒，可以中断后接着跑。进度在设置页能看到，登记完成前不能切到「强制」。
+   - 建议先切到「观察」运行几天，看设置页里“本来会被拦截”的次数和原因，处理完页面列出的文档再切「强制」。切换立即生效，随时可以切回。
+   - **删除知识库不会删除对象存储里的附件**。删除时是「强制」的：它的附件继续打不开（404），只有系统管理员在后台能打开；同时属于其他知识库的，那边有权限的读者照常能看；不影响其他知识库的附件。为此会留下它在 `file_access_settings` 和 `file_owners` 里的行。删除时是「关闭」或「观察」的，它的附件之后按没有登记的文件处理：没有别的知识库是「强制」时，有链接就能打开。所以想让附件继续能打开，删除前先切到「关闭」；已经删除的，由运维执行 `DELETE FROM file_access_settings WHERE kb_id = '<已删除的知识库 ID>'`，10 秒内生效，归属行由 consumer 每小时清理。
+   - 强制时后台图片要用 `Secure` cookie，所以后台必须走 HTTPS（或 localhost）。
+   - 回退：换旧镜像就行。**旧镜像不做检查，附件恢复成有链接就能打开**，它启动时会重新下发自己的 Caddy 配置；新建的 4 张表留着不影响旧镜像。再次升级后原来的模式继续生效（回退期间删除的知识库，原来是「强制」的，附件同样继续打不开），回退期间保存的文档、发布的版本和站点设置由后台任务补上登记（consumer 启动时开始，之后每小时一次）。**回退期间访客在评论和提问里发的图片不补登记**：路径是访客自己提交的，旧镜像没有记录是谁上传的，补登记等于允许拿别人的文件路径给自己授权。强制模式下这些图片读者打不开，后台有文档管理权限的人能打开；需要给读者看的，请访客重新上传。
 
 ## 12. 企业微信单点登录（可选）
 

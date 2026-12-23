@@ -1,6 +1,9 @@
 package http
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRedactURI(t *testing.T) {
 	cases := map[string]string{
@@ -11,7 +14,8 @@ func TestRedactURI(t *testing.T) {
 		"/plain":                                  "/plain",
 		"/x?":                                     "/x?",
 		"/x?token":                                "/x?token",
-		"/static-file/kb/a.png?X-Amz-Signature=sig&tokenx=1": "/static-file/kb/a.png?X-Amz-Signature=sig&tokenx=1",
+		"/static-file/kb/a.png?X-Amz-Signature=sig&tokenx=1":                       "/static-file/kb/a.png?X-Amz-Signature=sig&tokenx=1",
+		"/static-file/sig-1800000000-" + strings.Repeat("a", 64) + "/kb/a.png?x=1": "/static-file/sig-***/kb/a.png?x=1",
 	}
 	for in, want := range cases {
 		if got := RedactURI(in); got != want {

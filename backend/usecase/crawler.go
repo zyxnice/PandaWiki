@@ -16,6 +16,7 @@ import (
 	v1 "github.com/chaitin/panda-wiki/api/crawler/v1"
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
+	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/mq"
 	"github.com/chaitin/panda-wiki/pkg/anydoc"
@@ -43,9 +44,10 @@ type CrawlerUsecase struct {
 	anydocClient *anydoc.Client
 	httpClient   *http.Client
 	cache        *cache.Cache
+	files        InternalFiles
 }
 
-func NewCrawlerUsecase(logger *log.Logger, mqConsumer mq.MQConsumer, cache *cache.Cache, config *config.Config) (*CrawlerUsecase, error) {
+func NewCrawlerUsecase(logger *log.Logger, mqConsumer mq.MQConsumer, cache *cache.Cache, config *config.Config, files InternalFiles) (*CrawlerUsecase, error) {
 	anydocClient, err := anydoc.NewClient(logger, mqConsumer, anydoc.Options{
 		CrawlerBaseURL: config.Crawler.BaseURL,
 		UploadURL:      config.Crawler.UploadURL,
@@ -59,6 +61,7 @@ func NewCrawlerUsecase(logger *log.Logger, mqConsumer mq.MQConsumer, cache *cach
 		logger:       logger,
 		anydocClient: anydocClient,
 		cache:        cache,
+		files:        files,
 		httpClient: &http.Client{
 			Transport: &http.Transport{
 				TLSClientConfig: &tls.Config{
@@ -76,9 +79,45 @@ func (u *CrawlerUsecase) ParseUrl(ctx context.Context, req *v1.CrawlerParseReq) 
 
 	// 文件类型的解析会先走上传接口
 	if req.CrawlerSource.Type() == consts.CrawlerSourceTypeFile {
-		req.Key = u.config.StaticFileInternalURL(req.Key)
+		// the crawler fetches the file without a login: where files are
+		// protected its address carries a signature, as long-lived as the
+		// parse it belongs to
+		fileURL, err := u.files.InternalFileURL(ctx, req.KbID, req.Key, crawlerScopeTTL)
+		if err != nil {
+			return nil, err
+		}
+		req.Key = fileURL
 	}
+	resp, err := u.parse(ctx, id, req)
+	if err != nil {
+		return nil, redactCrawlerError(err)
+	}
+	docs := []anydoc.Child{resp.Docs}
+	redactDocs(docs)
+	resp.Docs = docs[0]
+	return resp, nil
+}
 
+// redactDocs masks the signature in titles the crawler made from the
+// file's address: a title ends up in the document tree.
+func redactDocs(docs []anydoc.Child) {
+	for i := range docs {
+		docs[i].Value.Title = domain.RedactFileSignatures(docs[i].Value.Title)
+		docs[i].Value.Summary = domain.RedactFileSignatures(docs[i].Value.Summary)
+		redactDocs(docs[i].Children)
+	}
+}
+
+// redactCrawlerError masks the signature in what the crawler reports (it
+// may name the address it failed to read); errors go to the log.
+func redactCrawlerError(err error) error {
+	if msg := domain.RedactFileSignatures(err.Error()); msg != err.Error() {
+		return errors.New(msg)
+	}
+	return err
+}
+
+func (u *CrawlerUsecase) parse(ctx context.Context, id string, req *v1.CrawlerParseReq) (*v1.CrawlerParseResp, error) {
 	var (
 		docs *anydoc.ListDocResponse
 		err  error
@@ -181,13 +220,13 @@ func (u *CrawlerUsecase) ExportDoc(ctx context.Context, req *v1.CrawlerExportReq
 	if req.SpaceId != "" {
 		urlExportRes, err := u.anydocClient.FeishuExportDoc(ctx, req.ID, req.DocID, req.FileType, req.SpaceId, req.KbID)
 		if err != nil {
-			return nil, err
+			return nil, redactCrawlerError(err)
 		}
 		taskId = urlExportRes.Data
 	} else {
 		urlExportRes, err := u.anydocClient.UrlExport(ctx, req.ID, req.DocID, req.KbID)
 		if err != nil {
-			return nil, err
+			return nil, redactCrawlerError(err)
 		}
 		taskId = urlExportRes.Data
 	}
@@ -222,7 +261,7 @@ func (u *CrawlerUsecase) TaskKBIDs(ctx context.Context, taskIDs []string) ([]str
 func (u *CrawlerUsecase) ScrapeGetResult(ctx context.Context, taskId string) (*v1.CrawlerResultResp, error) {
 	taskRes, err := u.anydocClient.TaskList(ctx, []string{taskId})
 	if err != nil {
-		return nil, err
+		return nil, redactCrawlerError(err)
 	}
 	if err := u.checkMissingTasks([]string{taskId}, taskRes.Data); err != nil {
 		return nil, err
@@ -242,7 +281,7 @@ func (u *CrawlerUsecase) ScrapeGetResult(ctx context.Context, taskId string) (*v
 	case anydoc.StatusFailed:
 		return &v1.CrawlerResultResp{
 			Status: consts.CrawlerStatusFailed,
-		}, fmt.Errorf("file crawl failed: %s", task.Err)
+		}, redactCrawlerError(fmt.Errorf("file crawl failed: %s", task.Err))
 
 	case anydoc.StatusCompleted:
 		fileBytes, err := u.anydocClient.DownloadDoc(ctx, task.Markdown)
@@ -251,7 +290,7 @@ func (u *CrawlerUsecase) ScrapeGetResult(ctx context.Context, taskId string) (*v
 		}
 		return &v1.CrawlerResultResp{
 			Status:  consts.CrawlerStatusCompleted,
-			Content: string(fileBytes),
+			Content: domain.RedactFileSignatures(string(fileBytes)),
 		}, nil
 
 	default:
@@ -266,7 +305,7 @@ func (u *CrawlerUsecase) ScrapeGetResult(ctx context.Context, taskId string) (*v
 func (u *CrawlerUsecase) ScrapeGetResults(ctx context.Context, taskIds []string) (*v1.CrawlerResultsResp, error) {
 	taskRes, err := u.anydocClient.TaskList(ctx, taskIds)
 	if err != nil {
-		return nil, err
+		return nil, redactCrawlerError(err)
 	}
 	if err := u.checkMissingTasks(taskIds, taskRes.Data); err != nil {
 		return nil, err
@@ -291,7 +330,7 @@ func (u *CrawlerUsecase) ScrapeGetResults(ctx context.Context, taskIds []string)
 		list = append(list, v1.CrawlerResultItem{
 			TaskId:  data.TaskId,
 			Status:  consts.CrawlerStatus(data.Status),
-			Content: string(fileBytes),
+			Content: domain.RedactFileSignatures(string(fileBytes)),
 		})
 	}
 

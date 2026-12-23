@@ -206,7 +206,12 @@ func (cfg *WechatServiceConfig) getImageID(token, image string) (string, error) 
 	case strings.HasPrefix(image, "data:image/"):
 		imageId, err = GetDefaultImageID(token, image)
 	default:
-		imageId, err = GetUserImageID(token, fmt.Sprintf("%s%s", minioPrefix, image))
+		filePath := fmt.Sprintf("%s%s", minioPrefix, image)
+		fetchURL := filePath
+		if cfg.StaticFileURL != nil && strings.HasPrefix(image, "/static-file/") {
+			fetchURL = cfg.StaticFileURL(image)
+		}
+		imageId, err = GetUserImageID(token, filePath, fetchURL)
 	}
 
 	if imageId != "" && err == nil {
@@ -214,7 +219,7 @@ func (cfg *WechatServiceConfig) getImageID(token, image string) (string, error) 
 	}
 
 	if err != nil {
-		cfg.logger.Error("failed to get image ID, using default", log.Error(err))
+		cfg.logger.Error("failed to get image ID, using default", log.String("error", domain.RedactFileSignatures(err.Error())))
 	}
 
 	return GetDefaultImageID(token, domain.DefaultPandaWikiIconB64)

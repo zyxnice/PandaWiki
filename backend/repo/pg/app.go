@@ -73,6 +73,22 @@ func (r *AppRepository) UpdateApp(ctx context.Context, id, kbId string, appReque
 		}
 		return nil
 	}
+	if appRequest.Settings != nil {
+		fileKeys, err := siteFileKeys(appRequest.Settings)
+		if err != nil {
+			return err
+		}
+		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := saveSiteFilesTx(ctx, tx, id, kbId, fileKeys); err != nil {
+				return err
+			}
+			return updateAppRow(pg.HideParams(tx).Model(&domain.App{}).Where("id = ? and kb_id = ?", id, kbId), updateMap)
+		})
+	}
+	return updateAppRow(query, updateMap)
+}
+
+func updateAppRow(query *gorm.DB, updateMap map[string]any) error {
 	res := query.Updates(updateMap)
 	if res.Error != nil {
 		return res.Error
@@ -127,7 +143,12 @@ func (r *AppRepository) UpdateOpenAIBot(ctx context.Context, id, kbID string, na
 }
 
 func (r *AppRepository) DeleteApp(ctx context.Context, id, kbId string) error {
-	return r.db.WithContext(ctx).Delete(&domain.App{}, "id = ? and kb_id = ?", id, kbId).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&domain.App{}, "id = ? and kb_id = ?", id, kbId).Error; err != nil {
+			return err
+		}
+		return tx.Where("ref_type = ? AND ref_id = ? AND kb_id = ?", domain.FileRefSite, id, kbId).Delete(&domain.FileRef{}).Error
+	})
 }
 
 func (r *AppRepository) GetOrCreateAppByKBIDAndType(ctx context.Context, kbID string, appType domain.AppType) (*domain.App, error) {

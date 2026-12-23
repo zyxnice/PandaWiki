@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sync"
@@ -97,7 +98,7 @@ func NewClient(logger *log.Logger, mqConsumer mq.MQConsumer, opts Options) (*Cli
 	client := &Client{
 		crawlerServiceHost: crawlerHost,
 		apiUploaderURL:     uploaderURL,
-		logger:             logger.WithModule("anydoc.client"),
+		logger:             &log.Logger{Logger: slog.New(redactHandler{logger.WithModule("anydoc.client").Handler()})},
 		httpClient: &http.Client{
 			Transport: &http.Transport{
 				TLSClientConfig: &tls.Config{

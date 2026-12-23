@@ -2,6 +2,8 @@ package usecase
 
 import (
 	"context"
+	"strings"
+	"time"
 
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
@@ -16,15 +18,20 @@ type WechatServiceUsecase struct {
 	authRepo    *pg.AuthRepo
 	chatUsecase *ChatUsecase
 	weRepo      *pg.WechatRepository
+	files       InternalFiles
 }
 
-func NewWechatUsecase(logger *log.Logger, AppUsecase *AppUsecase, chatUsecase *ChatUsecase, weRepo *pg.WechatRepository, authRepo *pg.AuthRepo) *WechatServiceUsecase {
+// wechatFileURLTTL: the logo is fetched right after its address was made
+const wechatFileURLTTL = 5 * time.Minute
+
+func NewWechatUsecase(logger *log.Logger, AppUsecase *AppUsecase, chatUsecase *ChatUsecase, weRepo *pg.WechatRepository, authRepo *pg.AuthRepo, files InternalFiles) *WechatServiceUsecase {
 	return &WechatServiceUsecase{
 		logger:      logger.WithModule("usecase.wechatUsecase"),
 		AppUsecase:  AppUsecase,
 		chatUsecase: chatUsecase,
 		weRepo:      weRepo,
 		authRepo:    authRepo,
+		files:       files,
 	}
 }
 
@@ -68,6 +75,16 @@ func (u *WechatServiceUsecase) NewWechatServiceConfig(ctx context.Context, kbID 
 	}
 	if u.AppUsecase != nil && u.AppUsecase.config != nil {
 		conf.StaticFileBaseURL = u.AppUsecase.config.S3.InternalBaseURL
+		conf.StaticFileURL = func(path string) string {
+			fileURL, err := u.files.InternalFileURL(ctx, kbID, path, wechatFileURLTTL)
+			if err != nil {
+				u.logger.Warn("get address of wechat service logo failed", log.String("kb_id", kbID), log.Error(err))
+				// without a signature: a protected file is then refused and
+				// the default picture used
+				return u.AppUsecase.config.StaticFileInternalURL(strings.TrimPrefix(path, "/static-file/"))
+			}
+			return fileURL
+		}
 	}
 	return conf, nil
 }

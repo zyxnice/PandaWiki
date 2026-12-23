@@ -38,6 +38,7 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		return "", err
 	}
 	nodeIDStr := nodeID.String()
+	fileKeys := domain.ExtractFileKeys(req.Content)
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Always the tree lock first (lock order: knowledge base, then
 		// nodes). The parent cannot be deleted or moved, nor the
@@ -179,6 +180,9 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		if err := tx.Create(node).Error; err != nil {
 			return err
 		}
+		if err := saveDraftFilesTx(tx, req.KBID, nodeIDStr, fileKeys, "", fileWriterFromCtx(ctx, userId)); err != nil {
+			return err
+		}
 		if err := replaceNodeGrantsTx(tx, []string{nodeIDStr}, func(string) domain.NodeACL { return acl }); err != nil {
 			return err
 		}
@@ -286,6 +290,7 @@ func (r *NodeRepository) GetNodeReleasePublisherMap(ctx context.Context, kbID st
 // snapshot (domain.NodeDraftSnapshotPolicy) in the same transaction.
 func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.UpdateNodeReq, userId string) (*domain.NodeDraftWriteResult, error) {
 	var draftRes *domain.NodeDraftWriteResult
+	fileKeys := domain.ExtractFileKeys(lo.FromPtr(req.Content))
 	// Use transaction to ensure data consistency
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Get current node data with row-level lock
@@ -310,6 +315,9 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		if req.Content != nil && *req.Content != currentNode.Content {
 			updateMap["content"] = *req.Content
 			updateStatus = true
+			if err := saveDraftFilesTx(tx, req.KBID, req.ID, fileKeys, currentNode.Content, fileWriterFromCtx(ctx, userId)); err != nil {
+				return err
+			}
 		}
 
 		if req.NavId != nil && *req.NavId != currentNode.NavId {
@@ -468,7 +476,7 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 					docIDs = append(docIDs, docID)
 				}
 			}
-			return nil
+			return deleteNodeFileRefsTx(tx, kbID, allIDs)
 		}
 
 		var nodes []*domain.Node
@@ -503,7 +511,7 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 				docIDs = append(docIDs, nodeRelease.DocID)
 			}
 		}
-		return nil
+		return deleteNodeFileRefsTx(tx, kbID, allIDs)
 	}); err != nil {
 		return nil, err
 	}
@@ -1439,7 +1447,7 @@ func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId st
 		if err := tx.CreateInBatches(&nodeReleases, 100).Error; err != nil {
 			return err
 		}
-		return nil
+		return saveReleaseFilesTx(tx, kbID, nodeReleases)
 	}); err != nil {
 		return nil, err
 	}

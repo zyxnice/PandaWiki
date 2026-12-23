@@ -146,8 +146,9 @@ func GetUserInfo(userid string, accessToken string) (*Customer, error) {
 	return &userInfo.CustomerList[0], nil
 }
 
-// get image id
-func GetUserImageID(accessToken, filePath string) (string, error) {
+// GetUserImageID uploads the picture at fetchURL and remembers its media id
+// under filePath, its address without a signature (which changes).
+func GetUserImageID(accessToken, filePath, fetchURL string) (string, error) {
 	UImageCache.Mutex.Lock()
 	defer UImageCache.Mutex.Unlock()
 
@@ -156,7 +157,7 @@ func GetUserImageID(accessToken, filePath string) (string, error) {
 	}
 
 	// URL
-	mediaID, err := UploadMediaFromURL(accessToken, filePath)
+	mediaID, err := UploadMediaFromURL(accessToken, fetchURL)
 
 	if err != nil {
 		return "", err

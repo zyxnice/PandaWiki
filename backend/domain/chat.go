@@ -10,7 +10,7 @@ import (
 type ChatRequest struct {
 	ConversationID string   `json:"conversation_id"`
 	Message        string   `json:"message"`
-	ImagePaths     []string `json:"image_paths" validate:"max=3"`
+	ImagePaths     []string `json:"image_paths" validate:"max=3,dive,max=512"`
 	Nonce          string   `json:"nonce"`
 	AppType        AppType  `json:"app_type" validate:"required,oneof=1 2"`
 	CaptchaToken   string   `json:"captcha_token"`

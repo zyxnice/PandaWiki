@@ -118,8 +118,9 @@ func TestIntegrationKBScopeUploadAndCrawler(t *testing.T) {
 	s3u, _ := url.Parse(s3http.URL)
 	anydoc := fakeAnydoc(t)
 	cfg := &config.Config{
-		S3:      config.S3Config{Endpoint: s3u.Host, AccessKey: "ak", SecretKey: "sk", Region: "us-east-1", Bucket: "wiki", BucketLookup: "path", External: true},
-		Crawler: config.CrawlerConfig{BaseURL: anydoc.URL, UploadToken: "upload-token"},
+		CaddyAPI: fakeCaddySock(t),
+		S3:       config.S3Config{Endpoint: s3u.Host, AccessKey: "ak", SecretKey: "sk", Region: "us-east-1", Bucket: "wiki", BucketLookup: "path", External: true},
+		Crawler:  config.CrawlerConfig{BaseURL: anydoc.URL, UploadToken: "upload-token"},
 	}
 	cfg.Auth.JWT.Secret = "it-secret-" + uuid.NewString()
 
@@ -138,6 +139,7 @@ func TestIntegrationKBScopeUploadAndCrawler(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	must(db.Create(&domain.KnowledgeBase{ID: kbA, Name: "it-upload", CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
 	must(db.Create(&domain.User{ID: userID, Account: "it-" + userID, Role: consts.UserRoleUser, CreatedAt: time.Now(), LastAccess: time.Now()}).Error)
 	must(db.Create(&domain.User{ID: adminID, Account: "it-" + adminID, Role: consts.UserRoleAdmin, CreatedAt: time.Now(), LastAccess: time.Now()}).Error)
 	must(db.Create(&domain.KBUsers{KBId: kbA, UserId: userID, Perm: consts.UserKBPermissionDocManage, CreatedAt: time.Now()}).Error)
@@ -148,14 +150,15 @@ func TestIntegrationKBScopeUploadAndCrawler(t *testing.T) {
 	auth := middleware.NewJWTMiddleware(cfg, logger, pgrepo.NewUserAccessRepository(db, logger), pgrepo.NewAPITokenRepo(db, logger, rdb))
 	minioClient, err := s3.NewMinioClient(cfg)
 	must(err)
-	fileUsecase := usecase.NewFileUsecase(logger, minioClient, cfg, pgrepo.NewSystemSettingRepo(db, logger), nil)
-	crawlerUsecase, err := usecase.NewCrawlerUsecase(logger, nil, rdb, cfg)
+	fileUsecase := usecase.NewFileUsecase(logger, minioClient, cfg, pgrepo.NewSystemSettingRepo(db, logger), pgrepo.NewKnowledgeBaseRepository(db, cfg, logger, nil))
+	fileAccess := usecase.NewFileAccessUsecase(pgrepo.NewFileAccessRepository(db, logger), nil, nil, nil, rdb, cfg, logger)
+	crawlerUsecase, err := usecase.NewCrawlerUsecase(logger, nil, rdb, cfg, fileAccess)
 	must(err)
 	e := echo.New()
 	e.Binder = &pwhttp.MyBinder{}
 	e.Validator = testValidator{validator.New()}
 	base := handler.NewBaseHandler(e, logger, cfg, auth, nil, nil)
-	v1.NewFileHandler(e, base, logger, auth, minioClient, cfg, fileUsecase)
+	v1.NewFileHandler(e, base, logger, auth, minioClient, cfg, fileUsecase, fileAccess)
 	v1.NewCrawlerHandler(e, base, auth, logger, cfg, crawlerUsecase, fileUsecase)
 
 	jwtFor := func(id string) string {
@@ -201,6 +204,17 @@ func TestIntegrationKBScopeUploadAndCrawler(t *testing.T) {
 		return d.Key
 	}
 	A, B := kbA, kbB
+	// every stored file is registered with its uploader and knowledge base
+	registered := func(what, key, uploader string, kbs ...string) {
+		t.Helper()
+		t.Cleanup(func() { db.Where("key_hash = ?", domain.FileKeyHash(key)).Delete(&domain.FileOwner{}) })
+		var rows []domain.FileOwner
+		must(db.Where("key_hash = ?", domain.FileKeyHash(key)).Find(&rows).Error)
+		kb := strings.Join(kbs, "")
+		if len(rows) != 1 || rows[0].KBID != kb || rows[0].Uploader != uploader || rows[0].Kind != domain.FileOwnerUpload {
+			t.Errorf("%s: registered %+v, want knowledge base %q and uploader %q", what, rows, kb, uploader)
+		}
+	}
 
 	for _, who := range []struct{ name, bearer string }{{"user", jwtFor(userID)}, {"api token", token}} {
 		t.Run(who.name, func(t *testing.T) {
@@ -239,10 +253,12 @@ func TestIntegrationKBScopeUploadAndCrawler(t *testing.T) {
 					if !r.Success || key == "" || strings.HasPrefix(key, A+"/") || strings.HasPrefix(key, B+"/") {
 						t.Errorf("upload %s: key %q (%v %s)", c.name, key, r.Success, r.Message)
 					}
+					registered(c.name, key, domain.ConsoleUploader(userID))
 				default:
 					if !r.Success || !strings.HasPrefix(key, c.prefix+"/") {
 						t.Errorf("upload %s: key %q, want prefix %s (%s)", c.name, key, c.prefix, r.Message)
 					}
+					registered(c.name, key, domain.ConsoleUploader(userID), c.prefix)
 				}
 			}
 			for _, k := range s3srv.written()[before:] {
@@ -341,4 +357,14 @@ func TestIntegrationKBScopeUploadAndCrawler(t *testing.T) {
 		// past the token check: the path is validated next
 		t.Errorf("anydoc upload with token: %d, want 400 for the invalid path", code)
 	}
+	imported := A + "/" + uuid.NewString() + ".png"
+	req := upload("/api/v1/file/upload/anydoc?token=upload-token", "path", "/"+imported, "file:file", "x")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	var answer domain.AnydocUploadResp
+	_ = json.Unmarshal(rec.Body.Bytes(), &answer)
+	if rec.Code != http.StatusOK || !strings.HasPrefix(answer.Data, "/static-file/"+A+"/") {
+		t.Fatalf("anydoc upload: %d %s", rec.Code, rec.Body)
+	}
+	registered("anydoc upload", strings.TrimPrefix(answer.Data, "/static-file/"), "", A)
 }

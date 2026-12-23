@@ -36,7 +36,7 @@ func TestShareChatEndpointsAreRateLimited(t *testing.T) {
 	logger := log.NewLogger(cfg)
 	e := echo.New()
 	e.IPExtractor = echo.ExtractIPDirect()
-	NewShareChatHandler(e, handler.NewBaseHandler(e, logger, cfg, nil, nil, captcha.NewCaptcha()), logger, nil, nil, nil, nil, nil, c, cfg)
+	NewShareChatHandler(e, handler.NewBaseHandler(e, logger, cfg, nil, nil, captcha.NewCaptcha()), logger, nil, nil, nil, nil, nil, c, cfg, nil)
 	used := ratelimit.NewChatLimiter(c, 1, logger)
 
 	for i, path := range []string{"/message", "/search", "/completions", "/widget", "/widget/search"} {

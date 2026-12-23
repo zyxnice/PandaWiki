@@ -27,15 +27,17 @@ type FileHandler struct {
 	auth        middleware.AuthMiddleware
 	config      *config.Config
 	fileUsecase *usecase.FileUsecase
+	fileAccess  fileAccess
 }
 
-func NewFileHandler(echo *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, auth middleware.AuthMiddleware, minioClient *s3.MinioClient, config *config.Config, fileUsecase *usecase.FileUsecase) *FileHandler {
+func NewFileHandler(echo *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, auth middleware.AuthMiddleware, minioClient *s3.MinioClient, config *config.Config, fileUsecase *usecase.FileUsecase, fileAccess *usecase.FileAccessUsecase) *FileHandler {
 	h := &FileHandler{
 		BaseHandler: baseHandler,
 		logger:      logger.WithModule("handler.v1.file"),
 		auth:        auth,
 		config:      config,
 		fileUsecase: fileUsecase,
+		fileAccess:  fileAccess,
 	}
 	group := echo.Group("/api/v1/file")
 	// kb_id is optional: without it the file is stored under a random
@@ -76,11 +78,24 @@ func (h *FileHandler) Upload(c echo.Context) error {
 	if err != nil {
 		return h.NewResponseWithError(c, "upload failed", err)
 	}
+	if err := h.registerUpload(c, key); err != nil {
+		return h.NewResponseWithError(c, "upload failed", err)
+	}
 
 	return h.NewResponseWithData(c, domain.ObjectUploadResp{
 		Key:      key,
 		Filename: file.Filename,
 	})
+}
+
+// registerUpload records who uploaded the file, and to which knowledge base
+// if the request named one.
+func (h *FileHandler) registerUpload(c echo.Context, key string) error {
+	userID := ""
+	if info := domain.GetAuthInfoFromCtx(c.Request().Context()); info != nil {
+		userID = info.UserId
+	}
+	return h.fileAccess.RegisterUpload(c.Request().Context(), key, middleware.CheckedKBID(c), domain.FileOwnerUpload, domain.ConsoleUploader(userID))
 }
 
 // UploadByUrl
@@ -112,6 +127,9 @@ func (h *FileHandler) UploadByUrl(c echo.Context) error {
 
 	key, err := h.fileUsecase.UploadFileByUrl(ctx, kbID, req.Url)
 	if err != nil {
+		return h.NewResponseWithError(c, "upload failed", err)
+	}
+	if err := h.registerUpload(c, key); err != nil {
 		return h.NewResponseWithError(c, "upload failed", err)
 	}
 
@@ -167,6 +185,9 @@ func (h *FileHandler) UploadAnydoc(c echo.Context) error {
 				Err:  "invalid path",
 			})
 		}
+		return h.NewResponseWithError(c, "upload failed", err)
+	}
+	if err := h.fileAccess.RegisterUpload(c.Request().Context(), key, domain.FileKeyPrefix(key), domain.FileOwnerUpload, ""); err != nil {
 		return h.NewResponseWithError(c, "upload failed", err)
 	}
 	url := fmt.Sprintf("/static-file/%s", key)

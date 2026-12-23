@@ -61,13 +61,15 @@ func NewLLMUsecase(config *config.Config, rag rag.RAGService, conversationRepo *
 // BuildConversationMessageWithRAG builds the prompt for the last question of
 // the conversation within scope (the asker's documents and earlier
 // answers). It returns the messages, the documents in the prompt and the
-// sources to record with the answer.
+// sources to record with the answer. Earlier questions with a word of
+// wordFilter (nil: no words) are left out with their answers.
 func (u *LLMUsecase) BuildConversationMessageWithRAG(
 	ctx context.Context,
 	conversationID string,
 	kbID string,
 	scope *AnswerScope,
 	systemPrompt string,
+	wordFilter *utils.DFAInstance,
 ) ([]*schema.Message, []*domain.RankedNodeChunks, *AnswerSources, error) {
 	messages := make([]*schema.Message, 0)
 	rankedNodes := make([]*domain.RankedNodeChunks, 0)
@@ -78,6 +80,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 		u.logger.Error("get conversation messages failed", log.Error(err))
 		return nil, nil, nil, errors.New("get conversation messages failed")
 	}
+	msgs = withoutBlockedQuestions(msgs, wordFilter)
 	if len(msgs) > 0 {
 		// earlier answers built from documents the asker may no longer use
 		// (or whose sources are unknown) are not fed back to the model; the
@@ -114,17 +117,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 		if len(historyMessages) > 0 {
 			question := historyMessages[len(historyMessages)-1].Content
 			var rewrittenQuery string
-			if systemPrompt == "" {
-				if settingPrompt, err := u.promptRepo.GetPromptContent(ctx, kbID); err != nil {
-					u.logger.Error("get prompt from settings failed", log.Error(err))
-				} else {
-					if settingPrompt != "" {
-						systemPrompt = settingPrompt
-					} else {
-						systemPrompt = domain.SystemDefaultPrompt
-					}
-				}
-			}
+			systemPrompt = u.usableSystemPrompt(ctx, kbID, systemPrompt)
 
 			template := prompt.FromMessages(schema.GoTemplate,
 				schema.SystemMessage(systemPrompt),
@@ -155,11 +148,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 			documents := domain.FormatNodeChunks(rankedNodes, kb.AccessSettings.BaseURL)
 			u.logger.Debug("documents", log.String("documents", documents))
 
-			formattedMessages, err := template.Format(ctx, map[string]any{
-				"CurrentDate": time.Now().Format("2006-01-02"),
-				"Question":    rewrittenQuery,
-				"Documents":   documents,
-			})
+			formattedMessages, err := template.Format(ctx, domain.PromptVars(time.Now().Format("2006-01-02"), rewrittenQuery, documents))
 			if err != nil {
 				u.logger.Error("format messages failed", log.Error(err))
 				return nil, nil, nil, errors.New("format messages failed")
@@ -168,6 +157,64 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 		}
 	}
 	return messages, rankedNodes, sources, nil
+}
+
+// withoutBlockedQuestions drops the questions with a word of filter, and
+// their answers, from the messages of a conversation (oldest first). A
+// refused question stays in the conversation; given to the model as history
+// it would be answered with the next one. The current list decides, so a
+// question answered before its word was added is dropped as well.
+func withoutBlockedQuestions(msgs []*domain.ConversationMessage, filter *utils.DFAInstance) []*domain.ConversationMessage {
+	if filter == nil {
+		return msgs
+	}
+	kept := make([]*domain.ConversationMessage, 0, len(msgs))
+	blocked := make(map[string]bool)
+	question := ""
+	for _, msg := range msgs {
+		if msg.Role == schema.User {
+			question = msg.ID
+			blocked[question] = filter.DFA.Check(msg.Content) != nil
+			if blocked[question] {
+				continue
+			}
+		}
+		if msg.Role == schema.Assistant {
+			answered := msg.ParentID
+			if answered == "" { // of an older version: the question before it
+				answered = question
+			}
+			if blocked[answered] {
+				continue
+			}
+		}
+		kept = append(kept, msg)
+	}
+	return kept
+}
+
+// usableSystemPrompt returns the question answering prompt: given (a prompt
+// of the bot itself), else the one saved for the knowledge base, else the
+// default. One that cannot be read or would not render (saved before it was
+// checked, or changed in the database) is logged and replaced by the
+// default, so it never fails the answer.
+func (u *LLMUsecase) usableSystemPrompt(ctx context.Context, kbID, given string) string {
+	content := given
+	if content == "" {
+		saved, err := u.promptRepo.GetPromptContent(ctx, kbID)
+		if err != nil {
+			u.logger.Error("get prompt from settings failed, using the default prompt", log.String("kb_id", kbID), log.Error(err))
+		}
+		content = saved
+	}
+	if strings.TrimSpace(content) == "" {
+		return domain.SystemDefaultPrompt
+	}
+	if err := domain.CheckSystemPrompt(content); err != nil {
+		u.logger.Error("question answering prompt is unusable, using the default prompt", log.String("kb_id", kbID), log.Error(err))
+		return domain.SystemDefaultPrompt
+	}
+	return content
 }
 
 func (u *LLMUsecase) ChatWithAgent(

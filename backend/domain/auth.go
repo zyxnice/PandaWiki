@@ -36,6 +36,14 @@ func (Auth) TableName() string {
 	return "auths"
 }
 
+// NeverLoggedIn is the last_login_time (a column that cannot be empty) of a
+// visitor identity created before its owner ever signed in (WeCom department
+// sync). The first login replaces it.
+var NeverLoggedIn = time.Unix(0, 0).UTC()
+
+// HasLoggedIn reports whether the owner of the identity ever signed in.
+func (a *Auth) HasLoggedIn() bool { return a.LastLoginTime.After(NeverLoggedIn) }
+
 type AuthGroup struct {
 	ID           uint              `json:"id" gorm:"primaryKey;autoIncrement"`
 	Name         string            `json:"name" gorm:"uniqueIndex;size:100;not null"`

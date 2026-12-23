@@ -1,26 +1,19 @@
 import { getApiV1StatHotPages } from '@/request/Stat';
 import Nodata from '@/assets/images/nodata.png';
 import Card from '@/components/Card';
-import { useAppSelector } from '@/store';
 import { Box, Stack } from '@mui/material';
 import { Ellipsis } from '@ctzhian/ui';
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 import { ActiveTab, TimeList } from '.';
-import { DomainHotPage } from '@/request/types';
+import { emptyText, useStat } from './useStat';
 
 const HotDocs = ({ tab }: { tab: ActiveTab }) => {
-  const { kb_id = '' } = useAppSelector(state => state.config);
-  const [list, setList] = useState<DomainHotPage[]>([]);
-  const [max, setMax] = useState(0);
-
-  useEffect(() => {
-    if (!kb_id) return;
-    getApiV1StatHotPages({ kb_id, day: tab }).then(res => {
-      const data = res.sort((a, b) => b.count! - a.count!).slice(0, 7);
-      setList(data);
-      setMax(Math.max(...data.map(item => item.count!)));
-    });
-  }, [tab, kb_id]);
+  const { data, state } = useStat(tab, getApiV1StatHotPages);
+  const list = useMemo(
+    () => [...(data || [])].sort((a, b) => b.count! - a.count!).slice(0, 7),
+    [data],
+  );
+  const max = Math.max(...list.map(item => item.count!));
 
   return (
     <Card
@@ -84,7 +77,7 @@ const HotDocs = ({ tab }: { tab: ActiveTab }) => {
           sx={{ fontSize: 12, color: 'text.disabled' }}
         >
           <img src={Nodata} width={100} />
-          暂无数据
+          {emptyText(state)}
         </Stack>
       )}
     </Card>

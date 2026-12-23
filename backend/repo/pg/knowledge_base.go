@@ -628,6 +628,17 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 		if err := tx.Where("kb_id = ?", kbID).Delete(&domain.NodeACLInherit{}).Error; err != nil {
 			return err
 		}
+		if err := deleteWecomDeptSyncTx(tx, kbID); err != nil {
+			return err
+		}
+		// the user groups and visitor identities: with the department
+		// synchronization the names and accounts of all members, also of
+		// those who never signed in
+		for _, m := range []any{&domain.AuthGroup{}, &domain.Auth{}} {
+			if err := tx.Where("kb_id = ?", kbID).Delete(m).Error; err != nil {
+				return err
+			}
+		}
 		if kbDeleteNodesHook != nil {
 			kbDeleteNodesHook()
 		}

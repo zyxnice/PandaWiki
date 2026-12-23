@@ -2,8 +2,6 @@ package pg
 
 import (
 	"context"
-	"strconv"
-	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/samber/lo"
@@ -121,13 +119,15 @@ func (r *ConversationRepository) ValidateConversationNonce(ctx context.Context, 
 	return nil
 }
 
+// GetConversationDistribution counts the conversations of the last 24 whole
+// hours and the current one by app; earlier hours are in stat_page_hours.
 func (r *ConversationRepository) GetConversationDistribution(ctx context.Context, kbID string) ([]domain.ConversationDistribution, error) {
 	var distribution []domain.ConversationDistribution
 	if err := r.db.WithContext(ctx).
 		Model(&domain.Conversation{}).
 		Select("app_id", "COUNT(*) AS count").
 		Where("kb_id = ?", kbID).
-		Where("created_at > ?", time.Now().Add(-24*time.Hour)).
+		Where("created_at >= ?", utils.GetTimeHourOffset(-24)).
 		Group("app_id").
 		Find(&distribution).Error; err != nil {
 		return nil, err
@@ -135,12 +135,13 @@ func (r *ConversationRepository) GetConversationDistribution(ctx context.Context
 	return distribution, nil
 }
 
+// GetConversationCount counts the conversations of the same period.
 func (r *ConversationRepository) GetConversationCount(ctx context.Context, kbID string) (int64, error) {
 	var count int64
 	if err := r.db.WithContext(ctx).
 		Model(&domain.Conversation{}).
 		Where("kb_id = ?", kbID).
-		Where("created_at > ?", time.Now().Add(-24*time.Hour)).
+		Where("created_at >= ?", utils.GetTimeHourOffset(-24)).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}
@@ -256,30 +257,6 @@ func (r *ConversationRepository) GetMessageFeedBackList(ctx context.Context, req
 		return 0, nil, nil
 	}
 	return count, messageAnswers, nil
-}
-
-func (r *ConversationRepository) GetConversationDistributionByHour(ctx context.Context, kbID string, startHour int64) (map[domain.AppType]int64, error) {
-	counts := make(map[domain.AppType]int64)
-
-	distributions := make([]domain.MapStrInt64, 0)
-	if err := r.db.WithContext(ctx).Model(&domain.StatPageHour{}).
-		Select("conversation_distribution").
-		Where("kb_id = ?", kbID).
-		Where("hour >= ? and hour < ?", utils.GetTimeHourOffset(-startHour), utils.GetTimeHourOffset(-24)).
-		Pluck("conversation_distribution", &distributions).Error; err != nil {
-		return nil, err
-	}
-	for i := range distributions {
-		for k, v := range distributions[i] {
-			appType, err := strconv.Atoi(k)
-			if err != nil {
-				continue
-			}
-			counts[domain.AppType(appType)] += v
-		}
-	}
-
-	return counts, nil
 }
 
 func (r *ConversationRepository) GetConversationCountByAppType(ctx context.Context) (map[domain.AppType]int64, error) {

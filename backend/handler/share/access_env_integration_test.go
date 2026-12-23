@@ -38,6 +38,8 @@ import (
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/middleware"
 	"github.com/chaitin/panda-wiki/pkg/captcha"
+	"github.com/chaitin/panda-wiki/pkg/wecomauth"
+	"github.com/chaitin/panda-wiki/pkg/wecomauth/wecomtest"
 	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
 	ipdbrepo "github.com/chaitin/panda-wiki/repo/ipdb"
 	mqrepo "github.com/chaitin/panda-wiki/repo/mq"
@@ -93,12 +95,17 @@ type accessEnv struct {
 
 	appUC  *usecase.AppUsecase
 	chatUC *usecase.ChatUsecase
+	words  *pgrepo.BlockWordRepo // the one chatUC uses
 	// nodeUC: the admin node usecase (permission edits, moves); its message
 	// queue is down, so the retrieval index is updated directly (fakeRAG)
 	nodeUC  *usecase.NodeUsecase
 	convUC  *usecase.ConversationUsecase
 	cookies map[string][]*http.Cookie // login label -> session cookies
 	cap     *captcha.Captcha
+	// corp and wecom: WeCom login for tests that switch a knowledge base to
+	// it (K1 to K2 use another login)
+	corp  *wecomtest.Corp
+	wecom *usecase.WecomAuthUsecase
 }
 
 func newAccessDB(t *testing.T) *pg.DB {
@@ -159,6 +166,15 @@ type fakeRAG struct {
 	only map[string]bool
 	// groups: doc id -> answerable groups written to the index directly
 	groups map[string][]int
+	// asked: the question and the history (used to rewrite it) of the last
+	// query
+	asked string
+}
+
+func (f *fakeRAG) lastAsked() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asked
 }
 
 // retrieveOnly limits retrieval to the given node ids (none: everything).
@@ -178,6 +194,11 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 	f.mu.Lock()
 	chunks := f.docs[req.DatasetID]
 	only := f.only
+	var asked strings.Builder
+	for _, m := range req.HistoryMsgs {
+		fmt.Fprintf(&asked, "[%s] %s\n", m.Role, m.Content)
+	}
+	f.asked = asked.String() + "[question] " + req.Query
 	f.mu.Unlock()
 	var out []*domain.NodeContentChunk
 	for _, c := range chunks {
@@ -237,6 +258,8 @@ type fakeLLM struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	prompts []string
+	// pieces: the answer, chunk by chunk (none: "answer-<n>")
+	pieces []string
 }
 
 func newFakeLLM(t *testing.T) *fakeLLM {
@@ -256,7 +279,11 @@ func newFakeLLM(t *testing.T) *fakeLLM {
 		f.mu.Lock()
 		f.prompts = append(f.prompts, sb.String())
 		n := len(f.prompts)
+		pieces := f.pieces
 		f.mu.Unlock()
+		if len(pieces) == 0 {
+			pieces = []string{fmt.Sprintf("answer-%d", n)}
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		chunk := func(content string, finish any) {
 			b, _ := json.Marshal(map[string]any{
@@ -265,12 +292,21 @@ func newFakeLLM(t *testing.T) *fakeLLM {
 			})
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 		}
-		chunk(fmt.Sprintf("answer-%d", n), nil)
+		for _, piece := range pieces {
+			chunk(piece, nil)
+		}
 		chunk("", "stop")
 		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// answer sets the chunks every later answer is sent in.
+func (f *fakeLLM) answer(pieces ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pieces = pieces
 }
 
 func (f *fakeLLM) last() string {
@@ -353,7 +389,7 @@ func (env *accessEnv) seed() {
 	kbIDs := []string{env.k1.ID, env.k2.ID, env.k0.ID}
 	t.Cleanup(func() {
 		for _, m := range []any{&domain.Node{}, &domain.NodeRelease{}, &domain.KBRelease{}, &domain.KBReleaseNodeRelease{},
-			&domain.Nav{}, &domain.NavRelease{}, &domain.App{}, &domain.Auth{}, &domain.AuthGroup{}, &domain.Comment{},
+			&domain.Nav{}, &domain.NavRelease{}, &domain.App{}, &domain.Auth{}, &domain.AuthGroup{}, &domain.Comment{}, &domain.DocumentFeedback{},
 			&domain.Conversation{}, &domain.ConversationMessage{}} {
 			db.Where("kb_id IN ?", kbIDs).Delete(m)
 		}
@@ -531,7 +567,8 @@ func (env *accessEnv) wire() {
 	modelUC := usecase.NewModelUsecase(modelRepo, nodeRepo, nil, env.rag, logger, cfg, kbRepo, pgrepo.NewSystemSettingRepo(db, logger))
 	access := usecase.NewShareAccessUsecase(nodeRepo, authRepo, convRepo, logger)
 	env.convUC = usecase.NewConversationUsecase(convRepo, nodeRepo, cacherepo.NewGeoCache(rdb, db, logger), logger, ipRepo, authRepo, access)
-	chatUC, err := usecase.NewChatUsecase(llmUC, kbRepo, env.convUC, modelUC, appRepo, pgrepo.NewBlockWordRepo(db, logger), nodeRepo, authRepo, logger, access)
+	env.words = pgrepo.NewBlockWordRepo(db, logger)
+	chatUC, err := usecase.NewChatUsecase(llmUC, kbRepo, env.convUC, modelUC, appRepo, env.words, nodeRepo, authRepo, logger, access)
 	env.must(err)
 	env.chatUC = chatUC
 	nodeUC := usecase.NewNodeUsecase(nodeRepo, navRepo, appRepo, mqrepo.NewRAGRepository(downProducer{}), userRepo, kbRepo, llmUC, env.rag, logger, nil, modelRepo, authRepo, modelUC, access)
@@ -554,10 +591,19 @@ func (env *accessEnv) wire() {
 			_, _ = fmt.Sscan(uid, &id)
 			sess.Values["user_id"] = id
 		}
+		if wecom := c.QueryParam("wecom"); wecom != "" {
+			sess.Values["source_type"] = string(consts.SourceTypeWeCom)
+			sess.Values[domain.SessionWecomUserIDKey] = wecom
+		}
 		_ = sess.Save(c.Request(), c.Response())
 		return c.NoContent(http.StatusOK)
 	})
-	shareAuth := middleware.NewShareAuthMiddleware(logger, kbUC, nil)
+	env.corp = wecomtest.New()
+	corpSrv := httptest.NewServer(env.corp)
+	env.t.Cleanup(corpSrv.Close)
+	env.wecom = usecase.NewWecomAuthUsecaseWith(config.WecomConfig{CorpID: "ww1", AgentID: "1", Secret: "s", CallbackBaseURL: "https://wiki.example.com"},
+		wecomauth.New("ww1", "1", "s", corpSrv.URL, corpSrv.Client()), pgrepo.NewWecomAuthRepo(db, logger), nil, kbRepo, nil, logger)
+	shareAuth := middleware.NewShareAuthMiddleware(logger, kbUC, env.wecom)
 	env.cap = captcha.NewCaptcha()
 	base := handler.NewBaseHandler(e, logger, cfg, nil, shareAuth, env.cap)
 	NewShareAppHandler(e, base, logger, env.appUC)
@@ -565,6 +611,7 @@ func (env *accessEnv) wire() {
 	NewShareNodeHandler(base, e, nodeUC, logger)
 	NewShareNavHandler(base, e, usecase.NewNavUsecase(navRepo, nodeRepo, nil, kbRepo, env.rag, logger), logger)
 	NewShareCommentHandler(e, base, logger, usecase.NewCommentUsecase(pgrepo.NewCommentRepository(db, logger), logger, nodeRepo, ipRepo, authRepo, access), env.appUC)
+	NewShareDocFeedbackHandler(e, base, logger, usecase.NewDocumentFeedbackUsecase(pgrepo.NewDocumentFeedbackRepository(db, logger), nodeRepo, authRepo, ipRepo, access, logger), env.appUC, rdb)
 	NewShareConversationHandler(base, e, env.convUC, logger)
 	NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg)
 	NewShareWechatHandler(e, base, logger, env.appUC, env.convUC, nil, nil, nil)
@@ -583,7 +630,12 @@ func (v itValidator) Validate(i any) error {
 // login returns the label used with get/post for a session of kbID
 // (uid 0: password login, no personal identity).
 func (env *accessEnv) login(label, kbID string, uid uint) string {
-	q := url.Values{"kb": {kbID}}
+	return env.loginWecom(label, kbID, uid, "")
+}
+
+// loginWecom is login for a WeCom login of userID ("" = another login).
+func (env *accessEnv) loginWecom(label, kbID string, uid uint, userID string) string {
+	q := url.Values{"kb": {kbID}, "wecom": {userID}}
 	if uid != 0 {
 		q.Set("uid", fmt.Sprint(uid))
 	}

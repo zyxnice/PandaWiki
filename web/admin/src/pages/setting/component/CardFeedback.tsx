@@ -3,7 +3,10 @@ import {
   DomainKnowledgeBaseDetail,
 } from '@/request/types';
 import { useAppSelector } from '@/store';
-import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
+import {
+  isFeatureImplemented,
+  PROFESSION_VERSION_PERMISSION,
+} from '@/constant/version';
 import {
   Box,
   Chip,
@@ -105,7 +108,15 @@ const DocumentComments = ({
           )}
         />
       </FormItem>
-      <FormItem label='评论审核' permission={PROFESSION_VERSION_PERMISSION}>
+      <FormItem
+        label='评论审核'
+        tooltip='启用后，新评论通过审核才会在前台显示。审核在“反馈 - 文档评论”中进行；关闭后，之前待审核和已拒绝的评论仍不显示。'
+        permission={
+          isFeatureImplemented('commentAudit')
+            ? undefined
+            : PROFESSION_VERSION_PERMISSION
+        }
+      >
         <Controller
           control={control}
           name='moderation_enable'
@@ -366,6 +377,85 @@ const DocumentContribution = ({
   );
 };
 
+/**
+ * Readers' feedback on documents (off by default); not the feedback on AI
+ * answers above.
+ */
+const DocumentFeedback = ({
+  data,
+  refresh,
+}: {
+  data: DomainAppDetailResp;
+  refresh: () => void;
+}) => {
+  const [isEdit, setIsEdit] = useState(false);
+  const { kb_id } = useAppSelector(state => state.config);
+  // the field is also the name of the radio inputs, which must differ from
+  // the ones of the other cards on this page (is_enabled, is_enable)
+  const { control, handleSubmit, setValue } = useForm({
+    defaultValues: { document_feedback_is_enabled: false },
+  });
+
+  const onSubmit = handleSubmit(formData => {
+    putApiV1App(
+      { id: data.id! },
+      {
+        kb_id,
+        settings: {
+          ...data.settings,
+          document_feedback_is_enabled: formData.document_feedback_is_enabled,
+        },
+      },
+    ).then(() => {
+      message.success('保存成功');
+      setIsEdit(false);
+      refresh();
+    });
+  });
+
+  useEffect(() => {
+    setValue(
+      'document_feedback_is_enabled',
+      data.settings?.document_feedback_is_enabled === true,
+    );
+  }, [data]);
+
+  return (
+    <SettingCardItem title='文档反馈' isEdit={isEdit} onSubmit={onSubmit}>
+      <FormItem
+        label='文档反馈'
+        tooltip='启用后，读者可以在文档页对这篇文档提意见（内容有误、看不懂等），在“反馈 - 文档反馈”中查看。与 AI 问答评价无关。'
+      >
+        <Controller
+          control={control}
+          name='document_feedback_is_enabled'
+          render={({ field }) => (
+            <RadioGroup
+              row
+              {...field}
+              onChange={e => {
+                setIsEdit(true);
+                field.onChange(e.target.value === 'true');
+              }}
+            >
+              <FormControlLabel
+                value={true}
+                control={<Radio size='small' />}
+                label={<StyledRadioLabel>启用</StyledRadioLabel>}
+              />
+              <FormControlLabel
+                value={false}
+                control={<Radio size='small' />}
+                label={<StyledRadioLabel>禁用</StyledRadioLabel>}
+              />
+            </RadioGroup>
+          )}
+        />
+      </FormItem>
+    </SettingCardItem>
+  );
+};
+
 const CardFeedback = ({ kb }: CardCommentProps) => {
   const [info, setInfo] = useState<DomainAppDetailResp | null>(null);
 
@@ -390,6 +480,9 @@ const CardFeedback = ({ kb }: CardCommentProps) => {
     >
       <AIQuestion data={info} refresh={getInfo} />
       <DocumentComments data={info} refresh={getInfo} />
+      {isFeatureImplemented('documentFeedback') && (
+        <DocumentFeedback data={info} refresh={getInfo} />
+      )}
       <DocumentContribution data={info} refresh={getInfo} />
     </Box>
   );

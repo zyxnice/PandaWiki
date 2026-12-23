@@ -92,6 +92,8 @@ export interface KBDetail {
       is_enable: boolean;
     };
     web_app_landing_configs: DomainWebAppLandingConfig[];
+    /** readers may send feedback on documents (off unless true) */
+    document_feedback_is_enabled?: boolean;
   };
 }
 export interface DomainSocialMediaAccount {

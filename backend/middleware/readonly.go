@@ -34,8 +34,8 @@ func (readonly *ReadOnlyMiddleware) ReadOnly(next echo.HandlerFunc) echo.Handler
 			return next(c)
 		}
 		path := c.Request().URL.Path
-		// only check /api/v1 path
-		if strings.HasPrefix(path, "/api/v1") {
+		// only check /api/v1 and /api/pro/v1 paths
+		if strings.HasPrefix(path, "/api/v1") || strings.HasPrefix(path, "/api/pro/v1") {
 			method := c.Request().Method
 			// skip get
 			// skip /api/v1/user/login

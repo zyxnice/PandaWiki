@@ -26,6 +26,15 @@ const PieTrend = ({ chartData, height, text }: PropsData) => {
     setData(chartData);
   }, [chartData]);
 
+  // the statistics page removes the chart while it loads another period
+  useEffect(
+    () => () => {
+      echartRef.current?.dispose();
+      echartRef.current = null!;
+    },
+    [],
+  );
+
   useEffect(() => {
     const option = {
       tooltip: {

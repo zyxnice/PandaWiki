@@ -910,6 +910,14 @@ definitions:
       type:
         type: string
     type: object
+  domain.BlockWordsResp:
+    properties:
+      words:
+        description: 敏感词，没有时为空数组
+        items:
+          type: string
+        type: array
+    type: object
   domain.BrandGroup:
     properties:
       links:
@@ -1085,12 +1093,40 @@ definitions:
         type: string
       node_type:
         type: integer
+      pic_urls:
+        description: 'PicUrls: uploaded pictures (/static-file/...), for the moderator'
+        items:
+          type: string
+        type: array
       root_id:
         type: string
       status:
         allOf:
         - $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus'
         description: 'status : -1 reject 0 pending 1 accept'
+    type: object
+  domain.CommentModerateListReq:
+    properties:
+      ids:
+        description: 'IDs: at most 100 comments (one page of the admin list)'
+        items:
+          type: string
+        maxItems: 100
+        minItems: 1
+        type: array
+      kb_id:
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus'
+        description: 'Status: 1 approve (shown to readers), -1 reject (hidden)'
+        enum:
+        - 1
+        - -1
+    required:
+    - ids
+    - kb_id
+    - status
     type: object
   domain.CommentReq:
     properties:
@@ -1402,6 +1438,53 @@ definitions:
   domain.DisclaimerSettings:
     properties:
       content:
+        type: string
+    type: object
+  domain.DocumentFeedbackInfo:
+    properties:
+      auth_user_id:
+        description: 'AuthUserID: enterprise-login user (auths.id), 0 without one'
+        type: integer
+      avatar:
+        type: string
+      email:
+        type: string
+      node_name:
+        description: |-
+          NodeName: the document's title when the feedback was sent, shown when
+          the document has been deleted
+        type: string
+      remote_ip:
+        type: string
+      user_name:
+        type: string
+    type: object
+  domain.DocumentFeedbackListItem:
+    properties:
+      content:
+        type: string
+      correction_suggestion:
+        type: string
+      created_at:
+        type: string
+      id:
+        example: "0"
+        type: string
+      info:
+        $ref: '#/definitions/domain.DocumentFeedbackInfo'
+      ip_address:
+        $ref: '#/definitions/domain.IPAddress'
+      kb_id:
+        type: string
+      node_deleted:
+        description: 'NodeDeleted: the document no longer exists'
+        type: boolean
+      node_id:
+        type: string
+      node_name:
+        description: |-
+          NodeName: the current title, or the one at the time of the feedback
+          when the document has been deleted
         type: string
     type: object
   domain.EnterpriseAuth:
@@ -2509,6 +2592,27 @@ definitions:
       total:
         type: integer
     type: object
+  domain.Prompt:
+    properties:
+      content:
+        description: 智能问答提示词（自定义），按模板解析；没有自定义时是默认提示词
+        type: string
+      enable_preset:
+        description: true：智能问答用下面几个开关组合的提示词，不用 content
+        type: boolean
+      enable_preset_auto_language:
+        description: 允许AI自动匹配用户提问的语言进行回复
+        type: boolean
+      enable_preset_general_info:
+        description: 允许AI结合通用知识进行补充回答
+        type: boolean
+      enable_preset_reference:
+        description: 在回答中显示引用来源
+        type: boolean
+      summary_content:
+        description: 智能摘要提示词，原样发送给模型；没有自定义时是默认提示词
+        type: string
+    type: object
   domain.ProviderModelListItem:
     properties:
       model:
@@ -2574,6 +2678,19 @@ definitions:
       success:
         type: boolean
     type: object
+  domain.SaveBlockWordsReq:
+    properties:
+      block_words:
+        description: 完整的词表，必传；空数组表示清空。最多 1000 个，每个最多 50 个字
+        items:
+          type: string
+        type: array
+      kb_id:
+        type: string
+    required:
+    - block_words
+    - kb_id
+    type: object
   domain.ScoreType:
     enum:
     - 1
@@ -2634,6 +2751,26 @@ definitions:
         type: array
       role:
         $ref: '#/definitions/schema.RoleType'
+    type: object
+  domain.ShareDocumentFeedbackReq:
+    properties:
+      captcha_token:
+        description: 'CaptchaToken: a solved captcha (/share/v1/captcha), used once'
+        type: string
+      content:
+        description: 'Content: the problem, plain text, 1 to 1000 characters'
+        maxLength: 1000
+        type: string
+      correction_suggestion:
+        description: 'CorrectionSuggestion: plain text, at most 1000 characters, optional'
+        maxLength: 1000
+        type: string
+      node_id:
+        type: string
+    required:
+    - captcha_token
+    - content
+    - node_id
     type: object
   domain.ShareNodeDetailItem:
     properties:
@@ -2880,6 +3017,29 @@ definitions:
     - id
     - kb_id
     type: object
+  domain.UpdatePromptReq:
+    properties:
+      content:
+        description: 智能问答提示词，最多 10000 个字；空表示恢复默认
+        type: string
+      enable_preset:
+        description: 默认 false
+        type: boolean
+      enable_preset_auto_language:
+        description: 以下三个开关不传时为 true
+        type: boolean
+      enable_preset_general_info:
+        type: boolean
+      enable_preset_reference:
+        type: boolean
+      kb_id:
+        type: string
+      summary_content:
+        description: 智能摘要提示词，最多 5000 个字；空表示恢复默认
+        type: string
+    required:
+    - kb_id
+    type: object
   domain.UploadByUrlReq:
     properties:
       kb_id:
@@ -3088,6 +3248,9 @@ definitions:
     type: object
   github_com_chaitin_panda-wiki_api_auth_v1.AuthItem:
     properties:
+      account:
+        description: 'Account: the WeCom userid; "" for other login sources'
+        type: string
       avatar_url:
         type: string
       created_at:
@@ -3098,6 +3261,17 @@ definitions:
         type: string
       last_login_time:
         type: string
+      never_logged_in:
+        description: |-
+          NeverLoggedIn: created by the WeCom department sync, its owner has not
+          signed in yet; LastLoginTime then says nothing
+        type: boolean
+      out_of_sync:
+        description: |-
+          OutOfSync: in none of the synced departments (left the corp, disabled,
+          or outside the visible range of the app); always false while the
+          WeCom department sync is off
+        type: boolean
       source_type:
         $ref: '#/definitions/consts.SourceType'
       username:
@@ -3434,6 +3608,11 @@ definitions:
         type: integer
       created_at:
         type: string
+      disabled:
+        description: |-
+          Disabled: a synced group whose department is gone, or whose
+          synchronization is off: it has no members, its grants let nobody in
+        type: boolean
       id:
         type: integer
       name:
@@ -3479,6 +3658,11 @@ definitions:
         type: integer
       created_at:
         type: string
+      disabled:
+        description: |-
+          Disabled: a synced group whose department is gone, or whose
+          synchronization is off: it has no members, its grants let nobody in
+        type: boolean
       id:
         type: integer
       name:
@@ -3522,6 +3706,145 @@ definitions:
     - id
     - kb_id
     type: object
+  v1.AuthGroupSyncPending:
+    properties:
+      departments_after:
+        type: integer
+      departments_before:
+        type: integer
+      granted_nodes:
+        description: 'GrantedNodes: documents and folders granted to those departments'
+        type: integer
+      members_after:
+        type: integer
+      members_before:
+        type: integer
+      removed_department_names:
+        items:
+          type: string
+        type: array
+      removed_departments:
+        description: |-
+          RemovedDepartments / RemovedMembers: how many; the names of the first
+          50 of each
+        type: integer
+      removed_member_names:
+        items:
+          type: string
+        type: array
+      removed_members:
+        type: integer
+      token:
+        description: 'Token: send it back as confirm to apply exactly these changes'
+        type: string
+    type: object
+  v1.AuthGroupSyncReq:
+    properties:
+      confirm:
+        description: |-
+          Confirm: the token of the pending changes (AuthGroupSyncPending) to
+          apply them although much disappears; refused when it is not the
+          pending one. If they are not the same any more once WeCom was read
+          again, nothing is written and the new ones are pending
+        maxLength: 64
+        type: string
+      kb_id:
+        type: string
+      source_type:
+        description: 'SourceType: only wecom'
+        enum:
+        - wecom
+        type: string
+    required:
+    - kb_id
+    - source_type
+    type: object
+  v1.AuthGroupSyncResult:
+    properties:
+      groups_created:
+        type: integer
+      groups_disabled:
+        type: integer
+      groups_moved:
+        type: integer
+      groups_renamed:
+        type: integer
+      groups_restored:
+        type: integer
+      members_joined:
+        description: |-
+          MembersJoined / MembersLeft: people who got into a synced group for
+          the first time / are in none any more
+        type: integer
+      members_left:
+        type: integer
+      members_moved:
+        description: 'MembersMoved: people in other departments than before'
+        type: integer
+    type: object
+  v1.AuthGroupSyncSettingReq:
+    properties:
+      enabled:
+        description: |-
+          Enabled: true starts a round at once, or as soon as no other one is
+          running (nothing when it was on already); false removes the members of
+          every synced group and marks the groups disabled (document grants stay)
+        type: boolean
+      kb_id:
+        type: string
+    required:
+    - enabled
+    - kb_id
+    type: object
+  v1.AuthGroupSyncStatusResp:
+    properties:
+      available:
+        description: 'Available: WeCom login is configured and on for this knowledge
+          base'
+        type: boolean
+      departments:
+        description: 'Departments, Members, Result: of the last round that was applied'
+        type: integer
+      enabled:
+        description: 'Enabled: off by default'
+        type: boolean
+      finished_at:
+        type: string
+      last_success_at:
+        description: 'LastSuccessAt: end of the last round that was applied, null:
+          none yet'
+        type: string
+      members:
+        type: integer
+      message:
+        type: string
+      pending:
+        allOf:
+        - $ref: '#/definitions/v1.AuthGroupSyncPending'
+        description: |-
+          Pending: set while Reason is drop, or when the round that was to apply
+          it was interrupted before it wrote anything. A confirmed one that is
+          not completely written is not in it: the next round goes on with it,
+          and Message says so
+      reason:
+        description: |-
+          Reason code of a blocked or failed round, "" otherwise; Message is the
+          text to show, also set while queued
+        type: string
+      result:
+        $ref: '#/definitions/v1.AuthGroupSyncResult'
+      started_at:
+        type: string
+      status:
+        description: |-
+          Status of the last round: "" before the first, queued (just switched
+          on, waits for the round of another knowledge base), running, success,
+          blocked (stopped by a protection, nothing written), failed
+        type: string
+      trigger:
+        description: 'Trigger of the last round: schedule or manual'
+        type: string
+    type: object
   v1.AuthGroupTreeItem:
     properties:
       auth_ids:
@@ -3548,6 +3871,11 @@ definitions:
         type: integer
       created_at:
         type: string
+      disabled:
+        description: |-
+          Disabled: a synced group whose department is gone, or whose
+          synchronization is off: it has no members, its grants let nobody in
+        type: boolean
       id:
         type: integer
       level:
@@ -3743,6 +4071,15 @@ definitions:
     properties:
       id:
         type: string
+    type: object
+  v1.DocFeedBackLists:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/domain.DocumentFeedbackListItem'
+        type: array
+      total:
+        type: integer
     type: object
   v1.KBUserInviteReq:
     properties:
@@ -4204,6 +4541,33 @@ definitions:
         type: integer
       session_count:
         type: integer
+      truncated:
+        description: true：近 24 小时的访问记录太多，只统计了其中最新的一部分
+        type: boolean
+    type: object
+  v1.StatTrendDay:
+    properties:
+      conversation_count:
+        description: 问答次数，没有数据时为 null
+        type: integer
+      date:
+        description: 日期，2006-01-02
+        type: string
+      expected_hours:
+        description: 应有的小时数：以前的日期是 24，今天是已经过完的小时数
+        type: integer
+      hours:
+        description: 有数据的小时数
+        type: integer
+      ip_count:
+        description: 独立 IP 数，按小时去重后相加，没有数据时为 null
+        type: integer
+      page_visit_count:
+        description: 访问次数，没有数据时为 null
+        type: integer
+      session_count:
+        description: 访问用户数，按小时去重后相加，没有数据时为 null
+        type: integer
     type: object
   v1.UpdateNodeDetailResp:
     properties:
@@ -4607,6 +4971,87 @@ paths:
       summary: 移动用户组
       tags:
       - AuthGroup
+  /api/pro/v1/auth/group/sync:
+    post:
+      consumes:
+      - application/json
+      description: 按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回
+        429）；正在同步时拒绝。上次的部门或成员有 30% 以上这次不见了时不写入，差异见 status 的 pending，确认后带上 pending.token
+        作为 confirm 再调用一次；confirm 和 pending.token 不一致时拒绝，不会同步。
+      parameters:
+      - description: sync
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.AuthGroupSyncReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+        "429":
+          description: synchronized a moment ago
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 手动同步企业微信部门
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/sync/setting:
+    patch:
+      consumes:
+      - application/json
+      description: 默认关闭。开启后马上同步一次（有其他知识库正在同步时排队，status 为 queued，轮到后自动开始），之后每小时一次；已经开启时再开启不会触发同步。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要知识库完全控制权限。
+      parameters:
+      - description: setting
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.AuthGroupSyncSettingReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 开关企业微信部门同步
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/sync/status:
+    get:
+      consumes:
+      - application/json
+      description: 本知识库的部门同步开关、最近一次同步的结果和增减数量（或正在排队、同步中）、没有执行的原因，以及等待确认的差异。需要知识库完全控制权限。
+      parameters:
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupSyncStatusResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 企业微信部门同步状态
+      tags:
+      - AuthGroup
   /api/pro/v1/auth/group/tree:
     get:
       description: 本知识库的用户组树。需要文档管理权限；只有完全控制权限才返回成员 ID。
@@ -4657,6 +5102,157 @@ paths:
       summary: 更新用户组
       tags:
       - AuthGroup
+  /api/pro/v1/block:
+    get:
+      consumes:
+      - application/json
+      description: 读取知识库的敏感词表。需要知识库完全控制权限。
+      parameters:
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.BlockWordsResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 读取敏感词
+      tags:
+      - block
+    post:
+      consumes:
+      - application/json
+      description: "用 block_words 整份替换知识库的敏感词表，空数组表示清空。需要知识库完全控制权限。\n保存时去掉空行和重复的词；最多
+        1000 个，每个最多 50 个字，超出时拒绝保存。返回实际保存的词表。\n只作用于 AI 问答：提问包含敏感词时不回答，回答中的敏感词替换为 \U0001F6AB；区分大小写和全角半角。不过滤搜索、评论和文档。\n保存后立即生效；同时运行的其他进程最多
+        5 秒后生效。"
+      parameters:
+      - description: body
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.SaveBlockWordsReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.BlockWordsResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 保存敏感词
+      tags:
+      - block
+  /api/pro/v1/comment_moderate:
+    post:
+      consumes:
+      - application/json
+      description: 通过（status=1）或拒绝（status=-1）本知识库的评论，一次最多 100 条。有任何一条不属于 kb_id（或已被删除）时整批不改；重复提交同一状态结果相同。需要知识库数据运营权限。
+      parameters:
+      - description: comments and their new status
+        in: body
+        name: req
+        required: true
+        schema:
+          $ref: '#/definitions/domain.CommentModerateListReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 批量审核评论
+      tags:
+      - comment
+  /api/pro/v1/document/feedback:
+    delete:
+      description: 一次最多 100 条（ids=1&ids=2）。有任何一条不属于 kb_id（或已被删除）时整批不删。需要知识库数据运营权限。
+      parameters:
+      - collectionFormat: multi
+        description: 'IDs: at most 100 (one page of the list), as ids=1&ids=2'
+        in: query
+        items:
+          type: integer
+        maxItems: 100
+        minItems: 1
+        name: ids
+        required: true
+        type: array
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 批量删除文档反馈
+      tags:
+      - documentFeedback
+  /api/pro/v1/document/list:
+    get:
+      description: 读者对文档提交的意见，新的在前，每页最多 100 条；node_id 只看一篇文档。文档已删除的也会列出（node_deleted
+        为 true，标题为提交时的标题）。需要知识库数据运营权限。
+      parameters:
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      - description: 'NodeID: only this document (also after it was deleted)'
+        in: query
+        name: node_id
+        type: string
+      - in: query
+        minimum: 1
+        name: page
+        required: true
+        type: integer
+      - in: query
+        minimum: 1
+        name: per_page
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.DocFeedBackLists'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 文档反馈列表
+      tags:
+      - documentFeedback
   /api/pro/v1/node/release/detail:
     get:
       description: |-
@@ -4728,6 +5324,64 @@ paths:
       summary: List the published versions of a document
       tags:
       - node
+  /api/pro/v1/prompt:
+    get:
+      consumes:
+      - application/json
+      description: 读取知识库的智能问答和智能摘要提示词；没有自定义的返回默认提示词。需要知识库完全控制权限。
+      parameters:
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.Prompt'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 读取提示词
+      tags:
+      - prompt
+    put:
+      consumes:
+      - application/json
+      description: |-
+        整份替换知识库的提示词设置，返回保存后的内容。需要知识库完全控制权限。
+        提示词为空（或与默认提示词相同）时恢复默认。智能问答提示词按 Go 模板解析，只能使用 Question、Documents、CurrentDate 三个变量；
+        保存前会试解析和试渲染，不合法时拒绝保存并说明位置。智能摘要提示词原样发送，不支持变量。
+      parameters:
+      - description: body
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.UpdatePromptReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.Prompt'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 保存提示词
+      tags:
+      - prompt
   /api/v1/app:
     delete:
       consumes:
@@ -5535,7 +6189,8 @@ paths:
     delete:
       consumes:
       - application/json
-      description: Remove user from knowledge base; the member's MCP tokens of it are revoked
+      description: Remove user from knowledge base; the member's MCP tokens of it
+        are revoked
       parameters:
       - in: query
         name: kb_id
@@ -5821,7 +6476,8 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Update user permission in knowledge base; the member's MCP tokens of it that the new permission does not cover are revoked
+      description: Update user permission in knowledge base; the member's MCP tokens
+        of it that the new permission does not cover are revoked
       parameters:
       - description: Update User Permission Request
         in: body
@@ -7236,6 +7892,58 @@ paths:
       summary: 来源域名
       tags:
       - stat
+  /api/v1/stat/trend:
+    get:
+      consumes:
+      - application/json
+      description: |-
+        最近 7、30 或 90 个自然日每天的访问和问答数，日期按 tz_offset 指定的时区划分。
+        数据来自按小时的汇总，当前这个小时还没有汇总；某天没有任何汇总时各项为 null，表示没有数据，不是 0。
+      parameters:
+      - description: 天数，含今天
+        enum:
+        - 1
+        - 7
+        - 30
+        - 90
+        in: query
+        name: day
+        required: true
+        type: integer
+        x-enum-varnames:
+        - StatDay1
+        - StatDay7
+        - StatDay30
+        - StatDay90
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      - description: 划分日期的时区比 UTC 早多少分钟，东八区是 480；默认 0
+        in: query
+        maximum: 840
+        minimum: -720
+        name: tz_offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/v1.StatTrendDay'
+                  type: array
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 按天趋势
+      tags:
+      - stat
   /api/v1/user:
     get:
       consumes:
@@ -7390,6 +8098,34 @@ paths:
       summary: WecomShareTicket
       tags:
       - share_auth
+  /share/pro/v1/document/feedback:
+    post:
+      consumes:
+      - application/json
+      description: 读者对一篇已发布文档提交意见（内容有误、看不懂等）。知识库开启“文档反馈”且读者能打开这篇文档时才接受；每位读者每分钟最多 10
+        次，需要人机验证。内容按纯文本保存，不支持图片。
+      parameters:
+      - description: kb id
+        in: header
+        name: X-KB-ID
+        required: true
+        type: string
+      - description: feedback
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.ShareDocumentFeedbackReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      summary: 提交文档反馈
+      tags:
+      - share_document_feedback
   /share/v1/app/web/info:
     get:
       consumes:

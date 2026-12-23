@@ -223,6 +223,10 @@ type NodeListItemResp struct {
 	Editor      string          `json:"editor"`
 	PublisherId string          `json:"publisher_id" gorm:"-"`
 	Permissions NodePermissions `json:"permissions" gorm:"type:jsonb"`
+
+	// DraftEditedAt: NodeDraftStamp.EditedAt, internal. UpdatedAt, when the
+	// document was last changed, is that or nodes.edit_time
+	DraftEditedAt string `json:"-" gorm:"column:draft_edited_at"`
 }
 
 type NodeContentChunk struct {

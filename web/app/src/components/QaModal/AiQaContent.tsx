@@ -10,7 +10,7 @@ import { useStore } from '@/provider';
 import { postShareV1ChatFeedback } from '@/request/ShareChat';
 import { getShareV1ConversationDetail } from '@/request/ShareConversation';
 import { postShareV1CommonFileUpload } from '@/request/ShareFile';
-import { copyText } from '@/utils';
+import { useCopyProtection } from '@/hooks/useCopyProtection';
 import SSEClient, { SSEHttpError } from '@/utils/fetch';
 import { Image as ImagePreview, message } from '@ctzhian/ui';
 import CloseIcon from '@mui/icons-material/Close';
@@ -582,6 +582,8 @@ const AiQaContent: React.FC<{
   };
 
   const { mobile = false, kbDetail, qaModalOpen } = useStore();
+  // 禁止复制时隐藏 AI 回答的复制按钮；追加来源时复制内容带页面地址
+  const copyProtection = useCopyProtection();
 
   const isFeedbackEnabled =
     // @ts-ignore
@@ -1009,12 +1011,14 @@ const AiQaContent: React.FC<{
                     <Stack direction='row' gap={3} alignItems='center'>
                       <span>生成于 {dayjs(item.update_time).fromNow()}</span>
 
-                      <IconCopy
-                        sx={{ cursor: 'pointer' }}
-                        onClick={() => {
-                          copyText(item.a);
-                        }}
-                      />
+                      {copyProtection.mode !== 'disabled' && (
+                        <IconCopy
+                          sx={{ cursor: 'pointer' }}
+                          onClick={() => {
+                            copyProtection.copy(item.a);
+                          }}
+                        />
+                      )}
 
                       {isFeedbackEnabled && item.source === 'chat' && (
                         <>

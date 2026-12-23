@@ -1,4 +1,6 @@
+import CopyProtection from '@/components/copyProtection';
 import ErrorComponent from '@/components/error';
+import WaterMarkProvider from '@/components/watermark/WaterMarkProvider';
 import StoreProvider from '@/provider';
 import { ThemeStoreProvider } from '@/provider/themeStore';
 import { getShareV1AppWebInfo } from '@/request/ShareApp';
@@ -127,6 +129,8 @@ const Layout = async ({
               >
                 {error ? <ErrorComponent error={error} /> : children}
               </Box>
+              <WaterMarkProvider />
+              <CopyProtection />
             </StoreProvider>
           </ThemeStoreProvider>
         </AppRouterCacheProvider>

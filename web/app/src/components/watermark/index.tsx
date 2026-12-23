@@ -126,6 +126,11 @@ const StyledFullPageOverlay = styled(Box)(() => ({
   width: '100%',
   height: '100%',
   pointerEvents: 'none',
+  // browsers skip background images when printing unless told otherwise
+  '@media print': {
+    printColorAdjust: 'exact',
+    WebkitPrintColorAdjust: 'exact',
+  },
 }));
 
 const StyledContainer = styled(Box)(() => ({

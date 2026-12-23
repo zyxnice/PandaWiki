@@ -276,7 +276,7 @@ func TestIntegrationNodeDraftLateSave(t *testing.T) {
 
 // The release history's restore: version checked, the draft kept as a
 // snapshot even when it is the restorer's own recent draft, only the draft
-// changed.
+// changed (title, body, content type, emoji and summary of the version).
 func TestIntegrationNodeDraftRestoreFromReleaseAPI(t *testing.T) {
 	env := newDeptEnv(t)
 	nodeRepo := pgrepo.NewNodeRepository(env.db, env.logger)
@@ -290,7 +290,7 @@ func TestIntegrationNodeDraftRestoreFromReleaseAPI(t *testing.T) {
 		Meta: domain.NodeMeta{ContentType: domain.ContentTypeMD, Summary: "摘要"}, CreatorId: env.users[roleDoc], EditorId: env.users[roleDoc],
 		EditTime: now, CreatedAt: now, UpdatedAt: now}).Error)
 	env.must(env.db.Create(&domain.NodeRelease{ID: rel, KBID: env.kbA, NodeID: doc, Type: domain.NodeTypeDocument, Name: "发布标题", Content: "# 发布版",
-		Meta: domain.NodeMeta{ContentType: domain.ContentTypeMD}, CreatedAt: now, UpdatedAt: now}).Error)
+		Meta: domain.NodeMeta{ContentType: domain.ContentTypeMD, Emoji: "🚀", Summary: "发布时的摘要"}, CreatedAt: now, UpdatedAt: now}).Error)
 	t.Cleanup(func() {
 		env.db.Where("node_id = ?", doc).Delete(&domain.NodeDraftSnapshot{})
 		env.db.Where("id = ?", rel).Delete(&domain.NodeRelease{})
@@ -348,7 +348,8 @@ func TestIntegrationNodeDraftRestoreFromReleaseAPI(t *testing.T) {
 		t.Fatalf("restore: %s", r.Body)
 	}
 	after := detail()
-	if after.Name != "发布标题" || after.Content != "# 发布版" || after.Status != domain.NodeStatusUnreleased || after.Meta.Summary != "摘要" {
+	if after.Name != "发布标题" || after.Content != "# 发布版" || after.Status != domain.NodeStatusUnreleased ||
+		after.Meta.Summary != "发布时的摘要" || after.Meta.Emoji != "🚀" {
 		t.Fatalf("after restore: %+v", after)
 	}
 	var kept domain.NodeDraftSnapshot

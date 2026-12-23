@@ -716,6 +716,8 @@ func TestIntegrationDeleteOrphanNodeDraftSnapshots(t *testing.T) {
 // Restoring a published version (the release history's "restore") works like
 // a snapshot restore: version checked, the replaced draft always kept, only
 // the draft changes, and only releases of this node of this knowledge base.
+// Unlike a snapshot, the version's emoji and summary come back too (here:
+// none).
 func TestIntegrationRestoreNodeDraftFromRelease(t *testing.T) {
 	f := newDraftFixture(t)
 	ctx := context.Background()
@@ -766,7 +768,7 @@ func TestIntegrationRestoreNodeDraftFromRelease(t *testing.T) {
 	must(t, err)
 	after := f.node(t, d)
 	if after.Name != "发布标题" || after.Content != "# released" || after.Meta.ContentType != "md" || after.Status != domain.NodeStatusDraft ||
-		after.Meta.Summary != before.Meta.Summary || after.Meta.Emoji != before.Meta.Emoji || after.Position != before.Position || after.NavId != before.NavId ||
+		after.Meta.Summary != "" || after.Meta.Emoji != "" || after.Position != before.Position || after.NavId != before.NavId || after.Permissions != before.Permissions ||
 		res.Version != domain.NodeDraftVersion("发布标题", "# released", "md") {
 		t.Fatalf("restored %+v (result %+v)", after, res)
 	}

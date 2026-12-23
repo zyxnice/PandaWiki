@@ -1,0 +1,260 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index f1d1de07875ac295b5ac7cca501d98c88d27fda9..47e5110b3219994e37430b8896e6203219582a3b 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -93,6 +93,9 @@ function assumeContentType(content, contentType) {
+   return contentType;
+ }
+ 
++// PandaWiki patch: a text ending with a backslash, which would escape the Markdown written after it
++var endsWithBackslash = (text) => /(?:^|[^\\])(?:\\\\)*\\$/.test(text);
++
+ // src/MarkdownManager.ts
+ var MarkdownManager = class {
+   /**
+@@ -198,6 +201,23 @@ var MarkdownManager = class {
+       inlineTokens: tokenizeInline,
+       blockTokens: tokenizeBlock
+     };
++    // PandaWiki patch: state.top is saved and restored around the nested call, as in upstream
++    // 3.35 (marked sets it to true when blockTokens ends, which would change how the rest of an
++    // outer list item is read). During the call it is true, as on this manager's own lexer
++    // before this patch, so paragraphs inside the block stay paragraphs (not raw text) when the
++    // block sits in a list item.
++    const runningLexerHelper = (lexer) => ({
++      inlineTokens: (src) => lexer.inlineTokens(src),
++      blockTokens: (src) => {
++        const wasTopLevel = lexer.state.top;
++        lexer.state.top = true;
++        try {
++          return lexer.blockTokens(src);
++        } finally {
++          lexer.state.top = wasTopLevel;
++        }
++      }
++    });
+     let startCb;
+     if (!start) {
+       startCb = (src) => {
+@@ -215,8 +235,12 @@ var MarkdownManager = class {
+       name,
+       level,
+       start: startCb,
+-      tokenizer: (src, tokens) => {
+-        const result = tokenize(src, tokens, helper);
++      // PandaWiki patch: tokenize with the lexer marked is running (`this.lexer`), as upstream
++      // @tiptap/markdown 3.35 does, not this manager's own one. Nested block tokens queue their
++      // inline content on the running lexer; with the other lexer, two paragraphs merging in a
++      // list item (e.g. "1. $$" followed by more lines) made marked throw.
++      tokenizer(src, tokens) {
++        const result = tokenize(src, tokens, this && this.lexer ? runningLexerHelper(this.lexer) : helper);
+         if (result && result.type) {
+           return {
+             ...result,
+@@ -678,7 +702,15 @@ var MarkdownManager = class {
+         if (!Array.isArray(nodes) && nodes.content) {
+           return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
+         }
+-        return this.renderNodes(nodes, node, separator || "", index, childLevel);
++        const childText = this.renderNodes(nodes, node, separator || "", index, childLevel);
++        // PandaWiki patch: only a list that starts with 1 can follow a paragraph or quote directly;
++        // inside a list item, one starting at another number (3.) goes after a blank line
++        const list = nodes[0];
++        if ((node.type === "listItem" || node.type === "taskItem") && list !== node.content[0] && (list == null ? void 0 : list.type) === "orderedList" && list.attrs && list.attrs.start !== 1) {
++          return `
++${childText}`;
++        }
++        return childText;
+       },
+       indent: (content) => {
+         return this.indentString + content;
+@@ -714,6 +746,22 @@ var MarkdownManager = class {
+   renderNodesWithMarkBoundaries(nodes, parentNode, separator = "", level = 0) {
+     const result = [];
+     const activeMarks = /* @__PURE__ */ new Map();
++    // PandaWiki patch: a backslash at the end of ordinary text, right before a mark, link, image...
++    // is doubled, so it stays one. Only ordinary text: nothing is escaped inside inline code, and
++    // the marks other than bold, italic and strike (==, ++, ^, ~, <span>) end at their sign
++    // whatever comes before; `marks` are the ones still open, the first is closed first
++    const isOrdinary = (marks) => {
++      const closed = Array.from(marks).find(([type, mark]) => this.getMarkClosing(type, mark));
++      return !marks.has("code") && (!closed || ["bold", "italic", "strike"].includes(closed[0]));
++    };
++    let openBackslash = false;
++    const write = (markdown, endsOpen = false) => {
++      if (openBackslash && !separator && /^[!-/:-@[-`{-~]/.test(markdown)) {
++        result[result.length - 1] += "\\";
++      }
++      result.push(markdown);
++      openBackslash = endsOpen;
++    };
+     nodes.forEach((node, i) => {
+       const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
+       if (!node.type) {
+@@ -721,6 +769,11 @@ var MarkdownManager = class {
+       }
+       if (node.type === "text") {
+         let textContent = node.text || "";
++        // PandaWiki patch: characters read from a backslash escape (\*, \[, \<) are written as one
++        // again (the mark comes from @ctzhian/tiptap, extension/mark/MarkdownEscape)
++        if ((node.marks || []).some((mark) => mark.type === "markdownEscape")) {
++          textContent = textContent.replace(/[!-/:-@[-`{-~]/g, "\\$&");
++        }
+         const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
+         const marksToClose = findMarksToClose(activeMarks, currentMarks);
+         const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
+@@ -766,18 +819,22 @@ var MarkdownManager = class {
+           const mark = activeMarks.get(markType);
+           const closeMarkdown = this.getMarkClosing(markType, mark);
+           if (closeMarkdown) {
++            // PandaWiki patch: doubled here as well (the other marks end there whatever comes before)
++            if (["bold", "italic", "strike"].includes(markType) && !currentMarks.has("code") && endsWithBackslash(textContent)) {
++              textContent += "\\";
++            }
+             textContent += closeMarkdown;
+           }
+           activeMarks.delete(markType);
+         });
+         textContent += trailingWhitespace;
+-        result.push(textContent);
++        write(textContent, endsWithBackslash(textContent) && isOrdinary(activeMarks));
+       } else {
+         const marksToReopen = new Map(activeMarks);
+         const beforeMarkdown = closeMarksBeforeNode(activeMarks, this.getMarkClosing.bind(this));
+         const nodeContent = this.renderNodeToMarkdown(node, parentNode, i, level);
+         const afterMarkdown = node.type === "hardBreak" ? "" : reopenMarksAfterNode(marksToReopen, activeMarks, this.getMarkOpening.bind(this));
+-        result.push(beforeMarkdown + nodeContent + afterMarkdown);
++        write(beforeMarkdown + nodeContent + afterMarkdown);
+       }
+     });
+     return result.join(separator);
+diff --git a/dist/index.js b/dist/index.js
+index 9e6f25f86ade5ddbd7462084e97390ac0e110797..543fd9e95284d924f922e1dd234fa463f252a535 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -93,6 +93,9 @@ function assumeContentType(content, contentType) {
+   return contentType;
+ }
+ 
++// PandaWiki patch: a text ending with a backslash, which would escape the Markdown written after it
++var endsWithBackslash = (text) => /(?:^|[^\\])(?:\\\\)*\\$/.test(text);
++
+ // src/MarkdownManager.ts
+ var MarkdownManager = class {
+   /**
+@@ -198,6 +201,23 @@ var MarkdownManager = class {
+       inlineTokens: tokenizeInline,
+       blockTokens: tokenizeBlock
+     };
++    // PandaWiki patch: state.top is saved and restored around the nested call, as in upstream
++    // 3.35 (marked sets it to true when blockTokens ends, which would change how the rest of an
++    // outer list item is read). During the call it is true, as on this manager's own lexer
++    // before this patch, so paragraphs inside the block stay paragraphs (not raw text) when the
++    // block sits in a list item.
++    const runningLexerHelper = (lexer) => ({
++      inlineTokens: (src) => lexer.inlineTokens(src),
++      blockTokens: (src) => {
++        const wasTopLevel = lexer.state.top;
++        lexer.state.top = true;
++        try {
++          return lexer.blockTokens(src);
++        } finally {
++          lexer.state.top = wasTopLevel;
++        }
++      }
++    });
+     let startCb;
+     if (!start) {
+       startCb = (src) => {
+@@ -215,8 +235,12 @@ var MarkdownManager = class {
+       name,
+       level,
+       start: startCb,
+-      tokenizer: (src, tokens) => {
+-        const result = tokenize(src, tokens, helper);
++      // PandaWiki patch: tokenize with the lexer marked is running (`this.lexer`), as upstream
++      // @tiptap/markdown 3.35 does, not this manager's own one. Nested block tokens queue their
++      // inline content on the running lexer; with the other lexer, two paragraphs merging in a
++      // list item (e.g. "1. $$" followed by more lines) made marked throw.
++      tokenizer(src, tokens) {
++        const result = tokenize(src, tokens, this && this.lexer ? runningLexerHelper(this.lexer) : helper);
+         if (result && result.type) {
+           return {
+             ...result,
+@@ -678,7 +702,15 @@ var MarkdownManager = class {
+         if (!Array.isArray(nodes) && nodes.content) {
+           return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
+         }
+-        return this.renderNodes(nodes, node, separator || "", index, childLevel);
++        const childText = this.renderNodes(nodes, node, separator || "", index, childLevel);
++        // PandaWiki patch: only a list that starts with 1 can follow a paragraph or quote directly;
++        // inside a list item, one starting at another number (3.) goes after a blank line
++        const list = nodes[0];
++        if ((node.type === "listItem" || node.type === "taskItem") && list !== node.content[0] && (list == null ? void 0 : list.type) === "orderedList" && list.attrs && list.attrs.start !== 1) {
++          return `
++${childText}`;
++        }
++        return childText;
+       },
+       indent: (content) => {
+         return this.indentString + content;
+@@ -714,6 +746,22 @@ var MarkdownManager = class {
+   renderNodesWithMarkBoundaries(nodes, parentNode, separator = "", level = 0) {
+     const result = [];
+     const activeMarks = /* @__PURE__ */ new Map();
++    // PandaWiki patch: a backslash at the end of ordinary text, right before a mark, link, image...
++    // is doubled, so it stays one. Only ordinary text: nothing is escaped inside inline code, and
++    // the marks other than bold, italic and strike (==, ++, ^, ~, <span>) end at their sign
++    // whatever comes before; `marks` are the ones still open, the first is closed first
++    const isOrdinary = (marks) => {
++      const closed = Array.from(marks).find(([type, mark]) => this.getMarkClosing(type, mark));
++      return !marks.has("code") && (!closed || ["bold", "italic", "strike"].includes(closed[0]));
++    };
++    let openBackslash = false;
++    const write = (markdown, endsOpen = false) => {
++      if (openBackslash && !separator && /^[!-/:-@[-`{-~]/.test(markdown)) {
++        result[result.length - 1] += "\\";
++      }
++      result.push(markdown);
++      openBackslash = endsOpen;
++    };
+     nodes.forEach((node, i) => {
+       const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
+       if (!node.type) {
+@@ -721,6 +769,11 @@ var MarkdownManager = class {
+       }
+       if (node.type === "text") {
+         let textContent = node.text || "";
++        // PandaWiki patch: characters read from a backslash escape (\*, \[, \<) are written as one
++        // again (the mark comes from @ctzhian/tiptap, extension/mark/MarkdownEscape)
++        if ((node.marks || []).some((mark) => mark.type === "markdownEscape")) {
++          textContent = textContent.replace(/[!-/:-@[-`{-~]/g, "\\$&");
++        }
+         const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
+         const marksToClose = findMarksToClose(activeMarks, currentMarks);
+         const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
+@@ -766,18 +819,22 @@ var MarkdownManager = class {
+           const mark = activeMarks.get(markType);
+           const closeMarkdown = this.getMarkClosing(markType, mark);
+           if (closeMarkdown) {
++            // PandaWiki patch: doubled here as well (the other marks end there whatever comes before)
++            if (["bold", "italic", "strike"].includes(markType) && !currentMarks.has("code") && endsWithBackslash(textContent)) {
++              textContent += "\\";
++            }
+             textContent += closeMarkdown;
+           }
+           activeMarks.delete(markType);
+         });
+         textContent += trailingWhitespace;
+-        result.push(textContent);
++        write(textContent, endsWithBackslash(textContent) && isOrdinary(activeMarks));
+       } else {
+         const marksToReopen = new Map(activeMarks);
+         const beforeMarkdown = closeMarksBeforeNode(activeMarks, this.getMarkClosing.bind(this));
+         const nodeContent = this.renderNodeToMarkdown(node, parentNode, i, level);
+         const afterMarkdown = node.type === "hardBreak" ? "" : reopenMarksAfterNode(marksToReopen, activeMarks, this.getMarkOpening.bind(this));
+-        result.push(beforeMarkdown + nodeContent + afterMarkdown);
++        write(beforeMarkdown + nodeContent + afterMarkdown);
+       }
+     });
+     return result.join(separator);

@@ -1007,6 +1007,12 @@ export interface DomainNodeActionReq {
 
 export interface DomainNodeContentChunkSSE {
   emoji?: string;
+  /**
+   * Match, in the results of the document search: "direct" = the title or
+   * the text contains (most of) the search text, "related" = only similar.
+   * Left out when the retrieval service (RAG_PROVIDER=ct) cannot tell.
+   */
+  match?: "direct" | "related";
   name?: string;
   node_id?: string;
   node_path_names?: string[];

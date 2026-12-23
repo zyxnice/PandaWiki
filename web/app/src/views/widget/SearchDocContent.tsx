@@ -6,6 +6,7 @@ import { useStore } from '@/provider';
 import { postShareV1ChatWidgetSearch } from '@/request';
 import { DomainNodeContentChunkSSE } from '@/request/types';
 import { getImagePath } from '@/utils/getImagePath';
+import { groupSearchResults } from '@/utils/searchResults';
 import { message } from '@ctzhian/ui';
 import {
   alpha,
@@ -211,6 +212,72 @@ const SearchDocContent: React.FC<SearchDocContentProps> = ({
     });
   };
 
+  // 直接匹配在前，其余归到“可能相关”
+  const { hint, main, more } = groupSearchResults(searchResults);
+  const renderResult = (result: DomainNodeContentChunkSSE) => (
+    <StyledSearchResultItem
+      direction='row'
+      justifyContent='space-between'
+      alignItems='center'
+      key={result.node_id}
+      gap={2}
+      onClick={() => handleSearchResultClick(result)}
+    >
+      <Stack sx={{ flex: 1, width: 0 }} gap={0.5}>
+        {/* 路径 */}
+        <Typography
+          variant='caption'
+          sx={{
+            color: 'text.tertiary',
+            fontSize: 12,
+            display: 'block',
+          }}
+        >
+          {(result.node_path_names || []).length > 0
+            ? result.node_path_names?.join(' > ')
+            : result.name}
+        </Typography>
+
+        {/* 标题和图标 */}
+
+        <Typography
+          variant='h6'
+          className='hover-primary'
+          sx={{
+            gap: 0.5,
+            display: 'flex',
+            alignItems: 'center',
+            fontSize: 14,
+            fontWeight: 600,
+            color: 'text.primary',
+            flex: 1,
+            textOverflow: 'ellipsis',
+            overflow: 'hidden',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {result.emoji || <IconWenjian />} {result.name}
+        </Typography>
+
+        {/* 描述 */}
+        <Typography
+          variant='body2'
+          sx={{
+            color: 'text.tertiary',
+            fontSize: 12,
+            lineHeight: 1.5,
+            textOverflow: 'ellipsis',
+            overflow: 'hidden',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {result.summary || '暂无摘要'}
+        </Typography>
+      </Stack>
+      <IconMianbaoxie sx={{ fontSize: 12 }} />
+    </StyledSearchResultItem>
+  );
+
   return (
     <Box>
       <Stack
@@ -348,76 +415,30 @@ const SearchDocContent: React.FC<SearchDocContentProps> = ({
               color: 'text.tertiary',
               mb: 2,
               fontSize: 14,
+              // 最窄的手机上也只占一行，下面列表的高度按一行算
+              '@media (max-width: 345px)': { fontSize: 12 },
             }}
           >
-            共找到 {searchResults.length} 个结果
+            {hint}
           </Typography>
 
           {/* 搜索结果列表 */}
           <Stack sx={{ overflow: 'auto', maxHeight: 'calc(100vh - 334px)' }}>
-            {searchResults.map((result, index) => (
-              <StyledSearchResultItem
-                direction='row'
-                justifyContent='space-between'
-                alignItems='center'
-                key={result.node_id}
-                gap={2}
-                onClick={() => handleSearchResultClick(result)}
+            {main.map(renderResult)}
+            {more.length > 0 && (
+              <Typography
+                variant='body2'
+                sx={{
+                  color: 'text.tertiary',
+                  mt: 3,
+                  mb: 2,
+                  fontSize: 14,
+                }}
               >
-                <Stack sx={{ flex: 1, width: 0 }} gap={0.5}>
-                  {/* 路径 */}
-                  <Typography
-                    variant='caption'
-                    sx={{
-                      color: 'text.tertiary',
-                      fontSize: 12,
-                      display: 'block',
-                    }}
-                  >
-                    {(result.node_path_names || []).length > 0
-                      ? result.node_path_names?.join(' > ')
-                      : result.name}
-                  </Typography>
-
-                  {/* 标题和图标 */}
-
-                  <Typography
-                    variant='h6'
-                    className='hover-primary'
-                    sx={{
-                      gap: 0.5,
-                      display: 'flex',
-                      alignItems: 'center',
-                      fontSize: 14,
-                      fontWeight: 600,
-                      color: 'text.primary',
-                      flex: 1,
-                      textOverflow: 'ellipsis',
-                      overflow: 'hidden',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {result.emoji || <IconWenjian />} {result.name}
-                  </Typography>
-
-                  {/* 描述 */}
-                  <Typography
-                    variant='body2'
-                    sx={{
-                      color: 'text.tertiary',
-                      fontSize: 12,
-                      lineHeight: 1.5,
-                      textOverflow: 'ellipsis',
-                      overflow: 'hidden',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {result.summary || '暂无摘要'}
-                  </Typography>
-                </Stack>
-                <IconMianbaoxie sx={{ fontSize: 12 }} />
-              </StyledSearchResultItem>
-            ))}
+                可能相关
+              </Typography>
+            )}
+            {more.map(renderResult)}
           </Stack>
         </Box>
       )}

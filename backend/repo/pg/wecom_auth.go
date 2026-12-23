@@ -345,7 +345,7 @@ func (r *WecomAuthRepo) RemoveConsoleMemberships(ctx context.Context, wecomUserI
 			return res.Error
 		}
 		removed = res.RowsAffected
-		if err := tx.Where("user_id IN ?", userIDs).Delete(&domain.APIToken{}).Error; err != nil {
+		if err := deleteAPITokensTx(tx, "user_id IN ?", userIDs); err != nil {
 			return err
 		}
 		return revokeMCPTokensTx(tx, "user_id IN ?", userIDs)

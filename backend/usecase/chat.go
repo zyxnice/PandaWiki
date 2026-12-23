@@ -178,7 +178,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		if wordFilter != nil { // check --> filter
 			if err := wordFilter.DFA.Check(req.Message); err != nil { // exist then return err
 				answer := "**您的问题包含敏感词, AI 无法回答您的问题。**"
-				eventCh <- domain.SSEEvent{Type: "error", Content: answer}
+				eventCh <- domain.SSEEvent{Type: "error", Content: answer, Blocked: true}
 				// save ai answer and set it err
 				if err := u.conversationUsecase.CreateAnswerMessage(context.Background(), &domain.ConversationMessage{
 					ID:             messageId,
@@ -240,7 +240,12 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		// get words
 		onChunkAC, flushBuffer := u.CreateAcOnChunk(&answer, eventCh, wordFilter)
 
-		chatErr := u.llmUsecase.ChatWithAgent(ctx, chatModel, messages, &usage, onChunkAC)
+		var chatErr error
+		if req.AppType == domain.AppTypeOpenAIAPI {
+			chatErr = u.chatWithoutThinking(ctx, chatModel, messages, &usage, onChunkAC, eventCh)
+		} else {
+			chatErr = u.llmUsecase.ChatWithAgent(ctx, chatModel, messages, &usage, onChunkAC)
+		}
 
 		// 处理缓冲区中剩余的内容
 		if flushBuffer != nil {
@@ -280,7 +285,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			eventCh <- domain.SSEEvent{Type: "error", Content: "对话失败，请稍后再试"}
 			return
 		}
-		eventCh <- domain.SSEEvent{Type: "done"}
+		eventCh <- domain.SSEEvent{Type: "done", Usage: &domain.OpenAIUsage{PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens}}
 	}()
 	return eventCh, nil
 }

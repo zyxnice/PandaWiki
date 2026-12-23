@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/samber/lo"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
@@ -60,7 +61,8 @@ func (r *AppRepository) UpdateApp(ctx context.Context, id, kbId string, appReque
 	if appRequest.Settings != nil {
 		updateMap["settings"] = appRequest.Settings
 	}
-	query := r.db.WithContext(ctx).Model(&domain.App{}).Where("id = ? and kb_id = ?", id, kbId)
+	// the settings hold bot secrets
+	query := pg.HideParams(r.db.WithContext(ctx)).Model(&domain.App{}).Where("id = ? and kb_id = ?", id, kbId)
 	if len(updateMap) == 0 {
 		var n int64
 		if err := query.Count(&n).Error; err != nil {
@@ -79,6 +81,49 @@ func (r *AppRepository) UpdateApp(ctx context.Context, id, kbId string, appReque
 		return gorm.ErrRecordNotFound
 	}
 	return nil
+}
+
+// FindAppByKBIDAndType returns the app, or nil when there is none; unlike
+// GetOrCreateAppByKBIDAndType it writes nothing.
+func (r *AppRepository) FindAppByKBIDAndType(ctx context.Context, kbID string, appType domain.AppType) (*domain.App, error) {
+	var apps []*domain.App
+	if err := r.db.WithContext(ctx).Where("kb_id = ? AND type = ?", kbID, appType).Limit(1).Find(&apps).Error; err != nil {
+		return nil, err
+	}
+	if len(apps) == 0 {
+		return nil, nil
+	}
+	return apps[0], nil
+}
+
+// UpdateOpenAIBot changes the question-answering API settings of app id of
+// kbID (and its name, unless nil) with the app locked: change gets what is
+// stored now, so saving the switch can never write back a key that was
+// reset meanwhile. The app's other settings are kept. It returns the
+// settings before and after, or gorm.ErrRecordNotFound.
+func (r *AppRepository) UpdateOpenAIBot(ctx context.Context, id, kbID string, name *string, change func(*domain.OpenAIAPIBotSettings) error) (before, after domain.OpenAIAPIBotSettings, err error) {
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var apps []domain.App
+		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Where("id = ? AND kb_id = ? AND type = ?", id, kbID, domain.AppTypeOpenAIAPI).Limit(1).Find(&apps).Error; err != nil {
+			return err
+		}
+		if len(apps) == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		settings := apps[0].Settings
+		before = settings.OpenAIAPIBotSettings
+		if err := change(&settings.OpenAIAPIBotSettings); err != nil {
+			return err
+		}
+		after = settings.OpenAIAPIBotSettings
+		updates := map[string]any{"settings": &settings}
+		if name != nil {
+			updates["name"] = *name
+		}
+		return pg.HideParams(tx).Model(&domain.App{}).Where("id = ?", id).Updates(updates).Error
+	})
+	return before, after, err
 }
 
 func (r *AppRepository) DeleteApp(ctx context.Context, id, kbId string) error {

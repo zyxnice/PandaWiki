@@ -478,7 +478,7 @@ export const ADMIN_SINKS = [
     NOTE.STATIC_IMG,
   ],
   [
-    'pages/setting/component/CardKB.tsx',
+    'pages/setting/component/CardApiToken.tsx',
     '<img src={NoData} width={104} />',
     NOTE.STATIC_IMG,
   ],

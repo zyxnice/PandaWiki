@@ -314,6 +314,8 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'documentFeedback',
   // 企业微信部门自动同步为访客用户组
   'authGroupSync',
+  // 问答机器人 API（每个知识库默认关闭）和 API Token
+  'apiCall',
 ];
 
 /**

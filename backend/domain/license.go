@@ -49,6 +49,9 @@ type BaseEditionLimitation struct {
 //     turns moderation on; readers only see approved ones.
 //   - AllowNodeStats: the page views shown on a document in the web app, once
 //     turned on in the app settings (counted by this repository).
+//   - AllowOpenAIBotSettings: the question-answering API of a knowledge base
+//     (POST /share/v1/chat/completions), off until switched on, with a
+//     generated key (usecase/openai_bot.go).
 var baseEditionLimitationDefault = BaseEditionLimitation{
 	MaxKb:               math.MaxInt,
 	MaxAdmin:            math.MaxInt64,
@@ -58,6 +61,8 @@ var baseEditionLimitationDefault = BaseEditionLimitation{
 	AllowWatermark:      true,
 	AllowCopyProtection: true,
 	AllowNodeStats:      true,
+
+	AllowOpenAIBotSettings: true,
 }
 
 func GetBaseEditionLimitation(c context.Context) BaseEditionLimitation {

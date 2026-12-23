@@ -164,6 +164,8 @@ func createApp() (*App, error) {
 	documentFeedbackRepository := pg2.NewDocumentFeedbackRepository(db, logger)
 	documentFeedbackUsecase := usecase.NewDocumentFeedbackUsecase(documentFeedbackRepository, nodeRepository, authRepo, ipAddressRepo, shareAccessUsecase, logger)
 	docFeedbackHandler := v1.NewDocFeedbackHandler(echo, baseHandler, logger, authMiddleware, documentFeedbackUsecase)
+	apiTokenUsecase := usecase.NewAPITokenUsecase(apiTokenRepo, logger)
+	apiTokenHandler := v1.NewAPITokenHandler(echo, baseHandler, logger, authMiddleware, apiTokenUsecase)
 	apiHandlers := &v1.APIHandlers{
 		UserHandler:          userHandler,
 		KnowledgeBaseHandler: knowledgeBaseHandler,
@@ -185,6 +187,7 @@ func createApp() (*App, error) {
 		AuthGroupSyncHandler: authGroupSyncHandler,
 		MCPHandler:           mcpHandler,
 		DocFeedbackHandler:   docFeedbackHandler,
+		APITokenHandler:      apiTokenHandler,
 	}
 	shareNodeHandler := share.NewShareNodeHandler(baseHandler, echo, nodeUsecase, logger)
 	shareNavHandler := share.NewShareNavHandler(baseHandler, echo, navUsecase, logger)

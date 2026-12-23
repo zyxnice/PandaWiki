@@ -651,6 +651,9 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 		if err := revokeMCPTokensTx(tx, "kb_id = ?", kbID); err != nil {
 			return err
 		}
+		if err := deleteAPITokensTx(tx, "kb_id = ?", kbID); err != nil {
+			return err
+		}
 		// get all kb list
 		var kbs []*domain.KnowledgeBaseListItem
 		if err := tx.Model(&domain.KnowledgeBase{}).
@@ -846,7 +849,8 @@ func (r *KnowledgeBaseRepository) CreateKBUser(ctx context.Context, kbUser *doma
 // permission no longer covers: full control keeps every token, document
 // management keeps document tokens only, anything else (data operation
 // cannot use MCP) keeps none. A token revoked here stays dead when the
-// member is given the permission back.
+// member is given the permission back. Their API tokens are kept and do no
+// more than the new permission (domain.EffectiveAPITokenPerm).
 func (r *KnowledgeBaseRepository) UpdateKBUserPerm(ctx context.Context, kbId, userId string, perm consts.UserKBPermission) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&domain.KBUsers{}).
@@ -861,11 +865,14 @@ func (r *KnowledgeBaseRepository) UpdateKBUserPerm(ctx context.Context, kbId, us
 	})
 }
 
-// DeleteKBUser removes the member from the knowledge base and revokes their
-// MCP tokens of it, in one transaction.
+// DeleteKBUser removes the member from the knowledge base, revokes their
+// MCP tokens and deletes their API tokens of it, in one transaction.
 func (r *KnowledgeBaseRepository) DeleteKBUser(ctx context.Context, kbId, userId string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("kb_id = ? AND user_id = ?", kbId, userId).Delete(&domain.KBUsers{}).Error; err != nil {
+			return err
+		}
+		if err := deleteAPITokensTx(tx, "kb_id = ? AND user_id = ?", kbId, userId); err != nil {
 			return err
 		}
 		return revokeMCPTokensTx(tx, "kb_id = ? AND user_id = ?", kbId, userId)

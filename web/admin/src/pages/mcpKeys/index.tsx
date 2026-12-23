@@ -7,6 +7,7 @@
 import NoData from '@/assets/images/nodata.png';
 import Card from '@/components/Card';
 import { FormItem } from '@/components/Form';
+import KeyGuide from '@/components/KeyGuide';
 import { getApiV1KnowledgeBaseDetail } from '@/request/KnowledgeBase';
 import {
   getKBMCPTokens,
@@ -449,6 +450,9 @@ const McpKeys = () => {
             创建密钥
           </Button>
         </Stack>
+        <Box sx={{ px: 3, pb: 2 }}>
+          <KeyGuide current='mcp' />
+        </Box>
         <Table
           columns={tokenColumns(t => revoke(t, false), false)}
           dataSource={mine}

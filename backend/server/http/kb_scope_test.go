@@ -22,6 +22,7 @@ import (
 	navv1 "github.com/chaitin/panda-wiki/api/nav/v1"
 	nodev1 "github.com/chaitin/panda-wiki/api/node/v1"
 	statv1 "github.com/chaitin/panda-wiki/api/stat/v1"
+	tokenv1 "github.com/chaitin/panda-wiki/api/token/v1"
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -89,6 +90,7 @@ var kbRoutes = map[string]kbRoute{
 	"GET /api/v1/app/detail":                     {param: "kb_id"},
 	"PUT /api/v1/app":                            {req: func() any { return &domain.UpdateAppReq{} }},
 	"DELETE /api/v1/app":                         {param: "kb_id"},
+	"POST /api/v1/app/openai_api/reset_secret":   {req: func() any { return &v1.OpenAIBotResetKeyReq{} }},
 	"GET /api/v1/stat/instant_count":             {req: func() any { return &statv1.StatInstantCountReq{} }},
 	"GET /api/v1/stat/instant_pages":             {req: func() any { return &statv1.StatInstantPagesReq{} }},
 	"GET /api/v1/stat/count":                     {req: func() any { return &statv1.StatCountReq{} }},
@@ -144,6 +146,10 @@ var kbRoutes = map[string]kbRoute{
 	"POST /api/pro/v1/auth/group/sync":           {req: func() any { return &authv1.AuthGroupSyncReq{} }},
 	"GET /api/pro/v1/auth/group/sync/status":     {req: func() any { return &authv1.AuthGroupSyncStatusReq{} }},
 	"PATCH /api/pro/v1/auth/group/sync/setting":  {req: func() any { return &authv1.AuthGroupSyncSettingReq{} }},
+	"POST /api/pro/v1/token/create":              {req: func() any { return &tokenv1.APITokenCreateReq{} }},
+	"GET /api/pro/v1/token/list":                 {req: func() any { return &tokenv1.APITokenListReq{} }},
+	"PATCH /api/pro/v1/token/update":             {req: func() any { return &tokenv1.APITokenUpdateReq{} }},
+	"DELETE /api/pro/v1/token/delete":            {req: func() any { return &tokenv1.APITokenDeleteReq{} }},
 }
 
 // recordingAuth stands in for the auth middleware: the knowledge base check
@@ -198,6 +204,7 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewDocFeedbackHandler(e, base, logger, auth, nil)
 	v1.NewQASettingHandler(e, base, logger, auth, nil)
 	v1.NewAuthGroupSyncHandler(e, base, logger, auth, nil)
+	v1.NewAPITokenHandler(e, base, logger, auth, nil)
 }
 
 // kbField is the name the handler reads the knowledge base id under, from

@@ -7,6 +7,7 @@ import (
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/middleware"
 	"github.com/chaitin/panda-wiki/usecase"
 )
 
@@ -35,7 +36,8 @@ func NewAuthV1Handler(
 	)
 	AuthGroup.GET("/get", h.OpenAuthGet)
 	AuthGroup.POST("/set", h.OpenAuthSet)
-	AuthGroup.DELETE("/delete", h.OpenAuthDelete)
+	// visitors are removed by signed-in people only, no API token
+	AuthGroup.DELETE("/delete", h.OpenAuthDelete, middleware.RefuseToken)
 
 	return h
 }

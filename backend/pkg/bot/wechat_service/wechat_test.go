@@ -42,7 +42,15 @@ func TestLogoSignature(t *testing.T) {
 	if len(requested) != 1 || requested[0] != signed {
 		t.Errorf("fetched %q, want the signed address", requested)
 	}
-	if out := logs.String(); out == "" || strings.Contains(out, "sig-1") {
+	// the error of a failed connection has the whole address
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	fetchFrom := cfg.StaticFileURL
+	cfg.StaticFileURL = func(path string) string { return strings.Replace(fetchFrom(path), srv.URL, closed.URL, 1) }
+	if id, err := cfg.getImageID("token", "/static-file/kb/logo.png"); err != nil || id != "default" {
+		t.Fatalf("logo that cannot be reached: %q, %v", id, err)
+	}
+	if out := logs.String(); !strings.Contains(out, closed.URL+"/static-file/sig-***/kb/logo.png") || strings.Contains(out, "sig-1") {
 		t.Errorf("log: %s", out)
 	}
 	UImageCache.ImageID, UImageCache.ImagePath, UImageCache.ImageExpire = "logo", srv.URL+"/static-file/kb/logo.png", time.Now().Add(time.Hour)

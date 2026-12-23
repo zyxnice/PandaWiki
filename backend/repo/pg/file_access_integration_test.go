@@ -291,27 +291,34 @@ func TestIntegrationFileLinkNotAdoptedLater(t *testing.T) {
 	admin := uuid.NewString()
 	must(t, f.db.Create(&domain.User{ID: admin, Account: "it-file-" + admin, Password: "x", Role: consts.UserRoleAdmin, CreatedAt: time.Now()}).Error)
 	t.Cleanup(func() { f.db.Where("id = ?", admin).Delete(&domain.User{}) })
-	foreign := f.upload(t, f.kb2, f.userB)
-	id := f.create(t, as(f.userA), f.userA, imgs(foreign))
-	f.wantBelongs(t, "planted link", foreign, f.kb, false)
+	// a link to the second one would be trusted had it been there before
+	// files were registered
+	foreign, nobodys := f.upload(t, f.kb2, f.userB), unregistered("")
+	refused := func(what string) {
+		t.Helper()
+		f.wantBelongs(t, what, foreign, f.kb, false)
+		f.wantBelongs(t, what+", nobody's file", nobodys, f.kb, false)
+	}
+	id := f.create(t, as(f.userA), f.userA, imgs(foreign, nobodys))
+	refused("planted link")
 
-	f.update(t, as(admin), admin, id, "<p>edited</p>"+imgs(foreign))
-	f.wantBelongs(t, "saved by an administrator", foreign, f.kb, false)
+	f.update(t, as(admin), admin, id, "<p>edited</p>"+imgs(foreign, nobodys))
+	refused("saved by an administrator")
 	_, err := f.repo.CreateNodeReleases(as(admin), f.kb, admin, []string{id})
 	must(t, err)
-	f.wantBelongs(t, "published by an administrator", foreign, f.kb, false)
+	refused("published by an administrator")
 
 	// removed and restored by the administrator: still not theirs
 	f.update(t, as(admin), admin, id, "<p>gone</p>")
 	snaps := f.snaps(t, id)
 	_, err = f.repo.RestoreNodeDraftSnapshot(as(admin), &domain.NodeDraftRestore{KBID: f.kb, NodeID: id, SnapshotID: snaps[len(snaps)-1].ID, UserID: admin, BaseVersion: f.version(t, id)})
 	must(t, err)
-	f.wantRefs(t, "restored", domain.FileRefDraft, id, foreign)
-	f.wantBelongs(t, "restored by an administrator", foreign, f.kb, false)
+	f.wantRefs(t, "restored", domain.FileRefDraft, id, foreign, nobodys)
+	refused("restored by an administrator")
 
 	nodes, err := f.files.GetUnusableNodes(f.ctx, f.kb, "", 20)
 	must(t, err)
-	if len(nodes) != 1 || nodes[0].NodeID != id || nodes[0].Files != 1 || nodes[0].Name != "doc" {
+	if len(nodes) != 1 || nodes[0].NodeID != id || nodes[0].Files != 2 || nodes[0].Name != "doc" {
 		t.Errorf("unusable documents %+v", nodes)
 	}
 	// the version of the latest release counts too, older ones do not
@@ -331,8 +338,9 @@ func TestIntegrationFileLinkNotAdoptedLater(t *testing.T) {
 		}
 	}
 	// inserted anew by the administrator: theirs to give
-	f.update(t, as(admin), admin, id, imgs(foreign))
+	f.update(t, as(admin), admin, id, imgs(foreign, nobodys))
 	f.wantBelongs(t, "inserted by an administrator", foreign, f.kb, true)
+	f.wantBelongs(t, "inserted by an administrator, nobody's file", nobodys, f.kb, true)
 	if nodes, err = f.files.GetUnusableNodes(f.ctx, f.kb, "", 20); err != nil || len(nodes) != 0 {
 		t.Errorf("unusable documents %+v, %v", nodes, err)
 	}

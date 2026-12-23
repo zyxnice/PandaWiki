@@ -110,6 +110,15 @@ func TestStaticFileCacheControl(t *testing.T) {
 			rec.Header().Get("Content-Type") != "image/png" {
 			t.Errorf("cache %q: %d %q %v", want, rec.Code, rec.Body, rec.Header())
 		}
+		// that a file is missing is not remembered by a shared cache
+		if want != "" {
+			want = usecase.FileCachePrivate
+		}
+		rec = httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/static-file/kb/none.png", nil))
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Cache-Control") != want {
+			t.Errorf("missing file: %d, Cache-Control %q, want %q", rec.Code, rec.Header().Get("Cache-Control"), want)
+		}
 	}
 }
 

@@ -43,6 +43,7 @@ import { ColumnType } from '@ctzhian/ui/dist/Table';
 import { useEffect, useState } from 'react';
 import { useAppSelector } from '@/store';
 import { useFeatureValueSupported } from '@/hooks';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { VersionCanUse } from '@/components/VersionMask';
 import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
 
@@ -84,7 +85,6 @@ const AddRole = ({
   >(null);
   // bumped after a batch: the picker asks its list again
   const [reloadKey, setReloadKey] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
   const [list, setList] = useState<V1UserListItemResp[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<string>('');
@@ -152,39 +152,36 @@ const AddRole = ({
       });
   };
 
-  const onSubmit = () => {
+  const submit = async () => {
     if (mode === 'wecom') {
       if (picked.length === 0) {
         message.error('请选择要添加的成员');
         return;
       }
-      setSubmitting(true);
-      postKBWecomMemberBatchInvite({
+      await postKBWecomMemberBatchInvite({
         kb_id,
         wecom_userids: picked.map(p => p.wecom_userid),
         perm,
-      })
-        .then(({ results }) => {
-          const { added, failed } = batchOutcome(results);
-          if (failed.length === 0) {
-            onOk();
-            message.success(batchSummaryText(results));
-            return;
-          }
-          // the dialog stays open and says who was not added and why; those
-          // stay picked to try again
-          const failedIds = new Set(failed.map(r => r.wecom_userid));
-          setPicked(picked.filter(p => failedIds.has(p.wecom_userid)));
-          setBatchResults(results);
-          setReloadKey(k => k + 1);
-          if (added.length > 0) {
-            onChanged?.();
-            message.warning(batchSummaryText(results));
-          } else {
-            message.error(batchSummaryText(results));
-          }
-        })
-        .finally(() => setSubmitting(false));
+      }).then(({ results }) => {
+        const { added, failed } = batchOutcome(results);
+        if (failed.length === 0) {
+          onOk();
+          message.success(batchSummaryText(results));
+          return;
+        }
+        // the dialog stays open and says who was not added and why; those
+        // stay picked to try again
+        const failedIds = new Set(failed.map(r => r.wecom_userid));
+        setPicked(picked.filter(p => failedIds.has(p.wecom_userid)));
+        setBatchResults(results);
+        setReloadKey(k => k + 1);
+        if (added.length > 0) {
+          onChanged?.();
+          message.warning(batchSummaryText(results));
+        } else {
+          message.error(batchSummaryText(results));
+        }
+      });
       return;
     }
     if (mode === 'wecomId') {
@@ -193,30 +190,27 @@ const AddRole = ({
         message.error('请填写企业微信账号');
         return;
       }
-      setSubmitting(true);
       if (!wecomMemberShown(id, wecomMember)) {
-        getKBWecomMemberLookup({ kb_id, wecom_userid: id })
-          .then(setWecomMember)
-          .finally(() => setSubmitting(false));
+        await getKBWecomMemberLookup({ kb_id, wecom_userid: id }).then(
+          setWecomMember,
+        );
         return;
       }
-      postKBWecomMemberInvite({
+      await postKBWecomMemberInvite({
         kb_id,
         wecom_userid: wecomMember.wecom_userid,
         perm,
-      })
-        .then(res => {
-          onOk();
-          message.success(wecomAddedText(res));
-        })
-        .finally(() => setSubmitting(false));
+      }).then(res => {
+        onOk();
+        message.success(wecomAddedText(res));
+      });
       return;
     }
     if (!selectedRowKeys) {
       message.error('请选择用户');
       return;
     }
-    postApiV1KnowledgeBaseUserInvite({
+    await postApiV1KnowledgeBaseUserInvite({
       kb_id,
       user_id: selectedRowKeys,
       perm,
@@ -225,6 +219,7 @@ const AddRole = ({
       message.success('添加成功');
     });
   };
+  const [submitting, onSubmit] = useSubmitOnce(submit);
 
   useEffect(() => {
     if (open) {
@@ -257,7 +252,9 @@ const AddRole = ({
     <Modal
       title='添加 Wiki 站管理员'
       open={open}
-      onCancel={onCancel}
+      // closed and opened again, it could be submitted a second time
+      onCancel={() => !submitting && onCancel()}
+      cancelButtonProps={{ disabled: submitting }}
       onOk={onSubmit}
       okText={
         mode === 'wecom'

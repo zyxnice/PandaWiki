@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, KeyboardEvent, useRef } from 'react';
 import { postApiProV1AuthGroupCreate } from '@/request/pro/AuthGroup';
 import { updateAuthGroup } from '@/request/authGroup';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import {
   BOT_MEMBER_WARNING,
   BOT_SOURCE_TYPES,
@@ -212,11 +213,11 @@ const UserGroupModal = ({
       name: '',
     },
   });
-  const onSubmit = handleSubmit(values => {
+  const submit = handleSubmit(async values => {
     if (type === 'edit' && data) {
       // only what changed in this dialog: members another administrator
       // added or removed meanwhile are kept
-      updateAuthGroup({
+      await updateAuthGroup({
         name: values.name,
         kb_id,
         id: data.id!,
@@ -226,7 +227,7 @@ const UserGroupModal = ({
         onOk();
       });
     } else if (type === 'add') {
-      postApiProV1AuthGroupCreate({
+      await postApiProV1AuthGroupCreate({
         name: values.name,
         ids: selectedRowKeys,
         kb_id,
@@ -238,6 +239,7 @@ const UserGroupModal = ({
       });
     }
   });
+  const [submitting, onSubmit] = useSubmitOnce(submit);
 
   useEffect(() => {
     if (type === 'edit' && data) {
@@ -260,7 +262,10 @@ const UserGroupModal = ({
     <Modal
       title={type === 'add' ? '添加用户组' : '编辑用户组'}
       open={open}
-      onCancel={onCancel}
+      // closed and opened again, it could be submitted a second time
+      onCancel={() => !submitting && onCancel()}
+      cancelButtonProps={{ disabled: submitting }}
+      okButtonProps={{ loading: submitting }}
       onOk={onSubmit}
       width={660}
     >

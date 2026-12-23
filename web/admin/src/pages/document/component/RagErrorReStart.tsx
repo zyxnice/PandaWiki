@@ -1,5 +1,6 @@
 import Card from '@/components/Card';
 import DragTree from '@/components/Drag/DragTree';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { postApiV1NodeRestudy } from '@/request';
 import { getApiV1NodeListGroupNav } from '@/request/Node';
 import {
@@ -73,9 +74,9 @@ const RagErrorReStart = ({
     });
   };
 
-  const onSubmit = () => {
+  const submit = async () => {
     if (selected.length > 0) {
-      postApiV1NodeRestudy({
+      await postApiV1NodeRestudy({
         kb_id,
         node_ids: [...selected],
       }).then(() => {
@@ -90,6 +91,7 @@ const RagErrorReStart = ({
       );
     }
   };
+  const [submitting, onSubmit] = useSubmitOnce(submit);
 
   useEffect(() => {
     if (open) {
@@ -100,7 +102,15 @@ const RagErrorReStart = ({
   const selectedTotal = list.filter(it => selected.includes(it.id!)).length;
 
   return (
-    <Modal title='学习文档' open={open} onCancel={onClose} onOk={onSubmit}>
+    <Modal
+      title='学习文档'
+      open={open}
+      // closed and opened again, it could be submitted a second time
+      onCancel={() => !submitting && onClose()}
+      cancelButtonProps={{ disabled: submitting }}
+      okButtonProps={{ loading: submitting }}
+      onOk={onSubmit}
+    >
       <Stack
         direction='row'
         component='label'

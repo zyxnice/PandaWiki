@@ -1,3 +1,4 @@
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { patchApiV1NavUpdate, postApiV1NavAdd } from '@/request/Nav';
 import { V1NavListResp } from '@/request/types';
 import { message, Modal } from '@ctzhian/ui';
@@ -41,9 +42,9 @@ const NavEditModal = ({
     });
   }, [open, nav, reset]);
 
-  const submit = (value: FormValues) => {
+  const submit = async (value: FormValues) => {
     if (isEdit && nav?.id) {
-      patchApiV1NavUpdate({
+      await patchApiV1NavUpdate({
         id: nav.id,
         kb_id,
         name: value.name,
@@ -52,7 +53,7 @@ const NavEditModal = ({
         onSuccess({ id: nav.id!, name: value.name });
       });
     } else {
-      postApiV1NavAdd({
+      await postApiV1NavAdd({
         kb_id,
         name: value.name,
       }).then(() => {
@@ -62,14 +63,19 @@ const NavEditModal = ({
     }
   };
 
+  const [submitting, onOk] = useSubmitOnce(handleSubmit(submit));
+
   return (
     <Modal
       title={`${text}目录`}
       open={open}
       width={400}
       okText={isEdit ? '保存' : '添加'}
-      onCancel={onClose}
-      onOk={handleSubmit(submit)}
+      // closed and opened again, it could be submitted a second time
+      onCancel={() => !submitting && onClose()}
+      cancelButtonProps={{ disabled: submitting }}
+      okButtonProps={{ loading: submitting }}
+      onOk={onOk}
     >
       <Box sx={{ fontSize: 14, lineHeight: '36px' }}>目录名称</Box>
       <Controller

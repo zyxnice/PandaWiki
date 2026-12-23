@@ -1,5 +1,6 @@
 import { postApiV1KnowledgeBaseRelease } from '@/request/KnowledgeBase';
 import { ConstsUserRole } from '@/request/types';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { useAppDispatch, useAppSelector } from '@/store';
 import {
   setIsCreateWikiModalOpen,
@@ -40,7 +41,6 @@ const CreateWikiModal = () => {
   const [open, setOpen] = useState(false);
   const [activeStep, setActiveStep] = useState(0);
   const [nodeIds, setNodeIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
   const Step1ModelRef = useRef<{ onSubmit: () => Promise<void> }>(null);
   const step2ConfigRef = useRef<{ onSubmit: () => Promise<void> }>(null);
   const step3ImportRef = useRef<{
@@ -65,60 +65,27 @@ const CreateWikiModal = () => {
     });
   };
 
-  const handleNext = () => {
+  // resolves once the current step is done and the next one is shown
+  const next = async () => {
     if (activeStep === 0) {
-      setLoading(true);
-      Step1ModelRef.current
-        ?.onSubmit?.()
-        .then(() => {
-          setActiveStep(prev => prev + 1);
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      await Step1ModelRef.current?.onSubmit?.();
     } else if (activeStep === 1) {
-      setLoading(true);
-      step2ConfigRef.current
-        ?.onSubmit?.()
-        .then(() => {
-          setActiveStep(prev => prev + 1);
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      await step2ConfigRef.current?.onSubmit?.();
     } else if (activeStep === 2) {
-      setLoading(true);
-      step3ImportRef.current
-        ?.onSubmit?.()
-        .then(res => {
-          setNodeIds(res.map(item => item.id));
-          setActiveStep(prev => prev + 1);
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      const nodes = await step3ImportRef.current?.onSubmit?.();
+      setNodeIds((nodes || []).map(item => item.id));
     } else if (activeStep === 3) {
-      setLoading(true);
-      onPublish().finally(() => {
-        setActiveStep(prev => prev + 1);
-        setLoading(false);
-      });
-    } else if (activeStep === 4) {
-      setActiveStep(prev => prev + 1);
+      // a failed release can be repeated on the release page
+      await onPublish().catch(() => {});
     } else if (activeStep === 5) {
-      setLoading(true);
-      step6DecorateRef.current
-        ?.onSubmit?.()
-        .then(() => {
-          setActiveStep(prev => prev + 1);
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      await step6DecorateRef.current?.onSubmit?.();
     } else if (activeStep === 6) {
       onCancel();
+      return;
     }
+    setActiveStep(prev => prev + 1);
   };
+  const [submitting, handleNext] = useSubmitOnce(next);
 
   const handleBack = () => {
     if (activeStep > 0) {
@@ -175,14 +142,15 @@ const CreateWikiModal = () => {
   return (
     <Modal
       open={open}
-      onCancel={onCancel}
+      // closed and opened again, it could be submitted a second time
+      onCancel={() => !submitting && onCancel()}
       title='创建 Wiki 站点'
       width={880}
       closable={activeStep === 1 && (kbList || []).length > 0}
       showCancel={false}
       okText={activeStep === steps.length - 1 ? '关闭' : '下一步'}
       // cancelText='上一步'
-      okButtonProps={{ loading }}
+      okButtonProps={{ loading: submitting }}
       onOk={handleNext}
       keyboard={activeStep === 1 && (kbList || []).length > 0}
     >

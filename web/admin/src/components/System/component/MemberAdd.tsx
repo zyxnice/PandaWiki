@@ -10,6 +10,7 @@ import { useState, useEffect } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useAppSelector } from '@/store';
 import { useFeatureValueSupported } from '@/hooks';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
 import { VersionCanUse } from '@/components/VersionMask';
 import { ConstsUserKBPermission, V1KBUserInviteReq } from '@/request/types';
@@ -43,7 +44,6 @@ const MemberAdd = ({
   userLen: number;
 }) => {
   const [addMember, setAddMember] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [password, setPassword] = useState('');
   const { kbList, license, refreshAdminRequest } = useAppSelector(
     state => state.config,
@@ -88,35 +88,32 @@ const MemberAdd = ({
     });
   };
 
-  const onSubmit = handleSubmit(data => {
-    setLoading(true);
+  const submit = handleSubmit(async data => {
     const password = generatePassword();
-    const onSuccess = () => {
-      setPassword(password);
-      setAddMember(false);
-      refresh();
-    };
-    postApiV1UserCreate({ account: data.account, password, role: data.role })
-      .then(res => {
-        if (data.kb_id && data.role === 'user') {
-          postApiV1KnowledgeBaseUserInvite({
-            kb_id: data.kb_id,
-            // @ts-expect-error 类型错误
-            user_id: res.id,
-            perm: data.perm,
-          }).then(() => {
-            onSuccess();
-            if (location.pathname.startsWith('/setting')) {
-              refreshAdminRequest();
-            }
-          });
-        }
-        onSuccess();
-      })
-      .finally(() => {
-        setLoading(false);
+    const res = await postApiV1UserCreate({
+      account: data.account,
+      password,
+      role: data.role,
+    });
+    // the account exists now: its password has to be shown whatever happens
+    // to the invitation below
+    setPassword(password);
+    setAddMember(false);
+    refresh();
+    if (data.kb_id && data.role === 'user') {
+      await postApiV1KnowledgeBaseUserInvite({
+        kb_id: data.kb_id,
+        // @ts-expect-error 类型错误
+        user_id: res.id,
+        perm: data.perm,
       });
+      refresh();
+      if (location.pathname.startsWith('/setting')) {
+        refreshAdminRequest();
+      }
+    }
   });
+  const [submitting, onSubmit] = useSubmitOnce(submit);
 
   // three member permissions: implemented by this repository (see
   // IMPLEMENTED_FEATURES), not tied to the license edition
@@ -173,14 +170,15 @@ const MemberAdd = ({
       <Modal
         title='添加新管理员'
         open={addMember}
+        // closed and opened again, it could be submitted a second time
         onCancel={() => {
+          if (submitting) return;
           setAddMember(false);
           reset();
         }}
+        cancelButtonProps={{ disabled: submitting }}
         onOk={onSubmit}
-        okButtonProps={{
-          loading,
-        }}
+        okButtonProps={{ loading: submitting }}
       >
         <FormItem label='用户名' required>
           <Controller

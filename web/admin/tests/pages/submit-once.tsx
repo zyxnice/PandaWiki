@@ -22,7 +22,8 @@ import {
 import store from '@/store';
 import { setKbC, setKbId, setKbList, setUser } from '@/store/slices/config';
 import { theme } from '@/themes';
-import { ThemeProvider } from '@ctzhian/ui';
+import { ignoreEnterAfterDialog } from '@/utils/enterAfterDialog';
+import { Modal, ThemeProvider } from '@ctzhian/ui';
 import { ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
@@ -164,12 +165,88 @@ const use = async (reply: unknown = {}, closes = true) => {
   return { slow, afterError, again, titles, done: look() };
 };
 
+/** what a browser does with a click of the mouse */
+const mouse = (el: HTMLElement) => {
+  el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  el.focus();
+  el.click();
+};
+/** and with a key: Enter clicks the button that has the focus */
+const press = (key: string, repeat = false) => {
+  const el = document.activeElement as HTMLElement;
+  const free = el.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key,
+      repeat,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  if (free && key === 'Enter' && el instanceof HTMLButtonElement) el.click();
+};
+
+/**
+ * Adds a directory (or leaves the dialog) and presses Enter right after it,
+ * as main.tsx sets it up.
+ * @param leave what closes the dialog
+ * @param then what is done after it closed
+ */
+const enterAfter = async (
+  leave: () => Promise<unknown>,
+  then: () => Promise<unknown> | void,
+) => {
+  forget();
+  const add = button('添加目录');
+  mouse(add);
+  await sleep(300);
+  await type(field(), '目录');
+  await leave();
+  // closed: the focus is back where the dialog was opened
+  const focus = document.activeElement === add;
+  await then();
+  await sleep(400);
+  const result = {
+    focus,
+    open: !!dialog(),
+    kept: document.activeElement === add,
+    sent: changes.length,
+  };
+  if (dialog()) {
+    press('Escape');
+    await sleep(400);
+  }
+  await sleep(900);
+  return result;
+};
+/** the server answers, up to the moment the dialog gives the focus back */
+const answered = async () => {
+  const add = button('添加目录');
+  succeed();
+  for (let i = 0; i < 100 && document.activeElement !== add; i++)
+    await sleep(5);
+};
+
 /** the directories of the document page, with one to rename */
 const Navs = () => {
   const [navs, setNavs] = useState<V1NavListResp[]>([
     { id: 'nav', name: '旧名字' },
   ]);
   return <DocPageNavs navList={navs} onNavListChange={setNavs} />;
+};
+
+/** a dialog that is only drawn while it is open */
+const Gone = () => {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>添加目录</button>
+      {open && (
+        <Modal open onCancel={() => setOpen(false)} onOk={() => setOpen(false)}>
+          <input type='text' autoFocus />
+        </Modal>
+      )}
+    </>
+  );
 };
 
 const Import = () => {
@@ -356,5 +433,54 @@ const Import = () => {
   for (let i = 0; i < 6; i++) await succeed({ id: `new-${i}` });
   out.imported = changes.map(c => (c.body as { name: string }).name);
   await close();
+
+  const stop = ignoreEnterAfterDialog();
+  const enter: Record<string, unknown> = {};
+  const save = async (click: () => void) => {
+    click();
+    await sleep(50);
+    await answered();
+  };
+  const byMouse = () => save(() => mouse(ok()!));
+  const byKey = () =>
+    save(() => {
+      ok()!.focus();
+      press('Enter');
+    });
+  close = await draw(<Navs />);
+  enter.clicked = await enterAfter(byMouse, () => press('Enter'));
+  enter.pressed = await enterAfter(byKey, () => press('Enter'));
+  enter.held = await enterAfter(byKey, async () => {
+    for (let i = 0; i < 12; i++) {
+      press('Enter', true);
+      await sleep(100);
+    }
+  });
+  enter.cancelled = await enterAfter(
+    async () => mouse([...dialog()!.querySelectorAll('button')].at(-2)!),
+    () => press('Enter'),
+  );
+  enter.later = await enterAfter(byMouse, async () => {
+    await sleep(900);
+    press('Enter');
+  });
+  enter.escape = await enterAfter(
+    async () => press('Escape'),
+    () => press('Enter'),
+  );
+  enter.tab = await enterAfter(byKey, () => {
+    press('Tab');
+    press('Enter');
+  });
+  await close();
+  // some dialogs are gone at once instead of fading out
+  close = await draw(<Gone />);
+  enter.gone = await enterAfter(
+    async () => mouse(ok()!),
+    () => press('Enter'),
+  );
+  await close();
+  stop();
+  out.enter = enter;
   return out;
 })();

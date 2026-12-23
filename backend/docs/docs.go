@@ -1540,6 +1540,218 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/knowledge_base/user/invite/wecom/batch": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Add up to 50 WeCom members to a knowledge base with one permission (full control of the knowledge base; WeCom login to the admin console configured). One result per member; one failing does not stop the others. At most 100 members per caller and minute.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "knowledge_base"
+                ],
+                "summary": "BatchInviteWecomMembers",
+                "parameters": [
+                    {
+                        "description": "knowledge base, WeCom userids and permission",
+                        "name": "param",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.WecomMemberBatchInviteReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.WecomMemberBatchInviteResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "429": {
+                        "description": "too many members added",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/knowledge_base/user/invite/wecom/directory": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Departments of the WeCom directory visible to the self-built app, to pick members to add to a knowledge base (full control of the knowledge base; WeCom login to the admin console configured). The directory is kept 10 minutes.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "knowledge_base"
+                ],
+                "summary": "WecomDirectory",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "KBID: the knowledge base (the caller has full control of it)",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.WecomDirectoryResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/knowledge_base/user/invite/wecom/directory/members": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Search the WeCom directory by name or userid, or list a department with its sub-departments, to pick members to add to a knowledge base (full control of the knowledge base). Returns userid, name and department names only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "knowledge_base"
+                ],
+                "summary": "WecomDirectoryMembers",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "DepartmentID: list the members of this department and of its\nsub-departments, each once, by name, at most 100 (Truncated beyond;\nwith Keyword: only those matching it); 0 searches the whole directory.\nKeyword or DepartmentID is required.",
+                        "name": "department_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "KBID: the knowledge base (the caller has full control of it)",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Keyword: part of the name or of the userid (case-insensitive); at\nmost 64 characters are used",
+                        "name": "keyword",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.WecomDirectoryMembersResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/knowledge_base/user/invite/wecom/directory/refresh": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Read the WeCom directory again and return its departments (full control of the knowledge base). A read less than 30 seconds old is reused.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "knowledge_base"
+                ],
+                "summary": "RefreshWecomDirectory",
+                "parameters": [
+                    {
+                        "description": "knowledge base",
+                        "name": "param",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.WecomDirectoryReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.WecomDirectoryResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/knowledge_base/user/invite/wecom/lookup": {
             "get": {
                 "security": [
@@ -11062,6 +11274,157 @@ const docTemplate = `{
                 }
             }
         },
+        "v1.WecomDirectoryDepartment": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "ID: the WeCom department id (1 is the corp itself)",
+                    "type": "integer"
+                },
+                "member_count": {
+                    "description": "MemberCount: members of the department and its sub-departments, each\ncounted once, as WeCom lists them, including members not active\n(those are not shown when picking)",
+                    "type": "integer"
+                },
+                "name": {
+                    "description": "Name: the department name (\"部门 \u003cid\u003e\" when WeCom returns none)",
+                    "type": "string"
+                },
+                "parent_id": {
+                    "description": "ParentID: the parent department; 0, or a department not in the list,\nfor a top-level department",
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.WecomDirectoryMember": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "description": "Added: already a member of this knowledge base (cannot be picked)",
+                    "type": "boolean"
+                },
+                "admin": {
+                    "description": "Admin: a system administrator, who manages every knowledge base\nalready (cannot be picked)",
+                    "type": "boolean"
+                },
+                "departments": {
+                    "description": "Departments: the member's departments, each with its parents, e.g.\n\"研发中心 / 前端组\" (the corp itself left out)",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "description": "Name: the name in WeCom (the userid when WeCom has none)",
+                    "type": "string"
+                },
+                "wecom_userid": {
+                    "description": "WecomUserID: the userid (\"账号\"), lower case",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.WecomDirectoryMembersResp": {
+            "type": "object",
+            "properties": {
+                "matched": {
+                    "description": "Matched: members of the directory that matched, including members\nnot active (not listed)",
+                    "type": "integer"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/v1.WecomDirectoryMember"
+                    }
+                },
+                "truncated": {
+                    "description": "Truncated: more matched than were looked at (20 for a search, 100 for\na department): search with a longer keyword",
+                    "type": "boolean"
+                }
+            }
+        },
+        "v1.WecomDirectoryReq": {
+            "type": "object",
+            "required": [
+                "kb_id"
+            ],
+            "properties": {
+                "kb_id": {
+                    "description": "KBID: the knowledge base (the caller has full control of it)",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.WecomDirectoryResp": {
+            "type": "object",
+            "properties": {
+                "all_in_root": {
+                    "description": "AllInRoot: WeCom reports every member in the corp's root department\nonly; who is in which department may then be incomplete",
+                    "type": "boolean"
+                },
+                "departments": {
+                    "description": "Departments: the departments of the app's visible range, parents\nbefore children, siblings in WeCom order",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/v1.WecomDirectoryDepartment"
+                    }
+                },
+                "fetched_at": {
+                    "description": "FetchedAt: when the directory was read from WeCom (kept 10 minutes)",
+                    "type": "string"
+                },
+                "member_count": {
+                    "description": "MemberCount: members of those departments, as WeCom lists them",
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.WecomMemberBatchInviteReq": {
+            "type": "object",
+            "required": [
+                "kb_id",
+                "perm",
+                "wecom_userids"
+            ],
+            "properties": {
+                "kb_id": {
+                    "description": "KBID: the knowledge base (the caller has full control of it)",
+                    "type": "string"
+                },
+                "perm": {
+                    "description": "Perm: the permission given to all of them: full_control, doc_manage\nor data_operate",
+                    "enum": [
+                        "full_control",
+                        "doc_manage",
+                        "data_operate"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                },
+                "wecom_userids": {
+                    "description": "WecomUserIDs: 1 to 50 userids (case-insensitive; duplicates are\nadded once)",
+                    "type": "array",
+                    "maxItems": 50,
+                    "minItems": 1,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "v1.WecomMemberBatchInviteResp": {
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/v1.WecomMemberInviteResult"
+                    }
+                }
+            }
+        },
         "v1.WecomMemberInviteReq": {
             "type": "object",
             "required": [
@@ -11110,6 +11473,27 @@ const docTemplate = `{
                 },
                 "wecom_userid": {
                     "description": "WecomUserID: the member's WeCom userid, lower case",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.WecomMemberInviteResult": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "description": "Message: why the member was not added (\"\" when added)",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: the name in WeCom (the userid when unknown)",
+                    "type": "string"
+                },
+                "success": {
+                    "description": "Success: the member was added",
+                    "type": "boolean"
+                },
+                "wecom_userid": {
+                    "description": "WecomUserID: the userid, lower case",
                     "type": "string"
                 }
             }

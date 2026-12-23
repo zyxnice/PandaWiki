@@ -626,10 +626,30 @@ func TestIntegrationDeptKBThreePermissions(t *testing.T) {
 }
 
 // fakeWecom is the WeCom API: code "c-<userid>" signs in <userid>; members
-// have a status (1 active, 5 left) or do not exist (60111).
+// have a status (1 active, 5 left) or do not exist (60111). The directory:
+// depts and their members (deptMembers); dirErr makes department/list fail
+// with that errcode. Profiles and member lists carry personal fields
+// (privateFields) that must never reach the admin console.
 type fakeWecom struct {
-	mu     sync.Mutex
-	status map[string]int
+	mu          sync.Mutex
+	status      map[string]int
+	depts       []map[string]any
+	deptMembers map[string][]string // department id -> userids
+	names       map[string]string   // userid -> name (default "成员<userid>")
+	dirErr      int
+	deptReads   int
+}
+
+// privateFields: what WeCom may return about a member besides userid, name
+// and departments.
+var privateFields = map[string]any{"mobile": "13800000000", "email": "it-private@corp.example", "biz_mail": "it-biz@corp.example",
+	"position": "it-private-position", "avatar": "https://wework.example/it-avatar.png", "telephone": "010-00000000", "address": "it-private-address"}
+
+func (f *fakeWecom) name(id string) string {
+	if n, ok := f.names[id]; ok {
+		return n
+	}
+	return "成员" + id
 }
 
 func (f *fakeWecom) set(id string, status int) {
@@ -656,7 +676,32 @@ func (f *fakeWecom) serve(t *testing.T) *httptest.Server {
 				_ = enc.Encode(map[string]any{"errcode": 60111, "errmsg": "userid not found"})
 				return
 			}
-			_ = enc.Encode(map[string]any{"errcode": 0, "userid": q.Get("userid"), "name": "成员" + q.Get("userid"), "department": []int{1}, "status": st})
+			resp := map[string]any{"errcode": 0, "userid": q.Get("userid"), "name": f.name(q.Get("userid")), "department": []int{1}, "status": st}
+			for k, v := range privateFields {
+				resp[k] = v
+			}
+			_ = enc.Encode(resp)
+		case "/cgi-bin/department/list":
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.deptReads++
+			if f.dirErr != 0 {
+				_ = enc.Encode(map[string]any{"errcode": f.dirErr, "errmsg": "it failure"})
+				return
+			}
+			_ = enc.Encode(map[string]any{"errcode": 0, "department": f.depts})
+		case "/cgi-bin/user/simplelist":
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			var list []map[string]any
+			for _, id := range f.deptMembers[q.Get("department_id")] {
+				m := map[string]any{"userid": id, "name": f.name(id), "department": []json.Number{json.Number(q.Get("department_id"))}}
+				for k, v := range privateFields {
+					m[k] = v
+				}
+				list = append(list, m)
+			}
+			_ = enc.Encode(map[string]any{"errcode": 0, "userlist": list})
 		default:
 			http.NotFound(w, r)
 		}
@@ -1044,6 +1089,10 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"DELETE", "/api/v1/knowledge_base/user/delete" + q, "", needFull},
 		{"POST", "/api/v1/knowledge_base/user/invite/wecom", kbBody, needFull},
 		{"GET", "/api/v1/knowledge_base/user/invite/wecom/lookup" + q + "&wecom_userid=x", "", needFull},
+		{"GET", "/api/v1/knowledge_base/user/invite/wecom/directory" + q, "", needFull},
+		{"POST", "/api/v1/knowledge_base/user/invite/wecom/directory/refresh", kbBody, needFull},
+		{"GET", "/api/v1/knowledge_base/user/invite/wecom/directory/members" + q + "&keyword=x", "", needFull},
+		{"POST", "/api/v1/knowledge_base/user/invite/wecom/batch", kbBody, needFull},
 		{"POST", "/api/v1/knowledge_base/release", kbBody, needDoc},
 		{"GET", "/api/v1/knowledge_base/release/list" + q, "", needDoc},
 		{"GET", "/api/v1/model/list", "", needAdmin},

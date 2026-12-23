@@ -191,6 +191,8 @@ func TestMCPContentRefusesMarkdown(t *testing.T) {
 		{"unclosed fence", "```\n<iframe src=\"data:text/html,x\"></iframe>", "<iframe>"},
 		{"indented fence", " ```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
 		{"fence in a list", "- a\n\n  ```\n  <iframe src=\"data:text/html,x\"></iframe>\n  ```", "<iframe>"},
+		{"fence behind a formula", "$$x$$```js\nfoo\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"fence behind a container", ":::alert\na\n:::```js\nfoo\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
 		{"fence after a stray fence line", "  ```\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
 		{"fence after an open comment", "<!--\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```\n\n-->", "<iframe>"},
 		{"fence after an open pre", "<pre>\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```\n</pre>", "<iframe>"},

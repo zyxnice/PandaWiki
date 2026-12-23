@@ -82,6 +82,9 @@ type ContributeDetailResp struct {
 	ContributeItem
 	// Content: the submitted body
 	Content string `json:"content"`
+	// ContentVersion: version of the submitted title, body and content type,
+	// to send back with the approval
+	ContentVersion string `json:"content_version"`
 	// OriginalNode: the document's current draft (edit); null for a new
 	// document and when the document was deleted
 	OriginalNode *ContributeOriginalNode `json:"original_node"`
@@ -124,6 +127,9 @@ type ContributeAuditReq struct {
 	// top level of a nav when ParentID is empty
 	ParentID string `json:"parent_id"`
 	NavID    string `json:"nav_id"`
+	// ContentVersion: content_version of the submission the reviewer was
+	// shown (required to approve); refused when it is not the stored one
+	ContentVersion string `json:"content_version"`
 	// BaseVersion: original_node.version of the draft the reviewer was shown
 	// (required to approve a change); refused with code 40009 when the draft
 	// changed since

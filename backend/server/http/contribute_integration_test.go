@@ -90,6 +90,15 @@ func (env *contributeEnv) detail(id string) contributev1.ContributeDetailResp {
 	return d
 }
 
+// approval approves what the reviewer was shown as d.
+func approval(d contributev1.ContributeDetailResp) contributev1.ContributeAuditReq {
+	req := contributev1.ContributeAuditReq{ID: d.ID, Status: consts.ContributeStatusApproved, ContentVersion: d.ContentVersion}
+	if d.OriginalNode != nil {
+		req.BaseVersion = d.OriginalNode.Version
+	}
+	return req
+}
+
 func (env *contributeEnv) list(query string) contributev1.ContributeListResp {
 	env.t.Helper()
 	r, _ := env.call(roleDoc, http.MethodGet, "/api/pro/v1/contribute/list?kb_id="+env.kbA+"&page=1&per_page=20"+query, nil)
@@ -270,7 +279,7 @@ func TestIntegrationContributeReviewSubmitter(t *testing.T) {
 	if d := env.detail(member); d.Submitter != contributev1.ContributeSubmitterLeft || d.AuthName != "" {
 		t.Fatalf("left: %+v", d.ContributeItem)
 	}
-	r, _ = env.audit(roleDoc, contributev1.ContributeAuditReq{ID: member, Status: consts.ContributeStatusApproved, BaseVersion: env.detail(member).OriginalNode.Version})
+	r, _ = env.audit(roleDoc, approval(env.detail(member)))
 	env.approved("contribution of somebody who left", r)
 }
 
@@ -335,14 +344,32 @@ func TestIntegrationContributeReviewChange(t *testing.T) {
 	if d.Conflict || d.OriginalNode == nil || d.OriginalNode.Content != "<p>原文</p>" || d.BaseContent == nil || *d.BaseContent != "<p>原文</p>" || d.Content != change.body {
 		t.Fatalf("detail: %+v", d)
 	}
-	r, _ := env.audit(roleDoc, contributev1.ContributeAuditReq{ID: first, Status: consts.ContributeStatusApproved})
-	env.refused("without the version of the draft", r, "请先打开这条贡献")
+	for what, change := range map[string]func(*contributev1.ContributeAuditReq){
+		"without the version of the draft": func(req *contributev1.ContributeAuditReq) { req.BaseVersion = "" },
+		"without the version of the body":  func(req *contributev1.ContributeAuditReq) { req.ContentVersion = "" },
+	} {
+		req := approval(d)
+		change(&req)
+		r, _ := env.audit(roleDoc, req)
+		env.refused(what, r, "请先打开这条贡献")
+	}
+	// the stored body is not the one the reviewer read, by one character
+	setBody := func(body string) {
+		env.must(env.db.Model(&domain.Contribute{}).Where("id = ?", first).Update("content", body).Error)
+	}
+	setBody(change.body + "\u200b")
+	r, _ := env.audit(roleDoc, approval(d))
+	env.refused("body changed after it was shown", r, "和你查看的不一致")
+	if n := env.node(doc); n.Content != "<p>原文</p>" || env.detail(first).Status != consts.ContributeStatusPending {
+		t.Fatalf("written although refused: %+v", n)
+	}
+	setBody(change.body)
 	long := contributev1.ContributeAuditReq{ID: first, Status: consts.ContributeStatusRejected, AuditReason: strings.Repeat("长", 501)}
 	r, _ = env.audit(roleDoc, long)
 	env.refused("long reason", r, "500")
 
 	// two reviewers at the same moment
-	req := contributev1.ContributeAuditReq{ID: first, Status: consts.ContributeStatusApproved, BaseVersion: d.OriginalNode.Version}
+	req := approval(d)
 	var wg sync.WaitGroup
 	results := make([]deptResp, 4)
 	for i := range results {
@@ -379,7 +406,7 @@ func TestIntegrationContributeReviewChange(t *testing.T) {
 	if d.Conflict {
 		t.Fatalf("conflict with an equal draft")
 	}
-	r, _ = env.audit(roleDoc, contributev1.ContributeAuditReq{ID: second, Status: consts.ContributeStatusApproved, BaseVersion: d.OriginalNode.Version})
+	r, _ = env.audit(roleDoc, approval(d))
 	env.approved("equal change", r)
 }
 
@@ -391,7 +418,8 @@ func TestIntegrationContributeReviewConflict(t *testing.T) {
 
 	// somebody edits the document after the submission
 	env.must(env.db.Model(&domain.Node{}).Where("id = ?", doc).Updates(map[string]any{"content": "<p>同事的修改</p>", "name": "改名"}).Error)
-	req := contributev1.ContributeAuditReq{ID: id, Status: consts.ContributeStatusApproved, BaseVersion: before.OriginalNode.Version, Overwrite: true}
+	req := approval(before)
+	req.Overwrite = true
 	r, code := env.audit(roleDoc, req)
 	if r.Success || code != domain.ErrCodeNodeDraftConflict.Code || !strings.Contains(string(r.Data), "current_version") {
 		t.Fatalf("draft the reviewer has not seen: %s", r.Body)
@@ -421,14 +449,15 @@ func TestIntegrationContributeReviewConflict(t *testing.T) {
 	// deleted document: shown, can only be rejected
 	gone, goneRel := env.document(env.kbA, "将被删除", "<p>原文</p>")
 	id = env.submit(env.kbA, submission{node: gone, release: goneRel, name: "将被删除", body: "<p>改</p>", base: "<p>原文</p>"})
-	version := env.detail(id).OriginalNode.Version
+	req = approval(env.detail(id))
+	req.Overwrite = true
 	env.must(env.db.Where("id = ?", gone).Delete(&domain.Node{}).Error)
 	env.must(env.db.Where("node_id = ?", gone).Delete(&domain.NodeRelease{}).Error)
 	d = env.detail(id)
 	if !d.NodeDeleted || d.OriginalNode != nil || d.BaseContent != nil || d.Conflict || d.ContributeName != "将被删除" || d.Content != "<p>改</p>" {
 		t.Fatalf("detail of a deleted document: %+v", d)
 	}
-	r, _ = env.audit(roleDoc, contributev1.ContributeAuditReq{ID: id, Status: consts.ContributeStatusApproved, BaseVersion: version, Overwrite: true})
+	r, _ = env.audit(roleDoc, req)
 	env.refused("deleted document", r, "已被删除")
 	if r, _ = env.audit(roleDoc, contributev1.ContributeAuditReq{ID: id, Status: consts.ContributeStatusRejected}); !r.Success {
 		t.Fatalf("reject: %s", r.Body)
@@ -446,7 +475,7 @@ func TestIntegrationContributeReviewEarlierDraft(t *testing.T) {
 	if !d.Conflict || d.OriginalNode.Content != "<p>未发布的草稿</p>" || *d.BaseContent != "<p>已发布</p>" {
 		t.Fatalf("detail: %+v", d)
 	}
-	r, _ := env.audit(roleDoc, contributev1.ContributeAuditReq{ID: id, Status: consts.ContributeStatusApproved, BaseVersion: d.OriginalNode.Version})
+	r, _ := env.audit(roleDoc, approval(d))
 	env.refused("draft not confirmed", r, "和提交时依据的发布版本不同")
 	if strings.Contains(string(r.Body), "提交后") {
 		t.Fatalf("claims a change after the submission: %s", r.Body)
@@ -484,8 +513,10 @@ func TestIntegrationContributeReviewNew(t *testing.T) {
 	if d.Parent == nil || d.Parent.ID != restricted || d.Parent.Name != "目录" || d.Parent.NavID != env.navA || d.Parent.Deleted || d.OriginalNode != nil {
 		t.Fatalf("detail: %+v", d)
 	}
-	req := contributev1.ContributeAuditReq{ID: id, Status: consts.ContributeStatusApproved}
-	r, _ := env.audit(roleDoc, req)
+	r, _ := env.audit(roleDoc, contributev1.ContributeAuditReq{ID: id, Status: consts.ContributeStatusApproved, NavID: env.navA})
+	env.refused("without the version of the body", r, "请先打开这条贡献")
+	req := approval(d)
+	r, _ = env.audit(roleDoc, req)
 	env.refused("no place", r, "请选择新文档的位置")
 	req.ParentID = other
 	r, _ = env.audit(roleDoc, req)
@@ -521,7 +552,8 @@ func TestIntegrationContributeReviewNew(t *testing.T) {
 	if d := env.detail(id); d.Parent == nil || !d.Parent.Deleted || d.Parent.Name != "" {
 		t.Fatalf("deleted folder: %+v", d.Parent)
 	}
-	req = contributev1.ContributeAuditReq{ID: id, Status: consts.ContributeStatusApproved, NavID: env.navA, ParentID: env.detail(id).Parent.ID}
+	req = approval(env.detail(id))
+	req.NavID, req.ParentID = env.navA, env.detail(id).Parent.ID
 	r, _ = env.audit(roleDoc, req)
 	env.refused("deleted folder", r, "目录不存在")
 	req.ParentID = ""

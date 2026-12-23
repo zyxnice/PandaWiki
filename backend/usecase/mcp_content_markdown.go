@@ -442,8 +442,9 @@ func mdBadDest(dest string) string {
 //     (starting with ``` or ~~~ after at most 3 spaces) belongs to a
 //     trusted block (a ``` or ~~~ in a list or quote does not matter: a
 //     line starting with ``` ends lists and quotes in both parsers);
-//   - no HTML block that runs over blank lines is open (as marked reads
-//     them, mdHTMLBlockEnd), no ::: container is open, no $$ formula
+//   - no fence stands behind a formula or container on its line
+//     (mdFenceInLine), no HTML block that runs over blank lines is open (as
+//     marked reads them, mdHTMLBlockEnd), no ::: container is open, no $$ formula
 //     opened before it ends inside it, and no reference definition before
 //     it may run over its line (mdRefDefOpen).
 func mdTrustedFences(src string, starts []int, fences map[int]int) []mdRegion {
@@ -485,7 +486,7 @@ func mdTrustedFences(src string, starts []int, fences map[int]int) []mdRegion {
 				risky = true
 			}
 		}
-		if mdRefDefOpen(line, len(starts), k) {
+		if mdRefDefOpen(line, len(starts), k) || mdFenceInLine.MatchString(l) {
 			stray = true
 		}
 		var after bool
@@ -501,6 +502,10 @@ func mdTrustedFences(src string, starts []int, fences map[int]int) []mdRegion {
 	}
 	return trusted
 }
+
+// mdFenceInLine: a fence right after a $$ formula or a ::: container that
+// ends on the same line, where the editor starts a new block
+var mdFenceInLine = regexp.MustCompile("(?:\\$\\$|:::)[ \t]*(?:```|~~~)")
 
 // mdLine: line k (without its line break) of src, whose lines start at
 // starts.
@@ -777,27 +782,10 @@ var mdMermaidOpen = regexp.MustCompile("(`{3,}|~{3,})[^`~\n]*mermaid")
 
 // mdScanMermaid checks every ```mermaid block, wherever it is (a list, a
 // quote, inside other code, after other text on its line): the editor
-// draws it as a flowchart.
+// draws it as a flowchart. A block runs to a closing fence at the start
+// of a line, or to the end.
 func mdScanMermaid(src string, starts []int, lines lineIndex) []MCPContentFinding {
 	var out []MCPContentFinding
-	last := 0
-	if !mdMermaidBlocks(src, starts, func(at int, code, stripped string) {
-		last = at
-		for _, why := range mermaidProblems(code + "\n" + stripped) {
-			out = append(out, MCPContentFinding{Line: lines.line(at), What: "流程图（mermaid）" + why, key: "mermaid:" + why + code})
-		}
-	}) {
-		return append(out, MCPContentFinding{Line: lines.line(last), What: "流程图太多或太长，无法检查", key: "md:mermaid-budget", always: true})
-	}
-	return out
-}
-
-// mdMermaidBlocks calls each for every ```mermaid block of src: where its
-// opening line starts, its code, and the code without quote and list
-// markers (as a fence in a quote or list item holds it). A block runs to a
-// closing fence at the start of a line, or to the end. It returns false
-// when the blocks are too many or too long to look at.
-func mdMermaidBlocks(src string, starts []int, each func(at int, code, stripped string)) bool {
 	// blocks may overlap (an opener inside another block whose own fence
 	// the closer does not end), so each opener is followed on its own,
 	// within a bound on the total work
@@ -812,6 +800,8 @@ func mdMermaidBlocks(src string, starts []int, each func(at int, code, stripped 
 		if k+1 < len(starts) {
 			from = starts[k+1]
 		}
+		// stripped: the lines without quote and list markers, as a fence in
+		// a quote or list item holds them
 		var stripped strings.Builder
 		j := k + 1
 		for ; j < len(starts); j++ {
@@ -825,12 +815,14 @@ func mdMermaidBlocks(src string, starts []int, each func(at int, code, stripped 
 			}
 			stripped.WriteString(mdStripContainers(raw) + "\n")
 		}
-		each(starts[k], src[from:to], stripped.String())
+		for _, why := range mermaidProblems(src[from:to] + "\n" + stripped.String()) {
+			out = append(out, MCPContentFinding{Line: lines.line(starts[k]), What: "流程图（mermaid）" + why, key: "mermaid:" + why + src[from:to]})
+		}
 		if budget -= 2*(to-from) + 1; budget < 0 {
-			return false
+			return append(out, MCPContentFinding{Line: lines.line(starts[k]), What: "流程图太多或太长，无法检查", key: "md:mermaid-budget", always: true})
 		}
 	}
-	return true
+	return out
 }
 
 var (
@@ -846,9 +838,13 @@ var (
 	mermaidEntity = regexp.MustCompile(`#(\d+|[A-Za-z][A-Za-z0-9]*);`)
 )
 
-// decodeMermaid decodes the entities in a flowchart (mermaid's #58; and
-// HTML's &#58;).
-func decodeMermaid(code string) string {
+// mermaidProblems explains what a flowchart (mermaid source) may not
+// contain: the editor draws it with mermaid in its loose security mode, so
+// click callbacks and links run in the page. Links to http(s) addresses
+// are allowed. Entities (mermaid's #58; and HTML's &#58;) are decoded
+// first.
+func mermaidProblems(code string) []string {
+	var out []string
 	for range 3 {
 		decoded := html.UnescapeString(mermaidEntity.ReplaceAllStringFunc(html.UnescapeString(code), func(m string) string {
 			if m[1] >= '0' && m[1] <= '9' {
@@ -861,17 +857,6 @@ func decodeMermaid(code string) string {
 		}
 		code = decoded
 	}
-	return code
-}
-
-// mermaidProblems explains what a flowchart (mermaid source) may not
-// contain: the editor draws it with mermaid in its loose security mode, so
-// click callbacks and links run in the page. Links to http(s) addresses
-// are allowed. Entities (mermaid's #58; and HTML's &#58;) are decoded
-// first.
-func mermaidProblems(code string) []string {
-	var out []string
-	code = decodeMermaid(code)
 	norm := normalizeURL(code)
 	for _, scheme := range []string{"javascript:", "vbscript:", "livescript:", "data:text/html"} {
 		if strings.Contains(norm, scheme) {

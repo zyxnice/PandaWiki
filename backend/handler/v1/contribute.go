@@ -119,7 +119,8 @@ func (h *ContributeHandler) Detail(c echo.Context) error {
 // Audit
 //
 //	@Summary		审核贡献
-//	@Description	通过或拒绝一条待审核的贡献，只生效一次。通过只写草稿，不发布：
+//	@Description	通过或拒绝一条待审核的贡献，只生效一次。通过必须带上审核人看到的 content_version，和库里的不一致时拒绝；
+//	@Description	通过只写草稿，不发布：
 //	@Description	新增类在 parent_id 文件夹（或 nav_id 栏目的顶层）创建草稿文档，权限按目录继承；
 //	@Description	修改类替换原文草稿的正文，被替换的草稿存入草稿记录。base_version 是审核人看到的草稿版本，
 //	@Description	草稿已不是这个版本时返回 40009（data=domain.NodeDraftConflict）；草稿和提交时依据的发布版本不同时需要

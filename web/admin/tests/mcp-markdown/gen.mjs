@@ -201,6 +201,10 @@ for (const ex of examples) samples.add(ex);
 for (const p of payloads) {
   samples.add(p);
   for (const f of codeForms) samples.add(f(p));
+  // the first fence opens after the end of a formula or container on its
+  // line, so the payload stands between two blocks
+  for (const o of ['$$x$$', '$$\nx\n$$', ':::alert\na\n:::'])
+    samples.add(`${o}\`\`\`js\nfoo\n\`\`\`\n${p}\n\`\`\``);
 }
 
 // 2. a construct opening before the code and closing inside it:
@@ -551,6 +555,160 @@ for (let i = 0; i < randomCount; i++) {
   if (!harmful.some(p => s.includes(p)))
     s += seps[rnd(seps.length)] + harmful[rnd(harmful.length)];
   samples.add(s);
+}
+
+// 9. contributions of readers (backend/usecase/contribute_content.go): what
+//    they may not add, in code the editor may read differently, in tags,
+//    images and definitions over several lines, and flowcharts whose end is
+//    not where it seems. The Go test allows the address with "ok".
+const added = [
+  '<img src="https://new.example/x.png">',
+  '![x](https://new.example/y.png)',
+  '<iframe src="https://new.example/f"></iframe>',
+  '<video src="https://new.example/v.mp4"></video>',
+  '<img src=https://new.example/z.png>',
+  '<a download href="https://new.example/a.zip">f</a>',
+  ':::youtube {src="https://www.youtube.com/watch?v=abcdefghijk"} :::',
+];
+const kept = '![k](https://ok.example/k.png)';
+for (const a of added) {
+  samples.add(a);
+  // a fence after the end of a formula or container on the same line
+  for (const o of ['$$x$$', '$$\nx\n$$', ':::alert\na\n:::'])
+    samples.add(`${o}\`\`\`js\nfoo\n\`\`\`\n${a}\n\`\`\``);
+  // two characters off every indented line of an ordered or task list
+  for (const it of ['1. a\n', '- [ ] a\n', '"1. a\n', '`1. a\n']) {
+    samples.add(`${it}\n \`${a}\``);
+    samples.add(`${it} \`\`\`\n${a}\n \`\`\``);
+    samples.add(`${it}   \`\`\`\n   1. b\n   ${a}\n   \`\`\``);
+  }
+  // also in a quote; "$$" in code takes everything up to the next one
+  samples.add(`> 1. a\n>\n>  \`${a}\`b`);
+  samples.add(`> - a\n>   \`${a}\``);
+  samples.add(`a \`$$x\` b\n\n> c \`${a}$$</b>\`d \`${a}\``);
+  samples.add(`a \`$$${a}\`\nb\`$$${a}\`c`);
+  // a paragraph of a loose list item goes on in the next one
+  samples.add(`- a ~b\n\n  \`${a}~\``);
+  samples.add(`a\n2. \`b\`${a}\``);
+  samples.add(`a\n:::\n\`\`\`\n${a}\n\`\`\``);
+  samples.add(`<b>\`${a}\`</b>`);
+  samples.add(`- \`\`\`html\n  ${a}\n  \`\`\`\n- b\n\n\`\`\`\n${a}\n\`\`\``);
+}
+samples.add('<img src=https://new.example/x.png');
+samples.add('1. a\n   <img title=\n "x src=https://new.example/x.png" >');
+samples.add(
+  '1. a\n   ![a\n ](https://ok.example/k.png) b](https://new.example/x.png)',
+);
+samples.add('![r]\n\n[r]:\n https://new.example/x.png');
+samples.add(
+  'a\n:::youtube\n{src="https://www.youtube.com/watch?v=abcdefghijk"}\n:::',
+);
+
+// (the low bits of rnd repeat soon)
+const rand = n => (rnd(0x7fffffff) >>> 8) % n;
+const pick = list => list[rand(list.length)];
+const some = (max, list) =>
+  Array.from({ length: rand(max + 1) }, () => pick(list)).join('');
+const words = [
+  ...Array.from({ length: 24 }, () => ['文字', 'a ', '，', ' ']).flat(),
+  kept,
+  ...pieces.filter(p => !harmful.includes(p)),
+  '- [ ] ',
+  '\u2028',
+  '\u3000',
+  '&#96;',
+  ':::details',
+  'https://a.example/',
+];
+const listMarks = ['- ', '* ', '1. ', '10. ', '1) ', '- [ ] ', '> ', '> 1. '];
+const indentOf = m =>
+  m === '- [ ] ' ? '  ' : m.replace(/[^> ]/g, ' ').replace(/ {2}$/, '  ');
+const codeLine = () =>
+  some(4, words) + '`' + some(1, words) + pick(added) + '`' + some(4, words);
+const codeBlock = ind => {
+  const f = pick(['```', '```', '~~~', '````']);
+  const lines = Array.from({ length: 1 + rand(4) }, () =>
+    pick([
+      pick(added),
+      pick(added),
+      'x',
+      '',
+      '- z',
+      '1. z',
+      '> z',
+      '```',
+      ':::',
+    ]),
+  );
+  const at = () => (rand(12) ? ind : pick(['', ' ', '  ', '     ']));
+  return [ind + f, ...lines.map(l => (l ? at() + l : '')), at() + f];
+};
+const contributed = () => {
+  const lines = [];
+  for (let b = 1 + rand(3); b > 0; b--) {
+    if (rand(2)) lines.push(codeLine());
+    else {
+      let ind = '';
+      for (let d = 1 + rand(3); d > 0; d--) {
+        const m = pick(listMarks);
+        lines.push(ind + m + (rand(3) ? 'a' : codeLine()));
+        ind += indentOf(m);
+        if (rand(3) === 0) lines.push(pick(['', ind + codeLine()]));
+        if (rand(2)) lines.push(...codeBlock(ind));
+      }
+    }
+    if (rand(4)) lines.push('');
+  }
+  return lines.join('\n');
+};
+const tagParts = [
+  ...['<img ', '<b ', '<p ', '<a ', 'title=', 'alt="', '"', "'", '>', '/>'],
+  ...['</b>', ' src=https://new.example/x.png', ' src="https://new.example/x"'],
+  ...['src=https://ok.example/k.png', 'x', ' ', '\n', '\n ', '\n  ', '\n   '],
+  ...['\n > ', '\n\n', '\n\n   ', '`', '<!--', '-->', '\\', '\t', '&quot;'],
+];
+const imageParts = [
+  ...['![a', '![', '[b', ']', '](', '](', ')', '(https://new.example/x.png)'],
+  ...['](https://new.example/x.png)', '](https://ok.example/k.png)', ' '],
+  ...['<https://new.example/x.png>', '\n', '\n ', '\n   ', '\\', '\\]', '`'],
+  ...['"t"', '[r]', '\n\n[r]: https://new.example/x.png', '<b>', '!', '\n- '],
+];
+const flowStarts = [
+  ...['', '', '- a\n  ', '1. a\n   ', '1. a\n\n   ', '- [ ] a\n  ', '> ', '- '],
+  ...['   ', '$$x$$', 'a\n', '1. a\n   1. b\n      ', ':::details\n', '```\n'],
+  ...['<div>\n\n', '> 1. a\n>    ', '\t', '<!-- a\n', '1. a\n  '],
+];
+const flowEnds = [
+  ...['```', '```', '```', ' ```', '   ```', '    ```', '````', '~~~', '``'],
+  ...['> ```', '- ```', '', '\t```'],
+];
+const flowAfter = [
+  ...['C-->D', '\nC-->D', ' C-->D', '   C-->D', '> C-->D', '- C-->D', '1. C'],
+  ...['文字', '', '```', '~~~', '$$', '</div>', ':::', '-->'],
+];
+const flowchart = () => {
+  const start = pick(flowStarts);
+  const last = start.split('\n').at(-1);
+  const ind = rand(3)
+    ? last.replace(/1\.|-(?! \[)/g, m => ' '.repeat(m.length))
+    : pick(['', ' ', '  ', '   ']);
+  const lines = [
+    start + pick(['```mermaid', '```mermaid', '``` mermaid', '~~~mermaid']),
+    ...['graph TD', 'A-->B'].map(l => ind + l),
+    (rand(3) ? ind : '') + pick(flowEnds),
+  ];
+  for (let k = rand(4); k > 0; k--)
+    lines.push((rand(2) ? ind : '') + pick(flowAfter));
+  if (rand(2)) lines.push((rand(2) ? ind : '') + pick(flowEnds));
+  return lines.join('\n');
+};
+for (let i = 0; i < randomCount; i++) {
+  samples.add(contributed());
+  samples.add(
+    pick(['', '1. a\n   ', '- a\n  ']) + '<img ' + some(12, tagParts),
+  );
+  samples.add(pick(['', '1. a\n   ', '- a\n  ']) + '![' + some(12, imageParts));
+  samples.add(flowchart());
 }
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });

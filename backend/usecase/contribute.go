@@ -196,27 +196,6 @@ func (u *ContributeUsecase) fillNew(ctx context.Context, visitor domain.ShareVis
 	return nil
 }
 
-// checkContributeBody applies the write rules of bodies from outside the
-// console, and the limits on files (contribute_content.go).
-func checkContributeBody(markdown bool, base, body string) error {
-	if findings := CheckMCPContent(markdown, base, body); len(findings) > 0 {
-		const show = 5
-		parts := make([]string, 0, show)
-		for _, f := range findings[:min(show, len(findings))] {
-			parts = append(parts, f.String())
-		}
-		msg := "正文含有不允许的内容：" + strings.Join(parts, "；")
-		if len(findings) > show {
-			msg += fmt.Sprintf("；另有 %d 处", len(findings)-show)
-		}
-		return &ContributeRefusal{Msg: msg}
-	}
-	if why := checkContributeRefs(markdown, base, body); why != "" {
-		return &ContributeRefusal{Msg: why}
-	}
-	return nil
-}
-
 // shownContent is a stored body as the pages show it: Markdown stored
 // before content types were is turned into HTML.
 func (u *ContributeUsecase) shownContent(content, contentType string) string {
@@ -260,6 +239,11 @@ func contributeItem(r *domain.ContributeRow) *v1.ContributeItem {
 	}
 }
 
+// contributeVersion is the version of what was submitted.
+func contributeVersion(c *domain.ContributeDetailRow) string {
+	return domain.NodeDraftVersion(c.Name, c.Content, c.ContentType)
+}
+
 // Detail returns a contribution with its body and, for a change, the
 // document as it is now and as it was when the change was written.
 func (u *ContributeUsecase) Detail(ctx context.Context, kbID, id string) (*v1.ContributeDetailResp, error) {
@@ -267,7 +251,7 @@ func (u *ContributeUsecase) Detail(ctx context.Context, kbID, id string) (*v1.Co
 	if err != nil {
 		return nil, err
 	}
-	resp := &v1.ContributeDetailResp{ContributeItem: *contributeItem(&c.ContributeRow), Content: c.Content}
+	resp := &v1.ContributeDetailResp{ContributeItem: *contributeItem(&c.ContributeRow), Content: c.Content, ContentVersion: contributeVersion(c)}
 	if c.Type != consts.ContributeTypeEdit {
 		if c.ParentID == "" {
 			return resp, nil
@@ -323,11 +307,15 @@ func (u *ContributeUsecase) Audit(ctx context.Context, req *v1.ContributeAuditRe
 	if err != nil {
 		return nil, err
 	}
+	if req.ContentVersion == "" || c.Type == consts.ContributeTypeEdit && req.BaseVersion == "" {
+		return nil, &ContributeRefusal{Msg: "请先打开这条贡献，查看原文对照后再通过"}
+	}
+	// what is written below is c, exactly as the reviewer was shown it
+	if req.ContentVersion != contributeVersion(c) {
+		return nil, &ContributeRefusal{Msg: "提交的内容和你查看的不一致，请重新查看后再审核"}
+	}
 	nodeID := c.NodeID
 	if c.Type == consts.ContributeTypeEdit {
-		if req.BaseVersion == "" {
-			return nil, &ContributeRefusal{Msg: "请先打开这条贡献，查看原文后再通过"}
-		}
 		_, err = u.repo.ApproveEdit(ctx, &domain.ContributeEditApproval{
 			KBID: req.KbID, ContributeID: c.ID, UserID: userID, NodeID: c.NodeID, Name: c.Name, Content: c.Content,
 			ContentType: c.ContentType, BaseVersion: c.BaseVersion, DraftVersion: req.BaseVersion, Overwrite: req.Overwrite,

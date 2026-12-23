@@ -5,6 +5,7 @@ import NoData from '@/assets/images/nodata.png';
 import KeyGuide from '@/components/KeyGuide';
 import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
 import { useFeatureValueSupported } from '@/hooks';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import {
   APITokenItem,
   deleteAPIToken,
@@ -155,7 +156,6 @@ const CardApiToken = () => {
   // the token being created (no id) or changed
   const [form, setForm] = useState<TokenForm>(newToken);
   const [formOpen, setFormOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState('');
 
   // an answer for the knowledge base left meanwhile is dropped
@@ -179,28 +179,24 @@ const CardApiToken = () => {
     setFormOpen(true);
   };
 
-  const submit = () => {
+  const submit = async () => {
     const name = checkAPITokenName(form.name);
     if (!name.ok) {
       message.error(name.error);
       return;
     }
     const { id, permission } = form;
-    setSubmitting(true);
-    (id
-      ? patchAPIToken({ kb_id, id, name: name.name, permission }).then(() => {
-          message.success('修改成功');
-        })
-      : postAPIToken({ kb_id, name: name.name, permission }).then(res => {
-          setCreated(res.token);
-        })
-    )
-      .then(() => {
-        setFormOpen(false);
-        load();
-      })
-      .finally(() => setSubmitting(false));
+    if (id) {
+      await patchAPIToken({ kb_id, id, name: name.name, permission });
+      message.success('修改成功');
+    } else {
+      const res = await postAPIToken({ kb_id, name: name.name, permission });
+      setCreated(res.token);
+    }
+    setFormOpen(false);
+    load();
   };
+  const [submitting, onSubmit] = useSubmitOnce(submit, formOpen);
 
   const remove = (t: APITokenItem) => {
     Modal.confirm({
@@ -261,8 +257,10 @@ const CardApiToken = () => {
       <Modal
         open={formOpen}
         title={form.id ? '修改 API Token' : '创建 API Token'}
-        onCancel={() => setFormOpen(false)}
-        onOk={submit}
+        // closed and opened again, it could be submitted a second time
+        onCancel={() => !submitting && setFormOpen(false)}
+        cancelButtonProps={{ disabled: submitting }}
+        onOk={onSubmit}
         okText={form.id ? '保存' : '创建'}
         okButtonProps={{ loading: submitting }}
       >

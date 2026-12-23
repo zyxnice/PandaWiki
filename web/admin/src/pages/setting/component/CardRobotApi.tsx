@@ -2,6 +2,7 @@ import KeyGuide from '@/components/KeyGuide';
 import ShowText from '@/components/ShowText';
 import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
 import { useFeatureValueSupported } from '@/hooks';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { postResetQAKey } from '@/request/apiToken';
 import { getApiV1AppDetail, putApiV1App } from '@/request/App';
 import { DomainKnowledgeBaseDetail } from '@/request/types';
@@ -81,9 +82,13 @@ const CardRobotApi = ({
       message.success(key ? '已重置，旧密钥已失效' : '密钥已生成');
     });
 
+  // each request replaces the key: of two at once, the key shown could be the
+  // one that no longer works
+  const [generating, generateKey] = useSubmitOnce(resetKey);
+
   const onReset = () => {
     if (!key) {
-      resetKey();
+      generateKey();
       return;
     }
     Modal.confirm({
@@ -155,7 +160,7 @@ const CardRobotApi = ({
             size='small'
             color={key ? 'error' : 'primary'}
             sx={{ flexShrink: 0 }}
-            disabled={!appID}
+            disabled={!appID || generating}
             onClick={onReset}
           >
             {key ? '重置' : '生成密钥'}

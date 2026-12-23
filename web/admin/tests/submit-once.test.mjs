@@ -30,6 +30,7 @@ const dialogs = {
   userGroup: ['添加用户组', 'POST /api/pro/v1/auth/group/create'],
   member: ['添加新管理员', 'POST /api/v1/user/create', true],
   mcpKey: ['创建 MCP 密钥', 'POST /api/v1/mcp_token', true],
+  apiToken: ['创建 API Token', 'POST /api/pro/v1/token/create', true],
   inviteAccount: [
     '添加 Wiki 站管理员',
     'POST /api/v1/knowledge_base/user/invite',
@@ -68,8 +69,22 @@ test('what comes after creating is shown', { skip }, async () => {
   const r = await run();
   assert.ok(r.memberPassword, 'the password of the new member');
   assert.ok(r.mcpKeyShown, 'the new MCP key');
+  assert.ok(r.apiTokenShown, 'the new API token');
   assert.ok(r.wikiNextStep, 'the next step of the new knowledge base');
 });
+
+test(
+  'the key of the question-answering API is generated once',
+  {
+    skip,
+  },
+  async () => {
+    assert.deepEqual((await run()).qaKey, {
+      sent: ['/api/v1/app/openai_api/reset_secret'],
+      canReset: true,
+    });
+  },
+);
 
 test('batch import: every folder is created once', { skip }, async () => {
   assert.deepEqual((await run()).imported, ['目录一', '目录二']);

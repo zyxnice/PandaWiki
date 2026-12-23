@@ -123,6 +123,29 @@ test(
       '智能问答提示词',
       '提问完全匹配关键词',
       '弹框配置',
+      '问答机器人密钥',
+      '接口地址（Base URL）',
+      'https://wiki.example.com/share/v1',
+    );
+    has(
+      '/setting?tab=backend-info',
+      '创建 API Token',
+      '每日同步脚本',
+      'pwapi_…Ab12',
+      '现为数据运营：创建人的权限已降低',
+    );
+    has('dialog: create an API token', '名称', '文档管理', '数据运营');
+    has('dialog: the new API token', 'API Token 已创建', 'pwapi_new');
+    has(
+      'dialog: reset the key of the question-answering API',
+      '重置后旧密钥立即失效',
+    );
+    has(
+      '/setting?tab=security',
+      '附件访问控制',
+      '正在登记历史内容里的图片和附件：已发布的文档',
+      '访客没有登录',
+      '文档（2 个文件）',
     );
     // the notices of the upstream project have no setting
     hasNot('/setting?tab=robot', '版权');
@@ -189,22 +212,17 @@ test(
     skip,
   },
   async () => {
-    const { pages, menu, cards, masked, implemented } = await walk();
+    const { menu, cards, masked, implemented } = await walk();
     // the parts that hide it, whatever they are used for at the moment
     assert.equal(masked, '没有限制');
     // an entry comes with its feature in IMPLEMENTED_FEATURES
     const titles = cards.map(it => it.title);
-    const { contribute, apiCall } = implemented;
+    const { contribute } = implemented;
     assert.equal('贡献' in menu, contribute);
     assert.equal(titles.includes('文档贡献'), contribute);
-    assert.equal(
-      titles.some(it => it.startsWith('问答机器人 API')),
-      apiCall,
-    );
-    assert.equal(
-      pages['/setting?tab=backend-info'].includes('API Token'),
-      apiCall,
-    );
+    // the parts of this repository are cards of their own
+    for (const title of ['问答机器人 API', 'API Token', '附件访问控制'])
+      assert.ok(titles.includes(title), title);
   },
 );
 

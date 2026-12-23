@@ -1,16 +1,21 @@
 // Page for tests/auth-group-sync.test.mjs: the login settings of a knowledge
 // base with the department sync below them, with a mock backend
 // (XMLHttpRequest) that offers the sync only once WeCom login is saved, and
-// whose first round is interrupted.
+// whose first round is interrupted; then the same page opened while a round
+// is running.
 import CardAuth from '@/pages/setting/component/CardAuth';
 import { DomainKnowledgeBaseDetail } from '@/request/types';
 import store from '@/store';
 import { setKbId } from '@/store/slices/config';
 import { theme } from '@/themes';
 import { ThemeProvider } from '@ctzhian/ui';
+import dayjs from 'dayjs';
+import relativeTime from 'dayjs/plugin/relativeTime';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
+
+dayjs.extend(relativeTime); // as src/main.tsx does
 
 const w = window as unknown as Record<string, unknown>;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -27,11 +32,35 @@ let kb = {
   },
 } as DomainKnowledgeBaseDetail;
 let enabled = false;
+const started_at = new Date(2026, 0, 2, 3, 4, 5).toISOString();
+// the last round
+let round: Record<string, unknown> = {
+  status: 'failed',
+  reason: 'interrupted',
+  message: '同步中断（服务重启）',
+  trigger: 'manual',
+  started_at,
+  finished_at: null,
+};
+// people in the one department, once the sync was on
+let people = -1;
 
 const answer = (method: string, path: string, body?: string): unknown => {
   if (path === '/api/v1/user/login/wecom/config') return { enabled: true };
-  if (path === '/api/pro/v1/auth/group/tree') return { list: [] };
-  if (path === '/api/v1/auth/get') return { auths: [] };
+  if (path === '/api/pro/v1/auth/group/tree') {
+    const dept = {
+      id: 1,
+      name: '市场',
+      sync_id: '20',
+      count: people,
+      disabled: !people,
+    };
+    return { list: people < 0 ? [] : [dept] };
+  }
+  if (path === '/api/v1/auth/get') {
+    const member = { id: 1, username: '甲', out_of_sync: !people };
+    return { auths: people < 0 ? [] : [member] };
+  }
   if (path === '/api/v1/knowledge_base/detail' && method === 'PUT') {
     kb = { ...kb, access_settings: JSON.parse(body!).access_settings };
     return null;
@@ -45,16 +74,7 @@ const answer = (method: string, path: string, body?: string): unknown => {
     return {
       available: !!s?.enterprise_auth?.enabled && s.source_type === 'wecom',
       enabled,
-      ...(enabled
-        ? {
-            status: 'failed',
-            reason: 'interrupted',
-            message: '同步中断（服务重启）',
-            trigger: 'manual',
-            started_at: new Date(2026, 0, 2, 3, 4, 5).toISOString(),
-            finished_at: null,
-          }
-        : { status: '' }),
+      ...(enabled ? round : { status: '' }),
     };
   }
   return {};
@@ -98,15 +118,15 @@ const Page = () => {
   return <CardAuth kb={current} refresh={() => setCurrent(kb)} />;
 };
 
-w.deptSync = (async () => {
-  let error = '';
+let error = '';
+const open = async () => {
   const el = document.body.appendChild(document.createElement('div'));
-  store.dispatch(setKbId('kb1'));
-  createRoot(el, {
+  const root = createRoot(el, {
     onUncaughtError: e => {
       error = String((e as Error)?.message || e);
     },
-  }).render(
+  });
+  root.render(
     <Provider store={store}>
       <ThemeProvider theme={theme} defaultMode='light' storageManager={null}>
         <Page />
@@ -114,6 +134,34 @@ w.deptSync = (async () => {
     </Provider>,
   );
   await sleep(500);
+  const close = () => {
+    root.unmount();
+    el.remove();
+  };
+  return { el, close };
+};
+
+/** what the page shows opened while a round runs, and once it ended so */
+const openWhileRunning = async (end: Record<string, unknown>) => {
+  round = { status: 'running', trigger: 'schedule', started_at };
+  people = 0;
+  const { el, close } = await open();
+  const during = el.innerText;
+  round = { trigger: 'schedule', started_at, ...end };
+  people = 3;
+  // the page asks every 3 seconds
+  for (let i = 0; i < 50 && el.innerText.includes('同步中'); i++) {
+    await sleep(100);
+  }
+  await sleep(500);
+  const after = el.innerText;
+  close();
+  return { during, after };
+};
+
+w.deptSync = (async () => {
+  store.dispatch(setKbId('kb1'));
+  const { el, close } = await open();
   const find = (text: string, tag: string) => {
     const found = [...document.querySelectorAll<HTMLElement>(tag)].find(
       e => e.textContent?.trim() === text,
@@ -147,5 +195,18 @@ w.deptSync = (async () => {
   await sleep(400);
   find('确认', '[role=dialog] button').click();
   await sleep(500);
-  return { error, chosen, saved, interrupted: el.innerText };
+  const interrupted = el.innerText;
+  close();
+  const succeeds = await openWhileRunning({
+    status: 'success',
+    finished_at: new Date(2026, 0, 2, 3, 5, 6).toISOString(),
+  });
+  // stopped half way by a restart: it wrote something, but has no end
+  const stops = await openWhileRunning({
+    status: 'failed',
+    reason: 'interrupted',
+    message: '同步中断（服务重启）',
+    finished_at: null,
+  });
+  return { error, chosen, saved, interrupted, succeeds, stops };
 })();

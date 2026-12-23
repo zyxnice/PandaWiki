@@ -168,17 +168,26 @@ test('the department sync is switched on by the feature list', () => {
 });
 
 const chrome = findChrome();
-
-test(
-  'the sync can be switched on as soon as WeCom login is saved',
-  { skip: !chrome && !process.env.CI && 'no Chrome or Chromium installed' },
-  async () => {
-    assert.ok(chrome, 'no Chrome or Chromium on this machine');
-    const r = await evaluateInChrome(chrome, [
+const inChrome = {
+  skip: !chrome && !process.env.CI && 'no Chrome or Chromium installed',
+};
+let page;
+const openPage = () => {
+  assert.ok(chrome, 'no Chrome or Chromium on this machine');
+  page ??= (async () =>
+    evaluateInChrome(chrome, [
       `window.__BASENAME__ = 'http://backend';`,
       await bundlePage('dept-sync.tsx'),
       'window.deptSync',
-    ]);
+    ]))();
+  return page;
+};
+
+test(
+  'the sync can be switched on as soon as WeCom login is saved',
+  inChrome,
+  async () => {
+    const r = await openPage();
     assert.equal(r.error, '');
     // chosen in the form, not saved
     assert.deepEqual(r.chosen, { disabled: true, hint: true });
@@ -187,5 +196,24 @@ test(
     // switched on; an interrupted round shows when it started
     assert.match(r.interrupted, /最近一次：失败，手动，2026-01-02 03:04:05/);
     assert.ok(r.interrupted.includes('同步中断（服务重启）'));
+  },
+);
+
+test(
+  'opened while a round runs, the page shows its groups and members after it',
+  inChrome,
+  async () => {
+    const { succeeds, stops } = await openPage();
+    for (const { during } of [succeeds, stops]) {
+      assert.match(during, /最近一次：同步中/);
+      assert.match(during, /市场（已停用）\s*共 0 个成员/);
+      assert.match(during, /不在企业微信部门中/);
+    }
+    assert.match(succeeds.after, /最近一次：成功/);
+    assert.match(stops.after, /最近一次：失败/);
+    for (const { after } of [succeeds, stops]) {
+      assert.match(after, /市场\s*共 3 个成员/);
+      assert.doesNotMatch(after, /不在企业微信部门中/);
+    }
   },
 );

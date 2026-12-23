@@ -57,7 +57,8 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
   const [pendingOpen, setPendingOpen] = useState(false);
   // raised to load the status again
   const [version, setVersion] = useState(0);
-  // finished_at of the round shown last; undefined before the first answer
+  // finished_at of the round shown last; '' while one waits or runs,
+  // undefined before the first answer
   const shownRound = useRef<string | null | undefined>(undefined);
   const reload = () => setVersion(v => v + 1);
 
@@ -69,6 +70,9 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
         if (stopped) return;
         setStatus(res);
         if (isSyncBusy(res)) {
+          // load groups and members after it in any case: the page may have
+          // been opened meanwhile, and an interrupted round has no end
+          shownRound.current = '';
           timer = setTimeout(reload, POLL_MS);
           return;
         }

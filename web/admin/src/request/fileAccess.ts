@@ -34,7 +34,8 @@ export type FileAccess = {
   unusable: { node_id: string; name: string; files: number }[];
 };
 
-export const getFileAccess = (query: { kb_id: string }) =>
+/** brief: only the mode and the progress, no numbers (they cost more) */
+export const getFileAccess = (query: { kb_id: string; brief?: boolean }) =>
   httpRequest<FileAccess>({
     path: '/api/v1/file/access',
     method: 'GET',

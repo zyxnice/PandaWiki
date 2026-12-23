@@ -145,15 +145,20 @@ func (r *FileAccessRepository) GetCommentNodes(ctx context.Context, kbID, keyHas
 // use, those with most such files first.
 func (r *FileAccessRepository) GetUnusableNodes(ctx context.Context, kbID, releaseID string, limit int) ([]domain.FileUnusableNode, error) {
 	nodes := make([]domain.FileUnusableNode, 0)
-	if err := r.db.WithContext(ctx).Table("file_refs AS r").
-		Select("r.node_id, COUNT(DISTINCT r.key_hash) AS files").
-		Joins("LEFT JOIN file_owners o ON o.key_hash = r.key_hash AND o.kb_id = r.kb_id").
-		Joins("LEFT JOIN kb_release_node_releases k ON k.release_id = ? AND k.node_release_id = r.ref_id", releaseID).
-		Where("r.kb_id = ? AND o.key_hash IS NULL AND (r.ref_type = ? OR (r.ref_type = ? AND k.id IS NOT NULL))",
-			kbID, domain.FileRefDraft, domain.FileRefRelease).
-		Group("r.node_id").
-		Order("files DESC, r.node_id").
-		Limit(limit).
+	// by document and by the latest release, not by the references of kbID:
+	// those include every version ever published. Only indexes are read.
+	if err := r.db.WithContext(ctx).Raw(`SELECT u.node_id, COUNT(DISTINCT u.key_hash) AS files FROM (
+			SELECT n.id AS node_id, r.key_hash FROM nodes n
+			JOIN file_refs r ON r.ref_type = ? AND r.ref_id = n.id
+			LEFT JOIN file_owners o ON o.key_hash = r.key_hash AND o.kb_id = ?
+			WHERE n.kb_id = ? AND o.key_hash IS NULL
+			UNION ALL
+			SELECT k.node_id, r.key_hash FROM kb_release_node_releases k
+			JOIN file_refs r ON r.ref_type = ? AND r.ref_id = k.node_release_id
+			LEFT JOIN file_owners o ON o.key_hash = r.key_hash AND o.kb_id = ?
+			WHERE k.release_id = ? AND o.key_hash IS NULL
+		) u GROUP BY u.node_id ORDER BY files DESC, u.node_id LIMIT ?`,
+		domain.FileRefDraft, kbID, kbID, domain.FileRefRelease, kbID, releaseID, limit).
 		Scan(&nodes).Error; err != nil {
 		return nil, fmt.Errorf("get documents with unusable files: %w", err)
 	}

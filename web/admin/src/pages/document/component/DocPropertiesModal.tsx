@@ -441,7 +441,7 @@ const DocPropertiesModal = ({
   useEffect(() => {
     if (!open || !restricted || !kb_id) return;
     let stale = false;
-    getFileAccess({ kb_id }).then(
+    getFileAccess({ kb_id, brief: true }).then(
       res => {
         if (!stale) setFileMode(res.mode);
       },

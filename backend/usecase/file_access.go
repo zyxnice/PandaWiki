@@ -797,9 +797,9 @@ func (u *FileAccessUsecase) supported() bool {
 	return u.config.S3.External && u.config.StaticFileUpstream() == u.config.APIUpstream()
 }
 
-// GetSetting returns the attachment access setting of kbID with the numbers
-// needed to decide about enforcing.
-func (u *FileAccessUsecase) GetSetting(ctx context.Context, kbID string) (*domain.FileAccessResp, error) {
+// GetSetting returns the attachment access setting of kbID, unless brief
+// with the numbers needed to decide about enforcing.
+func (u *FileAccessUsecase) GetSetting(ctx context.Context, kbID string, brief bool) (*domain.FileAccessResp, error) {
 	modes, err := u.repo.GetModes(ctx)
 	if err != nil {
 		return nil, err
@@ -812,9 +812,14 @@ func (u *FileAccessUsecase) GetSetting(ctx context.Context, kbID string) (*domai
 		Mode:      domain.FileAccessOff.Stricter(modes[kbID]),
 		Supported: u.supported(),
 		Backfill:  domain.FileBackfill{Done: st.FinishedAt != nil, Scanned: st.Scanned, FinishedAt: st.FinishedAt},
+		Denied:    []domain.FileDenyCount{},
+		Unusable:  []domain.FileUnusableNode{},
 	}
 	if st.FinishedAt == nil {
 		resp.Backfill.Phase = st.Phase
+	}
+	if brief {
+		return resp, nil
 	}
 	if resp.Denied, err = u.deniedCounts(ctx, kbID); err != nil {
 		return nil, err

@@ -1379,6 +1379,12 @@
                         "name": "kb_id",
                         "in": "query",
                         "required": true
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "只要模式和补录进度，不统计 denied 和 unusable（返回空列表）",
+                        "name": "brief",
+                        "in": "query"
                     }
                 ],
                 "responses": {

@@ -27,7 +27,7 @@ import {
   TableRow,
   styled,
 } from '@mui/material';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FormItem, SettingCardItem } from './Common';
 
 /** How often the progress is read again while older content is registered. */
@@ -47,41 +47,46 @@ const FileAccessForm = () => {
   const [chosen, setChosen] = useState<FileAccessMode | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(
-    () =>
-      getFileAccess({ kb_id: kb_id! }).then(
-        res => res,
-        () => null,
-      ),
-    [kb_id],
-  );
-
   useEffect(() => {
     if (!kb_id) return;
     let stale = false;
     setAccess(null);
     setChosen(null);
-    load().then(res => {
-      if (!stale) setAccess(res);
-    });
+    getFileAccess({ kb_id }).then(
+      res => {
+        if (!stale) setAccess(res);
+      },
+      () => undefined,
+    );
     return () => {
       stale = true;
     };
-  }, [kb_id, load]);
+  }, [kb_id]);
 
+  // the progress, and once it is done the documents it found
+  const waiting = !!access?.supported && !access.backfill.done;
   useEffect(() => {
-    if (!access || !access.supported || access.backfill.done) return;
+    if (!kb_id || !waiting) return;
     let stale = false;
-    const timer = setTimeout(() => {
-      load().then(res => {
-        if (!stale) setAccess(prev => (res ? res : prev && { ...prev }));
-      });
+    const timer = setInterval(() => {
+      getFileAccess({ kb_id, brief: true })
+        .then(res =>
+          res.backfill.done
+            ? getFileAccess({ kb_id })
+            : { backfill: res.backfill },
+        )
+        .then(
+          res => {
+            if (!stale) setAccess(prev => prev && { ...prev, ...res });
+          },
+          () => undefined,
+        );
     }, BACKFILL_POLL_MS);
     return () => {
       stale = true;
-      clearTimeout(timer);
+      clearInterval(timer);
     };
-  }, [access, load]);
+  }, [kb_id, waiting]);
 
   const save = () => {
     if (!kb_id || !chosen || saving) return;

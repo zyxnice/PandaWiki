@@ -711,6 +711,11 @@ func TestIntegrationFileAccessModes(t *testing.T) {
 	if cc := env.get(env.k1, "jia", restricted).Header().Get("Cache-Control"); cc != usecase.FileCachePrivate {
 		t.Errorf("observe: Cache-Control %q", cc)
 	}
+	// callers that only need the mode do not pay for the numbers
+	if _, r := env.console(env.bearer(consoleDoc), http.MethodGet, "/api/v1/file/access?brief=true&kb_id="+env.k1.ID, ""); !r.Success ||
+		!strings.Contains(fmt.Sprint(r.Data), "mode:observe") || !strings.Contains(fmt.Sprint(r.Data), "denied:[]") {
+		t.Errorf("brief setting %+v", r.Data)
+	}
 	// counts only: neither the file nor the visitor is kept, and not for ever
 	counter := "file-access-denied:" + env.k1.ID + ":" + time.Now().UTC().Format("20060102")
 	fields, err := env.rdb.HGetAll(env.ctx, counter).Result()

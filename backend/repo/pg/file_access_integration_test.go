@@ -314,8 +314,23 @@ func TestIntegrationFileLinkNotAdoptedLater(t *testing.T) {
 	if len(nodes) != 1 || nodes[0].NodeID != id || nodes[0].Files != 1 || nodes[0].Name != "doc" {
 		t.Errorf("unusable documents %+v", nodes)
 	}
-	// inserted anew by the administrator: theirs to give
+	// the version of the latest release counts too, older ones do not
+	version, err := f.repo.CreateNodeReleases(as(admin), f.kb, admin, []string{id})
+	must(t, err)
 	f.update(t, as(admin), admin, id, "<p>gone</p>")
+	for _, tt := range []struct {
+		name, release string
+		want          int
+	}{
+		{"no release", "", 0},
+		{"latest release", f.kbRelease(t, f.kb, "shown", "", time.Now(), map[string]string{id: version[0]}), 1},
+		{"a release without it", f.kbRelease(t, f.kb, "empty", "", time.Now(), nil), 0},
+	} {
+		if nodes, err = f.files.GetUnusableNodes(f.ctx, f.kb, tt.release, 20); err != nil || len(nodes) != tt.want {
+			t.Errorf("%s: unusable documents %+v, %v", tt.name, nodes, err)
+		}
+	}
+	// inserted anew by the administrator: theirs to give
 	f.update(t, as(admin), admin, id, imgs(foreign))
 	f.wantBelongs(t, "inserted by an administrator", foreign, f.kb, true)
 	if nodes, err = f.files.GetUnusableNodes(f.ctx, f.kb, "", 20); err != nil || len(nodes) != 0 {

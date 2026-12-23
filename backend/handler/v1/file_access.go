@@ -53,6 +53,7 @@ func NewFileAccessHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger
 //	@Produce		json
 //	@Security		bearerAuth
 //	@Param			kb_id	query		string	true	"知识库 ID"
+//	@Param			brief	query		bool	false	"只要模式和补录进度，不统计 denied 和 unusable（返回空列表）"
 //	@Success		200		{object}	domain.PWResponse{data=domain.FileAccessResp}
 //	@Router			/api/v1/file/access [get]
 func (h *FileAccessHandler) GetFileAccess(c echo.Context) error {
@@ -63,7 +64,7 @@ func (h *FileAccessHandler) GetFileAccess(c echo.Context) error {
 	if err := c.Validate(&req); err != nil {
 		return h.NewResponseWithError(c, "validate request failed", err)
 	}
-	resp, err := h.usecase.GetSetting(c.Request().Context(), req.KBID)
+	resp, err := h.usecase.GetSetting(c.Request().Context(), req.KBID, req.Brief)
 	if err != nil {
 		return h.NewResponseWithError(c, "获取附件访问控制设置失败", err)
 	}

@@ -263,6 +263,9 @@ const FileAccessDays = 7
 // FileAccessReq selects the knowledge base of GET /api/v1/file/access.
 type FileAccessReq struct {
 	KBID string `json:"kb_id" query:"kb_id" validate:"required"`
+	// Brief leaves out the numbers (FileAccessResp.Denied and Unusable),
+	// for callers that only need the mode or the progress.
+	Brief bool `json:"brief" query:"brief"`
 }
 
 // UpdateFileAccessReq switches the mode of a knowledge base.

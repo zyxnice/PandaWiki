@@ -126,27 +126,102 @@ test('address check: frames only http(s), links also mailto/tel', async () => {
   assert.equal(withSafeUrlAttr(good, 'src', isSafeFrameUrl), good);
 });
 
-test('iframe node keeps other addresses as stored, so saving does not drop the block', async () => {
-  // old documents may hold such iframes: the editor shows a notice and the
-  // editor's user decides whether to delete it (see the view tests)
+test('iframe node keeps other addresses, but only http(s) ones go in src', async () => {
+  // Old documents may hold such iframes: the node keeps the address, so
+  // saving does not drop the block, and the editor shows a notice (see the
+  // view tests). renderHTML (the HTML the editor draws while it is created,
+  // and the saved, copied and exported HTML) puts it in a data- attribute,
+  // which parsing reads back. tests/editor-create.test.mjs checks the same in
+  // a browser.
   const { IframeExtension } = await load('extension/node/Iframe.js');
   const config = IframeExtension({}).config;
   const [rule] = config.parseHTML();
-  const iframe = src => {
+  const attr = config.addAttributes().src;
+  const iframe = attrs => {
     const el = win.document.createElement('iframe');
-    el.setAttribute('src', src);
+    for (const [name, value] of Object.entries(attrs))
+      el.setAttribute(name, value);
     return el;
   };
-  for (const src of [DATA_URL, JS_URL, 'https://example.com/v']) {
-    assert.equal(rule.getAttrs(iframe(src)).src, src);
-    const attr = config.addAttributes().src;
-    assert.equal(attr.parseHTML(iframe(src)), src);
-    assert.deepEqual(attr.renderHTML({ src }), { src });
-    const [, out] = config.renderHTML.call(
+  const renderNode = HTMLAttributes =>
+    config.renderHTML.call(
       { options: { HTMLAttributes: {} } },
-      { HTMLAttributes: { src, width: '100%' } },
+      { HTMLAttributes: { ...HTMLAttributes, width: '100%' } },
+    )[1];
+  for (const src of [DATA_URL, JS_URL, ' JaVa\tScript:window.__marker=1']) {
+    assert.equal(rule.getAttrs(iframe({ src })).src, src);
+    assert.equal(attr.parseHTML(iframe({ src })), src);
+    const rendered = attr.renderHTML({ src });
+    assert.deepEqual(rendered, { 'data-unsupported-src': src });
+    const out = renderNode(rendered);
+    assert.equal('src' in out, false, 'no src at all');
+    assert.equal(out['data-unsupported-src'], src);
+    // saved and opened again
+    const saved = iframe({ 'data-unsupported-src': src });
+    assert.equal(rule.getAttrs(saved).src, src);
+    assert.equal(attr.parseHTML(saved), src);
+    const md = config.renderMarkdown({ attrs: { src, width: '100%' } });
+    assert.doesNotMatch(md, /\ssrc=/);
+    assert.match(md, /^<iframe data-unsupported-src="/);
+  }
+  const good = 'https://example.com/v?a=1&b="2"';
+  assert.deepEqual(attr.renderHTML({ src: good }), { src: good });
+  assert.equal(renderNode({ src: good }).src, good);
+  assert.equal(rule.getAttrs(iframe({ src: good })).src, good);
+  // export escapes the values
+  assert.match(
+    config.renderMarkdown({ attrs: { src: good } }),
+    /^<iframe src="https:\/\/example\.com\/v\?a=1&amp;b=&quot;2&quot;" /,
+  );
+});
+
+test('block links, attachments, audio and video: export and copy carry no other addresses', async () => {
+  const { BlockLinkExtension } = await load('extension/node/Link/index.js');
+  const href = BlockLinkExtension.config.addAttributes.call({
+    options: { HTMLAttributes: {} },
+  }).href;
+  const anchor = attrs => {
+    const el = win.document.createElement('a');
+    for (const [name, value] of Object.entries(attrs))
+      el.setAttribute(name, value);
+    return el;
+  };
+  for (const bad of [DATA_URL, JS_URL]) {
+    assert.deepEqual(href.renderHTML({ href: bad }), {
+      'data-unsupported-href': bad,
+    });
+    assert.equal(href.parseHTML(anchor({ 'data-unsupported-href': bad })), bad);
+  }
+  assert.deepEqual(href.renderHTML({ href: '/node/1' }), { href: '/node/1' });
+  assert.equal(href.parseHTML(anchor({ href: '/node/1' })), '/node/1');
+
+  const { BlockAttachmentExtension, InlineAttachmentExtension } = await load(
+    'extension/node/Attachment.js',
+  );
+  for (const ext of [
+    BlockAttachmentExtension({}),
+    InlineAttachmentExtension({}),
+  ]) {
+    const md = ext.config.renderMarkdown({
+      attrs: { url: JS_URL, title: 'a"b<c>.pdf', view: '1', height: 300 },
+    });
+    assert.doesNotMatch(md, /\shref=/);
+    assert.match(md, /data-url="javascript:/);
+    assert.ok(md.includes('a&quot;b&lt;c&gt;.pdf'), md);
+    assert.match(
+      ext.config.renderMarkdown({
+        attrs: { url: '/static-file/a.pdf', title: 'a' },
+      }),
+      /href="\/static-file\/a\.pdf"/,
     );
-    assert.equal(out.src, src);
+  }
+  const { AudioExtension } = await load('extension/node/Audio.js');
+  const { VideoExtension } = await load('extension/node/Video.js');
+  for (const ext of [AudioExtension({}), VideoExtension({})]) {
+    const md = ext.config.renderMarkdown({
+      attrs: { src: 'https://example.com/a" x="1', title: 't', poster: 'p' },
+    });
+    assert.ok(md.includes('src="https://example.com/a&quot; x=&quot;1"'), md);
   }
 });
 

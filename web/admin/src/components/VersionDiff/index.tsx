@@ -4,9 +4,58 @@
 // the editor's own diff (EditorDiff).
 import { Editor, EditorDiff, useTiptap } from '@ctzhian/tiptap';
 import { Box } from '@mui/material';
-import { useEffect } from 'react';
+import { Component, type ReactNode } from 'react';
 import ReactDiffViewer from 'react-diff-viewer';
 import { diffUnavailableReason, isMarkdown } from '@/utils/versionDiff';
+
+const noticeSx = {
+  mb: 2,
+  px: 1.5,
+  py: 1,
+  borderRadius: 1,
+  fontSize: 12,
+  color: 'warning.main',
+  bgcolor: 'action.hover',
+};
+
+/**
+ * Shows the stored text when a version cannot be displayed, so one bad
+ * version neither empties the page nor hides its view and restore buttons.
+ * Key it by the content: a new version starts without the error.
+ */
+class FallbackToSource extends Component<
+  { source: string; children: ReactNode },
+  { error: string | null }
+> {
+  state = { error: null as string | null };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error: String((error as Error)?.message || error) };
+  }
+
+  render() {
+    if (this.state.error === null) return this.props.children;
+    return (
+      <>
+        <Box sx={noticeSx}>
+          这个版本无法按格式显示（{this.state.error.slice(0, 120)}
+          ），下面显示原文
+        </Box>
+        <Box
+          component='pre'
+          sx={{
+            m: 0,
+            fontSize: 13,
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+          }}
+        >
+          {this.props.source}
+        </Box>
+      </>
+    );
+  }
+}
 
 /** One version, read-only. */
 const VersionContent = ({
@@ -17,12 +66,24 @@ const VersionContent = ({
   contentType?: string;
 }) => {
   const md = isMarkdown(contentType);
+  // a new editor per version (the content type and the content are read
+  // when the editor is created)
+  const key = `${md ? 'md' : 'html'}:${content}`;
   return (
-    // the editor's content type is fixed when it is created
-    <ReadOnlyEditor key={md ? 'md' : 'html'} content={content} markdown={md} />
+    <FallbackToSource key={key} source={content}>
+      <ReadOnlyEditor content={content} markdown={md} />
+    </FallbackToSource>
   );
 };
 
+/**
+ * The content is given when the editor is created, as the document editor
+ * does, not set afterwards: the Markdown parser may give a list item that
+ * does not start with a paragraph (a code fence or a quote right after the
+ * list marker). Created with it, the editor shows it as it is; set
+ * afterwards, the change is checked against the schema in the same step as
+ * the heading ids are added, and throws.
+ */
 const ReadOnlyEditor = ({
   content,
   markdown,
@@ -31,16 +92,12 @@ const ReadOnlyEditor = ({
   markdown: boolean;
 }) => {
   const editorRef = useTiptap({
-    content: '',
+    content: content || '',
     contentType: markdown ? 'markdown' : 'html',
     editable: false,
     baseUrl: window.__BASENAME__ || '',
     immediatelyRender: true,
   });
-  useEffect(() => {
-    editorRef.setContent(content || '');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [content, editorRef.editor]);
   return <Editor editor={editorRef.editor} />;
 };
 
@@ -76,17 +133,7 @@ const VersionDiff = ({
   if (reason) {
     return (
       <>
-        <Box
-          sx={{
-            mb: 2,
-            px: 1.5,
-            py: 1,
-            borderRadius: 1,
-            fontSize: 12,
-            color: 'warning.main',
-            bgcolor: 'action.hover',
-          }}
-        >
+        <Box sx={noticeSx}>
           {reason}，下面只显示{newTitle || '这个版本'}
         </Box>
         <VersionContent content={newContent} contentType={newContentType} />
@@ -106,11 +153,13 @@ const VersionDiff = ({
     );
   }
   return (
-    <EditorDiff
-      oldHtml={oldContent}
-      newHtml={newContent}
-      baseUrl={window.__BASENAME__ || ''}
-    />
+    <FallbackToSource key={`${oldContent}\n${newContent}`} source={newContent}>
+      <EditorDiff
+        oldHtml={oldContent}
+        newHtml={newContent}
+        baseUrl={window.__BASENAME__ || ''}
+      />
+    </FallbackToSource>
   );
 };
 

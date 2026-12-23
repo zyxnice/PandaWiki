@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -94,6 +95,74 @@ func TestIntegrationChatBlockWords(t *testing.T) {
 	env.must(err)
 	b, _ := json.Marshal(found)
 	env.assertHas("search with a block word", string(b), mk(env.tag, "D0", "title"))
+}
+
+// A question that is not answered because of its words is not sent to the
+// model with the next question of the conversation either, nor used to
+// rewrite that one.
+func TestIntegrationChatBlockedQuestionNotInHistory(t *testing.T) {
+	env := newAccessEnv(t)
+	kb := env.k0.ID
+	t.Cleanup(func() { env.db.Where("kb_id = ?", kb).Delete(&domain.Setting{}) })
+	var id, nonce string
+	ask := func(text string) []domain.SSEEvent {
+		t.Helper()
+		events := env.chat(&domain.ChatRequest{KBID: kb, AppType: domain.AppTypeWeb, Message: text, RemoteIP: "203.0.113.7", ConversationID: id, Nonce: nonce})
+		if id == "" {
+			id, nonce = eventOf(events, "conversation_id"), eventOf(events, "nonce")
+		}
+		return events
+	}
+	sent := func(text string, has, lacks []string) {
+		t.Helper()
+		if events := ask(text); !hasType(events, "done") {
+			t.Fatalf("%q is not answered: %s", text, eventsJSON(events))
+		}
+		for what, got := range map[string]string{"model": env.llm.last(), "retrieval": env.rag.lastAsked()} {
+			for _, s := range has {
+				if !strings.Contains(got, s) {
+					t.Errorf("%q: the %s request lacks %q: %s", text, what, s, got)
+				}
+			}
+			for _, s := range lacks {
+				if strings.Contains(got, s) {
+					t.Errorf("%q: the %s request has %q: %s", text, what, s, got)
+				}
+			}
+		}
+	}
+
+	env.must(env.words.SaveBlockWords(env.ctx, kb, []string{"禁用词"}))
+	calls := env.llm.count()
+	if events := ask("禁用词怎么做"); !hasType(events, "error") || env.llm.count() != calls {
+		t.Fatalf("question with a block word: %s", eventsJSON(events))
+	}
+	refused := []string{"禁用词", "怎么做", "敏感词"}
+	sent("请回答我上一个问题", []string{"请回答我上一个问题"}, refused)
+
+	// the other questions and answers of the conversation stay
+	env.llm.answer("甲方案的回答")
+	sent("甲方案是什么", []string{"请回答我上一个问题", "甲方案是什么"}, refused)
+	sent("再说一遍", []string{"甲方案是什么", "甲方案的回答", "再说一遍"}, refused)
+
+	// a refused question of another tab, saved after this one: this one is
+	// answered
+	env.must(env.db.Create(&domain.ConversationMessage{ID: uuid.NewString(), ConversationID: id, KBID: kb, AppID: "-", Role: "user", Content: "另一个禁用词问题", CreatedAt: time.Now().Add(time.Hour)}).Error)
+	sent("这一个问题", []string{"这一个问题"}, append([]string{"另一个"}, refused...))
+	if got := env.rag.lastAsked(); !strings.HasSuffix(got, "[question] 这一个问题") {
+		t.Errorf("question looked up: %s", got)
+	}
+
+	// the current list decides, also for a question answered before the
+	// word was added: neither it nor its answer is sent
+	env.must(env.words.SaveBlockWords(env.ctx, kb, []string{"甲方案是"}))
+	sent("继续", []string{"请回答我上一个问题", "禁用词怎么做"}, []string{"甲方案是什么"})
+	var question domain.ConversationMessage
+	env.must(env.db.Where("conversation_id = ? AND content = ?", id, "甲方案是什么").First(&question).Error)
+	env.must(env.db.Model(&domain.ConversationMessage{}).Where("parent_id = ?", question.ID).Update("content", "只在这个回答里").Error)
+	sent("还有呢", []string{"继续"}, []string{"甲方案是什么", "只在这个回答里"})
+	env.must(env.words.SaveBlockWords(env.ctx, kb, nil))
+	sent("最后一个", []string{"甲方案是什么", "只在这个回答里"}, nil)
 }
 
 func TestIntegrationChatPrompt(t *testing.T) {

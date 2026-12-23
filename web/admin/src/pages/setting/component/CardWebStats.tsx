@@ -84,7 +84,8 @@ const CardWebStats = ({ data, id, refresh }: CardWebStatsProps) => {
           />
         </FormItem>
         <Box sx={{ fontSize: 12, lineHeight: '20px', color: 'text.tertiary' }}>
-          展示后，前台文档页会显示这篇文档的累计浏览次数，能打开文档的人都看得到。每打开一次计一次，同一个人重复打开也重复计；以前的次数在每天零点后入账，今天的实时计入。
+          展示后，前台文档页会显示这篇文档的累计浏览次数，能打开文档的人都看得到。每打开一次计一次，同一个人重复打开也重复计；以前的次数在每天零点后入账，今天的约每分钟更新一次；一篇文档当天超过
+          2 万次时先显示 2 万次，零点后按实际次数入账。
         </Box>
       </VersionMask>
     </SettingCardItem>

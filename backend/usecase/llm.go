@@ -61,13 +61,15 @@ func NewLLMUsecase(config *config.Config, rag rag.RAGService, conversationRepo *
 // BuildConversationMessageWithRAG builds the prompt for the last question of
 // the conversation within scope (the asker's documents and earlier
 // answers). It returns the messages, the documents in the prompt and the
-// sources to record with the answer.
+// sources to record with the answer. Earlier questions with a word of
+// wordFilter (nil: no words) are left out with their answers.
 func (u *LLMUsecase) BuildConversationMessageWithRAG(
 	ctx context.Context,
 	conversationID string,
 	kbID string,
 	scope *AnswerScope,
 	systemPrompt string,
+	wordFilter *utils.DFAInstance,
 ) ([]*schema.Message, []*domain.RankedNodeChunks, *AnswerSources, error) {
 	messages := make([]*schema.Message, 0)
 	rankedNodes := make([]*domain.RankedNodeChunks, 0)
@@ -78,6 +80,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 		u.logger.Error("get conversation messages failed", log.Error(err))
 		return nil, nil, nil, errors.New("get conversation messages failed")
 	}
+	msgs = withoutBlockedQuestions(msgs, wordFilter)
 	if len(msgs) > 0 {
 		// earlier answers built from documents the asker may no longer use
 		// (or whose sources are unknown) are not fed back to the model; the
@@ -154,6 +157,40 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 		}
 	}
 	return messages, rankedNodes, sources, nil
+}
+
+// withoutBlockedQuestions drops the questions with a word of filter, and
+// their answers, from the messages of a conversation (oldest first). A
+// refused question stays in the conversation; given to the model as history
+// it would be answered with the next one. The current list decides, so a
+// question answered before its word was added is dropped as well.
+func withoutBlockedQuestions(msgs []*domain.ConversationMessage, filter *utils.DFAInstance) []*domain.ConversationMessage {
+	if filter == nil {
+		return msgs
+	}
+	kept := make([]*domain.ConversationMessage, 0, len(msgs))
+	blocked := make(map[string]bool)
+	question := ""
+	for _, msg := range msgs {
+		if msg.Role == schema.User {
+			question = msg.ID
+			blocked[question] = filter.DFA.Check(msg.Content) != nil
+			if blocked[question] {
+				continue
+			}
+		}
+		if msg.Role == schema.Assistant {
+			answered := msg.ParentID
+			if answered == "" { // of an older version: the question before it
+				answered = question
+			}
+			if blocked[answered] {
+				continue
+			}
+		}
+		kept = append(kept, msg)
+	}
+	return kept
 }
 
 // usableSystemPrompt returns the question answering prompt: given (a prompt

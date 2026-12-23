@@ -119,27 +119,25 @@ func (d *DFA) DeleteWordBatch(words []string) {
 	wg.Wait()
 }
 
-// Filter the input text and replace sensitive words
-func (d *DFA) Filter(text string) string {
-	result := []rune(text)             // 转化为rune
-	for i := 0; i < len(result); i++ { // 外层循环，遍历每个字符作为起始点
+// Mark sets masked[i] for every character of text that is part of a word:
+// of all words, also those that contain or overlap each other. masked has
+// the length of text; what is set in it stays set.
+func (d *DFA) Mark(text []rune, masked []bool) {
+	for i := range text {
 		node := d.Root
-		j := i
-		for j < len(result) { // 内层循环，尝试匹配敏感词
-			if nextNode, exists := node.Children[result[j]]; exists { // 如果当前字符在子节点中存在
-				node = nextNode // 下移
-				if node.IsEnd { // 是否为结尾，即匹配到敏感词，替换为*
-					for k := i; k <= j; k++ {
-						result[k] = '🚫'
-					}
-				}
-				j++ // next char
-			} else {
+		for j := i; j < len(text); j++ {
+			next, ok := node.Children[text[j]]
+			if !ok {
 				break
+			}
+			node = next
+			if node.IsEnd {
+				for k := i; k <= j; k++ {
+					masked[k] = true
+				}
 			}
 		}
 	}
-	return string(result)
 }
 
 // Check  if the input text contains sensitive words

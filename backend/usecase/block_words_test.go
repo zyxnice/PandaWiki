@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cloudwego/eino/schema"
+
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/utils"
 )
@@ -44,7 +46,7 @@ func TestAnswerFilterEverySplit(t *testing.T) {
 		name   string
 		words  []string
 		answer string
-		want   string // "" : only the rules below (words that overlap)
+		want   string
 	}{
 		{"no words set", nil, "敏感词照常出现", "敏感词照常出现"},
 		{"no word in it", []string{"敏感词", "很长很长的一个词"}, "敏感的词，不拦😀ab", "敏感的词，不拦😀ab"},
@@ -52,8 +54,11 @@ func TestAnswerFilterEverySplit(t *testing.T) {
 		{"at both ends", []string{"甲乙", "丙"}, "甲乙一二三丙", "🚫🚫一二三🚫"},
 		{"only part of a word at the end", []string{"甲乙丙"}, "一甲乙丙甲乙", "一🚫🚫🚫甲乙"},
 		{"half and full width", []string{"ＡＢ"}, "ABＡＢAB", "AB🚫🚫AB"},
-		{"one inside another", []string{"甲乙", "甲乙丙丁"}, "一甲乙丙丁二甲乙", ""},
-		{"overlapping", []string{"甲乙丙", "丙丁", "乙"}, "甲乙丙丁一丙丁", ""},
+		{"one inside another", []string{"甲乙", "甲乙丙丁"}, "一甲乙丙丁二甲乙", "一🚫🚫🚫🚫二🚫🚫"},
+		{"the longer one only starts", []string{"甲乙", "甲乙丙丁"}, "一甲乙丙二", "一🚫🚫丙二"},
+		{"one at the end of another", []string{"丙丁", "甲乙丙丁"}, "一甲乙丙丁二丙丁", "一🚫🚫🚫🚫二🚫🚫"},
+		{"overlapping", []string{"甲乙丙", "丙丁", "乙"}, "甲乙丙丁一丙丁", "🚫🚫🚫🚫一🚫🚫"},
+		{"a word overlapping itself", []string{"甲乙甲"}, "甲乙甲乙甲丙", "🚫🚫🚫🚫🚫丙"},
 		{"answer shorter than the longest word", []string{"一二三四五六七", "甲乙"}, "丙甲乙", "丙🚫🚫"},
 		{"line breaks", []string{"甲 乙"}, "甲\n甲 乙\n乙", "甲\n🚫🚫🚫\n乙"},
 	} {
@@ -81,7 +86,7 @@ func TestAnswerFilterEverySplit(t *testing.T) {
 					}
 				}
 				got := streamAnswer(t, tc.words, pieces)
-				if tc.want != "" && got != tc.want {
+				if got != tc.want {
 					t.Fatalf("%q: got %q, want %q", pieces, got, tc.want)
 				}
 				for _, w := range tc.words {
@@ -100,5 +105,52 @@ func TestAnswerFilterEverySplit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The messages of a conversation that are given to the model with the next
+// question.
+func TestWithoutBlockedQuestions(t *testing.T) {
+	filter := utils.NewDFAInstance([]string{"敏感词"})
+	msg := func(id string, role schema.RoleType, content, parent string) *domain.ConversationMessage {
+		return &domain.ConversationMessage{ID: id, Role: role, Content: content, ParentID: parent}
+	}
+	for _, tc := range []struct {
+		name string
+		msgs []*domain.ConversationMessage
+		want string
+	}{
+		{"question and its refusal", []*domain.ConversationMessage{
+			msg("q1", schema.User, "正常", ""), msg("a1", schema.Assistant, "回答", "q1"),
+			msg("q2", schema.User, "说说敏感词", ""), msg("a2", schema.Assistant, "拒答", "q2"),
+			msg("q3", schema.User, "上一个问题呢", ""),
+		}, "q1 a1 q3"},
+		{"answers in another order than their questions", []*domain.ConversationMessage{
+			msg("q1", schema.User, "说说敏感词", ""), msg("q2", schema.User, "正常", ""),
+			msg("a1", schema.Assistant, "拒答", "q1"), msg("a2", schema.Assistant, "回答", "q2"),
+			msg("q3", schema.User, "继续", ""),
+		}, "q2 a2 q3"},
+		{"answers stored without their question", []*domain.ConversationMessage{
+			msg("q1", schema.User, "说说敏感词", ""), msg("a1", schema.Assistant, "回答", ""),
+			msg("q2", schema.User, "正常", ""), msg("a2", schema.Assistant, "回答", ""),
+		}, "q2 a2"},
+		// the answers are masked, their questions were fine
+		{"word in an answer only", []*domain.ConversationMessage{
+			msg("a0", schema.Assistant, "敏感词", ""), msg("q1", schema.User, "正常", ""), msg("a1", schema.Assistant, "敏感词", "q1"),
+		}, "a0 q1 a1"},
+	} {
+		ids := func(msgs []*domain.ConversationMessage) string {
+			var out []string
+			for _, m := range msgs {
+				out = append(out, m.ID)
+			}
+			return strings.Join(out, " ")
+		}
+		if got := ids(withoutBlockedQuestions(tc.msgs, filter)); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+		if got := withoutBlockedQuestions(tc.msgs, nil); len(got) != len(tc.msgs) {
+			t.Errorf("%s: no words, but only %s kept", tc.name, ids(got))
+		}
 	}
 }

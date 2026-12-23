@@ -292,8 +292,8 @@ const KeywordsForm = ({ kb }: { kb: DomainKnowledgeBaseDetail }) => {
         />
       </FormItem>
       <StyledNote>
-        只作用于 AI
-        问答：提问包含这些词时不回答，回答中出现时逐字替换为“🚫”。不过滤搜索、评论和文档内容。
+        只作用于 AI 问答：提问包含这些词时不回答，也不会随后面的追问发给
+        AI；回答中出现时逐字替换为“🚫”。不过滤搜索、评论和文档内容。
         按原文匹配，区分大小写和全角、半角，需要时请都加上。
       </StyledNote>
       <StyledNote>

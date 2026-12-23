@@ -116,7 +116,7 @@ type StatRecent struct {
 	RefererHosts   map[string]int64
 	Browsers       map[string]int64
 	OS             map[string]int64
-	Truncated      bool // more visits than one scan reads: only the newest ones are in here
+	Truncated      bool // this knowledge base has more visits than one scan reads: only the newest ones are in here
 }
 
 // StatHourCount are the figures of one stored hour.

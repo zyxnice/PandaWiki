@@ -24,11 +24,12 @@ const (
 	statScanSlots  = 2
 	statRecentAge  = time.Minute
 	statHoursAge   = 5 * time.Minute
+	statFailedAge  = 5 * time.Second
 	statTopEntries = 10
 )
 
-// statScanWait is how long a request waits for a free slot (a variable for
-// the tests).
+// statScanWait is how long a request waits, for the scan of another request
+// and for a free slot together (a variable for the tests).
 var statScanWait = 10 * time.Second
 
 type statScans struct {
@@ -50,6 +51,7 @@ type statShare[T any] struct {
 type statEntry[T any] struct {
 	busy    chan struct{} // held while value is read or scanned
 	value   T             // shared by requests: never changed
+	err     error         // the scan failed
 	expires time.Time
 }
 
@@ -74,22 +76,26 @@ func (s *statShare[T]) entry(key string) *statEntry[T] {
 }
 
 // get returns the result kept for key, or scans. Requests for the same key
-// wait for the one that is scanning; if that one fails (its visitor left),
-// the next one scans itself.
+// wait for the one that is scanning. If that one fails, they get its error,
+// which is kept for statFailedAge, instead of scanning one after another;
+// if its visitor left, the next one scans itself. A request that waited
+// statScanWait gives up.
 func (s *statShare[T]) get(ctx context.Context, slots chan struct{}, key string, age time.Duration, scan func(context.Context) (T, error)) (T, error) {
 	var none T
+	wait := time.NewTimer(statScanWait)
+	defer wait.Stop()
 	e := s.entry(key)
 	select {
 	case e.busy <- struct{}{}:
 		defer func() { <-e.busy }()
+	case <-wait.C:
+		return none, domain.ErrStatBusy
 	case <-ctx.Done():
 		return none, ctx.Err()
 	}
 	if time.Now().Before(e.expires) {
-		return e.value, nil
+		return e.value, e.err
 	}
-	wait := time.NewTimer(statScanWait)
-	defer wait.Stop()
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
@@ -100,9 +106,12 @@ func (s *statShare[T]) get(ctx context.Context, slots chan struct{}, key string,
 	}
 	value, err := scan(ctx)
 	if err != nil {
+		if ctx.Err() == nil {
+			e.value, e.err, e.expires = none, err, time.Now().Add(statFailedAge)
+		}
 		return none, err
 	}
-	e.value, e.expires = value, time.Now().Add(age)
+	e.value, e.err, e.expires = value, nil, time.Now().Add(age)
 	return value, nil
 }
 

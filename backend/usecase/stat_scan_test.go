@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/log"
 )
 
 // Requests for the same figures share one scan, and its result is kept.
@@ -106,7 +108,85 @@ func TestStatShareSlots(t *testing.T) {
 	}
 }
 
-// A scan that fails is not kept: the next request scans again.
+// The requests of one page do not queue up behind a scan that does not get
+// done: each waits statScanWait at most, from when it came in, and those
+// that are let through get the error instead of scanning again.
+func TestStatShareFailedScanIsShared(t *testing.T) {
+	old := statScanWait
+	t.Cleanup(func() { statScanWait = old })
+	failed := errors.New("read failed")
+	for _, tc := range []struct {
+		name       string
+		wait, scan time.Duration
+		others     error // what the requests that did not scan get
+	}{
+		{"scan shorter than the wait", 10 * time.Second, 200 * time.Millisecond, failed},
+		{"scan longer than the wait", 100 * time.Millisecond, 400 * time.Millisecond, domain.ErrStatBusy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			statScanWait = tc.wait
+			var share statShare[int]
+			slots := make(chan struct{}, 2)
+			var scans, others atomic.Int32
+			start := time.Now()
+			var wg sync.WaitGroup
+			for range 6 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_, err := share.get(context.Background(), slots, "a", time.Minute, func(context.Context) (int, error) {
+						scans.Add(1)
+						time.Sleep(tc.scan)
+						return 0, failed
+					})
+					if errors.Is(err, tc.others) {
+						others.Add(1)
+					} else if !errors.Is(err, failed) {
+						t.Errorf("got %v", err)
+					}
+				}()
+			}
+			wg.Wait()
+			if n := scans.Load(); n != 1 {
+				t.Errorf("%d scans, want 1", n)
+			}
+			if n := others.Load(); n < 5 {
+				t.Errorf("%d requests got %v, want the 5 that did not scan", n, tc.others)
+			}
+			if took := time.Since(start); took > 2*tc.scan {
+				t.Errorf("the last request was answered after %v, one scan takes %v", took, tc.scan)
+			}
+		})
+	}
+}
+
+// Requests waiting for a slot do not add up their waiting times either.
+func TestStatShareBusyTogether(t *testing.T) {
+	old := statScanWait
+	t.Cleanup(func() { statScanWait = old })
+	statScanWait = 200 * time.Millisecond
+	var share statShare[int]
+	slots := make(chan struct{}, 1)
+	slots <- struct{}{}
+	start := time.Now()
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := share.get(context.Background(), slots, "a", time.Minute, func(context.Context) (int, error) { return 1, nil }); !errors.Is(err, domain.ErrStatBusy) {
+				t.Errorf("got %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if took := time.Since(start); took > 2*statScanWait {
+		t.Errorf("the last request was answered after %v, each waits %v", took, statScanWait)
+	}
+}
+
+// A failed scan is only kept for a moment, and not at all when it failed
+// because its visitor left.
 func TestStatShareFailedScan(t *testing.T) {
 	var share statShare[int]
 	slots := make(chan struct{}, 1)
@@ -114,8 +194,47 @@ func TestStatShareFailedScan(t *testing.T) {
 	if _, err := share.get(context.Background(), slots, "a", time.Minute, func(context.Context) (int, error) { return 0, failed }); !errors.Is(err, failed) {
 		t.Fatal(err)
 	}
-	if v, err := share.get(context.Background(), slots, "a", time.Minute, func(context.Context) (int, error) { return 7, nil }); err != nil || v != 7 {
-		t.Fatalf("%d %v", v, err)
+	works := func(context.Context) (int, error) { return 7, nil }
+	if _, err := share.get(context.Background(), slots, "a", time.Minute, works); !errors.Is(err, failed) {
+		t.Fatalf("right after the failure: %v", err)
+	}
+	if left := time.Until(share.entries["a"].expires); left <= 0 || left > 5*time.Second {
+		t.Fatalf("the failure is kept for %v", left)
+	}
+	share.entries["a"].expires = time.Now()
+	if v, err := share.get(context.Background(), slots, "a", time.Minute, works); err != nil || v != 7 {
+		t.Fatalf("scanned again: %d %v", v, err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, err := share.get(ctx, slots, "b", time.Minute, func(ctx context.Context) (int, error) {
+		cancel()
+		return 0, ctx.Err()
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if v, err := share.get(context.Background(), slots, "b", time.Minute, works); err != nil || v != 7 {
+		t.Fatalf("after the visitor of the scan left: %d %v", v, err)
+	}
+}
+
+// Opening documents counts the visits of two of them at once, not more; the
+// next one opens without the number.
+func TestPageViewsSlots(t *testing.T) {
+	old := statScanWait
+	t.Cleanup(func() { statScanWait = old })
+	statScanWait = 20 * time.Millisecond
+	// without a repository: counting would panic
+	u := NewNodeUsecase(nil, nil, nil, nil, nil, nil, nil, nil, &log.Logger{Logger: slog.Default()}, nil, nil, nil, nil, nil)
+	for range 2 {
+		select {
+		case u.viewSlots <- struct{}{}:
+		default:
+			t.Fatal("less than two slots")
+		}
+	}
+	if views := u.pageViews(context.Background(), "kb", "doc"); views != 0 {
+		t.Fatalf("%d page views", views)
 	}
 }
 

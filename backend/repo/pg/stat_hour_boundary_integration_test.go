@@ -32,7 +32,7 @@ func TestIntegrationStatHourBoundaries(t *testing.T) {
 	for _, zone := range zones {
 		// 11:00 local time in the zone; the window under test is [10:00, 11:00).
 		h := time.Date(2026, 3, 10, 11, 0, 0, 0, zone)
-		kbID := uuid.NewString()
+		kbID, otherKB := uuid.NewString(), uuid.NewString()
 		web := &domain.App{ID: uuid.NewString(), KBID: kbID, Name: "web", Type: domain.AppTypeWeb}
 		must(t, e.db.WithContext(ctx).Create(web).Error)
 		n := func(name string) string { return e.id(zone.String() + "-" + name) }
@@ -51,6 +51,9 @@ func TestIntegrationStatHourBoundaries(t *testing.T) {
 			must(t, stats.CreateStatPage(ctx, &domain.StatPage{KBID: kbID, NodeID: r.node, SessionID: fmt.Sprint(i), Scene: domain.StatPageSceneNodeDetail,
 				IP: fmt.Sprintf("10.1.1.%d", i), BrowserName: r.node, BrowserOS: r.node, RefererHost: r.node, CreatedAt: r.at}))
 			must(t, convs.CreateConversation(ctx, &domain.Conversation{ID: uuid.NewString(), Nonce: "n", KBID: kbID, AppID: web.ID, Subject: r.node, CreatedAt: r.at}))
+			must(t, e.db.WithContext(ctx).Create(&domain.Node{ID: r.node, KBID: kbID, Name: r.node, Type: domain.NodeTypeDocument, CreatedAt: h, UpdatedAt: h, EditTime: h}).Error)
+			// reported by another knowledge base: never a view of this document
+			must(t, stats.CreateStatPage(ctx, &domain.StatPage{KBID: otherKB, NodeID: r.node, Scene: domain.StatPageSceneNodeDetail, CreatedAt: r.at}))
 		}
 		_, _ = e.cache.HIncrBy(ctx, "geo:"+kbID+":"+h.Add(-time.Hour).Format("2006-01-02-15"), "杭州", 3).Result()
 		inLastHour := map[string]int64{n("first"): 1, n("last"): 1}
@@ -167,8 +170,8 @@ func TestIntegrationStatHourBoundaries(t *testing.T) {
 			t.Fatalf("%s: %d old hour rows left, want 1", zone, left)
 		}
 
-		for _, m := range []any{&domain.StatPage{}, &domain.Conversation{}, &domain.StatPageHour{}, &domain.App{}} {
-			must(t, e.db.WithContext(ctx).Where("kb_id = ?", kbID).Delete(m).Error)
+		for _, m := range []any{&domain.StatPage{}, &domain.Conversation{}, &domain.StatPageHour{}, &domain.App{}, &domain.Node{}} {
+			must(t, e.db.WithContext(ctx).Where("kb_id IN ?", []string{kbID, otherKB}).Delete(m).Error)
 		}
 	}
 }

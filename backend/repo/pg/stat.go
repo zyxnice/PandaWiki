@@ -82,7 +82,8 @@ func (r *StatRepository) RemoveOldData(ctx context.Context) error {
 	return nil
 }
 
-// GetYesterdayPVByNode 获取昨天的PV数据，按node_id分组
+// GetYesterdayPVByNode 获取昨天的PV数据，按node_id分组。node_id 和 kb_id 都来自访客上报，
+// 只计入文档所属知识库的访问，与 GetNodeStatsByNodeId 当天的口径一致
 func (r *StatRepository) GetYesterdayPVByNode(ctx context.Context) (map[string]int64, error) {
 	type PVResult struct {
 		NodeID string
@@ -91,11 +92,11 @@ func (r *StatRepository) GetYesterdayPVByNode(ctx context.Context) (map[string]i
 
 	var results []PVResult
 	if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
-		Where("created_at < ?", utils.GetTimeHourOffset(0)).
-		Where("created_at >= ?", utils.GetTimeHourOffset(-24)).
-		Where("node_id != ?", "").
-		Group("node_id").
-		Select("node_id, COUNT(*) as count").
+		Joins("JOIN nodes ON nodes.id = stat_pages.node_id AND nodes.kb_id = stat_pages.kb_id").
+		Where("stat_pages.created_at < ?", utils.GetTimeHourOffset(0)).
+		Where("stat_pages.created_at >= ?", utils.GetTimeHourOffset(-24)).
+		Group("stat_pages.node_id").
+		Select("stat_pages.node_id, COUNT(*) as count").
 		Find(&results).Error; err != nil {
 		return nil, err
 	}

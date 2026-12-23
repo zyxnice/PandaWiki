@@ -23,12 +23,14 @@ const (
 	statMaxPagesPerHour = 1000
 )
 
-// Ids of stat_pages one scan reads at most, newest first, and per statement
-// (variables for the tests).
+// Ids of stat_pages one scan reads at most, newest first and of all
+// knowledge bases, and per statement (variables for the tests).
 var (
 	statMaxVisits    int64 = 300000
 	statVisitSegment int64 = 20000
 )
+
+const statVisitColumns = "node_id, session_id, scene, ip, browser_name, browser_os, referer_host, created_at"
 
 type statVisit struct {
 	NodeID      string
@@ -38,6 +40,7 @@ type statVisit struct {
 	BrowserName string
 	BrowserOS   string
 	RefererHost string
+	CreatedAt   time.Time
 }
 
 // addCount adds n to counts[key]; once there are limit different keys, new
@@ -71,19 +74,12 @@ func (r *StatRepository) SumRecentVisits(ctx context.Context, kbID string) (*dom
 		return sum, nil
 	}
 	ips, sessions := make(map[string]struct{}), make(map[string]struct{})
-	before := *ids.MinID - 1 // no visit at or below this id is read
-	stop := max(before, *ids.MaxID-statMaxVisits)
-	for upTo := *ids.MaxID; upTo > stop; upTo -= statVisitSegment {
-		var visits []statVisit
-		if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
-			Select("node_id, session_id, scene, ip, browser_name, browser_os, referer_host").
-			Where("id > ? AND id <= ?", max(stop, upTo-statVisitSegment), upTo).
-			Where("kb_id = ? AND created_at >= ?", kbID, since).
-			Find(&visits).Error; err != nil {
-			return nil, err
-		}
+	add := func(visits []statVisit) {
 		for i := range visits {
 			v := &visits[i]
+			if v.CreatedAt.Before(since) {
+				continue
+			}
 			sum.PageVisitCount++
 			ips[v.IP] = struct{}{}
 			sessions[v.SessionID] = struct{}{}
@@ -101,7 +97,19 @@ func (r *StatRepository) SumRecentVisits(ctx context.Context, kbID string) (*dom
 			}
 		}
 	}
-	sum.IPCount, sum.SessionCount = int64(len(ips)), int64(len(sessions))
+	before := *ids.MinID - 1 // no visit at or below this id is read
+	stop := max(before, *ids.MaxID-statMaxVisits)
+	for upTo := *ids.MaxID; upTo > stop; upTo -= statVisitSegment {
+		var visits []statVisit
+		if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
+			Select(statVisitColumns).
+			Where("id > ? AND id <= ?", max(stop, upTo-statVisitSegment), upTo).
+			Where("kb_id = ? AND created_at >= ?", kbID, since).
+			Find(&visits).Error; err != nil {
+			return nil, err
+		}
+		add(visits)
+	}
 	if stop > before {
 		// were visits of the period left out?
 		var at []time.Time
@@ -110,8 +118,23 @@ func (r *StatRepository) SumRecentVisits(ctx context.Context, kbID string) (*dom
 			Pluck("created_at", &at).Error; err != nil {
 			return nil, err
 		}
-		sum.Truncated = len(at) == 1 && !at[0].Before(since)
+		if len(at) == 1 && !at[0].Before(since) {
+			// mostly of other knowledge bases, maybe: read the ones of this
+			// one, by its index, unless there are too many of them too
+			var visits []statVisit
+			if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
+				Select(statVisitColumns).
+				Where("kb_id = ? AND id <= ?", kbID, stop).
+				Limit(int(statVisitSegment) + 1).
+				Find(&visits).Error; err != nil {
+				return nil, err
+			}
+			if sum.Truncated = len(visits) > int(statVisitSegment); !sum.Truncated {
+				add(visits)
+			}
+		}
 	}
+	sum.IPCount, sum.SessionCount = int64(len(ips)), int64(len(sessions))
 	return sum, nil
 }
 

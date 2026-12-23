@@ -160,6 +160,15 @@ type fakeRAG struct {
 	only map[string]bool
 	// groups: doc id -> answerable groups written to the index directly
 	groups map[string][]int
+	// asked: the question and the history (used to rewrite it) of the last
+	// query
+	asked string
+}
+
+func (f *fakeRAG) lastAsked() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asked
 }
 
 // retrieveOnly limits retrieval to the given node ids (none: everything).
@@ -179,6 +188,11 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 	f.mu.Lock()
 	chunks := f.docs[req.DatasetID]
 	only := f.only
+	var asked strings.Builder
+	for _, m := range req.HistoryMsgs {
+		fmt.Fprintf(&asked, "[%s] %s\n", m.Role, m.Content)
+	}
+	f.asked = asked.String() + "[question] " + req.Query
 	f.mu.Unlock()
 	var out []*domain.NodeContentChunk
 	for _, c := range chunks {

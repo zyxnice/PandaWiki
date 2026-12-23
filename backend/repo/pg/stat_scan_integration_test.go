@@ -19,14 +19,14 @@ import (
 func TestIntegrationStatVisitScan(t *testing.T) {
 	e := newITEnv(t)
 	stats := NewStatRepository(e.db, e.cache)
-	kb, other := "kb-visits-"+uuid.NewString(), "kb-visits-"+uuid.NewString()
+	kb, other, small, none := "kb-visits-"+uuid.NewString(), "kb-visits-"+uuid.NewString(), "kb-visits-"+uuid.NewString(), "kb-visits-"+uuid.NewString()
 	oldMax, oldSegment := statMaxVisits, statVisitSegment
 	// far in the future: visits other tests left behind are too old
 	now := time.Date(2040, 5, 1, 10, 30, 0, 0, time.UTC)
 	utils.Now = func() time.Time { return now }
 	t.Cleanup(func() {
 		statMaxVisits, statVisitSegment, utils.Now = oldMax, oldSegment, time.Now
-		e.db.Where("kb_id IN ?", []string{kb, other}).Delete(&domain.StatPage{})
+		e.db.Where("kb_id IN ?", []string{kb, other, small}).Delete(&domain.StatPage{})
 	})
 	insert := func(n int, kbID string, at time.Time) {
 		t.Helper()
@@ -69,6 +69,66 @@ func TestIntegrationStatVisitScan(t *testing.T) {
 	statMaxVisits = 27
 	if got := mustRet[*domain.StatRecent](t)(stats.SumRecentVisits(e.ctx, kb)); got.PageVisitCount != 22 || got.Truncated {
 		t.Fatalf("scan that covers the period: %+v", got)
+	}
+
+	// the visits before the newest ones belong to a knowledge base with few
+	// visits: all of them are counted, whatever the others have
+	statMaxVisits = 10
+	insert(4, small, now.Add(-3*time.Hour))
+	insert(12, other, now)
+	if got := mustRet[*domain.StatRecent](t)(stats.SumRecentVisits(e.ctx, small)); got.PageVisitCount != 4 || got.SessionCount != 4 || got.Pages["doc-0"] != 2 || got.Truncated {
+		t.Fatalf("few visits before the newest ones of all: %+v", got)
+	}
+	// one more than is read this way
+	insert(1, small, now.Add(-3*time.Hour))
+	insert(12, other, now)
+	if got := mustRet[*domain.StatRecent](t)(stats.SumRecentVisits(e.ctx, small)); got.PageVisitCount != 0 || !got.Truncated {
+		t.Fatalf("too many visits before the newest ones of all: %+v", got)
+	}
+	// a knowledge base without visits
+	if got := mustRet[*domain.StatRecent](t)(stats.SumRecentVisits(e.ctx, none)); got.PageVisitCount != 0 || got.Truncated {
+		t.Fatalf("no visits among many: %+v", got)
+	}
+}
+
+// Opening a document reads a limited number of its visits: the newest ones,
+// so that those of yesterday do not hide today's.
+func TestIntegrationNodeStatsLimited(t *testing.T) {
+	e := newITEnv(t)
+	stats, nodes := NewStatRepository(e.db, e.cache), NewNodeRepository(e.db, e.logger)
+	kb, doc := "kb-views-"+uuid.NewString(), uuid.NewString()
+	old := nodeMaxVisits
+	now := time.Date(2040, 6, 1, 10, 30, 0, 0, time.UTC)
+	utils.Now = func() time.Time { return now }
+	t.Cleanup(func() {
+		nodeMaxVisits, utils.Now = old, time.Now
+		e.db.Where("kb_id = ?", kb).Delete(&domain.StatPage{})
+		e.db.Where("node_id = ?", doc).Delete(&domain.NodeStats{})
+	})
+	visits := func(n int, at time.Time) {
+		t.Helper()
+		for range n {
+			must(t, stats.CreateStatPage(e.ctx, &domain.StatPage{KBID: kb, NodeID: doc, Scene: domain.StatPageSceneNodeDetail, CreatedAt: at}))
+		}
+	}
+	views := func() int64 {
+		t.Helper()
+		return mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(e.ctx, kb, doc)).PV
+	}
+	must(t, stats.UpsertNodeStats(e.ctx, doc, 100))
+	visits(6, now.Add(-11*time.Hour)) // yesterday
+	visits(3, now)
+	nodeMaxVisits = 5
+	if got := views(); got != 103 {
+		t.Fatalf("%d page views, want 103", got)
+	}
+	visits(4, now)
+	if got := views(); got != 105 {
+		t.Fatalf("%d page views, want 100 and the limit of today's", got)
+	}
+	nodeMaxVisits = old
+	if got := views(); got != 107 {
+		t.Fatalf("%d page views, want 107", got)
 	}
 }
 

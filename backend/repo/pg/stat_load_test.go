@@ -2,7 +2,8 @@
 
 // Cost of the 7/30/90-day statistics on MySQL: one busy knowledge base
 // (90 days of hourly rows, each with PW_STAT_DOCS documents, plus
-// PW_STAT_RAW page visits in the last 24 hours) among PW_STAT_KBS others,
+// PW_STAT_RAW page visits in the last 24 hours, a third of them of one
+// document) among PW_STAT_KBS others,
 // inserted hour by hour like the consumer writes them (several hundred
 // thousand hourly rows by default). It prints the time of the first and of
 // a repeated run of everything the page asks for, and the plan of every
@@ -87,15 +88,23 @@ func seedStatLoad(t *testing.T, db *pg.DB, kbs, docs, raw int) {
 			if done%3 == 2 {
 				kb = fmt.Sprintf("load-stat-%04d", rnd.Intn(kbs))
 			}
+			doc := rnd.Intn(2000)
+			if done%3 == 0 {
+				doc = 1
+			}
 			at := hour0.Add(-24 * time.Hour).Add(time.Duration(float64(24*time.Hour) * float64(done) / float64(total)))
 			rows = append(rows, "(?,?,?,?,?,?,?,?,?,?,?,?)")
-			args = append(args, kb, fmt.Sprintf("%s%04d", docPrefix, rnd.Intn(2000)), rnd.Intn(500), fmt.Sprintf("session-%06d", rnd.Intn(8000)), 2,
+			args = append(args, kb, fmt.Sprintf("%s%04d", docPrefix, doc), rnd.Intn(500), fmt.Sprintf("session-%06d", rnd.Intn(8000)), 2,
 				fmt.Sprintf("10.%d.%d.%d", rnd.Intn(4), rnd.Intn(30), rnd.Intn(250)), "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
 				fmt.Sprintf("browser%04d", rnd.Intn(15)), fmt.Sprintf("os%04d", rnd.Intn(12)), "https://host0001.example.com/some/page", fmt.Sprintf("host%04d", rnd.Intn(50)), at)
 			done++
 		}
 		exec(insertPages+strings.Join(rows, ","), args...)
 	}
+	for i := range 2000 {
+		exec("INSERT INTO nodes (id, kb_id, type, name, content, meta, permissions, rag_info) VALUES (?, ?, 2, 'n', ?, '{}', '{}', '{}')", fmt.Sprintf("%s%04d", docPrefix, i), statLoadKB, strings.Repeat("内容", 2000))
+	}
+	exec("ANALYZE TABLE nodes")
 	exec("ANALYZE TABLE stat_page_hours")
 	exec("ANALYZE TABLE stat_pages")
 	t.Logf("seeded in %v", time.Since(start).Round(time.Second))
@@ -126,7 +135,7 @@ func TestMeasureMySQLStat(t *testing.T) {
 	}
 	if os.Getenv("PW_STAT_KEEP") == "" {
 		t.Cleanup(func() {
-			for _, table := range []string{"stat_page_hours", "stat_pages"} {
+			for _, table := range []string{"stat_page_hours", "stat_pages", "nodes"} {
 				for {
 					res := db.Exec("DELETE FROM " + table + " WHERE kb_id LIKE 'load-stat-%' LIMIT 5000")
 					if res.Error != nil || res.RowsAffected == 0 {
@@ -163,6 +172,7 @@ func TestMeasureMySQLStat(t *testing.T) {
 		_, err := nodes.GetNodeStatsByNodeId(ctx, statLoadKB, "0198f3b2-7c1e-7a55-9d10-000000000001")
 		return err
 	})
+	run("page views of yesterday, all documents", func() error { _, err := stats.GetYesterdayPVByNode(ctx); return err })
 	run("conversations", func() error { _, err := convs.GetConversationDistribution(ctx, statLoadKB); return err })
 	for _, kb := range []string{statLoadKB, "load-stat-0001"} {
 		for _, day := range []int64{7, 30, 90} {
@@ -190,12 +200,31 @@ func TestMeasureMySQLStat(t *testing.T) {
 			t.Logf("%-42s type=%s key=%s key_len=%s rows=%d filtered=%.0f %s", name, p.Type, p.Key, p.KeyLen, p.Rows, p.Filtered, p.Extra)
 		}
 	}
+	// the newest visits of all knowledge bases do not reach back to the
+	// first ones of one with few visits
+	old := statMaxVisits
+	statMaxVisits = (ids.MaxID - ids.MinID) / 2
+	for _, kb := range []string{statLoadKB, "load-stat-0001"} {
+		sum, err := stats.SumRecentVisits(ctx, kb)
+		must(t, err)
+		run("last 24 hours, limited, "+kb, func() error { _, err := stats.SumRecentVisits(ctx, kb); return err })
+		t.Logf("%s: %d visits, truncated %v", kb, sum.PageVisitCount, sum.Truncated)
+	}
+	statMaxVisits = old
+
 	since := utils.GetTimeHourOffset(-24)
+	for _, kb := range []string{statLoadKB, "load-stat-0001"} {
+		explain("visits before the newest, "+kb, "SELECT node_id, session_id, scene, ip, browser_name, browser_os, referer_host, created_at FROM stat_pages WHERE kb_id = ? AND id <= ? LIMIT 20001",
+			kb, (ids.MinID+ids.MaxID)/2)
+	}
+	explain("page views of yesterday", "SELECT stat_pages.node_id, COUNT(*) AS count FROM stat_pages JOIN nodes ON nodes.id = stat_pages.node_id AND nodes.kb_id = stat_pages.kb_id WHERE stat_pages.created_at < ? AND stat_pages.created_at >= ? GROUP BY stat_pages.node_id",
+		since.Add(24*time.Hour), since)
 	explain("id range", "SELECT MIN(id), MAX(id) FROM stat_pages")
 	explain("visits of one segment", "SELECT node_id, session_id, scene, ip, browser_name, browser_os, referer_host FROM stat_pages WHERE id > ? AND id <= ? AND kb_id = ? AND created_at >= ?",
 		ids.MaxID-statVisitSegment, ids.MaxID, statLoadKB, since)
 	explain("oldest visit read", "SELECT created_at FROM stat_pages WHERE id <= ? ORDER BY id DESC LIMIT 1", ids.MinID+1000)
 	explain("hourly rows of one segment", "SELECT hour, ip_count, geo_count, hot_page FROM stat_page_hours WHERE kb_id = ? AND hour >= ? AND hour < ? ORDER BY hour",
 		statLoadKB, since.Add(-statHourSegment), since)
-	explain("node page views", "SELECT COUNT(*) FROM stat_pages WHERE kb_id = ? AND node_id = ? AND created_at >= ?", statLoadKB, "0198f3b2-7c1e-7a55-9d10-000000000001", since)
+	explain("node page views", "SELECT COUNT(*) FROM (SELECT created_at FROM stat_pages WHERE kb_id = ? AND node_id = ? ORDER BY id DESC LIMIT 20000) AS newest WHERE created_at >= ?",
+		statLoadKB, "0198f3b2-7c1e-7a55-9d10-000000000001", since)
 }

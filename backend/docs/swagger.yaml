@@ -3939,6 +3939,132 @@ definitions:
       wechat_app_is_enabled:
         type: boolean
     type: object
+  v1.WecomDirectoryDepartment:
+    properties:
+      id:
+        description: 'ID: the WeCom department id (1 is the corp itself)'
+        type: integer
+      member_count:
+        description: |-
+          MemberCount: members of the department and its sub-departments, each
+          counted once, as WeCom lists them, including members not active
+          (those are not shown when picking)
+        type: integer
+      name:
+        description: 'Name: the department name ("部门 <id>" when WeCom returns none)'
+        type: string
+      parent_id:
+        description: |-
+          ParentID: the parent department; 0, or a department not in the list,
+          for a top-level department
+        type: integer
+    type: object
+  v1.WecomDirectoryMember:
+    properties:
+      added:
+        description: 'Added: already a member of this knowledge base (cannot be picked)'
+        type: boolean
+      admin:
+        description: |-
+          Admin: a system administrator, who manages every knowledge base
+          already (cannot be picked)
+        type: boolean
+      departments:
+        description: |-
+          Departments: the member's departments, each with its parents, e.g.
+          "研发中心 / 前端组" (the corp itself left out)
+        items:
+          type: string
+        type: array
+      name:
+        description: 'Name: the name in WeCom (the userid when WeCom has none)'
+        type: string
+      wecom_userid:
+        description: 'WecomUserID: the userid ("账号"), lower case'
+        type: string
+    type: object
+  v1.WecomDirectoryMembersResp:
+    properties:
+      matched:
+        description: |-
+          Matched: members of the directory that matched, including members
+          not active (not listed)
+        type: integer
+      members:
+        items:
+          $ref: '#/definitions/v1.WecomDirectoryMember'
+        type: array
+      truncated:
+        description: |-
+          Truncated: more matched than were looked at (20 for a search, 100 for
+          a department): search with a longer keyword
+        type: boolean
+    type: object
+  v1.WecomDirectoryReq:
+    properties:
+      kb_id:
+        description: 'KBID: the knowledge base (the caller has full control of it)'
+        type: string
+    required:
+    - kb_id
+    type: object
+  v1.WecomDirectoryResp:
+    properties:
+      all_in_root:
+        description: |-
+          AllInRoot: WeCom reports every member in the corp's root department
+          only; who is in which department may then be incomplete
+        type: boolean
+      departments:
+        description: |-
+          Departments: the departments of the app's visible range, parents
+          before children, siblings in WeCom order
+        items:
+          $ref: '#/definitions/v1.WecomDirectoryDepartment'
+        type: array
+      fetched_at:
+        description: 'FetchedAt: when the directory was read from WeCom (kept 10 minutes)'
+        type: string
+      member_count:
+        description: 'MemberCount: members of those departments, as WeCom lists them'
+        type: integer
+    type: object
+  v1.WecomMemberBatchInviteReq:
+    properties:
+      kb_id:
+        description: 'KBID: the knowledge base (the caller has full control of it)'
+        type: string
+      perm:
+        allOf:
+        - $ref: '#/definitions/consts.UserKBPermission'
+        description: |-
+          Perm: the permission given to all of them: full_control, doc_manage
+          or data_operate
+        enum:
+        - full_control
+        - doc_manage
+        - data_operate
+      wecom_userids:
+        description: |-
+          WecomUserIDs: 1 to 50 userids (case-insensitive; duplicates are
+          added once)
+        items:
+          type: string
+        maxItems: 50
+        minItems: 1
+        type: array
+    required:
+    - kb_id
+    - perm
+    - wecom_userids
+    type: object
+  v1.WecomMemberBatchInviteResp:
+    properties:
+      results:
+        items:
+          $ref: '#/definitions/v1.WecomMemberInviteResult'
+        type: array
+    type: object
   v1.WecomMemberInviteReq:
     properties:
       kb_id:
@@ -3977,6 +4103,21 @@ definitions:
         type: string
       wecom_userid:
         description: 'WecomUserID: the member''s WeCom userid, lower case'
+        type: string
+    type: object
+  v1.WecomMemberInviteResult:
+    properties:
+      message:
+        description: 'Message: why the member was not added ("" when added)'
+        type: string
+      name:
+        description: 'Name: the name in WeCom (the userid when unknown)'
+        type: string
+      success:
+        description: 'Success: the member was added'
+        type: boolean
+      wecom_userid:
+        description: 'WecomUserID: the userid, lower case'
         type: string
     type: object
   v1.WecomMemberLookupResp:
@@ -4945,6 +5086,144 @@ paths:
       security:
       - bearerAuth: []
       summary: InviteWecomMember
+      tags:
+      - knowledge_base
+  /api/v1/knowledge_base/user/invite/wecom/batch:
+    post:
+      consumes:
+      - application/json
+      description: Add up to 50 WeCom members to a knowledge base with one permission
+        (full control of the knowledge base; WeCom login to the admin console configured).
+        One result per member; one failing does not stop the others. At most 100 members
+        per caller and minute.
+      parameters:
+      - description: knowledge base, WeCom userids and permission
+        in: body
+        name: param
+        required: true
+        schema:
+          $ref: '#/definitions/v1.WecomMemberBatchInviteReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.WecomMemberBatchInviteResp'
+              type: object
+        "429":
+          description: too many members added
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: BatchInviteWecomMembers
+      tags:
+      - knowledge_base
+  /api/v1/knowledge_base/user/invite/wecom/directory:
+    get:
+      description: Departments of the WeCom directory visible to the self-built app,
+        to pick members to add to a knowledge base (full control of the knowledge
+        base; WeCom login to the admin console configured). The directory is kept
+        10 minutes.
+      parameters:
+      - description: 'KBID: the knowledge base (the caller has full control of it)'
+        in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.WecomDirectoryResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: WecomDirectory
+      tags:
+      - knowledge_base
+  /api/v1/knowledge_base/user/invite/wecom/directory/members:
+    get:
+      description: Search the WeCom directory by name or userid, or list a department
+        with its sub-departments, to pick members to add to a knowledge base (full
+        control of the knowledge base). Returns userid, name and department names
+        only.
+      parameters:
+      - description: |-
+          DepartmentID: list the members of this department and of its
+          sub-departments, each once, by name, at most 100 (Truncated beyond;
+          with Keyword: only those matching it); 0 searches the whole directory.
+          Keyword or DepartmentID is required.
+        in: query
+        name: department_id
+        type: integer
+      - description: 'KBID: the knowledge base (the caller has full control of it)'
+        in: query
+        name: kb_id
+        required: true
+        type: string
+      - description: |-
+          Keyword: part of the name or of the userid (case-insensitive); at
+          most 64 characters are used
+        in: query
+        name: keyword
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.WecomDirectoryMembersResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: WecomDirectoryMembers
+      tags:
+      - knowledge_base
+  /api/v1/knowledge_base/user/invite/wecom/directory/refresh:
+    post:
+      consumes:
+      - application/json
+      description: Read the WeCom directory again and return its departments (full
+        control of the knowledge base). A read less than 30 seconds old is reused.
+      parameters:
+      - description: knowledge base
+        in: body
+        name: param
+        required: true
+        schema:
+          $ref: '#/definitions/v1.WecomDirectoryReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.WecomDirectoryResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: RefreshWecomDirectory
       tags:
       - knowledge_base
   /api/v1/knowledge_base/user/invite/wecom/lookup:

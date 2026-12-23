@@ -591,6 +591,7 @@ const CardKB = () => {
         open={addOpen}
         selectedIds={adminList.map(it => it.id!)}
         onCancel={() => setAddOpen(false)}
+        onChanged={getUserList}
         onOk={() => {
           getUserList();
           setAddOpen(false);

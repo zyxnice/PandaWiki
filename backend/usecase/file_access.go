@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
@@ -31,8 +32,14 @@ const (
 	// fileDeniedTTL: refusals are asked again sooner, so a picture shows up
 	// soon after its document was published or its permission given.
 	fileDeniedTTL = 2 * time.Second
-	// fileModeTTL: the modes are also dropped when this process changes one
+	// fileModeTTL: the modes are read again after this time, by the next
+	// request; what this process switches itself counts at once
 	fileModeTTL = 2 * time.Second
+	// fileModeWait: once the modes are known, requests wait no longer than
+	// this for them to be read again. Then the known ones count until the
+	// database answers, so that it cannot hold up the files of an
+	// installation where nothing is controlled.
+	fileModeWait = 100 * time.Millisecond
 	// fileDecisionLimit: decisions being computed at once. A page with many
 	// pictures must not take the whole database pool (10 connections).
 	fileDecisionLimit = 4
@@ -88,10 +95,14 @@ type FileAccessUsecase struct {
 	logger   *log.Logger
 	signer   domain.FileSigner
 
-	modeMu   sync.Mutex
-	modes    *domain.FileAccessModes
-	modesAt  time.Time
-	modesGen int
+	modeMu sync.Mutex
+	// modes: the last known ones, nil before they were read for the first
+	// time. Never changed in place.
+	modes *domain.FileAccessModes
+	// modesDue is when they are to be read again
+	modesDue time.Time
+	// modeRead is the reading under way, nil without one
+	modeRead *fileModeRead
 
 	owners     *timedCache[domain.FileOwnership]
 	verdicts   *timedCache[fileVerdict]
@@ -105,7 +116,7 @@ type FileAccessUsecase struct {
 
 func NewFileAccessUsecase(repo *pg.FileAccessRepository, nodeRepo *pg.NodeRepository, kbRepo *pg.KnowledgeBaseRepository,
 	access *ShareAccessUsecase, cache *cache.Cache, config *config.Config, logger *log.Logger) *FileAccessUsecase {
-	return &FileAccessUsecase{
+	u := &FileAccessUsecase{
 		repo:         repo,
 		nodeRepo:     nodeRepo,
 		kbRepo:       kbRepo,
@@ -121,6 +132,10 @@ func NewFileAccessUsecase(repo *pg.FileAccessRepository, nodeRepo *pg.NodeReposi
 		consoleUsers: newTimedCache[string](1000),
 		slots:        make(chan struct{}, fileDecisionLimit),
 	}
+	// known before the first request, which then does not depend on the
+	// database answering
+	u.readModes(context.Background())
+	return u
 }
 
 // FileRequester is who asks for a file.
@@ -245,46 +260,97 @@ func unknownFileMode(modes domain.FileAccessModes) domain.FileAccessMode {
 	return modes.Strictest()
 }
 
-// currentModes returns the modes in effect.
+// fileModeRead is one reading of the modes, for all requests that need them
+// meanwhile.
+type fileModeRead struct {
+	// done is closed when modes and err are set
+	done  chan struct{}
+	modes domain.FileAccessModes
+	err   error
+	// overdue is closed fileModeWait after the start
+	overdue chan struct{}
+}
+
+// currentModes returns the modes in effect: those read less than
+// fileModeTTL ago, else they are read again. While that takes long or
+// fails, the last known ones stay in effect. An error means that none are
+// known yet.
 func (u *FileAccessUsecase) currentModes(ctx context.Context) (domain.FileAccessModes, error) {
 	u.modeMu.Lock()
-	modes, fresh, gen := u.modes, time.Since(u.modesAt) < fileModeTTL, u.modesGen
-	u.modeMu.Unlock()
-	if modes != nil && fresh {
-		return *modes, nil
+	known := u.modes
+	if known != nil && time.Now().Before(u.modesDue) {
+		u.modeMu.Unlock()
+		return *known, nil
 	}
-	v, err, _ := u.flight.Do("modes|"+strconv.Itoa(gen), func() (any, error) {
+	if u.modeRead == nil {
+		u.readModes(ctx)
+	}
+	read := u.modeRead
+	u.modeMu.Unlock()
+
+	var overdue <-chan struct{}
+	if known != nil {
+		overdue = read.overdue
+	}
+	var err error
+	select {
+	case <-read.done:
+		if read.err == nil {
+			return read.modes, nil
+		}
+		err = read.err
+	case <-overdue:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if known != nil {
+		return *known, nil
+	}
+	return domain.FileAccessModes{}, err
+}
+
+// readModes starts reading the modes (modeRead). The caller holds modeMu,
+// unless nobody else knows u yet.
+func (u *FileAccessUsecase) readModes(ctx context.Context) {
+	read := &fileModeRead{done: make(chan struct{}), overdue: make(chan struct{})}
+	u.modeRead = read
+	time.AfterFunc(fileModeWait, func() { close(read.overdue) })
+	go func() {
+		defer close(read.done)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fileDecisionTimeout)
 		defer cancel()
-		loaded, err := u.repo.GetModes(ctx)
-		if err != nil {
-			return nil, err
+		read.modes, read.err = u.repo.GetModes(ctx)
+		if read.err != nil {
+			u.logger.Warn("read file access modes failed, the last known ones stay in effect", log.Error(read.err))
 		}
 		u.modeMu.Lock()
 		defer u.modeMu.Unlock()
-		// a switch made while this was read wins
-		if u.modesGen == gen {
-			u.modes, u.modesAt = &loaded, time.Now()
+		if u.modeRead != read {
+			return // a switch made meanwhile wins
 		}
-		return loaded, nil
-	})
-	if err != nil {
-		if modes != nil {
-			// keep the last known modes: with everything off, files stay
-			// available while the database is not
-			u.logger.Warn("read file access modes failed, using the last known", log.Error(err))
-			return *modes, nil
+		u.modeRead = nil
+		if read.err == nil {
+			u.modes = &read.modes
 		}
-		return domain.FileAccessModes{}, err
-	}
-	return v.(domain.FileAccessModes), nil
+		// after a failure too: not every request tries again
+		u.modesDue = time.Now().Add(fileModeTTL)
+	}()
 }
 
-func (u *FileAccessUsecase) forgetModes() {
+// modeSwitched puts a switch made by this process into effect. The modes
+// are read again as well, but that may take a while or fail.
+func (u *FileAccessUsecase) modeSwitched(kbID string, mode domain.FileAccessMode) {
 	u.modeMu.Lock()
 	defer u.modeMu.Unlock()
-	u.modesAt = time.Time{}
-	u.modesGen++
+	if u.modes != nil {
+		modes := domain.FileAccessModes{KBs: maps.Clone(u.modes.KBs), Deleted: u.modes.Deleted}
+		delete(modes.KBs, kbID)
+		if mode != domain.FileAccessOff {
+			modes.KBs[kbID] = mode
+		}
+		u.modes = &modes
+	}
+	u.modesDue, u.modeRead = time.Time{}, nil
 }
 
 // fileWork runs load for id once at a time, in one of the few slots decisions
@@ -894,7 +960,7 @@ func (u *FileAccessUsecase) SetMode(ctx context.Context, kbID string, mode domai
 	if err := u.repo.SetMode(ctx, kbID, mode, userID); err != nil {
 		return err
 	}
-	u.forgetModes()
+	u.modeSwitched(kbID, mode)
 	u.logger.Info("file access mode changed", log.String("kb_id", kbID), log.String("mode", string(mode)), log.String("user_id", userID))
 	return nil
 }

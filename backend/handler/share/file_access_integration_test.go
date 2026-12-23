@@ -5,6 +5,7 @@ package share
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -426,6 +427,93 @@ func TestIntegrationFileAccessCheckFails(t *testing.T) {
 				t.Errorf("%s: body %q", tt.mode, rec.Body)
 			}
 		}
+	}
+}
+
+// stall takes every database connection until resume is called: whoever
+// needs one waits, as when the database does not answer.
+func (env *fileEnv) stall() (resume func()) {
+	env.t.Helper()
+	sqlDB, err := env.db.DB.DB()
+	env.must(err)
+	sqlDB.SetMaxOpenConns(10) // as with MySQL; PostgreSQL sets no limit
+	held := make([]*sql.Conn, 10)
+	for i := range held {
+		held[i], err = sqlDB.Conn(env.ctx)
+		env.must(err)
+	}
+	resume = sync.OnceFunc(func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+	})
+	env.t.Cleanup(resume)
+	return resume
+}
+
+// While no knowledge base controls access, a database that does not answer
+// delays no download, not even the first ones after a start. A switch is
+// never missed for it, though: this process knows its own, and one made by
+// another process counts from the first request after the database is back.
+func TestIntegrationFileAccessDatabaseStalls(t *testing.T) {
+	env := newFileEnv(t)
+	key := env.file(env.k1)
+	quick := func(what string) {
+		t.Helper()
+		var wg sync.WaitGroup
+		for i := range 10 {
+			if i >= 5 { // five at once, then one after the other
+				wg.Wait()
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				start := time.Now()
+				rec := env.get(env.k1, "", key)
+				if took := time.Since(start); rec.Code != http.StatusOK || took > time.Second {
+					t.Errorf("%s: %d after %v", what, rec.Code, took)
+				}
+				if cc, ok := rec.Header()["Cache-Control"]; ok {
+					t.Errorf("%s: Cache-Control %q", what, cc)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	resume := env.stall()
+	quick("just started")
+	resume()
+	env.want("answers again", env.k1, "", key, true)
+	time.Sleep(3 * time.Second) // what is known is due to be read again
+	resume = env.stall()
+	quick("off")
+	resume()
+
+	// nothing was asked for a while, then another process switched
+	time.Sleep(3 * time.Second)
+	env.must(env.repo.SetMode(env.ctx, env.k1.ID, domain.FileAccessEnforce, ""))
+	env.want("switched elsewhere", env.k1, "", key, false)
+
+	// switched here right before the database stops answering
+	env.mode(env.k1, domain.FileAccessOff)
+	resume = env.stall()
+	quick("switched off")
+	resume()
+	env.mode(env.k1, domain.FileAccessEnforce)
+	key = env.file(env.k1) // one nothing is known about yet
+	resume = env.stall()
+	start := time.Now()
+	rec := env.get(env.k1, "", key)
+	// enforcing cannot decide without the database; one decision takes 10
+	// seconds at most
+	if took := time.Since(start); rec.Code != http.StatusServiceUnavailable || took > 12*time.Second {
+		t.Errorf("switched to enforce: %d after %v", rec.Code, took)
+	}
+	resume()
+	env.eventually("enforced", env.k1, "", key, false, 5*time.Second)
+	if rec := env.get(env.k1, "", key); rec.Code != http.StatusNotFound {
+		t.Errorf("the database is back: %d", rec.Code)
 	}
 }
 

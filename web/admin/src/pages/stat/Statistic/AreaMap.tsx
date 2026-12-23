@@ -4,46 +4,26 @@ import Nodata from '@/assets/images/nodata.png';
 import Card from '@/components/Card';
 import MapChart from '@/components/MapChart';
 import { ChinaProvinceSortName } from '@/constant/area';
-import { useAppSelector } from '@/store';
 import { Box, Stack } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 import { ActiveTab, TimeList } from '.';
+import { emptyText, useStat } from './useStat';
 
 const AreaMap = ({ tab }: { tab: ActiveTab }) => {
-  const { kb_id } = useAppSelector(state => state.config);
-  const [list, setList] = useState<TrendData[]>([]);
-
-  useEffect(() => {
-    if (!kb_id) return;
-    getApiV1StatGeoCount({ kb_id, day: tab }).then(res => {
-      const list = Object.entries(res as Record<string, number>)
-        .map(([key, value]) => {
-          const [country, province, city] = key.split('|');
-          return {
-            name: ChinaProvinceSortName[province] || province,
-            count: value,
-          };
-        })
-        .filter(item => !!item.name);
-
-      const provinceMap = new Map();
-      for (let i = 0; i < list.length; i++) {
-        if (!provinceMap.has(list[i].name)) {
-          provinceMap.set(list[i].name, list[i].count);
-        } else {
-          provinceMap.set(
-            list[i].name,
-            provinceMap.get(list[i].name)! + list[i].count,
-          );
-        }
-      }
-      setList(
-        Array.from(provinceMap, ([name, count]) => ({ name, count })).sort(
-          (a, b) => b.count - a.count,
-        ),
-      );
-    });
-  }, [kb_id, tab]);
+  const { data, state } = useStat(tab, getApiV1StatGeoCount);
+  const list = useMemo<TrendData[]>(() => {
+    const provinces = new Map<string, number>();
+    for (const [key, count] of Object.entries(
+      (data || {}) as Record<string, number>,
+    )) {
+      const province = key.split('|')[1];
+      const name = ChinaProvinceSortName[province] || province;
+      if (name) provinces.set(name, (provinces.get(name) || 0) + count);
+    }
+    return Array.from(provinces, ([name, count]) => ({ name, count })).sort(
+      (a, b) => b.count - a.count,
+    );
+  }, [data]);
 
   return (
     <Card
@@ -113,7 +93,7 @@ const AreaMap = ({ tab }: { tab: ActiveTab }) => {
             sx={{ height: '100%', fontSize: 12, color: 'text.disabled' }}
           >
             <img src={Nodata} width={100} />
-            暂无数据
+            {emptyText(state)}
           </Stack>
         )}
       </Card>

@@ -114,17 +114,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 		if len(historyMessages) > 0 {
 			question := historyMessages[len(historyMessages)-1].Content
 			var rewrittenQuery string
-			if systemPrompt == "" {
-				if settingPrompt, err := u.promptRepo.GetPromptContent(ctx, kbID); err != nil {
-					u.logger.Error("get prompt from settings failed", log.Error(err))
-				} else {
-					if settingPrompt != "" {
-						systemPrompt = settingPrompt
-					} else {
-						systemPrompt = domain.SystemDefaultPrompt
-					}
-				}
-			}
+			systemPrompt = u.usableSystemPrompt(ctx, kbID, systemPrompt)
 
 			template := prompt.FromMessages(schema.GoTemplate,
 				schema.SystemMessage(systemPrompt),
@@ -155,11 +145,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 			documents := domain.FormatNodeChunks(rankedNodes, kb.AccessSettings.BaseURL)
 			u.logger.Debug("documents", log.String("documents", documents))
 
-			formattedMessages, err := template.Format(ctx, map[string]any{
-				"CurrentDate": time.Now().Format("2006-01-02"),
-				"Question":    rewrittenQuery,
-				"Documents":   documents,
-			})
+			formattedMessages, err := template.Format(ctx, domain.PromptVars(time.Now().Format("2006-01-02"), rewrittenQuery, documents))
 			if err != nil {
 				u.logger.Error("format messages failed", log.Error(err))
 				return nil, nil, nil, errors.New("format messages failed")
@@ -168,6 +154,30 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 		}
 	}
 	return messages, rankedNodes, sources, nil
+}
+
+// usableSystemPrompt returns the question answering prompt: given (a prompt
+// of the bot itself), else the one saved for the knowledge base, else the
+// default. One that cannot be read or would not render (saved before it was
+// checked, or changed in the database) is logged and replaced by the
+// default, so it never fails the answer.
+func (u *LLMUsecase) usableSystemPrompt(ctx context.Context, kbID, given string) string {
+	content := given
+	if content == "" {
+		saved, err := u.promptRepo.GetPromptContent(ctx, kbID)
+		if err != nil {
+			u.logger.Error("get prompt from settings failed, using the default prompt", log.String("kb_id", kbID), log.Error(err))
+		}
+		content = saved
+	}
+	if strings.TrimSpace(content) == "" {
+		return domain.SystemDefaultPrompt
+	}
+	if err := domain.CheckSystemPrompt(content); err != nil {
+		u.logger.Error("question answering prompt is unusable, using the default prompt", log.String("kb_id", kbID), log.Error(err))
+		return domain.SystemDefaultPrompt
+	}
+	return content
 }
 
 func (u *LLMUsecase) ChatWithAgent(

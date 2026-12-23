@@ -133,6 +133,10 @@ var kbRoutes = map[string]kbRoute{
 	"GET /api/pro/v1/auth/group/list":            {req: func() any { return &authv1.AuthGroupListReq{} }},
 	"GET /api/pro/v1/auth/group/tree":            {req: func() any { return &authv1.AuthGroupTreeReq{} }},
 	"GET /api/pro/v1/auth/group/detail":          {req: func() any { return &authv1.AuthGroupDetailReq{} }},
+	"GET /api/pro/v1/block":                      {req: func() any { return &domain.BlockWordsReq{} }},
+	"POST /api/pro/v1/block":                     {req: func() any { return &domain.SaveBlockWordsReq{} }},
+	"GET /api/pro/v1/prompt":                     {req: func() any { return &domain.GetPromptReq{} }},
+	"PUT /api/pro/v1/prompt":                     {req: func() any { return &domain.UpdatePromptReq{} }},
 }
 
 // recordingAuth stands in for the auth middleware: the knowledge base check
@@ -184,6 +188,7 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewCrawlerHandler(e, base, auth, logger, &config.Config{}, nil, nil)
 	v1.NewMCPTokenHandler(e, base, logger, auth, nil)
 	v1.NewAuthGroupHandler(e, base, logger, auth, nil)
+	v1.NewQASettingHandler(e, base, logger, auth, nil)
 }
 
 // kbField is the name the handler reads the knowledge base id under, from

@@ -93,6 +93,7 @@ type accessEnv struct {
 
 	appUC  *usecase.AppUsecase
 	chatUC *usecase.ChatUsecase
+	words  *pgrepo.BlockWordRepo // the one chatUC uses
 	// nodeUC: the admin node usecase (permission edits, moves); its message
 	// queue is down, so the retrieval index is updated directly (fakeRAG)
 	nodeUC  *usecase.NodeUsecase
@@ -237,6 +238,8 @@ type fakeLLM struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	prompts []string
+	// pieces: the answer, chunk by chunk (none: "answer-<n>")
+	pieces []string
 }
 
 func newFakeLLM(t *testing.T) *fakeLLM {
@@ -256,7 +259,11 @@ func newFakeLLM(t *testing.T) *fakeLLM {
 		f.mu.Lock()
 		f.prompts = append(f.prompts, sb.String())
 		n := len(f.prompts)
+		pieces := f.pieces
 		f.mu.Unlock()
+		if len(pieces) == 0 {
+			pieces = []string{fmt.Sprintf("answer-%d", n)}
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		chunk := func(content string, finish any) {
 			b, _ := json.Marshal(map[string]any{
@@ -265,12 +272,21 @@ func newFakeLLM(t *testing.T) *fakeLLM {
 			})
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 		}
-		chunk(fmt.Sprintf("answer-%d", n), nil)
+		for _, piece := range pieces {
+			chunk(piece, nil)
+		}
 		chunk("", "stop")
 		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// answer sets the chunks every later answer is sent in.
+func (f *fakeLLM) answer(pieces ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pieces = pieces
 }
 
 func (f *fakeLLM) last() string {
@@ -531,7 +547,8 @@ func (env *accessEnv) wire() {
 	modelUC := usecase.NewModelUsecase(modelRepo, nodeRepo, nil, env.rag, logger, cfg, kbRepo, pgrepo.NewSystemSettingRepo(db, logger))
 	access := usecase.NewShareAccessUsecase(nodeRepo, authRepo, convRepo, logger)
 	env.convUC = usecase.NewConversationUsecase(convRepo, nodeRepo, cacherepo.NewGeoCache(rdb, db, logger), logger, ipRepo, authRepo, access)
-	chatUC, err := usecase.NewChatUsecase(llmUC, kbRepo, env.convUC, modelUC, appRepo, pgrepo.NewBlockWordRepo(db, logger), nodeRepo, authRepo, logger, access)
+	env.words = pgrepo.NewBlockWordRepo(db, logger)
+	chatUC, err := usecase.NewChatUsecase(llmUC, kbRepo, env.convUC, modelUC, appRepo, env.words, nodeRepo, authRepo, logger, access)
 	env.must(err)
 	env.chatUC = chatUC
 	nodeUC := usecase.NewNodeUsecase(nodeRepo, navRepo, appRepo, mqrepo.NewRAGRepository(downProducer{}), userRepo, kbRepo, llmUC, env.rag, logger, nil, modelRepo, authRepo, modelUC, access)

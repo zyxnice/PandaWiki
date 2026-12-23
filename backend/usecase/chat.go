@@ -2,7 +2,6 @@ package usecase
 
 import (
 	"context"
-	"fmt"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -49,32 +48,7 @@ func NewChatUsecase(llmUsecase *LLMUsecase, kbRepo *pg.KnowledgeBaseRepository, 
 		logger:              logger.WithModule("usecase.chat"),
 		modelkit:            modelkit,
 	}
-	if err := u.initDFA(); err != nil {
-		u.logger.Error("failed to init dfa", log.Error(err))
-		return nil, err
-	}
 	return u, nil
-}
-
-func (u *ChatUsecase) initDFA() error {
-	ctx := context.Background()
-	kbList, err := u.kbRepo.GetKnowledgeBaseList(context.Background())
-	if err != nil {
-		return fmt.Errorf("failed to get kb list: %w", err)
-	}
-	for _, kb := range kbList {
-		if kb != nil {
-			words, err := u.blockWordRepo.GetBlockWords(ctx, kb.ID)
-			if err != nil {
-				u.logger.Error("failed to get words", log.Error(err), log.String("kb_id", kb.ID))
-				return fmt.Errorf("failed to get words for kb: %w", err)
-			}
-			if len(words) > 0 {
-				utils.InitDFA(kb.ID, words)
-			}
-		}
-	}
-	return nil
 }
 
 func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan domain.SSEEvent, error) {
@@ -196,15 +170,14 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			return
 		}
 		// extra1. if user set question block words then check it
-		blockWords, err := u.blockWordRepo.GetBlockWords(ctx, req.KBID)
+		wordFilter, err := u.blockWordRepo.GetBlockWordFilter(ctx, req.KBID)
 		if err != nil {
 			u.logger.Error("failed to get question block words", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: "failed to get question block words"}
 			return
 		}
-		if len(blockWords) > 0 { // check --> filter
-			questionFilter := utils.GetDFA(req.KBID)
-			if err := questionFilter.DFA.Check(req.Message); err != nil { // exist then return err
+		if wordFilter != nil { // check --> filter
+			if err := wordFilter.DFA.Check(req.Message); err != nil { // exist then return err
 				answer := "**您的问题包含敏感词, AI 无法回答您的问题。**"
 				eventCh <- domain.SSEEvent{Type: "error", Content: answer}
 				// save ai answer and set it err
@@ -266,7 +239,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			return
 		}
 		// get words
-		onChunkAC, flushBuffer := u.CreateAcOnChunk(ctx, req.KBID, &answer, eventCh, blockWords)
+		onChunkAC, flushBuffer := u.CreateAcOnChunk(&answer, eventCh, wordFilter)
 
 		chatErr := u.llmUsecase.ChatWithAgent(ctx, chatModel, messages, &usage, onChunkAC)
 
@@ -320,15 +293,14 @@ func (u *ChatUsecase) ChatRagOnly(ctx context.Context, req *domain.ChatRagOnlyRe
 		defer u.recoverStream(ctx, eventCh, "chat_rag_only")
 
 		// extra1. if user set question block words then check it
-		blockWords, err := u.blockWordRepo.GetBlockWords(ctx, req.KBID)
+		wordFilter, err := u.blockWordRepo.GetBlockWordFilter(ctx, req.KBID)
 		if err != nil {
 			u.logger.Error("failed to get question block words", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: "failed to get question block words"}
 			return
 		}
-		if len(blockWords) > 0 { // check --> filter
-			questionFilter := utils.GetDFA(req.KBID)
-			if err := questionFilter.DFA.Check(req.Message); err != nil { // exist then return err
+		if wordFilter != nil { // check --> filter
+			if err := wordFilter.DFA.Check(req.Message); err != nil { // exist then return err
 				answer := "**您的问题包含敏感词, AI 无法回答您的问题。**"
 				eventCh <- domain.SSEEvent{Type: "error", Content: answer}
 				return
@@ -410,11 +382,16 @@ func (u *ChatUsecase) recoverStream(ctx context.Context, eventCh chan<- domain.S
 	}
 }
 
-func (u *ChatUsecase) CreateAcOnChunk(ctx context.Context, kbID string, answer *string, eventCh chan<- domain.SSEEvent, blockWords []string) (func(ctx context.Context, dataType, chunk string) error,
+// CreateAcOnChunk returns the callback that sends an answer chunk with the
+// words of filter masked, and the one that sends what is held back at the
+// end. filter is the list read when the question came in: one answer is
+// checked against one list. The last BuffSize-1 characters are held back,
+// so a word split between chunks is still found.
+func (u *ChatUsecase) CreateAcOnChunk(answer *string, eventCh chan<- domain.SSEEvent, filter *utils.DFAInstance) (func(ctx context.Context, dataType, chunk string) error,
 	func(ctx context.Context, dataType string)) {
 	var buffer strings.Builder
 	// 如果用户没有设置敏感词，不需要处理
-	if len(blockWords) == 0 {
+	if filter == nil {
 		onChunk := func(ctx context.Context, dataType, chunk string) error {
 			*answer += chunk
 			eventCh <- domain.SSEEvent{Type: dataType, Content: chunk}
@@ -422,9 +399,6 @@ func (u *ChatUsecase) CreateAcOnChunk(ctx context.Context, kbID string, answer *
 		}
 		return onChunk, nil
 	}
-
-	// get filter --> exist
-	filter := utils.GetDFA(kbID)
 
 	onChunk := func(ctx context.Context, dataType, chunk string) error {
 		buffer.WriteString(chunk)

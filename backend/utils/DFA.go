@@ -5,44 +5,30 @@ import (
 	"sync"
 )
 
-var (
-	dfaInstance map[string]*DFAInstance
-	mu          sync.RWMutex
-)
-
+// DFAInstance is a word list ready for matching.
 type DFAInstance struct {
-	DFA      *DFA
+	DFA *DFA
+	// BuffSize is the length (in characters) of the longest word: a stream
+	// has to hold back BuffSize-1 characters to catch a word split between
+	// two chunks.
 	BuffSize int
 }
 
-// GetDFA returns the singleton instance of DFA
-func GetDFA(kbID string) *DFAInstance {
-	mu.RLock()
-	defer mu.RUnlock()
-	return dfaInstance[kbID]
-}
-
-// InitDFA Initialize a new DFA. --> this func used by pro
-func InitDFA(kbID string, words []string) {
-	mu.Lock()
-	defer mu.Unlock()
-	newDFA := &DFA{
-		Root: NewTrieNode(),
-	}
-	var BuffSize int // 默认为0
+// NewDFAInstance builds the matcher of words; nil when there is none.
+func NewDFAInstance(words []string) *DFAInstance {
+	d := &DFAInstance{DFA: &DFA{Root: NewTrieNode()}}
 	for _, word := range words {
-		newDFA.AddWord(word)
-		if BuffSize < len([]rune(word)) {
-			BuffSize = len([]rune(word))
+		n := len([]rune(word))
+		if n == 0 {
+			continue // an empty word would match everywhere
 		}
+		d.DFA.AddWord(word)
+		d.BuffSize = max(d.BuffSize, n)
 	}
-	if dfaInstance == nil {
-		dfaInstance = make(map[string]*DFAInstance)
+	if d.BuffSize == 0 {
+		return nil
 	}
-	dfaInstance[kbID] = &DFAInstance{
-		DFA:      newDFA,
-		BuffSize: BuffSize,
-	}
+	return d
 }
 
 // TrieNode Define the nodes of DFA

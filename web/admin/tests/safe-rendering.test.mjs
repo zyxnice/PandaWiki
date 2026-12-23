@@ -67,11 +67,11 @@ after(async () => {
   await win?.happyDOM.close();
 });
 
-const readonly = (View, attrs, extra = {}) =>
+const render = (isEditable, View, attrs, extra = {}) =>
   renderToStaticMarkup(
     React.createElement(View, {
       ...extra,
-      editor: { isEditable: false, options: {} },
+      editor: { isEditable, options: {} },
       node: { attrs },
       updateAttributes: () => {},
       deleteNode: () => {},
@@ -79,6 +79,10 @@ const readonly = (View, attrs, extra = {}) =>
       getPos: () => 0,
     }),
   );
+const readonly = (...args) => render(false, ...args);
+const editable = (...args) => render(true, ...args);
+const FRAME_NOTICE = '不支持的内嵌地址，不会显示';
+const ATTACHMENT_NOTICE = '不支持的附件地址，不会显示';
 
 test('address check: frames only http(s), links also mailto/tel', async () => {
   const { isSafeFrameUrl, isSafeLinkUrl, withSafeUrlAttr } =
@@ -122,7 +126,9 @@ test('address check: frames only http(s), links also mailto/tel', async () => {
   assert.equal(withSafeUrlAttr(good, 'src', isSafeFrameUrl), good);
 });
 
-test('iframe node: non-http(s) iframes are dropped when parsing and saving', async () => {
+test('iframe node keeps other addresses as stored, so saving does not drop the block', async () => {
+  // old documents may hold such iframes: the editor shows a notice and the
+  // editor's user decides whether to delete it (see the view tests)
   const { IframeExtension } = await load('extension/node/Iframe.js');
   const config = IframeExtension({}).config;
   const [rule] = config.parseHTML();
@@ -131,41 +137,36 @@ test('iframe node: non-http(s) iframes are dropped when parsing and saving', asy
     el.setAttribute('src', src);
     return el;
   };
-  assert.equal(rule.getAttrs(iframe(DATA_URL)), false);
-  assert.equal(rule.getAttrs(iframe(JS_URL)), false);
-  assert.equal(
-    rule.getAttrs(iframe('https://example.com/v')).src,
-    'https://example.com/v',
-  );
-  const src = config.addAttributes().src;
-  assert.equal(src.parseHTML(iframe(DATA_URL)), null);
-  assert.deepEqual(src.renderHTML({ src: DATA_URL }), {});
-  const [, out] = config.renderHTML.call(
-    { options: { HTMLAttributes: {} } },
-    { HTMLAttributes: { src: DATA_URL, width: '100%' } },
-  );
-  assert.equal(out.src, undefined);
+  for (const src of [DATA_URL, JS_URL, 'https://example.com/v']) {
+    assert.equal(rule.getAttrs(iframe(src)).src, src);
+    const attr = config.addAttributes().src;
+    assert.equal(attr.parseHTML(iframe(src)), src);
+    assert.deepEqual(attr.renderHTML({ src }), { src });
+    const [, out] = config.renderHTML.call(
+      { options: { HTMLAttributes: {} } },
+      { HTMLAttributes: { src, width: '100%' } },
+    );
+    assert.equal(out.src, src);
+  }
 });
 
-test('iframe view renders only http(s) pages', async () => {
+test('iframe view renders only http(s) pages; other addresses: notice when editing, nothing when reading', async () => {
   const View = (await load('extension/component/Iframe/index.js')).default;
   for (const bad of [DATA_URL, JS_URL]) {
-    assert.doesNotMatch(
-      readonly(View, { src: bad, width: '100%', height: 300 }),
-      /<iframe/,
-    );
+    const attrs = { src: bad, width: '100%', height: 300 };
+    assert.equal(readonly(View, attrs), '');
+    const html = editable(View, attrs);
+    assert.ok(html.includes(FRAME_NOTICE), html);
+    assert.doesNotMatch(html, /<iframe|javascript:|data:/);
   }
-  assert.match(
-    readonly(View, {
-      src: 'https://www.example.com/v',
-      width: '100%',
-      height: 300,
-    }),
-    /<iframe[^>]+src="https:\/\/www\.example\.com\/v"/,
-  );
+  const good = { src: 'https://www.example.com/v', width: '100%', height: 300 };
+  for (const html of [readonly(View, good), editable(View, good)]) {
+    assert.match(html, /<iframe[^>]+src="https:\/\/www\.example\.com\/v"/);
+    assert.ok(!html.includes(FRAME_NOTICE));
+  }
 });
 
-test('attachment view: no preview, open or download for other addresses', async () => {
+test('attachment view: no preview, open or download for other addresses; notice when editing', async () => {
   const View = (await load('extension/component/Attachment/index.js')).default;
   const attrs = {
     title: 'a.pdf',
@@ -176,13 +177,19 @@ test('attachment view: no preview, open or download for other addresses', async 
   };
   const block = { attachmentType: 'block' };
   for (const bad of [DATA_URL, JS_URL]) {
-    assert.equal(readonly(View, { ...attrs, url: bad }, block), '');
-    assert.equal(readonly(View, { ...attrs, url: bad }), '');
+    for (const extra of [block, {}]) {
+      assert.equal(readonly(View, { ...attrs, url: bad }, extra), '');
+      const html = editable(View, { ...attrs, url: bad }, extra);
+      assert.ok(html.includes(ATTACHMENT_NOTICE), html);
+      assert.doesNotMatch(html, /<iframe|javascript:|data:/);
+    }
   }
+  const good = { ...attrs, url: '/static-file/a.pdf' };
   assert.match(
-    readonly(View, { ...attrs, url: '/static-file/a.pdf' }, block),
+    readonly(View, good, block),
     /<iframe[^>]+src="\/static-file\/a\.pdf#/,
   );
+  assert.ok(!editable(View, good, block).includes(ATTACHMENT_NOTICE));
 });
 
 test('link view drops javascript:/data: links', async () => {
@@ -200,9 +207,10 @@ test('link view drops javascript:/data: links', async () => {
   );
 });
 
-test('links and video downloads opened from script are checked too', () => {
+test('links and downloads opened from script are checked too', () => {
   // These open the address with window.open / a DOM anchor, which React's
-  // javascript: URL protection does not cover.
+  // javascript: URL protection does not cover. (Every such place in the
+  // package is listed in tests/render-sinks-tiptap.mjs.)
   assert.match(
     read('extension/node/Link/helpers/clickHandler.js'),
     /if \(link && href && isSafeLinkUrl\(href\)\) \{\s*window\.open\(href, target\);/,
@@ -210,6 +218,21 @@ test('links and video downloads opened from script are checked too', () => {
   assert.match(
     read('extension/component/Video/index.js'),
     /if \(!isSafeLinkUrl\(attrs\.src\)\) return;\s*var video = document\.createElement\('a'\);/,
+  );
+  // audio block's download button
+  assert.match(
+    read('extension/component/Audio/index.js'),
+    /if \(attrs\.src && isSafeLinkUrl\(attrs\.src\)\) \{\s*var link = document\.createElement\('a'\);\s*link\.href = attrs\.src;/,
+  );
+  // image viewer's download button
+  assert.match(
+    read('component/ImageViewer/Toolbar.js'),
+    /if \(currentSrc && isSafeLinkUrl\(currentSrc\)\) \{\s*var link = document\.createElement\('a'\);\s*link\.href = currentSrc;/,
+  );
+  // clicks on links with a download attribute inside the editor
+  assert.match(
+    read('extension/node/Link/index.js'),
+    /event\.preventDefault\(\);\s*(\/\/[^\n]*\s*)?if \(!isSafeLinkUrl\(href\)\) return true;\s*var downloadLink = document\.createElement\('a'\);/,
   );
 });
 
@@ -226,30 +249,68 @@ test('mermaid always runs in strict mode', async () => {
   assert.doesNotMatch(read('extension/component/Flow/utils.js'), /'loose'/);
 });
 
-test('mermaid output loses scripts, event handlers and unsafe links', async () => {
+test('mermaid output is cleaned with DOMPurify (SVG part)', async () => {
   const { extractSvgFromResult } = await load(
     'extension/component/Flow/utils.js',
   );
-  const svg = [
-    // (no <style>: happy-dom's parser drops what follows it inside <svg>)
-    '<svg id="m">',
-    `<a xlink:href="${JS_URL}" href="${JS_URL}"><text>A</text></a>`,
-    '<a href="https://example.com/"><text>B</text></a>',
-    `<a href="#local"><text>C</text></a>`,
-    `<a><set attributeName="href" to="${JS_URL}"></set><animate attributeName="href" values="${JS_URL}"></animate><text>D</text></a>`,
-    '<g onclick="window.__marker=1"><rect></rect></g>',
-    `<foreignObject><div><span onmouseover="window.__marker=1">E<br>F</span><a href="${DATA_URL}">G</a><iframe src="${DATA_URL}"></iframe></div></foreignObject>`,
-    '<script>window.__marker=1</script></svg>',
-  ].join('');
-  const out = extractSvgFromResult({ svg });
-  assert.doesNotMatch(
-    out,
-    /javascript:|data:|<script|<iframe|<set|<animate|\son\w+=/i,
+  const clean = svg => {
+    globalThis.window = win;
+    try {
+      return extractSvgFromResult({ svg: `<svg id="m">${svg}</svg>` });
+    } finally {
+      delete globalThis.window;
+    }
+  };
+  // Only the SVG part, one element to remove per sample, placed last: in
+  // happy-dom the HTML inside <foreignObject> (node labels) gets the SVG
+  // namespace, and its NodeIterator stops after a removal. Labels and a mixed
+  // sample are checked in a browser (tests/flow-chart-browser.test.mjs).
+  const removed = [
+    [
+      `<a xlink:href="${JS_URL}" href="${JS_URL}"><text>A</text></a>`,
+      /javascript:/,
+    ],
+    [`<a href="${DATA_URL}"><text>A</text></a>`, /data:/],
+    [`<g onclick="window.__marker=1"><rect></rect></g>`, /onclick/],
+    [
+      `<a><text>D</text><set attributeName="href" to="${JS_URL}"></set></a>`,
+      /<set/,
+    ],
+    [
+      `<a><text>D</text><animate attributeName="href" values="${JS_URL}"></animate></a>`,
+      /<animate/,
+    ],
+    [`<text>A</text><iframe src="${DATA_URL}"></iframe>`, /<iframe/],
+    [
+      `<text>A</text><image href="x" onerror="window.__marker=1"></image>`,
+      /onerror/,
+    ],
+    [`<text>A</text><script>window.__marker=1</script>`, /<script/],
+  ];
+  for (const [svg, gone] of removed) {
+    const out = clean(svg);
+    assert.doesNotMatch(out, gone, svg);
+    assert.match(out, /^<svg id="m">/, svg);
+    // inserted the way the views do (innerHTML): no handlers, no script URLs
+    const box = win.document.createElement('div');
+    box.innerHTML = out;
+    for (const el of box.querySelectorAll('*')) {
+      for (const { name, value } of el.attributes) {
+        assert.ok(!/^on/i.test(name), `${svg}: ${el.tagName} ${name}`);
+        assert.ok(!/^\s*(javascript|data):/i.test(value), `${svg}: ${name}`);
+      }
+    }
+  }
+  // what diagrams need is kept: links, text attributes (styles: browser test)
+  assert.match(
+    clean('<a href="https://example.com/" target="_blank"><text>B</text></a>'),
+    /<a href="https:\/\/example\.com\/" target="_blank"><text>B<\/text><\/a>/,
   );
-  assert.match(out, /href="https:\/\/example\.com\/"/);
-  assert.match(out, /href="#local"/);
-  assert.match(out, /E<br>F/);
-  assert.match(out, />G</);
+  assert.match(clean('<a href="#local"><text>C</text></a>'), /href="#local"/);
+  assert.match(
+    clean('<text dominant-baseline="middle" role="img">T</text>'),
+    /<text dominant-baseline="middle" role="img">T<\/text>/,
+  );
 });
 
 test('admin page: browser allows only http(s) frames and no plugins', () => {

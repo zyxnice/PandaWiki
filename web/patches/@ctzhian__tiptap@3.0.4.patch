@@ -1,16 +1,39 @@
+diff --git a/dist/component/ImageViewer/Toolbar.js b/dist/component/ImageViewer/Toolbar.js
+index 372e985cb1915ddb4f9c3ec132c488ef08dfa639..764d7ecc0ca60f62780aad6030fa9995c2b3fe90 100644
+--- a/dist/component/ImageViewer/Toolbar.js
++++ b/dist/component/ImageViewer/Toolbar.js
+@@ -9,6 +9,7 @@ import React, { useCallback, useContext, useEffect, useState } from 'react';
+ import { createPortal } from 'react-dom';
+ import { AnticlockwiseLineIcon, ClockwiseLineIcon, CloseCircleFillIcon, Download2LineIcon, FullscreenExitLineIcon, FullscreenLineIcon, ResetLeftFillIcon, SkipLeftIcon, SkipRightIcon } from "../Icons";
+ import { ImageViewerContext } from "./context";
++import { isSafeLinkUrl } from "../../util/safeUrl";
+ var iconButtonSx = {
+   color: 'white',
+   '&:hover': {
+@@ -72,7 +73,8 @@ export var CustomToolbar = function CustomToolbar() {
+     };
+   }, []);
+   var handleDownload = useCallback(function () {
+-    if (currentSrc) {
++    // 图片地址来自文档内容，用 DOM 链接打开前先检查（PandaWiki 补丁）
++    if (currentSrc && isSafeLinkUrl(currentSrc)) {
+       var link = document.createElement('a');
+       link.href = currentSrc;
+       link.download = currentSrc.split('/').pop() || 'image';
 diff --git a/dist/extension/component/Attachment/index.js b/dist/extension/component/Attachment/index.js
-index f89d43f803b00a14819bbd41352cf8ce10c1444d..ff423c3d0018ee1aef33984a1ce56ad6209d1d77 100644
+index f89d43f803b00a14819bbd41352cf8ce10c1444d..143210e8dd56135236dfe8af3f6c723ac826c766 100644
 --- a/dist/extension/component/Attachment/index.js
 +++ b/dist/extension/component/Attachment/index.js
-@@ -13,6 +13,7 @@ import { NodeViewWrapper } from "@tiptap/react";
+@@ -13,6 +13,8 @@ import { NodeViewWrapper } from "@tiptap/react";
  import React, { useCallback, useEffect, useRef, useState } from "react";
  import { AttachmentContent } from "./AttachmentContent";
  import InsertAttachment from "./Insert";
 +import { isSafeFrameUrl, withSafeUrlAttr } from "../../../util/safeUrl";
++import UnsafeUrlNotice from "../UnsafeUrlNotice";
  /**
   * 判断附件是否为 PDF 格式
   */
-@@ -34,7 +35,7 @@ var AttachmentViewWrapper = function AttachmentViewWrapper(_ref) {
+@@ -34,7 +36,7 @@ var AttachmentViewWrapper = function AttachmentViewWrapper(_ref) {
      _ref$attachmentType = _ref.attachmentType,
      attachmentType = _ref$attachmentType === void 0 ? 'icon' : _ref$attachmentType,
      getPos = _ref.getPos;
@@ -19,8 +42,47 @@ index f89d43f803b00a14819bbd41352cf8ce10c1444d..ff423c3d0018ee1aef33984a1ce56ad6
    var attachmentDisplayType = attachmentType || attrs.type || 'icon';
    var _useState = useState(''),
      _useState2 = _slicedToArray(_useState, 2),
+@@ -218,6 +220,16 @@ var AttachmentViewWrapper = function AttachmentViewWrapper(_ref) {
+     a.click();
+     a.remove();
+   }, [attrs.url, attrs.title]);
++  // 地址不允许（PandaWiki 补丁）：节点和原地址保留，只读不显示，编辑时提示
++  if (node.attrs.url && !attrs.url) {
++    if (!editor.isEditable) return null;
++    return /*#__PURE__*/React.createElement(UnsafeUrlNotice, {
++      text: "\u4E0D\u652F\u6301\u7684\u9644\u4EF6\u5730\u5740\uFF0C\u4E0D\u4F1A\u663E\u793A",
++      selected: selected,
++      deleteNode: deleteNode,
++      inline: attachmentDisplayType !== 'block'
++    });
++  }
+   if ((!attrs.url || attrs.url === 'error') && !editor.isEditable) {
+     return null;
+   }
+diff --git a/dist/extension/component/Audio/index.js b/dist/extension/component/Audio/index.js
+index c8b0acbe6f39a30d49a8c7bceedf821987be8a58..28052b941d46164bd806cddb18272ec4a3920d96 100644
+--- a/dist/extension/component/Audio/index.js
++++ b/dist/extension/component/Audio/index.js
+@@ -16,6 +16,7 @@ import { NodeViewWrapper } from '@tiptap/react';
+ import React, { useRef, useState } from "react";
+ import AudioPlayer from "./AudioPlayer";
+ import InsertAudio from "./Insert";
++import { isSafeLinkUrl } from "../../../util/safeUrl";
+ var EditAudioDialog = function EditAudioDialog(_ref) {
+   var attrs = _ref.attrs,
+     onSave = _ref.onSave,
+@@ -298,7 +299,8 @@ var AudioViewWrapper = function AudioViewWrapper(_ref5) {
+ 
+   // 处理下载
+   var handleDownload = function handleDownload() {
+-    if (attrs.src) {
++    // 地址来自文档内容，用 DOM 链接打开前先检查（PandaWiki 补丁）
++    if (attrs.src && isSafeLinkUrl(attrs.src)) {
+       var link = document.createElement('a');
+       link.href = attrs.src;
+       link.download = attrs.src.split('/').pop() || 'audio.mp3';
 diff --git a/dist/extension/component/Flow/utils.d.ts b/dist/extension/component/Flow/utils.d.ts
-index 8c1c70b18026f0d98698bec7478a530f504546dd..376afdbe72dc33aa2eb2a8e3f3a3d3f0128b195f 100644
+index 8c1c70b18026f0d98698bec7478a530f504546dd..37573022a5ac202d30b41a0eabfb7ccf37244c44 100644
 --- a/dist/extension/component/Flow/utils.d.ts
 +++ b/dist/extension/component/Flow/utils.d.ts
 @@ -16,3 +16,7 @@ export declare const generateMermaidId: (prefix?: string) => string;
@@ -28,18 +90,18 @@ index 8c1c70b18026f0d98698bec7478a530f504546dd..376afdbe72dc33aa2eb2a8e3f3a3d3f0
   */
  export declare const extractSvgFromResult: (result: any) => string;
 +/**
-+ * 去掉 mermaid 渲染结果里的脚本类元素、事件属性和不安全链接（PandaWiki 补丁）
++ * 用 DOMPurify 按流程图需要的白名单清理 mermaid 渲染结果（PandaWiki 补丁）
 + */
 +export declare const sanitizeMermaidSvg: (svg: string) => string;
 diff --git a/dist/extension/component/Flow/utils.js b/dist/extension/component/Flow/utils.js
-index c7ac08d7a7c790235c85cb7b3765b806669395eb..ce43085e82852e4369404820fe22970653a77e35 100644
+index c7ac08d7a7c790235c85cb7b3765b806669395eb..9ec628fa7de95b76c4efd1e0c8e81ac03f5a4bf9 100644
 --- a/dist/extension/component/Flow/utils.js
 +++ b/dist/extension/component/Flow/utils.js
 @@ -6,6 +6,7 @@ function _toPropertyKey(t) { var i = _toPrimitive(t, "string"); return "symbol"
  function _toPrimitive(t, r) { if ("object" != _typeof(t) || !t) return t; var e = t[Symbol.toPrimitive]; if (void 0 !== e) { var i = e.call(t, r || "default"); if ("object" != _typeof(i)) return i; throw new TypeError("@@toPrimitive must return a primitive value."); } return ("string" === r ? String : Number)(t); }
  import mermaid from 'mermaid';
  import { v4 as uuidv4 } from 'uuid';
-+import { isSafeLinkUrl } from "../../../util/safeUrl";
++import DOMPurify from 'dompurify';
  
  /**
   * 默认 mermaid 配置
@@ -72,7 +134,7 @@ index c7ac08d7a7c790235c85cb7b3765b806669395eb..ce43085e82852e4369404820fe229706
      });
      mermaid.initialize(_mergedConfig);
      globalMermaidConfig = _mergedConfig;
-@@ -65,5 +69,36 @@ export var generateMermaidId = function generateMermaidId() {
+@@ -65,5 +69,34 @@ export var generateMermaidId = function generateMermaidId() {
   * 从 mermaid 渲染结果中提取 SVG
   */
  export var extractSvgFromResult = function extractSvgFromResult(result) {
@@ -81,49 +143,48 @@ index c7ac08d7a7c790235c85cb7b3765b806669395eb..ce43085e82852e4369404820fe229706
 +};
 +
 +/**
-+ * PandaWiki 补丁：渲染结果会通过 dangerouslySetInnerHTML 插入页面，
-+ * 即使 mermaid 配置被别处改动，也要在这里去掉脚本类元素、事件属性和非 http(s)/mailto/tel 链接。
++ * PandaWiki 补丁：渲染结果会通过 dangerouslySetInnerHTML 插入页面，这里再用 DOMPurify 按白名单清理一遍
++ * （与 mermaid 依赖的是同一版本，不另装一份）。只保留：
++ * - SVG 图形和滤镜（DOMPurify 的 svg、svgFilters 白名单，本身不含 script、set、animate、foreignObject）；
++ * - 节点文字用到的少量 HTML（foreignObject 里的 div、span、p、br 和加粗、斜体等）；
++ * - 链接的 target，以及文字对齐用的 dominant-baseline、无障碍用的 role。
++ * 事件属性、iframe、object 等一律去掉；链接地址按 DOMPurify 的默认规则检查：http(s)、mailto、tel 等常见协议和站内地址保留，javascript:、data: 等去掉。
++ * 按 HTML 解析，所以节点文字里的 <br> 能正常换行，不会因为不是合法 XML 而整张图空白。
 + */
-+var BLOCKED_SVG_ELEMENTS = ['script', 'iframe', 'frame', 'object', 'embed', 'meta', 'base', 'link', 'set', 'animate', 'animatemotion', 'animatetransform', 'handler', 'listener'];
-+var URL_ATTRIBUTES = ['href', 'xlink:href', 'src', 'action', 'formaction', 'data'];
++var MERMAID_SVG_PURIFY_CONFIG = {
++  USE_PROFILES: {
++    svg: true,
++    svgFilters: true
++  },
++  ADD_TAGS: ['foreignObject', 'div', 'span', 'p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'del', 'sub', 'sup', 'code', 'small'],
++  ADD_ATTR: ['target', 'dominant-baseline', 'role'],
++  // 只有 foreignObject 里的 HTML 才算合法（DOMPurify 默认只认 MathML 的 annotation-xml）
++  HTML_INTEGRATION_POINTS: {
++    foreignobject: true
++  }
++};
++var mermaidSvgPurifier = null;
 +export var sanitizeMermaidSvg = function sanitizeMermaidSvg(svg) {
-+  if (!svg) return '';
-+  if (typeof DOMParser === 'undefined') return '';
-+  // text/html 解析得到的是惰性文档：不执行脚本，也不加载资源；foreignObject 里的 HTML 标签也能正确解析
-+  var doc = new DOMParser().parseFromString("<!DOCTYPE html><body>".concat(svg, "</body>"), 'text/html');
-+  var elements = Array.prototype.slice.call(doc.body.querySelectorAll('*'));
-+  elements.forEach(function (element) {
-+    if (BLOCKED_SVG_ELEMENTS.indexOf(element.localName.toLowerCase()) !== -1) {
-+      element.remove();
-+      return;
-+    }
-+    Array.prototype.slice.call(element.attributes).forEach(function (attribute) {
-+      var name = attribute.name.toLowerCase();
-+      if (name.indexOf('on') === 0) {
-+        element.removeAttribute(attribute.name);
-+        return;
-+      }
-+      if (URL_ATTRIBUTES.indexOf(name) !== -1 && attribute.value.trim() && !isSafeLinkUrl(attribute.value)) {
-+        element.removeAttribute(attribute.name);
-+      }
-+    });
-+  });
-+  return doc.body.innerHTML;
++  if (!svg || typeof window === 'undefined') return '';
++  if (!mermaidSvgPurifier) mermaidSvgPurifier = DOMPurify(window);
++  if (!mermaidSvgPurifier.isSupported) return '';
++  return mermaidSvgPurifier.sanitize(svg, MERMAID_SVG_PURIFY_CONFIG);
  };
 \ No newline at end of file
 diff --git a/dist/extension/component/Iframe/index.js b/dist/extension/component/Iframe/index.js
-index 3aa861a55c5e3db1ca9eff2076cd0bcf038c3e2a..87da3b7a4df308229904d64b1ae7ff2b36720dc7 100644
+index 3aa861a55c5e3db1ca9eff2076cd0bcf038c3e2a..f600eed55f8a94136f9944e65213821fb140b361 100644
 --- a/dist/extension/component/Iframe/index.js
 +++ b/dist/extension/component/Iframe/index.js
-@@ -22,6 +22,7 @@ import { NodeViewWrapper } from '@tiptap/react';
+@@ -22,6 +22,8 @@ import { NodeViewWrapper } from '@tiptap/react';
  import React, { useCallback, useEffect, useRef, useState } from "react";
  import InsertIframe from "./Insert";
  import ReadonlyIframe from "./Readonly";
 +import { isSafeFrameUrl, withSafeUrlAttr } from "../../../util/safeUrl";
++import UnsafeUrlNotice from "../UnsafeUrlNotice";
  var IframeViewWrapper = function IframeViewWrapper(_ref) {
    var _attrs$src;
    var editor = _ref.editor,
-@@ -30,7 +31,7 @@ var IframeViewWrapper = function IframeViewWrapper(_ref) {
+@@ -30,7 +32,7 @@ var IframeViewWrapper = function IframeViewWrapper(_ref) {
      deleteNode = _ref.deleteNode,
      selected = _ref.selected,
      onValidateUrl = _ref.onValidateUrl;
@@ -132,6 +193,22 @@ index 3aa861a55c5e3db1ca9eff2076cd0bcf038c3e2a..87da3b7a4df308229904d64b1ae7ff2b
    var iframeRef = useRef(null);
    var iframeContentRef = useRef(null);
    var editButtonRef = useRef(null);
+@@ -242,6 +244,15 @@ var IframeViewWrapper = function IframeViewWrapper(_ref) {
+       return _ref2.apply(this, arguments);
+     };
+   }();
++  // 地址不允许（PandaWiki 补丁）：节点和原地址保留，只读不显示，编辑时提示
++  if (node.attrs.src && !attrs.src) {
++    if (!editor.isEditable) return null;
++    return /*#__PURE__*/React.createElement(UnsafeUrlNotice, {
++      text: "\u4E0D\u652F\u6301\u7684\u5185\u5D4C\u5730\u5740\uFF0C\u4E0D\u4F1A\u663E\u793A",
++      selected: selected,
++      deleteNode: deleteNode
++    });
++  }
+   if (!attrs.src && !editor.isEditable) {
+     return null;
+   }
 diff --git a/dist/extension/component/Image/Crop.js b/dist/extension/component/Image/Crop.js
 index fc27d548fc26f7465c9311926f411fb5b1ec7eb2..6f3ca1152f10a6d82c412894b1eb6a3f0f5a1332 100644
 --- a/dist/extension/component/Image/Crop.js
@@ -208,6 +285,58 @@ index a1284392c102b49a7f06bd52c3835b390e89ca58..0f6245abd6f069f82a7e629189fa3b8c
      var $pos = editor.state.doc.resolve(state.blockPos);
      for (var d = $pos.depth - 1; d >= 0; d--) {
        var node = $pos.node(d);
+diff --git a/dist/extension/component/UnsafeUrlNotice.js b/dist/extension/component/UnsafeUrlNotice.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..4dd5187efe776c5d1d3ba4832332480c4bb45448
+--- /dev/null
++++ b/dist/extension/component/UnsafeUrlNotice.js
+@@ -0,0 +1,46 @@
++import { Box, Button } from '@mui/material';
++import { NodeViewWrapper } from '@tiptap/react';
++import React from 'react';
++
++/**
++ * 地址不被允许的内嵌页面、附件在编辑器里的占位（PandaWiki 补丁）。
++ * 旧文档里可能存着 http(s) 以外的地址：节点和原地址都保留，保存时不会丢；
++ * 编辑时显示这条提示，由编辑者决定是否删除；只读页面什么都不显示（由调用方处理）。
++ */
++var UnsafeUrlNotice = function UnsafeUrlNotice(_ref) {
++  var text = _ref.text,
++    selected = _ref.selected,
++    deleteNode = _ref.deleteNode,
++    inline = _ref.inline;
++  return /*#__PURE__*/React.createElement(NodeViewWrapper, {
++    as: inline ? 'span' : 'div',
++    className: "unsafe-url-notice".concat(selected ? ' ProseMirror-selectednode' : ''),
++    'data-unsafe-url': 'true'
++  }, /*#__PURE__*/React.createElement(Box, {
++    component: "span",
++    contentEditable: false,
++    sx: {
++      display: 'inline-flex',
++      alignItems: 'center',
++      gap: 1,
++      px: 1.5,
++      py: 0.5,
++      border: '1px dashed',
++      borderColor: 'warning.main',
++      borderRadius: 1,
++      color: 'text.secondary',
++      fontSize: '0.875rem'
++    }
++  }, text, deleteNode && /*#__PURE__*/React.createElement(Button, {
++    size: "small",
++    color: "error",
++    onClick: function onClick() {
++      return deleteNode();
++    },
++    sx: {
++      minWidth: 0,
++      py: 0
++    }
++  }, "\u5220\u9664")));
++};
++export default UnsafeUrlNotice;
 diff --git a/dist/extension/component/UploadProgress/index.d.ts b/dist/extension/component/UploadProgress/index.d.ts
 index d8a1cadc2e6f961794b58b7bc4ebc84614ae88be..47ee310374fa99b938c3154d51e900443262493a 100644
 --- a/dist/extension/component/UploadProgress/index.d.ts
@@ -282,50 +411,6 @@ index ca63a9b00cb9aa2cd5c3426b1aa959e58cfc2ec4..88ecd4d03f60b3b89150194dd24e9864
      onUpload?: UploadFunction;
 -}) => import("@tiptap/core").Extension<Omit<import("@tiptap/extension-file-handler").FileHandlePluginOptions, "editor" | "key">, any>;
 +}) => import("@tiptap/core").Extension<Omit<import("@tiptap/extension-file-handler").FileHandlePluginOptions, "key" | "editor">, any>;
-diff --git a/dist/extension/node/Iframe.js b/dist/extension/node/Iframe.js
-index d879af221211095f1d67df6dcb4e67d1a12bca59..a402731fcc4356ec3f15e06d6a3e58bd27a0b949 100644
---- a/dist/extension/node/Iframe.js
-+++ b/dist/extension/node/Iframe.js
-@@ -10,6 +10,7 @@ function _objectWithoutPropertiesLoose(source, excluded) { if (source == null) r
- import { mergeAttributes, Node } from '@tiptap/core';
- import { ReactNodeViewRenderer } from '@tiptap/react';
- import IframeViewWrapper from "../component/Iframe";
-+import { isSafeFrameUrl } from "../../util/safeUrl";
- export var IframeExtension = function IframeExtension(props) {
-   return Node.create({
-     name: 'iframe',
-@@ -25,10 +26,11 @@ export var IframeExtension = function IframeExtension(props) {
-         src: {
-           default: null,
-           parseHTML: function parseHTML(element) {
--            return element.getAttribute('src');
-+            var src = element.getAttribute('src');
-+            return isSafeFrameUrl(src) ? src : null;
-           },
-           renderHTML: function renderHTML(attributes) {
--            if (!attributes.src) return {};
-+            if (!attributes.src || !isSafeFrameUrl(attributes.src)) return {};
-             return {
-               src: attributes.src
-             };
-@@ -94,7 +96,7 @@ export var IframeExtension = function IframeExtension(props) {
-         getAttrs: function getAttrs(dom) {
-           if (!(dom instanceof HTMLElement)) return false;
-           var src = dom.getAttribute('src');
--          if (!src) return false;
-+          if (!src || !isSafeFrameUrl(src)) return false;
-           var widthAttr = dom.getAttribute('width');
-           var width = '100%';
-           if (widthAttr) {
-@@ -123,7 +125,7 @@ export var IframeExtension = function IframeExtension(props) {
-         src = _ref2.src,
-         rest = _objectWithoutProperties(_ref2, _excluded);
-       return ['iframe', mergeAttributes(this.options.HTMLAttributes, _objectSpread(_objectSpread({}, rest), {}, {
--        src: src,
-+        src: isSafeFrameUrl(src) ? src : undefined,
-         frameborder: '0',
-         allowfullscreen: 'true',
-         autoplay: '0',
 diff --git a/dist/extension/node/Link/helpers/clickHandler.js b/dist/extension/node/Link/helpers/clickHandler.js
 index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf9a5b198c 100644
 --- a/dist/extension/node/Link/helpers/clickHandler.js
@@ -346,6 +431,27 @@ index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf
            window.open(href, target);
            return true;
          }
+diff --git a/dist/extension/node/Link/index.js b/dist/extension/node/Link/index.js
+index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..dce2ccd27efc36c465d85843d42c40924d7e322b 100644
+--- a/dist/extension/node/Link/index.js
++++ b/dist/extension/node/Link/index.js
+@@ -14,6 +14,7 @@ import { autolink } from "./helpers/autolink";
+ import { clickHandler } from "./helpers/clickHandler";
+ import { pasteHandler } from "./helpers/pasteHandler";
+ import { UNICODE_WHITESPACE_REGEX_GLOBAL } from "./helpers/whitespace";
++import { isSafeLinkUrl } from "../../../util/safeUrl";
+ 
+ // export const pasteRegex =
+ //   /https?:\/\/(?:www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z]{2,}\b(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)/gi
+@@ -318,6 +319,8 @@ export var InlineLinkExtension = Node.create({
+               var href = link.getAttribute('href');
+               if (href && downloadAttr !== null) {
+                 event.preventDefault();
++                // 地址来自文档内容，用 DOM 链接打开前先检查（PandaWiki 补丁）
++                if (!isSafeLinkUrl(href)) return true;
+                 var downloadLink = document.createElement('a');
+                 downloadLink.href = href;
+                 downloadLink.download = downloadAttr === '' ? href.split('/').pop() || 'download' : downloadAttr;
 diff --git a/dist/hook/fn.d.ts b/dist/hook/fn.d.ts
 index 4a8612aceaf935e644a8ee1fc9c897ffdb48bd6d..50fcc2567332c2861c4e18ff41a7fd2a533f5a90 100644
 --- a/dist/hook/fn.d.ts

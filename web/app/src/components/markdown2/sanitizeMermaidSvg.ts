@@ -1,51 +1,49 @@
-const SAFE_URL_PATTERN = /^(?:https?:|mailto:|tel:|#|\/)/i;
-// set/animate 能在插入后把 href 改成任意地址，一并去掉
-const BLOCKED_ELEMENTS = new Set([
-  'script',
-  'iframe',
-  'object',
-  'embed',
-  'set',
-  'animate',
-  'animatemotion',
-  'animatetransform',
-]);
+import DOMPurify, { type Config } from 'dompurify';
 
-const isSafeUrl = (value: string) => {
-  const normalized = value.trim().replace(/[\u0000-\u001F\u007F\s]+/g, '');
-  if (!normalized || normalized.startsWith('#')) return true;
-  return SAFE_URL_PATTERN.test(normalized);
+/**
+ * mermaid 的渲染结果会按 HTML 插入页面，插入前用 DOMPurify 按白名单清理
+ * （与 mermaid 依赖的是同一版本，不另装一份）。只保留：
+ * - SVG 图形和滤镜（DOMPurify 的 svg、svgFilters 白名单，本身不含 script、
+ *   set、animate、foreignObject）；
+ * - 节点文字用到的少量 HTML（foreignObject 里的 div、span、p、br 和加粗、
+ *   斜体等）；
+ * - 链接的 target，以及文字对齐用的 dominant-baseline、无障碍用的 role。
+ * 事件属性、iframe、object 等一律去掉；链接地址按 DOMPurify 的默认规则检查：
+ * http(s)、mailto、tel 等常见协议和站内地址保留，javascript:、data: 等去掉。
+ * 按 HTML 解析，所以节点文字里的 <br> 能正常换行，不会因为不是合法 XML
+ * 而整张图空白。
+ */
+const MERMAID_SVG_PURIFY_CONFIG: Config = {
+  USE_PROFILES: { svg: true, svgFilters: true },
+  ADD_TAGS: [
+    'foreignObject',
+    'div',
+    'span',
+    'p',
+    'br',
+    'b',
+    'strong',
+    'i',
+    'em',
+    'u',
+    's',
+    'del',
+    'sub',
+    'sup',
+    'code',
+    'small',
+  ],
+  ADD_ATTR: ['target', 'dominant-baseline', 'role'],
+  // 只有 foreignObject 里的 HTML 才算合法（DOMPurify 默认只认 MathML 的 annotation-xml）
+  HTML_INTEGRATION_POINTS: { foreignobject: true },
 };
 
+let purifier: ReturnType<typeof DOMPurify> | null = null;
+
+/** 返回可以插入页面的 SVG 字符串；没有浏览器环境时返回空字符串。 */
 export const sanitizeMermaidSvg = (svg: string): string => {
-  if (!svg || typeof DOMParser === 'undefined') return '';
-
-  const document = new DOMParser().parseFromString(svg, 'image/svg+xml');
-  if (document.querySelector('parsererror')) return '';
-
-  const root = document.documentElement;
-  if (root.localName.toLowerCase() !== 'svg') return '';
-
-  [root, ...Array.from(root.querySelectorAll('*'))].forEach(element => {
-    if (
-      element !== root &&
-      BLOCKED_ELEMENTS.has(element.localName.toLowerCase())
-    ) {
-      element.remove();
-      return;
-    }
-
-    Array.from(element.attributes).forEach(attribute => {
-      const name = attribute.name.toLowerCase();
-      const value = attribute.value.trim();
-
-      if (name.startsWith('on') || name === 'href' || name === 'xlink:href') {
-        if (name.startsWith('on') || !isSafeUrl(value)) {
-          element.removeAttribute(attribute.name);
-        }
-      }
-    });
-  });
-
-  return new XMLSerializer().serializeToString(root);
+  if (!svg || typeof window === 'undefined') return '';
+  if (!purifier) purifier = DOMPurify(window);
+  if (!purifier.isSupported) return '';
+  return purifier.sanitize(svg, MERMAID_SVG_PURIFY_CONFIG);
 };

@@ -4,9 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+packageExtensionsChecksum: sha256-mt9R85lzyNrnN8omvZfUB0BxXBqXxnmJQ+fk5RjoeyM=
+
 patchedDependencies:
   '@ctzhian/tiptap@3.0.4':
-    hash: eee4f50672cc89dde3875433aeaaca8b1bd02261fdf4af49444a2b9cc8e5bce3
+    hash: 436f6e5c15327933fc28346ac74b1602040d83865eaf95b5a24b87b77dd0402a
     path: patches/@ctzhian__tiptap@3.0.4.patch
 
 importers:
@@ -15,7 +17,7 @@ importers:
     dependencies:
       '@ctzhian/tiptap':
         specifier: 3.0.4
-        version: 3.0.4(patch_hash=eee4f50672cc89dde3875433aeaaca8b1bd02261fdf4af49444a2b9cc8e5bce3)(e4c5bad0fda113a434585d85a7035bd4)
+        version: 3.0.4(patch_hash=436f6e5c15327933fc28346ac74b1602040d83865eaf95b5a24b87b77dd0402a)(e4c5bad0fda113a434585d85a7035bd4)
       '@ctzhian/ui':
         specifier: ^7.1.3
         version: 7.1.3(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react@19.2.3))(@mui/icons-material@7.3.4(@mui/material@7.3.4(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(@types/react@19.2.7)(react@19.2.3))(@mui/material@7.3.4(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(@mui/utils@7.3.3(@types/react@19.2.7)(react@19.2.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -261,6 +263,9 @@ importers:
       axios:
         specifier: ^1.9.0
         version: 1.13.1
+      dompurify:
+        specifier: 3.3.1
+        version: 3.3.1
       highlight.js:
         specifier: ^11.11.1
         version: 11.11.1
@@ -3206,9 +3211,6 @@ packages:
 
   dompurify@3.1.6:
     resolution: {integrity: sha512-cTOAhc36AalkjtBpfG6O8JimdTMWNXjiePT2xQH/ppBGi/4uIpmj8eKyIkMJErXWARyINV/sB38yf8JCLF5pbQ==}
-
-  dompurify@3.3.0:
-    resolution: {integrity: sha512-r+f6MYR1gGN1eJv0TVQbhA7if/U7P87cdPl3HN5rikqaBSBxLiCb/b9O+2eG0cxz0ghyU+mU1QkbsOwERMYlWQ==}
 
   dompurify@3.3.1:
     resolution: {integrity: sha512-qkdCKzLNtrgPFP1Vo+98FRzJnBRGe4ffyCea9IwHB1fyxPOeNTHpLKYGd4Uk9xvNoH0ZoOjwZxNptyMwqrId1Q==}
@@ -6204,7 +6206,7 @@ snapshots:
       - react-native
       - typescript
 
-  '@ctzhian/tiptap@3.0.4(patch_hash=eee4f50672cc89dde3875433aeaaca8b1bd02261fdf4af49444a2b9cc8e5bce3)(e4c5bad0fda113a434585d85a7035bd4)':
+  '@ctzhian/tiptap@3.0.4(patch_hash=436f6e5c15327933fc28346ac74b1602040d83865eaf95b5a24b87b77dd0402a)(e4c5bad0fda113a434585d85a7035bd4)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.2.7)(react@19.2.3)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react@19.2.3)
@@ -6248,6 +6250,7 @@ snapshots:
       ace-builds: 1.43.4
       core-js: 3.46.0
       diff-match-patch: 1.0.5
+      dompurify: 3.3.1
       highlight.js: 11.11.1
       jszip: 3.10.1
       katex: 0.16.25
@@ -8967,10 +8970,6 @@ snapshots:
 
   dompurify@3.1.6: {}
 
-  dompurify@3.3.0:
-    optionalDependencies:
-      '@types/trusted-types': 2.0.7
-
   dompurify@3.3.1:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
@@ -10492,7 +10491,7 @@ snapshots:
       d3-sankey: 0.12.3
       dagre-d3-es: 7.0.13
       dayjs: 1.11.19
-      dompurify: 3.3.0
+      dompurify: 3.3.1
       katex: 0.16.25
       khroma: 2.1.0
       lodash-es: 4.17.21

@@ -109,40 +109,32 @@ test('the build output carries the tiptap rendering fixes', () => {
     .map(f => fs.readFileSync(path.join(chunksDir, f), 'utf8'));
   // the editor's flow chart code no longer asks mermaid for loose mode
   assert.ok(!chunks.some(c => c.includes('securityLevel:"loose"')));
-  // address allowlist and SVG clean-up from the patch
+  // address allowlist, the notice for addresses that are not allowed and
+  // the DOMPurify set-up for flow charts, from the patch
   assert.ok(
     chunks.some(c => c.includes('["http:","https:","mailto:","tel:"]')),
   );
+  assert.ok(chunks.some(c => c.includes('unsafe-url-notice')));
   assert.ok(
     chunks.some(
-      c => c.includes('"formaction"') && c.includes('"animatetransform"'),
+      c =>
+        c.includes('HTML_INTEGRATION_POINTS') &&
+        c.includes('"dominant-baseline"'),
     ),
   );
 });
 
-test('AI answer flow charts drop animation elements', () => {
-  // happy-dom is installed as a peer of @tiptap/html (a dependency of
-  // @ctzhian/tiptap); it is not a direct dependency of the app.
-  const tiptapRequire = createRequire(require.resolve('@ctzhian/tiptap'));
-  const htmlRequire = createRequire(tiptapRequire.resolve('@tiptap/html'));
-  const { Window } = htmlRequire('happy-dom');
-  const win = new Window();
-  try {
-    const { sanitizeMermaidSvg } = loadTs(
-      'src/components/markdown2/sanitizeMermaidSvg.ts',
-      { DOMParser: win.DOMParser, XMLSerializer: win.XMLSerializer },
-    );
-    const out = sanitizeMermaidSvg(
-      '<svg xmlns="http://www.w3.org/2000/svg"><a href="https://example.com/">' +
-        '<set attributeName="href" to="javascript:window.__marker=1"/>' +
-        '<animate attributeName="href" values="javascript:window.__marker=1"/>' +
-        '<text>A</text></a></svg>',
-    );
-    assert.match(out, /href="https:\/\/example\.com\/"/);
-    assert.doesNotMatch(out, /<set|<animate|javascript:/);
-  } finally {
-    win.happyDOM.close();
-  }
+test('AI answer flow charts are cleaned before they are inserted', () => {
+  // the clean-up itself is checked in a browser (flow-chart-browser.test.mjs)
+  const source = fs.readFileSync(
+    path.join(appDir, 'src/components/markdown2/mermaidRenderer.tsx'),
+    'utf8',
+  );
+  assert.match(
+    source,
+    /const safeSvg = sanitizeMermaidSvg\(renderResult\.svg\);[\s\S]*mermaidContainer\.innerHTML = safeSvg;/,
+  );
+  assert.doesNotMatch(source, /innerHTML = renderResult/);
 });
 
 test('flow chart errors are shown as text', () => {

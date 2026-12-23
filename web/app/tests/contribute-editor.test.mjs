@@ -1,0 +1,79 @@
+// Run with: node --test tests/contribute-editor.test.mjs (needs Chrome or
+// Chromium; CHROME_BIN picks one).
+// The contribution editor in a real browser (tests/pages/contribute-editor.tsx):
+// it offers nothing that needs an upload or a foreign page, a login that ran
+// out never costs the reader the text, and folders cannot be edited.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { bundlePage } from '../../admin/tests/browser-page.mjs';
+import { evaluateInChrome, findChrome } from './chrome.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const chrome = findChrome();
+const stubs = path.join(root, 'tests/pages/contribute-editor-stubs.ts');
+// the hints in empty paragraphs come from the editor's own styles
+const styles = fs.readFileSync(
+  createRequire(import.meta.url).resolve('@ctzhian/tiptap/dist/index.css'),
+  'utf8',
+);
+const UNSUPPORTED = /图片|视频|音频|附件|上传|Excalidraw|Bilibili|Iframe/i;
+
+test(
+  'contribution editor',
+  { skip: chrome ? false : 'no Chrome found' },
+  async t => {
+    const script = await bundlePage('contribute-editor.tsx', root, {
+      'next/navigation': stubs,
+      '@cap.js/widget': stubs,
+    });
+    const seen = await evaluateInChrome(chrome, [
+      // Next.js fills in process.env when it builds
+      'window.process = { env: {} }',
+      `document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(styles)}`,
+      script,
+      'window.result',
+    ]);
+
+    await t.test('menus offer only what can be submitted', () => {
+      const { menus } = seen;
+      assert.equal(menus.insertButtons, 1, 'one insert button');
+      assert.doesNotMatch(menus.insert, UNSUPPORTED);
+      assert.match(menus.insert, /表格[^]*Mermaid 流程图[^]*数学公式/);
+      // the menu that opens on "/" cannot be filtered, so there is none
+      assert.equal(menus.slash.trim(), '');
+      assert.match(menus.emptyHint, /写点什么吧/);
+      assert.doesNotMatch(menus.emptyHint + menus.lineHint, /插入/);
+      // Ctrl/Cmd+2 to 5 leave no empty image, video, audio or attachment
+      assert.doesNotMatch(menus.html, /data-node-view-wrapper/);
+      assert.match(menus.page, /贡献文档暂不支持上传/);
+    });
+
+    await t.test('a login that ran out keeps the text', () => {
+      assert.match(seen.expired.page, /登录已过期[^]*内容已保留/);
+      assert.match(seen.expired.content, /写了很久的内容/);
+      assert.ok(seen.expired.dialog, 'the dialog stays open');
+      assert.doesNotMatch(seen.expired.page, /Unauthorized/);
+    });
+
+    await t.test('other refusals are shown as before', () => {
+      assert.match(seen.refused.page, /提交过于频繁/);
+      assert.match(seen.refused.content, /写了很久的内容/);
+      assert.doesNotMatch(seen.refused.page, /登录已过期/);
+    });
+
+    await t.test('the login is checked before writing starts', () => {
+      assert.ok(seen.newPage.some(r => r.includes('/share/v1/node/list')));
+    });
+
+    await t.test('folders cannot be edited', () => {
+      assert.equal(seen.folder.editor, false);
+      assert.match(seen.folder.page, /文件夹/);
+      assert.equal(seen.document.editor, true);
+      assert.deepEqual(seen.editButton, { folder: false, document: true });
+    });
+  },
+);

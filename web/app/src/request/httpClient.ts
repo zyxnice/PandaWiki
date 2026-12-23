@@ -43,7 +43,11 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 export type RequestParams = Omit<
   FullRequestParams,
   "body" | "method" | "query" | "path"
-> & { isAlert?: boolean };
+> & {
+  isAlert?: boolean;
+  /** 401 时是否跳到登录页，默认跳；false 时 reject { code: 401 }，由调用方提示 */
+  redirectOn401?: boolean;
+};
 
 export interface DomainResponse {
   /** @example 200 */
@@ -82,11 +86,14 @@ export enum ContentType {
 const pathnameWhiteList = ["/auth/login"];
 
 const redirectToLogin = () => {
-  const redirectAfterLogin = encodeURIComponent(
-    location.href.replace(location.origin, ""),
-  );
-  const search = `redirect=${redirectAfterLogin}`;
-  const pathname = `${window._BASE_PATH_ || ""}/auth/login`;
+  const basePath = window._BASE_PATH_ || "";
+  const { pathname: path, search: query, hash } = location;
+  // 登录页会自己补上知识库地址里的路径，这里去掉，否则登录后回到 /wiki/wiki/...
+  const current = `${path}/`.startsWith(`${basePath}/`)
+    ? path.slice(basePath.length)
+    : path;
+  const search = `redirect=${encodeURIComponent(current + query + hash)}`;
+  const pathname = `${basePath}/auth/login`;
   window.location.href = [pathname, search]?.join("?");
 };
 
@@ -214,6 +221,7 @@ export class HttpClient<SecurityDataType = unknown> {
 
   public request = async <T = any, E = any>({
     isAlert = true,
+    redirectOn401 = true,
     body,
     secure,
     path,
@@ -223,7 +231,10 @@ export class HttpClient<SecurityDataType = unknown> {
     baseUrl,
     cancelToken,
     ...params
-  }: FullRequestParams & { isAlert?: boolean }): Promise<
+  }: FullRequestParams & {
+    isAlert?: boolean;
+    redirectOn401?: boolean;
+  }): Promise<
     ExtractDataProp<T>
   > => {
     const secureParams =
@@ -273,6 +284,10 @@ export class HttpClient<SecurityDataType = unknown> {
             );
           }
           return;
+        }
+
+        if (!redirectOn401) {
+          return Promise.reject({ code: 401 });
         }
 
         if (typeof window !== "undefined") {

@@ -99,7 +99,8 @@ const ConfirmModal = ({ open, isNew, onCancel, onOk }: ConfirmModalProps) => {
 
   useEffect(() => {
     if (!open || !isNew) return;
-    getShareV1NodeList({ isAlert: false })
+    // 正文已经写好，登录过期也不能跳走：当作目录加载失败，提交时再提示登录
+    getShareV1NodeList({ isAlert: false, redirectOn401: false })
       .then(res => {
         const { navList, navDataMap } = parseNodeListResponse(res);
         setFolders(contributeFolders(navList, navDataMap));
@@ -124,7 +125,7 @@ const ConfirmModal = ({ open, isNew, onCancel, onOk }: ConfirmModalProps) => {
     try {
       await onOk(reason.trim(), token, folder?.id);
     } catch {
-      // 请求封装已提示原因；弹窗不关，内容和说明都保留
+      // 原因已经提示过；弹窗不关，内容和说明都保留
     }
   };
 

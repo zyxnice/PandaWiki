@@ -1,0 +1,256 @@
+// Page for tests/contribute-editor.test.mjs: the real contribution editor
+// and the button that opens it, against a fake backend. Reports what the
+// menus offer, what was sent, and what the reader is told.
+import type { KBDetail } from '@/assets/type';
+import DocFab from '@/components/docFab';
+import { StoreContext } from '@/provider';
+import { ThemeStoreProvider } from '@/provider/themeStore';
+import DocEditor from '@/views/editor';
+import type { ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { route } from './contribute-editor-stubs';
+
+const kbDetail = {
+  base_url: '',
+  settings: { contribute_settings: { is_enable: true } },
+} as unknown as KBDetail;
+
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+// a blank page has no cookies
+Object.defineProperty(document, 'cookie', { get: () => '', set: () => {} });
+
+const errors: string[] = [];
+const until = async (what: string, done: () => unknown) => {
+  for (let i = 0; i < 200; i++) {
+    const value = done();
+    if (value) return value;
+    await wait(50);
+  }
+  throw new Error(
+    `timeout: ${what}; errors: ${errors}; page: ${document.body.innerText}`,
+  );
+};
+
+type Reply = { status?: number; body: unknown };
+let replies: Record<string, Reply> = {};
+let requests: string[] = [];
+window.fetch = async input => {
+  const url = String(input);
+  requests.push(url);
+  const reply = Object.entries(replies).find(([path]) => url.includes(path));
+  if (!reply) throw new Error(`no reply for ${url}`);
+  const { status = 200, body } = reply[1];
+  const response = new Response(JSON.stringify(body), { status });
+  // relative addresses have no origin in a blank page
+  Object.defineProperty(response, 'url', { value: `http://site.test${url}` });
+  return response;
+};
+
+const show = async (node: ReactNode) => {
+  const el = document.createElement('div');
+  document.body.prepend(el);
+  const root = createRoot(el, {
+    onUncaughtError: error => errors.push(String(error)),
+  });
+  root.render(
+    <ThemeStoreProvider themeMode='light'>
+      <StoreContext.Provider value={{ kbDetail }}>{node}</StoreContext.Provider>
+    </ThemeStoreProvider>,
+  );
+  return async () => {
+    root.unmount();
+    el.remove();
+    // messages stay for a few seconds: not into the next case
+    await until('messages gone', () => !document.body.innerText.trim());
+  };
+};
+
+const editorText = () =>
+  document.querySelector<HTMLElement>('.tiptap.ProseMirror');
+const click = (el: Element) =>
+  el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const labelled = (text: string) =>
+  [...document.querySelectorAll('button, li, div, span, p')].filter(
+    el =>
+      el.textContent?.trim() === text &&
+      (el as HTMLElement).getClientRects().length > 0,
+  );
+const dialog = () => document.querySelector('[role="dialog"]');
+const type = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+  const proto = Object.getPrototypeOf(el);
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+};
+const typeInEditor = (text: string) => {
+  const el = editorText()!;
+  el.focus();
+  document.execCommand('insertText', false, text);
+};
+/** menus are drawn next to the page (its first child): their text and the names of icon buttons */
+const popovers = () =>
+  [...document.body.children]
+    .slice(1)
+    .flatMap(el => [
+      (el as HTMLElement).innerText,
+      ...[...el.querySelectorAll('[aria-label]')].map(it =>
+        it.getAttribute('aria-label'),
+      ),
+    ])
+    .join('\n');
+
+/** hints drawn inside the empty paragraphs of the text */
+const hints = () =>
+  [...editorText()!.querySelectorAll('p')]
+    .map(p => getComputedStyle(p, '::before').content)
+    .filter(content => content !== 'none')
+    .join('\n');
+
+const LIST_OK = {
+  '/share/v1/node/list': { body: { code: 0, success: true, data: [] } },
+};
+
+const start = async (over: Record<string, Reply> = {}, id?: string) => {
+  route.params = id ? { id: [id] } : {};
+  replies = { ...LIST_OK, ...over };
+  requests = [];
+  return show(<DocEditor />);
+};
+
+/** a new document: what can be inserted, from every place that offers it */
+const menus = async () => {
+  const stop = await start();
+  await until('editor', () => editorText()?.isContentEditable);
+  const buttons = labelled('插入').filter(el => el.tagName === 'BUTTON');
+  click(buttons[0]);
+  await until('insert menu', () => popovers().includes('表格'));
+  const insert = popovers();
+  click(document.querySelector('.MuiBackdrop-root')!);
+  await until('menu closed', () => !popovers().includes('表格'));
+
+  const emptyHint = hints();
+  editorText()!.focus();
+  document.execCommand('insertParagraph');
+  await wait(200);
+  const lineHint = hints();
+
+  typeInEditor('/');
+  await wait(600);
+  const slash = popovers();
+
+  const mac = /Mac/.test(navigator.platform);
+  for (const key of ['2', '3', '4', '5']) {
+    editorText()!.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        code: `Digit${key}`,
+        keyCode: 48 + Number(key),
+        ctrlKey: !mac,
+        metaKey: mac,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
+  await wait(300);
+  const report = {
+    insertButtons: buttons.length,
+    insert,
+    slash,
+    emptyHint,
+    lineHint,
+    html: editorText()!.innerHTML,
+    page: document.body.innerText,
+  };
+  await stop();
+  return report;
+};
+
+/** writes a new document and submits it; reports what the reader sees */
+const submit = async (reply: Reply) => {
+  const stop = await start();
+  await until('editor', () => editorText()?.isContentEditable);
+  type(
+    document.querySelector<HTMLInputElement>(
+      'input[placeholder="请输入文档名称"]',
+    )!,
+    '新文档',
+  );
+  typeInEditor('写了很久的内容');
+  await wait(200);
+  // the login ran out for everything, not only for the submission
+  if (reply.status === 401) replies['/share/v1/node/list'] = reply;
+  click(labelled('保存').find(el => el.tagName === 'BUTTON')!);
+  await until('dialog', dialog);
+  type(
+    document.querySelector<HTMLTextAreaElement>(
+      'textarea[placeholder^="请输入更新说明"]',
+    )!,
+    '说明',
+  );
+  await wait(200);
+  replies['/share/pro/v1/contribute/submit'] = reply;
+  click(labelled('提交').find(el => el.tagName === 'BUTTON')!);
+  await until('request', () => requests.some(r => r.includes('submit')));
+  await wait(500);
+  const report = {
+    page: document.body.innerText,
+    content: editorText()?.innerText,
+    dialog: !!dialog(),
+  };
+  await stop();
+  return report;
+};
+
+/** opens the editor for an existing item of the catalog */
+const open = async (data: Record<string, unknown>) => {
+  const stop = await start(
+    {
+      '/share/v1/node/detail': { body: { code: 0, success: true, data } },
+    },
+    'n1',
+  );
+  await until('detail', () => requests.some(r => r.includes('detail')));
+  await wait(600);
+  const report = {
+    page: document.body.innerText,
+    editor: !!editorText()?.isContentEditable,
+  };
+  await stop();
+  return report;
+};
+
+const buttons = async (nodeType: number) => {
+  route.params = { id: ['n1'] };
+  const stop = await show(<DocFab nodeType={nodeType} />);
+  await until('button', () =>
+    document.querySelector('[aria-label="创建文档"]'),
+  );
+  const edit = !!document.querySelector('[aria-label="编辑文档"]');
+  await stop();
+  return edit;
+};
+
+(window as unknown as { result: unknown }).result = (async () => ({
+  menus: await menus(),
+  expired: await submit({
+    status: 401,
+    body: { code: 401, message: 'Unauthorized' },
+  }),
+  refused: await submit({ body: { code: -1, message: '提交过于频繁' } }),
+  newPage: await (async () => {
+    const stop = await start();
+    await until('editor', () => editorText()?.isContentEditable);
+    const seen = [...requests];
+    await stop();
+    return seen;
+  })(),
+  folder: await open({ id: 'r1', name: '目录', type: 1, list: [] }),
+  document: await open({
+    id: 'r1',
+    name: '文档',
+    type: 2,
+    content: '<p>原文</p>',
+    meta: { content_type: 'html' },
+  }),
+  editButton: { folder: await buttons(1), document: await buttons(2) },
+}))();

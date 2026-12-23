@@ -266,7 +266,7 @@ export const APP_SINKS = [
   ],
   [
     'request/httpClient.ts',
-    'location.href.replace(location.origin, ""),',
+    'const { pathname: path, search: query, hash } = location;',
     NOTE.NAV_LOGIN,
   ],
   [

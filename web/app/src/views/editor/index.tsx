@@ -70,7 +70,15 @@ const DocEditor = () => {
       captcha_token: token,
       content_type: contentType || 'html',
     });
-    submitted.catch(() => setSaveLoading(false));
+    submitted.catch(error => {
+      setSaveLoading(false);
+      // 其他错误由请求封装提示
+      if (error?.code === 401) {
+        message.error(
+          '登录已过期，内容已保留。请在新的标签页重新登录，再回到这里提交',
+        );
+      }
+    });
     return submitted.then(() => {
       message.success('提交成功，等待审核，即将关闭页面');
       setTimeout(() => {

@@ -16,13 +16,22 @@ import { IconAShijian2, IconZiti } from '@panda-wiki/icons';
 import IconPageview1 from '@panda-wiki/icons/IconPageview1';
 import dayjs from 'dayjs';
 import { useParams, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { useWrapContext } from '..';
 import AIGenerate from './AIGenerate';
 import ConfirmModal from './ConfirmModal';
 import Header from './Header';
 import Toc from './Toc';
 import Toolbar from './Toolbar';
+
+const UPLOAD_UNSUPPORTED = '贡献文档暂不支持上传图片、附件和音视频';
 
 interface WrapProps {
   detail: V1NodeDetailResp;
@@ -80,7 +89,16 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
     contentType: isMarkdown ? 'markdown' : 'html',
     baseUrl: baseUrl,
     content: defaultDetail?.content || '',
-    exclude: ['invisibleCharacters', 'youtube', 'mention'],
+    // “/”菜单里的上传和内嵌页面不能单独去掉，整个不用，可以插入的都在工具栏里；
+    // 绘图保存后是一张上传的图片，这里也没有
+    exclude: [
+      'invisibleCharacters',
+      'youtube',
+      'mention',
+      'slashCommands',
+      'excalidraw',
+    ],
+    placeholder: '写点什么吧',
     onCreate: ({ editor: tiptapEditor }) => {
       setCharacterCount(
         (tiptapEditor.storage as any).characterCount.characters(),
@@ -138,6 +156,20 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
     },
     [editorRef, checkRequiredFields],
   );
+
+  // 编辑器自带的快捷键 Ctrl/⌘+2～5 插入图片、视频、音频、附件的上传框，这里不能用
+  const refuseUploadKeys = (event: ReactKeyboardEvent) => {
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      ['2', '3', '4', '5'].includes(event.key)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      message.error(UPLOAD_UNSUPPORTED);
+    }
+  };
 
   useEffect(() => {
     document.addEventListener('keydown', handleGlobalSave);
@@ -308,11 +340,20 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
                     });
                   }}
                   height='calc(100vh - 340px)'
+                  // 工具栏里的上传、粘贴和拖入文件都走这里：明确提示，不插入内容
+                  onUpload={() => {
+                    message.error(UPLOAD_UNSUPPORTED);
+                    return Promise.reject(new Error(UPLOAD_UNSUPPORTED));
+                  }}
                 />
               ) : (
                 <Box
+                  onKeyDownCapture={refuseUploadKeys}
                   sx={{
                     wordBreak: 'break-all',
+                    // 自带的提示说可以输入“/”插入内容
+                    '.tiptap.ProseMirror p.custom-placeholder-node:not(.is-editor-empty:first-of-type)::before':
+                      { content: 'none' },
                     '.tiptap.ProseMirror': {
                       overflowX: 'hidden',
                       minHeight: 'calc(100vh - 102px - 48px)',

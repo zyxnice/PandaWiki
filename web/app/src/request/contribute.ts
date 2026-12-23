@@ -10,6 +10,7 @@ export interface SubmitContributeReq extends GithubComChaitinPandaWikiProApiShar
   parent_id?: string;
 }
 
+/** 登录过期时不跳登录页（会丢掉写好的内容），reject 的 code 是 401，由页面提示 */
 export const postContributeSubmit = (body: SubmitContributeReq) =>
   httpRequest<DomainResponse & { data?: { id?: string } }>({
     path: '/share/pro/v1/contribute/submit',
@@ -17,4 +18,5 @@ export const postContributeSubmit = (body: SubmitContributeReq) =>
     body,
     type: ContentType.Json,
     format: 'json',
+    redirectOn401: false,
   });

@@ -9,16 +9,20 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(root, 'package.json'));
 const esbuild = createRequire(require.resolve('vite'))('esbuild');
 
-/** @param name file in tests/pages/, e.g. 'version-diff.tsx' */
-export async function bundlePage(name) {
+/**
+ * @param name file in tests/pages/, e.g. 'version-diff.tsx'
+ * @param dir package the page belongs to (the reader app has pages too)
+ * @param alias more modules to replace: name -> file
+ */
+export async function bundlePage(name, dir = root, alias = {}) {
   const { outputFiles } = await esbuild.build({
-    entryPoints: [path.join(root, 'tests/pages', name)],
+    entryPoints: [path.join(dir, 'tests/pages', name)],
     bundle: true,
     write: false,
     format: 'iife',
     platform: 'browser',
     jsx: 'automatic',
-    alias: { '@': path.join(root, 'src') },
+    alias: { '@': path.join(dir, 'src'), ...alias },
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [
       {

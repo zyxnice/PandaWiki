@@ -17,7 +17,12 @@ import {
 import { useParams, usePathname } from 'next/navigation';
 import { useState } from 'react';
 
-const DocFab = () => {
+interface DocFabProps {
+  /** 当前页面的类型：1 文件夹，2 文档；文件夹没有正文，不能修改 */
+  nodeType?: number;
+}
+
+const DocFab = ({ nodeType }: DocFabProps) => {
   const pathname = usePathname();
   const { id: docId } = useParams() || {};
   const { kbDetail, mobile } = useStore();
@@ -89,7 +94,7 @@ const DocFab = () => {
                 </Fab>
               </Tooltip>
             </Zoom>
-            {pathname.startsWith(basePath + '/node/') && (
+            {nodeType === 2 && pathname.startsWith(basePath + '/node/') && (
               <Zoom
                 in={showActions}
                 style={{ transitionDelay: showActions ? '40ms' : '0ms' }}

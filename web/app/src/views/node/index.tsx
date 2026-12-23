@@ -105,7 +105,7 @@ const Doc = ({
             />
           )}
           {!mobile && <DocAnchor headings={headings} />}
-          <DocFab />
+          <DocFab nodeType={node?.type} />
           {!mobile && <ScrollToTopFab />}
         </>
       )}

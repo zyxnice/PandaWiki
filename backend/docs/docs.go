@@ -36,7 +36,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },
@@ -1979,7 +1979,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },
@@ -2168,7 +2168,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },
@@ -2299,7 +2299,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },
@@ -2344,7 +2344,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },
@@ -2401,7 +2401,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },
@@ -2769,7 +2769,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },
@@ -3056,7 +3056,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },
@@ -3309,7 +3309,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },
@@ -3525,7 +3525,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },
@@ -5151,7 +5151,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
                         "name": "Idempotency-Key",
                         "in": "header"
                     },

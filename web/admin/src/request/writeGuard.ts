@@ -7,7 +7,9 @@
 // - A write whose outcome is unknown (connection lost, timeout) is sent with
 //   the same Idempotency-Key when it is submitted again, and the backend
 //   answers what it answered before (backend/middleware/idempotency.go,
-//   docs/adr/ADR-0001-idempotency-key.md).
+//   docs/adr/ADR-0001-idempotency-key.md). Whether what was created has been
+//   edited or removed meanwhile, so that the same again is meant, is for the
+//   backend to find out: that may have happened in another tab.
 // - Once a write was answered, the same one again is meant and is sent.
 //
 // The admin console and the web app have the same copy of this file
@@ -43,8 +45,10 @@ const ALREADY_DONE = '上次其实已经提交成功，这次没有重复创建'
 // shorter than the backend remembers an answer (1 hour)
 const KEEP_KEY_MS = 50 * 60 * 1000;
 const MAX_KEYS = 1000;
-// the backend compares bodies up to 8 MB; a character is at most 3 bytes
-const MAX_PROTECTED_CHARS = 2_500_000;
+// the backend compares bodies up to 8 MB, those of readers up to 64 KB
+// (idempotencyLimits); a character is at most 3 bytes
+const MAX_CHARS = 2_500_000;
+const MAX_READER_CHARS = 20_000;
 
 type Params = {
   path: string;
@@ -147,7 +151,8 @@ export const guardWrite = <T>(
   const once =
     method === 'POST' &&
     ONCE_ROUTES.has(path) &&
-    content.length <= MAX_PROTECTED_CHARS;
+    content.length <=
+      (path.startsWith('/share/') ? MAX_READER_CHARS : MAX_CHARS);
   // what one caller can cancel is not shared with another one
   const cancellable = !!(params.signal || params.cancelToken);
   if (!cancellable) {
@@ -172,10 +177,7 @@ export const guardWrite = <T>(
   const run: Promise<T> = send(extra).then(
     value => {
       done();
-      // created, removed, created again: that is meant as well
-      if (method === 'DELETE' || /\/(action|delete|revoke)$/.test(path))
-        keys.clear();
-      else keys.delete(content);
+      keys.delete(content);
       return value;
     },
     error => {

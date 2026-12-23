@@ -1,6 +1,8 @@
 package v1
 
 import (
+	"slices"
+
 	"github.com/labstack/echo/v4"
 
 	v1 "github.com/chaitin/panda-wiki/api/nav/v1"
@@ -34,7 +36,7 @@ func NewNavHandler(
 
 	group := echo.Group("/api/v1/nav", h.auth.Authorize, h.auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage))
 	group.GET("/list", h.NavList)
-	group.POST("/add", h.NavAdd, h.Idem.Once)
+	group.POST("/add", h.NavAdd, h.Idem.Once(h.addedUnchanged))
 	group.DELETE("/delete", h.NavDelete)
 	group.PATCH("/update", h.NavUpdate)
 	group.POST("/move", h.NavMove)
@@ -78,7 +80,7 @@ func (h *NavHandler) NavList(c echo.Context) error {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			Idempotency-Key	header		string			false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			Idempotency-Key	header		string			false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
 //	@Param			body			body		v1.NavAddReq	true	"Params"
 //	@Success		200				{object}	domain.PWResponse
 //	@Router			/api/v1/nav/add [post]
@@ -93,11 +95,24 @@ func (h *NavHandler) NavAdd(c echo.Context) error {
 		return h.NewResponseWithError(c, "validate request params failed", err)
 	}
 
-	if err := h.usecase.Add(ctx, &req); err != nil {
+	id, err := h.usecase.Add(ctx, &req)
+	if err != nil {
 		return h.NewResponseWithError(c, "add nav failed", err)
 	}
+	middleware.SetCreated(c, id)
 	return h.NewResponseWithData(c, nil)
 
+}
+
+// addedUnchanged: the nav is there under the name it was added with (see
+// middleware.Unchanged).
+func (h *NavHandler) addedUnchanged(c echo.Context, id string) (bool, error) {
+	var req v1.NavAddReq
+	if err := c.Bind(&req); err != nil {
+		return false, err
+	}
+	navs, err := h.usecase.GetList(c.Request().Context(), req.KbId)
+	return slices.ContainsFunc(navs, func(n v1.NavListResp) bool { return n.ID == id && n.Name == req.Name }), err
 }
 
 // NavDelete

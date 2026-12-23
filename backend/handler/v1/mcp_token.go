@@ -2,6 +2,7 @@ package v1
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/labstack/echo/v4"
 
@@ -31,7 +32,7 @@ func NewMCPTokenHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *
 	g := e.Group("/api/v1/mcp_token", auth.Authorize)
 	// creating needs document management or full control of the knowledge
 	// base; the usecase checks the requested permission itself
-	g.POST("", h.Create, auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage), middleware.RefuseToken, h.Idem.Once)
+	g.POST("", h.Create, auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage), middleware.RefuseToken, h.Idem.Once(h.createdUnchanged))
 	g.GET("/list", h.ListMine, middleware.RefuseToken)
 	g.POST("/revoke", h.Revoke, middleware.RefuseToken)
 	// every member's tokens: full control of the knowledge base
@@ -68,7 +69,7 @@ func callerID(c echo.Context) string {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			Idempotency-Key	header		string						false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			Idempotency-Key	header		string						false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
 //	@Param			body			body		domain.MCPTokenCreateReq	true	"token"
 //	@Success		200				{object}	domain.PWResponse{data=domain.MCPTokenCreateResp}
 //	@Router			/api/v1/mcp_token [post]
@@ -84,7 +85,16 @@ func (h *MCPTokenHandler) Create(c echo.Context) error {
 	if err != nil {
 		return h.fail(c, "create mcp token failed", err)
 	}
+	middleware.SetCreated(c, resp.ID)
 	return h.NewResponseWithData(c, resp)
+}
+
+// createdUnchanged: the token is not revoked (see middleware.Unchanged).
+func (h *MCPTokenHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
+	items, err := h.usecase.ListMine(c.Request().Context(), callerID(c))
+	return slices.ContainsFunc(items, func(t *domain.MCPTokenListItem) bool {
+		return t.ID == id && t.RevokedAt == nil
+	}), err
 }
 
 // ListMine

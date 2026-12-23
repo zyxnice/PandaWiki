@@ -46,7 +46,7 @@ func NewShareDocFeedbackHandler(
 	h.limit = ratelimit.NewMinuteLimiter(cache, "doc_feedback", docFeedbackPerMinute, h.logger)
 	// the path of the web app's request client (implemented here, not by
 	// the closed-source pro module)
-	e.POST("/share/pro/v1/document/feedback", h.CreateDocumentFeedback, h.ShareAuthMiddleware.Authorize, h.Idem.Once)
+	e.POST("/share/pro/v1/document/feedback", h.CreateDocumentFeedback, h.ShareAuthMiddleware.Authorize, h.Idem.Once(nil))
 	return h
 }
 

@@ -185,13 +185,25 @@ test('the browser itself sent the request again: nothing to tell', async () => {
   assert.deepEqual(toasts, []);
 });
 
-test('deleted in between: creating it again is meant', async () => {
-  answer = n => (n === 1 ? DROP : OK);
-  await lost(addNav('a'));
-  await api.deleteApiV1NavDelete({ id: 'x', kb_id: 'k' });
-  await addNav('a');
-  assert.notEqual(hits[0].key, hits[2].key);
-  assert.equal(hits[1].key, undefined);
+test('whatever happened in between, the next try has the same key', async () => {
+  // the backend, not the page, knows whether that concerned what was created
+  // (middleware.Unchanged): it may have happened in another tab
+  for (const change of [
+    () => api.deleteApiV1NavDelete({ id: 'x', kb_id: 'k' }),
+    () => request({ path: '/api/v1/node/action', method: 'POST', body: {} }),
+    () => updateApp('A'),
+  ]) {
+    hits = [];
+    toasts.length = 0;
+    answer = n => (n === 1 ? DROP : OK);
+    await lost(addNav('a'));
+    assert.deepEqual(errors(), [SAFE]);
+    await change();
+    await addNav('a');
+    assert.ok(hits[0].key);
+    assert.equal(hits[1].key, undefined);
+    assert.equal(hits[2].key, hits[0].key);
+  }
 });
 
 test('deleting something does not take the key of what is on its way', async () => {
@@ -247,6 +259,17 @@ test('no promise where repeating is not protected', async () => {
   await lost(addNav('x'.repeat(2_600_000)));
   assert.deepEqual(errors(), [UNKNOWN]);
   assert.equal(hits[0].key, undefined);
+  // readers may send less of it (the browser counts characters, up to 3 bytes)
+  const comment = content =>
+    request({ path: '/share/v1/comment', method: 'POST', body: { content } });
+  hits = [];
+  toasts.length = 0;
+  await lost(comment('字'.repeat(21_000)));
+  assert.equal(hits[0].key, undefined);
+  await lost(comment('字'.repeat(19_000)));
+  assert.ok(hits[1].key);
+  assert.ok(Buffer.byteLength(hits[1].body) < 64 * 1024);
+  assert.deepEqual(errors(), [UNKNOWN, SAFE]);
 });
 
 test('reading stays as it was', async () => {

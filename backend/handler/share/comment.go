@@ -47,7 +47,7 @@ func NewShareCommentHandler(
 			}
 		}, h.ShareAuthMiddleware.Authorize)
 
-	share.POST("", h.CreateComment, h.Idem.Once)
+	share.POST("", h.CreateComment, h.Idem.Once(nil))
 	share.GET("/list", h.GetCommentList)
 	return h
 }

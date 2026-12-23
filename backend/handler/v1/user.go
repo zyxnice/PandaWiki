@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"gorm.io/gorm"
 
 	v1 "github.com/chaitin/panda-wiki/api/user/v1"
 	"github.com/chaitin/panda-wiki/config"
@@ -104,7 +105,7 @@ func NewUserHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.
 	// all accounts: system administrators only (members are added to a
 	// knowledge base by WeCom userid, not picked from this list)
 	group.GET("/list", h.ListUsers, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
-	group.POST("/create", h.CreateUser, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin), h.Idem.Once)
+	group.POST("/create", h.CreateUser, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin), h.Idem.Once(h.createdUnchanged))
 	group.PUT("/reset_password", h.ResetPassword, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 	group.DELETE("/delete", h.DeleteUser, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 
@@ -118,7 +119,7 @@ func NewUserHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.
 //	@Tags			user
 //	@Accept			json
 //	@Produce		json
-//	@Param			Idempotency-Key	header		string				false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			Idempotency-Key	header		string				false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
 //	@Param			body			body		v1.CreateUserReq	true	"CreateUser Request"
 //	@Success		200				{object}	domain.Response{data=v1.CreateUserResp}
 //	@Router			/api/v1/user/create [post]
@@ -146,7 +147,17 @@ func (h *UserHandler) CreateUser(c echo.Context) error {
 		return h.NewResponseWithError(c, "failed to create user", err)
 	}
 
+	middleware.SetCreated(c, uid)
 	return h.NewResponseWithData(c, v1.CreateUserResp{ID: uid})
+}
+
+// createdUnchanged: the account is there (see middleware.Unchanged).
+func (h *UserHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
+	_, err := h.usecase.GetUser(c.Request().Context(), id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Login

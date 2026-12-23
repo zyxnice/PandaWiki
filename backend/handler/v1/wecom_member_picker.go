@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -11,6 +12,7 @@ import (
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/middleware"
 	"github.com/chaitin/panda-wiki/usecase"
 )
 
@@ -238,7 +240,7 @@ func (h *WecomLoginHandler) WecomDirectoryMembers(c echo.Context) error {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			Idempotency-Key	header		string							false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			Idempotency-Key	header		string							false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
 //	@Param			param			body		v1.WecomMemberBatchInviteReq	true	"knowledge base, WeCom userids and permission"
 //	@Success		200				{object}	domain.PWResponse{data=v1.WecomMemberBatchInviteResp}
 //	@Failure		429				{object}	domain.PWResponse	"too many members added"
@@ -266,6 +268,7 @@ func (h *WecomLoginHandler) BatchInviteMembers(c echo.Context) error {
 		return h.pickerError(c, "添加企业微信成员失败", err)
 	}
 	resp := WecomMemberBatchInviteResp{Results: make([]WecomMemberInviteResult, 0, len(results))}
+	var added []string
 	for _, r := range results {
 		item := WecomMemberInviteResult{WecomUserID: r.WecomUserID, Name: r.Name, Success: r.Err == nil}
 		if r.Err != nil {
@@ -274,9 +277,12 @@ func (h *WecomLoginHandler) BatchInviteMembers(c echo.Context) error {
 				h.logger.Error("wecom batch invite: add failed", log.String("kb_id", req.KBID), log.String("userid", r.WecomUserID), log.Error(r.Err))
 				item.Message = "添加失败，请稍后再试"
 			}
+		} else {
+			added = append(added, r.WecomUserID)
 		}
 		resp.Results = append(resp.Results, item)
 	}
+	middleware.SetCreated(c, strings.Join(added, ","))
 	return h.NewResponseWithData(c, resp)
 }
 

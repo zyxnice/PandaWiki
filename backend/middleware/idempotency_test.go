@@ -38,7 +38,9 @@ type idemEnv struct {
 	runs   atomic.Int64
 	denied atomic.Bool // the permission check refuses
 	handle func(c echo.Context, n int64) error
-	logs   *syncBuffer
+	// unchanged is asked by /things about what handle has passed to SetCreated
+	unchanged Unchanged
+	logs      *syncBuffer
 }
 
 type syncBuffer struct {
@@ -91,8 +93,9 @@ func newIdemEnv(t *testing.T, change func(*idempotencyLimits)) *idemEnv {
 		}
 	}
 	h := func(c echo.Context) error { return env.handle(c, env.runs.Add(1)) }
-	env.e.POST("/things", h, auth, env.m.Once)
-	env.e.POST("/other", h, auth, env.m.Once)
+	unchanged := func(c echo.Context, created string) (bool, error) { return env.unchanged(c, created) }
+	env.e.POST("/things", h, auth, env.m.Once(unchanged))
+	env.e.POST("/other", h, auth, env.m.Once(nil))
 	return env
 }
 
@@ -175,7 +178,7 @@ func TestIdempotencyWithoutKeyChangesNothing(t *testing.T) {
 	env.send(idemReq{})
 	env.wantRuns(2, "no key")
 	var none *Idempotency
-	if err := none.Once(func(echo.Context) error { return nil })(env.e.NewContext(env.request(idemReq{}), httptest.NewRecorder())); err != nil {
+	if err := none.Once(nil)(func(echo.Context) error { return nil })(env.e.NewContext(env.request(idemReq{}), httptest.NewRecorder())); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -527,4 +530,139 @@ func TestIdempotencyRefusesOddKeys(t *testing.T) {
 		}
 	}
 	env.wantRuns(0, "odd keys")
+}
+
+// What was created may have been changed or removed before the request is
+// repeated: then it is a new one.
+func TestIdempotencyAfterChanges(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	const body = `{"name":"a"}`
+	readBody := func(c echo.Context) {
+		if b, err := io.ReadAll(c.Request().Body); err != nil || string(b) != body {
+			t.Errorf("body %q, %v", b, err)
+		}
+	}
+	env.handle = func(c echo.Context, n int64) error {
+		readBody(c)
+		SetCreated(c, fmt.Sprintf("id-%d", n))
+		return c.JSON(http.StatusOK, n)
+	}
+	var mu sync.Mutex
+	changed := map[string]bool{}
+	var failing error
+	env.unchanged = func(c echo.Context, created string) (bool, error) {
+		readBody(c)
+		mu.Lock()
+		defer mu.Unlock()
+		return !changed[created], failing
+	}
+	change := func(id string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		changed[id], failing = true, err
+	}
+	send := func(want string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := env.send(idemReq{key: idemKey, body: body})
+		if got := strings.TrimSpace(rec.Body.String()); got != want {
+			t.Fatalf("answer %s, want %s", got, want)
+		}
+		return rec
+	}
+	send("1")
+	send("1")
+	change("id-1", nil)
+	if rec := send("2"); rec.Header().Get("Idempotency-Replayed") != "" {
+		t.Fatal("the new one is marked as an earlier answer")
+	}
+	send("2")
+	env.wantRuns(2, "changed once")
+
+	// not known: neither carried out nor forgotten
+	change("other", errors.New("db down"))
+	rec := env.send(idemReq{key: idemKey, body: body})
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "不会重复创建") || strings.Contains(rec.Body.String(), "db down") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	change("other", nil)
+	send("2")
+
+	// several at once: one carries it out
+	change("id-2", nil)
+	var wg sync.WaitGroup
+	for range 30 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if got := strings.TrimSpace(env.send(idemReq{key: idemKey, body: body}).Body.String()); got != "3" {
+				t.Errorf("at once: %s", got)
+			}
+		}()
+	}
+	wg.Wait()
+	env.wantRuns(3, "changed twice")
+
+	// a refusal created nothing that could change
+	env = newIdemEnv(t, nil)
+	env.handle = func(c echo.Context, _ int64) error { return c.JSON(200, domain.PWResponse{Message: "名称已存在"}) }
+	env.unchanged = func(echo.Context, string) (bool, error) {
+		t.Error("asked about nothing")
+		return false, nil
+	}
+	env.send(idemReq{key: idemKey})
+	env.send(idemReq{key: idemKey})
+	env.wantRuns(1, "refusal")
+}
+
+// Readers of the web app need no login: what is kept of their requests while
+// they are handled is small.
+func TestIdempotencyBodiesOfReaders(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	large := `{"content":"` + strings.Repeat("x", 100<<10) + `"}`
+	env.handle = func(c echo.Context, _ int64) error {
+		if b, err := io.ReadAll(c.Request().Body); err != nil || string(b) != large {
+			t.Errorf("the handler got %d bytes, %v", len(b), err)
+		}
+		return c.NoContent(200)
+	}
+	signedIn := map[string]string{"X-KB-ID": "kb1", "X-Reader": "1"}
+	for _, q := range []idemReq{{guest: guestA}, {header: signedIn}} {
+		q.key, q.body = idemKey, large
+		before := env.runs.Load()
+		env.send(q)
+		env.send(q)
+		env.wantRuns(before+2, "not protected")
+	}
+	before := env.runs.Load()
+	env.send(idemReq{key: idemKey, body: large})
+	env.send(idemReq{key: idemKey, body: large})
+	env.wantRuns(before+1, "an account of the console")
+}
+
+// The page may only promise that repeating is safe to those it is safe for.
+func TestAdvertiseIdempotency(t *testing.T) {
+	e := echo.New()
+	e.Use(AdvertiseIdempotency)
+	for _, path := range []string{"/share/v1/comment", "/share/pro/v1/document/feedback", "/api/v1/node", "/api/pro/v1/auth/group/create"} {
+		e.POST(path, func(c echo.Context) error { return c.NoContent(200) })
+	}
+	for _, tc := range []struct{ path, session, want string }{
+		{"/api/v1/node", "", "1"},
+		{"/api/pro/v1/auth/group/create", "", "1"},
+		{"/share/v1/comment", guestA, "1"},
+		{"/share/pro/v1/document/feedback", guestA, "1"},
+		{"/share/v1/comment", "", ""}, // cookies blocked, or embedded in another site
+		{"/share/v1/comment", "short", ""},
+		{"/share/pro/v1/document/feedback", "", ""},
+	} {
+		r := httptest.NewRequest(http.MethodPost, tc.path, nil)
+		if tc.session != "" {
+			r.AddCookie(&http.Cookie{Name: "x-pw-session-id", Value: tc.session})
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, r)
+		if got := rec.Header().Get("Idempotency-Supported"); got != tc.want {
+			t.Errorf("%s with session %q: %q, want %q", tc.path, tc.session, got, tc.want)
+		}
+	}
 }

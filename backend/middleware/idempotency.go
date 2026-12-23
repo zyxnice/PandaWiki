@@ -29,14 +29,18 @@ const (
 	HeaderIdempotencyKey = "Idempotency-Key"
 	// HeaderIdempotencyReplayed marks an answer that was given before.
 	HeaderIdempotencyReplayed = "Idempotency-Replayed"
-	// HeaderIdempotencySupported is on every response, so that a web page only
-	// promises that repeating is safe when this api keeps the promise.
+	// HeaderIdempotencySupported is on every response to someone who can be
+	// told from others, so that a web page only promises that repeating is
+	// safe when this api keeps the promise (AdvertiseIdempotency).
 	HeaderIdempotencySupported = "Idempotency-Supported"
 
 	// CtxKeyUnexpectedError is set by BaseHandler.NewResponseWithError for an
 	// error that is not a definite refusal (those pass a nil error): it is
 	// answered with HTTP 200 as well, but must not be repeated from memory.
 	CtxKeyUnexpectedError = "pw_unexpected_error"
+
+	// ctxKeyCreated: see SetCreated
+	ctxKeyCreated = "pw_created"
 
 	// readerSessionCookie is the random id the web app gives each browser
 	// (web/app/src/proxy.ts); page scripts cannot read it.
@@ -53,16 +57,20 @@ type idempotencyLimits struct {
 	wait time.Duration
 	// run: how long a request may go on after its client is gone
 	run time.Duration
-	// body: larger requests are carried out without protection, as the web
-	// pages know (MAX_PROTECTED_CHARS)
-	body int64
+	// body: larger requests of console accounts are carried out without
+	// protection, and those of readers of the web app above readerBody; the
+	// web pages know (MAX_CHARS and MAX_READER_CHARS in writeGuard.ts).
+	// Protection keeps the body in memory until the request is done, and
+	// anyone may send one to the web app, whose protected routes take short
+	// texts only.
+	body, readerBody int64
 	// answers remembered per console account, for all readers of a knowledge
 	// base who have no account, and altogether; bytes: their total size
 	perAccount, perGuests, total, bytes int
 }
 
 var defaultIdempotencyLimits = idempotencyLimits{
-	keep: time.Hour, wait: 45 * time.Second, run: 5 * time.Minute, body: 8 << 20,
+	keep: time.Hour, wait: 45 * time.Second, run: 5 * time.Minute, body: 8 << 20, readerBody: 64 << 10,
 	perAccount: 1000, perGuests: 500, total: 10000, bytes: 16 << 20,
 }
 
@@ -93,6 +101,7 @@ type idempotencyRecord struct {
 	status      int
 	contentType string
 	body        []byte
+	created     string // see SetCreated
 
 	inAll, inQuota *list.Element // nil while under way
 	expiry         *time.Timer
@@ -114,12 +123,38 @@ func newIdempotency(logger *log.Logger, limits idempotencyLimits) *Idempotency {
 
 var idempotencyKeyRe = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
+// Unchanged tells whether what an earlier request created (SetCreated) is
+// still there as that request asked for. c is the repeated request, with the
+// same body.
+type Unchanged func(c echo.Context, created string) (bool, error)
+
+// SetCreated is called by the handler of a protected route once it has
+// created something: created is what Unchanged finds it by, e.g. its id.
+func SetCreated(c echo.Context, created string) { c.Set(ctxKeyCreated, created) }
+
 // Once protects a route that creates something. It must be the LAST
 // middleware of the route, i.e. run after the login and permission checks: an
 // earlier answer is only given to someone who may still make the request
 // (server/http/idempotency_routes_test.go checks that). Requests without a
 // key are passed on untouched.
-func (m *Idempotency) Once(next echo.HandlerFunc) echo.HandlerFunc {
+//
+// The page keeps the key of a lost answer for a while. If what was created
+// has been worked on or removed meanwhile, the user knows of it, and the same
+// submission is a new one: answering "created" from memory would hide that
+// nothing was created or published this time. So unchanged is asked before an
+// earlier answer is given; nil for what the caller cannot change afterwards.
+func (m *Idempotency) Once(unchanged Unchanged) echo.MiddlewareFunc {
+	// a method value: the same function on every route, see the test above
+	return onceRoute{m, unchanged}.handle
+}
+
+type onceRoute struct {
+	m         *Idempotency
+	unchanged Unchanged
+}
+
+func (o onceRoute) handle(next echo.HandlerFunc) echo.HandlerFunc {
+	m := o.m
 	return func(c echo.Context) error {
 		key := c.Request().Header.Get(HeaderIdempotencyKey)
 		if key == "" || m == nil {
@@ -132,7 +167,11 @@ func (m *Idempotency) Once(next echo.HandlerFunc) echo.HandlerFunc {
 		if who == "" {
 			return next(c)
 		}
-		body, ok, err := idempotencyBody(c.Request(), m.limits.body)
+		limit := m.limits.body
+		if domain.GetAuthInfoFromCtx(c.Request().Context()) == nil {
+			limit = m.limits.readerBody
+		}
+		body, ok, err := idempotencyBody(c.Request(), limit)
 		if err != nil {
 			// not received completely, so nothing was carried out
 			return c.JSON(http.StatusBadRequest, domain.PWResponse{Message: "请求没有传完，请重试"})
@@ -142,25 +181,61 @@ func (m *Idempotency) Once(next echo.HandlerFunc) echo.HandlerFunc {
 		}
 
 		r := c.Request()
-		id := idempotencyID(who, key, r.Method, r.URL.Path, r.URL.RawQuery, string(body))
-		m.mu.Lock()
-		rec, again := m.records[id]
-		if !again {
-			rec = &idempotencyRecord{id: id, quota: quota, done: make(chan struct{})}
-			m.records[id] = rec
+		id := idempotencyID(withoutCaptcha(body), who, key, r.Method, r.URL.Path, r.URL.RawQuery)
+		for {
+			m.mu.Lock()
+			rec, again := m.records[id]
+			if !again {
+				rec = &idempotencyRecord{id: id, quota: quota, done: make(chan struct{})}
+				m.records[id] = rec
+			}
+			m.mu.Unlock()
+			if !again {
+				return m.run(c, rec, next)
+			}
+			current, err := o.current(c, rec)
+			if err != nil {
+				m.logger.Error("cannot tell whether what a repeated request created has changed",
+					log.String("route", c.Path()), log.Error(err))
+				// 5xx: the page keeps its key
+				return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{Message: "暂时查不到上一次提交的结果，请稍后再点一次，不会重复创建"})
+			}
+			if current {
+				return m.repeat(c, rec)
+			}
+			// of several at once, the first carries it out, the others wait
+			m.logger.Info("repeated request is a new one: what it created before has changed", log.String("route", c.Path()))
+			m.mu.Lock()
+			m.forget(rec)
+			m.mu.Unlock()
+			r.Body = io.NopCloser(bytes.NewReader(body)) // read by unchanged
 		}
-		m.mu.Unlock()
-		if again {
-			return m.repeat(c, rec)
-		}
-		return m.run(c, rec, next)
 	}
 }
 
-// AdvertiseIdempotency adds HeaderIdempotencySupported to every response.
+// current tells whether the answer of rec, if it has one, is still true.
+func (o onceRoute) current(c echo.Context, rec *idempotencyRecord) (bool, error) {
+	select {
+	case <-rec.done:
+	default:
+		return true, nil // still under way
+	}
+	if o.unchanged == nil || rec.created == "" {
+		return true, nil
+	}
+	return o.unchanged(c, rec.created)
+}
+
+// AdvertiseIdempotency adds HeaderIdempotencySupported to the responses of
+// the console, whose protected routes all need a login, and to those for
+// readers whose browser sends its id. Without it (cookies are blocked, or the
+// site is embedded in another one) nothing is protected, see
+// idempotencyCaller.
 func AdvertiseIdempotency(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
-		c.Response().Header().Set(HeaderIdempotencySupported, "1")
+		if !strings.HasPrefix(c.Request().URL.Path, "/share/") || readerSession(c) != "" {
+			c.Response().Header().Set(HeaderIdempotencySupported, "1")
+		}
 		return next(c)
 	}
 }
@@ -191,6 +266,7 @@ func (m *Idempotency) run(c echo.Context, rec *idempotencyRecord, next echo.Hand
 	// 200: a success, or a refusal by the business rules. Everything else is
 	// not repeated from memory but decided anew.
 	keep := err == nil && out.status == http.StatusOK && c.Get(CtxKeyUnexpectedError) == nil
+	rec.created, _ = c.Get(ctxKeyCreated).(string)
 	m.answer(rec, out.status, client.Header().Get(echo.HeaderContentType), out.body.Bytes(), keep)
 	answered = true
 
@@ -238,7 +314,7 @@ func (m *Idempotency) answer(rec *idempotencyRecord, status int, contentType str
 		m.byQuota[rec.quota] = own
 	}
 	rec.inAll, rec.inQuota = m.answered.PushBack(rec), own.PushBack(rec)
-	m.bytes += len(body)
+	m.bytes += rec.size()
 	rec.expiry = time.AfterFunc(m.limits.keep, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -258,7 +334,9 @@ func (m *Idempotency) answer(rec *idempotencyRecord, status int, contentType str
 	}
 }
 
-// forget removes an answered record; m.mu is held.
+func (rec *idempotencyRecord) size() int { return len(rec.body) + len(rec.created) }
+
+// forget removes an answered record, if it is still there; m.mu is held.
 func (m *Idempotency) forget(rec *idempotencyRecord) {
 	if m.records[rec.id] != rec {
 		return
@@ -271,7 +349,7 @@ func (m *Idempotency) forget(rec *idempotencyRecord) {
 	if own.Len() == 0 {
 		delete(m.byQuota, rec.quota)
 	}
-	m.bytes -= len(rec.body)
+	m.bytes -= rec.size()
 }
 
 const guestsQuota = "guests:"
@@ -297,10 +375,18 @@ func idempotencyCaller(c echo.Context) (who, quota string) {
 	}
 	// not signed in, or by the password everyone shares: the browser. The
 	// address would mix up everyone behind the same one.
-	if ck, err := c.Cookie(readerSessionCookie); err == nil && len(ck.Value) >= 16 {
-		return "guest:" + kbID + ":" + ck.Value, guestsQuota + kbID
+	if session := readerSession(c); session != "" {
+		return "guest:" + kbID + ":" + session, guestsQuota + kbID
 	}
 	return "", ""
+}
+
+// readerSession is the id of the reader's browser, "" without a usable one.
+func readerSession(c echo.Context) string {
+	if ck, err := c.Cookie(readerSessionCookie); err == nil && len(ck.Value) >= 16 {
+		return ck.Value
+	}
+	return ""
 }
 
 // idempotencyBody reads what is submitted and puts it back for the handler.
@@ -322,7 +408,7 @@ func idempotencyBody(r *http.Request, limit int64) (body []byte, ok bool, err er
 	if int64(len(read)) > limit {
 		return nil, false, nil
 	}
-	return withoutCaptcha(read), true, nil
+	return read, true, nil
 }
 
 // withoutCaptcha drops the captcha answer from what is compared: the page
@@ -347,7 +433,7 @@ func withoutCaptcha(body []byte) []byte {
 
 // idempotencyID identifies a submission: the same key with anything else
 // different (another caller, route or content) is another submission.
-func idempotencyID(parts ...string) (id [sha256.Size]byte) {
+func idempotencyID(body []byte, parts ...string) (id [sha256.Size]byte) {
 	h := sha256.New()
 	for _, p := range parts {
 		var n [8]byte
@@ -355,6 +441,7 @@ func idempotencyID(parts ...string) (id [sha256.Size]byte) {
 		h.Write(n[:])
 		h.Write([]byte(p))
 	}
+	h.Write(body) // the last one needs no length; it may be large, so no copy
 	h.Sum(id[:0])
 	return id
 }

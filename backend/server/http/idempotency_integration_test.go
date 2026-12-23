@@ -3,6 +3,7 @@
 package http_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,8 +16,13 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/handler"
 	v1 "github.com/chaitin/panda-wiki/handler/v1"
+	"github.com/chaitin/panda-wiki/pkg/captcha"
+	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
+	mqrepo "github.com/chaitin/panda-wiki/repo/mq"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
+	"github.com/chaitin/panda-wiki/store/rag"
 	"github.com/chaitin/panda-wiki/usecase"
 )
 
@@ -128,4 +134,255 @@ func TestIntegrationIdempotentCreate(t *testing.T) {
 	if rec := env.keyed(roleDoc, key, "/api/v1/mcp_token", tokenBody); rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "token\":\"") {
 		t.Fatalf("after the permission was taken away: %d %s", rec.Code, rec.Body)
 	}
+}
+
+// noRAG stands in for the vector store of a new knowledge base.
+type noRAG struct{ rag.RAGService }
+
+func (noRAG) CreateKnowledgeBase(context.Context) (string, error) { return "it", nil }
+func (noRAG) DeleteKnowledgeBase(context.Context, string) error   { return nil }
+
+// The key of a lost answer is kept for a while. What was created with it may
+// have been worked on or removed meanwhile: the same submission is then a new
+// one. Answering it like the first would tell that something was created or
+// published that was not. Changes to anything else do not matter.
+func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
+	env := newDeptEnv(t)
+	// the routes again, with a message queue for releases
+	binder, validator := env.e.Binder, env.e.Validator
+	env.e = echo.New()
+	env.e.Binder, env.e.Validator = binder, validator
+	env.base = handler.NewBaseHandler(env.e, env.logger, env.cfg, env.auth, nil, captcha.NewCaptcha())
+	nodeRepo, navRepo := pgrepo.NewNodeRepository(env.db, env.logger), pgrepo.NewNavRepository(env.db, env.logger)
+	kbRepo, userRepo := pgrepo.NewKnowledgeBaseRepository(env.db, env.cfg, env.logger, nil), pgrepo.NewUserRepository(env.db, env.logger)
+	vectors := mqrepo.NewRAGRepository(&vectorRecorder{})
+	kbUsecase, err := usecase.NewKnowledgeBaseUsecase(kbRepo, nodeRepo, navRepo, vectors, userRepo, noRAG{}, cacherepo.NewKBRepo(env.rdb), env.logger, env.cfg)
+	env.must(err)
+	userUsecase, err := usecase.NewUserUsecase(userRepo, env.logger, env.cfg)
+	env.must(err)
+	nodes := usecase.NewNodeUsecase(nodeRepo, navRepo, nil, vectors, nil, nil, nil, nil, env.logger, nil, nil, nil, nil, nil)
+	models := usecase.NewModelUsecase(pgrepo.NewModelRepository(env.db, env.logger), nodeRepo, nil, nil, env.logger, env.cfg, kbRepo, nil)
+	v1.NewKnowledgeBaseHandler(env.base, env.e, kbUsecase, nil, env.auth, env.logger)
+	v1.NewNodeHandler(env.base, env.e, nodes, env.auth, env.logger)
+	v1.NewNavHandler(env.base, env.e, usecase.NewNavUsecase(navRepo, nodeRepo, vectors, nil, nil, env.logger), env.auth, env.logger)
+	v1.NewUserHandler(env.e, env.base, env.logger, userUsecase, env.auth, env.cfg, env.rdb)
+	v1.NewMCPTokenHandler(env.e, env.base, env.logger, env.auth, env.mcp)
+	v1.NewModelHandler(env.e, env.base, env.logger, env.auth, models, nil)
+	v1.NewAuthGroupHandler(env.e, env.base, env.logger, env.auth, usecase.NewAuthGroupUsecase(pgrepo.NewAuthRepo(env.db, env.logger, env.rdb), nodes, env.logger))
+
+	kb, tag := env.kbA, uuid.NewString()[:8]
+	nav, otherNav := uuid.NewString(), uuid.NewString()
+	env.must(env.db.Create(&domain.Nav{ID: nav, KbID: kb, Name: "nav", Position: 1}).Error)
+	env.must(env.db.Create(&domain.Nav{ID: otherNav, KbID: kb, Name: "other nav", Position: 2}).Error)
+	t.Cleanup(func() {
+		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}, &domain.Node{}, &domain.Nav{}, &domain.AuthGroup{}} {
+			env.db.Where("kb_id IN ?", []string{env.kbA, env.kbB}).Delete(m)
+		}
+		env.db.Where("account LIKE ?", "it-"+tag+"%").Delete(&domain.User{})
+		env.db.Where("name LIKE ?", "it-"+tag+"%").Delete(&domain.KnowledgeBase{})
+		env.db.Where("model = ?", "it-"+tag).Delete(&domain.Model{})
+	})
+
+	post := func(role, target, body string) string { // an id, or ""
+		t.Helper()
+		r := env.do(role, http.MethodPost, target, body)
+		if !r.Success {
+			t.Fatalf("%s: %d %s", target, r.Code, r.Body)
+		}
+		return idOf(r.Data)
+	}
+	ok := func(r deptResp) {
+		t.Helper()
+		if !r.Success {
+			t.Fatalf("%d %s", r.Code, r.Body)
+		}
+	}
+	node := func(kind int, name, content string) string {
+		return fmt.Sprintf(`{"kb_id":%q,"nav_id":%q,"type":%d,"name":%q,"content":%q}`, kb, nav, kind, name, content)
+	}
+	edit := func(role, id, fields string) {
+		t.Helper()
+		ok(env.do(role, http.MethodPut, "/api/v1/node/detail", fmt.Sprintf(`{"id":%q,"kb_id":%q,%s}`, id, kb, fields)))
+	}
+	remove := func(ids ...string) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"kb_id": kb, "action": "delete", "ids": ids})
+		ok(env.do(roleDoc, http.MethodPost, "/api/v1/node/action", string(b)))
+	}
+	navID := func(name string) string {
+		t.Helper()
+		var n domain.Nav
+		env.must(env.db.Where("kb_id = ? AND name = ?", kb, name).Order("created_at DESC").First(&n).Error)
+		return n.ID
+	}
+
+	folder := post(roleDoc, "/api/v1/node", node(1, "a folder", ""))
+	doc := post(roleDoc, "/api/v1/node", node(2, "to release", "<p>one</p>"))
+	unrelated := post(roleDoc, "/api/v1/node", node(2, "unrelated", "<p>one</p>"))
+	release := func(tag, more string) string {
+		return fmt.Sprintf(`{"kb_id":%q,"tag":%q,"message":"m","node_ids":[%q]%s}`, kb, tag, doc, more)
+	}
+	// the site is up before
+	post(roleDoc, "/api/v1/knowledge_base/release", release("v0", ""))
+	member := env.users[roleNoKB]
+	invite := fmt.Sprintf(`{"kb_id":%q,"user_id":%q,"perm":"doc_manage"}`, kb, member)
+
+	for name, tc := range map[string]struct {
+		role, target, body string
+		// other changes something else, change what was created with id
+		other, change func(id string)
+		// refused: it cannot be created twice, and is told so
+		refused bool
+	}{
+		"nav, removed": {target: "/api/v1/nav/add", body: fmt.Sprintf(`{"kb_id":%q,"name":"N1"}`, kb),
+			other: func(string) {
+				post(roleDoc, "/api/v1/nav/add", fmt.Sprintf(`{"kb_id":%q,"name":"N0"}`, kb))
+				ok(env.do(roleDoc, http.MethodDelete, "/api/v1/nav/delete?kb_id="+kb+"&id="+navID("N0"), ""))
+			},
+			change: func(string) {
+				ok(env.do(roleDoc, http.MethodDelete, "/api/v1/nav/delete?kb_id="+kb+"&id="+navID("N1"), ""))
+			}},
+		"nav, renamed": {target: "/api/v1/nav/add", body: fmt.Sprintf(`{"kb_id":%q,"name":"N2"}`, kb),
+			change: func(string) {
+				ok(env.do(roleDoc, http.MethodPatch, "/api/v1/nav/update", fmt.Sprintf(`{"kb_id":%q,"id":%q,"name":"N3"}`, kb, navID("N2"))))
+			}},
+		"folder, removed": {target: "/api/v1/node", body: node(1, "F1", ""),
+			other:  func(string) { remove(post(roleDoc, "/api/v1/node", node(1, "F0", ""))) },
+			change: func(id string) { remove(id) }},
+		"folder, renamed": {target: "/api/v1/node", body: node(1, "F2", ""),
+			change: func(id string) { edit(roleFull, id, `"name":"F3"`) }},
+		"folder, moved": {target: "/api/v1/node", body: node(1, "F4", ""),
+			change: func(id string) {
+				ok(env.do(roleFull, http.MethodPost, "/api/v1/node/move", fmt.Sprintf(`{"id":%q,"kb_id":%q,"parent_id":%q}`, id, kb, folder)))
+			}},
+		"document, moved to another nav": {target: "/api/v1/node", body: node(2, "D0", ""),
+			change: func(id string) {
+				ok(env.do(roleFull, http.MethodPost, "/api/v1/node/move/nav", fmt.Sprintf(`{"ids":[%q],"kb_id":%q,"nav_id":%q}`, id, kb, otherNav)))
+			}},
+		"document, written": {target: "/api/v1/node", body: node(2, "D1", ""),
+			// who created it does not know that a colleague found it
+			other:  func(id string) { edit(roleFull, id, `"content":"<p>from a colleague</p>"`) },
+			change: func(id string) { edit(roleDoc, id, `"content":"<p>mine</p>"`) }},
+		"release, document edited": {target: "/api/v1/knowledge_base/release", body: release("v1", `,"nav_ids":[]`),
+			other:  func(string) { edit(roleDoc, unrelated, `"content":"<p>two</p>"`) },
+			change: func(string) { edit(roleFull, doc, `"content":"<p>two</p>"`) }},
+		"release, nav renamed": {target: "/api/v1/knowledge_base/release", body: release("v2", fmt.Sprintf(`,"nav_ids":[%q]`, nav)),
+			other: func(string) {
+				ok(env.do(roleDoc, http.MethodPatch, "/api/v1/nav/update", fmt.Sprintf(`{"kb_id":%q,"id":%q,"name":"changed"}`, kb, otherNav)))
+			},
+			change: func(string) {
+				ok(env.do(roleDoc, http.MethodPatch, "/api/v1/nav/update", fmt.Sprintf(`{"kb_id":%q,"id":%q,"name":"renamed"}`, kb, nav)))
+			}},
+		"release of every nav, new nav": {target: "/api/v1/knowledge_base/release", body: release("v3", ""),
+			change: func(string) {
+				post(roleDoc, "/api/v1/nav/add", fmt.Sprintf(`{"kb_id":%q,"name":"new"}`, kb))
+			}},
+		"MCP token, revoked": {target: "/api/v1/mcp_token", body: fmt.Sprintf(`{"kb_id":%q,"name":"it","permission":"doc_manage"}`, kb),
+			change: func(id string) {
+				ok(env.do(roleDoc, http.MethodPost, "/api/v1/mcp_token/revoke", fmt.Sprintf(`{"id":%q}`, id)))
+			}},
+		"user group, removed": {role: roleFull, target: "/api/pro/v1/auth/group/create", body: fmt.Sprintf(`{"kb_id":%q,"name":"G1"}`, kb),
+			change: func(id string) {
+				ok(env.do(roleFull, http.MethodDelete, "/api/pro/v1/auth/group/delete?kb_id="+kb+"&id="+id, ""))
+			}},
+		"user group, renamed": {role: roleFull, target: "/api/pro/v1/auth/group/create", body: fmt.Sprintf(`{"kb_id":%q,"name":" G2 "}`, kb),
+			change: func(id string) {
+				ok(env.do(roleFull, http.MethodPatch, "/api/pro/v1/auth/group/update", fmt.Sprintf(`{"kb_id":%q,"id":%s,"name":"G3"}`, kb, id)))
+			}},
+		"member, removed": {role: roleFull, target: "/api/v1/knowledge_base/user/invite", body: invite,
+			change: func(string) {
+				ok(env.do(roleFull, http.MethodDelete, "/api/v1/knowledge_base/user/delete?kb_id="+kb+"&user_id="+member, ""))
+			}},
+		"account, removed": {role: roleAdmin, target: "/api/v1/user/create", body: fmt.Sprintf(`{"account":"it-%s","password":"it-password","role":"user"}`, tag),
+			change: func(id string) {
+				ok(env.do(roleAdmin, http.MethodDelete, "/api/v1/user/delete?user_id="+id, ""))
+			}},
+		"knowledge base, removed": {role: roleAdmin, target: "/api/v1/knowledge_base", body: fmt.Sprintf(`{"name":"it-%s-1","hosts":["%s-1.it.example"],"ports":[18080]}`, tag, tag),
+			change: func(id string) {
+				ok(env.do(roleAdmin, http.MethodDelete, "/api/v1/knowledge_base/detail?id="+id, ""))
+			}},
+		"knowledge base, on another port": {role: roleAdmin, target: "/api/v1/knowledge_base", body: fmt.Sprintf(`{"name":"it-%s-2","hosts":["%s-2.it.example"],"ports":[18080,18080]}`, tag, tag),
+			change: func(id string) {
+				ok(env.do(roleAdmin, http.MethodPut, "/api/v1/knowledge_base/detail", fmt.Sprintf(`{"id":%q,"access_settings":{"hosts":["%s-2.it.example"],"ports":[18081]}}`, id, tag)))
+			}},
+		"model, changed": {role: roleAdmin, target: "/api/v1/model", refused: true,
+			body: fmt.Sprintf(`{"provider":"Other","model":"it-%s","base_url":"https://192.0.2.1/v1","api_key":"one","type":"analysis-vl"}`, tag),
+			change: func(id string) {
+				env.must(env.db.Model(&domain.Model{}).Where("id = ?", id).Update("api_key", "two").Error)
+			}},
+	} {
+		if tc.role == "" {
+			tc.role = roleDoc
+		}
+		key := uuid.NewString()
+		// send tells whether the answer is an earlier one
+		send := func() (string, bool) {
+			t.Helper()
+			rec := env.keyed(tc.role, key, tc.target, tc.body)
+			return rec.Body.String(), rec.Header().Get("Idempotency-Replayed") != ""
+		}
+		first, earlier := send()
+		if earlier || !strings.Contains(first, `"success":true`) {
+			t.Errorf("%s: first %s", name, first)
+			continue
+		}
+		var r deptResp
+		env.must(json.Unmarshal([]byte(first), &r))
+		id := idOf(r.Data)
+		if again, earlier := send(); !earlier || again != first {
+			t.Errorf("%s: nothing changed, but it was carried out again: %s", name, again)
+		}
+		if tc.other != nil {
+			tc.other(id)
+			if again, earlier := send(); !earlier || again != first {
+				t.Errorf("%s: something else changed, and it was carried out again: %s", name, again)
+			}
+		}
+		tc.change(id)
+		anew, earlier := send()
+		if earlier || strings.Contains(anew, `"success":true`) == tc.refused {
+			t.Errorf("%s: after the change: answered from memory %v, %s", name, earlier, anew)
+		}
+		if tc.refused {
+			continue
+		}
+		if again, earlier := send(); !earlier || again != anew {
+			t.Errorf("%s: the new one was carried out twice: %s", name, again)
+		}
+	}
+
+	// what the readers see is the last edit
+	var content string
+	env.must(env.db.Model(&domain.NodeRelease{}).Where("node_id = ?", doc).Order("updated_at DESC, id DESC").Limit(1).Pluck("content", &content).Error)
+	if content != "<p>two</p>" {
+		t.Errorf("published: %s", content)
+	}
+
+	// several at once after a change: still only one
+	key, body := uuid.NewString(), node(1, "at once", "")
+	env.keyed(roleDoc, key, "/api/v1/node", body)
+	env.must(env.db.Where("kb_id = ? AND name = ?", kb, "at once").Delete(&domain.Node{}).Error)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			env.keyed(roleDoc, key, "/api/v1/node", body)
+		}()
+	}
+	wg.Wait()
+	var n int64
+	env.must(env.db.Model(&domain.Node{}).Where("kb_id = ? AND name = ?", kb, "at once").Count(&n).Error)
+	if n != 1 {
+		t.Errorf("8 submissions at once after it was removed created %d folders, want 1", n)
+	}
+}
+
+// idOf is the id in the data of an answer, "" when there is none.
+func idOf(data json.RawMessage) string {
+	var res struct {
+		ID json.RawMessage `json:"id"`
+	}
+	_ = json.Unmarshal(data, &res)
+	return strings.Trim(string(res.ID), `"`)
 }

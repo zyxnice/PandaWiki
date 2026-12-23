@@ -33,9 +33,10 @@ const (
 )
 
 // notOnce are the write routes without Idem.Once, and why they do not need
-// it. A new route that creates something gets h.Idem.Once as its LAST
-// middleware instead (and "@Param Idempotency-Key", see
-// docs/adr/ADR-0001-idempotency-key.md). "*" is a route for any method.
+// it. A new route that creates something gets h.Idem.Once(unchanged) as its
+// LAST middleware instead, its handler calls middleware.SetCreated (and "@Param
+// Idempotency-Key", see docs/adr/ADR-0001-idempotency-key.md). "*" is a route
+// for any method.
 var notOnce = map[string]string{
 	"DELETE /api/pro/v1/auth/group/delete":                            removes,
 	"DELETE /api/pro/v1/document/feedback":                            removes,
@@ -120,7 +121,7 @@ var notOnce = map[string]string{
 func writeRoutes(t *testing.T) map[string]bool {
 	t.Helper()
 	isOnce := func(m echo.MiddlewareFunc) bool {
-		return reflect.ValueOf(m).Pointer() == reflect.ValueOf((*middleware.Idempotency)(nil).Once).Pointer()
+		return reflect.ValueOf(m).Pointer() == reflect.ValueOf((*middleware.Idempotency)(nil).Once(nil)).Pointer()
 	}
 	routes := map[string]bool{}
 	e := echo.New()
@@ -186,6 +187,10 @@ func writeRoutes(t *testing.T) map[string]bool {
 				t.Fatal(err)
 			}
 			inSource += len(regexp.MustCompile(`(?m)^\s*\w+\.(POST|PUT|PATCH|DELETE|Any)\(`).FindAll(b, -1))
+			// what is created in the console can be changed there
+			if dir == "v1" && strings.Contains(string(b), "Idem.Once(nil)") {
+				t.Errorf("%s: Idem.Once(nil) would answer from memory after what was created has been changed or removed: pass a function that checks it (and add it to TestIntegrationIdempotentCreateAfterChanges)", f)
+			}
 		}
 	}
 	if registered != inSource {
@@ -208,7 +213,7 @@ func TestIdempotentRoutes(t *testing.T) {
 		case protected:
 			once = append(once, name)
 		case !listed:
-			t.Errorf("%s: a new write route. If sending it twice adds something twice, make h.Idem.Once its last middleware; otherwise add it to notOnce with the reason", name)
+			t.Errorf("%s: a new write route. If sending it twice adds something twice, make h.Idem.Once(unchanged) its last middleware; otherwise add it to notOnce with the reason", name)
 		}
 	}
 	for name := range notOnce {

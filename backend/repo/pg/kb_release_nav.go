@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/samber/lo"
@@ -92,6 +93,33 @@ func (r *KnowledgeBaseRepository) CheckReleaseNavs(ctx context.Context, kbID str
 		}
 	}
 	return &domain.ReleaseNavError{Msg: fmt.Sprintf("要发布的文档在还没有发布的栏目%s里，栏目必须一起发布，请勾选后重试", strings.Join(required, "、"))}
+}
+
+// ChangedSinceRelease tells whether any of nodeIDs, or of the navs ticked
+// (nil means all, as in PlanNavRelease), was changed after release releaseID
+// of kbID, which published them.
+func (r *KnowledgeBaseRepository) ChangedSinceRelease(ctx context.Context, kbID, releaseID string, nodeIDs, ticked []string) (bool, error) {
+	db := r.db.WithContext(ctx)
+	for _, chunk := range lo.Chunk(lo.Uniq(nodeIDs), mysqlBatchSize) {
+		var n int64
+		if err := db.Model(&domain.Node{}).
+			Where("kb_id = ? AND id IN ?", kbID, chunk).
+			Where("status <> ?", domain.NodeStatusPublished).
+			Count(&n).Error; err != nil || n > 0 {
+			return n > 0, err
+		}
+	}
+	var releases []domain.KBRelease
+	if err := db.Where("id = ? AND kb_id = ?", releaseID, kbID).Limit(1).Find(&releases).Error; err != nil {
+		return false, err
+	}
+	if len(releases) == 0 {
+		return true, nil
+	}
+	navs, err := kbNavsTx(db, kbID)
+	return slices.ContainsFunc(navs, func(nav *domain.Nav) bool {
+		return (ticked == nil || slices.Contains(ticked, nav.ID)) && nav.UpdatedAt.After(releases[0].CreatedAt)
+	}), err
 }
 
 // keepReleasedNavs puts the nodes whose nav stays out of the new release

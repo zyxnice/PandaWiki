@@ -206,6 +206,44 @@ func TestIntegrationReleaseNavCheck(t *testing.T) {
 	must(t, f.kbRepo.CheckReleaseNavs(ctx, f.kb, []string{}, []string{d}))
 }
 
+// ChangedSinceRelease: only what the same release would publish again counts.
+func TestIntegrationReleaseChangedSince(t *testing.T) {
+	f := newReleaseFixture(t)
+	ctx := context.Background()
+	n := f.newNav(t, "N")
+	d, other := f.docIn(t, f.nav), f.docIn(t, f.nav)
+	many := []string{}
+	for i := 0; i < 2*mysqlBatchSize; i++ { // more than one IN list
+		many = append(many, uuid.NewString())
+	}
+	many = append(many, d)
+	rel := f.publish(t, nil, d)
+	want := func(what string, rel *domain.KBRelease, ticked, nodeIDs []string, want bool) {
+		t.Helper()
+		if got, err := f.kbRepo.ChangedSinceRelease(ctx, f.kb, rel.ID, nodeIDs, ticked); err != nil || got != want {
+			t.Errorf("%s: changed %v (%v), want %v", what, got, err, want)
+		}
+	}
+	want("nothing happened, every nav", rel, nil, many, false)
+	want("nothing happened, no nav", rel, []string{}, many, false)
+
+	_, err := f.save(t, other, "body 2", f.userA, nil)
+	must(t, err)
+	want("another document edited", rel, nil, many, false)
+	_, err = f.save(t, d, "body 2", f.userA, nil)
+	must(t, err)
+	want("the document edited", rel, []string{}, many, true)
+
+	rel = f.publish(t, nil, d)
+	want("published again", rel, nil, many, false)
+	must(t, f.navs.Update(ctx, f.kb, n, "N renamed"))
+	want("a nav renamed, every nav", rel, nil, many, true)
+	want("a ticked nav renamed", rel, []string{n}, nil, true)
+	want("a nav renamed that is not ticked", rel, []string{f.nav}, many, false)
+
+	want("no such release", &domain.KBRelease{ID: uuid.NewString()}, nil, nil, true)
+}
+
 // A release that waits for another one follows it: what the other one just
 // published stays, and the later one is the live one.
 func TestIntegrationReleaseNavConcurrent(t *testing.T) {

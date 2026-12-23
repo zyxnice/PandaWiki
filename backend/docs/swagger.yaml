@@ -4881,7 +4881,8 @@ paths:
       description: 创建手工用户组。需要知识库完全控制权限；上级必须是本知识库的手工用户组，成员必须是本知识库的访客身份。
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string
@@ -6083,7 +6084,8 @@ paths:
       description: CreateKnowledgeBase
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string
@@ -6201,7 +6203,8 @@ paths:
       description: CreateKBRelease
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string
@@ -6281,7 +6284,8 @@ paths:
       description: Invite user to knowledge base
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string
@@ -6312,7 +6316,8 @@ paths:
         is created as a normal user on the first addition.
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string
@@ -6349,7 +6354,8 @@ paths:
         per caller and minute.
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string
@@ -6584,7 +6590,8 @@ paths:
         Admin-console sessions only (no API token).
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string
@@ -6742,7 +6749,8 @@ paths:
       description: create model
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string
@@ -6911,7 +6919,8 @@ paths:
       description: Add Nav
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string
@@ -7047,7 +7056,8 @@ paths:
         set to the impact's token to create it.
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string
@@ -8061,7 +8071,8 @@ paths:
       description: CreateUser
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
-          again with the same key and content, it is carried out only once'
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
         in: header
         name: Idempotency-Key
         type: string

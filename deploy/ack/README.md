@@ -197,23 +197,31 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
      | 前台 | ALB → 节点 NodePort → Caddy | A | Caddy 信任 A（知识库「可信代理」里填了 ALB 地址）时保留原头并追加 A |
      | 前台，直接转给 api 的路径（问答、`/mcp`、`/sitemap.xml`、`/static-file/*` 等） | Caddy → api（同一个 Pod） | `127.0.0.1` | 不变 |
      | 前台，其他 `/share/*`，和会上报访问的页面（`/welcome`、`/node`、`/chat`、`/auth/login`） | Caddy → 前台程序（另一个 Pod） | api Pod 的地址 | 不变，另加标记头 `X-Pw-Proxy-Mark` |
-     | 前台，其余路径（静态资源、其他页面） | Caddy → 前台程序 | api Pod 的地址 | 不变，标记头写成固定值 `front-end-only`（不是标记，也不保密；访客自带的同名头会被覆盖） |
+     | 前台，其余路径（静态资源、其他页面，以及写法有歧义的路径，见下面「标记」） | Caddy → 前台程序 | api Pod 的地址 | 不变，标记头写成固定值 `front-end-only`（不是标记，也不保密；访客自带的同名头会被覆盖） |
      | 前台，加了标记的路径 | 前台程序 → api：浏览器的 `/share/*` 请求，和打开页面时的访问上报 | 前台 Pod 的地址 F | 原样带上，标记头也原样带上 |
 
      api 依次跳过 `127.0.0.1`（回环）、A（ALB），得到 P。经过前台程序的请求，对端是 F：F 会变，又在 Pod 网段里，不能填进 `TRUSTED_PROXY_CIDRS`，所以看标记。标记对，说明请求经过了自己的 Caddy，这一次把 F 也当作可信的一跳，再按同样的规则往左找，得到 P；没有标记或者标记不对，F 就是客户端地址。前台程序渲染页面时自己发给 api 的请求（不是替浏览器转发的）不带这些头，日志里仍然是 F，不影响统计和限流。客户端自己写的 `X-Forwarded-For` 在 P 左边，`X-Real-IP` 被忽略。集群里其他 Pod 直连 `panda-wiki-api:8000` 时，来源是它自己的 Pod 地址（不可信），伪造的头不起作用；直连 `panda-wiki-app:3010` 时得到的是 F，也不是伪造的地址；节点上的进程同理（`backend/server/http/` 的 `client_ip_test.go`、`proxy_mark_test.go`；用真实 Caddy、前台和 api 串起来的测试是 `backend/cmd/api/client_ip_chain_integration_test.go`）。
 
      **标记**（`backend/server/http/proxy_mark.go`、`backend/repo/pg/caddy_proxy_mark.go`）：
      - 由 `PROXY_MARK_ENABLED` 开启，程序默认关闭，本目录的 configmap 里是 `"true"`。标记的值由 api 进程每次启动随机生成，只在内存和 Caddy 的配置里（Caddy 存在 `caddy-config` 这个 emptyDir 里），不用配置。
+     - **前台镜像两种都可以用**：官方的 `panda-wiki-app:v3.88.0`（`kustomization.yaml` 现在固定的）和本仓库构建的 `ghcr.io/zyxnice/panda-wiki-app`，不要求必须用自建的。互相替换时不用改这个开关，也不用重启 api。用官方镜像时必须保留 `app.yaml` 里的 `hostAliases`（下面「标记不能发到集群外面」）。官方出了新版本，换之前先用新镜像跑一遍链路测试（`PW_IT_APP_OFFICIAL_IMAGE=<新镜像>`，命令在测试文件开头），确认它没有新的外发出口。
      - Caddy 只在上表那几类路径上加标记（`caddy_proxy_mark.go` 的 `proxyMarkPaths`），并覆盖访客自带的同名头；直接转给 api 或对象存储的路径删掉它。api 比较后就从请求里删掉，不会往下传。
-     - 转给前台程序的其他路径，这个头写成固定值 `front-end-only`，api 收到就返回 404，不查库、不计数，也不触发上面的告警。原因：同一个页面在 Next.js 里有很多写法（`/_next/data/x/share/v1/….json`、`/auth/login.rsc`、路径里带 `%2F` 或 `..`），Caddy 认不全；不拒绝的话，访客用这些写法就会被记成 F，藏起自己的地址，还能多用一份限流额度。正常页面不会这样请求。日志里这类请求是 `REQUEST_ERROR … status=404`，`err` 里有 `not in proxyMarkPaths`；如果是正常功能触发的，说明前台程序新增了转发路径，要在 `proxyMarkPaths` 里补上。
+     - 判断时，访客发来的原始路径和解码后的路径都要符合，而且原始路径里不能有 `%2e`、`%2f`、`%5c`（不分大小写）、反斜杠、连续的斜杠，也不能有 `.` 或 `..` 这样的段；问号后面的参数不看。原因：Caddy 先解码再合并 `..`，前台程序按原始路径合并，`/node/a%2Fb/../../monitoring` 在 Caddy 看来是 `/node/monitoring`，在前台程序看来是 `/monitoring`，标记就会随着下面说的转发发到外面。浏览器打开正常页面时不会发出这些写法，中文路径（`%E4%B8%AD…`）和带基础路径的知识库不受影响。
+     - 转给前台程序的其他路径，这个头写成固定值 `front-end-only`，api 收到就返回 404，不查库、不计数，也不触发上面的告警。原因：同一个页面在 Next.js 里有很多写法（`/_next/data/x/share/v1/….json`、`/auth/login.rsc`、路径里带 `%2F` 或 `..`），Caddy 认不全，有歧义的写法也不加标记；不拒绝的话，访客用这些写法就会被记成 F，藏起自己的地址，还能多用一份限流额度。正常页面不会这样请求。日志里这类请求是 `REQUEST_ERROR … status=404`，`err` 里有 `not in proxyMarkPaths`；如果是正常功能触发的，说明前台程序新增了转发路径（在 `proxyMarkPaths` 里补上），或者拼出了有歧义的路径（改前台程序，把特殊字符放进参数里）。
      - **标记不能发到集群外面**。自建的前台镜像不往外发任何东西。现在固定用的官方前台镜像带着 Sentry，有两个出口，都要堵住：
        - 服务端出错时，会把这次请求的全部请求头报给 `sentry.baizhi.cloud`。靠 `app.yaml` 里的 `hostAliases` 拦住（NetworkPolicy 在 Flannel 上不生效）。**用官方镜像又开着 `PROXY_MARK_ENABLED` 时不能删掉这一段**，`check.sh` 会检查；
-       - `/monitoring?o=<数字>&p=<数字>` 会把访客的请求连同请求头转给 `o<数字>.ingest.sentry.io`，换成 `/_next/data/<构建号>/monitoring.json` 等写法也一样，域名由访客决定，`hostAliases` 拦不住。所以标记只加在需要的路径上，而不是逐个排除这些写法。
+       - `/monitoring?o=<数字>&p=<数字>` 会把访客的请求连同请求头转给 `o<数字>.ingest.sentry.io`，换成 `/_next/data/<构建号>/monitoring.json`、`/node/a%2Fb/../../monitoring` 等写法也一样，域名由访客决定，`hostAliases` 拦不住。所以标记只加在需要的、写法没有歧义的路径上，而不是逐个排除这些写法；这类请求照样会被转出去，但带的是固定值 `front-end-only`，没有标记。
      - 标记不进日志：api 不记录请求头；访客中途断开时 Caddy 会把转发出去的请求头写进日志，所以推送的配置里带了一条日志过滤，去掉这个头。
      - api 启动时先把带新标记的配置推给 Caddy，再开始接收请求，重启后的第一个请求就是新标记。重启那一刻还在前台程序里的请求带的是旧标记，按没有标记处理（记成 F），不会报错（固定值 `front-end-only` 不随重启变化，照常拒绝）。如果 Caddy 当时也在重启、推送不到，api 每 10 秒再推一次直到成功；这期间 Caddy 用自己保存的旧配置，站点照常访问，访客地址记成 F。
      - 只有 api 推送 Caddy 配置，consumer 和 migrate 不推送。api 必须是单副本（第 9 节第 2 条）：前台程序经 Service 转回来的请求要落到推送配置的那个 api，标记才对得上。
-     - 升级：换 api 镜像，同时在 configmap 里加上 `PROXY_MARK_ENABLED: "true"`（`kubectl apply -k` 会一起更新；自己另外维护 configmap 的要手工加这一行），前台镜像不用换。漏加时表现和升级前一样，告警里是 `proxy_mark=off`。以前已经记下的地址不会改。
-     - **回退**到没有这个功能的版本：旧程序启动时推送自己的配置，不带标记和日志过滤，收到同名头也不理会，也不认识 `PROXY_MARK_ENABLED`（可以留在 configmap 里），不用做任何清理。只想关掉这个功能时，把它改成 `"false"` 再重启 api。表现回到原来的样子：经过前台程序的请求都记成 F，统计里地区是「保留地址」，前台限流由所有访客共用，告警重新出现。
+     - **升级**：
+       1. 在 `kustomization.yaml` 里把 api 和 consumer 换成包含这个功能的构建（合并进 main 之后 CI 推送的 digest；`sha-c1f08d6` 还没有这个功能，它不认识 `PROXY_MARK_ENABLED`，带着这个配置运行也没有影响）。前台镜像不用换。
+       2. 确认 configmap 里有 `PROXY_MARK_ENABLED: "true"`（本目录已经写好；自己另外维护 configmap 的要手工加），`app.yaml` 里的 `hostAliases` 还在，然后 `kubectl apply -k deploy/ack`。
+       3. 按第 7 节第 17 条检查。
+       - 漏加开关时表现和升级前一样，告警里是 `proxy_mark=off`。只改 configmap 不会重启 Pod：补上之后要 `kubectl apply -k deploy/ack`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。以前已经记下的地址不会改。
+     - **回退**到没有这个功能的版本：把 api 和 consumer 换回旧镜像再 `kubectl apply -k deploy/ack`，对这个功能不用做任何清理，前台镜像不用换（换旧镜像前要做的其他事见第 11 节）。旧程序启动时推送自己的配置，不带标记和日志过滤，收到同名头也不理会，也不认识 `PROXY_MARK_ENABLED`（可以留在 configmap 里）。之后再升级，直接换回新镜像即可。
+     - **只关掉这个功能**：把 configmap 里的开关改成 `"false"`，`kubectl apply -k deploy/ack`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。只用于临时处理，不要提交进仓库：`check.sh` 要求它是 `"true"`。
+     - 回退或关掉之后，表现回到原来的样子：经过前台程序的请求都记成 F，统计里地区是「保留地址」，前台限流由所有访客共用，告警重新出现。
      - docker-compose 等其他部署默认不开，升级后表现和原来一样：官方前台镜像在那里能连上 `sentry.baizhi.cloud`，开了会把标记发出去。要打开，先把前台换成自建镜像，或者给官方前台容器加 `extra_hosts: ["sentry.baizhi.cloud:127.0.0.1"]`，再给 api 设 `PROXY_MARK_ENABLED=true`。打开后，经过前台程序的请求得到 Caddy 看到的客户端地址；直接转给 api 的请求不受影响，外层还有代理时仍然要填 `TRUSTED_PROXY_CIDRS`。api 和 consumer 要一起升级，旧的 consumer 启动时如果连得上 Caddy，会推送不带标记的配置。
 
      选择把 admin nginx 和 api 放进同一个 Pod，而不是在 nginx 和 api 之间加密钥头：改动只是部署文件（nginx 的 upstream 改成 `127.0.0.1:8000`），不改代码、没有新的密钥要管理；api 和 nginx 本来就一起重启（api 是单副本、Recreate）。
@@ -285,7 +293,7 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | `RAG_MAX_INDEX_CHUNKS` | `500000` | 同默认 | api 内存索引的分片上限（1024 维约 2 KB/片），到 70% 时日志告警，超过时该知识库拒绝加载并报错，不会撑爆内存反复重启；调大时同时调大 api 内存上限 |
 | `RAG_RECONCILE_INTERVAL_MINUTES` | `30` | 同默认 | consumer 按知识库数据对账检索表的间隔（残留分片清理不跟这个间隔，固定是启动时一次、之后每天一次） |
 | `TRUSTED_PROXY_CIDRS` | 空（只信任回环） | ALB 的 4 个地址，见第 5 节必做第 4 条 | 可信代理（地址或网段），逗号分隔；写错时启动失败；`DB_DRIVER=mysql` 时留空也启动失败（只有本机代理时填 `127.0.0.1/32`） |
-| `PROXY_MARK_ENABLED` | `false` | `true` | Caddy 给经前台程序转到 api 的请求加标记，api 据此得到真实访客地址（第 6 节「标记」）。打开前要确认前台程序不能把请求头发到外面：用自建前台镜像，或者像 `app.yaml` 那样拦住 `sentry.baizhi.cloud` |
+| `PROXY_MARK_ENABLED` | `false` | `true` | Caddy 给经前台程序转到 api 的请求加标记，api 据此得到真实访客地址（第 6 节「标记」）。两种前台镜像都可以；用官方镜像时，要像 `app.yaml` 那样把 `sentry.baizhi.cloud` 指到 `127.0.0.1`，否则请求头会随错误报告发到外面 |
 | `ADMIN_PASSWORD_LOGIN` | `true` | `true`（不要关：企业微信故障时靠本地管理员登录） | `false` 关闭后台账号密码登录；企业微信后台登录没配全时拒绝启动（第 6 节） |
 | `SHARE_CHAT_RATE_PER_MIN` | `120` | 同默认 | 前台问答和搜索每个客户端地址每分钟的请求数（IPv6 按 /64），`0` 关闭 |
 | `MCP_ENABLED` | `true` | 同默认 | 后台 `/api/mcp`（员工用 MCP 密钥从 Claude Code / Codex 维护草稿）的总开关，`false` 时返回 404 并隐藏「我的 MCP 密钥」入口；说明见 `docs/mcp-usage.md` |

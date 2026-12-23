@@ -207,6 +207,7 @@ export async function proxy(request: NextRequest) {
 
 // 新增会把访客请求头转给 api 的路径时，同时改 backend/repo/pg/caddy_proxy_mark.go
 // 的 proxyMarkPaths：不在里面的路径，转给 api 的请求会被拒绝（404）。
+// 路径里有 %2F、%2E、%5C、\、//、. 或 .. 段时同样会被拒绝，这类内容要放进查询参数。
 export const config = {
   matcher: [
     '/',

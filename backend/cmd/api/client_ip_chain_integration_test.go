@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -31,6 +33,8 @@ import (
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/log"
+	repo "github.com/chaitin/panda-wiki/repo/pg"
 	"github.com/chaitin/panda-wiki/store/pg"
 )
 
@@ -48,8 +52,9 @@ import (
 //	  go test -count=1 -tags integration ./cmd/api -run IntegrationClientIPChain -v
 //
 // PW_IT_APP_OFFICIAL_IMAGE=<the official image in deploy/ack/kustomization.yaml>
-// adds the tests of what that front end sends out of the cluster. It is
-// given names that lead to a container of the test; nothing real is called.
+// adds the tests of what that front end sends out of the cluster. Its Sentry
+// hosts lead to a container of the test and no other name outside resolves;
+// startChain checks that before it starts the front end.
 //
 // Everything it creates is named pw-chain-<random>-* and removed at the end.
 const (
@@ -237,19 +242,27 @@ func startChain(t *testing.T, appImage string, apiEnv []string, reachable ...str
 	create("api", apiBin, pod)
 	create("consumer", consumerBin, net) // started by the test, with Caddy's socket within reach
 	c.docker("start", c.name("api"))
-	app := append([]string{"create", "--name", c.name("app"), "-e", "TARGET=http://" + c.name("pod") + ":8000", "-e", "NODE_EXTRA_CA_CERTS=/ca.pem"}, net...)
+	// the names of the containers resolve, no name outside does
+	appNet := append(slices.Clone(net), "--dns", "127.0.0.1")
 	cert, key := selfSigned(t, reachable)
 	if len(reachable) > 0 {
 		run("outside", append(net, "--user", "0", "-e", "CERT="+cert, "-e", "KEY="+key, appImage, "node", "-e", outsideServer)...)
 		c.eventually("the host outside the cluster", 20*time.Second, func() bool { return strings.Contains(c.logs("outside"), "listening") })
 	}
 	if !slices.Contains(reachable, vendorSentry) {
-		app = append(app, "--add-host", vendorSentry+":127.0.0.1") // hostAliases in deploy/ack/app.yaml
+		appNet = append(appNet, "--add-host", vendorSentry+":127.0.0.1") // hostAliases in deploy/ack/app.yaml
 	}
 	for _, host := range reachable {
-		app = append(app, "--add-host", host+":"+c.ip("outside"))
+		appNet = append(appNet, "--add-host", host+":"+c.ip("outside"))
 	}
-	c.docker(append(app, appImage)...)
+	// checked before the front end runs: it must not reach the real hosts
+	for _, host := range []string{vendorSentry, "o1.ingest.sentry.io", "o1.ingest.us.sentry.io", "o2.ingest.sentry.io", "example.com"} {
+		out := c.docker(slices.Concat([]string{"run", "--rm"}, appNet, []string{appImage, "node", "-e", "require('dns').lookup('" + host + "', (err, a) => console.log(err ? 'none' : a))"})...)
+		if out != "none" && out != "127.0.0.1" && (!slices.Contains(reachable, host) || out != c.ip("outside")) {
+			t.Fatalf("the front end would reach the real %s (%s)", host, out)
+		}
+	}
+	c.docker(slices.Concat([]string{"create", "--name", c.name("app"), "-e", "TARGET=http://" + c.name("pod") + ":8000", "-e", "NODE_EXTRA_CA_CERTS=/ca.pem"}, appNet, []string{appImage})...)
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.WriteFile(ca, []byte(cert), 0o644); err != nil {
 		t.Fatal(err)
@@ -429,6 +442,137 @@ func (c *chain) want(what, got, want string) {
 	}
 }
 
+// Which requests to the front end a real Caddy marks: only those whose path
+// is one of proxyMarkPaths both as the visitor sent it (which is what the
+// front end goes by) and decoded, with nothing in it that Caddy and Next.js
+// could take differently. One container and no front end, so this can try many.
+func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
+	if os.Getenv("PW_IT_APP_IMAGE") == "" && os.Getenv("PW_IT_APP_OFFICIAL_IMAGE") == "" {
+		t.Skip("PW_IT_APP_IMAGE not set (see the comment in this file)")
+	}
+	const mark = "MARKOFTHISPROCESS"
+	c := &chain{t: t, prefix: "pw-chain-" + uuid.NewString()[:8], client: &http.Client{Timeout: 5 * time.Second}}
+	t.Cleanup(func() { _, _ = c.tryDocker("rm", "-f", "-v", c.name("pod")) })
+	c.docker("create", "--name", c.name("pod"), "-p", "127.0.0.1::80", chainCaddyImage, "caddy", "run", "--config", "/pushed.json")
+	c.docker("cp", echoConfig(t, mark), c.name("pod")+":/pushed.json")
+	c.docker("start", c.name("pod"))
+	c.port = c.hostPort("pod", "80")
+	c.eventually("Caddy", 20*time.Second, func() bool {
+		r, err := c.client.Get("http://127.0.0.1:" + c.port)
+		if err == nil {
+			_ = r.Body.Close()
+		}
+		return err == nil
+	})
+
+	const chinese = "/%E6%96%87%E6%A1%A3"
+	marked := []string{
+		"/share/v1/app/web/info", "/share/pro/v1/document/feedback", "/welcome", "/welcome/", "/node", "/node/", "/node/0197c0de", "/chat", "/chat/0197c0de", "/auth/login",
+		"/node" + chinese, "/node/文档", "/node/a%20b", "/node/100%25", "/node/a..b", "/node/.a", "/node/a.", "/node/...", "/node/a.b/c",
+	}
+	for _, path := range slices.Clone(marked) {
+		for _, base := range []string{"/docs", "/v1.0", chinese, "/文档"} {
+			marked = append(marked, base+path)
+		}
+		// the query is not part of the path
+		marked = append(marked, path+"?redirect=%2Fnode%2F1", path+`?u=https://a.example//b/../c%2e%2e%5c\..&x={y}`)
+	}
+	plain := append(monitoringSpellings("build"), "/", "/docs", chinese, "/docs/home", "/welcomes", "/a/b/node", "/share", "/%73hare/v1/app/web/info",
+		"/monitoring?/node/1", "/node/{a%2Fb/../../monitoring?x=}", "http://"+chainHost+"/monitoring",
+		"/node/a%2Fb", "/node/a%2fb", "/node/a%5Cb", "/node/a%5cb", `/node/a\b`, "/node/a%2Eb", "/node/a%2eb",
+		"/node//a", "//node/a", "/node/a//", "/node/./a", "/node/../node", "/node/a/..", "/node/a/.", "/docs/../node/a", "/share/v1/../v1/app/web/info",
+	)
+	for want, paths := range map[string][]string{mark: marked, consts.ProxyMarkFrontEndOnly: plain} {
+		for _, path := range paths {
+			if got := c.rawGet(path, map[string]string{consts.HeaderProxyMark: "guess"}); got != want {
+				t.Errorf("GET %s: the front end gets %q, want %q", path, got, want)
+			}
+		}
+	}
+	// routes to the api itself: no header at all
+	for _, path := range []string{"/share/v1/chat/completions", "/sitemap.xml"} {
+		if got := c.rawGet(path, map[string]string{consts.HeaderProxyMark: "guess"}); got != "" {
+			t.Errorf("GET %s: the api gets %q", path, got)
+		}
+	}
+}
+
+// echoConfig is a file with the configuration that the api would push for
+// one site, where every upstream answers with the proxy mark it received.
+func echoConfig(t *testing.T, mark string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "cdy") // unix socket paths are short on macOS
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	const echo = "127.0.0.1:9000"
+	cfg := &config.Config{CaddyAPI: filepath.Join(dir, "s"), Upstreams: config.UpstreamsConfig{API: echo, App: echo, StaticFile: echo}}
+	cfg.HTTP.ProxyMark = mark
+	ln, err := net.Listen("unix", cfg.CaddyAPI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushed := make(chan []byte, 1)
+	srv := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		pushed <- b
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	site := &domain.KnowledgeBaseListItem{ID: "kb", AccessSettings: domain.AccessSettings{Hosts: []string{chainHost}, Ports: []int{80}}}
+	kbs := repo.NewKnowledgeBaseRepository(nil, cfg, &log.Logger{Logger: slog.Default()}, nil)
+	if err := kbs.SyncKBAccessSettingsToCaddy(context.Background(), []*domain.KnowledgeBaseListItem{site}); err != nil {
+		t.Fatal(err)
+	}
+	var caddy struct {
+		Apps struct {
+			HTTP struct {
+				Servers map[string]any `json:"servers"`
+			} `json:"http"`
+		} `json:"apps"`
+	}
+	if err := json.Unmarshal(<-pushed, &caddy); err != nil {
+		t.Fatal(err)
+	}
+	caddy.Apps.HTTP.Servers["echo"] = map[string]any{"listen": []string{echo}, "routes": []any{map[string]any{"handle": []any{
+		map[string]any{"handler": "static_response", "body": "{http.request.header." + consts.HeaderProxyMark + "}"},
+	}}}}
+	b, err := json.Marshal(caddy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "pushed.json")
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// monitoringSpellings are paths that Next.js takes for /monitoring, which the
+// official front end passes on to a Sentry host. Many of them look like a
+// page or a /share request once they are decoded, as Caddy matches them:
+// an encoded slash is a separator there, so ".." goes up less far.
+func monitoringSpellings(build string) []string {
+	paths := []string{
+		"/monitoring", "/monitoring/", "/Monitoring", "//monitoring", "/%6donitoring", "/share/../monitoring", "/node/%2e%2e/monitoring",
+		"/node/.%2e/monitoring", "/node/%2e%2e%2fmonitoring", "/node/..%5cmonitoring", "/node//../monitoring",
+		"/_next/data/" + build + "/monitoring.json", "/panda-wiki-app-assets/_next/data/" + build + "/monitoring.json",
+	}
+	for _, page := range []string{"/node", "/chat", "/share/v1", "/docs/node", "/docs/chat", "/docs/share/v1", "/%E6%96%87%E6%A1%A3/node"} {
+		depth := strings.Count(page, "/")
+		for _, slash := range []string{"%2F", "%2f"} {
+			for _, up := range []string{"/..", "/%2e%2e", "/.%2E", "/%2e."} {
+				for _, target := range []string{"/monitoring", "/_next/data/" + build + "/monitoring.json"} {
+					paths = append(paths, page+"/a"+strings.Repeat(slash+"a", depth)+strings.Repeat(up, depth+1)+target)
+				}
+			}
+		}
+		paths = append(paths, page+`/a%2Fa\..\..\monitoring`, page+"/a%5Ca/../../monitoring", page+"/a%2F/../../monitoring", page+"//a%2Fa/../../monitoring")
+	}
+	return paths
+}
+
 func TestIntegrationClientIPChain(t *testing.T) {
 	image := os.Getenv("PW_IT_APP_IMAGE")
 	if image == "" {
@@ -456,10 +600,7 @@ func TestIntegrationClientIPChain(t *testing.T) {
 		c.want("/share, "+name, c.share(chainVisitor, own), chainVisitor)
 		c.want("page view, "+name, c.page(chainVisitor, own), chainVisitor)
 	}
-	c.setBase("/docs")
-	c.want("/share request below a base path", c.share(chainVisitor, nil), chainVisitor)
-	c.want("page view below a base path", c.page(chainVisitor, nil), chainVisitor)
-	c.setBase("")
+	c.basePaths()
 	c.otherSpellings()
 	if out := c.logs("api"); strings.Contains(out, chainWarning) {
 		t.Errorf("warning logged for a correct setup:\n%s", out)
@@ -609,33 +750,57 @@ func TestIntegrationClientIPChainOfficialFrontEnd(t *testing.T) {
 	}
 	c.want("/share request", c.share(chainVisitor, nil), chainVisitor)
 	c.want("page view", c.page(chainVisitor, nil), chainVisitor)
+	c.basePaths()
 	c.otherSpellings()
+	c.foreignHosts()
 	build := c.docker("exec", c.name("app"), "cat", "/app/app/dist/BUILD_ID")
-	for _, path := range []string{
-		"/monitoring", "/monitoring/", "/Monitoring", "//monitoring", "/%6donitoring", "/share/../monitoring", "/node/%2e%2e/monitoring",
-		"/node/.%2e/monitoring", "/node/%2e%2e%2fmonitoring", "/node/..%5cmonitoring", "/node/%252e%252e/monitoring", "/node/..;/monitoring", "/node//../monitoring",
-		"/_next/data/" + build + "/monitoring.json", "/panda-wiki-app-assets/_next/data/" + build + "/monitoring.json",
-	} {
-		for _, query := range []string{"?o=1&p=2", "?o=1&p=2&r=us", "?o=1&p=2&x=%zz;"} {
-			c.rawGet(path+query, map[string]string{consts.HeaderProxyMark: "guess"})
+	paths := append(monitoringSpellings(build),
+		// most of these get the mark: Next.js must not decode them once more
+		"/node/%252e%252e/monitoring", "/node/a%252Fb/monitoring", "/node/%252e%252e%252fmonitoring", "/node/..;/monitoring", "/monitoring/node", "/monitoring/welcome",
+		"/docs/node/%252e%252e/monitoring", "/docs/node/%252e%252e/%252e%252e/monitoring", "/docs/share/%252e%252e/monitoring", "/docs/monitoring")
+	for _, base := range []string{"", "/docs"} {
+		c.setBase(base)
+		for i, path := range paths {
+			for _, query := range []string{"?o=1&p=%d", "?o=1&p=%d&r=us", "?o=1&p=%d&x=%%zz;"} {
+				c.rawGet(path+fmt.Sprintf(query, i), map[string]string{consts.HeaderProxyMark: "guess"})
+			}
 		}
 	}
 	got := c.sentOutside(chainVisitor)
-	t.Logf("%d requests were passed on", len(got))
-	if !slices.ContainsFunc(got, func(r string) bool { return strings.HasPrefix(r, tunnel) }) {
-		t.Error("no request was passed on, so this checks nothing")
+	passedOn := 0
+	for i, path := range paths {
+		if slices.ContainsFunc(got, func(r string) bool { return strings.HasPrefix(r, fmt.Sprintf("%s/api/%d/", tunnel, i)) }) {
+			passedOn++
+			t.Logf("passed on (p=%d): %s", i, path)
+		}
+	}
+	t.Logf("%d requests of %d paths were passed on", len(got), passedOn)
+	if passedOn < 20 {
+		t.Error("hardly any path was passed on, so this checks nothing")
 	}
 }
 
+// basePaths visits the site below base paths, also one that browsers send
+// encoded.
+func (c *chain) basePaths() {
+	c.t.Helper()
+	for _, base := range []string{"/docs", "/文档"} {
+		c.setBase(base)
+		c.want("/share request below "+base, c.share(chainVisitor, nil), chainVisitor)
+		c.want("page view below "+base, c.page(chainVisitor, nil), chainVisitor)
+	}
+	c.setBase("")
+}
+
 // otherSpellings asks for paths that Next.js takes for one of
-// proxyMarkPaths and Caddy does not: the visitor must not become the front
-// end by them, which would hide the address and use another chat limit. The
-// api refuses such requests; no page may depend on them.
+// proxyMarkPaths and that do not get the mark: the visitor must not become
+// the front end by them, which would hide the address and use another chat
+// limit. The api refuses such requests; no page may depend on them.
 func (c *chain) otherSpellings() {
 	c.t.Helper()
-	for _, uri := range []string{"/", "/home", "/welcome", "/node", "/node/none", "/chat", "/auth/login", "/widget", "/editor", "/feedback", "/h5-chat", "/nothing/here"} {
+	for _, uri := range []string{"/", "/home", "/welcome", "/node", "/node/none", "/node/中文 文档", "/chat", "/auth/login", "/widget", "/editor", "/feedback", "/h5-chat", "/nothing/here"} {
 		c.browse(uri, chainVisitor, nil)
-		c.browse(uri+"?_rsc=1", chainVisitor, map[string]string{"RSC": "1"}) // in-page navigation
+		c.browse(uri+"?redirect=%2Fnode%2F..%2F1&_rsc=1", chainVisitor, map[string]string{"RSC": "1"}) // in-page navigation
 	}
 	c.share(chainVisitor, nil) // everything before is in the log now
 	if out := c.logs("api"); strings.Contains(out, "not in proxyMarkPaths") {
@@ -650,6 +815,7 @@ func (c *chain) otherSpellings() {
 		"/_next/data/x/welcome.json", "/_next/data/x%2Fy%2Fz/node/1.json", "/_next/data/x/auth/login.json",
 		"/welcome.rsc", "/node.rsc", "/chat.rsc", "/auth/login.rsc", "/auth/login.json", "/auth/login.segments/x.segment.rsc",
 		"/welcome/home", "/welcome/widget", "/auth/home", "/auth/widget", "/x%2Fy/welcome",
+		"/node/a%2Fb/../.." + info, "/chat/a%2fb/%2e%2e/%2e%2e" + info, "/share/v1/x/.." + strings.TrimPrefix(info, "/share/v1"), "/node/a%2Fb/../../welcome",
 	} {
 		c.rawGet(uri+"?probe=spelling", map[string]string{"Cookie": "x-pw-session-id=" + uuid.NewString()})
 	}
@@ -701,8 +867,8 @@ func TestIntegrationClientIPChainNoMarkByDefault(t *testing.T) {
 	})
 }
 
-// rawGet sends a path to Caddy as it is written.
-func (c *chain) rawGet(uri string, own map[string]string) {
+// rawGet sends a path to Caddy as it is written and returns the answer.
+func (c *chain) rawGet(uri string, own map[string]string) string {
 	c.t.Helper()
 	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+c.port, 10*time.Second)
 	if err != nil {
@@ -717,12 +883,13 @@ func (c *chain) rawGet(uri string, own map[string]string) {
 	if _, err := io.WriteString(conn, req+"\r\n"); err != nil {
 		c.t.Fatal(err)
 	}
-	line, err := bufio.NewReader(conn).ReadString('\n')
+	r, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
 		c.t.Fatalf("GET %s: %v", uri, err)
 	}
-	c.t.Logf("GET %s: %s", uri, strings.TrimSpace(line))
-	_, _ = io.Copy(io.Discard, conn)
+	defer r.Body.Close()
+	body, _ := io.ReadAll(r.Body)
+	return string(body)
 }
 
 // foreignHosts asks for pages under the name of a host that listens for
@@ -738,7 +905,9 @@ func (c *chain) foreignHosts() {
 		out, _ := c.tryDocker("exec", evil, "cat", "/tmp/received")
 		return strings.Contains(out, "/selftest")
 	})
-	for _, uri := range []string{"/", "/welcome", "/node", "/share/v1/app/web/info", "//" + evil + "/node", "/x//" + evil + "/node/1"} {
+	defer c.setBase(c.base)
+	c.setBase("/docs") // the front end rewrites /docs/welcome to /welcome
+	for _, uri := range []string{"/", "/welcome", "/docs/welcome", "/docs/node/1", "/docs/share/v1/app/web/info", "/node", "/share/v1/app/web/info", "//" + evil + "/node", "/x//" + evil + "/node/1"} {
 		for _, header := range []string{"Host", "X-Forwarded-Host"} {
 			req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+c.port+uri, nil)
 			if err != nil {

@@ -71,7 +71,7 @@ func refuseFrontEndOnly(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-var errFrontEndOnly = errors.New("passed on by the front end from a path that is not in proxyMarkPaths")
+var errFrontEndOnly = errors.New("passed on by the front end from a path that is not in proxyMarkPaths, or spelled in an ambiguous way")
 
 func proxyMarkState(r *http.Request) string {
 	if state, ok := r.Context().Value(proxyMarkKey{}).(string); ok {

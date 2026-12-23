@@ -66,11 +66,34 @@ func (r *KnowledgeBaseRepository) StartCaddySync(ctx context.Context, retry time
 // /auth/login.rsc. They are not listed: no page uses them, and the api refuses
 // what comes through them (frontEndOnlyHeaders).
 //
-// Caddy matches the decoded path without "//", "." and "..".
+// Both the path as sent and the decoded one have to match (proxyMarkMatcher).
 const proxyMarkPaths = `(?is)^(/[^/]+)?/(share/.+|welcome|auth/login|(node|chat)(/.*)?)/?$`
 
+// ambiguousPath finds what makes Caddy and the front end disagree about a
+// path as sent: encoded dots, slashes and backslashes, backslashes, "//",
+// and the segments "." and "..".
+const ambiguousPath = `(?i)%2e|%2f|%5c|\\|//|/\.\.?(/|$)`
+
+// proxyMarkMatcher matches the requests that get the mark. Caddy's path
+// matchers first decode the path and then resolve "//", "." and "..", the
+// front end resolves them in the path as sent:
+// /node/a%2Fb/../../monitoring is /node/monitoring to Caddy, but /monitoring
+// to the front end. So the path as sent has to be one of proxyMarkPaths as
+// well, and must not contain anything ambiguous. Browsers never send such a
+// path for a page; it is served like the paths that need no mark.
+//
+// The path as sent is only safe to read in an expression: vars_regexp would
+// first replace {placeholders} that the visitor put into it.
+func proxyMarkMatcher() map[string]any {
+	return map[string]any{
+		"path_regexp": map[string]any{"pattern": proxyMarkPaths},
+		"expression": "cel.bind(sent, {http.request.orig_uri}.split('?', 2)[0], " +
+			"sent.matches(r'" + proxyMarkPaths + "') && !sent.matches(r'" + ambiguousPath + "'))",
+	}
+}
+
 // proxyMarkHeaders are the header changes of a Caddy reverse_proxy handler
-// for consts.HeaderProxyMark: set to mark for proxyMarkPaths, removed ("")
+// for consts.HeaderProxyMark: set to mark for proxyMarkMatcher, removed ("")
 // on every route to the api or the file store. Either way a value sent by
 // the client does not get through. It belongs to reverse_proxy, not to a
 // headers handler in front of it: reverse_proxy first drops every header the
@@ -82,11 +105,11 @@ func proxyMarkHeaders(mark string) map[string]any {
 	return map[string]any{"request": map[string]any{"set": map[string][]string{consts.HeaderProxyMark: {mark}}}}
 }
 
-// frontEndOnlyHeaders are the same for the paths of the front end that are
-// not in proxyMarkPaths. A request that the front end passes on to the api
-// nevertheless would look as if the front end itself had sent it: with this
-// the api can tell and refuses it. Without marks (mark is "") every request
-// looks like that and there is nothing to refuse.
+// frontEndOnlyHeaders are the same for the requests to the front end that
+// proxyMarkMatcher does not match. A request that the front end passes on to
+// the api nevertheless would look as if the front end itself had sent it:
+// with this the api can tell and refuses it. Without marks (mark is "")
+// every request looks like that and there is nothing to refuse.
 func frontEndOnlyHeaders(mark string) map[string]any {
 	if mark != "" {
 		mark = consts.ProxyMarkFrontEndOnly

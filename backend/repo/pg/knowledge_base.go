@@ -257,11 +257,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 							},
 							// what the front end passes on to the api
 							{
-								"match": []map[string]any{
-									{
-										"path_regexp": map[string]any{"pattern": proxyMarkPaths},
-									},
-								},
+								"match": []map[string]any{proxyMarkMatcher()},
 								"handle": []map[string]any{
 									{
 										"handler": "headers",

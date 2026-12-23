@@ -90,8 +90,13 @@ func TestCaddyConfigProxyMark(t *testing.T) {
 			t.Errorf("mark %q: %d routes to the front end say that they have none, want %d", mark, frontEndOnly, want)
 		}
 		for _, m := range routes {
-			if got, _ := json.Marshal(m); !strings.Contains(string(got), `"path_regexp":{"pattern":`) {
-				t.Errorf("a route with the mark matches %s", got)
+			sets, _ := m.([]any)
+			if len(sets) != 1 { // several would be alternatives
+				t.Fatalf("a route with the mark matches %v", m)
+			}
+			set, _ := sets[0].(map[string]any)
+			if set["path_regexp"] == nil || set["expression"] == nil {
+				t.Errorf("a route with the mark matches %v", set)
 			}
 		}
 		// Caddy's log leaves the header out
@@ -147,6 +152,28 @@ func TestProxyMarkPaths(t *testing.T) {
 		for _, p := range paths {
 			if got := re.MatchString(p); got != want {
 				t.Errorf("%s: mark %v, want %v", p, got, want)
+			}
+		}
+	}
+}
+
+// What Caddy does with these is tested in cmd/api
+// (TestIntegrationClientIPChainMarkedPaths).
+func TestAmbiguousPath(t *testing.T) {
+	re := regexp.MustCompile(ambiguousPath)
+	for want, paths := range map[bool][]string{
+		true: {
+			"/node/a%2Fb/../../monitoring", "/node/a%2fb", "/node/%2E%2e/a", "/node/.%2e/a", "/node/a%5Cb", "/node/a%5cb", `/node/a\b`,
+			"//node", "/node//a", "/node/../a", "/node/./a", "/node/..", "/node/.",
+		},
+		false: {
+			"/node", "/node/", "/node/a", "/docs/share/v1/app/web/info", "/node/%E4%B8%AD%E6%96%87", "/%E6%96%87/node", "/node/中文", "/node/a%20b",
+			"/node/100%25", "/node/%252e%252e/a", "/node/a..b", "/node/..a", "/node/a..", "/node/...", "/node/.a", "/v1.0/node",
+		},
+	} {
+		for _, p := range paths {
+			if got := re.MatchString(p); got != want {
+				t.Errorf("%s: ambiguous %v, want %v", p, got, want)
 			}
 		}
 	}

@@ -69,8 +69,11 @@ data:
   TRUSTED_PROXY_CIDRS: "172.19.66.29,172.19.66.30,172.19.136.27,172.19.136.28"
   # Requests that reach the api through the front end get the visitor's
   # address: Caddy marks them with a random value of the running api process
-  # (README 6). Needs a front end that cannot send the mark outside: the
-  # official image only with the hostAliases of app.yaml.
+  # (README 6). On by default here (check.sh requires it), off in the program.
+  # Works with both front end images, the official one and the one built from
+  # this repository; the official one needs the hostAliases of app.yaml, which
+  # keep the mark from being sent outside with its error reports. Restart the
+  # api after changing this.
   PROXY_MARK_ENABLED: "true"
   # Public Q&A / search requests per client address and minute (an office
   # behind one NAT address shares it; 0 = off).

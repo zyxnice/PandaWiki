@@ -150,6 +150,8 @@ const TreeItem = React.forwardRef<
   } = context;
 
   const { creating } = item;
+  // "更新未发布" is for what was published before; the rest stays "未发布"
+  const changedStatus = item.status === 0 ? 0 : 1;
   const [value, setValue] = useState(item.name);
   const [emoji, setEmoji] = useState(item.emoji);
   const isEditting = item.isEditting ?? false;
@@ -172,7 +174,7 @@ const TreeItem = React.forwardRef<
             type,
             emoji: '',
             content_type: contentType,
-            status: 1,
+            status: 0,
             isEditting: true,
             parentId: item.id,
           },
@@ -279,7 +281,7 @@ const TreeItem = React.forwardRef<
           name: value,
           emoji,
           isEditting: false,
-          status: item.name === value ? item.status : 1,
+          status: item.name === value ? item.status : changedStatus,
           updated_at: dayjs().toString(),
         });
         updateData?.(temp);
@@ -620,7 +622,7 @@ const TreeItem = React.forwardRef<
                           updateTree(temp, item.id, {
                             ...item,
                             updated_at: dayjs().toString(),
-                            status: 1,
+                            status: changedStatus,
                             emoji: value,
                           });
                           updateData?.(temp);

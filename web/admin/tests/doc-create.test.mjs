@@ -288,3 +288,35 @@ test(
     });
   },
 );
+
+// The list of a search does not have what does not match it: the row was
+// gone, and the document looked as if it had not been created.
+test(
+  'row in the tree: "刷新列表" in a search shows the whole list',
+  { skip },
+  async () => {
+    const r = await evaluateInChrome(chrome, [
+      "window.__BASENAME__ = 'http://backend'",
+      await bundlePage('doc-search-refresh.tsx'),
+      'window.docSearchRefresh',
+    ]);
+    const name = '没有回应的文件夹';
+    // nothing was published before: not "更新未发布"
+    assert.deepEqual(r.typing, {
+      search: '找到',
+      row: '',
+      label: '未发布',
+      built: false,
+    });
+    assert.deepEqual(r.unknown, { ...r.typing, row: name });
+    assert.equal(r.sent, 1);
+    // also in the closed folder above, and scrolled to
+    assert.deepEqual(r.refreshed, {
+      search: '',
+      row: null,
+      label: null,
+      built: true,
+    });
+    assert.deepEqual(r.asked, [''], 'the list is loaded once, unfiltered');
+  },
+);

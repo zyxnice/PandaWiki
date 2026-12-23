@@ -108,8 +108,10 @@ func (e *NodeAccessEvaluator) allowed(id string, level consts.NodeAccessPerm, na
 }
 
 // CheckNodes returns the visitor's access to each of nodeIDs in kbID. Ids
-// that are not nodes of kbID get the zero NodeAccess (also when absent from
-// the map).
+// that are not in the latest release of kbID get the zero NodeAccess (also
+// when absent from the map), like CanOpen. The retrieval index alone does
+// not tell: a new version is indexed before its release is written, and
+// stays there when writing the release fails.
 func (u *ShareAccessUsecase) CheckNodes(ctx context.Context, kbID string, v domain.ShareVisitor, nodeIDs []string) (map[string]domain.NodeAccess, error) {
 	return u.AnswerScope(kbID, v).CheckNodes(ctx, nodeIDs)
 }
@@ -198,19 +200,19 @@ func (s *AnswerScope) CheckNodes(ctx context.Context, nodeIDs []string) (map[str
 	if len(nodeIDs) == 0 || s.visitor.SignedOut {
 		return result, nil
 	}
-	perms, err := s.access.nodeRepo.GetNodePermissionsInKB(ctx, s.kbID, nodeIDs)
+	published, err := s.access.nodeRepo.GetNodeReleaseParentsByIDs(ctx, s.kbID, nodeIDs)
 	if err != nil {
-		return nil, fmt.Errorf("get node permissions: %w", err)
+		return nil, fmt.Errorf("get published documents: %w", err)
 	}
-	if len(perms) == 0 {
+	if len(published) == 0 {
 		return result, nil
 	}
 	e, err := s.evaluator(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for id, p := range perms {
-		result[id] = e.Access(id, p)
+	for id, node := range published {
+		result[id] = e.Access(id, node.Permissions)
 	}
 	return result, nil
 }
@@ -270,8 +272,9 @@ type AnswerHistory struct {
 
 // History checks the assistant messages of msgs (all of kbID):
 //   - an answer with recorded sources is unusable as soon as one of them is
-//     no longer answerable for the visitor, or no longer visitable when its
-//     title and link were given to the model;
+//     no longer answerable for the visitor (or not released, see
+//     CheckNodes), or no longer visitable when its title and link were given
+//     to the model;
 //   - an answer without recorded sources (unknown origin) is unusable when
 //     the knowledge base has any document whose permissions are not all
 //     "open", because its sources are unknown;
@@ -349,8 +352,8 @@ func (s *AnswerScope) History(ctx context.Context, msgs []*domain.ConversationMe
 }
 
 // RankedNodes keeps the retrieved documents the asker may use for an
-// answer (answerable) and checks them against the live permissions rather
-// than the copy in the retrieval index:
+// answer (answerable, and in the latest release) and checks them against
+// the live permissions rather than the copy in the retrieval index:
 //   - documents that are answerable but not visitable stay in the answer
 //     with HideSource set: their title, summary and path are cleared, the
 //     prompt shows neither their id nor their link, and they are not cited;

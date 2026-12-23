@@ -3,6 +3,8 @@
 package share
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,9 +15,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/domain"
+	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
+	mqrepo "github.com/chaitin/panda-wiki/repo/mq"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
+	"github.com/chaitin/panda-wiki/usecase"
 )
 
 // different in every answer: the trace id of an error, and the id and time of
@@ -243,4 +249,133 @@ func TestIntegrationHiddenLooksMissing(t *testing.T) {
 	if env.complete(kb.ID, key, askHi); !strings.Contains(env.llm.last(), mk(env.tag, "D", "content")) {
 		t.Error("an open document is not used for an answer")
 	}
+}
+
+// vectorQueue is a message queue that keeps what is sent to index documents.
+type vectorQueue struct {
+	requests []domain.NodeReleaseVectorRequest
+}
+
+func (q *vectorQueue) Produce(_ context.Context, _, _ string, value []byte) error {
+	var r domain.NodeReleaseVectorRequest
+	if err := json.Unmarshal(value, &r); err != nil {
+		return err
+	}
+	q.requests = append(q.requests, r)
+	return nil
+}
+
+// A release that fails halfway leaves the version made of a new document in
+// the retrieval index, but the document is in no release: until one has it,
+// neither answers nor search results use it, exactly as if it did not
+// exist, and earlier answers built on it are hidden.
+func TestIntegrationHalfReleasedNotAnswered(t *testing.T) {
+	env := newFileEnv(t)
+	kb := env.k1
+	nav := &domain.Nav{ID: uuid.NewString(), KbID: kb.ID, Name: "没弄好的栏目", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	env.must(pgrepo.NewNavRepository(env.db, env.logger).Create(env.ctx, nav, nil))
+	id, err := env.nodes.Create(env.ctx, &domain.CreateNodeReq{KBID: kb.ID, NavId: nav.ID, Type: domain.NodeTypeDocument, Name: mk(env.tag, "N", "title"), MaxNode: 1 << 20}, env.users[consoleDoc])
+	env.must(err)
+	env.node["N"], env.node["missing"] = id, uuid.NewString()
+	t.Cleanup(func() { env.db.Exec("DELETE FROM node_acl_inherits WHERE node_id = ?", id) })
+	env.must(env.db.Model(&domain.Node{}).Where("id = ?", id).Update("permissions", perms(pOpen, pOpen, pOpen)).Error)
+	env.draft(kb, "N")
+
+	// writing the release fails when the new version is on its way to the
+	// index
+	queue := &vectorQueue{}
+	kbUC, err := usecase.NewKnowledgeBaseUsecase(env.kbs, env.nodes, pgrepo.NewNavRepository(env.db, env.logger), mqrepo.NewRAGRepository(queue),
+		pgrepo.NewUserRepository(env.db, env.logger), env.rag, cacherepo.NewKBRepo(env.rdb), env.logger, env.cfg)
+	env.must(err)
+	release := func(ticked []string, nodeIDs ...string) error {
+		_, err := kbUC.CreateKBRelease(env.ctx, &domain.CreateKBReleaseReq{KBID: kb.ID, Message: "m", Tag: "v", NodeIDs: nodeIDs, NavIDs: ticked}, env.users[consoleDoc])
+		return err
+	}
+	const hook = "it:broken_release"
+	broken := errors.New("the database is gone")
+	env.must(env.db.Callback().Create().Before("gorm:create").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == "kb_releases" {
+			_ = tx.AddError(broken)
+		}
+	}))
+	err = release([]string{nav.ID}, id)
+	env.must(env.db.Callback().Create().Remove(hook))
+	if !errors.Is(err, broken) || len(queue.requests) != 1 {
+		t.Fatalf("release: %v, %d documents to index", err, len(queue.requests))
+	}
+	// what the consumer does with it
+	docID := "doc-" + id
+	env.must(env.nodes.UpdateNodeReleaseDocID(env.ctx, queue.requests[0].NodeReleaseID, docID))
+	env.must(env.nodes.UpdateNodeDocID(env.ctx, id, docID))
+	env.rag.mu.Lock()
+	env.rag.docs[kb.DatasetID] = append(env.rag.docs[kb.DatasetID], &domain.NodeContentChunk{
+		ID: uuid.NewString(), KBID: kb.ID, DocID: docID, Name: mk(env.tag, "N", "title"), Content: mk(env.tag, "N", "content")})
+	env.rag.mu.Unlock()
+
+	// an answer built on it by a version that did not check this
+	const oldAnswer = "用了半途失败文档的旧回答"
+	env.llm.answer(oldAnswer)
+	env.rag.retrieveOnly(env.node["missing"])
+	req := &domain.ChatRequest{KBID: kb.ID, AppType: domain.AppTypeWeb, Message: "q", RemoteIP: "203.0.113.7"}
+	req.Info.UserInfo.AuthUserID = env.auth["yi"]
+	conversation := eventOf(env.chat(req), "conversation_id")
+	env.waitIdle()
+	sources := env.db.Exec("UPDATE conversation_message_sources SET node_id = ?, title_shown = ? WHERE message_id IN (SELECT id FROM conversation_messages WHERE conversation_id = ?)", id, true, conversation)
+	env.must(sources.Error)
+	if sources.RowsAffected != 1 {
+		t.Fatalf("%d sources of the old answer", sources.RowsAffected)
+	}
+
+	key := env.enableBot(kb)
+	env.llm.answer("没有找到相关内容")
+	// what the client gets from, and what goes into, every way to ask
+	asked := map[string]func() string{
+		"answer": func() string {
+			calls := env.llm.count()
+			rec := env.complete(kb.ID, key, askHi)
+			env.waitIdle()
+			if rec.Code != http.StatusOK || env.llm.count() != calls+1 {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			return answerText(rec) + env.llm.last()
+		},
+		"search": func() string {
+			resp, err := env.chatUC.Search(env.ctx, &domain.ChatSearchReq{KBID: kb.ID, Message: "q", AuthUserID: env.auth["yi"]})
+			env.must(err)
+			return fmt.Sprintf("%+v", resp.NodeResult)
+		},
+		"documents only": func() string {
+			events, err := env.chatUC.ChatRagOnly(env.ctx, &domain.ChatRagOnlyRequest{KBID: kb.ID, AppType: domain.AppTypeWeb, Message: "q", UserInfo: domain.UserInfo{AuthUserID: env.auth["yi"]}})
+			env.must(err)
+			out := ""
+			for e := range events {
+				out += e.Type + ":" + e.Content + "\n"
+			}
+			return out
+		},
+	}
+	check := func(what string, released bool) {
+		t.Helper()
+		history := env.do(http.MethodGet, "/share/v1/conversation/detail?id="+conversation, kb.ID, "yi", "").Body.String()
+		if strings.Contains(history, oldAnswer) != released || strings.Contains(history, domain.UnavailableAnswerContent) == released {
+			t.Errorf("%s, the old answer: %s", what, history)
+		}
+		for name, ask := range asked {
+			env.rag.retrieveOnly(id)
+			got := ask()
+			env.rag.retrieveOnly(env.node["missing"])
+			missing := ask()
+			if !released && got != missing {
+				t.Errorf("%s, %s: %s\nmissing: %s", what, name, got, missing)
+			}
+			if released && !strings.Contains(got, mk(env.tag, "N", "title")) {
+				t.Errorf("%s, %s: the document is not used: %s", what, name, got)
+			}
+		}
+	}
+	check("release failed halfway", false)
+	env.must(release([]string{}))
+	check("left out again", false)
+	env.must(release([]string{nav.ID}))
+	check("released", true)
 }

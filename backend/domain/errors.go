@@ -79,6 +79,10 @@ var (
 // knowledge base (or were deleted); nothing was changed.
 var ErrCommentNotInKB = errors.New("comment not in the knowledge base")
 
+// ErrDocumentFeedbackNotInKB: some feedback of a batch is not feedback of
+// the knowledge base (or was deleted); nothing was changed.
+var ErrDocumentFeedbackNotInKB = errors.New("document feedback not in the knowledge base")
+
 // ErrInvalidCommentParent: the comment replied to is not a comment readers
 // see on the same document.
 var ErrInvalidCommentParent = errors.New("invalid comment parent")

@@ -116,7 +116,7 @@ func (u *ShareAccessUsecase) CheckNodes(ctx context.Context, kbID string, v doma
 
 // CanOpen reports whether the visitor may open the page of nodeID: it is
 // published (in the latest release of kbID) and visitable for the visitor.
-// Everything readers write about a document asks it.
+// Everything readers write about a document (comments, feedback) asks it.
 func (u *ShareAccessUsecase) CanOpen(ctx context.Context, kbID string, v domain.ShareVisitor, nodeID string) (bool, error) {
 	published, err := u.nodeRepo.GetNodeReleaseParentsByIDs(ctx, kbID, []string{nodeID})
 	if err != nil {

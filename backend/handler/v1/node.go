@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v4"
+	"github.com/samber/lo"
 	"gorm.io/gorm"
 
 	v1 "github.com/chaitin/panda-wiki/api/node/v1"
@@ -45,7 +46,7 @@ func NewNodeHandler(
 	group.GET("/list/group/nav", h.NodeListGroupNav)
 	group.GET("/stats", h.NodeStats)
 
-	group.POST("", h.CreateNode)
+	group.POST("", h.CreateNode, h.Idem.Once(h.createdUnchanged))
 	group.GET("/detail", h.GetNodeDetail)
 	group.PUT("/detail", h.UpdateNodeDetail)
 	// draft snapshots (kept before a draft is overwritten)
@@ -89,8 +90,10 @@ func NewNodeHandler(
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			body	body		domain.CreateNodeReq	true	"Node"
-//	@Success		200		{object}	domain.PWResponse{data=map[string]string}
+//	@Param			Idempotency-Key		header		string					false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
+//	@Param			Idempotency-Retry	header		string					false	"1: another try of the submission with that key, not a new one. What it created is the answer as long as it is there, even if it has been changed since"
+//	@Param			body				body		domain.CreateNodeReq	true	"Node"
+//	@Success		200					{object}	domain.PWResponse{data=map[string]string}
 //	@Router			/api/v1/node [post]
 func (h *NodeHandler) CreateNode(c echo.Context) error {
 	ctx := c.Request().Context()
@@ -134,9 +137,50 @@ func (h *NodeHandler) CreateNode(c echo.Context) error {
 		}
 		return h.NewResponseWithError(c, "create node failed", err)
 	}
+	middleware.SetCreated(c, id)
 	return h.NewResponseWithData(c, map[string]any{
 		"id": id,
 	})
+}
+
+// createdUnchanged: the document or folder is there, under the name and in
+// the place asked for, and the caller has not written in it since, no matter
+// who else did afterwards. What only colleagues wrote does not count: the
+// caller may not know that it was created at all, and would get a second one.
+// For an API token its creator is such a colleague. What the token itself
+// wrote is recorded under the creator as well, so nobody's writing counts
+// then; a program picks a new key when it means a new document.
+// For "再试一次" of the row in the document tree (middleware.IsRetry) it is
+// enough that it is there, whatever the caller has done with it.
+// See middleware.Unchanged.
+func (h *NodeHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
+	req := &domain.CreateNodeReq{}
+	if err := c.Bind(req); err != nil {
+		return false, err
+	}
+	node, err := h.usecase.GetNodeByKBID(c.Request().Context(), id, req.KBID, "raw")
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if middleware.IsRetry(c) {
+		return true, nil
+	}
+	if node.Name != req.Name || node.ParentID != req.ParentID || node.NavId != req.NavId {
+		return false, nil
+	}
+	if a := domain.GetAuthInfoFromCtx(c.Request().Context()); a != nil && a.IsToken {
+		return true, nil
+	}
+	caller, created := callerID(c), domain.NodeDraftVersion(req.Name, req.Content, lo.FromPtr(req.ContentType))
+	// EditorId: who changed anything last; EditorID: who wrote the draft
+	if node.Version != created && (node.EditorId == caller || node.Meta.EditorID == caller) {
+		return false, nil
+	}
+	wrote, err := h.usecase.WroteEarlierDraft(c.Request().Context(), req.KBID, id, caller, created)
+	return !wrote, err
 }
 
 // NodeStats

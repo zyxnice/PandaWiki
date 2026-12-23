@@ -232,6 +232,27 @@ func TestIntegrationDeptKBWecomPicker(t *testing.T) {
 		t.Fatalf("adding again: %s", r.Body)
 	}
 
+	// sent again with the same key (idempotency_integration_test.go): answered
+	// from memory, until someone who was added has been removed
+	key, body := uuid.NewString(), `{"kb_id":"`+A+`","perm":"doc_manage","wecom_userids":["`+li+`","`+gone+`"]}`
+	invite := func() (string, bool) {
+		t.Helper()
+		rec := env.keyed(roleFull, key, "/api/v1/knowledge_base/user/invite/wecom/batch", body)
+		return rec.Body.String(), rec.Header().Get("Idempotency-Replayed") != ""
+	}
+	firstAnswer, _ := invite()
+	if again, earlier := invite(); !earlier || again != firstAnswer || !strings.Contains(again, `"success":true,"message":""`) {
+		t.Fatalf("sent again: %s", again)
+	}
+	var account domain.User
+	env.must(env.db.Where("account = ?", "wecom:"+li).First(&account).Error)
+	if r := env.do(roleFull, "DELETE", "/api/v1/knowledge_base/user/delete?kb_id="+A+"&user_id="+account.ID, ""); !r.Success {
+		t.Fatalf("remove: %s", r.Body)
+	}
+	if again, earlier := invite(); earlier || again != firstAnswer {
+		t.Fatalf("sent again after the removal: %v %s", earlier, again)
+	}
+
 	// at most 50 at once; a permission is required
 	many := make([]string, 51)
 	for i := range many {

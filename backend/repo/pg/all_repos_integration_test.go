@@ -644,10 +644,10 @@ func TestIntegrationAllRepos(t *testing.T) {
 
 		tok := &domain.APIToken{ID: uuid.NewString(), Name: "t", UserID: adminID, Token: e.id("Token"), KbId: kbID, Permission: consts.UserKBPermissionFullControl}
 		must(t, e.db.WithContext(ctx).Create(tok).Error)
-		if g := mustRet[*domain.APIToken](t)(tokens.GetByTokenWithCache(ctx, tok.Token)); g == nil || g.ID != tok.ID {
+		if g := mustRet[*domain.APITokenAuthRow](t)(tokens.GetAuthRow(ctx, tok.Token)); g == nil || g.ID != tok.ID {
 			t.Fatalf("token: %+v", g)
 		}
-		if g, _ := tokens.GetByTokenWithCache(ctx, strings.ToLower(tok.Token)); g != nil {
+		if g, _ := tokens.GetAuthRow(ctx, strings.ToLower(tok.Token)); g != nil {
 			t.Fatal("token lookup must be case-sensitive")
 		}
 		if _, err := mcp.GetMCPCallCount(ctx); err != nil {

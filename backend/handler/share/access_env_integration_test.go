@@ -96,6 +96,7 @@ type accessEnv struct {
 	appUC  *usecase.AppUsecase
 	chatUC *usecase.ChatUsecase
 	words  *pgrepo.BlockWordRepo // the one chatUC uses
+	chatH  *ShareChatHandler
 	// nodeUC: the admin node usecase (permission edits, moves); its message
 	// queue is down, so the retrieval index is updated directly (fakeRAG)
 	nodeUC  *usecase.NodeUsecase
@@ -106,6 +107,10 @@ type accessEnv struct {
 	// it (K1 to K2 use another login)
 	corp  *wecomtest.Corp
 	wecom *usecase.WecomAuthUsecase
+	// base, cfg, files: for the attachment tests, which add their routes
+	base  *handler.BaseHandler
+	cfg   *config.Config
+	files *usecase.FileAccessUsecase
 }
 
 func newAccessDB(t *testing.T) *pg.DB {
@@ -164,6 +169,8 @@ type fakeRAG struct {
 	docs map[string][]*domain.NodeContentChunk // dataset id -> chunks
 	// only: when set, only chunks of these node ids are retrieved
 	only map[string]bool
+	// stale: the index still has every document as answerable for everyone
+	stale bool
 	// groups: doc id -> answerable groups written to the index directly
 	groups map[string][]int
 	// asked: the question and the history (used to rewrite it) of the last
@@ -193,7 +200,7 @@ func (f *fakeRAG) retrieveOnly(nodeIDs ...string) {
 func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest) (string, []*domain.NodeContentChunk, error) {
 	f.mu.Lock()
 	chunks := f.docs[req.DatasetID]
-	only := f.only
+	only, stale := f.only, f.stale
 	var asked strings.Builder
 	for _, m := range req.HistoryMsgs {
 		fmt.Fprintf(&asked, "[%s] %s\n", m.Role, m.Content)
@@ -207,6 +214,10 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 			continue
 		}
 		if only != nil && !only[n.ID] {
+			continue
+		}
+		if stale {
+			out = append(out, c)
 			continue
 		}
 		// like the built-in retrieval (store/rag/builtin_authority.go):
@@ -260,6 +271,14 @@ type fakeLLM struct {
 	prompts []string
 	// pieces: the answer, chunk by chunk (none: "answer-<n>")
 	pieces []string
+	// respond, when set, answers instead of pieces
+	respond http.HandlerFunc
+}
+
+func (f *fakeLLM) setRespond(h http.HandlerFunc) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.respond = h
 }
 
 func newFakeLLM(t *testing.T) *fakeLLM {
@@ -279,8 +298,12 @@ func newFakeLLM(t *testing.T) *fakeLLM {
 		f.mu.Lock()
 		f.prompts = append(f.prompts, sb.String())
 		n := len(f.prompts)
-		pieces := f.pieces
+		pieces, respond := f.pieces, f.respond
 		f.mu.Unlock()
+		if respond != nil {
+			respond(w, r)
+			return
+		}
 		if len(pieces) == 0 {
 			pieces = []string{fmt.Sprintf("answer-%d", n)}
 		}
@@ -553,6 +576,8 @@ func lo_values(m map[string]string) []string {
 func (env *accessEnv) wire() {
 	db, logger, rdb := env.db, env.logger, env.rdb
 	cfg := &config.Config{CaddyAPI: accessFakeCaddy(env.t)}
+	cfg.Auth.JWT.Secret = "it-secret-" + env.tag
+	env.cfg = cfg
 	nodeRepo := pgrepo.NewNodeRepository(db, logger)
 	navRepo := pgrepo.NewNavRepository(db, logger)
 	appRepo := pgrepo.NewAppRepository(db, logger)
@@ -606,17 +631,20 @@ func (env *accessEnv) wire() {
 	shareAuth := middleware.NewShareAuthMiddleware(logger, kbUC, env.wecom)
 	env.cap = captcha.NewCaptcha()
 	base := handler.NewBaseHandler(e, logger, cfg, nil, shareAuth, env.cap)
+	env.base = base
+	files := usecase.NewFileAccessUsecase(pgrepo.NewFileAccessRepository(db, logger), nodeRepo, kbRepo, access, rdb, cfg, logger)
+	env.files = files
 	NewShareAppHandler(e, base, logger, env.appUC)
 	NewShareSitemapHandler(e, base, usecase.NewSitemapUsecase(nodeRepo, kbRepo, access, logger), env.appUC, logger)
 	NewShareNodeHandler(base, e, nodeUC, logger)
 	NewShareNavHandler(base, e, usecase.NewNavUsecase(navRepo, nodeRepo, nil, kbRepo, env.rag, logger), logger)
-	NewShareCommentHandler(e, base, logger, usecase.NewCommentUsecase(pgrepo.NewCommentRepository(db, logger), logger, nodeRepo, ipRepo, authRepo, access), env.appUC)
+	NewShareCommentHandler(e, base, logger, usecase.NewCommentUsecase(pgrepo.NewCommentRepository(db, logger), logger, nodeRepo, ipRepo, authRepo, access), env.appUC, files)
 	NewShareDocFeedbackHandler(e, base, logger, usecase.NewDocumentFeedbackUsecase(pgrepo.NewDocumentFeedbackRepository(db, logger), nodeRepo, authRepo, ipRepo, access, logger), env.appUC, rdb)
 	NewShareConversationHandler(base, e, env.convUC, logger)
-	NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg)
+	env.chatH = NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg, files)
 	NewShareWechatHandler(e, base, logger, env.appUC, env.convUC, nil, nil, nil)
 	NewShareContributeHandler(e, base, logger, usecase.NewContributeUsecase(pgrepo.NewContributeRepo(db, nodeRepo, logger), nodeRepo, nodeUC, access, logger), env.appUC, rdb)
-	NewShareCommonHandler(e, base, logger, nil, env.appUC)
+	NewShareCommonHandler(e, base, logger, nil, env.appUC, files)
 	env.e = e
 }
 

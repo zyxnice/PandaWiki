@@ -1,8 +1,6 @@
 import { FreeSoloAutocomplete } from '@/components/FreeSoloAutocomplete';
 import ShowText from '@/components/ShowText';
 import UploadFile from '@/components/UploadFile';
-import VersionMask from '@/components/VersionMask';
-import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
 import { useCommitPendingInput } from '@/hooks';
 import { getApiV1AppDetail, putApiV1App } from '@/request/App';
 import {
@@ -57,8 +55,6 @@ const CardRobotWebComponent = ({ kb }: CardRobotWebComponentProps) => {
       btn_text: '',
       btn_logo: '',
       modal_position: 'follow',
-      copyright_hide_enabled: '0',
-      copyright_info: '',
       search_mode: 'all',
       placeholder: '',
       recommend_questions: [] as string[],
@@ -71,7 +67,6 @@ const CardRobotWebComponent = ({ kb }: CardRobotWebComponentProps) => {
   const recommend_questions = watch('recommend_questions') || [];
   // const recommend_node_ids = watch('recommend_node_ids') || [];
   const btn_style = watch('btn_style') || 'side_sticky';
-  const copyright_hide_enabled = watch('copyright_hide_enabled') || '0';
   const isCustomButton = btn_style === 'btn_trigger';
 
   const recommendQuestionsField = useCommitPendingInput<string>({
@@ -116,9 +111,6 @@ const CardRobotWebComponent = ({ kb }: CardRobotWebComponentProps) => {
         search_mode: widget?.search_mode || 'all',
         placeholder: widget?.placeholder || '',
         disclaimer: widget?.disclaimer || '',
-        copyright_hide_enabled:
-          widget?.copyright_hide_enabled === true ? '1' : '0',
-        copyright_info: widget?.copyright_info || '',
         recommend_questions: widget?.recommend_questions || [],
         // recommend_node_ids:  widget?.recommend_node_ids || [],
       });
@@ -134,10 +126,10 @@ const CardRobotWebComponent = ({ kb }: CardRobotWebComponentProps) => {
         kb_id,
         settings: {
           widget_bot_settings: {
+            // 表单里没有的字段（推荐文档、版权信息）原样带回，不丢已存的值
+            ...detail.settings?.widget_bot_settings,
             ...data,
             is_open: data.is_open === 1 ? true : false,
-            copyright_hide_enabled:
-              data.copyright_hide_enabled === '1' ? true : false,
           },
         },
       },
@@ -597,89 +589,29 @@ const CardRobotWebComponent = ({ kb }: CardRobotWebComponentProps) => {
                         }}
                       />
                     </FormItem> */}
-                    <VersionMask permission={PROFESSION_VERSION_PERMISSION}>
-                      <FormItem
-                        label='版权信息'
-                        sx={{ alignItems: 'flex-start' }}
-                        labelSx={{ mt: 1 }}
-                      >
-                        <Controller
-                          control={control}
-                          name='copyright_hide_enabled'
-                          render={({ field }) => {
-                            return (
-                              <RadioGroup
-                                row
-                                {...field}
-                                onChange={e => {
-                                  field.onChange(e.target.value);
-                                  setIsEdit(true);
-                                }}
-                              >
-                                <FormControlLabel
-                                  value='0'
-                                  control={<Radio size='small' />}
-                                  label={<Box sx={{ width: 100 }}>显示</Box>}
-                                />
-                                <FormControlLabel
-                                  value='1'
-                                  control={<Radio size='small' />}
-                                  label={<Box sx={{ width: 100 }}>隐藏</Box>}
-                                />
-                              </RadioGroup>
-                            );
-                          }}
-                        />
-                      </FormItem>
-                      {copyright_hide_enabled === '0' && (
-                        <FormItem
-                          label='版权文字'
-                          sx={{ alignItems: 'flex-start' }}
-                          labelSx={{ mt: 1 }}
-                        >
-                          <Controller
-                            control={control}
-                            name='copyright_info'
-                            render={({ field }) => (
-                              <TextField
-                                fullWidth
-                                {...field}
-                                placeholder='本网站由 PandaWiki 提供技术支持'
-                                error={!!errors.copyright_info}
-                                helperText={errors.copyright_info?.message}
-                                onChange={event => {
-                                  setIsEdit(true);
-                                  field.onChange(event);
-                                }}
-                              />
-                            )}
+                    <FormItem
+                      label='免责声明'
+                      sx={{ alignItems: 'flex-start' }}
+                      labelSx={{ mt: 1 }}
+                    >
+                      <Controller
+                        control={control}
+                        name='disclaimer'
+                        render={({ field }) => (
+                          <TextField
+                            fullWidth
+                            {...field}
+                            placeholder='本回答由 PandaWiki AI 自动生成，仅供参考。'
+                            error={!!errors.disclaimer}
+                            helperText={errors.disclaimer?.message}
+                            onChange={event => {
+                              setIsEdit(true);
+                              field.onChange(event);
+                            }}
                           />
-                        </FormItem>
-                      )}
-                      <FormItem
-                        label='免责声明'
-                        sx={{ alignItems: 'flex-start' }}
-                        labelSx={{ mt: 1 }}
-                      >
-                        <Controller
-                          control={control}
-                          name='disclaimer'
-                          render={({ field }) => (
-                            <TextField
-                              fullWidth
-                              {...field}
-                              placeholder='本回答由 PandaWiki AI 自动生成，仅供参考。'
-                              error={!!errors.disclaimer}
-                              helperText={errors.disclaimer?.message}
-                              onChange={event => {
-                                setIsEdit(true);
-                                field.onChange(event);
-                              }}
-                            />
-                          )}
-                        />
-                      </FormItem>
-                    </VersionMask>
+                        )}
+                      />
+                    </FormItem>
                   </Stack>
                 </Collapse>
               </Box>

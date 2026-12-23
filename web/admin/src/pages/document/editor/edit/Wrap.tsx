@@ -190,6 +190,7 @@ const Wrap = ({
   ) => {
     const formData = new FormData();
     formData.append('file', file);
+    if (defaultDetail.kb_id) formData.append('kb_id', defaultDetail.kb_id);
     const { key } = await uploadFile(formData, {
       onUploadProgress: ({ progress }) => {
         onProgress?.({ progress: progress / 100 });

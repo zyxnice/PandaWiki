@@ -5,15 +5,13 @@ import { copyText, generatePassword } from '@/utils';
 import { CheckCircle } from '@mui/icons-material';
 import { Box, Button, MenuItem, Select, Stack, TextField } from '@mui/material';
 import { FormItem } from '@/components/Form';
-import { Modal, message } from '@ctzhian/ui';
-import { useState, useEffect } from 'react';
+import { Modal } from '@ctzhian/ui';
+import { useState, useEffect, useRef } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useAppSelector } from '@/store';
 import { useFeatureValueSupported } from '@/hooks';
-import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
-import { VersionCanUse } from '@/components/VersionMask';
+import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { ConstsUserKBPermission, V1KBUserInviteReq } from '@/request/types';
-import { ConstsLicenseEdition } from '@/request/pro/types';
 
 type Role = 'admin' | 'user';
 
@@ -23,31 +21,14 @@ const PERM_MAP = {
   [ConstsUserKBPermission.UserKBPermissionDataOperate]: '数据运营',
 };
 
-// 开源版不限管理员数量（本 fork 去掉了上游的 1 个管理员上限）
-const VERSION_MAP = {
-  [ConstsLicenseEdition.LicenseEditionProfession]: {
-    message: '专业版最多支持 20 个管理员',
-    max: 20,
-  },
-  [ConstsLicenseEdition.LicenseEditionBusiness]: {
-    message: '商业版最多支持 50 个管理员',
-    max: 50,
-  },
-};
-
-const MemberAdd = ({
-  refresh,
-  userLen,
-}: {
-  refresh: () => void;
-  userLen: number;
-}) => {
+const MemberAdd = ({ refresh }: { refresh: () => void }) => {
   const [addMember, setAddMember] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [password, setPassword] = useState('');
-  const { kbList, license, refreshAdminRequest } = useAppSelector(
-    state => state.config,
-  );
+  // The password sent for an account that is not known to exist yet. With
+  // another one, submitting again after the answer was lost would not be the
+  // same request (request/writeGuard.ts), and the password shown not the real one.
+  const pending = useRef({ account: '', password: '' });
+  const { kbList, refreshAdminRequest } = useAppSelector(state => state.config);
 
   const {
     control,
@@ -88,35 +69,35 @@ const MemberAdd = ({
     });
   };
 
-  const onSubmit = handleSubmit(data => {
-    setLoading(true);
-    const password = generatePassword();
-    const onSuccess = () => {
-      setPassword(password);
-      setAddMember(false);
-      refresh();
-    };
-    postApiV1UserCreate({ account: data.account, password, role: data.role })
-      .then(res => {
-        if (data.kb_id && data.role === 'user') {
-          postApiV1KnowledgeBaseUserInvite({
-            kb_id: data.kb_id,
-            // @ts-expect-error 类型错误
-            user_id: res.id,
-            perm: data.perm,
-          }).then(() => {
-            onSuccess();
-            if (location.pathname.startsWith('/setting')) {
-              refreshAdminRequest();
-            }
-          });
-        }
-        onSuccess();
-      })
-      .finally(() => {
-        setLoading(false);
+  const submit = handleSubmit(async data => {
+    if (pending.current.account !== data.account)
+      pending.current = { account: data.account, password: generatePassword() };
+    const { password } = pending.current;
+    const res = await postApiV1UserCreate({
+      account: data.account,
+      password,
+      role: data.role,
+    });
+    pending.current = { account: '', password: '' };
+    // the account exists now: its password has to be shown whatever happens
+    // to the invitation below
+    setPassword(password);
+    setAddMember(false);
+    refresh();
+    if (data.kb_id && data.role === 'user') {
+      await postApiV1KnowledgeBaseUserInvite({
+        kb_id: data.kb_id,
+        // @ts-expect-error 类型错误
+        user_id: res.id,
+        perm: data.perm,
       });
+      refresh();
+      if (location.pathname.startsWith('/setting')) {
+        refreshAdminRequest();
+      }
+    }
   });
+  const [submitting, onSubmit] = useSubmitOnce(submit, addMember);
 
   // three member permissions: implemented by this repository (see
   // IMPLEMENTED_FEATURES), not tied to the license edition
@@ -127,15 +108,7 @@ const MemberAdd = ({
       <Button
         size='small'
         variant='outlined'
-        onClick={() => {
-          const versionLimit =
-            VERSION_MAP[license.edition as keyof typeof VERSION_MAP];
-          if (versionLimit && userLen >= versionLimit.max) {
-            message.error(versionLimit.message);
-            return;
-          }
-          setAddMember(true);
-        }}
+        onClick={() => setAddMember(true)}
       >
         添加新管理员
       </Button>
@@ -173,14 +146,15 @@ const MemberAdd = ({
       <Modal
         title='添加新管理员'
         open={addMember}
+        // closed and opened again, it could be submitted a second time
         onCancel={() => {
+          if (submitting) return;
           setAddMember(false);
           reset();
         }}
+        cancelButtonProps={{ disabled: submitting }}
         onOk={onSubmit}
-        okButtonProps={{
-          loading,
-        }}
+        okButtonProps={{ loading: submitting }}
       >
         <FormItem label='用户名' required>
           <Controller
@@ -283,24 +257,14 @@ const MemberAdd = ({
                       value={ConstsUserKBPermission.UserKBPermissionDocManage}
                       disabled={!isPro}
                     >
-                      文档管理{' '}
-                      {!isPro && (
-                        <VersionCanUse
-                          permission={PROFESSION_VERSION_PERMISSION}
-                        />
-                      )}
+                      文档管理
                     </MenuItem>
 
                     <MenuItem
                       value={ConstsUserKBPermission.UserKBPermissionDataOperate}
                       disabled={!isPro}
                     >
-                      数据运营{' '}
-                      {!isPro && (
-                        <VersionCanUse
-                          permission={PROFESSION_VERSION_PERMISSION}
-                        />
-                      )}
+                      数据运营
                     </MenuItem>
                   </Select>
                 )}

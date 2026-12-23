@@ -1,6 +1,7 @@
 // Document and folder permissions (backend handler/v1/node.go): the
 // confirmation of a change that lets more people in, and the warnings of
 // the permission dialog. Kept free of UI imports so it can be unit tested.
+import type { FileAccess } from '../request/fileAccess';
 import { BOT_MEMBER_WARNING, BOT_SOURCE_TYPES } from './authGroup';
 
 export type PermLevel = 'open' | 'partial' | 'closed';
@@ -90,8 +91,31 @@ export async function withWidenConfirm<T>(
   }
 }
 
-export const ATTACHMENT_WARNING =
-  '附件链接仍可直接打开：目前图片和附件还没有权限控制，拿到链接的人不登录也能打开。';
+/**
+ * What a restricted document means for its pictures and attachments, by the
+ * attachment access setting of the knowledge base; while it is not known
+ * the text for off (the default) is shown. Where files do not pass through
+ * the API nothing is refused, whatever mode was stored before.
+ */
+export const attachmentWarning = (
+  access?: Pick<FileAccess, 'mode' | 'supported'>,
+): string => {
+  if (access && !access.supported) {
+    return '附件链接仍可直接打开：当前部署不支持附件访问控制，拿到链接的人不登录也能打开图片和附件。';
+  }
+  switch (access?.mode) {
+    case 'enforce':
+      return '图片和附件跟随文档：不能访问这篇文档的人，拿到链接也打不开（同一个文件还用在其他能访问的文档里时除外）。';
+    case 'observe':
+      return '附件链接仍可直接打开：附件访问控制处于观察模式，只统计、不拦截，拿到链接的人不登录也能打开图片和附件。';
+    default:
+      return '附件链接仍可直接打开：没有开启附件访问控制，拿到链接的人不登录也能打开图片和附件。可在“设置 - 安全设置”里开启。';
+  }
+};
+
+/** shown when the answerable setting is not open (backend ChatUsecase.Search) */
+export const SEARCH_NOTE =
+  '前台搜索只在可被问答的内容里找：可被问答是“完全禁止”时谁都搜不到；是“部分开放”时只有选中的用户组能搜到，并且他们还要能访问这篇文档。';
 
 export const ANSWER_WIDER_WARNING =
   '内容可能出现在答案里：可被问答的范围比可被访问的大，不能访问这篇文档的人提问时，AI 仍可能用它的内容回答（不显示出处）。';

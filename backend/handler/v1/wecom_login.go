@@ -11,6 +11,7 @@ import (
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/middleware"
 	"github.com/chaitin/panda-wiki/pkg/ratelimit"
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/usecase"
@@ -80,22 +81,23 @@ func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger
 	g.POST("/exchange", h.Exchange)
 
 	// adding a WeCom member to a knowledge base: system administrators and
-	// members with full control of that knowledge base
+	// members with full control of that knowledge base, signed in (no API
+	// token)
 	// (tests of the login flow build the handler without them)
 	if auth := baseHandler.V1Auth; auth != nil {
 		e.POST("/api/v1/knowledge_base/user/invite/wecom", h.InviteMember,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken, h.Idem.Once(h.invitedUnchanged))
 		e.GET("/api/v1/knowledge_base/user/invite/wecom/lookup", h.LookupMember,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 		// picking members from the WeCom directory (wecom_member_picker.go)
 		e.GET("/api/v1/knowledge_base/user/invite/wecom/directory", h.WecomDirectory,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 		e.POST("/api/v1/knowledge_base/user/invite/wecom/directory/refresh", h.RefreshWecomDirectory,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 		e.GET("/api/v1/knowledge_base/user/invite/wecom/directory/members", h.WecomDirectoryMembers,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 		e.POST("/api/v1/knowledge_base/user/invite/wecom/batch", h.BatchInviteMembers,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken, h.Idem.Once(h.invitedUnchanged))
 	}
 	return h
 }
@@ -204,8 +206,9 @@ func (h *WecomLoginHandler) LookupMember(c echo.Context) error {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			param	body		v1.WecomMemberInviteReq	true	"knowledge base, WeCom userid and permission"
-//	@Success		200		{object}	domain.PWResponse{data=v1.WecomMemberInviteResp}
+//	@Param			Idempotency-Key	header		string					false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
+//	@Param			param			body		v1.WecomMemberInviteReq	true	"knowledge base, WeCom userid and permission"
+//	@Success		200				{object}	domain.PWResponse{data=v1.WecomMemberInviteResp}
 //	@Router			/api/v1/knowledge_base/user/invite/wecom [post]
 func (h *WecomLoginHandler) InviteMember(c echo.Context) error {
 	var req WecomMemberInviteReq
@@ -219,7 +222,20 @@ func (h *WecomLoginHandler) InviteMember(c echo.Context) error {
 	if err != nil {
 		return h.inviteError(c, "添加企业微信成员失败", err)
 	}
+	middleware.SetCreated(c, m.WecomUserID)
 	return h.NewResponseWithData(c, WecomMemberInviteResp{UserID: m.User.ID, Account: m.User.Account, WecomUserID: m.WecomUserID, Name: m.Name})
+}
+
+// invitedUnchanged: everyone who was added (userids joined by commas) still
+// is a member (see middleware.Unchanged).
+func (h *WecomLoginHandler) invitedUnchanged(c echo.Context, added string) (bool, error) {
+	var req struct {
+		KBID string `json:"kb_id"` // of both invite routes
+	}
+	if err := c.Bind(&req); err != nil {
+		return false, err
+	}
+	return h.usecase.AreKBMembers(c.Request().Context(), req.KBID, strings.Split(added, ","))
 }
 
 // Config tells the admin console which WeCom features are configured.

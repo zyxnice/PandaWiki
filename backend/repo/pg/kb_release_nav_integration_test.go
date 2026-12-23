@@ -57,17 +57,19 @@ func (f *releaseFixture) setNav(t *testing.T, id, nav string) {
 	must(t, f.db.Model(&domain.Node{}).Where("id = ?", id).Update("nav_id", nav).Error)
 }
 
-// publish is what the publish dialog does: check, publish nodeIDs, release.
+// publish is what the publish dialog does.
 func (f *releaseFixture) publish(t *testing.T, ticked []string, nodeIDs ...string) *domain.KBRelease {
 	t.Helper()
-	ctx := context.Background()
-	if ticked != nil {
-		must(t, f.kbRepo.CheckReleaseNavs(ctx, f.kb, ticked, nodeIDs))
-	}
-	_, err := f.repo.CreateNodeReleases(ctx, f.kb, f.userA, nodeIDs)
+	rel := &domain.KBRelease{ID: uuid.NewString(), KBID: f.kb, Tag: "v", PublisherId: f.userA}
+	versions, err := f.kbRepo.PublishRelease(context.Background(), rel, ticked, nodeIDs)
 	must(t, err)
-	rel := &domain.KBRelease{ID: uuid.NewString(), KBID: f.kb, Tag: "v", PublisherId: f.userA, CreatedAt: time.Now()}
-	must(t, f.kbRepo.CreateKBReleaseWithNavs(ctx, rel, ticked))
+	var published []string
+	must(t, f.db.Model(&domain.KBReleaseNodeRelease{}).Where("release_id = ? AND node_id IN ?", rel.ID, nodeIDs).Pluck("node_release_id", &published).Error)
+	slices.Sort(versions)
+	slices.Sort(published)
+	if len(versions) != len(nodeIDs) || !slices.Equal(versions, published) {
+		t.Fatalf("new versions %v, the release has %v", versions, published)
+	}
 	return rel
 }
 
@@ -124,8 +126,8 @@ func TestIntegrationReleaseNavSelection(t *testing.T) {
 	f.publish(t, []string{f.nav}, d1)
 	f.wantSite(t, "A ticked", []string{"A renamed"}, map[string]string{d1: f.nav, d2: f.nav})
 
-	// published outside a release (a release that failed halfway) in the
-	// new nav: stays out with it
+	// published outside a release (as a release that failed halfway used to
+	// leave it) in the new nav: stays out with it
 	_, err = f.repo.CreateNodeReleases(ctx, f.kb, f.userA, []string{dn})
 	must(t, err)
 	f.publish(t, []string{})
@@ -177,7 +179,7 @@ func TestIntegrationReleaseNavCheck(t *testing.T) {
 	refused := func(what string, ticked, nodeIDs []string, want ...string) {
 		t.Helper()
 		var e *domain.ReleaseNavError
-		if err := f.kbRepo.CheckReleaseNavs(ctx, f.kb, ticked, nodeIDs); !errors.As(err, &e) {
+		if _, err := f.kbRepo.PublishRelease(ctx, &domain.KBRelease{ID: uuid.NewString(), KBID: f.kb, Tag: "refused"}, ticked, nodeIDs); !errors.As(err, &e) {
 			t.Fatalf("%s: %v, want a refusal", what, err)
 		}
 		for _, w := range want {
@@ -196,14 +198,149 @@ func TestIntegrationReleaseNavCheck(t *testing.T) {
 	for i := 0; i < 2*mysqlBatchSize; i++ {
 		many = append(many, uuid.NewString())
 	}
-	must(t, f.kbRepo.CheckReleaseNavs(ctx, f.kb, []string{}, many))
+	must(t, checkReleaseNavsTx(f.db.DB, f.kb, []string{}, many))
 	refused("in the last chunk", []string{}, append(many, dn), "「N 栏」")
 
-	must(t, f.kbRepo.CheckReleaseNavs(ctx, f.kb, []string{n}, []string{d, dn}))
+	// refused: nothing published
+	var releases, versions int64
+	must(t, f.db.Model(&domain.KBRelease{}).Where("kb_id = ?", f.kb).Count(&releases).Error)
+	must(t, f.db.Model(&domain.NodeRelease{}).Where("kb_id = ?", f.kb).Count(&versions).Error)
+	if status := f.node(t, dn).Status; releases != 1 || versions != 1 || status != domain.NodeStatusUnreleased {
+		t.Errorf("after refusals: %d releases, %d versions, status %d", releases, versions, status)
+	}
+
+	must(t, checkReleaseNavsTx(f.db.DB, f.kb, []string{n}, []string{d, dn}))
 	// a published nav that was renamed keeps its published name: its
 	// documents can be published without it
 	must(t, f.navs.Update(ctx, f.kb, f.nav, "renamed"))
-	must(t, f.kbRepo.CheckReleaseNavs(ctx, f.kb, []string{}, []string{d}))
+	must(t, checkReleaseNavsTx(f.db.DB, f.kb, []string{}, []string{d}))
+}
+
+// A document moved into an unreleased nav just before it is published: the
+// release would leave it out, so it is refused rather than have a version
+// that no release has.
+func TestIntegrationReleaseNavCheckRacesMove(t *testing.T) {
+	f := newReleaseFixture(t)
+	f.publish(t, nil, f.docIn(t, f.nav))
+	d, n := f.docIn(t, f.nav), f.newNav(t, "N")
+	done := make(chan error, 1)
+	must(t, f.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockNodeTreeTx(tx, f.kb); err != nil {
+			return err
+		}
+		go func() {
+			_, err := f.kbRepo.PublishRelease(context.Background(), &domain.KBRelease{ID: uuid.NewString(), KBID: f.kb, Tag: "waits"}, []string{}, []string{d})
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Fatalf("did not wait for the move (%v)", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		return tx.Model(&domain.Node{}).Where("id = ?", d).Update("nav_id", n).Error
+	}))
+	var refused *domain.ReleaseNavError
+	if err := <-done; !errors.As(err, &refused) {
+		t.Fatalf("published: %v", err)
+	}
+	var versions int64
+	must(t, f.db.Model(&domain.NodeRelease{}).Where("node_id = ?", d).Count(&versions).Error)
+	if versions != 0 {
+		t.Errorf("%d versions of the document", versions)
+	}
+}
+
+// ChangedSinceRelease: only what the same release would publish again counts.
+func TestIntegrationReleaseChangedSince(t *testing.T) {
+	f := newReleaseFixture(t)
+	ctx := context.Background()
+	n := f.newNav(t, "N")
+	d, other := f.docIn(t, f.nav), f.docIn(t, f.nav)
+	many := []string{}
+	for i := 0; i < 2*mysqlBatchSize; i++ { // more than one IN list
+		many = append(many, uuid.NewString())
+	}
+	many = append(many, d)
+	rel := f.publish(t, nil, d)
+	want := func(what string, rel *domain.KBRelease, ticked, nodeIDs []string, want bool) {
+		t.Helper()
+		if got, err := f.kbRepo.ChangedSinceRelease(ctx, f.kb, rel.ID, nodeIDs, ticked); err != nil || got != want {
+			t.Errorf("%s: changed %v (%v), want %v", what, got, err, want)
+		}
+	}
+	want("nothing happened, every nav", rel, nil, many, false)
+	want("nothing happened, no nav", rel, []string{}, many, false)
+
+	_, err := f.save(t, other, "body 2", f.userA, nil)
+	must(t, err)
+	want("another document edited", rel, nil, many, false)
+	_, err = f.save(t, d, "body 2", f.userA, nil)
+	must(t, err)
+	want("the document edited", rel, []string{}, many, true)
+
+	rel = f.publish(t, nil, d)
+	want("published again", rel, nil, many, false)
+	must(t, f.navs.Update(ctx, f.kb, n, "N renamed"))
+	want("a nav renamed, every nav", rel, nil, many, true)
+	want("a ticked nav renamed", rel, []string{n}, nil, true)
+	want("a nav renamed that is not ticked", rel, []string{f.nav}, many, false)
+	must(t, f.navs.Update(ctx, f.kb, n, "N"))
+	want("renamed to and fro", rel, nil, many, false)
+	must(t, f.navs.Move(ctx, f.kb, n, "", f.nav))
+	want("a nav moved", rel, nil, many, true)
+
+	// somebody else published it meanwhile
+	f.publish(t, nil)
+	want("moved, and published by somebody else", rel, nil, many, false)
+	m := f.newNav(t, "M")
+	want("a new nav", rel, nil, many, true)
+	want("a new nav that is not ticked", rel, []string{f.nav, n}, many, false)
+	f.publish(t, nil)
+	must(t, f.navs.Delete(ctx, f.kb, m))
+	want("a nav deleted, every nav", rel, nil, many, true)
+	want("a ticked nav deleted", rel, []string{m}, many, true)
+	want("a nav deleted that is not ticked", rel, []string{n}, many, false)
+	f.publish(t, nil)
+	want("the deleted one is gone from the site", rel, nil, many, false)
+
+	want("no such release", &domain.KBRelease{ID: uuid.NewString()}, nil, nil, true)
+	want("the document deleted", rel, nil, []string{uuid.NewString()}, false)
+}
+
+// The time of a release says nothing about which navs it has: a nav renamed
+// while the release is being made does not wait for it, and the time may be
+// that of another server's clock.
+func TestIntegrationReleaseChangedSinceIsNotAboutTime(t *testing.T) {
+	f := newReleaseFixture(t)
+	ctx := context.Background()
+	d := f.docIn(t, f.nav)
+	at := func(what string, created time.Time, before, after string, want bool) {
+		t.Helper()
+		if before != "" {
+			must(t, f.navs.Update(ctx, f.kb, f.nav, before))
+		}
+		rel := &domain.KBRelease{ID: uuid.NewString(), KBID: f.kb, Tag: "v", CreatedAt: created}
+		_, err := f.kbRepo.PublishRelease(ctx, rel, nil, []string{d})
+		must(t, err)
+		if after != "" {
+			must(t, f.navs.Update(ctx, f.kb, f.nav, after))
+		}
+		if got, err := f.kbRepo.ChangedSinceRelease(ctx, f.kb, rel.ID, []string{d}, nil); err != nil || got != want {
+			t.Errorf("%s: changed %v (%v), want %v", what, got, err, want)
+		}
+	}
+	at("renamed after the time of the release, and in it", time.Now().Add(-time.Hour), "in it", "", false)
+	at("renamed before the time of the release, and not in it", time.Now().Add(time.Hour), "", "not in it", true)
+}
+
+// Without any published document a release has no navs: making it again would
+// not change that.
+func TestIntegrationReleaseChangedSinceNothingPublished(t *testing.T) {
+	f := newReleaseFixture(t)
+	rel := f.publish(t, nil)
+	if got, err := f.kbRepo.ChangedSinceRelease(context.Background(), f.kb, rel.ID, nil, nil); err != nil || got {
+		t.Errorf("changed %v (%v), want false", got, err)
+	}
 }
 
 // A release that waits for another one follows it: what the other one just
@@ -220,7 +357,10 @@ func TestIntegrationReleaseNavConcurrent(t *testing.T) {
 		if err := lockNodeTreeTx(tx, f.kb); err != nil {
 			return err
 		}
-		go func() { done <- f.kbRepo.CreateKBReleaseWithNavs(context.Background(), rel, []string{}) }()
+		go func() {
+			_, err := f.kbRepo.PublishRelease(context.Background(), rel, []string{}, nil)
+			done <- err
+		}()
 		select {
 		case err := <-done:
 			t.Fatalf("did not wait for the other release (%v)", err)

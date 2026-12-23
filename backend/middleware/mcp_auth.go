@@ -81,6 +81,7 @@ func (m *JWTMiddleware) AuthorizeMCP(next echo.HandlerFunc) echo.HandlerFunc {
 			Permission: tok.Permission,
 			UserId:     tok.UserID,
 			KBId:       tok.KBID,
+			TokenID:    tok.ID,
 		})
 		ctx = context.WithValue(ctx, domain.CtxMCPAuthInfoKey, &domain.MCPAuthInfo{
 			TokenID:    tok.ID,
@@ -94,8 +95,8 @@ func (m *JWTMiddleware) AuthorizeMCP(next echo.HandlerFunc) echo.HandlerFunc {
 }
 
 // RefuseToken admits only admin-console sessions: requests authorised by
-// an API token are refused (MCP tokens never pass Authorize). MCP tokens
-// are managed by people; a token cannot make or revoke tokens.
+// an API token are refused (MCP tokens never pass Authorize). Tokens, keys
+// and members are managed by people; a token cannot make or revoke tokens.
 func RefuseToken(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		authInfo := domain.GetAuthInfoFromCtx(c.Request().Context())

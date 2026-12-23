@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	echoMiddleware "github.com/labstack/echo-jwt/v4"
@@ -83,6 +84,16 @@ func (m *JWTMiddleware) checkAccount(ctx context.Context, userID string) error {
 	return nil
 }
 
+// AccountActive reports whether userID passes checkAccount. An account that
+// cannot be checked right now does not.
+func (m *JWTMiddleware) AccountActive(ctx context.Context, userID string) bool {
+	err := m.checkAccount(ctx, userID)
+	if err != nil {
+		m.logger.Warn("account of an attachment session refused", log.String("user_id", userID), log.Error(err))
+	}
+	return err == nil
+}
+
 // refuseInactive answers a request whose account failed checkAccount.
 func (m *JWTMiddleware) refuseInactive(c echo.Context, userID string, err error) error {
 	if errors.Is(err, errAccountInactive) {
@@ -137,11 +148,16 @@ func (m *JWTMiddleware) Authorize(next echo.HandlerFunc) echo.HandlerFunc {
 			if !strings.Contains(token, ".") {
 				if usecase.IsMCPToken(token) {
 					// MCP tokens are for the MCP endpoint only; refused
-					// before any lookup (the API token lookup goes
-					// through Redis)
+					// before any lookup
 					return c.JSON(http.StatusUnauthorized, domain.PWResponse{
 						Success: false,
 						Message: "MCP 密钥只能用于 MCP 服务",
+					})
+				}
+				if domain.IsOpenAIBotKey(token) {
+					return c.JSON(http.StatusUnauthorized, domain.PWResponse{
+						Success: false,
+						Message: "问答机器人密钥只能用于问答机器人 API，调用后台接口请使用 API Token",
 					})
 				}
 				return m.validateAPIToken(c, token, next)
@@ -174,7 +190,15 @@ func (m *JWTMiddleware) Authorize(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// validateAPIToken validates API token and sets user context
+// apiTokenTouchInterval: the last use of an API token is written at most
+// this often per token, not on every request.
+const apiTokenTouchInterval = time.Minute
+
+// validateAPIToken validates API token and sets user context. Nothing is
+// cached: on every request the token must exist, its creator's account must
+// still be active, and the token gets at most what the creator may do on
+// the knowledge base now (domain.EffectiveAPITokenPerm) - demoting the
+// creator demotes the token, and a token left with nothing is refused.
 func (m *JWTMiddleware) validateAPIToken(c echo.Context, token string, next echo.HandlerFunc) error {
 	if m.apiTokenRepo == nil {
 		m.logger.Debug("API token repository not available")
@@ -184,24 +208,51 @@ func (m *JWTMiddleware) validateAPIToken(c echo.Context, token string, next echo
 		})
 	}
 
-	apiToken, err := m.apiTokenRepo.GetByTokenWithCache(c.Request().Context(), token)
-	if err != nil || apiToken == nil {
+	ctx := c.Request().Context()
+	apiToken, err := m.apiTokenRepo.GetAuthRow(ctx, token)
+	if err != nil {
 		m.logger.Error("failed to get API token", log.Error(err))
+		return c.JSON(http.StatusInternalServerError, domain.PWResponse{
+			Success: false,
+			Message: "Internal Server Error",
+		})
+	}
+	if apiToken == nil {
+		m.logger.Info("API token refused: unknown token")
 		return c.JSON(http.StatusUnauthorized, domain.PWResponse{
 			Success: false,
-			Message: "Unauthorized",
+			Message: "API Token 无效或已删除",
 		})
 	}
 
-	if err := m.checkAccount(c.Request().Context(), apiToken.UserID); err != nil {
+	if err := m.checkAccount(ctx, apiToken.UserID); err != nil {
 		return m.refuseInactive(c, apiToken.UserID, err)
 	}
 
-	ctx := context.WithValue(c.Request().Context(), domain.CtxAuthInfoKey, &domain.CtxAuthInfo{
+	perm := domain.EffectiveAPITokenPerm(apiToken.Permission, apiToken.CreatorPerm)
+	if perm == consts.UserKBPermissionNull {
+		m.logger.Info("API token refused: creator lacks the permission", log.String("id", apiToken.ID),
+			log.String("kb_id", apiToken.KbId), log.String("user_id", apiToken.UserID))
+		return c.JSON(http.StatusForbidden, domain.PWResponse{
+			Success: false,
+			Message: "API Token 的创建人已没有该知识库的对应权限",
+		})
+	}
+
+	now := time.Now()
+	if apiToken.LastUsedAt == nil || now.Sub(*apiToken.LastUsedAt) >= apiTokenTouchInterval {
+		// a failure is logged and does not refuse the request
+		if err := m.apiTokenRepo.TouchLastUsed(ctx, apiToken.ID, c.RealIP(), apiToken.LastUsedAt, now, now.Add(-apiTokenTouchInterval)); err != nil {
+			m.logger.Warn("record API token use failed", log.String("id", apiToken.ID), log.Error(err))
+		}
+	}
+
+	ctx = context.WithValue(ctx, domain.CtxAuthInfoKey, &domain.CtxAuthInfo{
 		IsToken:    true,
-		Permission: apiToken.Permission,
+		Permission: perm,
 		UserId:     apiToken.UserID,
 		KBId:       apiToken.KbId,
+		TokenID:    apiToken.ID,
 	})
 
 	req := c.Request().WithContext(ctx)

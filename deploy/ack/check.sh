@@ -9,6 +9,27 @@ trap 'rm -rf "$work"' EXIT
 
 fail() { echo "FAIL [$1]: $2" >&2; exit 1; }
 
+# all of TRUSTED_PROXY_CIDRS in file $1: however it is quoted, with spaces
+# after the commas (the backend skips them) or folded over several lines
+proxies() {
+  awk '/^  TRUSTED_PROXY_CIDRS:/{on=1; sub(/^[^:]*:/, ""); print; next} !/^    /{on=0} on' "$1" \
+    | sed 's/ #.*//' | tr -d "\"' \n"
+}
+
+# README, comments and this script show example values, never those of the
+# environment the manifests are filled in for
+awk '/^ *- host:/{print $3}' "$here/ingress.yaml" | sed -E 's/^[^.]+\.(.+\..+)$/\1/' > "$work/own"
+{ proxies "$here/configmap.yaml" | tr ',' '\n'; echo
+  grep -oE 'cidr: *[0-9.]+' "$here/networkpolicy.yaml" | sed 's/cidr: *//'
+} | awk -F. 'NF > 1 {print; print $1"."$2".*"}' >> "$work/own"
+grep -vE '(^|\.)example\.(com|org|net)$|^(192\.0\.2|198\.51\.100|203\.0\.113)\.|^(192\.0|198\.51|203\.0)\.\*$|^0\.0\.' "$work/own" | sort -u > "$work/own.real" || true
+{ cat "$here/README.md" "$here/check.sh"
+  find "$here" -name '*.yaml' -exec grep -hoE '(^|[[:space:]])#.*' {} +
+} > "$work/prose"
+if [ -s "$work/own.real" ] && grep -nF -f "$work/own.real" "$work/prose" >&2; then
+  fail docs "README.md or a comment names a real host or address, use an example value"
+fi
+
 for variant in base redis; do
   dir="$work/$variant"
   cp -R "$here" "$dir"
@@ -27,13 +48,27 @@ for variant in base redis; do
   [ "$(grep -c 'externalTrafficPolicy: Local' "$out")" = 2 ] || fail "$variant" "NodePort services must use externalTrafficPolicy: Local"
   # the admin nginx reaches the api over loopback, so no pod address is trusted
   grep -q 'server 127.0.0.1:8000;' "$out" || fail "$variant" "admin nginx must proxy to 127.0.0.1:8000"
-  # /share requests through the admin console never carry a client-chosen
-  # knowledge base (both /share locations clear X-KB-ID)
-  [ "$(grep -c 'proxy_set_header X-KB-ID "";' "$out")" = 2 ] || fail "$variant" "admin nginx must clear X-KB-ID on /share"
-  tp=$(awk '/TRUSTED_PROXY_CIDRS:/{print $2}' "$out")
+  # /share and /static-file requests through the admin console never carry a
+  # client-chosen knowledge base (both /share locations and /static-file
+  # clear X-KB-ID)
+  [ "$(grep -c 'proxy_set_header X-KB-ID "";' "$out")" = 3 ] || fail "$variant" "admin nginx must clear X-KB-ID on /share and /static-file"
+  tp=$(proxies "$out")
   [ -n "$tp" ] || fail "$variant" "TRUSTED_PROXY_CIDRS empty"
-  case "$tp" in *10.86.*|*/16*|*/20*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses: $tp";; esac
-  grep -q 'sentry.baizhi.cloud' "$out" || fail "$variant" "app hostAliases for sentry.baizhi.cloud missing"
+  # single addresses only: a range would trust pods or nodes as well
+  case "${tp//\/32/}" in */*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses: $tp";; esac
+  # requests come back from the front end through the panda-wiki-api Service;
+  # only the api process that configured this Caddy accepts its proxy mark, so
+  # there must never be two of them (README 6)
+  api=$(awk 'BEGIN{RS="---"} $0 ~ "kind: Deployment" && $0 ~ "\n  name: panda-wiki-api\n" {print}' "$out")
+  grep -q '^  replicas: 1$' <<<"$api" || fail "$variant" "panda-wiki-api must have exactly 1 replica"
+  grep -q '^    type: Recreate$' <<<"$api" || fail "$variant" "panda-wiki-api must use the Recreate strategy"
+  grep -q 'UPSTREAM_APP: panda-wiki-app:3010' "$out" || fail "$variant" "Caddy must send pages to panda-wiki-app:3010"
+  grep -q "PROXY_MARK_ENABLED: \"true\"" "$out" || fail "$variant" "PROXY_MARK_ENABLED is not true: every visitor would be recorded as the front end's pod"
+  # the official front end reports failed requests with all headers, the proxy
+  # mark included: its Sentry host must lead nowhere (README 6)
+  app=$(awk 'BEGIN{RS="---"} $0 ~ "kind: Deployment" && $0 ~ "\n  name: panda-wiki-app\n" {print}' "$out")
+  grep -A3 'hostAliases:' <<<"$app" | tr -d '\n' | grep -Eq 'hostnames: +- sentry\.baizhi\.cloud +ip: 127\.0\.0\.1' \
+    || fail "$variant" "panda-wiki-app must resolve sentry.baizhi.cloud to 127.0.0.1"
   grep -q "REDIS_KEY_PREFIX: 'pandawiki:'" "$out" || fail "$variant" "REDIS_KEY_PREFIX is not pandawiki:"
   grep -q 'key: MYSQL_DSN' "$out" || fail "$variant" "MYSQL_DSN not wired into api/consumer"
   # "optional" of a secret key in the api and consumer env (keys render sorted:

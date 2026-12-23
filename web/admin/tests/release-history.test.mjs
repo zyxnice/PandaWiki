@@ -1,5 +1,6 @@
 // Release history page helpers (src/utils/releaseHistory.ts) and when two
 // versions cannot be compared (src/utils/versionDiff.ts). Run: pnpm test.
+import dayjs from 'dayjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -180,6 +181,22 @@ test('restore lists the icon and summary it overwrites (草稿记录 keeps neith
     history.restoreLosses(draft, { ...draft, meta: { content_type: 'html' } }),
     [],
   );
+});
+
+test('the description the publish window fills in is not shown, any other is', () => {
+  const shown = release_message =>
+    history.shownReleaseMessage({ release_message });
+  const filledIn = history.defaultReleaseMessage(dayjs('2026-01-02T03:04:05'));
+  assert.equal(filledIn, '2026 年 01 月 02 日 03 时 04 分 05 秒发布');
+  assert.equal(shown(filledIn), '');
+  assert.equal(shown(undefined), '');
+  for (const written of [
+    '改了天数',
+    `${filledIn}，改了天数`,
+    '1 月 2 日发布',
+  ]) {
+    assert.equal(shown(written), written);
+  }
 });
 
 test('the restore message claims a draft record only when one was taken', () => {

@@ -46,6 +46,7 @@ type NodeUsecase struct {
 	fallback     ragFallback
 	views        statShare[int64] // see pageViews
 	viewSlots    chan struct{}
+	resent       resentVersions // see RequeueUnsentVersions
 }
 
 func NewNodeUsecase(

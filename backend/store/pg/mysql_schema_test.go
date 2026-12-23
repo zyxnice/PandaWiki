@@ -20,8 +20,8 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 		tables[c.table] = true
 		cols[c.table+"."+c.name] = c
 	}
-	if len(tables) != 40 {
-		t.Fatalf("%d tables parsed, want 40", len(tables))
+	if len(tables) != 45 {
+		t.Fatalf("%d tables parsed, want 45", len(tables))
 	}
 	primaries := 0
 	for _, idx := range s.indexes {
@@ -65,6 +65,9 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 	}
 	if c := cols["wecom_dept_groups.disabled_at"]; c.dataType != "datetime" || c.precision != 6 || !c.nullable {
 		t.Fatalf("wecom_dept_groups.disabled_at: %+v", c)
+	}
+	if c := cols["file_refs.key_hash"]; c.dataType != "varbinary" || c.length != 64 || c.nullable {
+		t.Fatalf("file_refs.key_hash: %+v", c)
 	}
 	if c := cols["mcp_audit_logs.id"]; c.dataType != "bigint" || c.nullable {
 		t.Fatalf("mcp_audit_logs.id: %+v", c)

@@ -41,7 +41,7 @@ type StatPageReq struct {
 type HotPage struct {
 	Scene    StatPageScene `json:"scene"`
 	NodeID   string        `json:"node_id"`
-	NodeName string        `json:"node_name" gorm:"-"`
+	NodeName string        `json:"node_name" gorm:"-"` // 文档标题；文档已删除或不存在、没有标题时是说明文字
 	Count    int64         `json:"count"`
 }
 

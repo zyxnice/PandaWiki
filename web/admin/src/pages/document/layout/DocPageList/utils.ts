@@ -178,3 +178,15 @@ export function reopenFolders(
     return { ...n, collapsed, children } as ITreeItem;
   });
 }
+
+/**
+ * 把点过“保存”的新建行放回它所在的文件夹：重新加载、切换目录、搜索都会换掉
+ * 整棵树，行没了会让人以为没有提交，再建一篇。文件夹不在这棵树里的不放
+ */
+export function putSentRows(tree: ITreeItem[], rows: ITreeItem[]): ITreeItem[] {
+  return rows.reduce(
+    (next, row) =>
+      row.parentId ? applyMoveToTree(next, [row], row.parentId) : next,
+    tree,
+  );
+}

@@ -111,11 +111,6 @@ const DocumentComments = ({
       <FormItem
         label='评论审核'
         tooltip='启用后，新评论通过审核才会在前台显示。审核在“反馈 - 文档评论”中进行；关闭后，之前待审核和已拒绝的评论仍不显示。'
-        permission={
-          isFeatureImplemented('commentAudit')
-            ? undefined
-            : PROFESSION_VERSION_PERMISSION
-        }
       >
         <Controller
           control={control}
@@ -279,7 +274,10 @@ const AIQuestion = ({
           )}
         />{' '}
       </FormItem>
-      <FormItem label='免责声明' permission={PROFESSION_VERSION_PERMISSION}>
+      <FormItem
+        label='免责声明'
+        tooltip='显示在前台每条 AI 回答的下方，留空时使用默认文字。'
+      >
         <Controller
           control={control}
           name='disclaimer'
@@ -288,7 +286,7 @@ const AIQuestion = ({
               {...field}
               fullWidth
               value={field.value || ''}
-              placeholder='请输入免责声明'
+              placeholder='本回答由 PandaWiki 基于 AI 生成，仅供参考。'
               onChange={e => {
                 setIsEdit(true);
                 field.onChange(e.target.value);
@@ -491,7 +489,9 @@ const CardFeedback = ({ kb }: CardCommentProps) => {
       {isFeatureImplemented('documentFeedback') && (
         <DocumentFeedback data={info} refresh={getInfo} />
       )}
-      <DocumentContribution data={info} refresh={getInfo} />
+      {isFeatureImplemented('contribute') && (
+        <DocumentContribution data={info} refresh={getInfo} />
+      )}
     </Box>
   );
 };

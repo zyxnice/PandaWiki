@@ -2,6 +2,7 @@ package v1
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/labstack/echo/v4"
 	"github.com/samber/lo"
@@ -39,22 +40,22 @@ func NewKnowledgeBaseHandler(
 	}
 
 	group := echo.Group("/api/v1/knowledge_base", h.auth.Authorize)
-	group.POST("", h.CreateKnowledgeBase, h.auth.ValidateUserRole(consts.UserRoleAdmin))
+	group.POST("", h.CreateKnowledgeBase, h.auth.ValidateUserRole(consts.UserRoleAdmin), h.Idem.Once(h.createdUnchanged))
 	group.GET("/list", h.GetKnowledgeBaseList)
 	group.GET("/detail", h.GetKnowledgeBaseDetail, h.auth.ValidateKBUserPermField(consts.UserKBPermissionNotNull, middleware.KBFieldID))
 	group.PUT("/detail", h.UpdateKnowledgeBase, h.auth.ValidateKBUserPermField(consts.UserKBPermissionFullControl, middleware.KBFieldID))
 	group.DELETE("/detail", h.DeleteKnowledgeBase, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 
-	// user management
-	userGroup := group.Group("/user", h.auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+	// user management: signed-in people only, no API token
+	userGroup := group.Group("/user", h.auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 	userGroup.GET("/list", h.KBUserList)
-	userGroup.POST("/invite", h.KBUserInvite)
+	userGroup.POST("/invite", h.KBUserInvite, h.Idem.Once(h.invitedUnchanged))
 	userGroup.PATCH("/update", h.KBUserUpdate)
 	userGroup.DELETE("/delete", h.KBUserDelete)
 
 	// release
 	releaseGroup := group.Group("/release", h.auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage))
-	releaseGroup.POST("", h.CreateKBRelease)
+	releaseGroup.POST("", h.CreateKBRelease, h.Idem.Once(h.releasedUnchanged))
 	releaseGroup.GET("/list", h.GetKBReleaseList)
 
 	return h
@@ -67,8 +68,9 @@ func NewKnowledgeBaseHandler(
 //	@Tags			knowledge_base
 //	@Accept			json
 //	@Produce		json
-//	@Param			body	body		domain.CreateKnowledgeBaseReq	true	"CreateKnowledgeBase Request"
-//	@Success		200		{object}	domain.Response
+//	@Param			Idempotency-Key	header		string							false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
+//	@Param			body			body		domain.CreateKnowledgeBaseReq	true	"CreateKnowledgeBase Request"
+//	@Success		200				{object}	domain.Response
 //	@Router			/api/v1/knowledge_base [post]
 func (h *KnowledgeBaseHandler) CreateKnowledgeBase(c echo.Context) error {
 
@@ -104,9 +106,25 @@ func (h *KnowledgeBaseHandler) CreateKnowledgeBase(c echo.Context) error {
 		return h.NewResponseWithError(c, "failed to create knowledge base", err)
 	}
 
+	middleware.SetCreated(c, did)
 	return h.NewResponseWithData(c, map[string]string{
 		"id": did,
 	})
+}
+
+// createdUnchanged: the knowledge base is there under the name and address
+// asked for (see middleware.Unchanged).
+func (h *KnowledgeBaseHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
+	var req domain.CreateKnowledgeBaseReq
+	if err := c.Bind(&req); err != nil {
+		return false, err
+	}
+	kbs, err := h.usecase.GetKnowledgeBaseList(c.Request().Context())
+	return slices.ContainsFunc(kbs, func(kb *domain.KnowledgeBaseListItem) bool {
+		at := kb.AccessSettings
+		return kb.ID == id && kb.Name == req.Name && slices.Equal(at.Hosts, lo.Uniq(req.Hosts)) &&
+			slices.Equal(at.Ports, lo.Uniq(req.Ports)) && slices.Equal(at.SSLPorts, lo.Uniq(req.SSLPorts))
+	}), err
 }
 
 // GetKnowledgeBaseList
@@ -221,8 +239,9 @@ func (h *KnowledgeBaseHandler) DeleteKnowledgeBase(c echo.Context) error {
 //	@Tags			knowledge_base
 //	@Accept			json
 //	@Produce		json
-//	@Param			body	body		domain.CreateKBReleaseReq	true	"CreateKBRelease Request"
-//	@Success		200		{object}	domain.Response
+//	@Param			Idempotency-Key	header		string						false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
+//	@Param			body			body		domain.CreateKBReleaseReq	true	"CreateKBRelease Request"
+//	@Success		200				{object}	domain.Response
 //	@Router			/api/v1/knowledge_base/release [post]
 func (h *KnowledgeBaseHandler) CreateKBRelease(c echo.Context) error {
 	ctx := c.Request().Context()
@@ -248,9 +267,21 @@ func (h *KnowledgeBaseHandler) CreateKBRelease(c echo.Context) error {
 		return h.NewResponseWithError(c, "create kb release failed", err)
 	}
 
+	middleware.SetCreated(c, id)
 	return h.NewResponseWithData(c, map[string]any{
 		"id": id,
 	})
+}
+
+// releasedUnchanged: nothing of what was to be published has changed since
+// that release (see middleware.Unchanged).
+func (h *KnowledgeBaseHandler) releasedUnchanged(c echo.Context, id string) (bool, error) {
+	req := &domain.CreateKBReleaseReq{}
+	if err := c.Bind(req); err != nil {
+		return false, err
+	}
+	changed, err := h.usecase.ChangedSinceRelease(c.Request().Context(), id, req)
+	return !changed, err
 }
 
 // GetKBReleaseList

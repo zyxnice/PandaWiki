@@ -7,6 +7,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	v1 "github.com/chaitin/panda-wiki/api/share/v1"
+	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/usecase"
@@ -18,6 +19,7 @@ type ShareCommonHandler struct {
 	logger      *log.Logger
 	fileUsecase *usecase.FileUsecase
 	appUsecase  *usecase.AppUsecase
+	fileAccess  *usecase.FileAccessUsecase
 }
 
 func NewShareCommonHandler(
@@ -26,12 +28,14 @@ func NewShareCommonHandler(
 	logger *log.Logger,
 	fileUsecase *usecase.FileUsecase,
 	appUsecase *usecase.AppUsecase,
+	fileAccess *usecase.FileAccessUsecase,
 ) *ShareCommonHandler {
 	h := &ShareCommonHandler{
 		BaseHandler: baseHandler,
 		logger:      logger,
 		fileUsecase: fileUsecase,
 		appUsecase:  appUsecase,
+		fileAccess:  fileAccess,
 	}
 
 	share := e.Group("share/v1/common",
@@ -113,17 +117,30 @@ func (h *ShareCommonHandler) FileUpload(c echo.Context) error {
 	if err != nil {
 		return h.NewResponseWithError(c, "upload failed", err)
 	}
+	if err := h.registerUpload(c, req.KbId, key); err != nil {
+		return h.NewResponseWithError(c, "upload failed", err)
+	}
 
 	return h.NewResponseWithData(c, v1.FileUploadResp{
 		Key: key,
 	})
 }
 
+// registerUpload records which visitor uploaded the file: only they can use
+// it in a comment, and see it before others may.
+func (h *ShareCommonHandler) registerUpload(c echo.Context, kbID, key string) error {
+	uploader, err := handler.EnsureVisitorUploader(c, domain.GetAuthID(c))
+	if err != nil {
+		return err
+	}
+	return h.fileAccess.RegisterUpload(c.Request().Context(), key, kbID, domain.FileOwnerVisitor, uploader)
+}
+
 // FileUploadByUrl 通过url上传文件（已停用）
 //
 //	@Tags			ShareFile
 //	@Summary		文件上传
-//	@Description	已停用，一律拒绝。只有文档贡献编辑页用过这个接口，而贡献暂不支持上传文件（没有记录文件是谁上传的）
+//	@Description	已停用，一律拒绝。只有文档贡献编辑页用过这个接口，而贡献暂不支持上传文件，也不能引用原文里没有的站内文件
 //	@ID				share-FileUploadByUrl
 //	@Accept			json
 //	@Produce		json

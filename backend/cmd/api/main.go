@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/setup"
@@ -40,6 +41,8 @@ func main() {
 	if r, ok := app.RAG.(rag.BackgroundRunner); ok {
 		go r.RunSearcher(context.Background())
 	}
+	// before the first request: Caddy still sends the previous process's mark
+	app.KBRepo.StartCaddySync(context.Background(), 10*time.Second)
 	port := app.Config.HTTP.Port
 	app.Logger.Info(fmt.Sprintf("Starting server on port %d", port))
 	app.HTTPServer.Echo.Logger.Fatal(app.HTTPServer.Echo.Start(fmt.Sprintf(":%d", port)))

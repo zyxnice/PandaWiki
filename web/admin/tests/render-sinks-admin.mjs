@@ -189,21 +189,6 @@ export const ADMIN_SINKS = [
     NOTE.STATIC_IMG,
   ],
   ['components/Sidebar/AuthTypeModal.tsx', 'window.open(', NOTE.CONST_URL],
-  ['components/Sidebar/AuthTypeModal.tsx', 'src={Takeoff}', NOTE.STATIC_IMG],
-  ['components/Sidebar/AuthTypeModal.tsx', 'src={HelpCenter}', NOTE.STATIC_IMG],
-  [
-    'components/Sidebar/AuthTypeModal.tsx',
-    "window.open('https://baizhi.cloud/consult');",
-    NOTE.CONST_URL,
-  ],
-  ['components/Sidebar/AuthTypeModal.tsx', 'src={Takeoff}', NOTE.STATIC_IMG],
-  ['components/Sidebar/AuthTypeModal.tsx', 'src={error}', NOTE.STATIC_IMG],
-  ['components/Sidebar/AuthTypeModal.tsx', 'src={HelpCenter}', NOTE.STATIC_IMG],
-  [
-    'components/Sidebar/AuthTypeModal.tsx',
-    "window.open('https://baizhi.cloud/consult');",
-    NOTE.CONST_URL,
-  ],
   [
     'components/Sidebar/Version.tsx',
     '<img src={versionInfo.image} style={{ height: 13, marginTop: -1 }} />',
@@ -281,21 +266,6 @@ export const ADMIN_SINKS = [
     'components/UploadFile/index.tsx',
     'img.src = event.target?.result as string;',
     NOTE.IMGLOAD,
-  ],
-  [
-    'components/VersionMask/index.tsx',
-    'src={nextVersionInfo.image}',
-    NOTE.VERSION_IMG,
-  ],
-  [
-    'components/VersionMask/index.tsx',
-    'src={nextVersionInfo.image}',
-    NOTE.VERSION_IMG,
-  ],
-  [
-    'components/VersionMask/index.tsx',
-    'src={nextVersionInfo.image}',
-    NOTE.VERSION_IMG,
   ],
   ['hooks/useBindCaptcha.ts', "action: 'pow',", NOTE.TYPE],
   ['hooks/useBindCaptcha.ts', '(action: any, data: any) => {', NOTE.TYPE],
@@ -475,7 +445,7 @@ export const ADMIN_SINKS = [
     NOTE.STATIC_IMG,
   ],
   [
-    'pages/setting/component/CardKB.tsx',
+    'pages/setting/component/CardApiToken.tsx',
     '<img src={NoData} width={104} />',
     NOTE.STATIC_IMG,
   ],
@@ -569,6 +539,11 @@ export const ADMIN_SINKS = [
     'pages/setting/component/ConfigKB.tsx',
     ">{`https://${kb.access_settings.hosts[0] === '*' ? window.location.hostname : kb.access_settings.hos",
     NOTE.KBURL,
+  ],
+  [
+    'pages/setting/component/FileAccessForm.tsx',
+    "window.open(`/doc/editor/${node.node_id}`, '_blank')",
+    NOTE.SITE_PATH,
   ],
   [
     'pages/setting/component/UserGroup/GroupTree.tsx',
@@ -719,11 +694,6 @@ export const ADMIN_SINKS = [
   [
     'utils/index.ts',
     'const resolveHref = (href: string): string => {',
-    NOTE.LINKFIX,
-  ],
-  [
-    'utils/index.ts',
-    'text = text.replace(mdRe, (_m, label: string, href: string) => {',
     NOTE.LINKFIX,
   ],
   ['utils/index.ts', 'href: string,', NOTE.LINKFIX],

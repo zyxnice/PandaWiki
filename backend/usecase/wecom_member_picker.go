@@ -293,6 +293,13 @@ func WecomBatchUserIDs(wecomUserIDs []string) []string {
 	return ids
 }
 
+// AreKBMembers tells whether all of the members of the corp, by userid as
+// InviteConsoleMembers returns them, are members of the knowledge base.
+func (u *WecomAuthUsecase) AreKBMembers(ctx context.Context, kbID string, wecomUserIDs []string) (bool, error) {
+	found, err := u.members.KBMemberWecomUserIDs(ctx, kbID, wecomUserIDs)
+	return len(found) == len(wecomUserIDs), err
+}
+
 // InviteConsoleMembers adds members of the corp, by userid, to a knowledge
 // base with perm, one by one as InviteConsoleMember: one refused or failed
 // does not stop the others. Userids are deduplicated (case-insensitive) in

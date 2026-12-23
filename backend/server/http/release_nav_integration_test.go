@@ -22,11 +22,11 @@ import (
 	"github.com/chaitin/panda-wiki/usecase"
 )
 
-// Choosing the navs of a release through the admin console's routes.
-func TestIntegrationReleaseNavAPI(t *testing.T) {
+// newReleaseEnv is newDeptEnv with the document routes and a release route
+// that has a message queue (the environment's own has none).
+func newReleaseEnv(t *testing.T) (*deptEnv, *vectorRecorder) {
+	t.Helper()
 	env := newDeptEnv(t)
-	// the environment's release route has no message queue: the same routes
-	// again, with one
 	binder, validator := env.e.Binder, env.e.Validator
 	env.e = echo.New()
 	env.e.Binder, env.e.Validator = binder, validator
@@ -38,7 +38,18 @@ func TestIntegrationReleaseNavAPI(t *testing.T) {
 	env.must(err)
 	v1.NewKnowledgeBaseHandler(env.base, env.e, kbUsecase, nil, env.auth, env.logger)
 	v1.NewNodeHandler(env.base, env.e, usecase.NewNodeUsecase(nodeRepo, navRepo, nil, nil, nil, nil, nil, nil, env.logger, nil, nil, nil, nil, nil), env.auth, env.logger)
+	t.Cleanup(func() {
+		kbs := []string{env.kbA, env.kbB}
+		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}, &domain.Node{}, &domain.Nav{}} {
+			env.db.Where("kb_id IN ?", kbs).Delete(m)
+		}
+	})
+	return env, vectors
+}
 
+// Choosing the navs of a release through the admin console's routes.
+func TestIntegrationReleaseNavAPI(t *testing.T) {
+	env, vectors := newReleaseEnv(t)
 	nav := map[string]string{}
 	for i, name := range []string{"A", "N"} {
 		nav[name] = uuid.NewString()
@@ -46,12 +57,6 @@ func TestIntegrationReleaseNavAPI(t *testing.T) {
 	}
 	navB := uuid.NewString()
 	env.must(env.db.Create(&domain.Nav{ID: navB, KbID: env.kbB, Name: "B"}).Error)
-	t.Cleanup(func() {
-		kbs := []string{env.kbA, env.kbB}
-		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}, &domain.Node{}, &domain.Nav{}} {
-			env.db.Where("kb_id IN ?", kbs).Delete(m)
-		}
-	})
 	doc := map[string]string{}
 	for _, name := range []string{"A", "N"} {
 		b, _ := json.Marshal(map[string]any{"kb_id": env.kbA, "nav_id": nav[name], "type": domain.NodeTypeDocument, "name": "doc " + name, "content": ""})

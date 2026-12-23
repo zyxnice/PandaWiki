@@ -1,6 +1,7 @@
 package share
 
 import (
+	"errors"
 	"net/http"
 
 	gocap "github.com/ackcoder/go-cap"
@@ -11,6 +12,10 @@ import (
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
 )
+
+// errCaptchaRejected: not a definite refusal (NewResponseWithError), the page
+// solves a new captcha for the next attempt.
+var errCaptchaRejected = errors.New("captcha token rejected")
 
 type ShareCaptchaHandler struct {
 	*handler.BaseHandler

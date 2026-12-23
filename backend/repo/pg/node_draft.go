@@ -220,6 +220,20 @@ func (r *NodeRepository) GetNodeDraftConflict(ctx context.Context, kbID, nodeID 
 	return draftConflict(db, &cur, domain.NodeDraftVersion(cur.Name, cur.Content, cur.Meta.ContentType), last)
 }
 
+// WroteEarlierDraft reports whether the snapshots of node nodeID of kbID show
+// that userID wrote in it: userID replaced a draft, or wrote one that somebody
+// else replaced (other than version created, which the node was created with).
+// Who wrote the current draft is not in the snapshots but in the node.
+func (r *NodeRepository) WroteEarlierDraft(ctx context.Context, kbID, nodeID, userID, created string) (bool, error) {
+	var ids []int64
+	err := r.db.WithContext(ctx).Model(&domain.NodeDraftSnapshot{}).
+		Where("node_id = ? AND kb_id = ?", nodeID, kbID).
+		Where("(operator_id = ? OR (editor_id = ? AND version <> ?))", userID, userID, created).
+		Limit(1).
+		Pluck("id", &ids).Error
+	return len(ids) > 0, err
+}
+
 // setDraftStamp wraps metaExpr (a nodes.meta expression with its args) so
 // that it also records the stamp of dw, a write of cur after which
 // nodes.edit_time is editTime. The stamp stays when the draft does not
@@ -278,6 +292,7 @@ func (r *NodeRepository) UpdateNodeDraft(ctx context.Context, w *domain.NodeDraf
 	if !w.Source.Valid() || w.Source == domain.NodeDraftSourceRestore {
 		return nil, fmt.Errorf("invalid draft write source %q", w.Source)
 	}
+	fileKeys := domain.ExtractFileKeys(lo.FromPtr(w.Content))
 	var res *domain.NodeDraftWriteResult
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		cur, err := lockNodeForDraftTx(tx, w.KBID, w.NodeID)
@@ -305,6 +320,11 @@ func (r *NodeRepository) UpdateNodeDraft(ctx context.Context, w *domain.NodeDraf
 		updates, editTime := draftWriteUpdates(cur, w.UserID)
 		updates["name"] = c.name
 		updates["content"] = c.content
+		if w.Content != nil {
+			if err := saveDraftFilesTx(tx, cur.KBID, cur.ID, fileKeys, cur.Content, fileWriterFromCtx(ctx, w.UserID)); err != nil {
+				return err
+			}
+		}
 		metaExpr, metaArgs := r.setDraftStamp(r.db.JSONOrEmpty("meta"), nil, cur, dw, editTime)
 		updates["meta"] = gorm.Expr(metaExpr, metaArgs...)
 		return tx.Model(&domain.Node{}).Where("id = ?", cur.ID).Where("kb_id = ?", cur.KBID).Updates(updates).Error
@@ -439,6 +459,11 @@ func (r *NodeRepository) restoreDraft(ctx context.Context, req *domain.NodeDraft
 		if res.Changed {
 			updates["name"] = c.name
 			updates["content"] = c.content
+			// a restored link allows what it allowed before: whoever restores
+			// a version does not vouch for its files
+			if err := saveDraftFilesTx(tx, cur.KBID, cur.ID, domain.ExtractFileKeys(c.content), cur.Content, domain.FileWriter{OwnKBOnly: true}); err != nil {
+				return err
+			}
 		}
 		if len(metaArgs) > 0 {
 			updates["meta"] = gorm.Expr(metaExpr, metaArgs...)

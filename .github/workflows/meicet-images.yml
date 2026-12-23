@@ -59,7 +59,7 @@ jobs:
           sh backend/store/ipdb/check_xdb.sh
       - name: Unit tests (storage / upstream / crawler auth / wecom sso / shared redis on miniredis / built-in retrieval)
         working-directory: backend
-        run: go test -race ./config ./store/s3 ./store/cache/... ./store/pg ./store/rag/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./pkg/ratelimit ./repo/pg ./store/ipdb ./repo/ipdb ./server/http ./middleware ./utils ./domain
+        run: go test -race ./config ./store/s3 ./store/cache/... ./store/pg ./store/rag/... ./handler/... ./usecase ./pkg/anydoc ./pkg/wecom ./pkg/wecomauth ./pkg/ratelimit ./pkg/bot/wechat ./pkg/bot/wechat_service ./repo/pg ./store/ipdb ./repo/ipdb ./server/http ./middleware ./utils ./domain
       - name: IP database and chat stream recovery (verbose)
         working-directory: backend
         run: go test -race -count=1 -v ./store/ipdb ./repo/ipdb ./usecase -run 'Test(RealDataFile|UnusableDataFile|LookupPanic|GetIPAddress|ChatStream|RecoverStream)'

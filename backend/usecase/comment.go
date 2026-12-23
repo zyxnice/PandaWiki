@@ -71,8 +71,10 @@ func (u *CommentUsecase) checkReply(ctx context.Context, kbID string, req *domai
 
 // CreateComment saves a comment of a signed-in visitor (userID: enterprise
 // login user, 0 without one) on a node of KbID that the visitor may open.
+// fileKeys are the pictures among commentReq.PicUrls that readers may open
+// (FileAccessUsecase.ClaimVisitorFiles).
 func (u *CommentUsecase) CreateComment(ctx context.Context, commentReq *domain.CommentReq, KbID string, remoteIP string,
-	status domain.CommentStatus, userID uint) (string, error) {
+	status domain.CommentStatus, userID uint, fileKeys ...string) (string, error) {
 	// the node id comes from the request: it must be a node of the
 	// knowledge base of the X-KB-ID header that the visitor may open
 	if err := u.canComment(ctx, KbID, commentReq.NodeID, userID); err != nil {
@@ -104,7 +106,7 @@ func (u *CommentUsecase) CreateComment(ctx context.Context, commentReq *domain.C
 		CreatedAt: time.Now(),
 		KbID:      KbID,
 		Status:    status,
-	})
+	}, fileKeys...)
 	if err != nil {
 		return "", err
 	}

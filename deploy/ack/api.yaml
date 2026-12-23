@@ -3,7 +3,8 @@
 # (/app/run/caddy-admin.sock) at startup and whenever knowledge-base access
 # settings change. The admin nginx is here too so that both proxies reach
 # the api over loopback and no pod address has to be trusted (README 6).
-# Keep replicas: 1: each api replica only updates its own Caddy, and the
+# Keep replicas: 1: each api replica only updates its own Caddy (and only
+# accepts the proxy mark it gave to that Caddy, README 6), and the
 # captchas (login and public pages) keep their challenges in process memory,
 # so a second replica would fail about half of the captcha checks.
 apiVersion: apps/v1
@@ -21,7 +22,7 @@ spec:
       labels: {app: panda-wiki-api}
       annotations:
         # bump to roll the pod after editing nginx-configmap.yaml
-        panda-wiki/nginx-conf-rev: "2"
+        panda-wiki/nginx-conf-rev: "3"
     spec:
       initContainers:
         # Native sidecar (K8s >= 1.29): starts, and passes its startupProbe,
@@ -119,7 +120,7 @@ spec:
     - {name: http, port: 8000, targetPort: 8000}
 ---
 # Public wiki entry: Caddy listening on the knowledge-base port (set to 80 in
-# the admin console). The Ingress for wiki.meiquc.cn points here.
+# the admin console). The Ingress of the public wiki points here.
 # NodePort: the company ALB uses Instance (NodePort) backends on this Flannel
 # cluster. Only this Service and panda-wiki-nginx are NodePort; everything
 # else stays ClusterIP. The node port is auto-assigned (kubectl get svc).

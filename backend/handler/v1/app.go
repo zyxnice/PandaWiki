@@ -40,6 +40,7 @@ func NewAppHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.L
 	group.GET("/detail", h.GetAppDetail, h.auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage))
 	group.PUT("", h.UpdateApp, h.auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
 	group.DELETE("", h.DeleteApp, h.auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+	group.POST("/openai_api/reset_secret", h.ResetOpenAIBotKey, h.auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 
 	return h
 }
@@ -83,6 +84,10 @@ func (h *AppHandler) GetAppDetail(c echo.Context) error {
 	if perm != consts.UserKBPermissionFullControl {
 		app = h.usecase.SanitizeAppDetailForDocManage(app)
 	}
+	// the question-answering key is shown to signed-in people only
+	if a := domain.GetAuthInfoFromCtx(ctx); a == nil || a.IsToken {
+		app.Settings.OpenAIAPIBotSettings.SecretKey = ""
+	}
 	return h.NewResponseWithData(c, app)
 }
 
@@ -118,15 +123,64 @@ func (h *AppHandler) UpdateApp(c echo.Context) error {
 		if errors.Is(err, domain.ErrInvalidAppSetting) {
 			return h.NewResponseWithError(c, "水印或内容复制的设置值无效", err)
 		}
-		h.logger.Error("UpdateApp", log.Any("req:", appRequest.Settings), log.Any("err:", err))
+		if errors.Is(err, domain.ErrOpenAIBotKeyMissing) || errors.Is(err, domain.ErrOpenAIBotKeyReadonly) {
+			return h.NewResponseWithError(c, err.Error(), nil)
+		}
+		var refused *domain.QASettingError
+		if errors.As(err, &refused) {
+			return h.NewResponseWithError(c, refused.Message, nil)
+		}
+		// not the settings themselves: they hold bot secrets
+		h.logger.Error("UpdateApp", log.String("app_id", id), log.String("kb_id", appRequest.KbID), log.Error(err))
 		return h.NewResponseWithErrCode(c, domain.ErrCodePermissionDenied)
 	}
 
 	if err := h.usecase.UpdateApp(ctx, app, &appRequest); err != nil {
+		if errors.Is(err, domain.ErrOpenAIBotKeyMissing) {
+			return h.NewResponseWithError(c, err.Error(), nil)
+		}
 		return h.NewResponseWithError(c, "update app failed", err)
 	}
 
 	return h.NewResponseWithData(c, nil)
+}
+
+// OpenAIBotResetKeyReq resets the key of a knowledge base's
+// question-answering API.
+type OpenAIBotResetKeyReq struct {
+	KBID string `json:"kb_id" validate:"required"`
+}
+
+// OpenAIBotResetKeyResp is the new key; it stays visible to members with full
+// control in the app detail.
+type OpenAIBotResetKeyResp struct {
+	SecretKey string `json:"secret_key"`
+}
+
+// ResetOpenAIBotKey
+//
+//	@Summary		重置问答机器人密钥
+//	@Description	生成或更换本知识库问答机器人 API（POST /share/v1/chat/completions）的密钥，旧密钥从下一次请求起失效；不改变是否启用。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。
+//	@Tags			app
+//	@Accept			json
+//	@Produce		json
+//	@Security		bearerAuth
+//	@Param			body	body		OpenAIBotResetKeyReq	true	"knowledge base"
+//	@Success		200		{object}	domain.PWResponse{data=OpenAIBotResetKeyResp}
+//	@Router			/api/v1/app/openai_api/reset_secret [post]
+func (h *AppHandler) ResetOpenAIBotKey(c echo.Context) error {
+	var req OpenAIBotResetKeyReq
+	if err := c.Bind(&req); err != nil {
+		return h.NewResponseWithError(c, "invalid request", err)
+	}
+	if err := c.Validate(&req); err != nil {
+		return h.NewResponseWithError(c, "validate request params failed", err)
+	}
+	key, err := h.usecase.ResetOpenAIBotKey(c.Request().Context(), callerID(c), req.KBID)
+	if err != nil {
+		return h.NewResponseWithError(c, "reset openai bot key failed", err)
+	}
+	return h.NewResponseWithData(c, OpenAIBotResetKeyResp{SecretKey: key})
 }
 
 // DeleteApp delete app

@@ -32,4 +32,5 @@ var ProviderSet = wire.NewSet(
 	NewMCPAuditRepo,
 	NewContributeRepo,
 	NewDocumentFeedbackRepository,
+	NewFileAccessRepository,
 )

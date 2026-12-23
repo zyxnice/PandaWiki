@@ -45,4 +45,7 @@ var ProviderSet = wire.NewSet(
 	NewContributeUsecase,
 	NewDocumentFeedbackUsecase,
 	NewQASettingUsecase,
+	NewAPITokenUsecase,
+	NewFileAccessUsecase,
+	wire.Bind(new(InternalFiles), new(*FileAccessUsecase)),
 )

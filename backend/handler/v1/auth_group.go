@@ -2,8 +2,12 @@ package v1
 
 import (
 	"errors"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/samber/lo"
 	"gorm.io/gorm"
 
 	v1 "github.com/chaitin/panda-wiki/api/auth/v1"
@@ -33,10 +37,11 @@ func NewAuthGroupHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger 
 	g := e.Group("/api/pro/v1/auth/group", auth.Authorize)
 	full := auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl)
 	doc := auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage)
-	g.POST("/create", h.Create, full)
-	g.PATCH("/update", h.Update, full)
-	g.PATCH("/move", h.Move, full)
-	g.DELETE("/delete", h.Delete, full)
+	// membership is changed by signed-in people only, no API token
+	g.POST("/create", h.Create, full, middleware.RefuseToken, h.Idem.Once(h.createdUnchanged))
+	g.PATCH("/update", h.Update, full, middleware.RefuseToken)
+	g.PATCH("/move", h.Move, full, middleware.RefuseToken)
+	g.DELETE("/delete", h.Delete, full, middleware.RefuseToken)
 	g.GET("/list", h.List, doc)
 	g.GET("/tree", h.Tree, doc)
 	g.GET("/detail", h.Detail, doc)
@@ -80,8 +85,9 @@ func (h *AuthGroupHandler) withMembers(c echo.Context, kbID string) bool {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			body	body		v1.AuthGroupCreateReq	true	"group"
-//	@Success		200		{object}	domain.PWResponse{data=v1.AuthGroupCreateResp}
+//	@Param			Idempotency-Key	header		string					false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
+//	@Param			body			body		v1.AuthGroupCreateReq	true	"group"
+//	@Success		200				{object}	domain.PWResponse{data=v1.AuthGroupCreateResp}
 //	@Router			/api/pro/v1/auth/group/create [post]
 func (h *AuthGroupHandler) Create(c echo.Context) error {
 	var req v1.AuthGroupCreateReq
@@ -95,7 +101,24 @@ func (h *AuthGroupHandler) Create(c echo.Context) error {
 	if err != nil {
 		return h.groupError(c, "create auth group failed", err)
 	}
+	middleware.SetCreated(c, strconv.FormatUint(uint64(resp.ID), 10))
 	return h.NewResponseWithData(c, resp)
+}
+
+// createdUnchanged: the group is there under the name and in the place asked
+// for (see middleware.Unchanged).
+func (h *AuthGroupHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
+	var req v1.AuthGroupCreateReq
+	if err := c.Bind(&req); err != nil {
+		return false, err
+	}
+	groups, err := h.usecase.List(c.Request().Context(), &v1.AuthGroupListReq{KBID: req.KBID}, false)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(groups.List, func(g v1.AuthGroupListItem) bool {
+		return strconv.FormatUint(uint64(g.ID), 10) == id && g.Name == strings.TrimSpace(req.Name) && lo.FromPtr(g.ParentID) == req.ParentID
+	}), nil
 }
 
 // Update

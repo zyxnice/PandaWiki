@@ -139,29 +139,6 @@ export const PageType = {
   3: '自定义文档',
 };
 
-export const VersionMap = {
-  free: {
-    label: '免费版',
-    offlineFileSize: 5,
-  },
-  contributor: {
-    label: '社区贡献者版',
-    offlineFileSize: 10,
-  },
-  pro: {
-    label: '专业版',
-    offlineFileSize: 20,
-  },
-  business: {
-    label: '商业版',
-    offlineFileSize: 20,
-  },
-  enterprise: {
-    label: '旗舰版',
-    offlineFileSize: 20,
-  },
-};
-
 export const ModelProvider = {
   BaiZhiCloud: {
     label: 'BaiZhiCloud',

@@ -124,6 +124,9 @@ const homeProxy = async (
   return NextResponse.next();
 };
 
+// 正式环境也走这里：Caddy 只把 /share/v1/chat/message 等几个地址直接转给 api，
+// 其余 /share/*（包括评论、文档反馈）都先到前台。请求头和响应头要原样转发，
+// 少了 Idempotency-Key 或 Idempotency-Supported，访客提交就没有防重复保护
 const proxyShare = async (request: NextRequest, pathname?: string) => {
   // 转发到 process.env.TARGET
   const kb_id = request.headers.get('x-kb-id') || process.env.DEV_KB_ID || '';
@@ -205,6 +208,10 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
+// 新增会把访客请求头转给 api 的路径时，同时改 backend/repo/pg/caddy_proxy_mark.go
+// 的 markedPages：不在里面的路径，转给 api 的请求会被拒绝（404）。判断的是去掉
+// 基础路径之后的部分，改 stripBasePath 或 getBasePath 时同时改 frontEndBasePath。
+// 路径里有 %2F、%2E、%5C、\、//、. 或 .. 段时同样会被拒绝，这类内容要放进查询参数。
 export const config = {
   matcher: [
     '/',

@@ -336,10 +336,9 @@ const DocPageNavs = ({
     setEditOpen(true);
   }, []);
 
-  const handleEditClose = useCallback(() => {
-    setEditOpen(false);
-    setEditingNav(null);
-  }, []);
+  // editingNav stays: without it the dialog would turn into "添加目录" while
+  // it fades out
+  const handleEditClose = useCallback(() => setEditOpen(false), []);
 
   const handleEditSuccess = useCallback(
     (updated?: { id: string; name: string }) => {

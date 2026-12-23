@@ -5,6 +5,7 @@ const { apiConfig, generateResponses, config } = it;
 import { message as alert } from "@ctzhian/ui";
 import { notFound, redirect } from 'next/navigation';
 import { getServerHeader, getServerPathname, getServerSearch, getServerBasePath } from '@/utils/getServerHeader';
+import { guardWrite, noteResponse, type WriteExtra } from '@/request/writeGuard';
 export type QueryParamsType = Record<string | number, any>;
 export type ResponseFormat = keyof Omit<Body, "body" | "bodyUsed">;
 
@@ -27,7 +28,11 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   cancelToken?: CancelToken;
 }
 
-export type RequestParams = Omit<FullRequestParams, "body" | "method" | "query" | "path"> & { isAlert?: boolean }
+export type RequestParams = Omit<FullRequestParams, "body" | "method" | "query" | "path"> & {
+    isAlert?: boolean;
+    /** 401 时是否跳到登录页，默认跳；false 时 reject { code: 401 }，由调用方提示 */
+    redirectOn401?: boolean;
+}
 
 export interface DomainResponse {
     /** @example 200 */
@@ -63,11 +68,12 @@ export enum ContentType {
 const pathnameWhiteList = ['/auth/login'];
 
 const redirectToLogin = () => {
-    const redirectAfterLogin = encodeURIComponent(
-      location.href.replace(location.origin, '')
-    );
-    const search = `redirect=${redirectAfterLogin}`;
-    const pathname = `${window._BASE_PATH_ || ''}/auth/login`;
+    const basePath = window._BASE_PATH_ || '';
+    const { pathname: path, search: query, hash } = location;
+    // 登录页会自己补上知识库地址里的路径，这里去掉，否则登录后回到 /wiki/wiki/...
+    const current = `${path}/`.startsWith(`${basePath}/`) ? path.slice(basePath.length) : path;
+    const search = `redirect=${encodeURIComponent(current + query + hash)}`;
+    const pathname = `${basePath}/auth/login`;
     window.location.href = [pathname, search]?.join('?');
   };
 
@@ -179,8 +185,29 @@ export class HttpClient<SecurityDataType = unknown> {
         }
     }
 
-    public request = async <T = any, E = any>({
+    // writes are not sent twice, see writeGuard.ts
+    public request = <T = any, E = any>(params: FullRequestParams & { isAlert?: boolean; redirectOn401?: boolean }):
+<% if (config.unwrapResponseData) { %>
+        Promise<ExtractDataProp<T>> =>
+<% } else { %>
+        Promise<HttpResponse<T, E>> =>
+<% } %>
+        guardWrite(params, (extra) => this.send<T>({
+            ...params,
+            ...extra,
+            headers: { ...params.headers, ...extra.headers } as HeadersInit,
+        }).catch((error) => {
+            // no answer at all; reads stay silent
+            const text = params.isAlert !== false && extra.unknownOutcomeText;
+            if (text && error instanceof Error && error.name !== 'AbortError') alert.error(text);
+            throw error;
+        }));
+
+    private send = async <T = any>({
+        unknownOutcomeText,
+        alreadyDoneText,
         isAlert = true,
+        redirectOn401 = true,
         body,
         secure,
         path,
@@ -191,9 +218,9 @@ export class HttpClient<SecurityDataType = unknown> {
         cancelToken,
         ...params
 <% if (config.unwrapResponseData) { %>
-    }: FullRequestParams  & { isAlert?: boolean }): Promise<ExtractDataProp<T>> => {
+    }: FullRequestParams & WriteExtra & { isAlert?: boolean; redirectOn401?: boolean }): Promise<ExtractDataProp<T>> => {
 <% } else { %>
-    }: FullRequestParams  & { isAlert?: boolean }): Promise<HttpResponse<T, E>> => {
+    }: FullRequestParams & WriteExtra & { isAlert?: boolean; redirectOn401?: boolean }): Promise<HttpResponse<T, any>> => {
 <% } %>
         const secureParams = ((typeof secure === 'boolean' ? secure : this.baseApiParams.secure) && this.securityWorker && await this.securityWorker(this.securityData)) || {};
         const requestParams = this.mergeRequestParams(params, secureParams);
@@ -228,6 +255,10 @@ export class HttpClient<SecurityDataType = unknown> {
                         redirect(`${basePath}/auth/login?redirect=${encodeURIComponent(pathname +search)}`);
                     }
                     return
+                }
+
+                if (!redirectOn401) {
+                    return Promise.reject({ code: 401, status: 401 });
                 }
 
                 if (typeof window !== 'undefined') {
@@ -269,7 +300,10 @@ export class HttpClient<SecurityDataType = unknown> {
             
             try {
                 data = await response[responseFormat]();
-              } catch (error) {}
+              } catch (error) {
+                // the connection was lost before the answer was complete
+                if (unknownOutcomeText && !(error instanceof SyntaxError)) throw error;
+              }
 
             if (cancelToken) {
                 this.abortControllers.delete(cancelToken);
@@ -282,16 +316,20 @@ export class HttpClient<SecurityDataType = unknown> {
             if (urlObj.pathname !== '/api/v1/user/profile') {
               if (isAlert) {
                 alert.error(
-                  (data as DomainResponse).message! || response.statusText
+                  (data as DomainResponse).message! || (response.status >= 500 && unknownOutcomeText) || response.statusText
                 );
               }
             }
           }
           const errorMessage = { data, url: response.url, response };
           console.log("response error:", errorMessage);
-          return Promise.reject({...data, code: response.status === 200 ? data.code : response.status});
+          return Promise.reject({...data, code: response.status === 200 ? data.code : response.status, status: response.status});
       }
 <% } %>
+            if (typeof window !== 'undefined' && response.ok) {
+                const note = noteResponse((name) => response.headers.get(name), alreadyDoneText);
+                if (note) alert.info(note);
+            }
 <% if (config.unwrapResponseData) { %>
             return data.data;
 <% } else { %>

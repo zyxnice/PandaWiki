@@ -8,7 +8,13 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import Avatar from '../Avatar';
 import Version from './Version';
 import { useAppSelector } from '@/store';
-import { MENUS, isMenuPath, isPersonalPath, shownPersonalPages } from './menus';
+import {
+  MENUS,
+  isMenuPath,
+  isMenuShown,
+  isPersonalPath,
+  shownPersonalPages,
+} from './menus';
 import { getMCPServiceStatus } from '@/request/mcpToken';
 import { IconBangzhuwendang1, IconGroup, IconGithub } from '@panda-wiki/icons';
 
@@ -26,9 +32,7 @@ const Sidebar = () => {
       .catch(() => setMcpEnabled(false));
   }, []);
   const menus = useMemo(() => {
-    return MENUS.filter(it => {
-      return it.perms.includes(kbDetail.perm!);
-    });
+    return MENUS.filter(it => isMenuShown(it, kbDetail.perm));
   }, [kbDetail]);
 
   useEffect(() => {

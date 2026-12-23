@@ -35,6 +35,12 @@ const docTemplate = `{
                 "summary": "创建用户组",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "group",
                         "name": "body",
                         "in": "body",
@@ -271,7 +277,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回 429）；正在同步时拒绝。上次的部门或成员有 30% 以上这次不见了时不写入，差异见 status 的 pending，确认后带上 pending.token 作为 confirm 再调用一次；confirm 和 pending.token 不一致时拒绝，不会同步。",
+                "description": "按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回 429）；正在同步时拒绝。上次的部门或成员有 30% 以上这次不见了时不写入，差异见 status 的 pending，确认后带上 pending.token 作为 confirm 再调用一次；confirm 和 pending.token 不一致时拒绝，不会同步。需要登录后台，不能使用 API Token 调用。",
                 "consumes": [
                     "application/json"
                 ],
@@ -316,7 +322,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "默认关闭。开启后马上同步一次（有其他知识库正在同步时排队，status 为 queued，轮到后自动开始），之后每小时一次；已经开启时再开启不会触发同步。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要知识库完全控制权限。",
+                "description": "默认关闭。开启后马上同步一次（有其他知识库正在同步时排队，status 为 queued，轮到后自动开始），之后每小时一次；已经开启时再开启不会触发同步。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1128,6 +1134,192 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/pro/v1/token/create": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "创建供程序调用后台接口的 API Token，只对这一个知识库有效。完整内容只在这次响应里返回，之后不能再查看。权限不能超过创建人的当前权限；创建人被降级后 Token 随之降级，被移出知识库或账号删除后 Token 被删除。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ApiToken"
+                ],
+                "summary": "创建 API Token",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
+                        "description": "token",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.APITokenCreateReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.APITokenCreateResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/token/delete": {
+            "delete": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "删除后下一次请求就失效，不能恢复。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ApiToken"
+                ],
+                "summary": "删除 API Token",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "token id",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "knowledge base id",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/token/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "本知识库全部 API Token（最新的在前，最多 200 个），只有名称、末 4 位、权限、当前生效的权限、创建人和最近使用时间，不返回 Token 本身。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ApiToken"
+                ],
+                "summary": "API Token 列表",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "knowledge base id",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/v1.APITokenListItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/token/update": {
+            "patch": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "修改名称或权限，下一次请求就生效。权限不能超过创建人的当前权限。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ApiToken"
+                ],
+                "summary": "修改 API Token",
+                "parameters": [
+                    {
+                        "description": "token",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.APITokenUpdateReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/app": {
             "put": {
                 "security": [
@@ -1260,6 +1452,57 @@ const docTemplate = `{
                                     "properties": {
                                         "data": {
                                             "$ref": "#/definitions/domain.AppDetailResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/app/openai_api/reset_secret": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "生成或更换本知识库问答机器人 API（POST /share/v1/chat/completions）的密钥，旧密钥从下一次请求起失效；不改变是否启用。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "app"
+                ],
+                "summary": "重置问答机器人密钥",
+                "parameters": [
+                    {
+                        "description": "knowledge base",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.OpenAIBotResetKeyReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.OpenAIBotResetKeyResp"
                                         }
                                     }
                                 }
@@ -2031,6 +2274,143 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/file/access": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "知识库附件（/static-file/）的访问控制模式、历史内容补录进度，以及近 7 天被拦截（强制）或本来会被拦截（观察）的次数和原因。需要文档管理权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "file"
+                ],
+                "summary": "附件访问控制设置",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "知识库 ID",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "只要模式和补录进度，不统计 denied 和 unusable（返回空列表）",
+                        "name": "brief",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.FileAccessResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "off 关闭（有链接即可打开），observe 观察（照常放行，只统计本来会被拦截的次数和原因），enforce 强制（只有能打开引用文档的人才能打开附件）。立即生效，可随时切回。历史内容补录完成前不能切到 enforce；附件不经本服务转发时只能是 off。需要完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "file"
+                ],
+                "summary": "切换附件访问控制模式",
+                "parameters": [
+                    {
+                        "description": "模式",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.UpdateFileAccessReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/file/session": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "后台页面里的图片请求带不了请求头里的令牌：签发只用于 /static-file/ 的短时 cookie（HttpOnly、Secure、SameSite=Strict，10 分钟）。后台打开期间定时调用续期，同一次登录得到同一个 cookie。不接受 API Token。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "file"
+                ],
+                "summary": "签发附件 cookie",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "退出登录时调用：本次登录的附件 cookie 立即失效。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "file"
+                ],
+                "summary": "作废附件 cookie",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/file/upload": {
             "post": {
                 "description": "Upload File",
@@ -2162,6 +2542,12 @@ const docTemplate = `{
                 ],
                 "summary": "CreateKnowledgeBase",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
                     {
                         "description": "CreateKnowledgeBase Request",
                         "name": "body",
@@ -2346,6 +2732,12 @@ const docTemplate = `{
                 "summary": "CreateKBRelease",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "CreateKBRelease Request",
                         "name": "body",
                         "in": "body",
@@ -2416,7 +2808,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "Remove user from knowledge base; the member's MCP tokens of it are revoked",
+                "description": "Remove user from knowledge base; the member's MCP tokens of it are revoked and their API tokens of it are deleted",
                 "consumes": [
                     "application/json"
                 ],
@@ -2471,6 +2863,12 @@ const docTemplate = `{
                 "summary": "KBUserInvite",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "Invite User Request",
                         "name": "param",
                         "in": "body",
@@ -2509,6 +2907,12 @@ const docTemplate = `{
                 ],
                 "summary": "InviteWecomMember",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
                     {
                         "description": "knowledge base, WeCom userid and permission",
                         "name": "param",
@@ -2560,6 +2964,12 @@ const docTemplate = `{
                 ],
                 "summary": "BatchInviteWecomMembers",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
                     {
                         "description": "knowledge base, WeCom userids and permission",
                         "name": "param",
@@ -2871,7 +3281,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "Update user permission in knowledge base; the member's MCP tokens of it that the new permission does not cover are revoked",
+                "description": "Update user permission in knowledge base; the member's MCP tokens of it that the new permission does not cover are revoked; their API tokens of it do no more than the new permission",
                 "consumes": [
                     "application/json"
                 ],
@@ -2922,6 +3332,12 @@ const docTemplate = `{
                 ],
                 "summary": "Create an MCP token",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
                     {
                         "description": "token",
                         "name": "body",
@@ -3204,6 +3620,12 @@ const docTemplate = `{
                 "summary": "create model",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "create model request",
                         "name": "model",
                         "in": "body",
@@ -3451,6 +3873,12 @@ const docTemplate = `{
                 "summary": "添加分栏",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "Params",
                         "name": "body",
                         "in": "body",
@@ -3660,6 +4088,18 @@ const docTemplate = `{
                 ],
                 "summary": "Create Node",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
+                        "description": "1: another try of the submission with that key, not a new one. What it created is the answer as long as it is there, even if it has been changed since",
+                        "name": "Idempotency-Retry",
+                        "in": "header"
+                    },
                     {
                         "description": "Node",
                         "name": "body",
@@ -5281,6 +5721,12 @@ const docTemplate = `{
                 "summary": "CreateUser",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "CreateUser Request",
                         "name": "body",
                         "in": "body",
@@ -5612,6 +6058,12 @@ const docTemplate = `{
                         "name": "X-KB-ID",
                         "in": "header",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
                     },
                     {
                         "description": "feedback",
@@ -6001,7 +6453,7 @@ const docTemplate = `{
         },
         "/share/v1/chat/completions": {
             "post": {
-                "description": "OpenAI API compatible chat completions endpoint",
+                "description": "问答机器人 API，兼容 OpenAI 的 chat completions 格式。Authorization 填 Bearer 加问答机器人密钥（后台“设置”里生成，不是 API Token，也不是 MCP 密钥）。只用最后一条 user 消息提问，每次请求互相独立；其他参数接受但不起作用。只根据对所有人开放、或授权给问答机器人的文档回答。不返回推理模型的思考过程，也不单独返回引用来源。每个知识库每分钟最多 60 次、同时最多 5 个，超出返回 429；请求体最大 1 MB，最多 100 条消息，问题最长 4000 字。",
                 "consumes": [
                     "application/json"
                 ],
@@ -6017,6 +6469,13 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Knowledge Base ID",
                         "name": "X-KB-ID",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Bearer pwqa_...",
+                        "name": "Authorization",
                         "in": "header",
                         "required": true
                     },
@@ -6039,6 +6498,42 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "504": {
+                        "description": "Gateway Timeout",
                         "schema": {
                             "$ref": "#/definitions/domain.OpenAIErrorResponse"
                         }
@@ -6269,6 +6764,12 @@ const docTemplate = `{
                 "summary": "CreateComment",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "Comment",
                         "name": "comment",
                         "in": "body",
@@ -6405,7 +6906,7 @@ const docTemplate = `{
         },
         "/share/v1/common/file/upload/url": {
             "post": {
-                "description": "已停用，一律拒绝。只有文档贡献编辑页用过这个接口，而贡献暂不支持上传文件（没有记录文件是谁上传的）",
+                "description": "已停用，一律拒绝。只有文档贡献编辑页用过这个接口，而贡献暂不支持上传文件，也不能引用原文里没有的站内文件",
                 "consumes": [
                     "application/json"
                 ],
@@ -8433,6 +8934,7 @@ const docTemplate = `{
                 },
                 "pic_urls": {
                     "type": "array",
+                    "maxItems": 9,
                     "items": {
                         "type": "string"
                     }
@@ -9078,6 +9580,117 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.FileAccessMode": {
+            "type": "string",
+            "enum": [
+                "off",
+                "observe",
+                "enforce"
+            ],
+            "x-enum-varnames": [
+                "FileAccessOff",
+                "FileAccessObserve",
+                "FileAccessEnforce"
+            ]
+        },
+        "domain.FileAccessResp": {
+            "type": "object",
+            "properties": {
+                "backfill": {
+                    "$ref": "#/definitions/domain.FileBackfill"
+                },
+                "denied": {
+                    "description": "Denied counts, for the last FileAccessDays days, the requests that\nwere refused (enforce) or would have been (observe), by reason.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.FileDenyCount"
+                    }
+                },
+                "mode": {
+                    "$ref": "#/definitions/domain.FileAccessMode"
+                },
+                "supported": {
+                    "description": "Supported: files are served by this service. false when the reverse\nproxy reads object storage directly (bundled public-read MinIO); only\noff is possible then.",
+                    "type": "boolean"
+                },
+                "unusable": {
+                    "description": "Unusable lists documents whose draft or published version links to\nfiles the knowledge base may not use (at most 20): enforcing hides\nthose files from their readers.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.FileUnusableNode"
+                    }
+                }
+            }
+        },
+        "domain.FileBackfill": {
+            "type": "object",
+            "properties": {
+                "done": {
+                    "description": "Done: everything existing at the first start is registered.",
+                    "type": "boolean"
+                },
+                "finished_at": {
+                    "description": "FinishedAt is when the first full pass ended (null while running).",
+                    "type": "string"
+                },
+                "phase": {
+                    "description": "Phase is what is being read now, \"\" before the start and when done.",
+                    "type": "string"
+                },
+                "scanned": {
+                    "description": "Scanned is how many rows have been read so far.",
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.FileDenyCount": {
+            "type": "object",
+            "properties": {
+                "observed": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "$ref": "#/definitions/domain.FileDenyReason"
+                },
+                "refused": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.FileDenyReason": {
+            "type": "string",
+            "enum": [
+                "unregistered",
+                "other_kb",
+                "unpublished",
+                "no_permission",
+                "signed_out",
+                "no_site"
+            ],
+            "x-enum-varnames": [
+                "FileDenyUnregistered",
+                "FileDenyOtherKB",
+                "FileDenyUnpublished",
+                "FileDenyNoPermission",
+                "FileDenySignedOut",
+                "FileDenyNoSite"
+            ]
+        },
+        "domain.FileUnusableNode": {
+            "type": "object",
+            "properties": {
+                "files": {
+                    "description": "Files is the number of such files.",
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.FooterSettings": {
             "type": "object",
             "properties": {
@@ -9195,6 +9808,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "node_name": {
+                    "description": "文档标题；文档已删除或不存在、没有标题时是说明文字",
                     "type": "string"
                 },
                 "scene": {
@@ -10319,6 +10933,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "secret_key": {
+                    "description": "SecretKey: generated by the server (OpenAIBotKeyPrefix), replaced only\nwith POST /api/v1/app/openai_api/reset_secret; \"\" until then. Shown to\nsigned-in members with full control only.",
                     "type": "string"
                 }
             }
@@ -10359,13 +10974,15 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "messages": {
+                    "description": "Messages: at most 100; the last one of role \"user\" is the question,\nthe others are not used",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/domain.OpenAIMessage"
                     }
                 },
                 "model": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 128
                 },
                 "presence_penalty": {
                     "type": "number"
@@ -10374,10 +10991,7 @@ const docTemplate = `{
                     "$ref": "#/definitions/domain.OpenAIResponseFormat"
                 },
                 "stop": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
+                    "description": "string or array"
                 },
                 "stream": {
                     "type": "boolean"
@@ -10389,7 +11003,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "tool_choice": {
-                    "$ref": "#/definitions/domain.OpenAIToolChoice"
+                    "description": "string or object"
                 },
                 "tools": {
                     "type": "array",
@@ -10435,15 +11049,18 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "code": {
+                    "description": "Code: e.g. invalid_api_key, rate_limit_exceeded, content_filter, or\nnull",
                     "type": "string"
                 },
                 "message": {
                     "type": "string"
                 },
                 "param": {
+                    "description": "Param: the request parameter at fault, or null",
                     "type": "string"
                 },
                 "type": {
+                    "description": "Type: invalid_request_error, permission_error, requests (limits) or\nserver_error",
                     "type": "string"
                 }
             }
@@ -10484,17 +11101,6 @@ const docTemplate = `{
                 "arguments": {
                     "type": "string"
                 },
-                "name": {
-                    "type": "string"
-                }
-            }
-        },
-        "domain.OpenAIFunctionChoice": {
-            "type": "object",
-            "required": [
-                "name"
-            ],
-            "properties": {
                 "name": {
                     "type": "string"
                 }
@@ -10572,17 +11178,6 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
-        "domain.OpenAIToolChoice": {
-            "type": "object",
-            "properties": {
-                "function": {
-                    "$ref": "#/definitions/domain.OpenAIFunctionChoice"
                 },
                 "type": {
                     "type": "string"
@@ -11143,6 +11738,31 @@ const docTemplate = `{
                 },
                 "settings": {
                     "$ref": "#/definitions/domain.AppSettings"
+                }
+            }
+        },
+        "domain.UpdateFileAccessReq": {
+            "type": "object",
+            "required": [
+                "kb_id",
+                "mode"
+            ],
+            "properties": {
+                "kb_id": {
+                    "type": "string"
+                },
+                "mode": {
+                    "description": "off, observe or enforce. enforce is refused until the files of\nexisting content are registered (FileAccessResp.Backfill.Done).",
+                    "enum": [
+                        "off",
+                        "observe",
+                        "enforce"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.FileAccessMode"
+                        }
+                    ]
                 }
             }
         },
@@ -11901,6 +12521,140 @@ const docTemplate = `{
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "v1.APITokenCreateReq": {
+            "type": "object",
+            "required": [
+                "kb_id",
+                "name",
+                "permission"
+            ],
+            "properties": {
+                "kb_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: 1 to 64 characters, what the token is for",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "permission": {
+                    "description": "Permission: full_control, doc_manage or data_operate",
+                    "enum": [
+                        "full_control",
+                        "doc_manage",
+                        "data_operate"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                }
+            }
+        },
+        "v1.APITokenCreateResp": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "token": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.APITokenListItem": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "effective_permission": {
+                    "description": "EffectivePermission: what it may do now, at most the creator's current\npermission; \"\" when it is refused because the creator has none left",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "description": "LastUsedAt: accurate to a minute; null when never used",
+                    "type": "string"
+                },
+                "last_used_ip": {
+                    "type": "string"
+                },
+                "legacy": {
+                    "description": "Legacy: made by an older build and stored unhashed; it still works, a\nnew one should replace it",
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "permission": {
+                    "description": "Permission: what the token was given",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                },
+                "token_tail": {
+                    "description": "TokenTail: the last 4 characters of the token (\"\" for a short token\nmade by an older build)",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_account": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "description": "UserID / UserAccount / UserName: the creator; the account is \"\" once\nit was deleted, the name is the WeCom name (\"\" for local accounts)",
+                    "type": "string"
+                },
+                "user_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.APITokenUpdateReq": {
+            "type": "object",
+            "required": [
+                "id",
+                "kb_id"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: 1 to 64 characters; unchanged when absent",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "permission": {
+                    "description": "Permission: at most the creator's current permission; unchanged when\nabsent",
+                    "enum": [
+                        "full_control",
+                        "doc_manage",
+                        "data_operate"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
                 }
             }
         },
@@ -13546,6 +14300,25 @@ const docTemplate = `{
                 "unstudied_count": {
                     "description": "未学习的文档数",
                     "type": "integer"
+                }
+            }
+        },
+        "v1.OpenAIBotResetKeyReq": {
+            "type": "object",
+            "required": [
+                "kb_id"
+            ],
+            "properties": {
+                "kb_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.OpenAIBotResetKeyResp": {
+            "type": "object",
+            "properties": {
+                "secret_key": {
+                    "type": "string"
                 }
             }
         },

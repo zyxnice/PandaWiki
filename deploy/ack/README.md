@@ -333,7 +333,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 ## 9. 已知限制和注意事项
 
 1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有其中的 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、贡献审核等）。下面这些同前缀的接口由本仓库自己实现，可以正常使用：企业微信登录（`/share/pro/v1/auth/wecom|info|logout` 和回调，见第 12 节）、评论审核（`/api/pro/v1/comment_moderate`）、文档反馈（`/share/pro/v1/document/feedback`、`/api/pro/v1/document/list|feedback`）、发布历史（`/api/pro/v1/node/release/*`）、访客用户组和部门同步（`/api/pro/v1/auth/group/*`）、敏感词和自定义提示词（`/api/pro/v1/block`、`/api/pro/v1/prompt`）、API Token（`/api/pro/v1/token/*`）；以 `backend/handler` 里注册的路由为准。官方前端调用没有实现的接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
-   - **后台不再有「专业版可用」「商业版可用」这类标记**：本仓库有完整代码的功能直接能用，包括 AI 问答免责声明（前台、网页挂件、企业微信机器人各有自己的）、企业微信机器人的问答返回类型、提示词、评价开关、微信客服机器人的转人工关键词、GitHub 登录；没有实现的（钉钉、飞书、OAuth、CAS、LDAP 登录等）不显示入口，以前存下的配置保留在数据库里。开关和理由见 `backend/domain/license.go` 的 `baseEditionLimitationDefault` 和 `web/admin/src/constant/version.ts` 的 `IMPLEMENTED_FEATURES`。
+   - **后台不再有「专业版可用」「商业版可用」这类标记**：本仓库有完整代码的功能直接能用，包括 AI 问答免责声明（前台、网页挂件、企业微信机器人各有自己的）、企业微信机器人的问答返回类型、提示词、评价开关、微信客服机器人的转人工关键词、GitHub 登录、问答机器人 API、API Token、附件访问控制；没有实现或还没做完的（钉钉、飞书、OAuth、CAS、LDAP 登录，文档投稿等）不显示入口，以前存下的配置保留在数据库里。开关和理由见 `backend/domain/license.go` 的 `baseEditionLimitationDefault` 和 `web/admin/src/constant/version.ts` 的 `IMPLEMENTED_FEATURES`。
    - **上游署名始终保留**：「本网站由 PandaWiki 提供技术支持」和页脚的 PandaWiki 信息没有设置入口，也不能通过接口隐藏或替换。
    - **GitHub 登录**：任何 GitHub 用户都能登录，要限制就用访客用户组和文档权限。GitHub OAuth App 的回调地址填 `<知识库访问地址>/share/v1/openapi/github/callback`；api 要能访问 `github.com` 和 `api.github.com`（可以在后台填代理）。知识库要有固定的域名：监听方式里的域名只填了 `*`、也没填网址绝对路径前缀时，登录会被拒绝。知识库改成别的登录方式后，留着的 GitHub 配置不再放行任何人。
 2. **api 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy；后台登录和前台分享页的验证码题目存在进程内存里，多副本时大约一半的验证会失败。所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时后台和前台都会有短暂中断（admin nginx 也在这个 Pod 里）。
@@ -351,7 +351,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
      - consumer 重连后（以及每 30 秒）检查自己的 JetStream 消费者，发现没了就退出，由 K8s 重启。重启时重建订阅，并扫描所有知识库的最新发布版本，把**没有学习完成**（没有学习记录、学习中、等待中）的文档重新入队，所以丢掉的任务会自动补上。日志里会有 `nats lost its state` 和 `re-enqueued unfinished documents`。
      - 发布先在一个数据库事务里写完（失败就全部回滚，什么都不变），提交后才把文档发进队列。这时发不出去不算发布失败：网站已经是新版，问答和搜索先用旧版。consumer 每 10 分钟检查最近 24 小时的发布，把发布满 10 分钟、consumer 还没碰过的文档补发一次，日志里会有 `released documents had not been sent to the retrieval index`。
      - 学习失败的文档不会自动重新入队，在后台点「重新学习」。
-     - 以前的版本发布中途失败时，没上线的内容可能已经进了索引：升级后再发布一次（没发布的栏目要勾上）就一致了。
+     - 以前的版本发布中途失败时，没上线的内容可能已经进了索引：升级后每个知识库再发布一次（没发布的目录要勾上）就一致了，发布哪一篇都行，不用逐篇重发。没有待发布的内容时，「发布新版本」窗口里显示「暂无未发布文档或目录」，右下角的确认按钮是灰的、点不了：先改动任意一篇文档并保存，再发布。
    - 向量化失败会自动重试：每个任务最多投递 5 次，期间文档显示「学习中」，消息里写第几次失败；最后一次仍失败（或者是没配向量模型、模型维度不一致这类重试也没用的错误）显示「学习失败」并附原因。任务是一条一条处理的，排队期间知识库或文档已经被删除的任务直接跳过，不重试，不影响后面的文档；数据库出错等情况仍按上面的次数重试。
 5. **ALB 空闲超时**：AI 问答是 SSE 长连接。在 AlbConfig 里把 HTTPS 监听的 `idleTimeout` 调大（例如 600 秒），并把后端读超时调到对应的值，否则长回答会被截断。
 6. **上传大小**：admin nginx 的上传上限是 1000m；ALB 本身没有更小的限制。
@@ -390,10 +390,13 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - **回退期间访客在评论和提问里发的图片不补登记**：路径是访客自己提交的，旧镜像没有记录是谁上传的，补登记等于允许拿别人的文件路径给自己授权。强制模式下这些图片读者打不开，后台有文档管理权限的人能打开；需要给读者看的，请访客重新上传。
    - **回退期间不要删除「强制」的知识库**，等重新升级、补登记跑完（consumer 日志 `files of existing content registered`）再删。回退前已经登记的附件不受影响，知识库在回退期间删除后同样继续打不开。但回退期间在后台编辑器和设置页新上传的附件没有登记，路径里也不带知识库 ID；知识库这时删除，它的内容随之消失，重新升级后没有东西可以补登记，这些附件按没有登记的文件处理：**没有别的知识库是「强制」时，拿到链接就能打开**。已经这样删了的，只能由运维从对象存储里删掉这些文件。
 7. **附件访问控制、问答机器人 API、API Token 一起上线时**（两项功能对每个知识库默认都是关闭）：
-   - 配置：这几项功能没有新增或改变的环境变量、ConfigMap 和 Secret 项。同一批构建里还有访客地址的「标记」，它新增 ConfigMap 项 `PROXY_MARK_ENABLED`（本目录已经写好），升级、检查和回退见第 6 节「标记」。
+   - 配置：这几项功能没有新增或改变的环境变量、ConfigMap 和 Secret 项。同一批构建里还有访客地址的「标记」，它新增 ConfigMap 项 `PROXY_MARK_ENABLED`（本目录已经写好），升级、检查和回退见第 6 节「标记」。后台放开的高级设置和 GitHub 登录（第 9 节第 1 条）没有新的配置项，也没有数据库迁移。
    - 路由：Caddy 的 `/static-file/*` 转发时多带站点所属的知识库（`X-KB-ID`，覆盖客户端自带的），api 启动时自动下发。这条路径由 Caddy 直接转给 api，不带第 6 节的标记，也不需要：附件权限只看站点和登录，访客地址按第 6 节表里「直接转给 api 的路径」得到。后台 nginx 的 `/static-file/` 清掉 `X-KB-ID`（`nginx-configmap.yaml`；`api.yaml` 的 `panda-wiki/nginx-conf-rev` 已改成 3，`kubectl apply -k` 会带着重建 Pod）。`/share/v1/chat/completions` 和 `/api/pro/v1/token/*` 走原有的转发规则，域名、端口、ALB 都不用改。自己另外维护 nginx 的，要照样加上 `/static-file/` 的 `proxy_set_header X-KB-ID "";`。
-   - 数据库：只新建表。MySQL 执行 `000009`、`000011`；PostgreSQL 执行 `000049`、`000050`。
-   - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k deploy/ack`；app（前台）没有因为这几项功能改动，可以不换；同一批里文档解析和导出的修复也改了前台，要让前台一起生效，就把 app 换成同一个提交构建的镜像（第 9 节第 3 条）。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度。
+   - 数据库：启动时自动执行，只新建表，不改旧表。两种数据库的编号和顺序不一样：
+     - MySQL（本清单）：`000009` 建 `api_token_uses`（API Token 最近使用记录），`000011` 建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`）。升级后可以用只读账号核对：`SELECT version, applied_at FROM pw_schema_migrations WHERE version IN (9, 11) LIMIT 100;`，应该有两行。
+     - `DB_DRIVER=postgres`：`000049` 建附件访问控制的 4 张表，`000050` 建 `api_token_uses`。升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 50 和 false。
+     - 从更早的镜像升级时，中间缺的迁移会一起补上，不用逐个版本升。
+   - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k deploy/ack`；app（前台）没有因为这几项功能改动，可以不换；同一批里文档解析和导出的修复、企业微信机器人回答页的免责声明也改了前台，要让前台一起生效，就把 app 换成同一个提交构建的镜像（第 9 节第 3 条）。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度（登记完就不再显示）。以前的版本发布失败过的知识库，再发布一次（第 9 节第 4 条）。
    - 默认关闭时：附件照常凭链接打开，响应头不变，api 每 2 秒最多查一次各知识库的模式，不按附件查库；这次查询超过 0.1 秒没有结果，就按上次的结果放行，所以数据库卡住或连接池占满时附件也照常打开；保存、发布文档和上传文件时，在原来的事务里顺带登记附件归属；consumer 在后台分批登记历史内容，见第 6 条。
    - 已经在用的问答机器人 API（以前就启用的知识库）：密钥不变，继续可用，但开始执行每个知识库每分钟 60 次、同时 5 个等限制，出错时返回对应的状态码而不再一律是 400，答案里不再有思考内容。旧的 API Token 继续可用，但不能再用来管理成员、用户组和 Token。见 [docs/api-keys.md](../../docs/api-keys.md)。
    - 回退：先在后台关闭问答机器人 API（见第 4 节第 5 条 `000009` 的说明），并按第 4 条处理未通过的评论（回退到没有评论审核的版本时），再把 api、consumer、admin 一起换回旧镜像，`nginx-configmap.yaml` 也换回旧版本（不换也能用）。表不用删。`DB_DRIVER=postgres` 时先做第 5 条。附件访问控制按第 6 条。

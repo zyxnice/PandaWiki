@@ -983,6 +983,7 @@ func (u *NodeUsecase) GetNodeListGroupByNav(ctx context.Context, req v1.NodeList
 			NavName:    nav.Name,
 			Position:   nav.Position,
 			IsReleased: found && release.Position == nav.Position && release.Name == nav.Name,
+			InRelease:  found,
 			List:       []domain.NodeListItemResp{},
 		})
 	}

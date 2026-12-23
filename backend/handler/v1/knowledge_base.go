@@ -241,6 +241,10 @@ func (h *KnowledgeBaseHandler) CreateKBRelease(c echo.Context) error {
 
 	id, err := h.usecase.CreateKBRelease(ctx, req, authInfo.UserId)
 	if err != nil {
+		var navErr *domain.ReleaseNavError
+		if errors.As(err, &navErr) {
+			return h.NewResponseWithError(c, navErr.Msg, nil)
+		}
 		return h.NewResponseWithError(c, "create kb release failed", err)
 	}
 

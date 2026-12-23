@@ -140,6 +140,7 @@ type NodeListGroupNavResp struct {
 	NavID      string                    `json:"nav_id"`
 	Position   float64                   `json:"position"`
 	Count      int64                     `json:"count"`
-	IsReleased bool                      `json:"is_released"`
+	IsReleased bool                      `json:"is_released"` // on the site as it is now
+	InRelease  bool                      `json:"in_release"`  // on the site, maybe still with an earlier name or position
 	List       []domain.NodeListItemResp `json:"list"`
 }

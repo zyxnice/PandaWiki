@@ -7739,6 +7739,13 @@ const docTemplate = `{
                 "message": {
                     "type": "string"
                 },
+                "nav_ids": {
+                    "description": "NavIDs: the unreleased navs (new, renamed or moved) to publish with this\nrelease; a new nav that is not listed stays unreleased, any other one\nkeeps its published name and position. A new nav must be listed when\nnode_ids has nodes of it. Omitted or null = all navs.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "node_ids": {
                     "description": "create release after these nodes published",
                     "type": "array",
@@ -10470,7 +10477,12 @@ const docTemplate = `{
                 "count": {
                     "type": "integer"
                 },
+                "in_release": {
+                    "description": "on the site, maybe still with an earlier name or position",
+                    "type": "boolean"
+                },
                 "is_released": {
+                    "description": "on the site as it is now",
                     "type": "boolean"
                 },
                 "list": {

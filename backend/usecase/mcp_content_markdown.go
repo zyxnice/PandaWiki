@@ -833,13 +833,9 @@ var (
 	mermaidEntity = regexp.MustCompile(`#(\d+|[A-Za-z][A-Za-z0-9]*);`)
 )
 
-// mermaidProblems explains what a flowchart (mermaid source) may not
-// contain: the editor draws it with mermaid in its loose security mode, so
-// click callbacks and links run in the page. Links to http(s) addresses
-// are allowed. Entities (mermaid's #58; and HTML's &#58;) are decoded
-// first.
-func mermaidProblems(code string) []string {
-	var out []string
+// decodeMermaid decodes the entities in a flowchart (mermaid's #58; and
+// HTML's &#58;).
+func decodeMermaid(code string) string {
 	for range 3 {
 		decoded := html.UnescapeString(mermaidEntity.ReplaceAllStringFunc(html.UnescapeString(code), func(m string) string {
 			if m[1] >= '0' && m[1] <= '9' {
@@ -852,6 +848,17 @@ func mermaidProblems(code string) []string {
 		}
 		code = decoded
 	}
+	return code
+}
+
+// mermaidProblems explains what a flowchart (mermaid source) may not
+// contain: the editor draws it with mermaid in its loose security mode, so
+// click callbacks and links run in the page. Links to http(s) addresses
+// are allowed. Entities (mermaid's #58; and HTML's &#58;) are decoded
+// first.
+func mermaidProblems(code string) []string {
+	var out []string
+	code = decodeMermaid(code)
 	norm := normalizeURL(code)
 	for _, scheme := range []string{"javascript:", "vbscript:", "livescript:", "data:text/html"} {
 		if strings.Contains(norm, scheme) {

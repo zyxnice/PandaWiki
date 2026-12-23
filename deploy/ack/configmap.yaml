@@ -64,8 +64,17 @@ data:
   # api logs a warning when a proxied request resolves to a private address.
   # Required with DB_DRIVER=mysql (the api refuses to start without it); a
   # malformed entry also stops it. Never list the pod network or the node
-  # vSwitch: any pod or node could then forge client addresses.
+  # vSwitch: any pod or node could then forge client addresses. The front end
+  # (its own pod) needs no entry, see PROXY_MARK_ENABLED.
   TRUSTED_PROXY_CIDRS: "172.19.66.29,172.19.66.30,172.19.136.27,172.19.136.28"
+  # Requests that reach the api through the front end get the visitor's
+  # address: Caddy marks them with a random value of the running api process
+  # (README 6). On by default here (check.sh requires it), off in the program.
+  # Works with both front end images, the official one and the one built from
+  # this repository; the official one needs the hostAliases of app.yaml, which
+  # keep the mark from being sent outside with its error reports. Restart the
+  # api after changing this.
+  PROXY_MARK_ENABLED: "true"
   # Public Q&A / search requests per client address and minute (an office
   # behind one NAT address shares it; 0 = off).
   SHARE_CHAT_RATE_PER_MIN: "120"

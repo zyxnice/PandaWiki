@@ -1,0 +1,100 @@
+# Runs the real chain of deploy/ack in containers (Caddy -> front end -> api)
+# and checks the client address the api records for page views and /share
+# requests, forged headers, restarts, and that the proxy mark stays out of
+# responses, logs and what the official front end sends to Sentry
+# (backend/cmd/api/client_ip_chain_integration_test.go).
+# Separate from the image builds because it needs both the front end and the
+# api; only runs when one of the files involved changes.
+name: Meicet Client IP Check
+
+on:
+  push:
+    branches:
+      - main
+      - 'meicet/**'
+    paths:
+      - 'backend/cmd/**'
+      - 'backend/config/config.go'
+      - 'backend/consts/proxy.go'
+      - 'backend/repo/pg/caddy_proxy_mark.go'
+      - 'backend/repo/pg/knowledge_base.go'
+      - 'backend/server/http/**'
+      - 'web/app/Dockerfile'
+      - 'web/app/next.config.ts'
+      - 'web/app/package.json'
+      - 'web/app/src/proxy.ts'
+      - 'web/app/src/request/httpClient.ts'
+      - 'web/app/src/utils/getBasePath.ts'
+      - 'web/app/src/utils/getServerHeader.ts'
+      - '.github/workflows/meicet-client-ip-check.yml'
+  pull_request:
+    branches:
+      - main
+      - 'meicet/**'
+    paths:
+      - 'backend/cmd/**'
+      - 'backend/config/config.go'
+      - 'backend/consts/proxy.go'
+      - 'backend/repo/pg/caddy_proxy_mark.go'
+      - 'backend/repo/pg/knowledge_base.go'
+      - 'backend/server/http/**'
+      - 'web/app/Dockerfile'
+      - 'web/app/next.config.ts'
+      - 'web/app/package.json'
+      - 'web/app/src/proxy.ts'
+      - 'web/app/src/request/httpClient.ts'
+      - 'web/app/src/utils/getBasePath.ts'
+      - 'web/app/src/utils/getServerHeader.ts'
+      - '.github/workflows/meicet-client-ip-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meicet-client-ip-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true # backend/store/ipdb/ip2region.xdb is embedded from Git LFS
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.3'
+          cache-dependency-path: 'backend/go.sum'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install dependencies
+        working-directory: web
+        env:
+          HUSKY: '0'
+        run: pnpm install --frozen-lockfile
+
+      - name: Build app and its image
+        working-directory: web/app
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          pnpm build
+          docker build -t panda-wiki-app:chain .
+
+      - name: Client address through Caddy, the front end and the api
+        working-directory: backend
+        env:
+          PW_IT_APP_IMAGE: panda-wiki-app:chain
+          # v3.88.0, as in deploy/ack/kustomization.yaml
+          PW_IT_APP_OFFICIAL_IMAGE: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-app@sha256:c89dbea27e3475cb6768437f2f31dea86bd52464c4b757a0393c230a6b8aca35
+        run: go test -count=1 -tags integration ./cmd/api -run IntegrationClientIPChain -v

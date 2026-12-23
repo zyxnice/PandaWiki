@@ -33,7 +33,19 @@ for variant in base redis; do
   tp=$(awk '/TRUSTED_PROXY_CIDRS:/{print $2}' "$out")
   [ -n "$tp" ] || fail "$variant" "TRUSTED_PROXY_CIDRS empty"
   case "$tp" in *10.86.*|*/16*|*/20*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses: $tp";; esac
-  grep -q 'sentry.baizhi.cloud' "$out" || fail "$variant" "app hostAliases for sentry.baizhi.cloud missing"
+  # requests come back from the front end through the panda-wiki-api Service;
+  # only the api process that configured this Caddy accepts its proxy mark, so
+  # there must never be two of them (README 6)
+  api=$(awk 'BEGIN{RS="---"} $0 ~ "kind: Deployment" && $0 ~ "\n  name: panda-wiki-api\n" {print}' "$out")
+  grep -q '^  replicas: 1$' <<<"$api" || fail "$variant" "panda-wiki-api must have exactly 1 replica"
+  grep -q '^    type: Recreate$' <<<"$api" || fail "$variant" "panda-wiki-api must use the Recreate strategy"
+  grep -q 'UPSTREAM_APP: panda-wiki-app:3010' "$out" || fail "$variant" "Caddy must send pages to panda-wiki-app:3010"
+  grep -q "PROXY_MARK_ENABLED: \"true\"" "$out" || fail "$variant" "PROXY_MARK_ENABLED is not true: every visitor would be recorded as the front end's pod"
+  # the official front end reports failed requests with all headers, the proxy
+  # mark included: its Sentry host must lead nowhere (README 6)
+  app=$(awk 'BEGIN{RS="---"} $0 ~ "kind: Deployment" && $0 ~ "\n  name: panda-wiki-app\n" {print}' "$out")
+  grep -A3 'hostAliases:' <<<"$app" | tr -d '\n' | grep -Eq 'hostnames: +- sentry\.baizhi\.cloud +ip: 127\.0\.0\.1' \
+    || fail "$variant" "panda-wiki-app must resolve sentry.baizhi.cloud to 127.0.0.1"
   grep -q "REDIS_KEY_PREFIX: 'pandawiki:'" "$out" || fail "$variant" "REDIS_KEY_PREFIX is not pandawiki:"
   grep -q 'key: MYSQL_DSN' "$out" || fail "$variant" "MYSQL_DSN not wired into api/consumer"
   # "optional" of a secret key in the api and consumer env (keys render sorted:

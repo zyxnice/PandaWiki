@@ -18,6 +18,9 @@ spec:
       # are not affected by this (README 9.3). The self-built image
       # (ghcr.io/<owner>/panda-wiki-app) has no Sentry at all; this alias is
       # kept so that rolling back to the official image stays safe.
+      # These reports contain all headers of the failed request, the proxy
+      # mark of PROXY_MARK_ENABLED (README 6) among them: do not remove the
+      # alias while the official image is in use.
       hostAliases:
         - ip: "127.0.0.1"
           hostnames: ["sentry.baizhi.cloud"]

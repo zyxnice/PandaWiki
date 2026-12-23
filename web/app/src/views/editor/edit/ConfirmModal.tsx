@@ -92,6 +92,12 @@ const ConfirmModal = ({ open, isNew, onCancel, onOk }: ConfirmModalProps) => {
   }, [open]);
 
   useEffect(() => {
+    // 验证码的 wasm 用站内文件，不从公网 CDN 加载
+    window.CAP_CUSTOM_WASM_URL =
+      window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;
+  }, [basePath]);
+
+  useEffect(() => {
     if (!open || !isNew) return;
     getShareV1NodeList({ isAlert: false })
       .then(res => {

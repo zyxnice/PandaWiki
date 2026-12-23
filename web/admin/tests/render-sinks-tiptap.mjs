@@ -47,7 +47,11 @@ const NOTE = {
   TOOLTIP:
     '提示文字：来自文档；sanitize-html 白名单清理（a 只允许 http/https/mailto）。',
   ATTRDEF:
-    '节点属性的解析和保存：读写文档里的地址（保存时原样保留），本身不渲染到页面；显示由对应的视图组件负责（见本清单）。useFn 的静态渲染会用到这里，但前台和后台都不使用 useFn（render-sinks 测试会检查）。',
+    '节点属性的解析和 renderHTML：读写文档里的地址，节点里原样保留。renderHTML 的结果不只用于保存，编辑器创建时（React 视图就位前）会先画到页面上，复制和导出也用它：内嵌页面和块链接只把允许的地址写进 src/href（见 IFRAME_HTML、BLOCKLINK_HTML）；图片、音视频的 src 浏览器不会当脚本执行。正常显示由对应的视图组件负责（见本清单）。useFn 的静态渲染也用 renderHTML，前台和后台都不使用 useFn（render-sinks 测试会检查）。',
+  IFRAME_HTML:
+    '内嵌页面的 renderHTML：只有 http(s) 地址写进 src，其他地址放在 data-unsupported-src，解析时读回，节点属性不变、保存不丢（补丁）。编辑器创建时、复制、导出都不会把这类地址放进 src。',
+  BLOCKLINK_HTML:
+    '块链接的 renderHTML：只有 isSafeLinkUrl 允许的地址写进 href，其他地址放在 data-unsupported-href，解析时读回（补丁）。',
   TYPED_MEDIA: '输入规则：编辑者输入的音视频地址，只作为媒体 src。',
   UPLOAD: '上传或粘贴图片时由上传接口返回的地址，不来自已有文档。',
   TEXTAREA:
@@ -307,9 +311,8 @@ export const TIPTAP_SINKS = [
   ['extension/node/FileHandler.js', "src: '',", NOTE.CONST],
   ['extension/node/FileHandler.js', "src: '',", NOTE.CONST],
   ['extension/node/Iframe.js', 'src: {', NOTE.ATTRDEF],
-  ['extension/node/Iframe.js', 'src: attributes.src', NOTE.ATTRDEF],
   ['extension/node/Iframe.js', 'src: src,', NOTE.ATTRDEF],
-  ['extension/node/Iframe.js', 'src: src,', NOTE.ATTRDEF],
+  ['extension/node/Iframe.js', 'src: src', NOTE.IFRAME_HTML],
   ['extension/node/Iframe.js', 'src: options.src,', NOTE.ATTRDEF],
   ['extension/node/Image.js', 'textarea.innerHTML = text;', NOTE.TEXTAREA],
   ['extension/node/Image.js', 'src: {', NOTE.ATTRDEF],
@@ -353,7 +356,11 @@ export const TIPTAP_SINKS = [
   ['extension/node/Link/index.js', "href: '',", NOTE.CONST],
   ['extension/node/Link/index.js', "href: token.href || '',", NOTE.LINKATTR],
   ['extension/node/Link/index.js', 'href: {', NOTE.LINKATTR],
-  ['extension/node/Link/index.js', 'href: attributes.href', NOTE.LINKATTR],
+  [
+    'extension/node/Link/index.js',
+    'href: attributes.href',
+    NOTE.BLOCKLINK_HTML,
+  ],
   [
     'extension/node/Link/index.js',
     "href: dom.getAttribute('href') || '',",

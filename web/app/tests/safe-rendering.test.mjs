@@ -115,6 +115,9 @@ test('the build output carries the tiptap rendering fixes', () => {
     chunks.some(c => c.includes('["http:","https:","mailto:","tel:"]')),
   );
   assert.ok(chunks.some(c => c.includes('unsafe-url-notice')));
+  // frames and block links keep other addresses out of src/href in renderHTML
+  assert.ok(chunks.some(c => c.includes('data-unsupported-src')));
+  assert.ok(chunks.some(c => c.includes('data-unsupported-href')));
   assert.ok(
     chunks.some(
       c =>

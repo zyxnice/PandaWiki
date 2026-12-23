@@ -92,12 +92,15 @@ func TestIntegrationFileBackfillFirstPass(t *testing.T) {
 
 	pic, question := f.kb+"/"+uuid.NewString()+".png", f.kb+"/"+uuid.NewString()+".png"
 	comment := f.oldComment(t, f.kb, doc, 7, old, pic)
-	naming := f.oldComment(t, f.kb, doc, 8, old, own, foreign, releasedOnly)
+	elsewhere := unregistered(f.kb2) // in no document
+	naming := f.oldComment(t, f.kb, doc, 8, old, own, foreign, releasedOnly, elsewhere)
 	f.oldQuestion(t, f.kb, 9, old, question)
 	f.oldQuestion(t, f.kb, 10, old, own)
 	// since registration, a picture without a record was refused
 	refused := f.kb + "/" + uuid.NewString() + ".png"
 	late := f.oldComment(t, f.kb, doc, 7, start, refused)
+	refusedQuestion := f.kb + "/" + uuid.NewString() + ".png"
+	f.oldQuestion(t, f.kb, 9, start, refusedQuestion)
 
 	// a version of a knowledge base that was deleted
 	deletedKB := uuid.NewString()
@@ -124,7 +127,7 @@ func TestIntegrationFileBackfillFirstPass(t *testing.T) {
 	for _, k := range []string{own, loose, releasedOnly, snapOnly, icon, pic, question} {
 		f.wantBelongs(t, "file "+k, k, f.kb, true)
 	}
-	for _, k := range []string{foreign, foreignIcon, planted} {
+	for _, k := range []string{foreign, foreignIcon, planted, elsewhere} {
 		f.wantBelongs(t, "file "+k, k, f.kb, false)
 	}
 	f.wantBelongs(t, "of a deleted knowledge base", orphan, deletedKB, false)
@@ -143,7 +146,7 @@ func TestIntegrationFileBackfillFirstPass(t *testing.T) {
 	if !uploader(pic, 7) || !uploader(question, 9) {
 		t.Error("pictures must belong to the visitor who sent them")
 	}
-	if uploader(own, 8) || uploader(own, 10) || uploader(foreign, 8) || uploader(refused, 7) {
+	if uploader(own, 8) || uploader(own, 10) || uploader(foreign, 8) || uploader(elsewhere, 8) || uploader(refused, 7) || uploader(refusedQuestion, 9) {
 		t.Error("naming a file must not make it the visitor's")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -14,12 +15,14 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -376,6 +379,56 @@ func TestIntegrationFileAccessRules(t *testing.T) {
 	env.want("preview on the site", env.k1, doc, draft, true)
 }
 
+// A picture a visitor uploaded opens for that visitor, but not when the site
+// needs a login and they are not (or no longer) signed in.
+func TestIntegrationFileAccessOwnUploadNeedsLogin(t *testing.T) {
+	env := newFileEnv(t)
+	id := strings.Repeat("ab", 32)
+	env.cookies["uploader"] = []*http.Cookie{{Name: "pw_upload_id", Value: id}}
+	env.mode(env.k0, domain.FileAccessEnforce)
+	env.mode(env.k1, domain.FileAccessEnforce)
+	for _, tt := range []struct {
+		kb   *domain.KnowledgeBase
+		open bool
+	}{{env.k0, true}, {env.k1, false}} {
+		key := env.s3.put(tt.kb.ID + "/" + uuid.NewString() + ".png")
+		env.must(env.repo.RegisterUpload(env.ctx, key, tt.kb.ID, domain.FileOwnerVisitor, domain.AnonymousUploader(id)))
+		env.want(tt.kb.Name, tt.kb, "uploader", key, tt.open)
+	}
+}
+
+// When the check itself fails, enforcing serves nothing and observing does
+// not get in the way.
+func TestIntegrationFileAccessCheckFails(t *testing.T) {
+	env := newFileEnv(t)
+	var broken atomic.Value
+	broken.Store("")
+	env.must(env.db.Callback().Query().Before("gorm:query").Register("it:broken", func(tx *gorm.DB) {
+		if b := broken.Load().(string); b != "" && tx.Statement.Table == b {
+			_ = tx.AddError(errors.New("database is away"))
+		}
+	}))
+	for _, tt := range []struct {
+		mode domain.FileAccessMode
+		want int
+	}{{domain.FileAccessEnforce, http.StatusServiceUnavailable}, {domain.FileAccessObserve, http.StatusOK}} {
+		env.mode(env.k1, tt.mode)
+		// reading whose file it is, and reading who may open it
+		for _, table := range []string{"file_owners", "file_refs"} {
+			key := env.file(env.k1)
+			broken.Store(table)
+			rec := env.get(env.k1, "jia", key)
+			broken.Store("")
+			if rec.Code != tt.want || rec.Header().Get("Cache-Control") != usecase.FileCachePrivate {
+				t.Errorf("%s, %s cannot be read: %d, Cache-Control %q, want %d", tt.mode, table, rec.Code, rec.Header().Get("Cache-Control"), tt.want)
+			}
+			if tt.want != http.StatusOK && rec.Body.Len() != 0 {
+				t.Errorf("%s: body %q", tt.mode, rec.Body)
+			}
+		}
+	}
+}
+
 // The knowledge base of the request comes from the proxy; naming another
 // one, or writing the path differently, opens nothing.
 func TestIntegrationFileAccessOtherAddresses(t *testing.T) {
@@ -575,6 +628,11 @@ func TestIntegrationFileAccessVisitorPictures(t *testing.T) {
 	}
 	if msg := env.comment(env.k0, "browser2", "D0", "/static-file/"+first); !strings.Contains(msg, "图片无效") {
 		t.Errorf("comment with a picture of another browser: %q", msg)
+	}
+	elsewhere := env.s3.put(env.k2.ID + "/" + uuid.NewString() + ".png")
+	env.must(env.repo.RegisterUpload(env.ctx, elsewhere, env.k2.ID, domain.FileOwnerVisitor, domain.AnonymousUploader(env.cookies["browser1"][0].Value)))
+	if msg := env.comment(env.k0, "browser1", "D0", "/static-file/"+elsewhere); !strings.Contains(msg, "图片无效") {
+		t.Errorf("comment with the own picture of another site: %q", msg)
 	}
 	if msg := env.comment(env.k0, "browser1", "D0", "/static-file/"+first); msg != "" {
 		t.Errorf("comment with the own picture: %q", msg)

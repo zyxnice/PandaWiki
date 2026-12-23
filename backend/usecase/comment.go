@@ -139,7 +139,11 @@ func (u *CommentUsecase) GetCommentListByNodeID(ctx context.Context, kbID, nodeI
 	// get ip address
 	ipAddressMap := make(map[string]*domain.IPAddress)
 	lo.Map(comments, func(comment *domain.ShareCommentListItem, _ int) *domain.ShareCommentListItem {
-		// readers get the masked address of every comment
+		// readers get the author's name and masked address, not the
+		// author's user id and email
+		authUserID := comment.Info.AuthUserID
+		comment.Info.AuthUserID = 0
+		comment.Info.Email = ""
 		remoteIP := comment.Info.RemoteIP
 		comment.Info.RemoteIP = maskIP(remoteIP)
 		if _, ok := ipAddressMap[remoteIP]; !ok {
@@ -154,10 +158,9 @@ func (u *CommentUsecase) GetCommentListByNodeID(ctx context.Context, kbID, nodeI
 		} else {
 			comment.IPAddress = ipAddressMap[remoteIP]
 		}
-		if _, ok := authMap[comment.Info.AuthUserID]; ok { // moderate userinfo
-			comment.Info.UserName = authMap[comment.Info.AuthUserID].AuthUserInfo.Username
-			comment.Info.Avatar = authMap[comment.Info.AuthUserID].AuthUserInfo.AvatarUrl
-			comment.Info.Email = authMap[comment.Info.AuthUserID].AuthUserInfo.Email
+		if _, ok := authMap[authUserID]; ok { // moderate userinfo
+			comment.Info.UserName = authMap[authUserID].AuthUserInfo.Username
+			comment.Info.Avatar = authMap[authUserID].AuthUserInfo.AvatarUrl
 		}
 		return comment
 	})

@@ -105,6 +105,8 @@ type CommentModerateListReq struct {
 	Status CommentStatus `json:"status" validate:"required,oneof=1 -1"`
 }
 
+// ShareCommentListItem is a comment as readers get it: info.remote_ip and
+// ip_address.ip are masked, info.auth_user_id and info.email are empty.
 type ShareCommentListItem struct {
 	ID        string         `json:"id" gorm:"primaryKey"`
 	KbID      string         `json:"kb_id"`

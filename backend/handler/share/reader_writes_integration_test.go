@@ -156,6 +156,42 @@ func TestIntegrationShareCommentAddressMasked(t *testing.T) {
 	}
 }
 
+// Readers get the name of who commented, not the author's email address or
+// user id, whether they come from the login account or are stored with the
+// comment.
+func TestIntegrationShareCommentAuthorPrivate(t *testing.T) {
+	env := newAccessEnv(t)
+	env.login("yi", env.k1.ID, env.auth["yi"])
+	account, stored := "account-"+env.tag+"@example.com", "stored-"+env.tag+"@example.com"
+	env.must(env.db.Model(&domain.Auth{}).Where("id = ?", env.auth["jia"]).
+		Update("user_info", domain.AuthUserInfo{Username: "读者甲", Email: account}).Error)
+	for _, info := range []domain.CommentInfo{
+		{AuthUserID: env.auth["jia"], RemoteIP: "198.51.100.23"},
+		{UserName: "访客", Email: stored},
+	} {
+		env.must(env.db.Create(&domain.Comment{ID: uuid.NewString(), NodeID: env.node["D"], KbID: env.k1.ID, Content: "x", Status: domain.CommentStatusAccepted,
+			Info: info, PicUrls: pq.StringArray{}, CreatedAt: time.Now()}).Error)
+	}
+
+	r := decode(t, env.do(http.MethodGet, "/share/v1/comment/list?id="+env.node["D"], env.k1.ID, "yi", "").Body.String())
+	var list struct {
+		Data []struct{ Info domain.CommentInfo }
+	}
+	if !r.Success || json.Unmarshal(r.Data, &list) != nil || len(list.Data) != 2 {
+		t.Fatalf("list: %+v", r)
+	}
+	names := map[string]bool{}
+	for _, c := range list.Data {
+		names[c.Info.UserName] = true
+		if c.Info.Email != "" || c.Info.AuthUserID != 0 {
+			t.Errorf("readers get %+v", c.Info)
+		}
+	}
+	if !names["读者甲"] || !names["访客"] {
+		t.Errorf("names: %v", names)
+	}
+}
+
 type feedbackEnv struct{ *accessEnv }
 
 func newFeedbackEnv(t *testing.T) feedbackEnv {

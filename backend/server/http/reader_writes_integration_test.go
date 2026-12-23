@@ -129,6 +129,14 @@ func TestIntegrationCommentModerateAPI(t *testing.T) {
 	if status(b) != 0 {
 		t.Error("B's comment changed")
 	}
+
+	// the admin list says who wrote it (readers do not get the email)
+	author := &domain.Auth{KBID: env.kbA, UnionID: uuid.NewString(), SourceType: "github", LastLoginTime: time.Now(), UserInfo: domain.AuthUserInfo{Username: "读者甲", Email: "jia@example.com"}}
+	env.must(env.db.Create(author).Error)
+	env.must(env.db.Model(&domain.Comment{}).Where("id = ?", a1).Update("info", domain.CommentInfo{AuthUserID: author.ID}).Error)
+	if l := list("1"); !strings.Contains(l, fmt.Sprintf(`"auth_user_id":%d,"user_name":"读者甲","email":"jia@example.com"`, author.ID)) {
+		t.Errorf("author in the admin list: %s", l)
+	}
 }
 
 func TestIntegrationDocumentFeedbackAPI(t *testing.T) {

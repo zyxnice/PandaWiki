@@ -45,7 +45,7 @@ func NewNodeHandler(
 	group.GET("/list/group/nav", h.NodeListGroupNav)
 	group.GET("/stats", h.NodeStats)
 
-	group.POST("", h.CreateNode)
+	group.POST("", h.CreateNode, h.Idem.Once)
 	group.GET("/detail", h.GetNodeDetail)
 	group.PUT("/detail", h.UpdateNodeDetail)
 	// draft snapshots (kept before a draft is overwritten)
@@ -89,8 +89,9 @@ func NewNodeHandler(
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			body	body		domain.CreateNodeReq	true	"Node"
-//	@Success		200		{object}	domain.PWResponse{data=map[string]string}
+//	@Param			Idempotency-Key	header		string					false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			body			body		domain.CreateNodeReq	true	"Node"
+//	@Success		200				{object}	domain.PWResponse{data=map[string]string}
 //	@Router			/api/v1/node [post]
 func (h *NodeHandler) CreateNode(c echo.Context) error {
 	ctx := c.Request().Context()

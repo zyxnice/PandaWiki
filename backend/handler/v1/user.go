@@ -104,7 +104,7 @@ func NewUserHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.
 	// all accounts: system administrators only (members are added to a
 	// knowledge base by WeCom userid, not picked from this list)
 	group.GET("/list", h.ListUsers, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
-	group.POST("/create", h.CreateUser, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
+	group.POST("/create", h.CreateUser, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin), h.Idem.Once)
 	group.PUT("/reset_password", h.ResetPassword, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 	group.DELETE("/delete", h.DeleteUser, h.auth.Authorize, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 
@@ -118,8 +118,9 @@ func NewUserHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.
 //	@Tags			user
 //	@Accept			json
 //	@Produce		json
-//	@Param			body	body		v1.CreateUserReq	true	"CreateUser Request"
-//	@Success		200		{object}	domain.Response{data=v1.CreateUserResp}
+//	@Param			Idempotency-Key	header		string				false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			body			body		v1.CreateUserReq	true	"CreateUser Request"
+//	@Success		200				{object}	domain.Response{data=v1.CreateUserResp}
 //	@Router			/api/v1/user/create [post]
 func (h *UserHandler) CreateUser(c echo.Context) error {
 	var req v1.CreateUserReq

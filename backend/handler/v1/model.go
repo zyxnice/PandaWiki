@@ -37,7 +37,7 @@ func NewModelHandler(echo *echo.Echo, baseHandler *handler.BaseHandler, logger *
 	}
 	group := echo.Group("/api/v1/model", handler.auth.Authorize, handler.auth.ValidateUserRole(consts.UserRoleAdmin))
 	group.GET("/list", handler.GetModelList)
-	group.POST("", handler.CreateModel)
+	group.POST("", handler.CreateModel, handler.Idem.Once)
 	group.POST("/check", handler.CheckModel)
 	group.POST("/provider/supported", handler.GetProviderSupportedModelList)
 	group.PUT("", handler.UpdateModel)
@@ -74,8 +74,9 @@ func (h *ModelHandler) GetModelList(c echo.Context) error {
 //	@Tags			model
 //	@Accept			json
 //	@Produce		json
-//	@Param			model	body		domain.CreateModelReq	true	"create model request"
-//	@Success		200		{object}	domain.Response
+//	@Param			Idempotency-Key	header		string					false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			model			body		domain.CreateModelReq	true	"create model request"
+//	@Success		200				{object}	domain.Response
 //	@Router			/api/v1/model [post]
 func (h *ModelHandler) CreateModel(c echo.Context) error {
 	var req domain.CreateModelReq

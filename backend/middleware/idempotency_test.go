@@ -1,0 +1,530 @@
+package middleware
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/labstack/echo/v4"
+
+	"github.com/chaitin/panda-wiki/consts"
+	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/log"
+)
+
+const (
+	idemKey  = "0123456789abcdef-key-one"
+	idemKey2 = "0123456789abcdef-key-two"
+	guestA   = "guest-a-00000000-0000"
+	guestB   = "guest-b-00000000-0000"
+)
+
+// idemEnv is POST /things behind a login and a permission check, like the
+// real routes. handle answers the n-th execution.
+type idemEnv struct {
+	t      *testing.T
+	m      *Idempotency
+	e      *echo.Echo
+	runs   atomic.Int64
+	denied atomic.Bool // the permission check refuses
+	handle func(c echo.Context, n int64) error
+	logs   *syncBuffer
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+func newIdemEnv(t *testing.T, change func(*idempotencyLimits)) *idemEnv {
+	t.Helper()
+	limits := defaultIdempotencyLimits
+	if change != nil {
+		change(&limits)
+	}
+	env := &idemEnv{t: t, logs: &syncBuffer{}}
+	env.m = newIdempotency(&log.Logger{Logger: slog.New(slog.NewTextHandler(env.logs, nil))}, limits)
+	env.handle = func(c echo.Context, n int64) error {
+		return c.JSON(http.StatusOK, domain.PWResponse{Success: true, Data: fmt.Sprintf("secret-%d", n)})
+	}
+	env.e = echo.New()
+	env.e.Logger.SetOutput(io.Discard)
+	auth := func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			r := c.Request()
+			if env.denied.Load() {
+				return c.JSON(http.StatusForbidden, domain.PWResponse{Message: "no permission"})
+			}
+			if user := r.Header.Get("X-User"); user != "" {
+				info := &domain.CtxAuthInfo{UserId: user}
+				if kb := r.Header.Get("X-Token-KB"); kb != "" {
+					info.IsToken, info.KBId, info.Permission = true, kb, consts.UserKBPermissionDocManage
+				}
+				c.SetRequest(r.WithContext(context.WithValue(r.Context(), domain.CtxAuthInfoKey, info)))
+			}
+			if r.Header.Get("X-Reader") != "" {
+				c.Set("user_id", uint(len(r.Header.Get("X-Reader"))))
+			}
+			return next(c)
+		}
+	}
+	h := func(c echo.Context) error { return env.handle(c, env.runs.Add(1)) }
+	env.e.POST("/things", h, auth, env.m.Once)
+	env.e.POST("/other", h, auth, env.m.Once)
+	return env
+}
+
+type idemReq struct {
+	key, path, body, ctype string
+	header                 map[string]string
+	guest                  string
+}
+
+func (env *idemEnv) request(q idemReq) *http.Request {
+	if q.path == "" {
+		q.path = "/things"
+	}
+	if q.body == "" {
+		q.body = `{"name":"a"}`
+	}
+	if q.ctype == "" {
+		q.ctype = "application/json"
+	}
+	r := httptest.NewRequest(http.MethodPost, q.path, strings.NewReader(q.body))
+	r.Header.Set("Content-Type", q.ctype)
+	if q.key != "" {
+		r.Header.Set("Idempotency-Key", q.key)
+	}
+	if q.header == nil && q.guest == "" {
+		q.header = map[string]string{"X-User": "u1"}
+	}
+	for k, v := range q.header {
+		r.Header.Set(k, v)
+	}
+	if q.guest != "" {
+		r.AddCookie(&http.Cookie{Name: "x-pw-session-id", Value: q.guest})
+	}
+	return r
+}
+
+func (env *idemEnv) send(q idemReq) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	env.e.ServeHTTP(rec, env.request(q))
+	return rec
+}
+
+func (env *idemEnv) wantRuns(n int64, what string) {
+	env.t.Helper()
+	if got := env.runs.Load(); got != n {
+		env.t.Fatalf("%s: carried out %d times, want %d", what, got, n)
+	}
+}
+
+func TestIdempotencyAnswersARepeatedRequestFromMemory(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	first := env.send(idemReq{key: idemKey})
+	again := env.send(idemReq{key: idemKey})
+	env.wantRuns(1, "same key")
+	if first.Code != 200 || again.Code != 200 || again.Body.String() != first.Body.String() ||
+		again.Header().Get("Content-Type") != first.Header().Get("Content-Type") {
+		t.Fatalf("first %d %s, again %d %s", first.Code, first.Body, again.Code, again.Body)
+	}
+	if first.Header().Get("Idempotency-Replayed") != "" || again.Header().Get("Idempotency-Replayed") != "true" {
+		t.Fatal("only the second answer is marked")
+	}
+	// what is answered is neither logged nor is the key
+	if logs := env.logs.String(); strings.Contains(logs, "secret") || strings.Contains(logs, idemKey) || !strings.Contains(logs, "/things") {
+		t.Fatalf("logs: %s", logs)
+	}
+}
+
+func TestIdempotencyWithoutKeyChangesNothing(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	env.handle = func(c echo.Context, _ int64) error {
+		if _, ok := c.Request().Context().Deadline(); ok {
+			t.Error("the context was changed")
+		}
+		if _, ok := c.Response().Writer.(*httptest.ResponseRecorder); !ok {
+			t.Error("the writer was changed")
+		}
+		return c.NoContent(http.StatusOK)
+	}
+	env.send(idemReq{})
+	env.send(idemReq{})
+	env.wantRuns(2, "no key")
+	var none *Idempotency
+	if err := none.Once(func(echo.Context) error { return nil })(env.e.NewContext(env.request(idemReq{}), httptest.NewRecorder())); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 30 at once: one is carried out, the others wait for its answer.
+func TestIdempotencyConcurrentRequests(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	env.handle = func(c echo.Context, n int64) error {
+		time.Sleep(50 * time.Millisecond)
+		return c.JSON(http.StatusOK, n)
+	}
+	var wg sync.WaitGroup
+	bodies := make(chan string, 30)
+	for range 30 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			bodies <- env.send(idemReq{key: idemKey}).Body.String()
+		}()
+	}
+	wg.Wait()
+	close(bodies)
+	env.wantRuns(1, "30 at once")
+	for b := range bodies {
+		if strings.TrimSpace(b) != "1" {
+			t.Fatalf("answer %q", b)
+		}
+	}
+}
+
+// Another caller, route, content or key is another request, and never gets
+// the answer of this one.
+func TestIdempotencyKeepsRequestsApart(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	seen := map[string]string{}
+	for name, q := range map[string]idemReq{
+		"account":             {key: idemKey},
+		"other account":       {key: idemKey, header: map[string]string{"X-User": "u2"}},
+		"API token of u1":     {key: idemKey, header: map[string]string{"X-User": "u1", "X-Token-KB": "kb1"}},
+		"token for other KB":  {key: idemKey, header: map[string]string{"X-User": "u1", "X-Token-KB": "kb2"}},
+		"other key":           {key: idemKey2},
+		"other content":       {key: idemKey, body: `{"name":"b"}`},
+		"other route":         {key: idemKey, path: "/other"},
+		"other query":         {key: idemKey, path: "/things?x=1"},
+		"signed-in reader":    {key: idemKey, header: map[string]string{"X-KB-ID": "kb1", "X-Reader": "1"}},
+		"other reader":        {key: idemKey, header: map[string]string{"X-KB-ID": "kb1", "X-Reader": "22"}},
+		"reader of other KB":  {key: idemKey, header: map[string]string{"X-KB-ID": "kb2", "X-Reader": "1"}},
+		"visitor":             {key: idemKey, guest: guestA, header: map[string]string{"X-KB-ID": "kb1"}},
+		"other visitor":       {key: idemKey, guest: guestB, header: map[string]string{"X-KB-ID": "kb1"}},
+		"visitor of other KB": {key: idemKey, guest: guestA, header: map[string]string{"X-KB-ID": "kb2"}},
+	} {
+		body := env.send(q).Body.String()
+		if other, ok := seen[body]; ok {
+			t.Fatalf("%s got the answer of %s", name, other)
+		}
+		seen[body] = name
+		before := env.runs.Load()
+		if env.send(q).Body.String() != body || env.runs.Load() != before {
+			t.Fatalf("%s: repeating it was carried out again", name)
+		}
+	}
+}
+
+// A visitor without the browser id cannot be told from others.
+func TestIdempotencyUnknownVisitorIsNotProtected(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	q := idemReq{key: idemKey, header: map[string]string{"X-KB-ID": "kb1"}}
+	env.send(q)
+	env.send(q)
+	q.guest = "short"
+	env.send(q)
+	env.wantRuns(3, "visitors that cannot be told apart")
+}
+
+func TestIdempotencyChecksPermissionFirst(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	env.send(idemReq{key: idemKey})
+	env.denied.Store(true)
+	if rec := env.send(idemReq{key: idemKey}); rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "secret") {
+		t.Fatalf("after the permission was taken away: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Remembered are successes and definite refusals only.
+func TestIdempotencyWhatIsRemembered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer func(c echo.Context) error
+		runs   int64
+	}{
+		"success": {func(c echo.Context) error { return c.JSON(200, domain.PWResponse{Success: true}) }, 1},
+		"refusal": {func(c echo.Context) error { return c.JSON(200, domain.PWResponse{Message: "名称已存在"}) }, 1},
+		"200 for an unexpected error": {func(c echo.Context) error {
+			c.Set(CtxKeyUnexpectedError, true)
+			return c.JSON(200, domain.PWResponse{Message: "failed"})
+		}, 2},
+		"500":            {func(c echo.Context) error { return c.JSON(500, domain.PWResponse{}) }, 2},
+		"429":            {func(c echo.Context) error { return c.JSON(429, domain.PWResponse{}) }, 2},
+		"returned error": {func(echo.Context) error { return errors.New("db down") }, 2},
+	} {
+		env := newIdemEnv(t, nil)
+		env.handle = func(c echo.Context, _ int64) error { return tc.answer(c) }
+		first := env.send(idemReq{key: idemKey})
+		again := env.send(idemReq{key: idemKey})
+		env.wantRuns(tc.runs, name)
+		if first.Code != again.Code || first.Body.String() != again.Body.String() || first.Body.Len() == 0 {
+			t.Errorf("%s: %d %s, then %d %s", name, first.Code, first.Body, again.Code, again.Body)
+		}
+	}
+}
+
+func TestIdempotencyPanic(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	env.handle = func(c echo.Context, n int64) error {
+		if n == 1 {
+			close(started)
+			<-release
+			panic("boom")
+		}
+		return c.JSON(200, n)
+	}
+	panicked := make(chan any, 1)
+	go func() {
+		defer func() { panicked <- recover() }()
+		env.send(idemReq{key: idemKey})
+	}()
+	<-started
+	waiting := make(chan int, 1)
+	go func() { waiting <- env.send(idemReq{key: idemKey}).Code }()
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	if p := <-panicked; p != "boom" {
+		t.Fatalf("panic %v", p)
+	}
+	// 500, or 200 if it only arrived after the panic
+	if code := <-waiting; code != 500 && code != 200 {
+		t.Fatalf("who waited got %d", code)
+	}
+	if rec := env.send(idemReq{key: idemKey}); rec.Code != 200 {
+		t.Fatalf("after the panic: %d", rec.Code)
+	}
+}
+
+// The client is gone before the answer (a real connection): the work is
+// finished anyway, and asking again gets its result.
+func TestIdempotencyClientGone(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	canceled := make(chan struct{})
+	env.handle = func(c echo.Context, n int64) error {
+		<-canceled
+		time.Sleep(30 * time.Millisecond)
+		if err := c.Request().Context().Err(); err != nil {
+			t.Errorf("canceled with the client: %v", err)
+		}
+		if domain.GetAuthInfoFromCtx(c.Request().Context()) == nil {
+			t.Error("the login got lost")
+		}
+		return c.JSON(200, n)
+	}
+	srv := httptest.NewServer(env.e)
+	defer srv.Close()
+	do := func(ctx context.Context) (string, error) {
+		r, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/things", strings.NewReader(`{"name":"a"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Idempotency-Key", idemKey)
+		r.Header.Set("X-User", "u1")
+		res, err := srv.Client().Do(r)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, err := io.ReadAll(res.Body)
+		return strings.TrimSpace(string(b)), err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := do(ctx); err == nil {
+		t.Fatal("the first request should have been cut off")
+	}
+	close(canceled)
+	if got, err := do(context.Background()); err != nil || got != "1" {
+		t.Fatalf("asked again: %q %v", got, err)
+	}
+	env.wantRuns(1, "cut off and asked again")
+}
+
+func TestIdempotencyWaitsOnlySoLong(t *testing.T) {
+	env := newIdemEnv(t, func(l *idempotencyLimits) { l.wait = 20 * time.Millisecond })
+	started, release := make(chan struct{}), make(chan struct{})
+	env.handle = func(c echo.Context, n int64) error {
+		close(started)
+		<-release
+		return c.JSON(200, n)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		env.send(idemReq{key: idemKey})
+	}()
+	<-started
+	rec := env.send(idemReq{key: idemKey})
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" || !strings.Contains(rec.Body.String(), "还在处理") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	close(release)
+	<-done
+	if rec := env.send(idemReq{key: idemKey}); rec.Code != 200 {
+		t.Fatalf("once it is done: %d", rec.Code)
+	}
+	env.wantRuns(1, "waited too long")
+}
+
+func TestIdempotencyLimits(t *testing.T) {
+	send := func(env *idemEnv, i int, guest bool) idemReq {
+		q := idemReq{key: fmt.Sprintf("0123456789abcdef-%d", i)}
+		if guest {
+			q.guest, q.header = fmt.Sprintf("guest-%020d", i), map[string]string{"X-KB-ID": "kb1"}
+		}
+		env.send(q)
+		return q
+	}
+	state := func(env *idemEnv) (records, answered, quotas, bytes int) {
+		env.m.mu.Lock()
+		defer env.m.mu.Unlock()
+		return len(env.m.records), env.m.answered.Len(), len(env.m.byQuota), env.m.bytes
+	}
+
+	// visitors push out each other, never an administrator
+	env := newIdemEnv(t, func(l *idempotencyLimits) { l.perGuests = 3 })
+	admin := idemReq{key: idemKey}
+	env.send(admin)
+	var last idemReq
+	for i := range 20 {
+		last = send(env, i, true)
+	}
+	if n, answered, quotas, _ := state(env); n != 4 || answered != 4 || quotas != 2 {
+		t.Fatalf("%d records, %d answered, %d quotas", n, answered, quotas)
+	}
+	before := env.runs.Load()
+	env.send(admin)
+	env.send(last)
+	env.wantRuns(before, "the administrator and the latest visitor")
+
+	// number and size altogether
+	env = newIdemEnv(t, func(l *idempotencyLimits) { l.total = 5 })
+	for i := range 20 {
+		send(env, i, false)
+	}
+	if n, answered, _, _ := state(env); n != 5 || answered != 5 {
+		t.Fatalf("%d records, %d answered", n, answered)
+	}
+	env = newIdemEnv(t, func(l *idempotencyLimits) { l.bytes = 250 })
+	env.handle = func(c echo.Context, _ int64) error { return c.String(200, strings.Repeat("x", 100)) }
+	for i := range 20 {
+		send(env, i, false)
+	}
+	if n, _, _, size := state(env); n != 2 || size != 200 {
+		t.Fatalf("%d records of %d bytes", n, size)
+	}
+
+	// time: gone without another request
+	env = newIdemEnv(t, func(l *idempotencyLimits) { l.keep = 20 * time.Millisecond })
+	send(env, 1, false)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n, answered, quotas, size := state(env)
+		if n == 0 && answered == 0 && quotas == 0 && size == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still there: %d %d %d %d", n, answered, quotas, size)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	send(env, 1, false)
+	env.wantRuns(2, "after it was forgotten")
+}
+
+// The captcha is solved anew for every click, everything else counts.
+func TestIdempotencyIgnoresTheCaptcha(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	env.handle = func(c echo.Context, _ int64) error {
+		b, err := io.ReadAll(c.Request().Body)
+		if err != nil || !strings.Contains(string(b), `"captcha_token":"one"`) {
+			t.Errorf("the handler got %s %v", b, err)
+		}
+		return c.NoContent(200)
+	}
+	env.send(idemReq{key: idemKey, body: `{"content":"x","captcha_token":"one"}`})
+	env.send(idemReq{key: idemKey, body: `{"content":"x","captcha_token":"two"}`})
+	env.wantRuns(1, "another captcha")
+	env.send(idemReq{key: idemKey, body: `{"content":"y","captcha_token":"one"}`})
+	env.wantRuns(2, "another content")
+}
+
+// Bodies that are not compared are passed on as they came.
+func TestIdempotencyUnprotectedBodies(t *testing.T) {
+	env := newIdemEnv(t, func(l *idempotencyLimits) { l.body = 64 })
+	var got string
+	env.handle = func(c echo.Context, _ int64) error {
+		b, err := io.ReadAll(c.Request().Body)
+		got = string(b)
+		if err != nil {
+			t.Error(err)
+		}
+		return c.NoContent(200)
+	}
+	large := `{"content":"` + strings.Repeat("x", 100) + `"}`
+	for range 2 {
+		env.send(idemReq{key: idemKey, body: large})
+	}
+	env.wantRuns(2, "too large")
+	if got != large {
+		t.Fatalf("the handler got %q", got)
+	}
+	// without a length in front
+	r := env.request(idemReq{key: idemKey, body: large})
+	r.ContentLength = -1
+	env.e.ServeHTTP(httptest.NewRecorder(), r)
+	env.wantRuns(3, "too large, length unknown")
+	if got != large {
+		t.Fatalf("the handler got %q", got)
+	}
+	for range 2 {
+		env.send(idemReq{key: idemKey, body: "a=1", ctype: "application/x-www-form-urlencoded"})
+	}
+	env.wantRuns(5, "not JSON")
+
+	r = env.request(idemReq{key: idemKey})
+	r.Body = io.NopCloser(io.MultiReader(strings.NewReader(`{"na`), brokenReader{}))
+	rec := httptest.NewRecorder()
+	env.e.ServeHTTP(rec, r)
+	env.wantRuns(5, "not received completely")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("not received completely: %d", rec.Code)
+	}
+}
+
+type brokenReader struct{}
+
+func (brokenReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestIdempotencyRefusesOddKeys(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	for _, key := range []string{"short", strings.Repeat("a", 65), "0123456789abcdef key", "0123456789abcdef\u00e9"} {
+		if rec := env.send(idemReq{key: key}); rec.Code != http.StatusBadRequest {
+			t.Errorf("%q: %d", key, rec.Code)
+		}
+	}
+	env.wantRuns(0, "odd keys")
+}

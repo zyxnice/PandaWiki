@@ -238,9 +238,10 @@ func (h *WecomLoginHandler) WecomDirectoryMembers(c echo.Context) error {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			param	body		v1.WecomMemberBatchInviteReq	true	"knowledge base, WeCom userids and permission"
-//	@Success		200		{object}	domain.PWResponse{data=v1.WecomMemberBatchInviteResp}
-//	@Failure		429		{object}	domain.PWResponse	"too many members added"
+//	@Param			Idempotency-Key	header		string							false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			param			body		v1.WecomMemberBatchInviteReq	true	"knowledge base, WeCom userids and permission"
+//	@Success		200				{object}	domain.PWResponse{data=v1.WecomMemberBatchInviteResp}
+//	@Failure		429				{object}	domain.PWResponse	"too many members added"
 //	@Router			/api/v1/knowledge_base/user/invite/wecom/batch [post]
 func (h *WecomLoginHandler) BatchInviteMembers(c echo.Context) error {
 	var req WecomMemberBatchInviteReq

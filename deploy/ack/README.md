@@ -300,6 +300,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - **上游署名始终保留**：「本网站由 PandaWiki 提供技术支持」和页脚的 PandaWiki 信息没有设置入口，也不能通过接口隐藏或替换。
    - **GitHub 登录**：任何 GitHub 用户都能登录，要限制就用访客用户组和文档权限。GitHub OAuth App 的回调地址填 `<知识库访问地址>/share/v1/openapi/github/callback`；api 要能访问 `github.com` 和 `api.github.com`（可以在后台填代理）。知识库要有固定的域名：监听方式里的域名只填了 `*`、也没填网址绝对路径前缀时，登录会被拒绝。知识库改成别的登录方式后，留着的 GitHub 配置不再放行任何人。
 2. **api 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy；后台登录和前台分享页的验证码题目存在进程内存里，多副本时大约一半的验证会失败。所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时后台和前台都会有短暂中断（admin nginx 也在这个 Pod 里）。
+   - 防重复提交的记录（请求头 `Idempotency-Key`，保留 1 小时）也只在 api 进程内存里：api 重启后就忘了，重启前断网、重启后再点一次的提交可能重复创建；多副本时第二次点击落到另一个副本也防不住。原因和范围见 `docs/adr/ADR-0001-idempotency-key.md`。升级时先更新 api，再更新 admin 和 app；顺序反了或 api 单独回退也能用，只是断网后的提示不再说「可以再点一次」。
 3. **前台上报（Sentry）**：
    - 官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉：访客浏览器会把错误和会话回放（10% 的会话、出错时 100%）直接发到 `sentry.baizhi.cloud`，Next.js 服务端出错时也会上报。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，只挡得住服务端；浏览器端只能在网关层（或办公网 DNS）拦截。官方镜像的页脚还会加载一张看不见的 `release.baizhi.cloud/panda-wiki/icon.png`（宽高为 0），每次打开页面都会请求一次。
    - 本仓库构建的 app 镜像（`.github/workflows/meicet-app-image.yml`，推到 `ghcr.io/zyxnice/panda-wiki-app`，tag 是 `sha-<提交>`，amd64 和 arm64）去掉了 Sentry（浏览器端、服务端、edge 都不初始化，构建时也不再上传 sourcemap），也不再加载那张图片；CI 会检查构建产物里没有 `sentry.baizhi.cloud`。除此之外和官方 v3.88.0 一致：同一个 Dockerfile，端口 3010，启动命令 `node app/server.js`，环境变量只用 `TARGET`（镜像里默认 `http://panda-wiki-api:8000`），没有 HEALTHCHECK（就绪探针还是 TCP 3010）。

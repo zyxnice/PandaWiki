@@ -31,7 +31,7 @@ func NewMCPTokenHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *
 	g := e.Group("/api/v1/mcp_token", auth.Authorize)
 	// creating needs document management or full control of the knowledge
 	// base; the usecase checks the requested permission itself
-	g.POST("", h.Create, auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage), middleware.RefuseToken)
+	g.POST("", h.Create, auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage), middleware.RefuseToken, h.Idem.Once)
 	g.GET("/list", h.ListMine, middleware.RefuseToken)
 	g.POST("/revoke", h.Revoke, middleware.RefuseToken)
 	// every member's tokens: full control of the knowledge base
@@ -68,8 +68,9 @@ func callerID(c echo.Context) string {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			body	body		domain.MCPTokenCreateReq	true	"token"
-//	@Success		200		{object}	domain.PWResponse{data=domain.MCPTokenCreateResp}
+//	@Param			Idempotency-Key	header		string						false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			body			body		domain.MCPTokenCreateReq	true	"token"
+//	@Success		200				{object}	domain.PWResponse{data=domain.MCPTokenCreateResp}
 //	@Router			/api/v1/mcp_token [post]
 func (h *MCPTokenHandler) Create(c echo.Context) error {
 	var req domain.MCPTokenCreateReq

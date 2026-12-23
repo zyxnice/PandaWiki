@@ -130,6 +130,7 @@ func NewEcho(
 		},
 	}))
 
+	e.Use(PWMiddleware.AdvertiseIdempotency)
 	e.Use(pwMiddleware.ReadOnly)
 	e.Use(sessionMiddleware.Session())
 

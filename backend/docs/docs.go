@@ -35,6 +35,12 @@ const docTemplate = `{
                 "summary": "创建用户组",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "group",
                         "name": "body",
                         "in": "body",
@@ -1972,6 +1978,12 @@ const docTemplate = `{
                 "summary": "CreateKnowledgeBase",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "CreateKnowledgeBase Request",
                         "name": "body",
                         "in": "body",
@@ -2155,6 +2167,12 @@ const docTemplate = `{
                 "summary": "CreateKBRelease",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "CreateKBRelease Request",
                         "name": "body",
                         "in": "body",
@@ -2280,6 +2298,12 @@ const docTemplate = `{
                 "summary": "KBUserInvite",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "Invite User Request",
                         "name": "param",
                         "in": "body",
@@ -2318,6 +2342,12 @@ const docTemplate = `{
                 ],
                 "summary": "InviteWecomMember",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
                     {
                         "description": "knowledge base, WeCom userid and permission",
                         "name": "param",
@@ -2369,6 +2399,12 @@ const docTemplate = `{
                 ],
                 "summary": "BatchInviteWecomMembers",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
                     {
                         "description": "knowledge base, WeCom userids and permission",
                         "name": "param",
@@ -2732,6 +2768,12 @@ const docTemplate = `{
                 "summary": "Create an MCP token",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "token",
                         "name": "body",
                         "in": "body",
@@ -3013,6 +3055,12 @@ const docTemplate = `{
                 "summary": "create model",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "create model request",
                         "name": "model",
                         "in": "body",
@@ -3260,6 +3308,12 @@ const docTemplate = `{
                 "summary": "添加分栏",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "Params",
                         "name": "body",
                         "in": "body",
@@ -3469,6 +3523,12 @@ const docTemplate = `{
                 ],
                 "summary": "Create Node",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
                     {
                         "description": "Node",
                         "name": "body",
@@ -5090,6 +5150,12 @@ const docTemplate = `{
                 "summary": "CreateUser",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
                         "description": "CreateUser Request",
                         "name": "body",
                         "in": "body",
@@ -5314,6 +5380,12 @@ const docTemplate = `{
                         "name": "X-KB-ID",
                         "in": "header",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
                     },
                     {
                         "description": "feedback",
@@ -5970,6 +6042,12 @@ const docTemplate = `{
                 ],
                 "summary": "CreateComment",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
                     {
                         "description": "Comment",
                         "name": "comment",

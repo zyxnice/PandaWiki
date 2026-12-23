@@ -84,7 +84,7 @@ func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger
 	// (tests of the login flow build the handler without them)
 	if auth := baseHandler.V1Auth; auth != nil {
 		e.POST("/api/v1/knowledge_base/user/invite/wecom", h.InviteMember,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), h.Idem.Once)
 		e.GET("/api/v1/knowledge_base/user/invite/wecom/lookup", h.LookupMember,
 			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
 		// picking members from the WeCom directory (wecom_member_picker.go)
@@ -95,7 +95,7 @@ func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger
 		e.GET("/api/v1/knowledge_base/user/invite/wecom/directory/members", h.WecomDirectoryMembers,
 			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
 		e.POST("/api/v1/knowledge_base/user/invite/wecom/batch", h.BatchInviteMembers,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), h.Idem.Once)
 	}
 	return h
 }
@@ -204,8 +204,9 @@ func (h *WecomLoginHandler) LookupMember(c echo.Context) error {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			param	body		v1.WecomMemberInviteReq	true	"knowledge base, WeCom userid and permission"
-//	@Success		200		{object}	domain.PWResponse{data=v1.WecomMemberInviteResp}
+//	@Param			Idempotency-Key	header		string					false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			param			body		v1.WecomMemberInviteReq	true	"knowledge base, WeCom userid and permission"
+//	@Success		200				{object}	domain.PWResponse{data=v1.WecomMemberInviteResp}
 //	@Router			/api/v1/knowledge_base/user/invite/wecom [post]
 func (h *WecomLoginHandler) InviteMember(c echo.Context) error {
 	var req WecomMemberInviteReq

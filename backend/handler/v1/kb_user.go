@@ -46,8 +46,9 @@ func (h *KnowledgeBaseHandler) KBUserList(c echo.Context) error {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			param	body		v1.KBUserInviteReq	true	"Invite User Request"
-//	@Success		200		{object}	domain.Response
+//	@Param			Idempotency-Key	header		string				false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			param			body		v1.KBUserInviteReq	true	"Invite User Request"
+//	@Success		200				{object}	domain.Response
 //	@Router			/api/v1/knowledge_base/user/invite [post]
 func (h *KnowledgeBaseHandler) KBUserInvite(c echo.Context) error {
 	var req v1.KBUserInviteReq

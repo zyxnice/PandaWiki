@@ -39,7 +39,7 @@ func NewKnowledgeBaseHandler(
 	}
 
 	group := echo.Group("/api/v1/knowledge_base", h.auth.Authorize)
-	group.POST("", h.CreateKnowledgeBase, h.auth.ValidateUserRole(consts.UserRoleAdmin))
+	group.POST("", h.CreateKnowledgeBase, h.auth.ValidateUserRole(consts.UserRoleAdmin), h.Idem.Once)
 	group.GET("/list", h.GetKnowledgeBaseList)
 	group.GET("/detail", h.GetKnowledgeBaseDetail, h.auth.ValidateKBUserPermField(consts.UserKBPermissionNotNull, middleware.KBFieldID))
 	group.PUT("/detail", h.UpdateKnowledgeBase, h.auth.ValidateKBUserPermField(consts.UserKBPermissionFullControl, middleware.KBFieldID))
@@ -48,13 +48,13 @@ func NewKnowledgeBaseHandler(
 	// user management
 	userGroup := group.Group("/user", h.auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
 	userGroup.GET("/list", h.KBUserList)
-	userGroup.POST("/invite", h.KBUserInvite)
+	userGroup.POST("/invite", h.KBUserInvite, h.Idem.Once)
 	userGroup.PATCH("/update", h.KBUserUpdate)
 	userGroup.DELETE("/delete", h.KBUserDelete)
 
 	// release
 	releaseGroup := group.Group("/release", h.auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage))
-	releaseGroup.POST("", h.CreateKBRelease)
+	releaseGroup.POST("", h.CreateKBRelease, h.Idem.Once)
 	releaseGroup.GET("/list", h.GetKBReleaseList)
 
 	return h
@@ -67,8 +67,9 @@ func NewKnowledgeBaseHandler(
 //	@Tags			knowledge_base
 //	@Accept			json
 //	@Produce		json
-//	@Param			body	body		domain.CreateKnowledgeBaseReq	true	"CreateKnowledgeBase Request"
-//	@Success		200		{object}	domain.Response
+//	@Param			Idempotency-Key	header		string							false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			body			body		domain.CreateKnowledgeBaseReq	true	"CreateKnowledgeBase Request"
+//	@Success		200				{object}	domain.Response
 //	@Router			/api/v1/knowledge_base [post]
 func (h *KnowledgeBaseHandler) CreateKnowledgeBase(c echo.Context) error {
 
@@ -221,8 +222,9 @@ func (h *KnowledgeBaseHandler) DeleteKnowledgeBase(c echo.Context) error {
 //	@Tags			knowledge_base
 //	@Accept			json
 //	@Produce		json
-//	@Param			body	body		domain.CreateKBReleaseReq	true	"CreateKBRelease Request"
-//	@Success		200		{object}	domain.Response
+//	@Param			Idempotency-Key	header		string						false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			body			body		domain.CreateKBReleaseReq	true	"CreateKBRelease Request"
+//	@Success		200				{object}	domain.Response
 //	@Router			/api/v1/knowledge_base/release [post]
 func (h *KnowledgeBaseHandler) CreateKBRelease(c echo.Context) error {
 	ctx := c.Request().Context()

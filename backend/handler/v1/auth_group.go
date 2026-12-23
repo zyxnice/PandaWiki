@@ -33,7 +33,7 @@ func NewAuthGroupHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger 
 	g := e.Group("/api/pro/v1/auth/group", auth.Authorize)
 	full := auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl)
 	doc := auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage)
-	g.POST("/create", h.Create, full)
+	g.POST("/create", h.Create, full, h.Idem.Once)
 	g.PATCH("/update", h.Update, full)
 	g.PATCH("/move", h.Move, full)
 	g.DELETE("/delete", h.Delete, full)
@@ -80,8 +80,9 @@ func (h *AuthGroupHandler) withMembers(c echo.Context, kbID string) bool {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			body	body		v1.AuthGroupCreateReq	true	"group"
-//	@Success		200		{object}	domain.PWResponse{data=v1.AuthGroupCreateResp}
+//	@Param			Idempotency-Key	header		string					false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			body			body		v1.AuthGroupCreateReq	true	"group"
+//	@Success		200				{object}	domain.PWResponse{data=v1.AuthGroupCreateResp}
 //	@Router			/api/pro/v1/auth/group/create [post]
 func (h *AuthGroupHandler) Create(c echo.Context) error {
 	var req v1.AuthGroupCreateReq

@@ -46,7 +46,7 @@ func NewShareDocFeedbackHandler(
 	h.limit = ratelimit.NewMinuteLimiter(cache, "doc_feedback", docFeedbackPerMinute, h.logger)
 	// the path of the web app's request client (implemented here, not by
 	// the closed-source pro module)
-	e.POST("/share/pro/v1/document/feedback", h.CreateDocumentFeedback, h.ShareAuthMiddleware.Authorize)
+	e.POST("/share/pro/v1/document/feedback", h.CreateDocumentFeedback, h.ShareAuthMiddleware.Authorize, h.Idem.Once)
 	return h
 }
 
@@ -57,9 +57,10 @@ func NewShareDocFeedbackHandler(
 //	@Tags			share_document_feedback
 //	@Accept			json
 //	@Produce		json
-//	@Param			X-KB-ID	header		string							true	"kb id"
-//	@Param			body	body		domain.ShareDocumentFeedbackReq	true	"feedback"
-//	@Success		200		{object}	domain.PWResponse
+//	@Param			X-KB-ID			header		string							true	"kb id"
+//	@Param			Idempotency-Key	header		string							false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			body			body		domain.ShareDocumentFeedbackReq	true	"feedback"
+//	@Success		200				{object}	domain.PWResponse
 //	@Router			/share/pro/v1/document/feedback [post]
 func (h *ShareDocFeedbackHandler) CreateDocumentFeedback(c echo.Context) error {
 	ctx := c.Request().Context()
@@ -91,7 +92,7 @@ func (h *ShareDocFeedbackHandler) CreateDocumentFeedback(c echo.Context) error {
 		return h.NewResponseWithError(c, "本知识库没有开启文档反馈", nil)
 	}
 	if !h.Captcha.ValidateToken(ctx, req.CaptchaToken) {
-		return h.NewResponseWithError(c, "failed to validate captcha token", nil)
+		return h.NewResponseWithError(c, "failed to validate captcha token", errCaptchaRejected)
 	}
 
 	if err := h.usecase.CreateDocumentFeedback(ctx, kbID, visitor, c.RealIP(), &req); err != nil {

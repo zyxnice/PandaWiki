@@ -34,7 +34,7 @@ func NewNavHandler(
 
 	group := echo.Group("/api/v1/nav", h.auth.Authorize, h.auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage))
 	group.GET("/list", h.NavList)
-	group.POST("/add", h.NavAdd)
+	group.POST("/add", h.NavAdd, h.Idem.Once)
 	group.DELETE("/delete", h.NavDelete)
 	group.PATCH("/update", h.NavUpdate)
 	group.POST("/move", h.NavMove)
@@ -78,8 +78,9 @@ func (h *NavHandler) NavList(c echo.Context) error {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			body	body		v1.NavAddReq	true	"Params"
-//	@Success		200		{object}	domain.PWResponse
+//	@Param			Idempotency-Key	header		string			false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once"
+//	@Param			body			body		v1.NavAddReq	true	"Params"
+//	@Success		200				{object}	domain.PWResponse
 //	@Router			/api/v1/nav/add [post]
 func (h *NavHandler) NavAdd(c echo.Context) error {
 	ctx := c.Request().Context()

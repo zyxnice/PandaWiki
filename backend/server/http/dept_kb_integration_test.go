@@ -1082,7 +1082,6 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewDocFeedbackHandler(e, base, env.logger, env.auth, nil)
 	v1.NewQASettingHandler(e, base, env.logger, env.auth, nil)
 	v1.NewAPITokenHandler(e, base, env.logger, env.auth, nil)
-	v1.NewFileAccessHandler(e, base, env.logger, env.auth, nil)
 
 	kbBody := `{"kb_id":"` + A + `"}`
 	q := "?kb_id=" + A
@@ -1157,12 +1156,6 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"POST", "/api/v1/node/restudy", kbBody, needDoc},
 		{"GET", "/api/v1/node/permission" + q + "&id=x", "", needDoc},
 		{"PATCH", "/api/v1/node/permission/edit", kbBody, needDoc},
-		{"GET", "/api/v1/node/draft/snapshot/list" + q + "&node_id=x", "", needDoc},
-		{"GET", "/api/v1/node/draft/snapshot/detail" + q + "&id=x", "", needDoc},
-		{"POST", "/api/v1/node/draft/snapshot/restore", kbBody, needDoc},
-		{"POST", "/api/v1/node/draft/release/restore", kbBody, needDoc},
-		{"GET", "/api/pro/v1/node/release/list" + q + "&node_id=x", "", needDoc},
-		{"GET", "/api/pro/v1/node/release/detail" + q + "&id=x", "", needDoc},
 		{"GET", "/api/v1/stat/instant_count" + q, "", needData},
 		{"GET", "/api/v1/stat/instant_pages" + q, "", needData},
 		{"GET", "/api/v1/stat/count" + q, "", needData},
@@ -1220,10 +1213,16 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		// below, and crawler results (see above)
 		"POST /api/v1/file/upload": true, "GET /api/v1/crawler/result": true, "POST /api/v1/crawler/results": true,
 	}
-	listed := map[string]bool{}
+	// nor may a route have two lines (left by a merge, say) unless their
+	// bodies differ: the query is not compared
+	listed, lines := map[string]bool{}, map[string]bool{}
 	for _, r := range routes {
 		path, _, _ := strings.Cut(r.path, "?")
-		listed[r.method+" "+path] = true
+		k := r.method + " " + path
+		if lines[k+r.body] {
+			t.Errorf("%s is in the route matrix twice", k)
+		}
+		listed[k], lines[k+r.body] = true, true
 	}
 	registered := map[string]bool{}
 	for _, rt := range e.Routes() {

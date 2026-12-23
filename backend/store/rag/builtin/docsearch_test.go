@@ -479,6 +479,30 @@ func TestDocSearchFollowsTheIndex(t *testing.T) {
 	}
 }
 
+// A document that another process writes (the consumer indexes, the api
+// searches) is found by its title as soon as the change is picked up.
+func TestDocSearchTitlesFromOtherProcesses(t *testing.T) {
+	store, models := newMemStore(), &mockModels{emb: newVectors("high baseline")}
+	api, consumer := newTestEngine(store, models), newTestEngine(store, models)
+	ds := indexCorpus(t, consumer, []corpusDoc{{"menu", "食堂菜单", "周一到周五的午饭。"}, {"bus", "旧标题", "早上七点半发车。"}})
+	if rs := docSearch(t, api, ds, "班车时刻表", Access{}); len(directOf(rs)) != 0 { // loads the index
+		t.Fatalf("before: %v", directOf(rs))
+	}
+	for _, d := range []corpusDoc{{"bus", "班车时刻表", "早上七点半发车。"}, {"room", "会议室预订", "用完后关灯。"}} {
+		if _, err := consumer.IndexDocument(context.Background(), IndexRequest{DatasetID: ds, DocID: d.id, Title: d.title, Markdown: d.body, ACL: DocACL{Open: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := api.SyncNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string]string{"班车时刻表": "bus", "会议室预订": "room"} {
+		if rs := docSearch(t, api, ds, q, Access{}); !slices.Equal(directOf(rs), []string{want}) || rs[0].DocID != want {
+			t.Errorf("%q: want %s, got %v (direct %v)", q, want, docsOf(rs), directOf(rs))
+		}
+	}
+}
+
 // BenchmarkSearch compares the document search with the retrieval for
 // answers on 2,000 documents / 10,000 chunks of 1024 dimensions:
 //

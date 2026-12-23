@@ -351,8 +351,22 @@ func TestIntegrationDocSearchBuiltin(t *testing.T) {
 	for i := range 20 {
 		index(fmt.Sprintf("食堂菜单 %d", i), "周一到周五的午饭和晚饭。", open, false)
 	}
+	index("年休假补充规定", "工作满一年后享受年休假。", open, false)
+	index("调班办法", "休假期间不安排调班，休假结束后补上。", open, false)
+	index("物流发货手册", "先拣货，再按发货流程登记，当天发货。", open, false)
+	index("采购审批流程", "填写采购单，由负责人审批。", open, false)
+	index("合同审批流程", "法务审核以后盖章。", open, false)
 	uc, before := env.chatWith(r), env.chatWith(answerRetrieval{r})
 
+	// 年休假 is one word, 货流程 is not
+	if got := names(env.searchWith(uc, kb, 0, "请年休假")); len(got) == 0 || got[0] != "direct 年休假补充规定" {
+		t.Errorf("请年休假: %v", got)
+	}
+	for _, f := range env.searchWith(uc, kb, 0, "退货流程") {
+		if f.Match != domain.SearchMatchRelated {
+			t.Errorf("退货流程 matches %s: %s", f.Name, f.Match)
+		}
+	}
 	found := env.searchWith(uc, kb, 0, "网关回滚")
 	if got := names(found); len(got) != 10 || got[0] != "direct 支付网关回滚说明" ||
 		slices.ContainsFunc(got[1:], func(s string) bool { return !strings.HasPrefix(s, "direct 值班记录") }) {
@@ -372,7 +386,7 @@ func TestIntegrationDocSearchBuiltin(t *testing.T) {
 	}
 
 	statements := env.countStatements()
-	for _, q := range []string{"网关回滚", "食堂菜单 3", "查无此词9xq", "网关回滚之后应该通知谁"} {
+	for _, q := range []string{"网关回滚", "食堂菜单 3", "查无此词9xq", "网关回滚之后应该通知谁", "请年休假", "退货流程"} {
 		old := statements(func() { env.searchWith(before, kb, 0, q) })
 		now := statements(func() { env.searchWith(uc, kb, 0, q) })
 		if now > old || now == 0 {

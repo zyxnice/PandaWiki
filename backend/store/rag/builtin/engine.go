@@ -394,6 +394,7 @@ type candidate struct {
 	tier   matchTier
 	terms  uint64 // the query terms in the title and the text
 	counts []int  // how often they contain each
+	text   string // both, normalized
 }
 
 // Search returns the query actually used (rewritten when there is a

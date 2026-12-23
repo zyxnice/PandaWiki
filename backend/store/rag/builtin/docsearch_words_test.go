@@ -395,6 +395,155 @@ func TestDocSearchCharactersOfOtherWords(t *testing.T) {
 	}
 }
 
+// "年休假" is one word although "休假" is in more documents: 年 in "请年休假"
+// belongs to it, not to 请. What a document says next to 年休 tells it from
+// "货流", which is in "发货流程" only because one word ends and another begins
+// there. The document with the word is a direct match in a knowledge base of
+// any size.
+func TestDocSearchWordsOfThreeCharacters(t *testing.T) {
+	t.Parallel() // takes long
+	docs := append(officeDocs(),
+		corpusDoc{"年休假", "年休假补充规定", "工作满一年后享受年休假，年休假当年有效。"},
+		corpusDoc{"陪产假", "假期规定补充", "男员工享受陪产假十五天，凭出生证明办理。"},
+		corpusDoc{"子公司", "工商变更办理", "先由集团准备材料，子公司更名时修正章程，再换营业执照。"},
+		corpusDoc{"停车场", "写字楼停车场指引", "访客的车辆停在地下，由前台登记车牌。"},
+		corpusDoc{"大客户", "销售分级办法", "大客户由专人负责，每月拜访一次。"},
+		corpusDoc{"火车站", "出差交通指引", "从公司到火车站坐三号线，四十分钟。"},
+		// the more common words that end the ones above
+		corpusDoc{"调班", "调班办法", "休假期间不安排调班，休假结束后补上。"},
+		corpusDoc{"产假", "产假待遇", "产假期间工资照发，产假结束后回原岗位。"},
+		corpusDoc{"公司介绍", "公司介绍", "公司成立十年，公司地址见官网。"},
+		corpusDoc{"车场", "车场收费", "车场按小时收费，车场晚上关闭。"},
+		corpusDoc{"客户", "客户回访", "每月回访客户，客户意见写进系统。"},
+		corpusDoc{"车站", "公交路线", "离办公楼最近的车站有五条线路，车站旁边有便利店。"},
+	)
+	want := map[string]string{
+		"年休假": "年休假", "请年休假": "年休假", "请年休假有几天": "年休假", "休年休假": "年休假",
+		"请陪产假": "陪产假", "请陪产假几天": "陪产假",
+		"办子公司": "子公司", "设子公司要什么材料": "子公司", "开子公司": "子公司",
+		"去停车场": "停车场", "从停车场怎么进": "停车场", "找停车场": "停车场",
+		"跑大客户": "大客户", "谈大客户": "大客户",
+		"去火车站坐几号线": "火车站", "到火车站": "火车站",
+	}
+	// what only looks alike in the documents is still no match
+	none := []string{"退货流程", "收货流程", "入职流程", "调职流程", "兼职流程"}
+	for _, more := range []int{0, 400, 1900} {
+		all := slices.DeleteFunc(slices.Clone(docs), func(d corpusDoc) bool {
+			return strings.Contains(d.title+d.body, "退货") || strings.Contains(d.title+d.body, "入职")
+		})
+		sections := everydayDocs(rand.New(rand.NewSource(int64(more))), more)
+		for _, d := range sections { // the characters looked for are nowhere else
+			for k := range d.texts {
+				d.texts[k] = strings.Map(func(r rune) rune {
+					if strings.ContainsRune("子年大", r) {
+						return '的'
+					}
+					return r
+				}, d.texts[k])
+			}
+			d.title = fmt.Sprintf("记录 %s", d.id)
+		}
+		for i, d := range all {
+			sections = append(sections, &sectionDoc{id: d.id, title: d.title, texts: []string{d.body}})
+			if more > 0 && i%2 == 0 { // the general words are common
+				for k := range more / 40 {
+					id := fmt.Sprintf("%s-%d", d.id, k)
+					sections = append(sections, &sectionDoc{id: id, title: fmt.Sprintf("工作记录 %d%d", i, k),
+						texts: []string{"今天处理了休假、产假、公司、车场、客户、车站的事情，按流程登记。"}})
+				}
+			}
+		}
+		kinds := vectorKinds
+		if more == 1900 { // takes long
+			kinds = []string{"high baseline"}
+		}
+		for _, kind := range kinds {
+			emb := newVectors(kind)
+			e, ds, _ := publishSections(t, emb, sections)
+			emb.down = kind == "embedding down"
+			for q, id := range want {
+				if rs := docSearch(t, e, ds, q, Access{}); !slices.Contains(directOf(rs), id) {
+					t.Errorf("%d more documents, %s: %q: want %s as a direct match, got %v (direct %v)", more, kind, q, id, docsOf(rs), directOf(rs))
+				}
+			}
+			for _, q := range none {
+				if d := directOf(docSearch(t, e, ds, q, Access{})); len(d) != 0 {
+					t.Errorf("%d more documents, %s: %q: no document is about it, got direct matches %v", more, kind, q, d)
+				}
+			}
+		}
+	}
+}
+
+// Whether the first of three characters belongs to the one before it depends
+// on what the texts say elsewhere, and is decided text by text.
+func TestDocQueryWordsInTexts(t *testing.T) {
+	for _, c := range []struct {
+		query string
+		texts map[string]bool // whether the second and the third character count there
+	}{
+		{"请年休假", map[string]bool{"年休假规定": true, "办理年休假": true, "办理年假": false, "休假": false,
+			"今年休假安排": false, "计划到今年。": false}}, // 今年 ends a sentence
+		{"退货流程", map[string]bool{"物流发货流程": false, "已发货物": false, "流程": false}},
+		{"退货流程", map[string]bool{"物流发货流程": false, "物流发货的时间": false}},
+		// 请年 is no word, however often 请 stands before 年
+		{"休年休假", map[string]bool{"申请年休假": true, "先请年假": false, "请年休假的人": true}},
+		// 工年 is always followed by the same
+		{"请年休假", map[string]bool{"员工年休假": true, "职工年休假": true}},
+		// nothing tells what 发货 is
+		{"退货流程", map[string]bool{"物流发货流程": true}},
+	} {
+		q := newDocQuery(c.query)
+		var texts []string
+		df := make([]float64, len(q.terms))
+		for text := range c.texts {
+			texts = append(texts, text)
+			_, found := q.count(text)
+			for i := range df {
+				df[i] += float64(found >> i & 1)
+			}
+		}
+		df[2]++ // the last two characters are the more common word
+		q.weighTexts(texts, df, 100)
+		for text, want := range c.texts {
+			_, found := q.count(text)
+			if got := q.words(text, found)&2 != 0 && q.seen.none&2 == 0; got != want {
+				t.Errorf("%q in %q: %v", c.query, text, got)
+			}
+		}
+	}
+}
+
+// The filters pass two Chinese characters by mistake as well, seldom but in
+// every large knowledge base: here "进会" in 90 chunks,
+// more than are read. No text has it, so it is
+// no word, and 跟进 in "跟进会" stays one.
+func TestDocSearchPairsPassedByMistake(t *testing.T) {
+	docs := []*sectionDoc{{id: "pool", title: "线索管理办法", texts: []string{"销售三十天没有跟进的线索，自动回到公海。"}}}
+	for i := range 2400 {
+		text := fmt.Sprintf("第 %d 次例会，大家讨论了预算和人员安排。", i)
+		switch {
+		case i < 90:
+			docs = append(docs, &sectionDoc{id: fmt.Sprintf("mistake-%d", i), title: "例会纪要", texts: []string{text},
+				filters: []bloom{newBloom(termSet("例会纪要", text, "进会"))}})
+		case i == 90:
+			docs = append(docs, &sectionDoc{id: fmt.Sprintf("follow-%d", i), title: "工作记录", texts: []string{text + "继续跟进上周的事项。"}})
+		default:
+			docs = append(docs, &sectionDoc{id: fmt.Sprintf("other-%d", i), title: "例会纪要", texts: []string{text}})
+		}
+	}
+	for _, kind := range vectorKinds {
+		emb := newVectors(kind)
+		e, ds, _ := publishSections(t, emb, docs)
+		emb.down = kind == "embedding down"
+		for _, q := range []string{"多久不跟进会退到公海", "不跟进会掉到公海吗"} {
+			if rs := docSearch(t, e, ds, q, Access{}); !slices.Equal(directOf(rs), []string{"pool"}) {
+				t.Errorf("%s: %q: got %v (direct %v)", kind, q, docsOf(rs), directOf(rs))
+			}
+		}
+	}
+}
+
 // Which chunks are read first: every document's best one before the second
 // best of any, and what has the word in the width typed before what only has
 // it in the other (which is more often a mistake).

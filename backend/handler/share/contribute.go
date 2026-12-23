@@ -12,6 +12,7 @@ import (
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/middleware"
 	"github.com/chaitin/panda-wiki/pkg/ratelimit"
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/usecase"
@@ -40,7 +41,8 @@ type ShareContributeHandler struct {
 func NewShareContributeHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, contributeUsecase *usecase.ContributeUsecase, app *usecase.AppUsecase, cache *cache.Cache) *ShareContributeHandler {
 	h := &ShareContributeHandler{BaseHandler: baseHandler, logger: logger.WithModule("handler.share.contribute"), usecase: contributeUsecase, app: app}
 	h.limit = ratelimit.NewMinuteLimiter(cache, "contribute", contributePerMinute, h.logger)
-	e.POST("/share/pro/v1/contribute/submit", h.Submit, h.ShareAuthMiddleware.Authorize)
+	// nil: the submitter cannot change a contribution afterwards
+	e.POST("/share/pro/v1/contribute/submit", h.Submit, h.ShareAuthMiddleware.Authorize, h.Idem.OnceUpTo(contributeMaxRequestBytes, nil))
 	return h
 }
 
@@ -49,6 +51,7 @@ func NewShareContributeHandler(e *echo.Echo, baseHandler *handler.BaseHandler, l
 //	@Summary		提交文档贡献
 //	@Description	读者提交新文档，或对已发布文档的修改建议，进入后台审核，不会直接上线。
 //	@Description	知识库需开启“文档贡献”；每次提交都要验证码，每人每分钟最多 10 次。
+//	@Description	带 Idempotency-Key 时，同一次提交重发只存一条，返回第一次的结果，不再检查验证码和次数。
 //	@Description	修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。
 //	@Description	新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。
 //	@Description	图片、附件、音视频、内嵌页面和站内文件只能使用原文里已有的；样式只支持颜色、字体、字号、对齐、缩进和宽度。
@@ -57,9 +60,10 @@ func NewShareContributeHandler(e *echo.Echo, baseHandler *handler.BaseHandler, l
 //	@Tags			ShareContribute
 //	@Accept			json
 //	@Produce		json
-//	@Param			X-KB-ID	header		string					true	"kb id"
-//	@Param			body	body		v1.SubmitContributeReq	true	"contribution"
-//	@Success		200		{object}	domain.PWResponse{data=v1.SubmitContributeResp}
+//	@Param			X-KB-ID			header		string					true	"kb id"
+//	@Param			Idempotency-Key	header		string					false	"16 到 64 位字母、数字、_ 或 -：1 小时内同一浏览器（没有浏览器标识 x-pw-session-id 时不生效）用同一个值再次提交相同内容，返回第一次的结果，不会重复提交，见 docs/adr/ADR-0001-idempotency-key.md"
+//	@Param			body			body		v1.SubmitContributeReq	true	"contribution"
+//	@Success		200				{object}	domain.PWResponse{data=v1.SubmitContributeResp}
 //	@Router			/share/pro/v1/contribute/submit [post]
 func (h *ShareContributeHandler) Submit(c echo.Context) error {
 	ctx := c.Request().Context()
@@ -93,9 +97,11 @@ func (h *ShareContributeHandler) Submit(c echo.Context) error {
 	authID, remoteIP := domain.GetAuthID(c), c.RealIP()
 	// counted per knowledge base, before the captcha is spent
 	if !h.limit.Allow(ctx, kbID+":"+usecase.ContributeSubmitterKey(authID, remoteIP)) {
+		middleware.DoNotRemember(c)
 		return h.NewResponseWithError(c, "提交过于频繁，请稍后再试", nil)
 	}
 	if !h.Captcha.ValidateToken(ctx, req.CaptchaToken) {
+		middleware.DoNotRemember(c)
 		return h.NewResponseWithError(c, "验证码无效或已过期，请重试", nil)
 	}
 

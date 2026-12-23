@@ -271,3 +271,71 @@ func TestIntegrationMySQLOlderImageStartsOnNewerSchema(t *testing.T) {
 		}
 	}
 }
+
+// A database that images without contributions brought to migration 11 (the
+// numbers up to it, except 7) gets migration 7 from the next image: what has
+// run is recorded by number, not as "up to 11".
+func TestIntegrationMySQLFillsInMissedMigration(t *testing.T) {
+	raw, dbName := itMySQLDSN(t)
+	db, ctx := openMySQL(t), context.Background()
+	if err := setupMySQL(ctx, raw, dbName); err != nil {
+		t.Fatal(err)
+	}
+	all, err := loadMySQLMigrations(mysqlMigrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var without []mysqlMigration
+	for _, m := range all {
+		if m.version != 7 {
+			without = append(without, m)
+		}
+	}
+	for _, q := range []string{"DROP TABLE contribute_reviews", "DELETE FROM " + mysqlMigrationTable + " WHERE version = 7"} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	versions := func() map[int]bool {
+		t.Helper()
+		rows, err := db.Query("SELECT version FROM " + mysqlMigrationTable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[int]bool{}
+		for rows.Next() {
+			var v int
+			if err := rows.Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			out[v] = true
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	expect, err := expectedMySQLSchema(without)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runMySQLSetup(ctx, raw, dbName, without, expect); err != nil {
+		t.Fatalf("image without contributions: %v", err)
+	}
+	if v := versions(); v[7] || !v[9] || !v[10] || !v[11] {
+		t.Fatalf("recorded before the upgrade: %v", v)
+	}
+
+	// setupMySQL also compares every table with the migrations
+	if err := setupMySQL(ctx, raw, dbName); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	if v := versions(); !v[7] || len(v) != len(all) {
+		t.Fatalf("recorded after the upgrade: %v", v)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM contribute_reviews").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+}

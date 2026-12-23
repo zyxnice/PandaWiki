@@ -18,6 +18,8 @@ import (
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	v1 "github.com/chaitin/panda-wiki/handler/v1"
+	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
+	mqrepo "github.com/chaitin/panda-wiki/repo/mq"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
 	"github.com/chaitin/panda-wiki/usecase"
 )
@@ -559,4 +561,211 @@ func TestIntegrationContributeReviewNew(t *testing.T) {
 	req.ParentID = ""
 	r, _ = env.audit(roleDoc, req)
 	env.approved("top level", r)
+}
+
+// auditKeyed is audit with an Idempotency-Key; replayed: the answer was given
+// before.
+func (env *contributeEnv) auditKeyed(bearer, key string, req contributev1.ContributeAuditReq) (r deptResp, replayed bool) {
+	env.t.Helper()
+	req.KbID = env.kbA
+	b, err := json.Marshal(req)
+	env.must(err)
+	rec := env.keyedBearer(bearer, key, "/api/pro/v1/contribute/audit", string(b))
+	_ = json.Unmarshal(rec.Body.Bytes(), &r)
+	r.Code, r.Body = rec.Code, rec.Body.String()
+	return r, rec.Header().Get("Idempotency-Replayed") != ""
+}
+
+func (env *contributeEnv) documents(name string) (n int64) {
+	env.t.Helper()
+	env.must(env.db.Model(&domain.Node{}).Where("kb_id = ? AND name = ?", env.kbA, name).Count(&n).Error)
+	return n
+}
+
+// The reviewer clicks again because the answer was lost: told what was
+// decided before, and one document at most, with or without a key.
+func TestIntegrationContributeAuditSentAgain(t *testing.T) {
+	env := newContributeEnv(t)
+	reviewer := env.jwt(roleDoc)
+	name := "采纳-" + uuid.NewString()
+
+	add := approval(env.detail(env.submit(env.kbA, submission{name: name, body: "<p>新</p>"})))
+	add.NavID = env.navA
+	key := uuid.NewString()
+	first, _ := env.auditKeyed(reviewer, key, add)
+	nodeID := env.approved("new document", first)
+	again, replayed := env.auditKeyed(reviewer, key, add)
+	if !replayed || again.Body != first.Body {
+		t.Errorf("sent again: %s (answered from memory %v), want %s", again.Body, replayed, first.Body)
+	}
+	// another reviewer, another key and no key at all: too late
+	for what, call := range map[string]func() deptResp{
+		"another reviewer": func() deptResp { r, _ := env.auditKeyed(env.jwt(roleFull), key, add); return r },
+		"another key":      func() deptResp { r, _ := env.auditKeyed(reviewer, uuid.NewString(), add); return r },
+		"no key":           func() deptResp { r, _ := env.audit(roleDoc, add); return r },
+	} {
+		env.refused(what, call(), "已被处理")
+	}
+	if n := env.documents(name); n != 1 {
+		t.Fatalf("%d documents, want 1", n)
+	}
+	// the document was removed since: said as it is, and not created again
+	env.must(env.db.Where("id = ?", nodeID).Delete(&domain.Node{}).Error)
+	r, replayed := env.auditKeyed(reviewer, key, add)
+	env.refused("document removed", r, "已被处理")
+	if replayed || env.documents(name) != 0 {
+		t.Errorf("document removed: answered from memory %v, %d documents", replayed, env.documents(name))
+	}
+
+	// several at once, with one key and with none
+	for _, key := range []string{uuid.NewString(), ""} {
+		add := approval(env.detail(env.submit(env.kbA, submission{name: name, body: "<p>新</p>"})))
+		add.NavID = env.navA
+		before := env.documents(name)
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				env.auditKeyed(reviewer, key, add)
+			}()
+		}
+		wg.Wait()
+		if n := env.documents(name) - before; n != 1 {
+			t.Fatalf("key %q: 6 approvals at once created %d documents, want 1", key, n)
+		}
+	}
+
+	// a change is written once, with one draft record; a rejection is
+	// repeated as well
+	doc, rel := env.document(env.kbA, "甲", "<p>原文</p>")
+	change := submission{node: doc, release: rel, name: "甲", body: "<p>改</p>", base: "<p>原文</p>"}
+	edit := approval(env.detail(env.submit(env.kbA, change)))
+	reject := contributev1.ContributeAuditReq{ID: env.submit(env.kbA, change), Status: consts.ContributeStatusRejected, AuditReason: "重复"}
+	for what, req := range map[string]contributev1.ContributeAuditReq{"change": edit, "rejection": reject} {
+		key := uuid.NewString()
+		first, _ := env.auditKeyed(reviewer, key, req)
+		again, replayed := env.auditKeyed(reviewer, key, req)
+		if !first.Success || !replayed || again.Body != first.Body {
+			t.Errorf("%s: first %s, again %s (answered from memory %v)", what, first.Body, again.Body, replayed)
+		}
+	}
+	var records int64
+	env.must(env.db.Model(&domain.NodeDraftSnapshot{}).Where("node_id = ?", doc).Count(&records).Error)
+	if n := env.node(doc); n.Content != "<p>改</p>" || records != 1 {
+		t.Errorf("draft %s with %d records, want the change and 1", n.Content, records)
+	}
+}
+
+// An API token reviews like a member with its permission, in its knowledge
+// base only.
+func TestIntegrationContributeAPIToken(t *testing.T) {
+	env := newContributeEnv(t)
+	doc, rel := env.document(env.kbA, "甲", "<p>原文</p>")
+	id := env.submit(env.kbA, submission{node: doc, release: rel, name: "甲", body: "<p>改</p>", base: "<p>原文</p>"})
+	_, manage := env.createToken(roleFull, env.kbA, "docs", permDoc)
+	_, operate := env.createToken(roleFull, env.kbA, "data", permData)
+	_, other := env.createToken(roleFullB, env.kbB, "other", permFull)
+
+	req := approval(env.detail(id))
+	list := "/api/pro/v1/contribute/list?kb_id=" + env.kbA + "&page=1&per_page=20"
+	detail := "/api/pro/v1/contribute/detail?kb_id=" + env.kbA + "&id=" + id
+	for what, bearer := range map[string]string{"data operation": operate, "another knowledge base": other} {
+		audited, _ := env.auditKeyed(bearer, "", req)
+		for route, r := range map[string]deptResp{"list": env.doBearer(bearer, http.MethodGet, list, ""), "detail": env.doBearer(bearer, http.MethodGet, detail, ""), "audit": audited} {
+			if r.Success || r.Code != http.StatusForbidden {
+				t.Errorf("token for %s, %s: %d %s", what, route, r.Code, r.Body)
+			}
+		}
+	}
+	for _, target := range []string{list, detail} {
+		if r := env.doBearer(manage, http.MethodGet, target, ""); !r.Success || !strings.Contains(r.Body, id) {
+			t.Errorf("%s: %d %s", target, r.Code, r.Body)
+		}
+	}
+	key := uuid.NewString()
+	first, _ := env.auditKeyed(manage, key, req)
+	env.approved("by a token", first)
+	if again, replayed := env.auditKeyed(manage, key, req); !replayed || again.Body != first.Body {
+		t.Errorf("sent again by the token: %s", again.Body)
+	}
+	// not the answer of the token for its creator
+	r, _ := env.auditKeyed(env.jwt(roleFull), key, req)
+	env.refused("the creator with the same key", r, "已被处理")
+	if n := env.node(doc); n.Content != "<p>改</p>" || n.Meta.EditorID != env.users[roleFull] {
+		t.Errorf("draft written by a token: %+v", n)
+	}
+}
+
+// Files of an approved contribution are registered like those of any draft,
+// and with the release that publishes it. Its links were written by a reader:
+// approving does not make a file of another knowledge base usable here, not
+// even when a system administrator, who may use any file, approves.
+func TestIntegrationContributeFilesAndRelease(t *testing.T) {
+	env := newContributeEnv(t)
+	files := newAttachments(env.deptEnv)
+	kbRepo := pgrepo.NewKnowledgeBaseRepository(env.db, env.cfg, env.logger, nil)
+	nodeRepo, navRepo := pgrepo.NewNodeRepository(env.db, env.logger), pgrepo.NewNavRepository(env.db, env.logger)
+	kbs, err := usecase.NewKnowledgeBaseUsecase(kbRepo, nodeRepo, navRepo, mqrepo.NewRAGRepository(&vectorRecorder{}), pgrepo.NewUserRepository(env.db, env.logger),
+		nil, cacherepo.NewKBRepo(env.rdb), env.logger, env.cfg)
+	env.must(err)
+	v1.NewKnowledgeBaseHandler(env.base, env.e, kbs, nil, env.auth, env.logger)
+	t.Cleanup(func() {
+		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}} {
+			env.db.Where("kb_id = ?", env.kbA).Delete(m)
+		}
+	})
+	release := func(docs ...string) deptResp {
+		t.Helper()
+		r, _ := env.call(roleDoc, http.MethodPost, "/api/v1/knowledge_base/release", map[string]any{"kb_id": env.kbA, "tag": "v", "message": "m", "node_ids": docs})
+		return r
+	}
+	usable := func(key string) bool {
+		t.Helper()
+		var n int64
+		env.must(env.db.Model(&domain.FileOwner{}).Where("key_hash = ? AND kb_id = ?", domain.FileKeyHash(key), env.kbA).Count(&n).Error)
+		return n > 0
+	}
+
+	kept, dropped, foreign := files.upload(env.kbA, "kept"), files.upload(env.kbA, "dropped"), files.upload(env.kbB, "foreign")
+	r, _ := env.call(roleDoc, http.MethodPost, "/api/v1/node", map[string]any{"kb_id": env.kbA, "nav_id": env.navA, "type": domain.NodeTypeDocument, "name": "甲", "content": pictures(kept, dropped), "content_type": "html"})
+	doc := idOf(r.Data)
+	if r := release(doc); !r.Success {
+		t.Fatal(r.Body)
+	}
+	files.wantSite("before", env.kbA, kept, dropped)
+
+	// what the check of submissions keeps out is put in the database here
+	change := env.submit(env.kbA, submission{node: doc, name: "甲", body: pictures(kept, foreign), base: pictures(kept, dropped)})
+	r, _ = env.audit(roleAdmin, approval(env.detail(change)))
+	env.approved("change", r)
+	files.wantDraft("change approved", doc, kept, foreign)
+	add := approval(env.detail(env.submit(env.kbA, submission{name: "新", body: pictures(kept, foreign)})))
+	add.NavID = env.navA
+	r, _ = env.audit(roleAdmin, add)
+	created := env.approved("new document", r)
+	files.wantDraft("new document approved", created, kept, foreign)
+	if usable(foreign) {
+		t.Fatal("an approval made a file of another knowledge base usable")
+	}
+
+	// approving publishes nothing; the release that does is the usual one
+	files.wantSite("approved, not released", env.kbA, kept, dropped)
+	if n := env.node(created); n.Status != domain.NodeStatusUnreleased {
+		t.Fatalf("new document: status %v", n.Status)
+	}
+	if r := release(doc, created); !r.Success {
+		t.Fatal(r.Body)
+	}
+	for _, id := range []string{doc, created} {
+		var published domain.NodeRelease
+		env.must(env.db.Where("node_id = ?", id).Order("updated_at DESC, id DESC").First(&published).Error)
+		if n := env.node(id); n.Status != domain.NodeStatusPublished || published.Content != pictures(kept, foreign) {
+			t.Errorf("released: status %v, content %s", n.Status, published.Content)
+		}
+	}
+	files.wantSite("released", env.kbA, kept, foreign)
+	if usable(foreign) {
+		t.Fatal("the release made a file of another knowledge base usable")
+	}
 }

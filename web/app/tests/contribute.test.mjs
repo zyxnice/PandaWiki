@@ -85,6 +85,9 @@ function loggedOut(url, basePath = '') {
   const client = load(
     'src/request/httpClient.ts',
     {
+      '@/request/writeGuard': load('src/request/writeGuard.ts', {
+        uuid: { v4: () => crypto.randomUUID() },
+      }),
       '@/utils/getServerHeader': {},
       '@ctzhian/ui': { message: { error: () => {} } },
       'next/navigation': {},

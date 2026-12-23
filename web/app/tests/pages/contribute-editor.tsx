@@ -9,7 +9,7 @@ import DocEditor from '@/views/editor';
 import { EditorMarkdown, useTiptap } from '@ctzhian/tiptap';
 import { useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { route } from './contribute-editor-stubs';
+import { captcha, route } from './contribute-editor-stubs';
 
 const kbDetail = {
   base_url: '',
@@ -36,14 +36,29 @@ type Reply = { status?: number; body: unknown };
 let replies: Record<string, Reply> = {};
 let requests: string[] = [];
 let submitted: { content?: string; content_type?: string } = {};
+/** submissions in this case: their Idempotency-Key and captcha */
+let sent: { key: string | null; captcha: string }[] = [];
+/** the backend of this case never answers so many submissions */
+let lost = 0;
 window.fetch = async (input, init) => {
   const url = String(input);
   requests.push(url);
-  if (url.includes('submit')) submitted = JSON.parse(String(init?.body));
+  if (url.includes('submit')) {
+    const body = JSON.parse(String(init?.body));
+    submitted = body;
+    sent.push({
+      key: new Headers(init?.headers).get('Idempotency-Key'),
+      captcha: body.captcha_token,
+    });
+    if (lost-- > 0) throw new TypeError('Failed to fetch');
+  }
   const reply = Object.entries(replies).find(([path]) => url.includes(path));
   if (!reply) throw new Error(`no reply for ${url}`);
   const { status = 200, body } = reply[1];
-  const response = new Response(JSON.stringify(body), { status });
+  const response = new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Idempotency-Supported': '1' },
+  });
   // relative addresses have no origin in a blank page
   Object.defineProperty(response, 'url', { value: `http://site.test${url}` });
   return response;
@@ -137,6 +152,8 @@ const start = async (over: Record<string, Reply> = {}, id?: string) => {
   route.params = id ? { id: [id] } : {};
   replies = { ...LIST_OK, ...over };
   requests = [];
+  sent = [];
+  captcha.solved = 0;
   return show(<DocEditor />);
 };
 
@@ -229,8 +246,8 @@ const markdown = async () => {
   return report;
 };
 
-/** writes a new document and submits it; reports what the reader sees */
-const submit = async (reply: Reply) => {
+/** writes a new document and opens the dialog that submits it */
+const writeNew = async () => {
   const stop = await start();
   await until('editor', () => editorText()?.isContentEditable);
   type(
@@ -241,14 +258,25 @@ const submit = async (reply: Reply) => {
   );
   typeInEditor('写了很久的内容');
   await wait(200);
-  // the login ran out for everything, not only for the submission
-  if (reply.status === 401) replies['/share/v1/node/list'] = reply;
+  return stop;
+};
+const openDialog = async () => {
   click(labelled('保存').find(el => el.tagName === 'BUTTON')!);
   await until('dialog', dialog);
   typeReason();
   await wait(200);
+};
+const submitButton = () =>
+  labelled('提交').find(el => el.tagName === 'BUTTON') as HTMLButtonElement;
+
+/** writes a new document and submits it; reports what the reader sees */
+const submit = async (reply: Reply) => {
+  const stop = await writeNew();
+  // the login ran out for everything, not only for the submission
+  if (reply.status === 401) replies['/share/v1/node/list'] = reply;
+  await openDialog();
   replies['/share/pro/v1/contribute/submit'] = reply;
-  click(labelled('提交').find(el => el.tagName === 'BUTTON')!);
+  click(submitButton());
   await until('request', () => requests.some(r => r.includes('submit')));
   await wait(500);
   const report = {
@@ -423,6 +451,32 @@ const open = async (data: Record<string, unknown>) => {
   return report;
 };
 
+/**
+ * The answer to the first submission is lost, and the reader clicks again;
+ * then twice at once, where the second captcha takes longer than the whole
+ * first submission. The last case: the page closes itself 3 seconds after a
+ * success.
+ */
+const once = async () => {
+  await writeNew();
+  await openDialog();
+  lost = 1;
+  replies['/share/pro/v1/contribute/submit'] = {
+    body: { code: 0, success: true, data: { id: 'c1' } },
+  };
+  click(submitButton());
+  await until('lost', () => document.body.innerText.includes('网络中断'));
+  await until('button', () => submitButton() && !submitButton().disabled);
+  const afterLoss = { page: document.body.innerText, dialog: !!dialog() };
+  captcha.takes = [0, 400];
+  const button = submitButton();
+  click(button);
+  click(button);
+  await until('done', () => document.body.innerText.includes('提交成功'));
+  await wait(800);
+  return { afterLoss, sent, solved: captcha.solved };
+};
+
 const buttons = async (nodeType: number) => {
   route.params = { id: ['n1'] };
   const stop = await show(<DocFab nodeType={nodeType} />);
@@ -437,8 +491,8 @@ const buttons = async (nodeType: number) => {
 // written in ways an export from the preview would change
 const ORIGINAL = '标题\n===\n\n* 甲\n* 乙\n';
 const WRITTEN = ORIGINAL + '\n__粗__ 和 *斜*  \n\n\n+ 丙\n';
-// the preview cannot read this at all (a formula right after a list marker)
-const UNREADABLE = WRITTEN + '\n1. $$\n   x\n   $$\n';
+// the preview cannot read this at all (a list without text in a quote)
+const UNREADABLE = WRITTEN + '\n> 1. \n说明\n';
 const write = (text: string) => () => ace()!.setValue(text);
 
 (window as unknown as { result: unknown }).result = (async () => ({
@@ -482,4 +536,5 @@ const write = (text: string) => () => ace()!.setValue(text);
     meta: { content_type: 'html' },
   }),
   editButton: { folder: await buttons(1), document: await buttons(2) },
+  once: await once(),
 }))();

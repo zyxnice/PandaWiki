@@ -96,6 +96,7 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - 执行记录在 `pw_schema_migrations` 表里。MySQL 的 DDL 不能回滚，中途失败的迁移下次启动时从头重跑，已经生效的语句会跳过。DDL 等元数据锁最多 30 秒，不会长时间排队。
    - 迁移完成后会按迁移文件逐项核对实际表结构：每一列的类型、长度、是否可空、`utf8mb4_bin` 排序规则、生成列表达式，以及主键、唯一键、普通索引和外键。手工建过或改过的表、半途补的表，只要有一处不一致就拒绝启动，并列出差异。
    - `000002` 只新建 `conversation_message_sources`（每条新回答用到了哪些文档，包括从送进模型的历史回答继承来的，以及当时是否给过模型标题和链接，用于按当前权限复核历史回答），不改旧表、不补录旧数据。回退时先换回旧镜像（旧镜像不读这张表），需要时再手工执行 `backend/store/pg/migration_mysql_down/000002_create_conversation_message_sources.sql`（删表并删掉 `pw_schema_migrations` 里版本 2 的记录）。
+   - `000007` 只新建 `contribute_reviews`（读者投稿的审核信息：目标目录、依据的发布版本、拒绝理由、待审名额），不改旧表；投稿正文存在原有的 `contributes` 表。它比 `000009`～`000011` 晚加进来，已经执行到 `000011` 的库升级时会补跑（按编号逐个记录，不是只看最大的编号）。旧镜像不读这张表，回退不需要处理；需要时再手工执行 `backend/store/pg/migration_mysql_down/000007_create_contribute_reviews.sql`，注意删表后待审投稿的目标目录、依据版本和以往的拒绝理由就没有了。
    - `000009` 只新建 `api_token_uses`（API Token 最近一次使用的时间和来源地址），不改旧表。回退到旧镜像不需要先处理这张表；新建的 API Token 在旧镜像上一律返回 401。**回退前先在后台关闭问答机器人 API**：旧镜像仍认现有密钥，没有新加的限制，后台也关不掉（两点都见 [docs/api-keys.md](../../docs/api-keys.md)）。需要时再手工执行 `backend/store/pg/migration_mysql_down/000009_create_api_token_uses.sql`。
    - `000011` 只新建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`），不改旧表，旧镜像不读这些表。表里只存对象路径的哈希，不存链接。
 6. **对实例的影响**：
@@ -395,12 +396,19 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - 路由：Caddy 的 `/static-file/*` 转发时多带站点所属的知识库（`X-KB-ID`，覆盖客户端自带的），api 启动时自动下发。这条路径由 Caddy 直接转给 api，不带第 6 节的标记，也不需要：附件权限只看站点和登录，访客地址按第 6 节表里「直接转给 api 的路径」得到。后台 nginx 的 `/static-file/` 清掉 `X-KB-ID`（`nginx-configmap.yaml`；`api.yaml` 的 `panda-wiki/nginx-conf-rev` 已改成 3，`kubectl apply -k` 会带着重建 Pod）。`/share/v1/chat/completions` 和 `/api/pro/v1/token/*` 走原有的转发规则，域名、端口、ALB 都不用改。自己另外维护 nginx 的，要照样加上 `/static-file/` 的 `proxy_set_header X-KB-ID "";`。
    - 数据库：启动时自动执行，只新建表，不改旧表。两种数据库的编号和顺序不一样：
      - MySQL（本清单）：`000009` 建 `api_token_uses`（API Token 最近使用记录），`000011` 建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`）。升级后可以用只读账号核对：`SELECT version, applied_at FROM pw_schema_migrations WHERE version IN (9, 11) LIMIT 100;`，应该有两行。
-     - `DB_DRIVER=postgres`：`000049` 建附件访问控制的 4 张表，`000050` 建 `api_token_uses`。升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 50 和 false。
+     - `DB_DRIVER=postgres`：`000049` 建附件访问控制的 4 张表，`000050` 建 `api_token_uses`。升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 50 和 false（带文档贡献的版本是 52，见第 8 条）。
      - 从更早的镜像升级时，中间缺的迁移会一起补上，不用逐个版本升。
    - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k deploy/ack`；app（前台）没有因为这几项功能改动，可以不换；同一批里文档解析和导出的修复、企业微信机器人回答页的免责声明也改了前台，要让前台一起生效，就把 app 换成同一个提交构建的镜像（第 9 节第 3 条）。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度（登记完就不再显示）。以前的版本发布失败过的知识库，再发布一次（第 9 节第 4 条）。
    - 默认关闭时：附件照常凭链接打开，响应头不变，api 每 2 秒最多查一次各知识库的模式，不按附件查库；这次查询超过 0.1 秒没有结果，就按上次的结果放行，所以数据库卡住或连接池占满时附件也照常打开；保存、发布文档和上传文件时，在原来的事务里顺带登记附件归属；consumer 在后台分批登记历史内容，见第 6 条。
    - 已经在用的问答机器人 API（以前就启用的知识库）：密钥不变，继续可用，但开始执行每个知识库每分钟 60 次、同时 5 个等限制，出错时返回对应的状态码而不再一律是 400，答案里不再有思考内容。旧的 API Token 继续可用，但不能再用来管理成员、用户组和 Token。见 [docs/api-keys.md](../../docs/api-keys.md)。
    - 回退：先在后台关闭问答机器人 API（见第 4 节第 5 条 `000009` 的说明），并按第 4 条处理未通过的评论（回退到没有评论审核的版本时），再把 api、consumer、admin 一起换回旧镜像，`nginx-configmap.yaml` 也换回旧版本（不换也能用）。表不用删。`DB_DRIVER=postgres` 时先做第 5 条。附件访问控制按第 6 条。
+
+8. **文档贡献**（读者在前台提交新文档或修改建议，后台审核；每个知识库默认关闭）：
+   - 配置：没有新增的环境变量、ConfigMap 和 Secret 项。升级后侧边栏出现「贡献」，「设置 → 反馈设置 → 文档贡献」可以按知识库打开；不打开时，前台没有入口，提交接口一律拒绝。
+   - 数据库：只新建表 `contribute_reviews`，不改旧表。MySQL 是 `000007`（见第 4 节第 5 条），升级后可以用只读账号核对：`SELECT version, applied_at FROM pw_schema_migrations WHERE version = 7 LIMIT 100;`，应该有一行，时间是这次升级。`DB_DRIVER=postgres` 是 `000052`，升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 52 和 false。
+   - 升级：api、consumer、admin、app 用同一个提交构建的镜像一起换，前台的编辑页也改了。先换 api，再换 admin 和 app。
+   - 采纳投稿只写草稿，和别的草稿一样登记附件、保留被替换的草稿，发布仍由有权限的人在后台点「发布」。审核人不为投稿里的链接担保：其他知识库的文件不会因为采纳而在本知识库能打开，系统管理员采纳也一样。
+   - 回退：换旧镜像就行，表和投稿都保留，但旧镜像的后台不显示「贡献」和这个开关，前台只要开着就仍有编辑入口，提交时才报错（接口返回 404）。所以换镜像前先把「文档贡献」关掉；待审的投稿重新升级后继续审核。已经采纳的草稿和草稿记录是普通数据，旧镜像照常使用，只是草稿记录的来源显示为 `contribution`。`DB_DRIVER=postgres` 时先做第 5 条。
 
 ## 12. 企业微信单点登录（可选）
 

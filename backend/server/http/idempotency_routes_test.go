@@ -159,6 +159,7 @@ func writeRoutes(t *testing.T) map[string]bool {
 	share.NewShareChatHandler(e, base, logger, nil, nil, nil, nil, nil, nil, cfg, nil)
 	share.NewShareCommentHandler(e, base, logger, nil, nil, nil)
 	share.NewShareCommonHandler(e, base, logger, nil, nil, nil)
+	share.NewShareContributeHandler(e, base, logger, nil, nil, nil)
 	share.NewShareDocFeedbackHandler(e, base, logger, nil, nil, nil)
 	share.NewOpenapiV1Handler(e, base, logger, nil, nil)
 	share.NewShareStatHandler(base, e, nil, logger)

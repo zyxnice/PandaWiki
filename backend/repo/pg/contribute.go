@@ -21,7 +21,7 @@ import (
 // update (claimTx) and writes the draft in the same transaction: of two
 // reviews of one contribution the second waits for the first and then finds
 // nothing to update, and when the draft cannot be written the contribution
-// stays pending. Lock order: contribution, knowledge base, nodes.
+// stays pending. Lock order: contribution, knowledge base, nodes, file links.
 type ContributeRepo struct {
 	db     *pg.DB
 	nodes  *NodeRepository
@@ -230,12 +230,19 @@ func (r *ContributeRepo) Reject(ctx context.Context, kbID, id, userID, auditReas
 	})
 }
 
+// contributionFileWriter: a reader wrote the links of a contribution, and who
+// approves it does not vouch for the files, like who restores a version. The
+// links are registered like those of any draft, but only open what belongs to
+// the knowledge base already: a system administrator, who may use any file,
+// must not attach one of another knowledge base by approving.
+var contributionFileWriter = domain.FileWriter{OwnKBOnly: true}
+
 // ApproveNew approves the pending new document id and creates it as an
 // unpublished document (req, checked and with the permissions of its
 // folder as in NodeRepository.Create) by userID. It returns the id of the
 // document. Errors: see claimTx and NodeRepository.Create.
 func (r *ContributeRepo) ApproveNew(ctx context.Context, id string, req *domain.CreateNodeReq, userID string) (string, error) {
-	return r.nodes.createNode(ctx, req, userID, func(tx *gorm.DB, nodeID string) error {
+	return r.nodes.createNode(ctx, req, userID, contributionFileWriter, func(tx *gorm.DB, nodeID string) error {
 		return claimTx(tx, req.KBID, id, consts.ContributeStatusApproved, userID, nodeID, "")
 	})
 }
@@ -249,6 +256,7 @@ func (r *ContributeRepo) ApproveEdit(ctx context.Context, a *domain.ContributeEd
 	if a.DraftVersion == "" {
 		return nil, domain.ErrNodeDraftBaseVersionRequired
 	}
+	fileKeys := domain.ExtractFileKeys(a.Content)
 	var res *domain.NodeDraftWriteResult
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := claimTx(tx, a.KBID, a.ContributeID, consts.ContributeStatusApproved, a.UserID, "", ""); err != nil {
@@ -286,6 +294,9 @@ func (r *ContributeRepo) ApproveEdit(ctx context.Context, a *domain.ContributeEd
 		}
 		if !a.Overwrite && domain.ContributeOutdated(a.BaseVersion, a.Name, cur.Content, cur.Meta.ContentType) {
 			return domain.ErrContributeOverwrite
+		}
+		if err := saveDraftFilesTx(tx, cur.KBID, cur.ID, fileKeys, cur.Content, contributionFileWriter); err != nil {
+			return err
 		}
 		updates, editTime := draftWriteUpdates(cur, a.UserID)
 		updates["content"] = a.Content

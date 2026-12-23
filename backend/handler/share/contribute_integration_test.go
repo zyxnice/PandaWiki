@@ -5,8 +5,10 @@ package share
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -369,4 +371,121 @@ func TestIntegrationContributeLimits(t *testing.T) {
 	}
 	env.refused("too many a minute", env.sendLimited(env.k1.ID, jia, env.edit("D", "<p>改</p>")), "过于频繁")
 	env.accepted("somebody else", env.sendLimited(env.k1.ID, env.login("yi", env.k1.ID, env.auth["yi"]), env.edit("D", "<p>改</p>")))
+}
+
+// One submission sent more than once (the answer was lost, the browser sent
+// it again by itself, several at the same moment): one contribution, and no
+// complaint about a captcha that is used up by now. See
+// TestIntegrationShareWritesOnce for who counts as the same submitter.
+func TestIntegrationContributeSentAgain(t *testing.T) {
+	env := newContributeEnv(t)
+	env.enable(env.k0, env.k1)
+	env.must(env.rdb.DeleteKeysWithPrefix(env.ctx, "contribute:"))
+	browser := uuid.NewString()
+	send := func(key string, req v1.SubmitContributeReq) (contributeResp, bool) {
+		t.Helper()
+		if req.Reason == "" {
+			req.Reason = "说明"
+		}
+		req.ContentType = "html"
+		b, err := json.Marshal(req)
+		env.must(err)
+		r := httptest.NewRequest(http.MethodPost, "/share/pro/v1/contribute/submit", strings.NewReader(string(b)))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-KB-ID", env.k0.ID)
+		r.Header.Set("Idempotency-Key", key)
+		r.RemoteAddr = "203.0.113.7:1000"
+		r.AddCookie(&http.Cookie{Name: "x-pw-session-id", Value: browser})
+		rec := httptest.NewRecorder()
+		env.e.ServeHTTP(rec, r)
+		out := contributeResp{raw: rec.Body.String(), status: rec.Code}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out, rec.Header().Get("Idempotency-Replayed") != ""
+	}
+	want := func(n int64, what string) {
+		t.Helper()
+		if got := env.count(); got != n {
+			t.Fatalf("%s: %d contributions, want %d", what, got, n)
+		}
+	}
+
+	// longer than what other forms of readers are protected for
+	long := "<p>" + strings.Repeat("正文", 100<<10) + "</p>"
+	req := v1.SubmitContributeReq{Type: consts.ContributeTypeAdd, Name: "长文档", Content: long, CaptchaToken: solveCaptcha(t, env.cap)}
+	key := uuid.NewString()
+	first, replayed := send(key, req)
+	id := env.accepted("first", first)
+	if replayed {
+		t.Fatal("the first one was answered from memory")
+	}
+	for what, captcha := range map[string]string{"by the browser, with the used captcha": req.CaptchaToken, "by another click": solveCaptcha(t, env.cap)} {
+		again := req
+		again.CaptchaToken = captcha
+		r, replayed := send(key, again)
+		if got := env.accepted(what, r); got != id || !replayed {
+			t.Errorf("sent again %s: contribution %s (answered from memory %v), want %s", what, got, replayed, id)
+		}
+	}
+	want(1, "sent three times")
+
+	// not the same content: another submission, and its captcha counts
+	other := req
+	other.Content = "<p>另一篇</p>"
+	r, _ := send(key, other)
+	env.refused("other content with the used captcha", r, "验证码")
+	// a captcha that was refused decides nothing about the next try
+	other.CaptchaToken = solveCaptcha(t, env.cap)
+	r, _ = send(key, other)
+	env.accepted("other content", r)
+	want(2, "other content")
+
+	// at the same moment, every click with its own captcha
+	at := v1.SubmitContributeReq{Type: consts.ContributeTypeEdit, NodeID: env.node["D0"], BaseReleaseID: env.release("D0"), Content: "<p>同时</p>"}
+	key = uuid.NewString()
+	answers := make([]contributeResp, 5)
+	var wg sync.WaitGroup
+	for i := range answers {
+		mine := at
+		mine.CaptchaToken = solveCaptcha(t, env.cap)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answers[i], _ = send(key, mine)
+		}()
+	}
+	wg.Wait()
+	ids := map[string]bool{}
+	for _, r := range answers {
+		ids[env.accepted("at once", r)] = true
+	}
+	if len(ids) != 1 {
+		t.Errorf("answers with %d different contributions", len(ids))
+	}
+	want(3, "five at once")
+
+	// over the limit per minute: an answer that was lost is still given, and
+	// a refusal is not kept
+	if s := time.Now().Second(); s > 40 { // counted per calendar minute
+		time.Sleep(time.Duration(61-s) * time.Second)
+	}
+	for range contributePerMinute {
+		bad := other
+		bad.Name, bad.CaptchaToken = "x", "x"
+		send(uuid.NewString(), bad)
+	}
+	at.Content, at.CaptchaToken = "<p>同时</p>", solveCaptcha(t, env.cap)
+	if r, replayed := send(key, at); !r.Success || !replayed {
+		t.Errorf("sent again over the limit: %s", r.raw)
+	}
+	at.Content = "<p>超限</p>"
+	key = uuid.NewString()
+	r, _ = send(key, at)
+	env.refused("over the limit", r, "过于频繁")
+	env.must(env.rdb.DeleteKeysWithPrefix(env.ctx, "contribute:"))
+	r, replayed = send(key, at)
+	env.accepted("a minute later", r)
+	if replayed {
+		t.Error("a refusal was answered as a success from memory")
+	}
+	want(4, "after the limit")
 }

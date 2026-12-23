@@ -116,6 +116,7 @@ const post =
 const comment = (content, captcha_token, more) =>
   post('httpClient.ts', '/share/v1/comment')({ content, captcha_token }, more);
 const feedback = post('pro/httpClient.ts', '/share/pro/v1/document/feedback');
+const contribute = post('httpClient.ts', '/share/pro/v1/contribute/submit');
 
 test('a double click: sent once, though each click solved a captcha', async () => {
   answer = slowly();
@@ -161,6 +162,30 @@ for (const [name, lost] of Object.entries({
     assert.notEqual(hits[0].body, hits[1].body);
     assert.deepEqual(shown('info'), ['上次其实已经提交成功，这次没有重复创建']);
   });
+
+// src/request/contribute.ts
+test('a contributed document: any length, and a login that ran out in between', async () => {
+  const send = captcha_token =>
+    contribute(
+      { content: '字'.repeat(300_000), captcha_token },
+      { redirectOn401: false },
+    );
+  answer = n =>
+    n === 1
+      ? { status: 'drop' }
+      : n === 2
+        ? { status: 401, body: { message: 'Unauthorized' } }
+        : { ...OK, replayed: true };
+  await assert.rejects(send('1'));
+  assert.deepEqual(shown('error'), [SAFE]);
+  await assert.rejects(send('2'), { code: 401 });
+  assert.equal(globalThis.window.location.href, '', 'stays on the page');
+  await send('3');
+  assert.equal(hits.length, 3);
+  assert.ok(hits[0].key);
+  assert.deepEqual(new Set(hits.map(h => h.key)), new Set([hits[0].key]));
+  assert.deepEqual(shown('info'), ['上次其实已经提交成功，这次没有重复创建']);
+});
 
 test('a refusal is shown once and trying again is a new request', async () => {
   answer = slowly({ status: 200, body: { success: false, message: '不行' } });
@@ -229,7 +254,11 @@ test('src/proxy.ts forwards what the protection needs, both ways', async () => {
       '@/utils': { getBasePath: () => '' },
       '@/utils/tree': {},
     });
-    for (const url of ['/share/v1/comment', '/share/pro/v1/document/feedback'])
+    for (const url of [
+      '/share/v1/comment',
+      '/share/pro/v1/document/feedback',
+      '/share/pro/v1/contribute/submit',
+    ])
       for (const replayed of [false, true]) {
         hits = [];
         answer = () => ({ ...OK, replayed });

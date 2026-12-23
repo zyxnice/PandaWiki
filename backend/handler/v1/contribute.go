@@ -31,8 +31,21 @@ func NewContributeHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger
 	g := e.Group("/api/pro/v1/contribute", auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage))
 	g.GET("/list", h.List)
 	g.GET("/detail", h.Detail)
-	g.POST("/audit", h.Audit)
+	g.POST("/audit", h.Audit, h.Idem.Once(h.auditedUnchanged))
 	return h
+}
+
+// auditedUnchanged tells whether the document an approval created or changed
+// is still there. A contribution is reviewed only once, so asking again never
+// creates a second document; this decides what the caller is told: that it is
+// approved or, once the document has been deleted, that the contribution has
+// been handled already. See middleware.Unchanged.
+func (h *ContributeHandler) auditedUnchanged(c echo.Context, nodeID string) (bool, error) {
+	var req v1.ContributeAuditReq
+	if err := c.Bind(&req); err != nil {
+		return false, err
+	}
+	return h.usecase.NodeExists(c.Request().Context(), req.KbID, nodeID)
 }
 
 // contributeError answers the errors a reviewer can act on.
@@ -125,12 +138,14 @@ func (h *ContributeHandler) Detail(c echo.Context) error {
 //	@Description	修改类替换原文草稿的正文，被替换的草稿存入草稿记录。base_version 是审核人看到的草稿版本，
 //	@Description	草稿已不是这个版本时返回 40009（data=domain.NodeDraftConflict）；草稿和提交时依据的发布版本不同时需要
 //	@Description	overwrite=true 才会覆盖。拒绝可以带理由。需要知识库文档管理权限。
+//	@Description	正文里的站内文件按草稿登记；审核人不为投稿里的链接担保，属于其他知识库的文件不会因此能打开。
 //	@Tags			Contribute
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			body	body		v1.ContributeAuditReq	true	"decision"
-//	@Success		200		{object}	domain.PWResponse{data=v1.ContributeAuditResp}
+//	@Param			Idempotency-Key	header		string					false	"16 到 64 位字母、数字、_ 或 -：1 小时内用同一个值再次提交相同内容，返回第一次的结果，不会重复创建；写入的文档已被删除时提示已处理，见 docs/adr/ADR-0001-idempotency-key.md"
+//	@Param			body			body		v1.ContributeAuditReq	true	"decision"
+//	@Success		200				{object}	domain.PWResponse{data=v1.ContributeAuditResp}
 //	@Router			/api/pro/v1/contribute/audit [post]
 func (h *ContributeHandler) Audit(c echo.Context) error {
 	ctx := c.Request().Context()
@@ -148,6 +163,9 @@ func (h *ContributeHandler) Audit(c echo.Context) error {
 	resp, err := h.usecase.Audit(ctx, &req, authInfo.UserId, domain.GetBaseEditionLimitation(ctx).MaxNode)
 	if err != nil {
 		return h.contributeError(c, "audit contribution failed", err)
+	}
+	if resp.NodeID != "" { // a rejection creates nothing
+		middleware.SetCreated(c, resp.NodeID)
 	}
 	return h.NewResponseWithData(c, resp)
 }

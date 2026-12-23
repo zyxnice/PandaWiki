@@ -17,7 +17,7 @@ import {
   styled,
 } from '@mui/material';
 import { IconCorrection } from '@panda-wiki/icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface ConfirmModalProps {
   open: boolean;
@@ -82,6 +82,7 @@ const ConfirmModal = ({ open, isNew, onCancel, onOk }: ConfirmModalProps) => {
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const busy = useRef(false);
   const [folders, setFolders] = useState<ContributeFolder[]>([]);
   const [foldersFailed, setFoldersFailed] = useState(false);
   const [folder, setFolder] = useState<ContributeFolder | null>(null);
@@ -130,14 +131,19 @@ const ConfirmModal = ({ open, isNew, onCancel, onOk }: ConfirmModalProps) => {
   };
 
   const handleOk = async () => {
+    // 按钮变成加载中之前又点了一下：各自验证完再发，第一次已经提交成功的话，
+    // 第二次会被当成有意再提交一条
+    if (busy.current) return;
     if (!reason.trim()) {
       setReasonError(true);
       return;
     }
+    busy.current = true;
     setSubmitting(true);
     try {
       await submit();
     } finally {
+      busy.current = false;
       setSubmitting(false);
     }
   };

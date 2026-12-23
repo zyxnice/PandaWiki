@@ -104,6 +104,19 @@ test(
       assert.doesNotMatch(seen.refused.page, /登录已过期/);
     });
 
+    await t.test('sent again after a lost answer, and never twice', () => {
+      const { afterLoss, sent, solved } = seen.once;
+      assert.match(afterLoss.page, /可以再点一次，不会重复创建/);
+      assert.ok(afterLoss.dialog, 'the dialog stays open');
+      // one request per click that counts, each with a captcha of its own;
+      // the key tells the backend that it is the same submission
+      assert.equal(sent.length, 2);
+      assert.equal(solved, 2);
+      assert.ok(sent[0].key);
+      assert.equal(sent[0].key, sent[1].key);
+      assert.notEqual(sent[0].captcha, sent[1].captcha);
+    });
+
     await t.test('the login is checked before writing starts', () => {
       assert.ok(seen.newPage.some(r => r.includes('/share/v1/node/list')));
     });

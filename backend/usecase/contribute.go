@@ -292,6 +292,12 @@ func (u *ContributeUsecase) Detail(ctx context.Context, kbID, id string) (*v1.Co
 	return resp, nil
 }
 
+// NodeExists tells whether document nodeID is (still) in kbID.
+func (u *ContributeUsecase) NodeExists(ctx context.Context, kbID, nodeID string) (bool, error) {
+	briefs, err := u.nodeRepo.GetNodeBriefs(ctx, kbID, []string{nodeID})
+	return briefs[nodeID] != nil, err
+}
+
 // Audit approves or rejects a pending contribution as userID; maxNode is
 // the document limit of the edition. An approval writes a draft and
 // nothing else. Errors: *ContributeRefusal and those of ContributeRepo.

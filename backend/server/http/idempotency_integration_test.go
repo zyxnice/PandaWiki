@@ -270,6 +270,8 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 	v1.NewModelHandler(env.e, env.base, env.logger, env.auth, models, nil)
 	v1.NewAPITokenHandler(env.e, env.base, env.logger, env.auth, usecase.NewAPITokenUsecase(pgrepo.NewAPITokenRepo(env.db, env.logger, env.rdb), env.logger))
 	v1.NewAuthGroupHandler(env.e, env.base, env.logger, env.auth, usecase.NewAuthGroupUsecase(pgrepo.NewAuthRepo(env.db, env.logger, env.rdb), nodes, env.logger))
+	contributes := pgrepo.NewContributeRepo(env.db, nodeRepo, env.logger)
+	v1.NewContributeHandler(env.e, env.base, env.logger, env.auth, usecase.NewContributeUsecase(contributes, nodeRepo, nodes, nil, env.logger))
 
 	kb, tag := env.kbA, uuid.NewString()[:8]
 	nav, otherNav, thirdNav := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -277,7 +279,8 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 	env.must(env.db.Create(&domain.Nav{ID: otherNav, KbID: kb, Name: "other nav", Position: 2}).Error)
 	env.must(env.db.Create(&domain.Nav{ID: thirdNav, KbID: kb, Name: "nav 3", Position: 3}).Error)
 	t.Cleanup(func() {
-		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}, &domain.NodeDraftSnapshot{}, &domain.Node{}, &domain.Nav{}, &domain.AuthGroup{}} {
+		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}, &domain.NodeDraftSnapshot{}, &domain.Node{}, &domain.Nav{}, &domain.AuthGroup{},
+			&domain.Contribute{}, &domain.ContributeReview{}} {
 			env.db.Where("kb_id IN ?", []string{env.kbA, env.kbB}).Delete(m)
 		}
 		env.db.Where("account LIKE ?", "it-"+tag+"%").Delete(&domain.User{})
@@ -328,6 +331,15 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 	post(roleDoc, "/api/v1/knowledge_base/release", release("v0", ""))
 	member := env.users[roleNoKB]
 	invite := fmt.Sprintf(`{"kb_id":%q,"user_id":%q,"perm":"doc_manage"}`, kb, member)
+	contributed := &domain.Contribute{Id: uuid.NewString(), KBId: kb, Status: consts.ContributeStatusPending, Type: consts.ContributeTypeAdd,
+		Name: "C1", Content: "<p>one</p>", Meta: domain.NodeMeta{ContentType: domain.ContentTypeHTML}, Reason: "r", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	env.must(contributes.Create(context.Background(), contributed, &domain.ContributeReview{ContributeID: contributed.Id, KBID: kb, Submitter: "it-" + tag, CreatedAt: time.Now()}))
+	approved := func() string { // the document of the approved contribution
+		t.Helper()
+		var c domain.Contribute
+		env.must(env.db.Where("id = ?", contributed.Id).First(&c).Error)
+		return c.NodeId
+	}
 	apiToken := func(name string) string {
 		return fmt.Sprintf(`{"kb_id":%q,"name":%q,"permission":"doc_manage"}`, kb, name)
 	}
@@ -410,6 +422,11 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 			change: func(string) {
 				post(roleDoc, "/api/v1/nav/add", fmt.Sprintf(`{"kb_id":%q,"name":"new"}`, kb))
 			}},
+		// reviewed once: never a second document, even when the first is gone
+		"contribution approved, document removed": {target: "/api/pro/v1/contribute/audit", refused: true,
+			body:   fmt.Sprintf(`{"kb_id":%q,"id":%q,"status":"approved","nav_id":%q,"content_version":%q}`, kb, contributed.Id, nav, domain.NodeDraftVersion("C1", "<p>one</p>", "html")),
+			other:  func(string) { edit(roleDoc, approved(), `"content":"<p>two</p>"`) },
+			change: func(string) { remove(approved()) }},
 		"MCP token, revoked": {target: "/api/v1/mcp_token", body: fmt.Sprintf(`{"kb_id":%q,"name":"it","permission":"doc_manage"}`, kb),
 			change: func(id string) {
 				ok(env.do(roleDoc, http.MethodPost, "/api/v1/mcp_token/revoke", fmt.Sprintf(`{"id":%q}`, id)))

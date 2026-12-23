@@ -97,6 +97,7 @@ func newIdemEnv(t *testing.T, change func(*idempotencyLimits)) *idemEnv {
 	unchanged := func(c echo.Context, created string) (bool, error) { return env.unchanged(c, created) }
 	env.e.POST("/things", h, auth, env.m.Once(unchanged))
 	env.e.POST("/other", h, auth, env.m.Once(nil))
+	env.e.POST("/documents", h, auth, env.m.OnceUpTo(200<<10, nil))
 	return env
 }
 
@@ -285,6 +286,10 @@ func TestIdempotencyWhatIsRemembered(t *testing.T) {
 		"200 for an unexpected error": {func(c echo.Context) error {
 			c.Set(CtxKeyUnexpectedError, true)
 			return c.JSON(200, domain.PWResponse{Message: "failed"})
+		}, 2},
+		"refusal about this moment": {func(c echo.Context) error {
+			DoNotRemember(c)
+			return c.JSON(200, domain.PWResponse{Message: "验证码已过期"})
 		}, 2},
 		"500":            {func(c echo.Context) error { return c.JSON(500, domain.PWResponse{}) }, 2},
 		"429":            {func(c echo.Context) error { return c.JSON(429, domain.PWResponse{}) }, 2},
@@ -750,6 +755,48 @@ func TestIdempotencyBodiesOfReaders(t *testing.T) {
 	env.send(idemReq{key: idemKey, body: large})
 	env.send(idemReq{key: idemKey, body: large})
 	env.wantRuns(before+1, "an account of the console")
+
+	// a route that takes a whole document says how long it may be
+	for _, q := range []idemReq{{guest: guestA}, {header: signedIn}} {
+		q.key, q.body, q.path = idemKey, large, "/documents"
+		before := env.runs.Load()
+		env.send(q)
+		env.send(q)
+		env.wantRuns(before+1, "a document")
+		q.key, q.body = idemKey2, `{"content":"`+strings.Repeat("x", 200<<10)+`"}`
+		env.handle = func(c echo.Context, _ int64) error { return c.NoContent(200) }
+		env.send(q)
+		env.send(q)
+		env.wantRuns(before+3, "a document that is too long")
+		env.handle = func(c echo.Context, _ int64) error {
+			if b, err := io.ReadAll(c.Request().Body); err != nil || string(b) != large {
+				t.Errorf("the handler got %d bytes, %v", len(b), err)
+			}
+			return c.NoContent(200)
+		}
+	}
+}
+
+// Where nothing is compared before an earlier answer is given, neither the
+// first request nor those who wait for it keep what was submitted.
+func TestIdempotencyKeepsNoBodyNobodyNeeds(t *testing.T) {
+	env := newIdemEnv(t, nil)
+	env.unchanged = func(echo.Context, string) (bool, error) { return true, nil }
+	for path, want := range map[string]bool{"/things": true, "/documents": false} {
+		kept := false
+		env.handle = func(c echo.Context, _ int64) error {
+			env.m.mu.Lock()
+			defer env.m.mu.Unlock()
+			for _, rec := range env.m.records {
+				kept = kept || rec.request != nil
+			}
+			return c.NoContent(200)
+		}
+		env.send(idemReq{key: idemKey, path: path})
+		if kept != want {
+			t.Errorf("%s: kept while under way %v, want %v", path, kept, want)
+		}
+	}
 }
 
 // The page may only promise that repeating is safe to those it is safe for.

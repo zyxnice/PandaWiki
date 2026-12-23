@@ -77,6 +77,7 @@ before(async () => {
     ...(await load('/src/request/App.ts')),
     ...(await load('/src/request/pro/AuthGroup.ts')),
     ...(await load('/src/request/pro/ApiToken.ts')),
+    ...(await load('/src/request/contribute.ts')),
     ...(await load('/src/api/index.tsx')),
   };
   request = (await load('/src/request/httpClient.ts')).default;
@@ -412,6 +413,41 @@ test('no promise where repeating is not protected', async () => {
   assert.ok(hits[1].key);
   assert.ok(Buffer.byteLength(hits[1].body) < 64 * 1024);
   assert.deepEqual(errors(), [UNKNOWN, SAFE]);
+});
+
+test('contributions: a whole document of a reader, and its review', async () => {
+  const submit = content =>
+    request({
+      path: '/share/pro/v1/contribute/submit',
+      method: 'POST',
+      body: { content },
+    });
+  answer = () => DROP;
+  await lost(submit('字'.repeat(1_000_000)));
+  assert.ok(hits[0].key);
+  // more than the backend accepts at all
+  await lost(submit('字'.repeat(2_600_000)));
+  assert.equal(hits[1].key, undefined);
+  assert.deepEqual(errors(), [SAFE, UNKNOWN]);
+
+  // an approval creates a document: the answer was lost, asked again
+  hits = [];
+  toasts.length = 0;
+  const audit = () =>
+    api.auditContribute({ kb_id: 'k', id: 'c', status: 'approved' });
+  answer = n => {
+    if (n === 1) return DROP;
+    headers['Idempotency-Replayed'] = 'true';
+    return { status: 200, body: { success: true, data: { node_id: 'n' } } };
+  };
+  await lost(audit());
+  assert.deepEqual(await audit(), { node_id: 'n' });
+  assert.ok(hits[0].key);
+  assert.equal(hits[0].key, hits[1].key);
+  assert.deepEqual(toasts, [
+    ['error', SAFE],
+    ['info', '上次其实已经提交成功，这次没有重复创建'],
+  ]);
 });
 
 test('reading stays as it was', async () => {

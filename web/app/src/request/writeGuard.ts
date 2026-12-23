@@ -26,6 +26,7 @@ import { v4 as uuidv4 } from 'uuid'; // crypto.randomUUID needs https
  */
 export const ONCE_ROUTES = new Set([
   '/api/pro/v1/auth/group/create',
+  '/api/pro/v1/contribute/audit',
   '/api/pro/v1/token/create',
   '/api/v1/knowledge_base',
   '/api/v1/knowledge_base/release',
@@ -37,6 +38,7 @@ export const ONCE_ROUTES = new Set([
   '/api/v1/nav/add',
   '/api/v1/node',
   '/api/v1/user/create',
+  '/share/pro/v1/contribute/submit',
   '/share/pro/v1/document/feedback',
   '/share/v1/comment',
 ]);
@@ -52,6 +54,9 @@ const MAX_KEYS = 1000;
 // (idempotencyLimits); a character is at most 3 bytes
 const MAX_CHARS = 2_500_000;
 const MAX_READER_CHARS = 20_000;
+// a reader submits a whole document: up to 3 MB, longer ones are refused and
+// nothing is created (contributeMaxRequestBytes)
+const DOCUMENT_ROUTE = '/share/pro/v1/contribute/submit';
 
 type Params = {
   path: string;
@@ -188,7 +193,9 @@ export const guardWrite = <T>(
     method === 'POST' &&
     ONCE_ROUTES.has(path) &&
     content.length <=
-      (path.startsWith('/share/') ? MAX_READER_CHARS : MAX_CHARS);
+      (path.startsWith('/share/') && path !== DOCUMENT_ROUTE
+        ? MAX_READER_CHARS
+        : MAX_CHARS);
   const { submission } = params;
   // what one caller can cancel is not shared with another one, and another
   // try has a key of its own

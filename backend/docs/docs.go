@@ -629,7 +629,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "通过或拒绝一条待审核的贡献，只生效一次。通过必须带上审核人看到的 content_version，和库里的不一致时拒绝；\n通过只写草稿，不发布：\n新增类在 parent_id 文件夹（或 nav_id 栏目的顶层）创建草稿文档，权限按目录继承；\n修改类替换原文草稿的正文，被替换的草稿存入草稿记录。base_version 是审核人看到的草稿版本，\n草稿已不是这个版本时返回 40009（data=domain.NodeDraftConflict）；草稿和提交时依据的发布版本不同时需要\noverwrite=true 才会覆盖。拒绝可以带理由。需要知识库文档管理权限。",
+                "description": "通过或拒绝一条待审核的贡献，只生效一次。通过必须带上审核人看到的 content_version，和库里的不一致时拒绝；\n通过只写草稿，不发布：\n新增类在 parent_id 文件夹（或 nav_id 栏目的顶层）创建草稿文档，权限按目录继承；\n修改类替换原文草稿的正文，被替换的草稿存入草稿记录。base_version 是审核人看到的草稿版本，\n草稿已不是这个版本时返回 40009（data=domain.NodeDraftConflict）；草稿和提交时依据的发布版本不同时需要\noverwrite=true 才会覆盖。拒绝可以带理由。需要知识库文档管理权限。\n正文里的站内文件按草稿登记；审核人不为投稿里的链接担保，属于其他知识库的文件不会因此能打开。",
                 "consumes": [
                     "application/json"
                 ],
@@ -641,6 +641,12 @@ const docTemplate = `{
                 ],
                 "summary": "审核贡献",
                 "parameters": [
+                    {
+                        "type": "string",
+                        "description": "16 到 64 位字母、数字、_ 或 -：1 小时内用同一个值再次提交相同内容，返回第一次的结果，不会重复创建；写入的文档已被删除时提示已处理，见 docs/adr/ADR-0001-idempotency-key.md",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
                     {
                         "description": "decision",
                         "name": "body",
@@ -5987,7 +5993,7 @@ const docTemplate = `{
         },
         "/share/pro/v1/contribute/submit": {
             "post": {
-                "description": "读者提交新文档，或对已发布文档的修改建议，进入后台审核，不会直接上线。\n知识库需开启“文档贡献”；每次提交都要验证码，每人每分钟最多 10 次。\n修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。\n新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。\n图片、附件、音视频、内嵌页面和站内文件只能使用原文里已有的；样式只支持颜色、字体、字号、对齐、缩进和宽度。\n流程图必须和原文里的某个流程图逐字相同，新文档不能带流程图。\n每人每篇文档最多 3 条待审修改，最多 10 篇待审新文档，合计最多 20 条。",
+                "description": "读者提交新文档，或对已发布文档的修改建议，进入后台审核，不会直接上线。\n知识库需开启“文档贡献”；每次提交都要验证码，每人每分钟最多 10 次。\n带 Idempotency-Key 时，同一次提交重发只存一条，返回第一次的结果，不再检查验证码和次数。\n修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。\n新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。\n图片、附件、音视频、内嵌页面和站内文件只能使用原文里已有的；样式只支持颜色、字体、字号、对齐、缩进和宽度。\n流程图必须和原文里的某个流程图逐字相同，新文档不能带流程图。\n每人每篇文档最多 3 条待审修改，最多 10 篇待审新文档，合计最多 20 条。",
                 "consumes": [
                     "application/json"
                 ],
@@ -6005,6 +6011,12 @@ const docTemplate = `{
                         "name": "X-KB-ID",
                         "in": "header",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "16 到 64 位字母、数字、_ 或 -：1 小时内同一浏览器（没有浏览器标识 x-pw-session-id 时不生效）用同一个值再次提交相同内容，返回第一次的结果，不会重复提交，见 docs/adr/ADR-0001-idempotency-key.md",
+                        "name": "Idempotency-Key",
+                        "in": "header"
                     },
                     {
                         "description": "contribution",

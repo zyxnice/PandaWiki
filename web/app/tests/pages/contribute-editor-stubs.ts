@@ -7,6 +7,13 @@ export const usePathname = () =>
 export const redirect = () => {
   throw new Error('NEXT_REDIRECT');
 };
+/** how often a captcha was solved, and how long each one takes in turn (ms) */
+export const captcha = { solved: 0, takes: [] as number[] };
 export default class Cap {
-  solve = async () => ({ token: 'captcha' });
+  solve = async () => {
+    captcha.solved++;
+    const ms = captcha.takes.shift();
+    if (ms) await new Promise(resolve => setTimeout(resolve, ms));
+    return { token: `captcha ${captcha.solved}` };
+  };
 }

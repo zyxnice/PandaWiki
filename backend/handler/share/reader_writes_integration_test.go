@@ -329,6 +329,12 @@ func TestIntegrationShareWritesOnce(t *testing.T) {
 	on := true
 	env.setWeb(env.k1.ID, func(s *domain.AppSettings) { s.DocumentFeedBackIsEnabled = &on })
 	env.setWeb(env.k0.ID, func(s *domain.AppSettings) { s.DocumentFeedBackIsEnabled = &on })
+	for _, kb := range []*domain.KnowledgeBase{env.k1, env.k0} {
+		env.setWeb(kb.ID, func(s *domain.AppSettings) { s.ContributeSettings.IsEnable = true })
+	}
+	t.Cleanup(func() {
+		env.db.Where("kb_id IN ?", []string{env.k1.ID, env.k0.ID}).Delete(&domain.ContributeReview{})
+	})
 	env.login("yi", env.k1.ID, env.auth["yi"])
 	env.login("jia", env.k1.ID, env.auth["jia"])
 	key := uuid.NewString()
@@ -365,6 +371,8 @@ func TestIntegrationShareWritesOnce(t *testing.T) {
 	}{
 		"comment":  {"/share/v1/comment", `"node_id":%q,"content":%q,"pic_urls":[]`, &domain.Comment{}},
 		"feedback": {"/share/pro/v1/document/feedback", `"node_id":%q,"content":%q`, &domain.DocumentFeedback{}},
+		"contribution": {"/share/pro/v1/contribute/submit", `"type":"add","name":"新文档","content_type":"md","reason":"说明","content":%[2]q`,
+			&domain.Contribute{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			content := "once-" + uuid.NewString()

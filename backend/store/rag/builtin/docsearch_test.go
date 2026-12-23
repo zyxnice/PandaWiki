@@ -261,6 +261,33 @@ func TestDocSearchTitleBeyondRerank(t *testing.T) {
 	}
 }
 
+// Of a document two chunks may be candidates, the one closest to the search
+// text and the one with the words. It is a direct match whichever of them the
+// rerank model puts first.
+func TestDocSearchBestChunkDecides(t *testing.T) {
+	for _, first := range []string{"接近的一段", "字面的一段"} {
+		emb := &embedFunc{key: "two chunks", fn: func(s string) []float32 {
+			if s == "网关回滚" || strings.Contains(s, "接近的一段") {
+				return []float32{1, 0}
+			}
+			return []float32{0.5, 0.8}
+		}}
+		rr := &rerankFunc{score: func(_ int, doc string) float64 { return float64(strings.Count(doc, first)) }}
+		e := newTestEngine(newMemStore(), &mockModels{emb: emb, rr: rr})
+		ds := indexCorpus(t, e, []corpusDoc{
+			{"both", "值班记录", "## 一\n\n接近的一段。" + strings.Repeat("别的事情。", 100) + "\n\n## 二\n\n字面的一段，先执行网关回滚。" + strings.Repeat("其他内容。", 100)},
+			{"similar", "食堂菜单", "接近的一段，周一到周五的午饭。"},
+		})
+		rs := docSearch(t, e, ds, "网关回滚", Access{})
+		if len(rr.got) != 3 {
+			t.Fatalf("%d texts reranked, want two of one document and one of the other", len(rr.got))
+		}
+		if !slices.Equal(docsOf(rs), []string{"both", "similar"}) || !slices.Equal(directOf(rs), []string{"both"}) || !strings.Contains(rs[0].Content, first) {
+			t.Errorf("%s first: got %v (direct %v)", first, docsOf(rs), directOf(rs))
+		}
+	}
+}
+
 // Documents the searcher may not open take no place, however well and
 // however many of them match.
 func TestDocSearchHiddenDocumentsTakeNoPlace(t *testing.T) {

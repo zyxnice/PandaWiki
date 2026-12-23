@@ -119,67 +119,38 @@ func (c *readCounter) GetDocs(ctx context.Context, ds string, ids []string) ([]D
 	return c.Store.GetDocs(ctx, ds, ids)
 }
 
-// 2,000 documents, 10,000 chunks. Words that are in the text of three
-// documents only are found in all three, alone and next to everyday words,
-// and nothing else is a direct match. No search reads more than two pages of
-// chunks and one of documents, and one for an everyday word no more than it
-// needs.
-func TestDocSearchRareWordsInLargeKnowledgeBase(t *testing.T) {
-	const docs, dim = 2000, 64
-	want := map[string][]string{}
-	at := map[int][]string{}
-	r := rand.New(rand.NewSource(5))
-	for _, w := range rareWords {
-		for range 3 {
-			i := r.Intn(docs)
-			at[i] = append(at[i], w)
-			if id := fmt.Sprintf("doc-%04d", i); !slices.Contains(want[w], id) {
-				want[w] = append(want[w], id)
-			}
-		}
-		slices.Sort(want[w])
-	}
-	titles := map[int]string{100: "VPN 使用说明", 300: "Redis 配置说明", 500: "10060 错误处理"}
+// sectionDoc is a document given chunk by chunk.
+type sectionDoc struct {
+	id, title string
+	texts     []string
+	filters   []bloom // of the texts, set by publishSections
+}
 
+// publishSections puts the documents into a new knowledge base without
+// chunking them, which takes too long for thousands. The search must not
+// read more of it than it needs: reads counts.
+func publishSections(t *testing.T, emb *embedFunc, docs []*sectionDoc) (e *Engine, ds string, reads *readCounter) {
+	t.Helper()
+	ds = "large"
 	store := newMemStore()
-	emb := newVectors("random")
-	random := emb.fn
-	emb.fn = func(s string) []float32 { return random(s)[:dim] }
-	reads := &readCounter{Store: store}
-	e := NewEngine(reads, &mockModels{emb: emb}, testLogger(), Config{LoadPause: -1})
-	ctx, ds := context.Background(), "large"
-	if _, err := store.ClaimDatasetModel(ctx, ds, emb.key, dim); err != nil {
+	reads = &readCounter{Store: store}
+	e = NewEngine(reads, &mockModels{emb: emb}, testLogger(), Config{LoadPause: -1})
+	ctx := context.Background()
+	if _, err := store.ClaimDatasetModel(ctx, ds, emb.key, len(emb.fn(""))); err != nil {
 		t.Fatal(err)
 	}
-	for i := range docs {
-		title := everydayText(r, 12)
-		texts := make([]string, 5)
-		for k := range texts {
-			texts[k] = everydayText(r, 200+r.Intn(400))
-		}
-		for k, w := range at[i] {
-			if w == "tomcat" || w == "9527" {
-				w = fullWidth(w)
+	for _, d := range docs {
+		if d.filters == nil {
+			for _, text := range d.texts {
+				d.filters = append(d.filters, newBloom(termSet(d.title, text)))
 			}
-			texts[(i+k)%5] += "再检查 " + w + " 的状态。"
 		}
-		switch {
-		case titles[i] != "":
-			title = titles[i]
-		case i%80 == 7:
-			title = fmt.Sprintf("系统 %d 账号密码说明", i)
-		case i%80 == 9:
-			texts[i%5] += "登录时要输入账号和密码。"
-		case i%10 == 3:
-			texts[i%5] += "服务部署在 linux 上。"
-		}
-		doc := &DocRecord{ID: fmt.Sprintf("doc-%04d", i), DatasetID: ds, Title: title, ACL: DocACL{Open: true}, Status: StatusSucceeded, Chunks: len(texts)}
+		doc := &DocRecord{ID: d.id, DatasetID: ds, Title: d.title, ACL: DocACL{Open: true}, Status: StatusSucceeded, Chunks: len(d.texts)}
 		var chunks []ChunkRecord
-		for k, text := range texts {
-			v := emb.fn(title + "\n" + text)
+		for k, text := range d.texts {
+			v := emb.fn(d.title + "\n" + text)
 			Normalize(v)
-			q := quantize(v)
-			f := newBloom(termSet(title, text))
+			q, f := quantize(v), d.filters[k]
 			chunks = append(chunks, ChunkRecord{Seq: k, Content: text, Q: q.q, QScale: q.scale, Terms: f.bits, TermCount: int(f.terms), TermFormat: termFormat})
 		}
 		if err := errors.Join(store.SaveDocStatus(ctx, doc), store.PublishDoc(ctx, doc, chunks)); err != nil {
@@ -189,40 +160,165 @@ func TestDocSearchRareWordsInLargeKnowledgeBase(t *testing.T) {
 	if err := e.Warmup(ctx); err != nil {
 		t.Fatal(err)
 	}
+	return e, ds, reads
+}
 
-	for _, down := range []bool{false, true} {
-		emb.down = down
+// everydayDocs are n documents of five chunks that say nothing, but for two
+// in twenty: those are about 部署 and about 密码, in every chunk.
+func everydayDocs(r *rand.Rand, n int) []*sectionDoc {
+	docs := make([]*sectionDoc, n)
+	for i := range docs {
+		d := &sectionDoc{id: fmt.Sprintf("doc-%04d", i), title: everydayText(r, 12)}
+		for range 5 {
+			text := everydayText(r, 200+r.Intn(400))
+			switch i % 20 {
+			case 0:
+				d.title = fmt.Sprintf("系统 %d 部署说明", i)
+				text = "部署以前先备份。" + text[:600] + "部署完成后检查。"
+			case 1:
+				d.title = fmt.Sprintf("系统 %d 密码说明", i)
+				text = "密码每季度更换。" + text[:600] + "不要把密码写在纸上。"
+			}
+			d.texts = append(d.texts, text)
+		}
+		docs[i] = d
+	}
+	return docs
+}
+
+// 2,000 documents, 10,000 chunks. Words that are in the text of three
+// documents only are found in all three, alone and next to everyday words,
+// however many documents are about the everyday word, and nothing else is a
+// direct match. No search reads more than two pages of chunks and one of
+// documents, and one for an everyday word no more than it needs.
+func TestDocSearchRareWordsInLargeKnowledgeBase(t *testing.T) {
+	t.Parallel() // takes long
+	r := rand.New(rand.NewSource(5))
+	docs := everydayDocs(r, 2000)
+	for i, d := range docs {
+		switch {
+		case i == 102:
+			d.title = "VPN 使用说明"
+		case i == 302:
+			d.title = "Redis 配置说明"
+		case i == 502:
+			d.title = "10060 错误处理"
+		case i%80 == 9:
+			d.texts[i%5] += "登录时要输入账号和密码。"
+		case i%10 == 3:
+			d.texts[i%5] += "服务部署在 linux 上。"
+		}
+	}
+	want := map[string][]string{}
+	for _, w := range rareWords {
+		typed := w
+		if w == "tomcat" || w == "9527" {
+			typed = fullWidth(w)
+		}
+		for len(want[w]) < 3 {
+			if d := docs[r.Intn(len(docs))]; !strings.HasPrefix(d.title, "系统") && !slices.Contains(want[w], d.id) {
+				want[w] = append(want[w], d.id)
+				d.texts[r.Intn(5)] += "再检查 " + typed + " 的状态。"
+			}
+		}
+		slices.Sort(want[w])
+	}
+
+	for _, kind := range vectorKinds {
+		emb := newVectors(kind)
+		e, ds, reads := publishSections(t, emb, docs)
+		emb.down = kind == "embedding down"
 		search := func(q string) []string {
-			*reads = readCounter{Store: store}
+			*reads = readCounter{Store: reads.Store}
 			d := directOf(docSearch(t, e, ds, q, Access{}))
 			if reads.textReads > 2 || reads.docReads > 1 || reads.texts > 120+chunkTextsBatch || reads.docs > 120 {
-				t.Errorf("%q: %d chunks read in %d calls, %d documents in %d", q, reads.texts, reads.textReads, reads.docs, reads.docReads)
+				t.Errorf("%s: %q: %d chunks read in %d calls, %d documents in %d", kind, q, reads.texts, reads.textReads, reads.docs, reads.docReads)
 			}
 			slices.Sort(d)
 			return d
 		}
+		searches, missed := 0, []string{}
 		for _, w := range rareWords {
 			// a single character weighs half as much as a word
 			queries := []string{w}
 			if len([]rune(w)) > 1 {
-				queries = append(queries, w+" 密码", w+" linux", "请问"+w+"怎么部署？")
+				queries = append(queries, w+" 部署", w+" 密码", w+" linux", "请问"+w+"怎么部署？")
 			}
 			for _, q := range queries {
+				searches++
 				if got := search(q); !slices.Equal(got, want[w]) {
-					t.Errorf("vectors down %v: %q: want %v, got direct matches %v", down, q, want[w], got)
+					missed = append(missed, fmt.Sprintf("%q: want %v, got direct matches %v", q, want[w], got))
 				}
 			}
 		}
-		for q, id := range map[string]string{"VPN 密码": "doc-0100", "VPN 账号": "doc-0100", "Redis 密码": "doc-0300", "10060 密码": "doc-0500"} {
+		if len(missed) > 0 {
+			t.Errorf("%s: %d of %d searches, such as %s", kind, len(missed), searches, strings.Join(missed[:min(3, len(missed))], "\n"))
+		}
+		for q, id := range map[string]string{"VPN 密码": "doc-0102", "VPN 账号": "doc-0102", "Redis 密码": "doc-0302", "10060 密码": "doc-0502"} {
 			if got := search(q); !slices.Equal(got, []string{id}) {
-				t.Errorf("vectors down %v: %q: want %s only, got direct matches %v", down, q, id, got)
+				t.Errorf("%s: %q: want %s only, got direct matches %v", kind, q, id, got)
 			}
 		}
 		if d := search("部署"); len(d) != 10 || reads.textReads != 1 {
-			t.Errorf("a word in many documents: %d direct matches, %d chunks read in %d calls", len(d), reads.texts, reads.textReads)
+			t.Errorf("%s: a word in many documents: %d direct matches, %d chunks read in %d calls", kind, len(d), reads.texts, reads.textReads)
 		}
 		if d := search("linux"); len(d) != 10 || reads.docs < 60 {
-			t.Errorf("a Latin word in many documents: %d direct matches, %d documents read", len(d), reads.docs)
+			t.Errorf("%s: a Latin word in many documents: %d direct matches, %d documents read", kind, len(d), reads.docs)
+		}
+	}
+}
+
+// Of two words that are equally rare, the documents with either contain
+// half of what was typed and are direct matches: in a small knowledge base
+// and in a large one, where not every chunk that passes a word is read. The
+// same goes for a word next to one that is in no document.
+func TestDocSearchHalfOfTheWordsInAnySize(t *testing.T) {
+	t.Parallel() // takes long
+	words := slices.DeleteFunc(slices.Clone(rareWords), func(w string) bool { return len(newDocQuery(w).units) != 1 || len([]rune(w)) == 1 })
+	missing := []string{"restart", "pipeline", "timeout"}
+	for _, n := range []int{80, 1000, 2000} {
+		r := rand.New(rand.NewSource(int64(n)))
+		docs := everydayDocs(r, n)
+		at := map[string]string{} // each word is in one document
+		for i, w := range words {
+			d := docs[i*3+2]
+			at[w] = d.id
+			d.texts[r.Intn(5)] += "再检查 " + w + " 的状态。"
+		}
+		kinds := []string{"hash", "embedding down"}
+		if n == 2000 { // takes long
+			kinds = []string{"high baseline"}
+		}
+		for _, kind := range kinds {
+			emb := newVectors(kind)
+			e, ds, _ := publishSections(t, emb, docs)
+			emb.down = kind == "embedding down"
+			searches, missed := 0, []string{}
+			check := func(q string, want ...string) {
+				searches++
+				slices.Sort(want)
+				want = slices.Compact(want)
+				got := directOf(docSearch(t, e, ds, q, Access{}))
+				if slices.Sort(got); !slices.Equal(got, want) {
+					missed = append(missed, fmt.Sprintf("%q: want %v, got direct matches %v", q, want, got))
+				}
+			}
+			for i, w := range words {
+				for _, m := range missing {
+					check(w+" "+m, at[w])
+				}
+				for _, other := range words[i+1 : min(i+3, len(words))] {
+					check(w+" "+other, at[w], at[other])
+				}
+			}
+			allowed := 0
+			if n == 2000 {
+				// some pairs pass more chunks by mistake than a search reads
+				allowed = searches / 50
+			}
+			if len(missed) > allowed {
+				t.Errorf("%d documents, %s: %d of %d searches, such as %s", n, kind, len(missed), searches, strings.Join(missed[:min(3, len(missed))], "\n"))
+			}
 		}
 	}
 }
@@ -254,19 +350,46 @@ func TestDocSearchLatinAndChineseWords(t *testing.T) {
 }
 
 // "退货流程" is not in "发货流程", although three of its four characters are:
-// "货流" is the end of one word and the beginning of the next.
+// "货流" is the end of one word and the beginning of the next. That holds as
+// well where no document has the word 退货.
 func TestDocSearchCharactersOfOtherWords(t *testing.T) {
-	for _, kind := range vectorKinds {
-		emb := newVectors(kind)
-		e := newTestEngine(newMemStore(), &mockModels{emb: emb})
-		ds := indexCorpus(t, e, append(officeDocs(), corpusDoc{"打印机使用说明", "打印机使用说明", "卡纸时打开后盖。"}))
-		emb.down = kind == "embedding down"
-		for q, want := range map[string]string{
+	all := append(officeDocs(), corpusDoc{"打印机使用说明", "打印机使用说明", "卡纸时打开后盖。"}, corpusDoc{"系统部署手册", "系统部署手册", "按步骤执行。"})
+	without := func(word string) []corpusDoc {
+		docs := slices.DeleteFunc(slices.Clone(all), func(d corpusDoc) bool { return strings.Contains(d.title+d.body, word) })
+		if len(docs) == len(all) {
+			t.Fatalf("no document has %s", word)
+		}
+		return docs
+	}
+	for _, c := range []struct {
+		name string
+		docs []corpusDoc
+		want map[string]string // "": no direct match
+	}{
+		{"all documents", all, map[string]string{
 			"退货流程": "退换货处理流程", "入职流程": "新员工入职指引", "离职流程": "员工离职流程", "发货流程": "物流发货流程",
-			"新打印机卡纸": "打印机使用说明", // a word of three characters is still found as a whole
-		} {
-			if rs := docSearch(t, e, ds, q, Access{}); !slices.Equal(directOf(rs), []string{want}) {
-				t.Errorf("%s: %q: want %s only, got %v (direct %v)", kind, q, want, docsOf(rs), directOf(rs))
+			// in no document
+			"调职流程": "", "请问调职流程怎么走": "", "补货流程": "", "订货流程": "",
+			// a word of three characters is found as a whole, whatever is next to it
+			"打印机": "打印机使用说明", "新打印机": "打印机使用说明", "新打印机卡纸": "打印机使用说明",
+			"打印机坏了": "打印机使用说明", "打印机故障": "打印机使用说明", "新系统部署": "系统部署手册",
+		}},
+		{"nothing about 退货", without("退货"), map[string]string{"退货流程": "", "换货流程": "", "收货流程": "", "请问退货流程怎么走": "", "发货流程": "物流发货流程"}},
+		{"nothing about 入职", without("入职"), map[string]string{"入职流程": "", "在职流程": "", "兼职流程": "", "离职流程": "员工离职流程"}},
+	} {
+		for _, kind := range vectorKinds {
+			emb := newVectors(kind)
+			e := newTestEngine(newMemStore(), &mockModels{emb: emb})
+			ds := indexCorpus(t, e, c.docs)
+			emb.down = kind == "embedding down"
+			for q, title := range c.want {
+				want := []string{}
+				if title != "" {
+					want = append(want, title)
+				}
+				if rs := docSearch(t, e, ds, q, Access{}); !slices.Equal(directOf(rs), want) {
+					t.Errorf("%s, %s: %q: want %v only, got %v (direct %v)", c.name, kind, q, want, docsOf(rs), directOf(rs))
+				}
 			}
 		}
 	}
@@ -296,6 +419,26 @@ func TestDocSearchReadsMostPromisingFirst(t *testing.T) {
 	}
 	if want := []string{"both#0", "long#0", "typed#0", "wide#0", "long#1", "long#2"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// Chunks with a little less than half of the search text are read as well,
+// but only for a word whose filters may be wrong: how rare it is may turn out
+// different. Two Chinese characters are nearly always right, and a question
+// in everyday words would read hundreds of chunks for nothing.
+func TestDocQueryWorthReading(t *testing.T) {
+	for _, c := range []struct {
+		query string // the first word is in 300 of 10,000 chunks, the second in 100
+		want  bool   // a chunk with the first one is read
+	}{{"jenkins 部署", true}, {"1043 部署", true}, {"密码 部署", false}} {
+		q := newDocQuery(c.query)
+		if len(q.terms) != 2 {
+			t.Fatalf("%q: %d terms", c.query, len(q.terms))
+		}
+		q.weigh([]float64{300, 100}, 10000)
+		if share := q.coverage(1); q.worthReading(1) != c.want || enough(share) || !q.worthReading(2) {
+			t.Errorf("%q: chunks with %.2f of it read: %v, with the rest of it: %v", c.query, share, q.worthReading(1), q.worthReading(2))
+		}
 	}
 }
 

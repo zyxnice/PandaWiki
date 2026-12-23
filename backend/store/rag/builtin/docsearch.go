@@ -44,6 +44,10 @@ const (
 	// of what was typed. Lower lists documents that share only an everyday
 	// word with the search, higher loses questions typed as a sentence.
 	directCoverage = 0.5
+	// coverageError: how rare the words are is an estimate where not every
+	// chunk that may have them is read. Exactly half of the search text comes
+	// out a little lower then, and still counts as half.
+	coverageError = 0.01
 	// maxDocQueryRunes: the words of a longer search text are ignored after
 	// this many characters (the embedding model gets all of it).
 	maxDocQueryRunes = 500
@@ -53,15 +57,23 @@ const (
 	usualMistakes = 0.012
 	maxMistakes   = 0.06
 	// Only the text tells whether a filter is right. So when the most
-	// promising chunks turn out to be fewer than enoughDocs documents that
-	// really contain what their filters say, the texts of moreTexts others
-	// are read, with one more statement by primary key. That is about all
-	// that pass a word which is in few documents of 10,000 chunks: 120 by
-	// mistake, or 240 for a word in Latin letters, which is looked for in both
-	// widths. In a much larger knowledge base a rare word may be missed in a
-	// text (not in a title) unless the vector finds it.
+	// promising chunks turn out to be fewer than enoughDocs documents that are
+	// direct matches, the texts of moreTexts others are read, with one more
+	// statement by primary key. Documents that only share an everyday word
+	// with the search do not count: for "jenkins 部署" the vector finds any
+	// number about 部署. The others are those that may be a direct match
+	// (docQuery.worthReading). That is about all that pass a word which is in
+	// few documents of 10,000 chunks: 120 by mistake, or 240 for a word in
+	// Latin letters, which is looked for in both widths. In a much larger
+	// knowledge base a rare word may be missed in a text (not in a title)
+	// unless the vector finds it.
 	enoughDocs = 30
 	moreTexts  = chunkTextsBatch
+	// mayBeDirect is the least coverage, going by the filter, of a chunk worth
+	// reading for a word the filters are often wrong about. It is less than
+	// directCoverage because it is not known well how rare such a word is
+	// until its chunks are read.
+	mayBeDirect = 0.8 * directCoverage
 	// maxPassing chunks are kept in memory to choose the others from, once
 	// the first ones have told how rare each word is.
 	maxPassing = 2000
@@ -115,6 +127,9 @@ type docQuery struct {
 	latin uint64 // bit i: terms[i] is also looked for in full width
 	units []queryUnit
 	total float64 // of the units' weights
+	// bit i: filters often pass terms[i] by mistake. Two Chinese characters
+	// are tested one by one as well, which leaves few mistakes.
+	unsure uint64
 }
 
 // queryUnit is one Chinese character or one word of the search text. A
@@ -210,6 +225,11 @@ func newDocQuery(query string) *docQuery {
 			if w := string(runes[i:end]); bit[w] != 0 && !fillers[w] {
 				q.units = append(q.units, queryUnit{terms: bit[w], size: 2})
 			}
+		}
+	}
+	for i := range q.terms {
+		if q.terms[i].parts[0] == 0 {
+			q.unsure |= 1 << i
 		}
 	}
 	if len(q.units) == 0 { // fillers only: look for those
@@ -308,15 +328,14 @@ func (q *docQuery) addPart(run []rune, from, end int, bit map[string]uint64) {
 // many filters pass them. A word that passes no more often than it may by
 // mistake counts as very rare: then the chunks that pass it are read first,
 // and docCandidates finds out how rare it really is. Taken for a common word
-// it would never be looked at. Two Chinese characters are tested one by one
-// as well, which leaves few mistakes.
+// it would never be looked at.
 func (q *docQuery) estimate(passes []float64, n float64) []float64 {
 	atMost := maxMistakes * n
 	atMost += 3 * math.Sqrt(atMost) // standard deviations
 	df := slices.Clone(passes)
 	for t := range df {
 		switch {
-		case q.terms[t].parts[0] != 0:
+		case q.unsure&(1<<t) == 0:
 		case df[t] <= atMost:
 			df[t] = 0
 		case q.terms[t].wide != 0:
@@ -370,23 +389,31 @@ func (q *docQuery) weigh(df []float64, n float64) {
 // are two words, 退货 and 流程: 货 is not found with "货流", which is in "发货流程"
 // and says nothing about 退货. The words are the pairs of neighbours that
 // are in some document, as many as fit next to each other, of those the most
-// common ones. A character that is in none of them is found with either of
-// its terms (the third one of 打印机).
+// common ones. What is left between them is taken for words that are in no
+// document, two characters each: 退货 where nobody wrote about it. A single
+// character that remains is found with either of its terms, and so is one
+// that ends the word before it, the third one of 打印机 in "打印机坏了".
+//
+// Only the documents tell what a word is, there is no dictionary. So "复印机使用"
+// is still mostly found in "打印机使用", like "新系统部署" in "系统部署".
 func (q *docQuery) findWords(df []float64) {
 	type split struct {
 		words  int
 		common float64
 	}
 	better := func(a, b split) bool { return a.words > b.words || a.words == b.words && a.common > b.common }
+	withNext := func(i int) float64 { // chunks with unit i and the next as a word
+		if q.units[i].pair == 0 {
+			return 0
+		}
+		return df[bits.TrailingZeros64(q.units[i].pair)]
+	}
 	best := make([]split, len(q.units)+2) // of the units from i on
 	isWord := make([]bool, len(q.units))
 	for i := len(q.units) - 1; i >= 0; i-- {
 		q.units[i].found = q.units[i].terms
 		best[i] = best[i+1]
-		if q.units[i].pair == 0 {
-			continue
-		}
-		n := df[bits.TrailingZeros64(q.units[i].pair)]
+		n := withNext(i)
 		if n < 1 {
 			continue
 		}
@@ -395,7 +422,9 @@ func (q *docQuery) findWords(df []float64) {
 		}
 	}
 	for i := 0; i < len(q.units); i++ {
-		if isWord[i] {
+		// neither is part of a known word, nor does i end the one before it
+		unknown := q.units[i].pair != 0 && !isWord[i+1] && (i == 0 || withNext(i-1) < 1)
+		if isWord[i] || unknown {
 			q.units[i].found, q.units[i+1].found = q.units[i].pair, q.units[i].pair
 			i++
 		}
@@ -417,9 +446,15 @@ func (q *docQuery) coverage(terms uint64) float64 {
 	return have / q.total
 }
 
-// enough reports whether a coverage makes a direct match (exactly half is
-// often not exactly 0.5).
-func enough(coverage float64) bool { return coverage > directCoverage-1e-9 }
+// enough reports whether a coverage makes a direct match.
+func enough(coverage float64) bool { return coverage > directCoverage-coverageError }
+
+// worthReading reports whether a chunk whose filter passes the terms may
+// turn out to be a direct match.
+func (q *docQuery) worthReading(terms uint64) bool {
+	c := q.coverage(terms)
+	return enough(c) || c >= mayBeDirect && terms&q.unsure != 0
+}
 
 // titleTerms returns the terms found in a normalized title. A word of three
 // letters or more is also found at the start of a longer one ("deploy" in
@@ -456,6 +491,16 @@ func (q *docQuery) titleTier(title string) matchTier {
 		return tierTitleWords
 	}
 	return tierRelated
+}
+
+// tier is the tier of the document of a chunk whose text has been read, as
+// far as this chunk tells.
+func (q *docQuery) tier(c *candidate) matchTier {
+	tier := q.titleTier(c.hit.title)
+	if tier == tierRelated && enough(q.coverage(c.terms)) {
+		return tierTextWords
+	}
+	return tier
 }
 
 // hasWord reports whether text has word between word boundaries, or (when
@@ -714,14 +759,14 @@ func (e *Engine) docCandidates(ctx context.Context, req SearchRequest, idx *data
 	if err := readTexts(res.vector, res.keyword[:len(res.keyword)-len(more)]); err != nil {
 		return nil, nil, err
 	}
-	confirmed := map[string]bool{} // documents with a chunk whose filter was right
+	direct := map[string]bool{} // documents that are a direct match for certain
 	for id := range texts {
-		if c := byID[id]; c.terms != 0 && q.coverage(c.terms) > 0.9*q.coverage(c.hit.terms) {
-			confirmed[c.DocID] = true
+		if c := byID[id]; q.tier(c) != tierRelated {
+			direct[c.DocID] = true
 		}
 	}
-	if len(confirmed) < enoughDocs {
-		more = slices.DeleteFunc(more, func(h hit) bool { return !enough(q.coverage(h.terms)) }) // no direct match
+	if len(direct) < enoughDocs {
+		more = slices.DeleteFunc(more, func(h hit) bool { return !q.worthReading(h.terms) })
 		if len(more) > 0 {
 			if err := readTexts(more[:min(moreTexts, len(more))]); err != nil {
 				return nil, nil, err
@@ -732,15 +777,12 @@ func (e *Engine) docCandidates(ctx context.Context, req SearchRequest, idx *data
 	best := map[string]*candidate{} // by document: the chunk with the most of the search text
 	for id := range texts {
 		c := byID[id]
-		c.tier = q.titleTier(c.hit.title)
+		c.tier = q.tier(c)
 		if c.terms == 0 && c.tier == tierRelated {
 			continue // passed by mistake: none of the words is in it
 		}
 		c.keyword = bm25Counts(c.counts, int(c.hit.length), q.terms, res.avgLen)
 		c.coverage = q.coverage(c.terms)
-		if c.tier == tierRelated && enough(c.coverage) {
-			c.tier = tierTextWords
-		}
 		if b := best[c.DocID]; b == nil || byWords(c, b) < 0 {
 			best[c.DocID] = c
 		}

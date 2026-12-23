@@ -1,8 +1,10 @@
 # PandaWiki on 阿里云 ACK（OSS + MySQL + 外部 Redis）部署手册
 
-目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.meiquc.cn`。用户上传的文件存阿里云 OSS（私有桶），业务数据、文档分片和向量都存公司现有的 MySQL（只用自己的库），缓存复用公司现有的 Redis。检索用本仓库内置的检索组件（第 14 节），不再部署闭源的 raglite、Qdrant 和集群内 PostgreSQL。**整套清单没有 PVC，不需要云盘**。集群内 Redis（第 13 节）是可选的 kustomize component，默认不启用。
+目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.example.com`。用户上传的文件存阿里云 OSS（私有桶），业务数据、文档分片和向量都存公司现有的 MySQL（只用自己的库），缓存复用公司现有的 Redis。检索用本仓库内置的检索组件（第 14 节），不再部署闭源的 raglite、Qdrant 和集群内 PostgreSQL。**整套清单没有 PVC，不需要云盘**。集群内 Redis（第 13 节）是可选的 kustomize component，默认不启用。
 
 本目录是 Kustomize 清单，直接用 `kubectl apply -k deploy/ack` 部署。所有 `CHANGE_ME` 都要替换。
+
+> 本文里的 `*.example.com`、`192.0.2.*`、`198.51.100.*` 都是示例，照着做时换成自己的域名和地址。清单里有几处不是 `CHANGE_ME`、而是维护者自己环境的值，部署前同样要改成自己的：`ingress.yaml` 的两个域名（`host` 和 `tls.hosts`）、`configmap.yaml` 的 `TRUSTED_PROXY_CIDRS` 和 `WECOM_ADMIN_CONSOLE_URL`、`networkpolicy.yaml` 的 ALB 网段（两个 `ipBlock`）。
 
 > 不要把真实密钥提交进仓库。`secret.yaml` 已加入 `.gitignore`。
 
@@ -31,7 +33,7 @@ Service 名字为什么不能改：官方 app 镜像里写死了 `TARGET=http://
 流量路径：
 
 ```
-用户 ─HTTPS─> ALB(*.meiquc.cn 证书) ─HTTP─> panda-wiki-caddy:80（api Pod 里的 Caddy）
+用户 ─HTTPS─> ALB(*.example.com 证书) ─HTTP─> panda-wiki-caddy:80（api Pod 里的 Caddy）
    ├─ /share/*、/mcp、/sitemap.xml ... ─> api (127.0.0.1:8000)
    ├─ /static-file/*                   ─> api ─(预签名 URL，VPC 内网)─> OSS 私有桶
    └─ 其余                             ─> panda-wiki-app:3010
@@ -87,7 +89,7 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - 归属检查：PandaWiki 第一次初始化时，先在库里建一张 `pandawiki_owner` 表作为归属标记，表注释里带一个固定的标识串（和建表一起原子生效）。以后每次启动都先看这个标记：
      - 有标记就继续；
      - 没有标记，只有**完全空**的库（没有任何表、视图、存储过程）才允许初始化；
-     - 库里有别的表，或者有一张同名的 `pandawiki_owner` 但注释不对，一律拒绝启动。所以 DSN 写错、指到美测等业务库时，业务库一个字节都不会被改。
+     - 库里有别的表，或者有一张同名的 `pandawiki_owner` 但注释不对，一律拒绝启动。所以 DSN 写错、指到其他业务库时，业务库一个字节都不会被改。
    - 标记是第一张建出来的表，所以首次初始化中途失败（比如等锁超时）后，下次启动仍能接着跑。**不要删 `pandawiki_owner`。**
 5. **表结构**：启动时自动执行 `backend/store/pg/migration_mysql/` 里的迁移，只在 `pandawiki` 库里建 PandaWiki 自己的表，不重建已有的表。
    - 多个进程同时启动时用 `GET_LOCK` 串行执行，后来的进程最多等 300 秒。迁移用单独的连接，读超时比等锁时间长，不受业务查询超时的限制。
@@ -159,9 +161,9 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 **必做的安全步骤**（不做的话部署会失败，或者后台有被撞库、客户端地址被伪造的风险）：
 
 1. **后台管理员强密码**：后台（admin）**对公网开放**，默认不限制来源 IP（第 6 节）。Secret 里的 `ADMIN_PASSWORD` 必须是长随机密码（`openssl rand -base64 24`），不要用任何能猜到的密码；之后在后台新建的管理员账号同样要用强密码。
-2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio 只对 crawler 开放，nats 只对 api/consumer/crawler 开放，可选的 redis 只对 api/consumer 开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条）。ALB 的来源网段已按运维核实的 vSwitch（`172.19.64.0/20`、`172.19.128.0/20`）写好。
+2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio 只对 crawler 开放，nats 只对 api/consumer/crawler 开放，可选的 redis 只对 api/consumer 开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条）。ALB 的来源网段要改成自己的 ALB 所在的 vSwitch（例如 `192.0.2.0/24`、`198.51.100.0/24`）。
 3. **NodePort 不能对公网放行**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 是 NodePort，节点上的端口（30000–32767）任何能连到节点的人都能直接访问、绕过 ALB。在 ACK 节点的**安全组**里，NodePort 端口范围只允许 **ALB 所在 vSwitch 网段**访问，不要放行 `0.0.0.0/0`，也不要放行办公网或其他 VPC 网段。否则外部可以不经过 ALB 直接打到后台（绕过 ALB 的 TLS 和访问控制）。它伪造的 `X-Forwarded-For` 不起作用（只有 ALB 的地址是可信代理），但这个口子仍然要关。
-4. **`TRUSTED_PROXY_CIDRS`**（configmap）：**只填 ALB 的内网地址**，现在是 `172.19.66.29,172.19.66.30,172.19.136.27,172.19.136.28`（已写在 configmap）。Caddy 和 admin nginx 都和 api 在同一个 Pod，经回环地址转发，回环始终可信，所以**不需要、也不要**填 Pod 网段（`10.86.0.0/16`）或节点所在的 vSwitch：填了之后集群里任何 Pod、任何节点都能伪造客户端地址。前台程序（`panda-wiki-app`）转来的请求也不靠地址信任，靠 Caddy 加的标记（`PROXY_MARK_ENABLED`，configmap 里已经开启，第 6 节）。为什么这样取值见第 6 节「真实地址不能伪造」。
+4. **`TRUSTED_PROXY_CIDRS`**（configmap）：**只填 ALB 的内网地址**，例如 `192.0.2.11,192.0.2.12,198.51.100.11,198.51.100.12`（在 ALB 控制台看自己的，configmap 里现有的值要改掉）。Caddy 和 admin nginx 都和 api 在同一个 Pod，经回环地址转发，回环始终可信，所以**不需要、也不要**填 Pod 网段或节点所在的 vSwitch：填了之后集群里任何 Pod、任何节点都能伪造客户端地址。前台程序（`panda-wiki-app`）转来的请求也不靠地址信任，靠 Caddy 加的标记（`PROXY_MARK_ENABLED`，configmap 里已经开启，第 6 节）。为什么这样取值见第 6 节「真实地址不能伪造」。
    - `DB_DRIVER=mysql`（也就是本部署）下留空时 **api 拒绝启动**；格式写错同样启动失败。
    - **ALB 的地址会变**（扩容、重建）。在 ALB 控制台看到地址变了，要同时改这里和每个知识库「访问设置」里的可信代理，然后重启 api。漏改时 api 每 10 分钟最多打一条告警 `request came through a proxy but its client address is private`，这时所有用户会共用 ALB 的地址计数（登录不会被锁，见第 6 节；前台问答限流会被大家共享）。告警里的 `proxy_mark` 帮助判断原因：
      - `valid`：`x_forwarded_for` 里有访客地址时，是这里的 ALB 地址没填全，把里面那个没列出的内网地址加上；只有一个 ALB 地址时，是知识库的可信代理没填（或没填全）；
@@ -175,7 +177,7 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 
 ## 6. 初始化（后台）
 
-1. 打开 `https://wiki-admin.meiquc.cn`（以 Ingress 里实际配置的域名为准），用 `admin` 和 Secret 里的 `ADMIN_PASSWORD` 登录。
+1. 打开 `https://wiki-admin.example.com`（以 Ingress 里实际配置的域名为准），用 `admin` 和 Secret 里的 `ADMIN_PASSWORD` 登录。
 
    **后台对公网开放**（老板的决定）：`ingress.yaml` 默认不再带来源 IP 白名单，任何人都能打开后台登录页。安全靠：
    - **强密码**（第 5 节必做第 1 条）。这是唯一不能省的一条。
@@ -230,15 +232,15 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
    - **可选的来源 IP 白名单**：要限制到办公网/VPN 出口，在 `ingress.yaml` 里打开注释掉的 `alb.ingress.kubernetes.io/conditions.panda-wiki-nginx`（`SourceIp`），或者用 ALB 访问控制（ACL）。
    - 也可以只用企业微信登录后台（第 12 节），把 `admin` 密码保管好仅作应急。
 2. 新建知识库，在「访问设置」里：
-   - 域名：`wiki.meiquc.cn`
+   - 域名：`wiki.example.com`
    - HTTP 端口：**80**（Caddy 在 Pod 里监听这个端口，`panda-wiki-caddy` Service 指向 80）
    - HTTPS：**不要开**（TLS 在 ALB 终止）
-   - 可信代理（trusted proxies）：填 ALB 的地址 `172.19.66.29/32`、`172.19.66.30/32`、`172.19.136.27/32`、`172.19.136.28/32`（和 `TRUSTED_PROXY_CIDRS` 一致；`panda-wiki-caddy` 是 `externalTrafficPolicy: Local`，Caddy 看到的来源就是 ALB）。不填的话 Caddy 会丢掉 ALB 追加的客户端地址，前台访客全部显示成 ALB 的地址、共用一个问答限流，api 日志会出现上面那条告警。不要填整个 VPC 网段。
-3. 保存后 api 会把站点配置推给 Caddy。访问 `https://wiki.meiquc.cn` 验证。
+   - 可信代理（trusted proxies）：填 ALB 的地址，例如 `192.0.2.11/32`、`192.0.2.12/32`、`198.51.100.11/32`、`198.51.100.12/32`（和 `TRUSTED_PROXY_CIDRS` 一致；`panda-wiki-caddy` 是 `externalTrafficPolicy: Local`，Caddy 看到的来源就是 ALB）。不填的话 Caddy 会丢掉 ALB 追加的客户端地址，前台访客全部显示成 ALB 的地址、共用一个问答限流，api 日志会出现上面那条告警。不要填整个 VPC 网段。
+3. 保存后 api 会把站点配置推给 Caddy。访问 `https://wiki.example.com` 验证。
 4. 后台模型配置：按需配置大模型和向量模型。
 5. 再建知识库（本 fork 去掉了开源版「最多 1 个知识库、每个知识库最多 300 篇文档、最多 1 个管理员」的限制）：每个知识库用**不同的域名**、端口同样填 80、同样不开 HTTPS。Caddy 在 :80 上按 Host 分流，第一个知识库同时兜底未匹配的 Host。新域名还要：
    - 在 `ingress.yaml` 的 `panda-wiki` Ingress 里加一条同样指向 `panda-wiki-caddy:80` 的 `host` 规则，并加进 `tls.hosts`（文件里有注释掉的示例）；
-   - 解析到 ALB；证书要覆盖这个域名（`*.meiquc.cn` 只覆盖一级子域名）。
+   - 解析到 ALB；证书要覆盖这个域名（`*.example.com` 只覆盖一级子域名）。
    同一个域名+端口只能给一个知识库，重复会提示「端口或域名已被其他知识库占用」。
 
 ## 7. 验收清单（含 OSS 实测）
@@ -247,7 +249,7 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 |---|---|---|
 | 1 | 后台编辑文档，插入一张图片并保存 | 上传成功，图片在编辑器里能显示 |
 | 2 | OSS 控制台看桶 | 有 `<kb_id>/<uuid>.png` 对象；桶的读写权限仍然是「私有」 |
-| 3 | `curl -I https://wiki.meiquc.cn/static-file/<kb_id>/<uuid>.png` | `200`，`Content-Type: image/png`；没有 `x-oss-*` 响应头 |
+| 3 | `curl -I https://wiki.example.com/static-file/<kb_id>/<uuid>.png` | `200`，`Content-Type: image/png`；没有 `x-oss-*` 响应头 |
 | 4 | 不带签名直接访问 OSS 对象 URL | `403`（桶是私有的） |
 | 5 | 前台打开文档 | 图片正常显示 |
 | 6 | 上传一个 **大于 16MiB**（建议 50MB）的附件，然后下载 | 成功（走 OSS 分片上传）。如果上传失败且 api 日志里是 OSS 拒绝 `x-amz-checksum-*` 一类的错误，把 configmap 的 `S3_SEND_CONTENT_MD5` 改成 `"true"`，重启 api 后再试（这个开关已在本地 MinIO 上验证过分片上传） |
@@ -258,8 +260,8 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | 11 | 后台配好向量模型，发布一篇文档 | 文档状态从「学习中」变成「成功」；`rag_chunks` 里有这篇文档的分片 |
 | 12 | 前台 AI 问答问这篇文档里的内容；再把文档设成只对某个权限组可见，用组外的访客问同样的问题 | 第一次能引用到这篇文档；第二次引用不到 |
 | 13 | 连续发布几篇文档后马上 `kubectl -n panda-wiki delete pod -l app=panda-wiki-nats`，再 `rollout restart deploy/panda-wiki-consumer` | consumer 日志有 `re-enqueued unfinished documents`，这几篇最终都是「成功」 |
-| 14 | **真实地址（外部）**：在办公网以外（例如手机流量）打开后台登录页，故意输错一次密码；同时在 <https://ip.sb> 之类的网站看自己的公网地址。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep 'login failed'` | 日志里 `ip=` 是刚才看到的公网地址，不是 `172.19.*`、`10.86.*` 或 `127.0.0.1`。再带一个伪造头试一次：`curl -s https://wiki-admin.meiquc.cn/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4' -d '{"account":"nobody","password":"x"}'`，日志里仍然是真实公网地址，不是 `1.2.3.4`。前台见第 17 条 |
-| 15 | **伪造无效（集群内）**：`kubectl -n panda-wiki run xff-test --rm -i --restart=Never --image=curlimages/curl -- curl -s http://panda-wiki-api:8000/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4, 172.19.66.29' -d '{"account":"nobody","password":"x"}'`（镜像拉不到时换成 ACR 里任意带 curl 的镜像） | api 日志里这次的 `ip=` 是 xff-test 这个 Pod 的地址（`10.86.*`），不是 `1.2.3.4`；冒充 ALB 地址也没用。测完 Pod 会自动删除 |
+| 14 | **真实地址（外部）**：在办公网以外（例如手机流量）打开后台登录页，故意输错一次密码；同时在 <https://ip.sb> 之类的网站看自己的公网地址。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep 'login failed'` | 日志里 `ip=` 是刚才看到的公网地址，不是 ALB 或 Pod 的内网地址，也不是 `127.0.0.1`。再带一个伪造头试一次：`curl -s https://wiki-admin.example.com/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4' -d '{"account":"nobody","password":"x"}'`，日志里仍然是真实公网地址，不是 `1.2.3.4`。前台见第 17 条 |
+| 15 | **伪造无效（集群内）**：`kubectl -n panda-wiki run xff-test --rm -i --restart=Never --image=curlimages/curl -- curl -s http://panda-wiki-api:8000/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4, 192.0.2.11' -d '{"account":"nobody","password":"x"}'`（`192.0.2.11` 换成自己的一个 ALB 地址；镜像拉不到时换成 ACR 里任意带 curl 的镜像） | api 日志里这次的 `ip=` 是 xff-test 这个 Pod 的地址，不是 `1.2.3.4`；冒充 ALB 地址也没用。测完 Pod 会自动删除 |
 | 16 | ALB 控制台看 `panda-wiki-caddy`、`panda-wiki-nginx` 对应的服务器组 | 只有 api Pod 所在节点健康；`kubectl delete pod -l app=panda-wiki-api` 让 Pod 换节点后服务器组跟着变，站点恢复访问 |
 | 17 | **真实地址（经过前台程序）**：在办公网以外用浏览器打开知识库的一个页面，再执行 `curl -s -o /dev/null 'https://<知识库域名>/share/v1/app/web/info?probe=1' -H 'X-Forwarded-For: 1.2.3.4' -H 'X-Pw-Proxy-Mark: guess'`，和 `curl -s -o /dev/null -w '%{http_code}\n' 'https://<知识库域名>/_next/data/x/share/v1/app/web/info.json?probe=4'`。集群内用第 15 条的方法起一个 Pod，带 `-H 'X-Forwarded-For: 1.2.3.4, 172.19.66.29' -H 'X-Pw-Proxy-Mark: guess' -H 'X-KB-ID: <知识库ID>'` 访问 `http://panda-wiki-api:8000/share/v1/app/web/info?probe=2` 和 `http://panda-wiki-app:3010/share/v1/app/web/info?probe=3`。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep -E 'stat/page\|probe='`，再看后台「统计」里的访客地区 | `stat/page` 和 `probe=1` 的 `remote_ip` 是自己的公网地址，不是 `10.86.*`、`172.19.*` 或 `1.2.3.4`；新的访问在统计里有地区，不是「保留地址」。`probe=2` 是测试 Pod 的地址，`probe=3` 是前台 Pod 的地址。`probe=4` 返回 404。除了集群内这两条自己造的请求，不再出现 `its client address is private` 告警。`rollout restart deploy/panda-wiki-api` 之后再试一次 `probe=1`，结果相同。用官方前台镜像时再执行 `kubectl -n panda-wiki exec deploy/panda-wiki-app -- grep sentry.baizhi.cloud /etc/hosts`，应该是 `127.0.0.1`（第 6 节「标记」） |
 
@@ -388,8 +390,8 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 1. **建应用**：「应用管理 → 自建 → 创建应用」，名称例如「知识库」。**可见范围**选所有需要登录的人（不在可见范围内的人登录会失败）。
 2. **记下三个值**：应用详情页的 **AgentId** 和 **Secret**（Secret 要点「查看」，发到管理员的企业微信里），以及「我的企业 → 企业信息」最下面的 **企业ID**（corpid，`ww` 开头）。
-3. **可信域名**：应用详情页「网页授权及JS-SDK → 设置可信域名」，填 `wiki.meiquc.cn`。页面会让你下载一个 `WW_verify_xxxx.txt`：先把**文件名**和**文件内容**填进 `configmap.yaml` 里 `panda-wiki-wecom` 的 `WECOM_DOMAIN_VERIFY_FILE` / `WECOM_DOMAIN_VERIFY_CONTENT`，按 12.2 部署后，确认 `https://wiki.meiquc.cn/WW_verify_xxxx.txt` 能打开，再点「确定」完成验证。
-4. **授权回调域**：应用详情页「企业微信授权登录 → Web 网页」，授权回调域填 `wiki.meiquc.cn`。
+3. **可信域名**：应用详情页「网页授权及JS-SDK → 设置可信域名」，填 `wiki.example.com`。页面会让你下载一个 `WW_verify_xxxx.txt`：先把**文件名**和**文件内容**填进 `configmap.yaml` 里 `panda-wiki-wecom` 的 `WECOM_DOMAIN_VERIFY_FILE` / `WECOM_DOMAIN_VERIFY_CONTENT`，按 12.2 部署后，确认 `https://wiki.example.com/WW_verify_xxxx.txt` 能打开，再点「确定」完成验证。
+4. **授权回调域**：应用详情页「企业微信授权登录 → Web 网页」，授权回调域填 `wiki.example.com`。
 5. **企业可信 IP**：应用详情页「企业可信IP」，填 ACK 集群访问公网用的 NAT 网关 EIP。不填的话，调用企业微信接口会报 `60020`，登录失败。
 
 ### 12.2 把配置放进集群
@@ -401,7 +403,7 @@ kubectl apply -f deploy/ack/secret.yaml
 
 # 2) 非敏感配置：deploy/ack/configmap.yaml 里的 panda-wiki-wecom
 #    WECOM_CORP_ID=<企业ID>  WECOM_AGENT_ID=<AgentId>
-#    WECOM_CALLBACK_BASE_URL=https://wiki.meiquc.cn（默认留空；和上面两项、Secret 一起填）
+#    WECOM_CALLBACK_BASE_URL=https://wiki.example.com（默认留空；和上面两项、Secret 一起填）
 #    WECOM_ADMIN_USERIDS=<能登录后台的人的 userid，逗号分隔>
 #    （可选）WECOM_ALLOWED_USERIDS / WECOM_ALLOWED_DEPARTMENTS
 kubectl apply -k deploy/ack
@@ -420,8 +422,8 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
 | `WECOM_CORP_ID` | 企业ID（`ww...`）。留空就是不启用企业微信登录 |
 | `WECOM_AGENT_ID` | 自建应用 AgentId |
 | `WECOM_SECRET` | 自建应用 Secret，**只放在 Secret 里** |
-| `WECOM_CALLBACK_BASE_URL` | 默认留空。启用时填 `https://wiki.meiquc.cn`，必须和可信域名、授权回调域一致；和 `WECOM_CORP_ID`、`WECOM_AGENT_ID`、`WECOM_SECRET` 一起填 |
-| `WECOM_ADMIN_CONSOLE_URL` | 管理后台地址，例如 `https://wiki-admin.meiquc.cn`。后台登录完成后跳回这里 |
+| `WECOM_CALLBACK_BASE_URL` | 默认留空。启用时填 `https://wiki.example.com`，必须和可信域名、授权回调域一致；和 `WECOM_CORP_ID`、`WECOM_AGENT_ID`、`WECOM_SECRET` 一起填 |
+| `WECOM_ADMIN_CONSOLE_URL` | 管理后台地址，例如 `https://wiki-admin.example.com`。后台登录完成后跳回这里 |
 | `WECOM_ADMIN_USERIDS` | **谁是管理员**：能用企业微信登录后台的成员 userid（通讯录成员详情里的「账号」，不区分大小写），逗号分隔。留空时后台不显示企业微信登录 |
 | `WECOM_ALLOWED_USERIDS` | 前台白名单：允许访问知识库的 userid |
 | `WECOM_ALLOWED_DEPARTMENTS` | 前台白名单：允许访问知识库的部门 ID，**包含所有子部门** |

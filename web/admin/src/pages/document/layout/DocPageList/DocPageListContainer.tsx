@@ -1,5 +1,10 @@
 import { ITreeItem } from '@/api';
 import { type DragTreeHandle } from '@/components/Drag/DragTree';
+import {
+  forgetCheckedRows,
+  getSentRows,
+  onSentRowPatch,
+} from '@/components/Drag/DragTree/sentRows';
 import { postApiV1NodeRestudy } from '@/request/Node';
 import {
   ConstsNodeRagInfoStatus,
@@ -16,6 +21,7 @@ import { useDocTreeMenu } from './useDocTreeMenu';
 import {
   collectOpenFolderIds,
   findItemInTree,
+  putSentRows,
   removeDeep,
   reopenFolders,
 } from './utils';
@@ -48,6 +54,7 @@ const DocPageListContainer = ({
   const [key, setKey] = useState<string | null>(null);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [isBatch, setIsBatch] = useState(false);
+  const shownGroupsRef = useRef<DocPageListContainerProps['groups']>(null);
 
   const getOperationData = useCallback(
     (item: ITreeItem): DomainNodeListItemResp[] => {
@@ -135,6 +142,16 @@ const DocPageListContainer = ({
     handleFrontDoc,
   });
 
+  // 新建行有了真正的 id，就是建成了，重新加载列表。不在点“保存”的那一行里做：
+  // 等结果时可能已经离开又回到这个页面，或换了知识库，那时的 refresh 已经不对
+  useEffect(
+    () =>
+      onSentRowPatch((_, patch) => {
+        if (patch.id) refresh();
+      }),
+    [refresh],
+  );
+
   const updateLocalData = useCallback((newData: ITreeItem[]) => {
     setData([...newData]);
   }, []);
@@ -156,7 +173,10 @@ const DocPageListContainer = ({
     const next = openIds.size
       ? reopenFolders(collapsedAll, openIds)
       : collapsedAll;
-    setData(next);
+    // 列表是刚加载的，点过“刷新列表”或删除的新建行以列表为准；只是切换目录时列表还是旧的
+    if (shownGroupsRef.current !== groups) forgetCheckedRows();
+    shownGroupsRef.current = groups;
+    setData(putSentRows(next, getSentRows()));
     // 切换目录时清空全选数据
     setSelected([]);
     setOpraData([]);

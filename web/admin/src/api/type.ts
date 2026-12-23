@@ -206,6 +206,19 @@ export interface ITreeItem {
   status?: 0 | 1 | 2;
   permissions?: DomainNodePermissions;
   collapsed?: boolean;
+  /**
+   * A new row after "保存": what was typed, and whether the server has not
+   * answered yet (sending), said no (refused) or never answered (unknown: it
+   * may exist). Kept with the tree, not in the drawn row: that one is drawn
+   * anew when its folder is closed and opened or it was scrolled out of view.
+   */
+  creating?: {
+    state: 'sending' | 'refused' | 'unknown';
+    name: string;
+    emoji?: string;
+    /** the next list that is loaded replaces the row (checkSentRows) */
+    checking?: boolean;
+  };
 }
 
 export interface NodeReleaseItem {

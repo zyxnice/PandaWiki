@@ -8859,6 +8859,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "node_name": {
+                    "description": "文档标题；文档已删除或不存在、没有标题时是说明文字",
                     "type": "string"
                 },
                 "scene": {

@@ -71,7 +71,7 @@ export const checkValidateTree = (
 export const updateTree = (
   tree: TreeItems<ITreeItem>,
   id: string,
-  updateData: ITreeItem,
+  updateData: Partial<ITreeItem>,
 ) => {
   // 创建一个 Map 来存储所有节点的引用
   const nodeMap = new Map<string, ITreeItem>();

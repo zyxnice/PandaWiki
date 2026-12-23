@@ -191,6 +191,7 @@ w.deptSync = (async () => {
   find('保存', 'button').click();
   await sleep(500);
   const saved = state();
+  const off = el.innerText;
   toggle()?.click();
   await sleep(400);
   find('确认', '[role=dialog] button').click();
@@ -208,5 +209,5 @@ w.deptSync = (async () => {
     message: '同步中断（服务重启）',
     finished_at: null,
   });
-  return { error, chosen, saved, interrupted, succeeds, stops };
+  return { error, chosen, saved, off, interrupted, succeeds, stops };
 })();

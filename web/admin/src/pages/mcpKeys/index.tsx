@@ -380,7 +380,7 @@ const McpKeys = () => {
       reload();
     });
   };
-  const [submitting, onSubmit] = useSubmitOnce(submit);
+  const [submitting, onSubmit] = useSubmitOnce(submit, createOpen);
 
   const revoke = (t: MCPTokenItem, inKB: boolean) => {
     Modal.confirm({

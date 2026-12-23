@@ -239,7 +239,7 @@ const UserGroupModal = ({
       });
     }
   });
-  const [submitting, onSubmit] = useSubmitOnce(submit);
+  const [submitting, onSubmit] = useSubmitOnce(submit, open);
 
   useEffect(() => {
     if (type === 'edit' && data) {

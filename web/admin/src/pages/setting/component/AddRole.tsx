@@ -217,7 +217,7 @@ const AddRole = ({
       message.success('添加成功');
     });
   };
-  const [submitting, onSubmit] = useSubmitOnce(submit);
+  const [submitting, onSubmit] = useSubmitOnce(submit, open);
 
   useEffect(() => {
     if (open) {

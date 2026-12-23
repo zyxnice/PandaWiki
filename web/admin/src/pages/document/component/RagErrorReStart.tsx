@@ -91,7 +91,7 @@ const RagErrorReStart = ({
       );
     }
   };
-  const [submitting, onSubmit] = useSubmitOnce(submit);
+  const [submitting, onSubmit] = useSubmitOnce(submit, open);
 
   useEffect(() => {
     if (open) {

@@ -481,7 +481,9 @@ const CardFeedback = ({ kb }: CardCommentProps) => {
       {isFeatureImplemented('documentFeedback') && (
         <DocumentFeedback data={info} refresh={getInfo} />
       )}
-      <DocumentContribution data={info} refresh={getInfo} />
+      {isFeatureImplemented('contribute') && (
+        <DocumentContribution data={info} refresh={getInfo} />
+      )}
     </Box>
   );
 };

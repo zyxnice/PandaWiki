@@ -2,8 +2,17 @@
 // like a system administrator, with the settings on that show more fields,
 // and collects every text and hint on the way.
 import App from '@/App';
+import VersionMask from '@/components/VersionMask';
+import {
+  BUSINESS_VERSION_PERMISSION,
+  isFeatureImplemented,
+  PROFESSION_VERSION_PERMISSION,
+} from '@/constant/version';
+import { FormItem, SettingCardItem } from '@/pages/setting/component/Common';
 import router from '@/router';
 import store from '@/store';
+import { theme } from '@/themes';
+import { ThemeProvider } from '@ctzhian/ui';
 import { ErrorInfo, Component, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
@@ -140,6 +149,54 @@ const readable = () =>
     .filter(Boolean)
     .join('\n');
 
+/** what the page itself shows, next to the sidebar and below the header */
+const content = () => {
+  const el = [...document.querySelectorAll('div')].find(
+    it => getComputedStyle(it).marginLeft === '170px',
+  );
+  if (!el) throw new Error('no page next to the sidebar');
+  return el.innerText.trim();
+};
+
+/** cards of the settings by title, and whether there is anything below it */
+const cards = () =>
+  [...document.querySelectorAll('div')]
+    .filter(el => {
+      const { height, fontWeight, display } = getComputedStyle(el);
+      return height === '32px' && fontWeight === '700' && display === 'flex';
+    })
+    .map(el => ({
+      title: (el.firstElementChild as HTMLElement).innerText.trim(),
+      empty: !el.nextElementSibling?.childElementCount,
+    }));
+
+/** what the parts of a page show that need an edition nobody has here */
+const masked = async () => {
+  const el = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(el);
+  root.render(
+    <Provider store={store}>
+      <ThemeProvider theme={theme} defaultMode='light' storageManager={null}>
+        <VersionMask>没有限制</VersionMask>
+        <VersionMask permission={PROFESSION_VERSION_PERMISSION}>
+          内容
+        </VersionMask>
+        <FormItem label='一项设置' permission={BUSINESS_VERSION_PERMISSION}>
+          内容
+        </FormItem>
+        <SettingCardItem title='卡片' permission={BUSINESS_VERSION_PERMISSION}>
+          内容
+        </SettingCardItem>
+      </ThemeProvider>
+    </Provider>,
+  );
+  await sleep(200);
+  const text = el.innerText.trim();
+  root.unmount();
+  el.remove();
+  return text;
+};
+
 const clickText = async (text: string) => {
   const all = [
     ...document.querySelectorAll<HTMLElement>(
@@ -178,6 +235,7 @@ const walk = async () => {
   );
   await sleep(1500);
   const pages: Record<string, string> = {};
+  const settingCards: ReturnType<typeof cards> = [];
   const settings = [
     'portal-website',
     'robot',
@@ -210,8 +268,22 @@ const walk = async () => {
       for (const el of [...document.querySelectorAll('button')])
         if (el.innerText.trim() === '展开') el.click();
       await sleep(300);
+      settingCards.push(...cards());
       pages[path] += readable() + (await openSelects());
     }
+  }
+
+  // every entry of the sidebar, and what is there
+  navigate('/release');
+  await sleep(500);
+  const menu: Record<string, string> = {};
+  const entries = [
+    ...document.querySelectorAll<HTMLElement>('a:has(> button)'),
+  ].map(a => [a.innerText.trim(), a.getAttribute('href')!]);
+  for (const [label, path] of entries) {
+    navigate(path);
+    await sleep(700);
+    menu[label] = content();
   }
 
   // dialogs behind the pages
@@ -251,6 +323,13 @@ const walk = async () => {
   pages['dialog: about'] = readable();
   return {
     pages,
+    menu,
+    cards: settingCards,
+    masked: await masked(),
+    implemented: {
+      contribute: isFeatureImplemented('contribute'),
+      apiCall: isFeatureImplemented('apiCall'),
+    },
     about: about.innerText,
     requests: [...new Set(requests)],
     errors,

@@ -90,7 +90,7 @@ const MemberAdd = ({ refresh }: { refresh: () => void }) => {
       }
     }
   });
-  const [submitting, onSubmit] = useSubmitOnce(submit);
+  const [submitting, onSubmit] = useSubmitOnce(submit, addMember);
 
   // three member permissions: implemented by this repository (see
   // IMPLEMENTED_FEATURES), not tied to the license edition

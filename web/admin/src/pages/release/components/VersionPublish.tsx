@@ -130,7 +130,7 @@ const VersionPublish = ({
       );
     }
   });
-  const [submitting, onSubmit] = useSubmitOnce(submit);
+  const [submitting, onSubmit] = useSubmitOnce(submit, open);
 
   useEffect(() => {
     const curTime = dayjs();

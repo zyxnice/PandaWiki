@@ -35,6 +35,8 @@ export const MENUS = [
   },
   {
     label: '贡献',
+    // without it the page has nothing to show
+    feature: 'contribute' as const,
     value: '/contribution',
     pathname: 'contribution',
     icon: IconGongxian,
@@ -115,11 +117,20 @@ export const isMenuPath = (menu: (typeof MENUS)[number], pathname: string) =>
   menu.value === '/' ? pathname === '/' : pathname.startsWith(menu.value);
 
 /**
+ * isMenuShown: whether a member with perm on the current knowledge base has
+ * the menu. One with a feature waits until that is in IMPLEMENTED_FEATURES.
+ */
+export const isMenuShown = (menu: (typeof MENUS)[number], perm?: string) =>
+  (!menu.feature || isFeatureImplemented(menu.feature)) &&
+  !!perm &&
+  menu.perms.includes(perm as never);
+
+/**
  * pathAllowedFor: whether a member with perm on the current knowledge base
  * may open pathname. Pages outside the menus (none in this layout) are not
  * restricted here.
  */
 export const pathAllowedFor = (pathname: string, perm?: string) => {
   const menu = MENUS.find(it => isMenuPath(it, pathname));
-  return !menu || (!!perm && menu.perms.includes(perm as never));
+  return !menu || isMenuShown(menu, perm);
 };

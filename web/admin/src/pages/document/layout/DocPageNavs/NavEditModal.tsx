@@ -63,7 +63,7 @@ const NavEditModal = ({
     }
   };
 
-  const [submitting, onOk] = useSubmitOnce(handleSubmit(submit));
+  const [submitting, onOk] = useSubmitOnce(handleSubmit(submit), open);
 
   return (
     <Modal

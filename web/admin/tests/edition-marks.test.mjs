@@ -147,6 +147,47 @@ test(
   },
 );
 
+test('pages: nothing leads to an empty page or card', { skip }, async () => {
+  const { menu, cards } = await walk();
+  assert.ok(Object.keys(menu).length >= 6, Object.keys(menu).join());
+  assert.deepEqual(
+    Object.keys(menu).filter(label => !menu[label]),
+    [],
+    'entries of the sidebar without a page',
+  );
+  assert.ok(cards.length >= 20, `${cards.length} cards`);
+  assert.deepEqual(
+    cards.filter(it => it.empty).map(it => it.title),
+    [],
+    'cards of the settings that are only a title',
+  );
+});
+
+test(
+  'pages: what is not implemented here has no entry',
+  {
+    skip,
+  },
+  async () => {
+    const { pages, menu, cards, masked, implemented } = await walk();
+    // the parts that hide it, whatever they are used for at the moment
+    assert.equal(masked, '没有限制');
+    // an entry comes with its feature in IMPLEMENTED_FEATURES
+    const titles = cards.map(it => it.title);
+    const { contribute, apiCall } = implemented;
+    assert.equal('贡献' in menu, contribute);
+    assert.equal(titles.includes('文档贡献'), contribute);
+    assert.equal(
+      titles.some(it => it.startsWith('问答机器人 API')),
+      apiCall,
+    );
+    assert.equal(
+      pages['/setting?tab=backend-info'].includes('API Token'),
+      apiCall,
+    );
+  },
+);
+
 test(
   'version: shown without a license request or anything to buy',
   {

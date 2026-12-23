@@ -329,6 +329,9 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
  * - documentFeedback：反馈设置里的“文档反馈”开关和反馈页的“文档反馈”。
  * - authGroupSync：认证设置里的“企业微信部门”（部门同步为访客用户组）。
  * - aiDisclaimer：反馈设置里的“免责声明”。
+ * - contribute：侧边栏的“贡献”和反馈设置里的“文档贡献”。还没有做完，不在清单里，
+ *   所以不显示；加进清单就会出现。机器人设置里的“问答机器人 API”同理，用的是上面
+ *   版本功能表里的 apiCall。
  * - githubLogin：认证方式里的 GitHub（钉钉、飞书、OAuth、CAS、LDAP 登录没有
  *   实现，不在这里，也不显示）。
  *
@@ -341,6 +344,7 @@ export type ForkFeature =
   | 'commentAudit'
   | 'documentFeedback'
   | 'aiDisclaimer'
+  | 'contribute'
   | 'githubLogin';
 
 export const isFeatureImplemented = (

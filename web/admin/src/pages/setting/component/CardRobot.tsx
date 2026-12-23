@@ -1,3 +1,4 @@
+import { isFeatureImplemented } from '@/constant/version';
 import { DomainKnowledgeBaseDetail } from '@/request/types';
 import { Box } from '@mui/material';
 import CardRobotWebComponent from './CardRobot/WebComponent';
@@ -27,7 +28,7 @@ const CardRobot = ({
       }}
     >
       <CardRobotWebComponent kb={kb} />
-      <CardRobotApi kb={kb} url={url} />
+      {isFeatureImplemented('apiCall') && <CardRobotApi kb={kb} url={url} />}
       <CardRobotDing kb={kb} />
       <CardRobotWechatOfficeAccount kb={kb} url={url} />
       <CardRobotWecom kb={kb} url={url} />

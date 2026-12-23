@@ -503,6 +503,7 @@ const GroupModal = ({
       res.auths?.forEach(it => {
         arr.push({
           ...it,
+          key: `user-${it.id}`,
           type: 'user',
           name: it.username,
         });
@@ -510,6 +511,7 @@ const GroupModal = ({
       res.children?.forEach(it => {
         arr.push({
           ...it,
+          key: `group-${it.id}`,
           type: 'group',
         });
       });
@@ -531,7 +533,7 @@ const GroupModal = ({
         columns={columns}
         dataSource={groupList}
         showHeader={false}
-        rowKey='id'
+        rowKey='key'
         height={memberTableHeight(groupList.length, '400px')}
         size='small'
         sx={{

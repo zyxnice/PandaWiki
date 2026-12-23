@@ -77,7 +77,9 @@ const homeProxy = async (
       }
     }
 
-    // 页面上报
+    // 页面上报。预先加载（next/link 默认会做）的请求在这里分不出来：Next 去掉了
+    // 请求头里的 next-router-prefetch，会算成一次访问。所以站内链接都写
+    // prefetch={false}（tests/no-prefetch.test.mjs）
     const pages = Object.keys(StatPage);
     if (pages.includes(page) || pages.includes(id)) {
       postShareV1StatPage(

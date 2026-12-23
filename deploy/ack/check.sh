@@ -9,6 +9,20 @@ trap 'rm -rf "$work"' EXIT
 
 fail() { echo "FAIL [$1]: $2" >&2; exit 1; }
 
+# README, comments and this script show example values, never those of the
+# environment the manifests are filled in for
+awk '/^ *- host:/{print $3}' "$here/ingress.yaml" | sed -E 's/^[^.]+\.(.+\..+)$/\1/' > "$work/own"
+{ awk -F'"' '/^  TRUSTED_PROXY_CIDRS:/{print $2}' "$here/configmap.yaml" | tr ',' '\n'
+  grep -oE 'cidr: *[0-9.]+' "$here/networkpolicy.yaml" | sed 's/cidr: *//'
+} | awk -F. '{print; print $1"."$2".*"}' >> "$work/own"
+grep -vE '(^|\.)example\.(com|org|net)$|^(192\.0\.2|198\.51\.100|203\.0\.113)\.|^(192\.0|198\.51|203\.0)\.\*$|^0\.0\.' "$work/own" | sort -u > "$work/own.real" || true
+{ cat "$here/README.md" "$here/check.sh"
+  find "$here" -name '*.yaml' -exec grep -hoE '(^|[[:space:]])#.*' {} +
+} > "$work/prose"
+if [ -s "$work/own.real" ] && grep -nF -f "$work/own.real" "$work/prose" >&2; then
+  fail docs "README.md or a comment names a real host or address, use an example value"
+fi
+
 for variant in base redis; do
   dir="$work/$variant"
   cp -R "$here" "$dir"
@@ -32,7 +46,8 @@ for variant in base redis; do
   [ "$(grep -c 'proxy_set_header X-KB-ID "";' "$out")" = 2 ] || fail "$variant" "admin nginx must clear X-KB-ID on /share"
   tp=$(awk '/TRUSTED_PROXY_CIDRS:/{print $2}' "$out")
   [ -n "$tp" ] || fail "$variant" "TRUSTED_PROXY_CIDRS empty"
-  case "$tp" in *10.86.*|*/16*|*/20*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses: $tp";; esac
+  # single addresses only: a range would trust pods or nodes as well
+  case "${tp//\/32/}" in */*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses: $tp";; esac
   grep -q 'sentry.baizhi.cloud' "$out" || fail "$variant" "app hostAliases for sentry.baizhi.cloud missing"
   grep -q "REDIS_KEY_PREFIX: 'pandawiki:'" "$out" || fail "$variant" "REDIS_KEY_PREFIX is not pandawiki:"
   grep -q 'key: MYSQL_DSN' "$out" || fail "$variant" "MYSQL_DSN not wired into api/consumer"

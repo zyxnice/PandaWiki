@@ -34,33 +34,25 @@ export function contributeNotice(detail: ContributeDetail) {
     : '当前草稿和提交时依据的发布版本不同：原文可能在提交后改过，也可能提交前就有未发布的草稿。采纳会用提交的内容整篇覆盖当前草稿，请先对比。';
 }
 
-export type ContributeView = 'draft' | 'base' | 'content' | 'original';
+export type ContributeSide = 'draft' | 'base';
 
-export const CONTRIBUTE_VIEW_LABEL: Record<ContributeView, string> = {
-  draft: '与当前草稿对比',
-  base: '提交人的改动',
-  content: '提交的内容',
-  original: '当前草稿',
+export const CONTRIBUTE_SIDE_LABEL: Record<ContributeSide, string> = {
+  draft: '当前草稿',
+  base: '提交时的原文',
 };
 
 /**
- * What can be shown, the default first. A pending change is compared with
- * the current draft, which is what an approval replaces; the submitter's own
- * changes are shown separately when the document changed since, was
- * deleted, or the contribution has been handled (an approved one is in the
- * draft, so that comparison would be empty).
+ * What the submitted source is compared with, the default first; nothing
+ * for a new document. A pending change is compared with the current draft,
+ * which is what an approval replaces, and also with the original when the
+ * two differ. Once handled only the original says what was changed (an
+ * approved change is in the draft).
  */
-export function contributeViews(detail: ContributeDetail): ContributeView[] {
-  if (detail.type === 'add') return ['content'];
-  const hasBase = detail.base_content !== null;
-  if (!detail.original_node) return hasBase ? ['base', 'content'] : ['content'];
-  if (detail.status !== 'pending') {
-    return hasBase ? ['base', 'content', 'draft'] : ['content', 'draft'];
-  }
-  if (detail.conflict && hasBase) {
-    return ['draft', 'base', 'content', 'original'];
-  }
-  return ['draft', 'content', 'original'];
+export function contributeSides(detail: ContributeDetail): ContributeSide[] {
+  if (detail.type === 'add') return [];
+  const base: ContributeSide[] = detail.base_content === null ? [] : ['base'];
+  if (detail.status !== 'pending' || !detail.original_node) return base;
+  return detail.conflict ? ['draft', ...base] : ['draft'];
 }
 
 /** whether the reviewer can approve it at all */

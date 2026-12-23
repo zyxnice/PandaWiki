@@ -65,7 +65,7 @@ jobs:
       - name: Lint changed admin files
         working-directory: web/admin
         run: |
-          files="src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx src/App.tsx src/request/httpError.ts src/request/license.ts src/components/Sidebar/AuthTypeModal.tsx src/pages/document/editor/history/index.tsx src/components/VersionDiff/index.tsx src/components/VersionDiff/plainLinks.ts src/pages/contribution/index.tsx src/pages/contribution/ContributePreviewModal.tsx src/pages/contribution/DocModal.tsx src/request/contribute.ts src/utils/contribute.ts"
+          files="src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx src/App.tsx src/request/httpError.ts src/request/license.ts src/components/Sidebar/AuthTypeModal.tsx src/pages/document/editor/history/index.tsx src/components/VersionDiff/index.tsx src/pages/contribution/index.tsx src/pages/contribution/ContributePreviewModal.tsx src/pages/contribution/ContributePreview.tsx src/pages/contribution/SourceDiff.tsx src/pages/contribution/DocModal.tsx src/request/contribute.ts src/utils/contribute.ts src/utils/contributeSource.ts tests/pages/contribute-review.tsx"
           pnpm exec eslint $files
           pnpm exec prettier --check $files tests/*.mjs
 

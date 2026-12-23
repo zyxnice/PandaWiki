@@ -1,4 +1,3 @@
-import VersionDiff from '@/components/VersionDiff';
 import {
   auditContribute,
   getContributeDetail,
@@ -11,19 +10,23 @@ import { useAppSelector } from '@/store';
 import {
   AUDIT_REASON_MAX,
   canApprove,
-  CONTRIBUTE_VIEW_LABEL,
+  CONTRIBUTE_SIDE_LABEL,
   contributeNotice,
+  contributeSides,
   contributeTitle,
-  contributeViews,
   submitterName,
-  type ContributeView,
+  type ContributeSide,
 } from '@/utils/contribute';
+import { visible } from '@/utils/contributeSource';
+import { isMarkdown } from '@/utils/versionDiff';
 import { message, Modal } from '@ctzhian/ui';
 import { Box, Button, CircularProgress, Stack, TextField } from '@mui/material';
 import { IconWenjian } from '@panda-wiki/icons';
 import dayjs from 'dayjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import ContributePreview from './ContributePreview';
 import DocModal from './DocModal';
+import SourceDiff from './SourceDiff';
 
 interface ContributePreviewModalProps {
   open: boolean;
@@ -36,10 +39,13 @@ interface ContributePreviewModalProps {
 const formatTime = (value?: string | null) =>
   value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '';
 
+const sourceTitle = (title: string, contentType?: string) =>
+  `${title}（${isMarkdown(contentType) ? 'Markdown' : 'HTML'} 源代码）`;
+
 /**
- * 一条贡献的查看和审核。正文只通过 VersionDiff 显示（和历史版本、草稿记录
- * 相同），不直接插入页面；审核时不向正文里的链接指向的网站发请求，链接后面
- * 写出地址，流程图只显示源代码。
+ * 一条贡献的查看和审核。默认显示“原文对照”：旧内容和提交内容的源代码，只作为
+ * 文本显示。只有在这里显示过的内容才能采纳：采纳时带上它的版本，后端核对。
+ * “渲染预览”只供参考。
  */
 const ContributePreviewModal = ({
   open,
@@ -50,7 +56,10 @@ const ContributePreviewModal = ({
   const { kb_id = '' } = useAppSelector(state => state.config);
   const [detail, setDetail] = useState<ContributeDetail | null>(null);
   const [failed, setFailed] = useState(false);
-  const [view, setView] = useState<ContributeView>('draft');
+  const [preview, setPreview] = useState(false);
+  const [side, setSide] = useState<ContributeSide>();
+  // “原文对照”显示过的内容的版本
+  const [shownVersion, setShownVersion] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [docModalOpen, setDocModalOpen] = useState(false);
@@ -64,10 +73,12 @@ const ContributePreviewModal = ({
     if (!id || !kb_id) return;
     setFailed(false);
     setDetail(null);
+    setPreview(false);
+    setShownVersion('');
     try {
       const res = await getContributeDetail({ kb_id, id });
       setDetail(res);
-      setView(contributeViews(res)[0]);
+      setSide(contributeSides(res)[0]);
     } catch {
       setFailed(true);
     }
@@ -109,62 +120,40 @@ const ContributePreviewModal = ({
     }
   };
 
+  const onShown = useCallback(
+    () => setShownVersion(detail?.content_version ?? ''),
+    [detail],
+  );
+
   const approveChange = () =>
     audit(
       {
         status: 'approved',
+        content_version: shownVersion,
         base_version: detail?.original_node?.version,
         overwrite: !!detail?.conflict,
       },
       '已采纳，内容已写入草稿，发布后才会上线',
     );
 
-  const views = detail ? contributeViews(detail) : [];
   const notice = detail ? contributeNotice(detail) : '';
-  const original = detail?.original_node;
-
-  const renderContent = () => {
-    if (!detail) return null;
-    const contribution = {
-      newContent: detail.content,
-      newContentType: detail.meta.content_type,
-      newTitle: '提交的内容',
-    };
-    switch (view) {
-      case 'draft':
-        return (
-          <VersionDiff
-            {...contribution}
-            unreviewed
-            oldContent={original?.content ?? ''}
-            oldContentType={
-              original ? original.meta.content_type : detail.meta.content_type
-            }
-            oldTitle='当前草稿'
-          />
-        );
-      case 'base':
-        return (
-          <VersionDiff
-            {...contribution}
-            unreviewed
-            oldContent={detail.base_content ?? ''}
-            oldContentType={detail.meta.content_type}
-            oldTitle='提交时的原文'
-          />
-        );
-      case 'original':
-        return (
-          <VersionDiff
-            unreviewed
-            newContent={original?.content ?? ''}
-            newContentType={original?.meta.content_type}
-          />
-        );
-      default:
-        return <VersionDiff {...contribution} unreviewed />;
-    }
+  const sides = detail ? contributeSides(detail) : [];
+  const compared = {
+    draft: detail?.original_node?.content,
+    base: detail?.base_content ?? undefined,
   };
+  const old = side && compared[side];
+
+  const viewButton = (label: string, active: boolean, show: () => void) => (
+    <Button
+      key={label}
+      size='small'
+      variant={active ? 'contained' : 'outlined'}
+      onClick={show}
+    >
+      {label}
+    </Button>
+  );
 
   return (
     <>
@@ -203,7 +192,7 @@ const ContributePreviewModal = ({
                 <Button
                   size='small'
                   variant='contained'
-                  disabled={!canApprove(detail)}
+                  disabled={!canApprove(detail) || !shownVersion}
                   onClick={() =>
                     detail.type === 'add'
                       ? setDocModalOpen(true)
@@ -252,7 +241,7 @@ const ContributePreviewModal = ({
                 wordBreak: 'break-word',
               }}
             >
-              <Box>提交说明：{detail.reason || '-'}</Box>
+              <Box>提交说明：{visible(detail.reason) || '-'}</Box>
               {detail.type === 'add' && (
                 <Box>
                   提交人选择的目录：
@@ -290,38 +279,63 @@ const ContributePreviewModal = ({
               </Box>
             )}
 
-            {views.length > 1 && (
-              <Stack direction='row' gap={1}>
-                {views.map(item => (
-                  <Button
-                    key={item}
-                    size='small'
-                    variant={view === item ? 'contained' : 'outlined'}
-                    onClick={() => setView(item)}
-                  >
-                    {CONTRIBUTE_VIEW_LABEL[item]}
-                  </Button>
-                ))}
-              </Stack>
-            )}
-
             <Stack
               direction='row'
               alignItems='center'
               gap={1}
-              sx={{ fontSize: 24, fontWeight: 700 }}
+              sx={{ fontSize: 24, fontWeight: 700, wordBreak: 'break-word' }}
             >
-              {detail.meta.emoji || <IconWenjian />} {contributeTitle(detail)}
+              {detail.meta.emoji || <IconWenjian />}{' '}
+              {visible(contributeTitle(detail))}
+            </Stack>
+            <Stack direction='row' gap={1}>
+              {viewButton('原文对照', !preview, () => setPreview(false))}
+              {viewButton('渲染预览', preview, () => setPreview(true))}
+              {!preview && sides.length > 1 && (
+                <Stack direction='row' gap={1} sx={{ ml: 'auto' }}>
+                  {sides.map(it =>
+                    viewButton(
+                      `和${CONTRIBUTE_SIDE_LABEL[it]}对照`,
+                      side === it,
+                      () => setSide(it),
+                    ),
+                  )}
+                </Stack>
+              )}
             </Stack>
             {/* contain：正文里不管写了什么样式，都不能显示到这个框外面 */}
-            <Box
-              sx={{
-                overflow: 'auto',
-                maxHeight: 'calc(100vh - 460px)',
-                contain: 'paint',
-              }}
-            >
-              {renderContent()}
+            <Box sx={{ contain: 'paint' }}>
+              {preview ? (
+                <Box
+                  sx={{ overflow: 'auto', maxHeight: 'calc(100vh - 460px)' }}
+                >
+                  <ContributePreview
+                    content={detail.content}
+                    markdown={isMarkdown(detail.meta.content_type)}
+                  />
+                </Box>
+              ) : (
+                <SourceDiff
+                  old={
+                    side && old !== undefined
+                      ? {
+                          title: sourceTitle(
+                            CONTRIBUTE_SIDE_LABEL[side],
+                            side === 'draft'
+                              ? detail.original_node?.meta.content_type
+                              : detail.meta.content_type,
+                          ),
+                          content: old,
+                        }
+                      : undefined
+                  }
+                  now={{
+                    title: sourceTitle('提交的内容', detail.meta.content_type),
+                    content: detail.content,
+                  }}
+                  onShown={onShown}
+                />
+              )}
             </Box>
           </Stack>
         )}
@@ -378,7 +392,7 @@ const ContributePreviewModal = ({
         onClose={() => setDocModalOpen(false)}
         onOk={params =>
           audit(
-            { ...params, status: 'approved' },
+            { ...params, status: 'approved', content_version: shownVersion },
             '已采纳，已创建草稿文档，发布后才会上线',
           )
         }

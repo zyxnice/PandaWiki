@@ -1,7 +1,7 @@
 // Hand-written wrapper for the review of contributions (backend
 // handler/v1/contribute.go) with the fields the generated client
 // (pro/Contribute.ts) does not have: status filter, submitter, conflict,
-// base_version, overwrite and the reason of a rejection. The answer to an
+// content_version, base_version, overwrite and the reason of a rejection. The answer to an
 // approval of a draft that changed meanwhile (code 40009) goes to the
 // caller, without a toast; see isDraftConflict.
 import httpRequest, { ContentType } from './httpClient';
@@ -38,6 +38,8 @@ export type ContributeItem = {
 
 export type ContributeDetail = ContributeItem & {
   content: string;
+  /** version of the submitted title and body: send it back when approving */
+  content_version: string;
   /** the document's current draft; null for a new or a deleted document */
   original_node: {
     id: string;
@@ -88,6 +90,8 @@ export type ContributeAuditReq = {
   /** new document: folder, or the top level of nav_id when empty */
   parent_id?: string;
   nav_id?: string;
+  /** approval: content_version of the submission that was shown */
+  content_version?: string;
   /** change: original_node.version of the draft that was shown */
   base_version?: string;
   /** change: replace a draft that changed after the submission */

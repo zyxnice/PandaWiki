@@ -3,13 +3,10 @@
 // history page: Markdown is compared as text (ReactDiffViewer), HTML with
 // the editor's own diff (EditorDiff).
 import { Editor, EditorDiff, useTiptap } from '@ctzhian/tiptap';
-// the type of the showStructuredDiff command
-import type {} from '@ctzhian/tiptap/dist/extension/extension/StructuredDiff';
 import { Box } from '@mui/material';
-import { Component, useEffect, useMemo, type ReactNode } from 'react';
+import { Component, type ReactNode } from 'react';
 import ReactDiffViewer from 'react-diff-viewer';
 import { diffUnavailableReason, isMarkdown } from '@/utils/versionDiff';
-import { unreviewedExtensions } from './unreviewed';
 
 const noticeSx = {
   mb: 2,
@@ -26,7 +23,7 @@ const noticeSx = {
  * version neither empties the page nor hides its view and restore buttons.
  * Key it by the content: a new version starts without the error.
  */
-class FallbackToSource extends Component<
+export class FallbackToSource extends Component<
   { source: string; children: ReactNode },
   { error: string | null }
 > {
@@ -64,20 +61,17 @@ class FallbackToSource extends Component<
 const VersionContent = ({
   content,
   contentType,
-  unreviewed,
 }: {
   content: string;
   contentType?: string;
-  unreviewed?: boolean;
 }) => {
   const md = isMarkdown(contentType);
   // a new editor per version (the content type and the content are read
   // when the editor is created)
   const key = `${md ? 'md' : 'html'}:${content}`;
-  const Reader = unreviewed ? UnreviewedEditor : ReadOnlyEditor;
   return (
     <FallbackToSource key={key} source={content}>
-      <Reader content={content} markdown={md} />
+      <ReadOnlyEditor content={content} markdown={md} />
     </FallbackToSource>
   );
 };
@@ -107,37 +101,6 @@ const ReadOnlyEditor = ({
   return <Editor editor={editorRef.editor} />;
 };
 
-/**
- * Shows content nobody has reviewed yet, or compares it with oldHtml the way
- * EditorDiff does, without loading anything from the sites its links name
- * and without drawing its flowcharts.
- */
-const UnreviewedEditor = ({
-  content,
-  markdown = false,
-  oldHtml,
-}: {
-  content: string;
-  markdown?: boolean;
-  oldHtml?: string;
-}) => {
-  const baseUrl = window.__BASENAME__ || '';
-  const extensions = useMemo(() => unreviewedExtensions(baseUrl), [baseUrl]);
-  const { editor } = useTiptap({
-    content: content || '',
-    contentType: markdown ? 'markdown' : 'html',
-    editable: false,
-    baseUrl,
-    extensions,
-    immediatelyRender: true,
-  });
-  useEffect(() => {
-    if (!editor || oldHtml === undefined) return;
-    editor.commands.showStructuredDiff(oldHtml, content);
-  }, [editor, oldHtml, content]);
-  return <Editor editor={editor} />;
-};
-
 interface VersionDiffProps {
   /** the older side; without it only newContent is shown */
   oldContent?: string;
@@ -147,11 +110,6 @@ interface VersionDiffProps {
   /** column titles of the Markdown diff */
   oldTitle?: string;
   newTitle?: string;
-  /**
-   * for content from readers: links with their address and without the icon
-   * of the site they name, flowcharts as source code
-   */
-  unreviewed?: boolean;
 }
 
 /** Compares oldContent with newContent, or shows newContent alone. */
@@ -162,16 +120,10 @@ const VersionDiff = ({
   newContentType,
   oldTitle,
   newTitle,
-  unreviewed,
 }: VersionDiffProps) => {
-  const version = (
-    <VersionContent
-      content={newContent}
-      contentType={newContentType}
-      unreviewed={unreviewed}
-    />
-  );
-  if (oldContent === undefined) return version;
+  if (oldContent === undefined) {
+    return <VersionContent content={newContent} contentType={newContentType} />;
+  }
   const reason = diffUnavailableReason(
     oldContent,
     newContent,
@@ -184,7 +136,7 @@ const VersionDiff = ({
         <Box sx={noticeSx}>
           {reason}，下面只显示{newTitle || '这个版本'}
         </Box>
-        {version}
+        <VersionContent content={newContent} contentType={newContentType} />
       </>
     );
   }
@@ -202,15 +154,11 @@ const VersionDiff = ({
   }
   return (
     <FallbackToSource key={`${oldContent}\n${newContent}`} source={newContent}>
-      {unreviewed ? (
-        <UnreviewedEditor content={newContent} oldHtml={oldContent} />
-      ) : (
-        <EditorDiff
-          oldHtml={oldContent}
-          newHtml={newContent}
-          baseUrl={window.__BASENAME__ || ''}
-        />
-      )}
+      <EditorDiff
+        oldHtml={oldContent}
+        newHtml={newContent}
+        baseUrl={window.__BASENAME__ || ''}
+      />
     </FallbackToSource>
   );
 };

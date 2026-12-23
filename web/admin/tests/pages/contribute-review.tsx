@@ -5,6 +5,7 @@ import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 import type { ContributeDetail } from '@/request/contribute';
+import { newAddresses } from '@/utils/contributeSource';
 
 const memory = new Map<string, string>();
 Object.defineProperty(window, 'localStorage', {
@@ -54,6 +55,7 @@ const base: ContributeDetail = {
   audit_time: null,
   created_at: '2026-12-01T00:00:00Z',
   content: '<p>NEW_END</p>',
+  content_version: 'c-v1',
   original_node: {
     id: 'n1',
     name: '标题',
@@ -183,13 +185,8 @@ const active = () => {
         node_name: '',
       });
       const seen: Record<string, unknown> = {};
-      for (const view of [
-        '与当前草稿对比',
-        '提交人的改动',
-        '提交的内容',
-        '当前草稿',
-      ]) {
-        await click(view);
+      for (const view of ['', '和提交时的原文对照', '渲染预览']) {
+        if (view) await click(view);
         seen[view] = {
           shown: page.text().includes('TEXT_END'),
           active: active(),
@@ -199,9 +196,129 @@ const active = () => {
       await page.done();
     }
 
+    // the source, letter for letter: what a rendered page does not show
+    const hidden = {
+      html:
+        '<!-- COMMENT --><p title="TITLE" data-x="ATTR">a<b>b</b></p><details><summary>s</summary><p>FOLDED</p></details>' +
+        '<p><span data-tooltip="TOOLTIP">t</span> z\u200bw\u202ecod.exe\u00a0 \u3000end  </p>\r\n<p>' +
+        'LONG'.repeat(5000) +
+        'EOL</p><pre><code class="language-js NOTE">x</code></pre>',
+      md:
+        '[//]: # (COMMENT)\n\n[unused]: https://unused.example/x "DEFINITION"\n\n```js NOTE\nx\ty\n```\n' +
+        '[a](https://a.example "TITLE")\n<!-- c -->\n:::details\n:::detailsContent\nFOLDED\n:::\n:::\n' +
+        '\u2066x\u2069 \u{e0041}\u0007\ufeff\u00ad  \n\n\n' +
+        'LONG'.repeat(5000) +
+        'EOL\n',
+    };
+    const marked = (text: string) =>
+      [...text]
+        .map(c =>
+          '\u200b\u202e\u00a0\u3000\r\u2066\u2069\u{e0041}\u0007\ufeff\u00ad'.includes(
+            c,
+          )
+            ? `⟦U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟧`
+            : c,
+        )
+        .join('');
+    /** the text of one side, put together from its lines */
+    const column = (side: 'first' | 'last') =>
+      [...document.querySelectorAll('.source .row:not(.title)')]
+        .map(row => row[`${side}ElementChild`] as HTMLElement)
+        .filter(line => line.dataset.no)
+        .map(
+          (line, i) =>
+            (i && line.dataset.no !== '↳' ? '\n' : '') + line.textContent,
+        )
+        .join('');
+    const clipped = () =>
+      [...document.querySelectorAll('.source, .source .line')].filter(
+        el => el.scrollWidth > el.clientWidth || !el.clientHeight,
+      ).length;
+    out.source = {};
+    for (const [type, content] of Object.entries(hidden)) {
+      const old = content.replace('COMMENT', 'OLD');
+      for (const kind of ['edit', 'add']) {
+        const page = await show({
+          meta: { emoji: '', content_type: type },
+          content,
+          ...(kind === 'add'
+            ? { type: 'add', original_node: null, base_content: null }
+            : { original_node: { ...base.original_node!, content: old } }),
+        });
+        (out.source as Record<string, unknown>)[`${kind} ${type}`] = {
+          now: column('last') === marked(content),
+          old: kind === 'add' || column('first') === marked(old),
+          changed: [...document.querySelectorAll('.source mark')].map(
+            el => el.textContent,
+          ),
+          clipped: clipped(),
+          rows: document.querySelectorAll('.source .row').length,
+        };
+        await page.done();
+      }
+    }
+    // too long to compare: still all there, and in a reasonable time
+    const huge = 'line\n'.repeat(150_000) + 'HUGE_END';
+    let started = performance.now();
+    const long = await show({
+      meta: { emoji: '', content_type: 'md' },
+      content: huge,
+    });
+    out.huge = {
+      whole:
+        [...document.querySelectorAll('.source .line')].at(-1)?.textContent ===
+        huge,
+      ms: performance.now() - started,
+    };
+    await long.done();
+    started = performance.now();
+    newAddresses('', 'https://a.example/&amp;x '.repeat(40_000));
+    newAddresses('', 'https://a.example/'.repeat(55_000));
+    newAddresses('', '%2525&amp;'.repeat(100_000));
+    out.addressesMs = performance.now() - started;
+
+    // addresses of other sites, however they are written
+    const written: Record<string, string> = {
+      plain: '见 https://new.example/a 和 [x](http://two.example/b)。',
+      attribute: '<a href="https://new.example/a">x</a>',
+      entities: '<a href="&#104;ttps&colon;//new.example/a">x</a>',
+      'entities twice': '&amp;#104;ttps&amp;#58;//new.example/a',
+      percent: '[x](%68ttps%3A%2F%2Fnew.example/a)',
+      nested: 'https://old.example/?u=https%3A%2F%2Fnew.example%2Fa',
+      escapes: '[x](https\\://new\\.example/a)',
+      'no protocol': '<img src="//new.example/a">',
+      backslashes: '<a href="/\\new.example/a">x</a>',
+      'no slashes': '<a href="https:new.example/a">x</a>',
+      'line break': '<a href="ht\ntps://new.exa\nmple/a">x</a>',
+      'encoded line break': '<a href=ht&#10;tps://new.exa&Tab;mple/a>x</a>',
+      www: '看 www.new.example/a',
+      comment: '<!-- https://new.example/a -->',
+      definition: '[unused]: <https://new.example/a>',
+      code: '```\nhttps://new.example/a\n```',
+      quoted: 'https://old.example".new.example/a',
+      turned: 'https://new.example/a\u202egpj.x',
+      looks: 'https://оld.example/a',
+      known: 'https://old.example/known 和 //old.example/known',
+      other: 'a/b, 12:30, color:red, C:\\x, <b class="x">1 // 2</b>',
+    };
+    out.addresses = Object.fromEntries(
+      Object.entries(written).map(([name, now]) => [
+        name,
+        newAddresses(
+          '<p>https://old.example/known //old.example/known</p>',
+          now,
+        ),
+      ]),
+    );
+    let page = await show({
+      content: '<p>x</p><!-- https://listed.example/x -->',
+    });
+    out.listed = document.querySelector<HTMLElement>('.addresses')!.innerText;
+    await page.done();
+
     // an ordinary change: the shown version goes with the approval; two
     // clicks send one request
-    let page = await show({});
+    page = await show({});
     await click('采纳');
     const ok = buttons('采纳').at(-1)!;
     ok.click();
@@ -218,13 +335,15 @@ const active = () => {
     // a conflict: said, both comparisons offered, overwriting is explicit
     page = await show({ conflict: true });
     const conflictText = page.text();
-    const views = ['与当前草稿对比', '提交人的改动', '当前草稿'].map(
-      v => buttons(v).length,
-    );
+    const compared: string[] = [];
+    for (const view of ['和当前草稿对照', '和提交时的原文对照']) {
+      await click(view);
+      compared.push(column('first') + column('last'));
+    }
     await click('采纳');
     const beforeConfirm = sent.length;
     await click('覆盖草稿');
-    out.conflict = { text: conflictText, views, beforeConfirm, sent };
+    out.conflict = { text: conflictText, compared, beforeConfirm, sent };
     await page.done();
 
     // the draft changed after it was shown: loaded again, still pending
@@ -301,28 +420,26 @@ const active = () => {
     };
     out.covered = {};
     for (const [name, content] of Object.entries(covers)) {
-      page = await show({ content, conflict: true });
-      for (const view of ['提交的内容', '提交人的改动']) {
-        await click(view);
-        await wait(600);
-        const at = (x: number, y: number) =>
-          !!document.elementFromPoint(x, y)?.closest('.ProseMirror');
-        const reachable = (text: string) => {
-          const button = buttons(text).at(-1)!;
-          const r = button.getBoundingClientRect();
-          return button.contains(
-            document.elementFromPoint(
-              r.x + r.width / 2,
-              r.y + r.height / 2,
-            ) as Node,
-          );
-        };
-        (out.covered as Record<string, unknown>)[`${name} ${view}`] = {
-          rendered: !!document.querySelector('.ProseMirror')?.textContent,
-          corner: at(5, 5) || at(innerWidth - 5, innerHeight - 5),
-          reachable: ['拒绝', '采纳', '提交的内容'].every(reachable),
-        };
-      }
+      page = await show({ content });
+      await click('渲染预览');
+      await wait(600);
+      const at = (x: number, y: number) =>
+        !!document.elementFromPoint(x, y)?.closest('.ProseMirror');
+      const reachable = (text: string) => {
+        const button = buttons(text).at(-1)!;
+        const r = button.getBoundingClientRect();
+        return button.contains(
+          document.elementFromPoint(
+            r.x + r.width / 2,
+            r.y + r.height / 2,
+          ) as Node,
+        );
+      };
+      (out.covered as Record<string, unknown>)[name] = {
+        rendered: !!document.querySelector('.ProseMirror')?.textContent,
+        corner: at(5, 5) || at(innerWidth - 5, innerHeight - 5),
+        reachable: ['拒绝', '采纳', '原文对照'].every(reachable),
+      };
       await page.done();
     }
 
@@ -340,133 +457,48 @@ const active = () => {
     new Image().src = 'https://control.example/';
     await wait(200);
     out.control = loads.splice(0);
-    const links = {
-      html: '<p>TEXT_END <a href="https://site.example/a">LINK_A</a></p><a type="block" href="https://site.example/b">LINK_B</a><p><a href="javascript:window.__ran++">LINK_C</a></p>',
-      md: 'TEXT_END [LINK_A](https://site.example/a) <https://site.example/LINK_B>\n\n<a href="https://site.example/c">LINK_C</a>\n',
+    // flowcharts and embedded pages are text, folded blocks are open
+    const flow = 'graph TD\nA["<img src=\'https://chart.example/x.png\'>"]-->B';
+    const shown = {
+      html:
+        '<p>TEXT_END <a href="https://site.example/a">LINK_A</a></p><a type="block" href="https://site.example/b">LINK_B</a><p><a href="javascript:window.__ran++">LINK_C</a></p>' +
+        `<div data-type="flow" data-code="${flow.replace(/"/g, '&quot;').replace(/</g, '&lt;')}"></div>` +
+        '<iframe src="https://frame.example/x"></iframe><details><summary>S</summary><div data-type="detailsContent"><p>FOLDED</p></div></details>',
+      md:
+        'TEXT_END [LINK_A](https://site.example/a) <https://site.example/LINK_B>\n\n<a href="https://site.example/c">LINK_C</a>\n\n' +
+        `\`\`\`mermaid\n${flow}\n\`\`\`\n\n<iframe src="https://frame.example/x"></iframe>\n\n` +
+        ':::youtube {src="https://www.youtube.com/watch?v=abcdefghijk"} :::\n\n<details><summary>S</summary><div data-type="detailsContent"><p>FOLDED</p></div></details>\n',
     };
-    out.links = {};
-    for (const [type, content] of Object.entries(links)) {
-      const meta = { emoji: '', content_type: type };
-      page = await show({
-        meta,
-        content,
-        base_content: content + '\n<p>b</p>',
-        original_node: {
-          ...base.original_node!,
-          meta,
-          content: content + '<p>OLD_END</p>',
-        },
-        conflict: true,
-      });
-      const shown: Record<string, unknown> = {};
-      for (const view of ['与当前草稿对比', '提交的内容', '当前草稿']) {
-        await click(view);
-        shown[view] = {
-          text: ['LINK_A', 'LINK_B', 'LINK_C'].every(t =>
-            page.text().includes(t),
-          ),
-          changes: document.querySelectorAll('.ProseMirror [class*="diff-"]')
-            .length,
-          hrefs: [...document.querySelectorAll('.ProseMirror a[href]')].map(a =>
-            a.getAttribute('href'),
-          ),
-          address: page.text().includes('https://site.example/a'),
-        };
-      }
-      (out.links as Record<string, unknown>)[type] = {
-        shown,
-        loads: loads.splice(0),
+    out.preview = {};
+    for (const [type, content] of Object.entries(shown)) {
+      page = await show({ meta: { emoji: '', content_type: type }, content });
+      const inSource = loads.splice(0);
+      await click('渲染预览');
+      await wait(800);
+      const text = page.text();
+      const folded = [...document.querySelectorAll('.ProseMirror p')].find(
+        el => el.textContent === 'FOLDED',
+      ) as HTMLElement | undefined;
+      (out.preview as Record<string, unknown>)[type] = {
+        links: ['LINK_A', 'LINK_B', 'LINK_C'].every(t => text.includes(t)),
+        hrefs: [...document.querySelectorAll('.ProseMirror a[href]')].map(a =>
+          a.getAttribute('href'),
+        ),
+        flow: text.includes(flow) && text.includes('流程图源代码'),
+        frames: text.split('内嵌页面（预览时不加载）').length - 1,
+        framed: text.includes('https://frame.example/x'),
+        drawn: document.querySelectorAll(
+          '.ProseMirror svg, .ProseMirror img[src], .ProseMirror iframe, svg[id^="mermaid"]',
+        ).length,
+        unfolded: !!folded && folded.getBoundingClientRect().height > 10,
+        loads: [...inSource, ...loads.splice(0)],
       };
+      // looking at the preview does not take the approval away
+      (out.preview as Record<string, Record<string, unknown>>)[type].approve =
+        !buttons('采纳')[0].disabled;
       await page.done();
     }
 
-    // the address of a link stays readable whatever its text and the styles
-    // around it are
-    page = await show({
-      content:
-        '<p><span style="font-size:0px;color:#ffffff"><a href="/\\hidden.example/x">https://good.example</a></span></p>' +
-        '<p>\u202e<a href="https://turned.example/x">\u202eLINK</a></p>',
-      type: 'add',
-      original_node: null,
-      base_content: null,
-    });
-    out.addresses = [...document.querySelectorAll('.ProseMirror bdi')].map(
-      el => ({
-        text: (el as HTMLElement).innerText,
-        size: getComputedStyle(el).fontSize,
-        color: getComputedStyle(el).color,
-        ltr: getComputedStyle(el).direction === 'ltr',
-        isolated: getComputedStyle(el).unicodeBidi === 'isolate',
-        seen: el.getBoundingClientRect().height > 10,
-      }),
-    );
-    loads.splice(0);
-    await page.done();
-
-    // flowcharts, the original ones too, are shown as their code and never
-    // drawn: a drawn one would load the image and show a different text
-    const chart = (name: string) =>
-      `graph TD\nA["<img src='https://chart.example/${name}.png'>"]-->B[${name} #9829;]\n%% <b>END_${name}</b>`;
-    const charts = {
-      html: (name: string) =>
-        `<p>TEXT</p><div data-type="flow" data-width="1px" data-code="${chart(
-          name,
-        )
-          .replace(/&/g, '&amp;')
-          .replace(/"/g, '&quot;')
-          .replace(/</g, '&lt;')}"></div>`,
-      md: (name: string) => `TEXT\n\n\`\`\`mermaid\n${chart(name)}\n\`\`\`\n`,
-    };
-    out.flowcharts = {};
-    for (const [type, body] of Object.entries(charts)) {
-      const meta = { emoji: '', content_type: type };
-      page = await show({
-        meta,
-        content: body('SAME') + '\n\n' + body('NEW'),
-        base_content: body('SAME') + '\n\n' + body('BASE'),
-        original_node: {
-          ...base.original_node!,
-          meta,
-          content: body('SAME') + '\n\n' + body('DRAFT'),
-        },
-        conflict: true,
-      });
-      for (const view of [
-        '与当前草稿对比',
-        '提交人的改动',
-        '提交的内容',
-        '当前草稿',
-      ]) {
-        await click(view);
-        await wait(800);
-        const text = page.text();
-        const compared = ['与当前草稿对比', '提交人的改动'].includes(view);
-        (out.flowcharts as Record<string, unknown>)[`${type} ${view}`] = {
-          labels: text.split('流程图源代码').length - 1,
-          // the Markdown comparison folds what did not change
-          code: [
-            ...(type === 'md' && compared ? [] : ['SAME']),
-            view === '当前草稿' ? 'DRAFT' : 'NEW',
-          ].every(
-            name =>
-              text.includes(
-                `A["<img src='https://chart.example/${name}.png'>"]-->B[${name} #9829;]`,
-              ) && text.includes(`%% <b>END_${name}</b>`),
-          ),
-          drawn: document.querySelectorAll(
-            '.ProseMirror svg, .ProseMirror img, svg[id^="mermaid"]',
-          ).length,
-          narrow: [...document.querySelectorAll('.ProseMirror pre')].some(
-            el => el.getBoundingClientRect().width < 200,
-          ),
-          marked: document.querySelectorAll(
-            '.ProseMirror div[class*="diff-modify"]',
-          ).length,
-          loads: loads.splice(0),
-        };
-      }
-      await page.done();
-    }
     out.ran = marks.__ran;
     return out;
   })();

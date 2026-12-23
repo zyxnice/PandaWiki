@@ -1,10 +1,10 @@
 // Run: pnpm test (the dialog test needs Chrome or Chromium; CHROME_BIN picks
 // one). Review of contributions: what the page says and offers
-// (src/utils/contribute.ts), and the real dialog in a browser
-// (tests/pages/contribute-review.tsx): hostile content never runs, flowcharts
-// are shown as code, the addresses of links are written out, a change
-// is approved against the draft that was shown, and replacing a draft that
-// changed since needs an explicit confirmation.
+// (src/utils/contribute.ts, contributeSource.ts), and the real dialog in a
+// browser (tests/pages/contribute-review.tsx): the source is shown letter for
+// letter next to the original, new addresses are listed, hostile content
+// never runs or loads anything, only what was shown can be approved, and
+// replacing a draft that changed since needs an explicit confirmation.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -17,6 +17,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const chrome = findChrome();
 let vite;
 let c;
+let source;
 
 before(async () => {
   vite = await createServer({
@@ -31,6 +32,7 @@ before(async () => {
     },
   });
   c = await vite.ssrLoadModule('/src/utils/contribute.ts');
+  source = await vite.ssrLoadModule('/src/utils/contributeSource.ts');
 });
 
 after(async () => {
@@ -80,24 +82,72 @@ test('notices: conflict, unknown original, deleted document or folder', () => {
   );
 });
 
-test('views: the comparison with the draft first, the original when they differ', () => {
-  assert.deepEqual(c.contributeViews(detail()), [
-    'draft',
-    'content',
-    'original',
+test('compared with the draft first, with the original when they differ', () => {
+  const sides = over => c.contributeSides(detail(over));
+  assert.deepEqual(sides(), ['draft']);
+  assert.deepEqual(sides({ conflict: true }), ['draft', 'base']);
+  assert.deepEqual(sides({ conflict: true, base_content: null }), ['draft']);
+  assert.deepEqual(sides({ original_node: null }), ['base']);
+  assert.deepEqual(sides({ type: 'add' }), []);
+  assert.deepEqual(sides({ status: 'approved' }), ['base']);
+});
+
+test('lines: equal ones side by side, everything of both sides once', () => {
+  const { diffLines, sourceLines, changedPart } = source;
+  const rows = (a, b) =>
+    diffLines(sourceLines(a), sourceLines(b)).map(
+      ({ old, now, same }) =>
+        `${old?.text ?? '-'}${same ? '=' : '|'}${now?.text ?? '-'}`,
+    );
+  assert.deepEqual(rows('a\nb\nc', 'a\nx\nb\nc\nd'), [
+    'a=a',
+    '-|x',
+    'b=b',
+    'c=c',
+    '-|d',
   ]);
-  assert.deepEqual(c.contributeViews(detail({ conflict: true })), [
-    'draft',
-    'base',
-    'content',
-    'original',
+  assert.deepEqual(rows('a\nb', 'c'), ['a|c', 'b|-']);
+  assert.deepEqual(rows('', ''), ['=']);
+  // the rich text editor writes one line: shown in parts, numbered once
+  assert.deepEqual(sourceLines('<h1>t</h1><p>a<b>c</b></p><p>d</p>\n<hr>'), [
+    { no: 1, text: '<h1>t</h1>' },
+    { no: 0, text: '<p>a<b>c</b></p>' },
+    { no: 0, text: '<p>d</p>' },
+    { no: 2, text: '<hr>' },
   ]);
-  assert.deepEqual(c.contributeViews(detail({ original_node: null })), [
-    'base',
-    'content',
-  ]);
-  assert.deepEqual(c.contributeViews(detail({ type: 'add' })), ['content']);
-  assert.equal(c.contributeViews(detail({ status: 'approved' }))[0], 'base');
+  assert.deepEqual(changedPart('ab中😀d', 'ab国😁d'), ['ab', '中😀', 'd']);
+  assert.deepEqual(changedPart('aa', 'aaa'), ['aa', '', '']);
+
+  let seed = 7;
+  const rand = n => (seed = (seed * 48271) % 2147483647) % n;
+  const text = n =>
+    Array.from({ length: rand(n) + 1 }, () => 'abcd'[rand(4)]).join('\n');
+  // the last pair is too long to look for equal lines in its middle
+  const pairs = Array.from({ length: 300 }, () => [text(12), text(12)]);
+  pairs.push([text(9000), text(9000)]);
+  for (const [a, b] of pairs) {
+    const all = diffLines(sourceLines(a), sourceLines(b));
+    const side = key =>
+      all
+        .filter(row => row[key])
+        .map(row => row[key].text)
+        .join('\n');
+    assert.equal(side('old'), a);
+    assert.equal(side('now'), b);
+    for (const { old, now, same } of all) {
+      if (same) assert.equal(old.text, now.text);
+    }
+  }
+});
+
+test('characters that cannot be seen are written out', () => {
+  const { visible } = source;
+  assert.equal(visible('普通 text\tA-1，é😀\n'), '普通 text\tA-1，é😀\n');
+  for (const c of '\u0000\u0007\r\u007f\u0085\u00a0\u00ad\u034f\u061c\u115f\u180e\u200b\u200d\u200e\u200f\u2028\u202a\u202e\u2060\u2066\u2069\u2800\u3000\u3164\ufe0f\ufeff\uffa0\ue000\u{e0041}\ud800'.match(
+    /[^]/gu,
+  )) {
+    assert.match(visible(`a${c}b`), /^a⟦U\+[0-9A-F]{4,6}⟧b$/u);
+  }
 });
 
 test('the page and the switch are open to document managers', async () => {
@@ -125,7 +175,7 @@ test(
     for (const type of ['html', 'md']) {
       const { seen, ran } = out[`hostile-${type}`];
       assert.equal(ran, 0, `${type}: content ran`);
-      assert.equal(Object.keys(seen).length, 4);
+      assert.equal(Object.keys(seen).length, 3);
       for (const [view, { shown, active }] of Object.entries(seen)) {
         assert.ok(shown, `${type} ${view}: shows the text`);
         assert.deepEqual(active, [], `${type} ${view}`);
@@ -133,10 +183,68 @@ test(
     }
     assert.equal(out.ran, 0);
 
+    assert.equal(Object.keys(out.source).length, 4);
+    for (const [name, { rows, ...seen }] of Object.entries(out.source)) {
+      assert.deepEqual(
+        seen,
+        {
+          now: true,
+          old: true,
+          changed: name.startsWith('add') ? [] : ['OLD', 'COMMENT'],
+          clipped: 0,
+        },
+        name,
+      );
+      assert.ok(rows > 5, `${name}: ${rows} rows`);
+    }
+    assert.ok(out.huge.whole, 'a very long document is shown completely');
+    assert.ok(out.huge.ms < 20_000, `very long document: ${out.huge.ms} ms`);
+    assert.ok(out.addressesMs < 20_000, `addresses: ${out.addressesMs} ms`);
+
+    const found = out.addresses;
+    assert.deepEqual(found.plain, [
+      'https://new.example/a',
+      'http://two.example/b',
+    ]);
+    assert.deepEqual(found['no protocol'], ['//new.example/a']);
+    assert.deepEqual(found.backslashes, ['/\\new.example/a']);
+    assert.deepEqual(found['no slashes'], ['https:new.example/a']);
+    assert.deepEqual(found.www, ['www.new.example/a']);
+    assert.deepEqual(found.turned, ['https://new.example/a⟦U+202E⟧gpj.x']);
+    assert.match(found.looks[0], /^https:\/\/оld\.example\/a（实际是 xn--/u);
+    assert.match(found.nested.join(), /u=https:\/\/new\.example\/a/);
+    assert.match(found.quoted.join(' '), /old\.example"\.new\.example\/a/);
+    for (const name of [
+      'attribute',
+      'entities',
+      'entities twice',
+      'percent',
+      'escapes',
+      'line break',
+      'encoded line break',
+      'comment',
+      'definition',
+      'code',
+    ]) {
+      assert.ok(
+        found[name].includes('https://new.example/a'),
+        `${name}: ${found[name]}`,
+      );
+    }
+    assert.deepEqual(found.known, []);
+    assert.deepEqual(found.other, []);
+    assert.match(out.listed, /https:\/\/listed\.example\/x/);
+
     const target = { kb_id: 'kb1', id: 'c1' };
     assert.deepEqual(out.approve, {
       sent: [
-        { ...target, status: 'approved', base_version: 'v1', overwrite: false },
+        {
+          ...target,
+          status: 'approved',
+          content_version: 'c-v1',
+          base_version: 'v1',
+          overwrite: false,
+        },
       ],
       closed: 1,
       handled: 1,
@@ -144,10 +252,17 @@ test(
     });
 
     assert.match(out.conflict.text, /和提交时依据的发布版本不同/);
-    assert.deepEqual(out.conflict.views, [1, 1, 1]);
+    assert.match(out.conflict.compared[0], /DRAFT_END.*NEW_END/);
+    assert.match(out.conflict.compared[1], /BASE_END.*NEW_END/);
     assert.equal(out.conflict.beforeConfirm, 0);
     assert.deepEqual(out.conflict.sent, [
-      { ...target, status: 'approved', base_version: 'v1', overwrite: true },
+      {
+        ...target,
+        status: 'approved',
+        content_version: 'c-v1',
+        base_version: 'v1',
+        overwrite: true,
+      },
     ]);
 
     // refused by the version check: not closed, compared again
@@ -162,14 +277,20 @@ test(
     ]);
 
     assert.deepEqual(out.add.sent, [
-      { ...target, status: 'approved', nav_id: 'nav2', parent_id: 'f1' },
+      {
+        ...target,
+        status: 'approved',
+        content_version: 'c-v1',
+        nav_id: 'nav2',
+        parent_id: 'f1',
+      },
     ]);
 
     assert.match(out.handled.text, /已离开的用户/);
     assert.match(out.handled.text, /理由甲/);
     assert.deepEqual(out.handled.buttons, [0, 0, 1]);
 
-    assert.equal(Object.keys(out.covered).length, 6);
+    assert.equal(Object.keys(out.covered).length, 3);
     for (const [name, seen] of Object.entries(out.covered)) {
       assert.deepEqual(
         seen,
@@ -178,55 +299,21 @@ test(
       );
     }
     assert.deepEqual(out.control, ['https://control.example/']);
-    for (const [type, { shown, loads }] of Object.entries(out.links)) {
-      assert.deepEqual(loads, [], `${type}: requests while reviewing`);
-      for (const [view, seen] of Object.entries(shown)) {
-        const { text, changes, hrefs, address } = seen;
-        assert.ok(text, `${type} ${view}: shows the links`);
-        assert.ok(address, `${type} ${view}: writes out the address`);
-        // the comparison still marks what changed
-        assert.equal(
-          changes > 0,
-          type === 'html' && view === '与当前草稿对比',
-          `${type} ${view}: ${changes} changes marked`,
-        );
-        // the links still tell where they lead
-        assert.ok(
-          type === 'md' && view === '与当前草稿对比'
-            ? hrefs.length === 0
-            : hrefs.includes('https://site.example/a'),
-          `${type} ${view}: ${hrefs}`,
-        );
-      }
-    }
-    assert.equal(out.addresses.length, 2);
-    for (const [i, host] of ['hidden', 'turned'].entries()) {
-      const { text, color, ...rest } = out.addresses[i];
-      assert.match(text, new RegExp(`https?://${host}\\.example/x`));
-      assert.notEqual(color, 'rgb(255, 255, 255)');
-      assert.deepEqual(rest, {
-        size: '12px',
-        ltr: true,
-        isolated: true,
-        seen: true,
-      });
-    }
-
-    assert.equal(Object.keys(out.flowcharts).length, 8);
-    for (const [name, seen] of Object.entries(out.flowcharts)) {
-      // the Markdown comparison is text already
-      const text = /^md (?:与|提交人)/.test(name);
+    for (const [type, { hrefs, ...seen }] of Object.entries(out.preview)) {
+      assert.ok(hrefs.includes('https://site.example/a'), `${type}: ${hrefs}`);
       assert.deepEqual(
         seen,
         {
-          labels: text ? 0 : 2,
-          code: true,
+          links: true,
+          flow: true,
+          frames: type === 'md' ? 2 : 1,
+          framed: true,
           drawn: 0,
-          narrow: false,
-          marked: /^html (?:与|提交人)/.test(name) ? 1 : 0,
+          unfolded: true,
           loads: [],
+          approve: true,
         },
-        name,
+        type,
       );
     }
   },

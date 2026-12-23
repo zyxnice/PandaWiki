@@ -1540,7 +1540,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "Add up to 50 WeCom members to a knowledge base with one permission (full control of the knowledge base; WeCom login to the admin console configured). One result per member; one failing does not stop the others.",
+                "description": "Add up to 50 WeCom members to a knowledge base with one permission (full control of the knowledge base; WeCom login to the admin console configured). One result per member; one failing does not stop the others. At most 100 members per caller and minute.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1579,6 +1579,12 @@
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "429": {
+                        "description": "too many members added",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
                         }
                     }
                 }
@@ -1637,7 +1643,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "Search the WeCom directory by name or userid, or list a department, to pick members to add to a knowledge base (full control of the knowledge base). Returns userid, name and department names only.",
+                "description": "Search the WeCom directory by name or userid, or list a department with its sub-departments, to pick members to add to a knowledge base (full control of the knowledge base). Returns userid, name and department names only.",
                 "produces": [
                     "application/json"
                 ],
@@ -1648,7 +1654,7 @@
                 "parameters": [
                     {
                         "type": "integer",
-                        "description": "DepartmentID: list the members directly in this department (with\nKeyword: only those matching it); 0 searches the whole directory.\nKeyword or DepartmentID is required.",
+                        "description": "DepartmentID: list the members of this department and of its\nsub-departments, each once, by name, at most 100 (Truncated beyond;\nwith Keyword: only those matching it); 0 searches the whole directory.\nKeyword or DepartmentID is required.",
                         "name": "department_id",
                         "in": "query"
                     },
@@ -11269,7 +11275,7 @@
                     "type": "integer"
                 },
                 "member_count": {
-                    "description": "MemberCount: members directly in the department as WeCom lists them,\nincluding members not active (those are not shown when picking)",
+                    "description": "MemberCount: members of the department and its sub-departments, each\ncounted once, as WeCom lists them, including members not active\n(those are not shown when picking)",
                     "type": "integer"
                 },
                 "name": {

@@ -174,6 +174,49 @@ func TestFetchDirectory(t *testing.T) {
 }
 
 // A visible range below the root: the top department keeps its name in paths.
+// A department lists the members of its sub-departments as well, each
+// once, by name; the counts are the same members.
+func TestDirectorySubtree(t *testing.T) {
+	d, err := FetchDirectory(context.Background(), testDirectorySource(), 2, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	userIDs := func(ms []*DirectoryMember) []string {
+		var out []string
+		for _, m := range ms {
+			out = append(out, m.UserID)
+		}
+		return out
+	}
+	for id, want := range map[int64][]string{
+		1:  {"lisi", "zhangsan", "zhangsan2", "boss"}, // zhangsan is in 2 and 3: once
+		2:  {"lisi", "zhangsan"},                      // lisi through 4
+		3:  {"zhangsan", "zhangsan2"},
+		4:  {"lisi"},
+		5:  nil,
+		99: nil,
+	} {
+		got := d.SubtreeMembers(id)
+		if !reflect.DeepEqual(userIDs(got), want) {
+			t.Errorf("subtree of %d = %v, want %v", id, userIDs(got), want)
+		}
+		if n := d.SubtreeMemberCount(id); n != len(want) {
+			t.Errorf("count of %d = %d, want %d", id, n, len(want))
+		}
+	}
+	// a cycle in the data does not loop
+	src := &fakeSource{
+		depts:   []Department{{ID: 7, Name: "甲", ParentID: 8}, {ID: 8, Name: "乙", ParentID: 7}},
+		members: map[int64][]DepartmentMember{7: {{UserID: "a", Name: "A"}}, 8: {{UserID: "b", Name: "B"}}},
+	}
+	if d, err = FetchDirectory(context.Background(), src, 1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := userIDs(d.SubtreeMembers(7)); !reflect.DeepEqual(got, []string{"a", "b"}) || d.SubtreeMemberCount(8) != 2 {
+		t.Fatalf("cycle: %v %d", got, d.SubtreeMemberCount(8))
+	}
+}
+
 func TestDirectoryPathWithoutRoot(t *testing.T) {
 	src := &fakeSource{depts: []Department{{ID: 2, Name: "研发中心", ParentID: 1}, {ID: 4, Name: "前端组", ParentID: 2}}}
 	d, err := FetchDirectory(context.Background(), src, 1, time.Now())

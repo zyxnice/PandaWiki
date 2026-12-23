@@ -58,6 +58,8 @@ const WecomMemberPicker = ({
   const [directory, setDirectory] = useState<WecomDirectory | null>(null);
   const [dirLoading, setDirLoading] = useState(false);
   const [dirError, setDirError] = useState('');
+  // a refresh failed while a directory is shown: it stays usable
+  const [refreshError, setRefreshError] = useState('');
   const [keyword, setKeyword] = useState('');
   const [view, setView] = useState<View | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
@@ -70,10 +72,13 @@ const WecomMemberPicker = ({
   // the selection as of now, for answers that arrive later
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
+  const directoryRef = useRef(directory);
+  directoryRef.current = directory;
 
   const loadDirectory = (refresh: boolean) => {
     setDirLoading(true);
     setDirError('');
+    setRefreshError('');
     const req = refresh
       ? postKBWecomDirectoryRefresh({ kb_id: kbId })
       : getKBWecomDirectory({ kb_id: kbId });
@@ -89,8 +94,14 @@ const WecomMemberPicker = ({
         );
       })
       .catch(err => {
-        setDirectory(null);
-        setDirError(requestErrorText(err, '读取企业微信通讯录失败'));
+        const text = requestErrorText(err, '读取企业微信通讯录失败');
+        // the directory shown stays, with its search: the backend keeps
+        // serving it until it expires
+        if (directoryRef.current) {
+          setRefreshError(text);
+        } else {
+          setDirError(text);
+        }
       })
       .finally(() => setDirLoading(false));
   };
@@ -277,9 +288,22 @@ const WecomMemberPicker = ({
     if (result.members.length === 0) {
       return (
         <Box sx={{ p: 2, fontSize: 13, color: 'text.tertiary' }}>
-          {'keyword' in view
-            ? `通讯录里没有找到“${view.keyword}”。只显示应用可见范围内、在职且已激活的成员。`
-            : '这个部门没有可以添加的成员。'}
+          {'keyword' in view ? (
+            <>
+              通讯录里没有找到“{view.keyword}
+              ”。只显示应用可见部门里在职且已激活的成员；单独加入应用可见范围、不在任何可见部门里的人也搜不到，可以{' '}
+              <Box
+                component='span'
+                sx={{ color: 'primary.main', cursor: 'pointer' }}
+                onClick={onUseUserId}
+              >
+                按账号添加
+              </Box>
+              。
+            </>
+          ) : (
+            '这个部门（含下级部门）没有可以添加的成员。'
+          )}
         </Box>
       );
     }
@@ -338,7 +362,7 @@ const WecomMemberPicker = ({
           <Box sx={{ p: 1, fontSize: 12, color: 'text.tertiary' }}>
             {'keyword' in view
               ? '匹配的人较多，只显示了前面一部分，请输入更完整的姓名或账号。'
-              : '这个部门人较多，只显示了前 100 人，其他人请搜索姓名。'}
+              : '这个部门（含下级部门）人较多，只显示了前 100 人，请用搜索缩小范围。'}
           </Box>
         )}
       </>
@@ -384,6 +408,15 @@ const WecomMemberPicker = ({
             ? '正在读取企业微信通讯录…'
             : ''}
       </Box>
+      {refreshError && directory && (
+        <Box
+          data-testid='wecom-refresh-error'
+          sx={{ fontSize: 12, color: 'error.main', mt: 0.5 }}
+        >
+          刷新失败：{refreshError}。下面仍是{' '}
+          {dayjs(directory.fetched_at).format('HH:mm')} 读取的名单。
+        </Box>
+      )}
       {dirError ? (
         <Box
           sx={{
@@ -482,7 +515,7 @@ const WecomMemberPicker = ({
           mt: 1,
         }}
       >
-        只能看到企业微信自建应用可见范围内的成员，离职、停用和未激活的人不显示。添加后对方以普通用户身份用企业微信登录后台，只能看到被添加的知识库。
+        只能看到企业微信自建应用可见部门里的成员（选部门时包含下级部门），离职、停用和未激活的人不显示；单独加入可见范围、不在任何可见部门里的人搜不到，请按账号添加。添加后对方以普通用户身份用企业微信登录后台，只能看到被添加的知识库。
         <Box
           component='span'
           sx={{ color: 'text.tertiary', cursor: 'pointer', ml: 1 }}

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-playground/validator"
 	"github.com/google/uuid"
@@ -135,9 +136,10 @@ func TestIntegrationDeptKBWecomPicker(t *testing.T) {
 	}
 	var depts []string
 	for _, d := range dir.Departments {
-		depts = append(depts, d.Name)
+		depts = append(depts, d.Name+":"+strconv.Itoa(d.MemberCount))
 	}
-	if !slices.Equal(depts, []string{"示例公司", "研发中心", "前端组", "销售部"}) || dir.MemberCount != 7 || dir.AllInRoot {
+	// counts include the sub-departments
+	if !slices.Equal(depts, []string{"示例公司:7", "研发中心:2", "前端组:2", "销售部:4"}) || dir.MemberCount != 7 || dir.AllInRoot {
 		t.Fatalf("directory: %+v", dir)
 	}
 	noPrivate(r)
@@ -171,6 +173,10 @@ func TestIntegrationDeptKBWecomPicker(t *testing.T) {
 	slices.Sort(ids)
 	if want := []string{li, wang, zs2}; !slices.Equal(ids, want) {
 		t.Fatalf("department 4: %v, want %v", ids, want)
+	}
+	// a department whose members are all in a sub-department
+	if m := members(search(roleFull, A, "", 2)); len(m.Members) != 1 || m.Members[0].WecomUserID != zs1 || m.Matched != 2 || m.Truncated {
+		t.Fatalf("department 2: %+v", m)
 	}
 
 	// several at once, one permission; refusals do not stop the others
@@ -237,6 +243,28 @@ func TestIntegrationDeptKBWecomPicker(t *testing.T) {
 	}
 	if r := env.do(roleFull, "POST", "/api/v1/knowledge_base/user/invite/wecom/batch", `{"kb_id":"`+A+`","perm":"admin","wecom_userids":["`+wang+`"]}`); r.Success {
 		t.Errorf("unknown permission accepted: %s", r.Body)
+	}
+
+	// at most 100 members per caller and minute, counted per member: two
+	// full batches pass, the next member is refused; others are not limited.
+	// The limit is per calendar minute: start the three batches well inside one.
+	if sec := time.Now().Second(); sec >= 50 {
+		time.Sleep(time.Duration(61-sec) * time.Second)
+	}
+	batchOf := func(by string, ids []string) deptResp {
+		b, _ := json.Marshal(ids)
+		return env.do(by, "POST", "/api/v1/knowledge_base/user/invite/wecom/batch", `{"kb_id":"`+A+`","perm":"doc_manage","wecom_userids":`+string(b)+`}`)
+	}
+	for i, ids := range [][]string{many[:50], many[1:]} {
+		if r := batchOf(roleFull2, ids); !r.Success {
+			t.Fatalf("batch %d of 50: %s", i+1, r.Body)
+		}
+	}
+	if r := batchOf(roleFull2, many[:1]); r.Code != http.StatusTooManyRequests || !strings.Contains(r.Message, "100") {
+		t.Errorf("101st member in a minute: status %d %s", r.Code, r.Body)
+	}
+	if r := batchOf(roleFull, many[:1]); !r.Success {
+		t.Errorf("another caller limited: %s", r.Body)
 	}
 
 	// the directory was read once (kept 10 minutes)

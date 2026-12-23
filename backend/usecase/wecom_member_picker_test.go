@@ -166,7 +166,8 @@ func TestWecomPickerDepartment(t *testing.T) {
 	for _, d := range v.Departments {
 		names = append(names, fmt.Sprintf("%d:%s:%d", d.ID, d.Name, d.MemberCount))
 	}
-	if !slices.Equal(names, []string{"1:示例公司:1", "2:研发中心:0", "7:前端组:2", "3:销售部:4"}) || v.MemberCount != 7 || v.AllInRoot {
+	// counts include the sub-departments
+	if !slices.Equal(names, []string{"1:示例公司:7", "2:研发中心:2", "7:前端组:2", "3:销售部:4"}) || v.MemberCount != 7 || v.AllInRoot {
 		t.Fatalf("directory: %v %d %v", names, v.MemberCount, v.AllInRoot)
 	}
 	r, err := u.SearchWecomMembers(ctx, testKB, "", 3)
@@ -183,6 +184,31 @@ func TestWecomPickerDepartment(t *testing.T) {
 	}
 	if _, err := u.SearchWecomMembers(ctx, testKB, "", 99); !errors.Is(err, ErrWecomPickerNoDept) {
 		t.Fatalf("unknown department: %v", err)
+	}
+	// a department with members only in its sub-departments lists them
+	r, _ = u.SearchWecomMembers(ctx, testKB, "", 2)
+	if !slices.Equal(ids(r.Members), []string{"zhangsan"}) || r.Matched != 2 || r.Truncated {
+		t.Fatalf("研发中心: %+v", r)
+	}
+	r, _ = u.SearchWecomMembers(ctx, testKB, "", 1)
+	if got := ids(r.Members); len(got) != 5 || r.Matched != 7 {
+		t.Fatalf("the whole corp: %v %d", got, r.Matched)
+	}
+
+	// more than wecomPickerDeptLimit in a department and its
+	// sub-departments: the first ones by name, said to be truncated
+	u, api, _ := newPickerUsecase(t)
+	for i := range wecomPickerDeptLimit + 5 {
+		id := fmt.Sprintf("m%03d", i)
+		api.users[id] = &wecomauth.User{UserID: id, Name: id, Status: 1}
+		api.members[7] = append(api.members[7], wecomauth.DepartmentMember{UserID: id, Name: id, Department: []int64{7}})
+	}
+	r, err = u.SearchWecomMembers(ctx, testKB, "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Members) != wecomPickerDeptLimit || !r.Truncated || r.Matched != wecomPickerDeptLimit+7 || r.Members[0].WecomUserID != "m000" {
+		t.Fatalf("truncated: %d members, matched %d, truncated %v", len(r.Members), r.Matched, r.Truncated)
 	}
 }
 

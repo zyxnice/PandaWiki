@@ -50,8 +50,8 @@ type WecomDirectoryDepartment struct {
 	// ParentID: 0, or a department that is not visible, for a top-level one
 	ParentID int64
 	Name     string
-	// MemberCount: members directly in the department, as WeCom lists them
-	// (including those not active)
+	// MemberCount: members of the department and its sub-departments, each
+	// counted once, as WeCom lists them (including those not active)
 	MemberCount int
 }
 
@@ -115,20 +115,30 @@ func (u *WecomAuthUsecase) pickerDirectory() (*wecomDirectory, error) {
 }
 
 // WecomDirectory returns the departments of the corp directory, read again
-// with refresh (see wecomDirectory.Get).
+// with refresh (see wecomDirectory.Get). A refresh that read the directory
+// again also forgets which members the picker found active, so that someone
+// who left or was disabled since is not offered: the next lists shown check
+// their members again (at most wecomPickerDeptLimit per list, and a
+// refresh reads at most once per wecomDirectoryMinRefresh).
 func (u *WecomAuthUsecase) WecomDirectory(ctx context.Context, refresh bool) (*WecomDirectoryView, error) {
 	d, err := u.pickerDirectory()
 	if err != nil {
 		return nil, err
 	}
+	prev := d.Cached()
 	dir, err := d.Get(ctx, refresh)
 	if err != nil {
 		return nil, err
 	}
+	if refresh && dir != prev {
+		u.memberMu.Lock()
+		clear(u.pickerCache)
+		u.memberMu.Unlock()
+	}
 	v := &WecomDirectoryView{MemberCount: len(dir.Members), FetchedAt: dir.FetchedAt, AllInRoot: dir.AllInRoot()}
 	for _, dept := range dir.Departments {
 		v.Departments = append(v.Departments, WecomDirectoryDepartment{
-			ID: dept.ID, ParentID: dept.ParentID, Name: dir.DepartmentName(dept.ID), MemberCount: len(dir.DepartmentMembers(dept.ID)),
+			ID: dept.ID, ParentID: dept.ParentID, Name: dir.DepartmentName(dept.ID), MemberCount: dir.SubtreeMemberCount(dept.ID),
 		})
 	}
 	return v, nil
@@ -136,7 +146,8 @@ func (u *WecomAuthUsecase) WecomDirectory(ctx context.Context, refresh bool) (*W
 
 // SearchWecomMembers returns the members of the directory whose name or
 // userid contains keyword (case-insensitive; exact and prefix matches
-// first), or, with departmentID, the members directly in that department.
+// first), or, with departmentID, the members of that department and its
+// sub-departments (at most wecomPickerDeptLimit; Truncated beyond).
 // Members not active in WeCom are left out; each member says whether it is
 // already in the knowledge base or a system administrator. A failure to
 // ask WeCom is an error, never an empty result.
@@ -162,7 +173,7 @@ func (u *WecomAuthUsecase) SearchWecomMembers(ctx context.Context, kbID, keyword
 		if dir.Department(departmentID) == nil {
 			return nil, ErrWecomPickerNoDept
 		}
-		found = dir.DepartmentMembers(departmentID)
+		found = dir.SubtreeMembers(departmentID)
 		if keyword != "" {
 			found = slices.DeleteFunc(slices.Clone(found), func(m *wecomauth.DirectoryMember) bool { return matchRank(m, keyword) < 0 })
 		}
@@ -269,6 +280,19 @@ func (u *WecomAuthUsecase) pickerActive(ctx context.Context, ms []*wecomauth.Dir
 	return out, nil
 }
 
+// WecomBatchUserIDs is the members a batch adds: the userids normalized
+// (WeCom userids are case-insensitive), blanks and repeats dropped, in the
+// order given.
+func WecomBatchUserIDs(wecomUserIDs []string) []string {
+	var ids []string
+	for _, id := range wecomUserIDs {
+		if n := normalizeUserID(id); n != "" && !slices.Contains(ids, n) {
+			ids = append(ids, n)
+		}
+	}
+	return ids
+}
+
 // InviteConsoleMembers adds members of the corp, by userid, to a knowledge
 // base with perm, one by one as InviteConsoleMember: one refused or failed
 // does not stop the others. Userids are deduplicated (case-insensitive) in
@@ -280,12 +304,7 @@ func (u *WecomAuthUsecase) InviteConsoleMembers(ctx context.Context, kbID string
 	if !u.AdminEnabled() || u.members == nil {
 		return nil, ErrWecomAdminDisabled
 	}
-	var ids []string
-	for _, id := range wecomUserIDs {
-		if n := normalizeUserID(id); n != "" && !slices.Contains(ids, n) {
-			ids = append(ids, n)
-		}
-	}
+	ids := WecomBatchUserIDs(wecomUserIDs)
 	if len(ids) == 0 {
 		return nil, ErrWecomBatchEmpty
 	}

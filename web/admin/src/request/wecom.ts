@@ -97,7 +97,7 @@ export type WecomDirectoryDepartment = {
   parent_id: number;
   /** the department name ("部门 <id>" when WeCom returns none) */
   name: string;
-  /** members directly in it, including members not active (not shown) */
+  /** members of it and its sub-departments, each once, including members not active (not shown) */
   member_count: number;
 };
 
@@ -151,8 +151,8 @@ export const postKBWecomDirectoryRefresh = (body: { kb_id: string }) =>
   });
 
 /**
- * searches the WeCom directory by name or userid, or lists the members
- * directly in a department (keyword or department_id is required)
+ * searches the WeCom directory by name or userid, or lists the members of
+ * a department and its sub-departments (keyword or department_id is required)
  */
 export const getKBWecomDirectoryMembers = (query: {
   kb_id: string;

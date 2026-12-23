@@ -3933,8 +3933,9 @@ definitions:
         type: integer
       member_count:
         description: |-
-          MemberCount: members directly in the department as WeCom lists them,
-          including members not active (those are not shown when picking)
+          MemberCount: members of the department and its sub-departments, each
+          counted once, as WeCom lists them, including members not active
+          (those are not shown when picking)
         type: integer
       name:
         description: 'Name: the department name ("部门 <id>" when WeCom returns none)'
@@ -5080,7 +5081,8 @@ paths:
       - application/json
       description: Add up to 50 WeCom members to a knowledge base with one permission
         (full control of the knowledge base; WeCom login to the admin console configured).
-        One result per member; one failing does not stop the others.
+        One result per member; one failing does not stop the others. At most 100 members
+        per caller and minute.
       parameters:
       - description: knowledge base, WeCom userids and permission
         in: body
@@ -5100,6 +5102,10 @@ paths:
                 data:
                   $ref: '#/definitions/v1.WecomMemberBatchInviteResp'
               type: object
+        "429":
+          description: too many members added
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
       security:
       - bearerAuth: []
       summary: BatchInviteWecomMembers
@@ -5136,13 +5142,15 @@ paths:
       - knowledge_base
   /api/v1/knowledge_base/user/invite/wecom/directory/members:
     get:
-      description: Search the WeCom directory by name or userid, or list a department,
-        to pick members to add to a knowledge base (full control of the knowledge
-        base). Returns userid, name and department names only.
+      description: Search the WeCom directory by name or userid, or list a department
+        with its sub-departments, to pick members to add to a knowledge base (full
+        control of the knowledge base). Returns userid, name and department names
+        only.
       parameters:
       - description: |-
-          DepartmentID: list the members directly in this department (with
-          Keyword: only those matching it); 0 searches the whole directory.
+          DepartmentID: list the members of this department and of its
+          sub-departments, each once, by name, at most 100 (Truncated beyond;
+          with Keyword: only those matching it); 0 searches the whole directory.
           Keyword or DepartmentID is required.
         in: query
         name: department_id

@@ -5,8 +5,10 @@ package pg
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
+	"sync"
 	"testing"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -339,4 +341,123 @@ func mysqlDatabaseOf(t testing.TB, dsn string) string {
 		t.Fatal(err)
 	}
 	return cfg.DBName
+}
+
+// TestIntegrationConsoleMemberRepoConcurrent: the same member added several
+// times at once. Exactly one addition wins; the others are told the member
+// is already there, and the permission is the winner's. Adding at once to
+// two knowledge bases adds to both. An account that is not linked is still
+// refused, not taken for "already a member".
+func TestIntegrationConsoleMemberRepoConcurrent(t *testing.T) {
+	db := newIntegrationDB(t)
+	r := NewWecomAuthRepo(db, log.NewLogger(&config.Config{}))
+	ctx := context.Background()
+	cleanup := func() {
+		db.Exec("DELETE FROM kb_users WHERE kb_id LIKE 'kb-cmc-%'")
+		db.Exec("DELETE FROM user_identities WHERE union_id LIKE 'cmc%'")
+		db.Exec("DELETE FROM users WHERE account LIKE 'wecom:cmc%'")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	count := func(query string, args ...any) int64 {
+		t.Helper()
+		var n int64
+		if err := db.Raw(query, args...).Scan(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	perms := []consts.UserKBPermission{consts.UserKBPermissionDocManage, consts.UserKBPermissionDataOperate, consts.UserKBPermissionFullControl}
+	// together runs add i for i < n at the same moment and returns their errors
+	together := func(n int, add func(i int) error) []error {
+		errs := make([]error, n)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				errs[i] = add(i)
+			}()
+		}
+		close(start)
+		wg.Wait()
+		return errs
+	}
+	const n = 6
+	for round := range 4 {
+		// a new member (round 0, 2) or one with an account in another
+		// knowledge base already (round 1, 3)
+		id := fmt.Sprintf("cmc%d", round)
+		if round%2 == 1 {
+			if _, err := r.AddConsoleMember(ctx, id, "Carol", "kb-cmc-other", consts.UserKBPermissionDocManage); err != nil {
+				t.Fatal(err)
+			}
+		}
+		errs := together(n, func(i int) error {
+			_, err := r.AddConsoleMember(ctx, id, "Carol", "kb-cmc-1", perms[i%len(perms)])
+			return err
+		})
+		winner := -1
+		for i, err := range errs {
+			switch {
+			case err == nil && winner < 0:
+				winner = i
+			case err == nil:
+				t.Fatalf("round %d: added twice (%d and %d)", round, winner, i)
+			case !errors.Is(err, ErrKBMemberExists):
+				t.Fatalf("round %d: addition %d: %v", round, i, err)
+			}
+		}
+		if winner < 0 {
+			t.Fatalf("round %d: nobody added: %v", round, errs)
+		}
+		if c := count("SELECT count(*) FROM users WHERE account = ?", "wecom:"+id); c != 1 {
+			t.Fatalf("round %d: %d accounts", round, c)
+		}
+		if c := count("SELECT count(*) FROM user_identities WHERE source_type = ? AND union_id = ?", consts.SourceTypeWeCom, id); c != 1 {
+			t.Fatalf("round %d: %d identities", round, c)
+		}
+		var got []string
+		db.Raw(`SELECT kb_users.perm FROM kb_users JOIN user_identities ON user_identities.user_id = kb_users.user_id
+			WHERE user_identities.union_id = ? AND kb_users.kb_id = 'kb-cmc-1'`, id).Scan(&got)
+		if len(got) != 1 || got[0] != string(perms[winner%len(perms)]) {
+			t.Fatalf("round %d: memberships %v, winner's perm %s", round, got, perms[winner%len(perms)])
+		}
+	}
+
+	// a new member added to two knowledge bases at once: added to both
+	for round := range 4 {
+		id := fmt.Sprintf("cmcboth%d", round)
+		kbs := []string{"kb-cmc-a", "kb-cmc-b"}
+		errs := together(len(kbs), func(i int) error {
+			_, err := r.AddConsoleMember(ctx, id, "Dave", kbs[i], consts.UserKBPermissionDocManage)
+			return err
+		})
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatalf("round %d: %v", round, errs)
+		}
+		if c := count(`SELECT count(*) FROM kb_users JOIN user_identities ON user_identities.user_id = kb_users.user_id
+			WHERE user_identities.union_id = ?`, id); c != 2 {
+			t.Fatalf("round %d: %d memberships", round, c)
+		}
+	}
+
+	// an account not linked to the userid: refused, at once or not
+	if err := db.Exec("INSERT INTO users (id, account, password, role) VALUES ('cmc-manual', 'wecom:cmcmanual', 'x', 'user')").Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Exec("DELETE FROM users WHERE id = 'cmc-manual'") })
+	for i, err := range together(3, func(int) error {
+		_, err := r.AddConsoleMember(ctx, "cmcmanual", "M", "kb-cmc-1", consts.UserKBPermissionDocManage)
+		return err
+	}) {
+		if err == nil || errors.Is(err, ErrKBMemberExists) {
+			t.Fatalf("unlinked account, addition %d: %v", i, err)
+		}
+	}
+	if c := count("SELECT count(*) FROM kb_users WHERE user_id = 'cmc-manual'"); c != 0 {
+		t.Fatalf("unlinked account added: %d", c)
+	}
 }

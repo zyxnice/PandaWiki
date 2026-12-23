@@ -2,11 +2,14 @@ package v1
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/labstack/echo/v4"
 
 	"github.com/chaitin/panda-wiki/consts"
+	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/usecase"
 )
@@ -31,8 +34,9 @@ type WecomDirectoryDepartment struct {
 	ParentID int64 `json:"parent_id"`
 	// Name: the department name ("部门 <id>" when WeCom returns none)
 	Name string `json:"name"`
-	// MemberCount: members directly in the department as WeCom lists them,
-	// including members not active (those are not shown when picking)
+	// MemberCount: members of the department and its sub-departments, each
+	// counted once, as WeCom lists them, including members not active
+	// (those are not shown when picking)
 	MemberCount int `json:"member_count"`
 }
 
@@ -57,8 +61,9 @@ type WecomDirectoryMembersReq struct {
 	// Keyword: part of the name or of the userid (case-insensitive); at
 	// most 64 characters are used
 	Keyword string `query:"keyword" json:"keyword"`
-	// DepartmentID: list the members directly in this department (with
-	// Keyword: only those matching it); 0 searches the whole directory.
+	// DepartmentID: list the members of this department and of its
+	// sub-departments, each once, by name, at most 100 (Truncated beyond;
+	// with Keyword: only those matching it); 0 searches the whole directory.
 	// Keyword or DepartmentID is required.
 	DepartmentID int64 `query:"department_id" json:"department_id"`
 }
@@ -189,12 +194,12 @@ func (h *WecomLoginHandler) directory(c echo.Context, refresh bool) error {
 }
 
 // WecomDirectoryMembers searches the corp directory by name or userid, or
-// lists the members of a department. Members who are disabled, not
-// activated or gone are left out; members already in the knowledge base and
-// system administrators are marked.
+// lists the members of a department with its sub-departments. Members who
+// are disabled, not activated or gone are left out; members already in the
+// knowledge base and system administrators are marked.
 //
 //	@Summary		WecomDirectoryMembers
-//	@Description	Search the WeCom directory by name or userid, or list a department, to pick members to add to a knowledge base (full control of the knowledge base). Returns userid, name and department names only.
+//	@Description	Search the WeCom directory by name or userid, or list a department with its sub-departments, to pick members to add to a knowledge base (full control of the knowledge base). Returns userid, name and department names only.
 //	@Tags			knowledge_base
 //	@Produce		json
 //	@Security		bearerAuth
@@ -223,16 +228,19 @@ func (h *WecomLoginHandler) WecomDirectoryMembers(c echo.Context) error {
 // BatchInviteMembers adds up to 50 members of the corp to a knowledge base
 // with one permission. Each member is added on its own: the response tells,
 // for each, whether it was added and why not. Not idempotent: a member
-// already in the knowledge base is reported as such.
+// already in the knowledge base is reported as such. Limited to
+// wecomInvitePerMinute members per caller and minute, counted per member
+// asked for (HTTP 429 beyond; a refused batch counts nothing).
 //
 //	@Summary		BatchInviteWecomMembers
-//	@Description	Add up to 50 WeCom members to a knowledge base with one permission (full control of the knowledge base; WeCom login to the admin console configured). One result per member; one failing does not stop the others.
+//	@Description	Add up to 50 WeCom members to a knowledge base with one permission (full control of the knowledge base; WeCom login to the admin console configured). One result per member; one failing does not stop the others. At most 100 members per caller and minute.
 //	@Tags			knowledge_base
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
 //	@Param			param	body		v1.WecomMemberBatchInviteReq	true	"knowledge base, WeCom userids and permission"
 //	@Success		200		{object}	domain.PWResponse{data=v1.WecomMemberBatchInviteResp}
+//	@Failure		429		{object}	domain.PWResponse	"too many members added"
 //	@Router			/api/v1/knowledge_base/user/invite/wecom/batch [post]
 func (h *WecomLoginHandler) BatchInviteMembers(c echo.Context) error {
 	var req WecomMemberBatchInviteReq
@@ -244,6 +252,13 @@ func (h *WecomLoginHandler) BatchInviteMembers(c echo.Context) error {
 	}
 	if err := c.Validate(&req); err != nil {
 		return h.NewResponseWithError(c, "请选择要添加的成员和权限", err)
+	}
+	caller := "" // the route requires a signed-in caller (or API token: its creator)
+	if info := domain.GetAuthInfoFromCtx(c.Request().Context()); info != nil {
+		caller = info.UserId
+	}
+	if !h.inviteLimit.AllowN(c.Request().Context(), caller, len(usecase.WecomBatchUserIDs(req.WecomUserIDs))) {
+		return c.JSON(http.StatusTooManyRequests, domain.PWResponse{Success: false, Message: fmt.Sprintf("一分钟内最多添加 %d 人，请稍后再试", wecomInvitePerMinute)})
 	}
 	results, err := h.usecase.InviteConsoleMembers(c.Request().Context(), req.KBID, req.WecomUserIDs, req.Perm)
 	if err != nil {

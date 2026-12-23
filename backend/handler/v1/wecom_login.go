@@ -22,6 +22,9 @@ const (
 	// looking up WeCom names: per caller and minute; each lookup is a WeCom
 	// call, and the answers tell who is in the corp
 	wecomLookupPerMinute = 30
+	// members added from the directory: per caller and minute, counted per
+	// member; two full batches (2 x usecase.WecomBatchInviteMax) fit
+	wecomInvitePerMinute = 100
 )
 
 type WecomLoginConfigResp struct {
@@ -57,6 +60,8 @@ type WecomLoginHandler struct {
 	usecase *usecase.WecomAuthUsecase
 	// lookupLimit: wecomLookupPerMinute lookups per caller (nil: no limit)
 	lookupLimit *ratelimit.MinuteLimiter
+	// inviteLimit: wecomInvitePerMinute members added per caller (nil: no limit)
+	inviteLimit *ratelimit.MinuteLimiter
 }
 
 func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, wecomUsecase *usecase.WecomAuthUsecase, cache *cache.Cache) *WecomLoginHandler {
@@ -67,6 +72,7 @@ func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger
 	}
 	if cache != nil {
 		h.lookupLimit = ratelimit.NewMinuteLimiter(cache, "wecom_lookup", wecomLookupPerMinute, h.logger)
+		h.inviteLimit = ratelimit.NewMinuteLimiter(cache, "wecom_batch_invite", wecomInvitePerMinute, h.logger)
 	}
 	g := e.Group(wecomNonceCookiePath)
 	g.GET("/config", h.Config)

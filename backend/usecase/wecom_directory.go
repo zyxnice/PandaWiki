@@ -23,6 +23,11 @@ const (
 	wecomDirectoryConcurrency = 4
 	// a read of the directory is given up after this long
 	wecomDirectoryTimeout = 2 * time.Minute
+	// after a failed read, the directory is not read again for this long:
+	// callers get the same failure instead of each starting a full read of
+	// a WeCom that is failing (or rate-limiting). Short, so that WeCom
+	// working again is seen soon.
+	wecomDirectoryFailCooldown = 30 * time.Second
 )
 
 // Failures to read the corp directory, as shown to whoever adds members. A
@@ -44,36 +49,51 @@ type wecomDirectory struct {
 	minRefresh  time.Duration
 	concurrency int
 	timeout     time.Duration
-	now         func() time.Time
-	logger      *log.Logger
+	// failCooldown: see wecomDirectoryFailCooldown
+	failCooldown time.Duration
+	now          func() time.Time
+	logger       *log.Logger
 
-	mu     sync.Mutex
-	snap   *wecomauth.Directory
-	flight singleflight.Group
+	mu   sync.Mutex
+	snap *wecomauth.Directory
+	// lastErr: the failure of the last read, at lastErrAt; nil once a read
+	// succeeds (guarded by mu)
+	lastErr   error
+	lastErrAt time.Time
+	flight    singleflight.Group
 }
 
 func newWecomDirectory(src wecomauth.DirectorySource, now func() time.Time, logger *log.Logger) *wecomDirectory {
 	return &wecomDirectory{
-		src:         src,
-		ttl:         wecomDirectoryTTL,
-		minRefresh:  wecomDirectoryMinRefresh,
-		concurrency: wecomDirectoryConcurrency,
-		timeout:     wecomDirectoryTimeout,
-		now:         now,
-		logger:      logger,
+		src:          src,
+		ttl:          wecomDirectoryTTL,
+		minRefresh:   wecomDirectoryMinRefresh,
+		concurrency:  wecomDirectoryConcurrency,
+		timeout:      wecomDirectoryTimeout,
+		failCooldown: wecomDirectoryFailCooldown,
+		now:          now,
+		logger:       logger,
 	}
 }
 
 // Get returns the directory, read again when it is older than the TTL or,
 // with refresh, older than minRefresh. A failed read returns one of the
 // ErrWecomDirectory* errors and keeps nothing: the previous directory is
-// not served once expired.
+// not served once expired. Within failCooldown of a failed read, the
+// directory is not read: that failure is returned again.
 func (d *wecomDirectory) Get(ctx context.Context, refresh bool) (*wecomauth.Directory, error) {
-	if snap := d.Cached(); snap != nil {
-		age := d.now().Sub(snap.FetchedAt)
+	d.mu.Lock()
+	snap, lastErr, lastErrAt := d.snap, d.lastErr, d.lastErrAt
+	d.mu.Unlock()
+	now := d.now()
+	if snap != nil {
+		age := now.Sub(snap.FetchedAt)
 		if age < d.minRefresh || (!refresh && age < d.ttl) {
 			return snap, nil
 		}
+	}
+	if lastErr != nil && now.Sub(lastErrAt) < d.failCooldown {
+		return nil, lastErr
 	}
 	// the read is shared: a caller going away must not fail the others
 	ch := d.flight.DoChan("directory", func() (any, error) {
@@ -83,10 +103,14 @@ func (d *wecomDirectory) Get(ctx context.Context, refresh bool) (*wecomauth.Dire
 		dir, err := wecomauth.FetchDirectory(rctx, d.src, d.concurrency, start)
 		if err != nil {
 			d.logger.Error("read wecom directory failed", log.Error(err))
-			return nil, classifyDirectoryError(err)
+			err = classifyDirectoryError(err)
+			d.mu.Lock()
+			d.lastErr, d.lastErrAt = err, d.now()
+			d.mu.Unlock()
+			return nil, err
 		}
 		d.mu.Lock()
-		d.snap = dir
+		d.snap, d.lastErr = dir, nil
 		d.mu.Unlock()
 		d.logger.Info("wecom directory read", log.Int("departments", len(dir.Departments)), log.Int("members", len(dir.Members)),
 			log.Any("all_in_root", dir.AllInRoot()), log.String("took", d.now().Sub(start).String()))

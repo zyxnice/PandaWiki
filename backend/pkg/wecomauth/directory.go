@@ -94,7 +94,9 @@ type Directory struct {
 	depts       map[int64]*Department
 	members     map[string]*DirectoryMember
 	deptMembers map[int64][]*DirectoryMember
-	allInRoot   bool
+	// subtreeCount: distinct members of a department and its sub-departments
+	subtreeCount map[int64]int
+	allInRoot    bool
 }
 
 // FetchDirectory reads every visible department and the members of each,
@@ -185,7 +187,27 @@ func newDirectory(depts []Department, lists [][]DepartmentMember, now time.Time)
 	for _, ms := range d.deptMembers {
 		slices.SortFunc(ms, byName)
 	}
+	d.subtreeCount = make(map[int64]int, len(d.Departments))
+	for _, m := range d.Members {
+		in := map[int64]bool{}
+		for _, id := range m.Departments {
+			d.withParents(id, func(p int64) { in[p] = true })
+		}
+		for p := range in {
+			d.subtreeCount[p]++
+		}
+	}
 	return d
+}
+
+// withParents calls f with a department and each of its visible parents,
+// up to the top, each once (a cycle in the data stops the walk).
+func (d *Directory) withParents(id int64, f func(id int64)) {
+	seen := map[int64]bool{}
+	for cur := d.depts[id]; cur != nil && !seen[cur.ID]; cur = d.depts[cur.ParentID] {
+		seen[cur.ID] = true
+		f(cur.ID)
+	}
 }
 
 // sortDepartments orders departments depth-first: parents before children,
@@ -256,6 +278,31 @@ func (d *Directory) Department(id int64) *Department { return d.depts[id] }
 // DepartmentMembers returns the members directly in a department, by name.
 func (d *Directory) DepartmentMembers(id int64) []*DirectoryMember { return d.deptMembers[id] }
 
+// SubtreeMembers returns the members of a department and of all its
+// sub-departments, each once, by name.
+func (d *Directory) SubtreeMembers(id int64) []*DirectoryMember {
+	if d.depts[id] == nil {
+		return nil
+	}
+	var out []*DirectoryMember
+	for _, m := range d.Members {
+		in := false
+		for _, dept := range m.Departments {
+			d.withParents(dept, func(p int64) { in = in || p == id })
+			if in {
+				break
+			}
+		}
+		if in {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// SubtreeMemberCount is len(SubtreeMembers(id)), computed once.
+func (d *Directory) SubtreeMemberCount(id int64) int { return d.subtreeCount[id] }
+
 // AllInRoot reports that WeCom put every member in the root department
 // only although members were listed in other departments: in "成员授权模式"
 // the department of a member is always the root. Who is in a department
@@ -270,12 +317,10 @@ func (d *Directory) AllInRoot() bool { return d.allInRoot }
 func (d *Directory) DepartmentPath(id int64) string {
 	var names []string
 	var top int64
-	seen := map[int64]bool{}
-	for cur := d.depts[id]; cur != nil && !seen[cur.ID]; cur = d.depts[cur.ParentID] {
-		seen[cur.ID] = true
-		names = append(names, departmentName(cur))
-		top = cur.ID
-	}
+	d.withParents(id, func(p int64) {
+		names = append(names, departmentName(d.depts[p]))
+		top = p
+	})
 	if len(names) == 0 {
 		return "部门 " + strconv.FormatInt(id, 10)
 	}

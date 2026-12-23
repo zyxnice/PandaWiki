@@ -72,6 +72,8 @@ func doMigrate(dsn string) error {
 	if err != nil {
 		return fmt.Errorf("new with database instance failed: %w", err)
 	}
+	// the migration has a connection of its own, not needed afterwards
+	defer func() { _, _ = m.Close() }()
 	if err := m.Up(); err != nil {
 		if err == migrate.ErrNoChange {
 			return nil

@@ -83,6 +83,8 @@ jobs:
       - name: Build admin and app (parallel)
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          # the default ~2GB heap is not enough for the vite build
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           cd web
           pnpm run build

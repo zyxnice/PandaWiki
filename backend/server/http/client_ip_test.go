@@ -107,7 +107,7 @@ func TestClientIPCannotBeSpoofed(t *testing.T) {
 func TestWarnMissingProxy(t *testing.T) {
 	var buf bytes.Buffer
 	logger := &log.Logger{Logger: slog.New(slog.NewTextHandler(&buf, nil))}
-	alb := []netip.Prefix{netip.MustParsePrefix("172.19.66.29/32")}
+	alb := []netip.Prefix{netip.MustParsePrefix("10.0.0.29/32")}
 	extract := warnMissingProxy(ClientIPExtractor(alb), logger)
 	req := func(remote, xff string) *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -117,45 +117,45 @@ func TestWarnMissingProxy(t *testing.T) {
 		}
 		return r
 	}
-	if ip := extract(req("127.0.0.1:1", "203.0.113.9, 172.19.66.29")); ip != "203.0.113.9" || buf.Len() != 0 {
+	if ip := extract(req("127.0.0.1:1", "203.0.113.9, 10.0.0.29")); ip != "203.0.113.9" || buf.Len() != 0 {
 		t.Fatalf("known ALB: ip %s, log %q", ip, buf.String())
 	}
-	// new ALB address 172.19.66.31, not listed
-	if ip := extract(req("127.0.0.1:1", "203.0.113.9, 172.19.66.31")); ip != "172.19.66.31" || !strings.Contains(buf.String(), "TRUSTED_PROXY_CIDRS") {
+	// new ALB address 10.0.0.31, not listed
+	if ip := extract(req("127.0.0.1:1", "203.0.113.9, 10.0.0.31")); ip != "10.0.0.31" || !strings.Contains(buf.String(), "TRUSTED_PROXY_CIDRS") {
 		t.Fatalf("unknown ALB: ip %s, log %q", ip, buf.String())
 	}
 	n := buf.Len()
-	extract(req("127.0.0.1:1", "203.0.113.9, 172.19.66.31"))
+	extract(req("127.0.0.1:1", "203.0.113.9, 10.0.0.31"))
 	if buf.Len() != n {
 		t.Fatal("warning not rate limited")
 	}
 	// a pod calling the api directly without proxy headers is not a warning
 	var quiet bytes.Buffer
 	logger.Logger = slog.New(slog.NewTextHandler(&quiet, nil))
-	if ip := warnMissingProxy(ClientIPExtractor(alb), logger)(req("10.86.3.4:1", "")); ip != "10.86.3.4" || quiet.Len() != 0 {
+	if ip := warnMissingProxy(ClientIPExtractor(alb), logger)(req("10.0.0.134:1", "")); ip != "10.0.0.134" || quiet.Len() != 0 {
 		t.Fatalf("direct pod: ip %s, log %q", ip, quiet.String())
 	}
 }
 
-// The deploy/ack chain with the production values: TRUSTED_PROXY_CIDRS
-// lists only the ALB's addresses; Caddy and the admin nginx run in the
-// api's pod and reach it over loopback; the NodePort Services keep the
-// ALB's source address (externalTrafficPolicy: Local).
+// The deploy/ack chain with example addresses (private ones, as in a real
+// VPC): TRUSTED_PROXY_CIDRS lists only the ALB's addresses; Caddy and the
+// admin nginx run in the api's pod and reach it over loopback; the NodePort
+// Services keep the ALB's source address (externalTrafficPolicy: Local).
 func TestClientIPACKTopology(t *testing.T) {
 	var trusted []netip.Prefix
-	for _, a := range []string{"172.19.66.29", "172.19.66.30", "172.19.136.27", "172.19.136.28"} {
+	for _, a := range []string{"10.0.0.29", "10.0.0.30", "10.0.0.27", "10.0.0.28"} {
 		trusted = append(trusted, netip.PrefixFrom(netip.MustParseAddr(a), 32))
 	}
 	extract := ClientIPExtractor(trusted)
 	cases := []struct {
 		name, remote, xff, want string
 	}{
-		{"admin: ALB -> nginx (same pod) -> api", "127.0.0.1:40000", "203.0.113.9, 172.19.66.29", "203.0.113.9"},
-		{"admin: forged header through the ALB", "127.0.0.1:40000", "1.1.1.1, 203.0.113.9, 172.19.136.28", "203.0.113.9"},
-		{"wiki: ALB -> Caddy (trusted_proxies = ALB) -> api", "127.0.0.1:40001", "198.51.100.20, 172.19.66.30", "198.51.100.20"},
-		{"another pod forges the header", "10.86.7.9:5000", "1.1.1.1", "10.86.7.9"},
-		{"another pod claims to be the ALB", "10.86.7.9:5000", "1.1.1.1, 172.19.66.29", "10.86.7.9"},
-		{"a node (SNAT, hostNetwork) forges the header", "172.19.64.15:5000", "1.1.1.1", "172.19.64.15"},
+		{"admin: ALB -> nginx (same pod) -> api", "127.0.0.1:40000", "203.0.113.9, 10.0.0.29", "203.0.113.9"},
+		{"admin: forged header through the ALB", "127.0.0.1:40000", "1.1.1.1, 203.0.113.9, 10.0.0.28", "203.0.113.9"},
+		{"wiki: ALB -> Caddy (trusted_proxies = ALB) -> api", "127.0.0.1:40001", "198.51.100.20, 10.0.0.30", "198.51.100.20"},
+		{"another pod forges the header", "10.0.0.179:5000", "1.1.1.1", "10.0.0.179"},
+		{"another pod claims to be the ALB", "10.0.0.179:5000", "1.1.1.1, 10.0.0.29", "10.0.0.179"},
+		{"a node (SNAT, hostNetwork) forges the header", "10.0.0.15:5000", "1.1.1.1", "10.0.0.15"},
 	}
 	for _, c := range cases {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)

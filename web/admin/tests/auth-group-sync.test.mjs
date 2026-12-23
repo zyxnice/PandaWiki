@@ -194,6 +194,12 @@ test(
     assert.deepEqual(r.chosen, { disabled: true, hint: true });
     // saved: no reload of the page needed
     assert.deepEqual(r.saved, { disabled: false, hint: false });
+    // what the switch does is told before and after it is switched on
+    for (const text of [r.off, r.interrupted]) {
+      assert.match(text, /手工建的用户组和里面的成员不受影响/);
+      assert.match(text, /关闭后，同步来的用户组会马上清空成员并停用/);
+      assert.match(text, /授权记录会保留，再次开启并同步后恢复/);
+    }
     // switched on; an interrupted round shows when it started
     assert.match(r.interrupted, /最近一次：失败，手动，2026-01-02 03:04:05/);
     assert.ok(r.interrupted.includes('同步中断（服务重启）'));

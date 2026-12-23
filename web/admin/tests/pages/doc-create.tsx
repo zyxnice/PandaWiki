@@ -4,6 +4,8 @@
 import { ITreeItem } from '@/api';
 import DragTree from '@/components/Drag/DragTree';
 import DocAddByCustomText from '@/pages/document/component/DocAddByCustomText';
+import DocPageList from '@/pages/document/layout/DocPageList';
+import { DomainNodeListItemResp } from '@/request/types';
 import store from '@/store';
 import { setKbId } from '@/store/slices/config';
 import { theme } from '@/themes';
@@ -11,7 +13,7 @@ import { ThemeProvider } from '@ctzhian/ui';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 
@@ -19,6 +21,10 @@ dayjs.extend(relativeTime);
 
 const w = window as unknown as Record<string, unknown>;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+// the 30 seconds a new row waits for an answer pass faster here
+const setTimer = window.setTimeout.bind(window);
+w.setTimeout = (run: () => void, ms?: number) =>
+  setTimer(run, ms === 30000 ? 1500 : ms);
 
 Object.defineProperty(window, 'localStorage', {
   value: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
@@ -40,6 +46,10 @@ const answer = async (status: number, body: unknown) => {
   await sleep(300);
 };
 const failed = () => answer(500, { success: false, message: 'server error' });
+/** the backend says no: nothing was created */
+const refused = () => answer(200, { success: false, message: '栏目无效' });
+/** the connection is lost before an answer */
+const lost = () => answer(0, null);
 const created = (id: string) => answer(200, { success: true, data: { id } });
 
 // just enough of XMLHttpRequest for axios
@@ -52,6 +62,7 @@ class MockXHR extends EventTarget {
   responseText = '';
   upload = new EventTarget();
   onloadend: (() => void) | null = null;
+  onerror: (() => void) | null = null;
   private request: Request = { method: '', url: '' };
   open(method: string, url: string) {
     this.request = { method: method.toUpperCase(), url };
@@ -64,6 +75,7 @@ class MockXHR extends EventTarget {
   send(body?: string) {
     requests.push({ ...this.request, name: body && JSON.parse(body).name });
     waiting.push((status, reply) => {
+      if (!status) return this.onerror?.();
       this.response = this.responseText = JSON.stringify(reply);
       this.status = status;
       this.readyState = 4;
@@ -127,7 +139,12 @@ const look = (f: Form) => ({
  * Submits over and over while the server does not answer, gets an error,
  * and submits again.
  */
-const use = async (f: Form, name: string, redraw?: () => void) => {
+const use = async (
+  f: Form,
+  name: string,
+  redraw?: () => void,
+  fail = failed,
+) => {
   requests = [];
   await type(f.input()!, name);
   const composing = async () => {
@@ -148,8 +165,9 @@ const use = async (f: Form, name: string, redraw?: () => void) => {
   redraw?.();
   await sleep(300);
   const slow = look(f);
-  await failed();
+  await fail();
   const afterError = look(f);
+  const hint = document.querySelector('.MuiFormHelperText-root')?.textContent;
   // Enter this time, held down
   enter(f.input()!);
   enter(f.input()!);
@@ -157,10 +175,12 @@ const use = async (f: Form, name: string, redraw?: () => void) => {
   enter(f.input()!);
   const again = look(f);
   await created('new-id');
-  return { typing, slow, afterError, again, done: look(f) };
+  return { typing, slow, afterError, hint, again, done: look(f) };
 };
 
 let redrawTree = () => {};
+let setTree: (data: ITreeItem[]) => void = () => {};
+let refreshed = 0;
 let treeData: ITreeItem[] = [];
 const Tree = ({ row }: { row: Partial<ITreeItem> }) => {
   const [data, setData] = useState<ITreeItem[]>([
@@ -186,8 +206,52 @@ const Tree = ({ row }: { row: Partial<ITreeItem> }) => {
   ]);
   const [, setVersion] = useState(0);
   redrawTree = () => setVersion(v => v + 1);
+  setTree = setData;
   treeData = data;
-  return <DragTree data={data} updateData={d => setData(d as ITreeItem[])} />;
+  return (
+    <DragTree
+      data={data}
+      updateData={d => setData(d as ITreeItem[])}
+      refresh={() => refreshed++}
+    />
+  );
+};
+
+const rowInput = () =>
+  document.querySelector<HTMLInputElement>(
+    'input[placeholder="请输入文档名称"]',
+  );
+/** what the new row shows */
+const lookRow = () => {
+  const input = rowInput();
+  const save = button('body', '保存');
+  return {
+    value: input?.value,
+    readOnly: input?.readOnly,
+    // whether it can be saved: null when there is no such button
+    save: save ? !save.disabled : null,
+    refresh: !!button('body', '刷新列表'),
+    hint: document.querySelector('.MuiFormHelperText-root')?.textContent || '',
+    requests: requests.length,
+  };
+};
+/** the text of the messages on the page (they are drawn outside of the row) */
+const toasts = () =>
+  [...document.querySelectorAll('[role=alert], .MuiAlert-message')]
+    .map(e => e.textContent)
+    .join('|') || document.body.innerText;
+/** saves name in a new row, with a second click and Enter right after */
+const send = async (name: string) => {
+  requests = [];
+  await type(rowInput()!, name);
+  await tryAgain();
+};
+const tryAgain = async () => {
+  button('body', '保存')?.click();
+  button('body', '保存')?.click();
+  const input = rowInput();
+  if (input) enter(input);
+  await sleep(100);
 };
 
 w.docCreate = (async () => {
@@ -223,16 +287,13 @@ w.docCreate = (async () => {
   await sleep(300);
 
   const row: Form = {
-    input: () =>
-      document.querySelector<HTMLInputElement>(
-        'input[placeholder="请输入文档名称"]',
-      ),
+    input: rowInput,
     submit: () => button('body', '保存'),
     cancel: () => button('body', '取消'),
   };
   close = await draw(<Tree row={{}} />);
   // the tree is drawn again while the server does not answer
-  out.row = await use(row, '目录里的文档', () => redrawTree());
+  out.row = await use(row, '目录里的文档', () => redrawTree(), refused);
   out.rowSaved = treeData[0].children?.map(c => [c.id, c.name, c.isEditting]);
   close();
 
@@ -245,6 +306,257 @@ w.docCreate = (async () => {
   close();
   close = await draw(<Tree row={{ id: 'doc', name: '旧名字' }} />);
   out.rename = await use(row, '新名字');
+  close();
+
+  // no answer: it may have been created
+  const noAnswer: Record<string, unknown> = {};
+  for (const [how, end] of Object.entries({
+    lost,
+    gateway: () => answer(504, '<html>504 Gateway Time-out</html>'),
+    timeout: () => sleep(1500),
+  })) {
+    close = await draw(<Tree row={{}} />);
+    await send('没有回应的文档');
+    const sending = lookRow();
+    await end();
+    const after = lookRow();
+    const told = toasts().includes('“没有回应的文档”可能已经建成');
+    await tryAgain();
+    const cancel = !!button('body', '取消');
+    refreshed = 0;
+    button('body', '刷新列表')?.click();
+    noAnswer[how] = {
+      sending,
+      after,
+      told,
+      again: requests.length,
+      cancel,
+      refreshed,
+    };
+    close();
+    waiting = [];
+  }
+  out.noAnswer = noAnswer;
+
+  // the folder is closed and opened again while the server does not answer:
+  // the row is another one, the request is the same
+  close = await draw(<Tree row={{}} />);
+  await send('慢慢建的文档');
+  setTree(treeData.map(f => ({ ...f, collapsed: true })));
+  await sleep(100);
+  const closed = lookRow();
+  setTree(treeData.map(f => ({ ...f, collapsed: false })));
+  await sleep(100);
+  await tryAgain();
+  const reopened = lookRow();
+  await created('slow-id');
+  out.reopened = {
+    closed: closed.value,
+    reopened,
+    saved: treeData[0].children?.map(c => [c.id, c.name, !!c.creating]),
+  };
+  close();
+
+  // the list is loaded again meanwhile (coming back to the browser tab does
+  // that): the row stays until it was created, cancelled or, without an
+  // answer, until the list that was asked for with its button is there
+  let load: (names: string[]) => void = () => {};
+  let go: (nav: string) => void = () => {};
+  const node = (id: string, name: string, type: 1 | 2) =>
+    ({
+      id,
+      name,
+      type,
+      parent_id: type === 2 ? 'folder' : '',
+      position: 1,
+    }) as DomainNodeListItemResp;
+  const Page = () => {
+    const [names, setNames] = useState(['已有的文档']);
+    load = setNames;
+    const [nav, setNav] = useState('nav');
+    go = setNav;
+    // the list of a page that was left cannot be loaded any more
+    const shown = useRef(true);
+    useEffect(() => () => void (shown.current = false), []);
+    const [groups, setGroups] = useState<
+      { nav_id: string; list: DomainNodeListItemResp[] }[]
+    >([]);
+    useEffect(() => {
+      setGroups([
+        {
+          nav_id: 'nav',
+          list: [
+            node('folder', '目录', 1),
+            ...names.map(name => node(name, name, 2)),
+          ],
+        },
+        {
+          nav_id: 'other',
+          list: [{ ...node('else', '另一栏的文档', 2), parent_id: '' }],
+        },
+        { nav_id: 'empty', list: [] },
+      ]);
+    }, [names]);
+    return (
+      <DocPageList
+        groups={groups}
+        nav_id={nav}
+        refresh={() => shown.current && refreshed++}
+        wikiUrl=''
+        onPublishOpen={() => {}}
+        onRagOpen={() => {}}
+      />
+    );
+  };
+  close = await draw(<Page />);
+  const menuItem = (text: string) =>
+    [...document.querySelectorAll<HTMLElement>('#cascader *')].find(
+      e => e.children.length === 0 && e.textContent === text,
+    );
+  const press = async (e?: HTMLElement | null) => {
+    e?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    e?.click();
+    await sleep(300);
+  };
+  /** a new folder in the folder of the list, saved */
+  const sendNew = async (name: string) => {
+    const buttons = document.querySelector('li')!.querySelectorAll('button');
+    await press([...buttons].at(-1));
+    await press(menuItem('创建文件夹'));
+    await send(name);
+  };
+  await sendNew('没有回应的目录');
+  load(['已有的文档', '别人刚建的文档']);
+  await sleep(300);
+  await tryAgain();
+  out.reloaded = {
+    row: lookRow(),
+    text: document.body.innerText.includes('别人刚建的文档'),
+  };
+  await lost();
+  const reload = async () => {
+    load(['已有的文档']);
+    await sleep(300);
+    return lookRow();
+  };
+  const unasked = await reload();
+  button('body', '刷新列表')?.click();
+  await sleep(100);
+  const asked = lookRow(); // the list is not there yet
+  out.reloadedAfter = {
+    unasked,
+    asked,
+    loaded: (await reload()).value ?? null,
+  };
+  await sendNew('不能用的名字');
+  await refused();
+  await type(rowInput()!, '正在改的名字');
+  out.reloadedRefused = await reload();
+  button('body', '取消')?.click();
+  await sleep(100);
+  out.reloadedCancelled = (await reload()).value ?? null;
+  // "删除" in the menu of the row
+  await sendNew('不要的目录');
+  await refused();
+  await press(
+    [...rowInput()!.closest('li')!.querySelectorAll('button')].at(-1),
+  );
+  await press(menuItem('删除'));
+  await press(button('[role=dialog]', '删除'));
+  await answer(200, { success: true });
+  out.reloadedDeleted = [
+    requests.at(-1)!.url.split('/').at(-1),
+    (await reload()).value ?? null,
+  ];
+  close();
+
+  // another 栏目 is opened and then the first one again, from the list that is
+  // on the page already: the row is there, as is what became of it meanwhile
+  const visit = async (nav: string) => {
+    go(nav);
+    await sleep(300);
+  };
+  const switched: Record<string, unknown> = {};
+  close = await draw(<Page />);
+  for (const away of ['other', 'empty']) {
+    await sendNew('报销流程');
+    await visit(away);
+    const gone = lookRow().value === undefined;
+    await visit('nav');
+    await tryAgain();
+    const back = lookRow();
+    await visit(away);
+    await lost();
+    const told = toasts().includes('“报销流程”可能已经建成');
+    await visit('nav');
+    await tryAgain();
+    const unknown = lookRow();
+    // the list that is loaded now says whether it exists; when that failed, or
+    // is not there yet, the row is still needed
+    button('body', '刷新列表')?.click();
+    await visit(away);
+    await visit('nav');
+    const notLoaded = lookRow();
+    await visit(away);
+    load(['已有的文档', '报销流程']);
+    await sleep(300);
+    await visit('nav');
+    const fresh = lookRow().value ?? null;
+
+    await sendNew('写错的名字');
+    await visit(away);
+    await refused();
+    await visit('nav');
+    const no = lookRow();
+    button('body', '取消')?.click();
+    await visit(away);
+    await visit('nav');
+    const cancelled = lookRow().value ?? null;
+
+    await sendNew('建成的目录');
+    await visit(away);
+    refreshed = 0;
+    await created('created-id');
+    await visit('nav');
+    switched[away] = {
+      gone,
+      back,
+      told,
+      unknown,
+      notLoaded,
+      fresh,
+      no,
+      cancelled,
+      created: [refreshed, lookRow().value ?? null],
+    };
+  }
+  close();
+  out.switched = switched;
+
+  // the same with another page of the console: the list is loaded again
+  close = await draw(<Page />);
+  await sendNew('离开页面时在建的目录');
+  close();
+  close = await draw(<Page />);
+  await tryAgain();
+  const returned = lookRow();
+  await refused();
+  out.returned = [returned, lookRow()];
+  // created while another 栏目 is open on the page that was drawn anew
+  await tryAgain();
+  close();
+  close = await draw(<Page />);
+  await visit('other');
+  refreshed = 0;
+  await created('created-id');
+  out.returnedCreated = refreshed;
+  // the connection is lost while another page is open
+  await visit('nav');
+  await sendNew('离开后断开的目录');
+  close();
+  await lost();
+  close = await draw(<Page />);
+  out.returnedUnknown = lookRow();
   close();
 
   out.opened = opened;

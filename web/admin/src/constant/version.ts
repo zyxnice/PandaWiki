@@ -310,6 +310,10 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'documentFeedback',
   // 企业微信部门自动同步为访客用户组
   'authGroupSync',
+  // 问答机器人 API（每个知识库默认关闭）和 API Token
+  'apiCall',
+  // 附件访问控制：受限文档里的图片和附件不能凭链接打开
+  'fileAccess',
   // AI 问答的免责声明：前台、网页挂件、企业微信机器人的回答页面
   'aiDisclaimer',
   // 网页挂件和企业微信机器人的高级配置（不含版权信息）
@@ -328,7 +332,10 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
  * - commentAudit：反馈设置里的“评论审核”和评论列表的状态、通过、拒绝。
  * - documentFeedback：反馈设置里的“文档反馈”开关和反馈页的“文档反馈”。
  * - authGroupSync：认证设置里的“企业微信部门”（部门同步为访客用户组）。
+ * - fileAccess：安全设置里的“附件访问控制”。默认关闭，按知识库开启。
  * - aiDisclaimer：反馈设置里的“免责声明”。
+ * - contribute：侧边栏的“贡献”和反馈设置里的“文档贡献”。还没有做完，不在清单里，
+ *   所以不显示；加进清单就会出现。
  * - githubLogin：认证方式里的 GitHub（钉钉、飞书、OAuth、CAS、LDAP 登录没有
  *   实现，不在这里，也不显示）。
  *
@@ -340,7 +347,9 @@ export type ForkFeature =
   | 'authGroupSync'
   | 'commentAudit'
   | 'documentFeedback'
+  | 'fileAccess'
   | 'aiDisclaimer'
+  | 'contribute'
   | 'githubLogin';
 
 export const isFeatureImplemented = (

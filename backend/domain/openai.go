@@ -7,8 +7,14 @@ import (
 )
 
 // OpenAI API 请求结构体
+//
+// Only model (echoed back), messages, stream and stream_options are used;
+// the other parameters are accepted so that ordinary clients work, and
+// ignored: which model answers and how is set in the admin console.
 type OpenAICompletionsRequest struct {
-	Model            string                `json:"model" validate:"required"`
+	Model string `json:"model" validate:"required,max=128"`
+	// Messages: at most 100; the last one of role "user" is the question,
+	// the others are not used
 	Messages         []OpenAIMessage       `json:"messages" validate:"required"`
 	Stream           bool                  `json:"stream,omitempty"`
 	StreamOptions    *OpenAIStreamOptions  `json:"stream_options,omitempty"`
@@ -17,10 +23,10 @@ type OpenAICompletionsRequest struct {
 	TopP             *float64              `json:"top_p,omitempty"`
 	FrequencyPenalty *float64              `json:"frequency_penalty,omitempty"`
 	PresencePenalty  *float64              `json:"presence_penalty,omitempty"`
-	Stop             []string              `json:"stop,omitempty"`
+	Stop             any                   `json:"stop,omitempty"` // string or array
 	User             string                `json:"user,omitempty"`
 	Tools            []OpenAITool          `json:"tools,omitempty"`
-	ToolChoice       *OpenAIToolChoice     `json:"tool_choice,omitempty"`
+	ToolChoice       any                   `json:"tool_choice,omitempty"` // string or object
 	ResponseFormat   *OpenAIResponseFormat `json:"response_format,omitempty"`
 }
 
@@ -92,6 +98,17 @@ func NewArrayContent(parts []OpenAIContentPart) *MessageContent {
 	}
 }
 
+// HasNonText reports whether the content has parts other than text (images,
+// audio, files).
+func (mc *MessageContent) HasNonText() bool {
+	for _, part := range mc.arrValue {
+		if part.Type != "text" {
+			return true
+		}
+	}
+	return false
+}
+
 // String 获取文本内容
 func (mc *MessageContent) String() string {
 	if mc.isString {
@@ -140,15 +157,6 @@ type OpenAIFunctionCall struct {
 	Arguments string `json:"arguments" validate:"required"`
 }
 
-type OpenAIToolChoice struct {
-	Type     string                `json:"type,omitempty"`
-	Function *OpenAIFunctionChoice `json:"function,omitempty"`
-}
-
-type OpenAIFunctionChoice struct {
-	Name string `json:"name" validate:"required"`
-}
-
 type OpenAIResponseFormat struct {
 	Type string `json:"type" validate:"required"`
 }
@@ -187,9 +195,17 @@ type OpenAIStreamResponse struct {
 }
 
 type OpenAIStreamChoice struct {
-	Index        int           `json:"index"`
-	Delta        OpenAIMessage `json:"delta"`
-	FinishReason *string       `json:"finish_reason,omitempty"`
+	Index int         `json:"index"`
+	Delta OpenAIDelta `json:"delta"`
+	// FinishReason: null until the last chunk
+	FinishReason *string `json:"finish_reason"`
+}
+
+// OpenAIDelta is what a chunk adds to the answer: the role in the first
+// chunk, text in the following ones, nothing in the last.
+type OpenAIDelta struct {
+	Role    string  `json:"role,omitempty"`
+	Content *string `json:"content,omitempty"`
 }
 
 // OpenAI 错误响应结构体
@@ -199,7 +215,12 @@ type OpenAIErrorResponse struct {
 
 type OpenAIError struct {
 	Message string `json:"message"`
-	Type    string `json:"type"`
-	Code    string `json:"code,omitempty"`
-	Param   string `json:"param,omitempty"`
+	// Type: invalid_request_error, permission_error, requests (limits) or
+	// server_error
+	Type string `json:"type"`
+	// Param: the request parameter at fault, or null
+	Param *string `json:"param"`
+	// Code: e.g. invalid_api_key, rate_limit_exceeded, content_filter, or
+	// null
+	Code *string `json:"code"`
 }

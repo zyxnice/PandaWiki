@@ -315,6 +315,8 @@ export const TIPTAP_SINKS = [
   ['extension/node/Iframe.js', 'src: src', NOTE.IFRAME_HTML],
   ['extension/node/Iframe.js', 'src: options.src,', NOTE.ATTRDEF],
   ['extension/node/Image.js', 'textarea.innerHTML = text;', NOTE.TEXTAREA],
+  // reading Markdown, as the image extension this one extends does
+  ['extension/node/Image.js', 'src: token.href,', NOTE.ATTRDEF],
   ['extension/node/Image.js', 'src: {', NOTE.ATTRDEF],
   [
     'extension/node/Image.js',
@@ -396,4 +398,6 @@ export const TIPTAP_SINKS = [
     "var base = typeof window !== 'undefined' && window.location ? window.location.href : 'http://localho",
     NOTE.SAFEURL,
   ],
+  // export: decodes the link address before checking its protocol
+  ['util/safeUrl.js', 'box.innerHTML = s;', NOTE.TEXTAREA],
 ];

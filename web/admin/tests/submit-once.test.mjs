@@ -1,9 +1,11 @@
 // Run: pnpm test (needs Chrome or Chromium; CHROME_BIN picks one).
 // Clicking "添加" in "添加目录" and pressing Enter right after it created two
 // directories with the same name. Every dialog that creates something sends
-// one request at a time, cannot be closed (and opened again) meanwhile, and
-// keeps what was entered after an error. Runs tests/pages/submit-once.tsx in
-// a real browser; DocAddByCustomText is covered by doc-create.test.mjs.
+// one request at a time, cannot be closed (and opened again) meanwhile,
+// keeps what was entered after an error, and does nothing more once it is
+// saved: a double click on "添加" still hit the button while the dialog faded
+// out. Runs tests/pages/submit-once.tsx in a real browser; more on
+// DocAddByCustomText in doc-create.test.mjs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bundlePage } from './browser-page.mjs';
@@ -24,9 +26,11 @@ const run = async () =>
 const dialogs = {
   addNav: ['添加目录', 'POST /api/v1/nav/add'],
   renameNav: ['修改目录', 'PATCH /api/v1/nav/update'],
+  folder: ['创建文件夹', 'POST /api/v1/node'],
   userGroup: ['添加用户组', 'POST /api/pro/v1/auth/group/create'],
   member: ['添加新管理员', 'POST /api/v1/user/create', true],
   mcpKey: ['创建 MCP 密钥', 'POST /api/v1/mcp_token', true],
+  apiToken: ['创建 API Token', 'POST /api/pro/v1/token/create', true],
   inviteAccount: [
     '添加 Wiki 站管理员',
     'POST /api/v1/knowledge_base/user/invite',
@@ -50,8 +54,14 @@ for (const [name, [title, request, showsMore]] of Object.entries(dialogs)) {
       'after an error it can be submitted again',
     );
     assert.deepEqual(r.again.sent, [request, request]);
-    assert.equal(r.done.sent.length, 2);
+    assert.deepEqual(
+      r.done.sent,
+      [request, request],
+      'nothing is sent while the dialog closes',
+    );
     if (!showsMore) assert.equal(r.done.open, false, 'closed once it is saved');
+    // it does not turn into another dialog while it closes
+    if (name !== 'wiki') assert.equal(r.titles.length, 1, r.titles.join());
   });
 }
 
@@ -59,8 +69,22 @@ test('what comes after creating is shown', { skip }, async () => {
   const r = await run();
   assert.ok(r.memberPassword, 'the password of the new member');
   assert.ok(r.mcpKeyShown, 'the new MCP key');
+  assert.ok(r.apiTokenShown, 'the new API token');
   assert.ok(r.wikiNextStep, 'the next step of the new knowledge base');
 });
+
+test(
+  'the key of the question-answering API is generated once',
+  {
+    skip,
+  },
+  async () => {
+    assert.deepEqual((await run()).qaKey, {
+      sent: ['/api/v1/app/openai_api/reset_secret'],
+      canReset: true,
+    });
+  },
+);
 
 test('batch import: every folder is created once', { skip }, async () => {
   assert.deepEqual((await run()).imported, ['目录一', '目录二']);

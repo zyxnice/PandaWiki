@@ -3,15 +3,22 @@
 import CreateWikiModal from '@/components/CreateWikiModal';
 import MemberAdd from '@/components/System/component/MemberAdd';
 import RagErrorReStart from '@/pages/document/component/RagErrorReStart';
+import DocAddByCustomText from '@/pages/document/component/DocAddByCustomText';
 import BatchActionBar from '@/pages/document/component/AddDocByType/ListRender/Action';
 import { ListDataItem } from '@/pages/document/component/AddDocByType';
 import { useGlobalQueue } from '@/pages/document/component/AddDocByType/hooks/useGlobalQueue';
-import NavEditModal from '@/pages/document/layout/DocPageNavs/NavEditModal';
+import DocPageNavs from '@/pages/document/layout/DocPageNavs';
 import McpKeys from '@/pages/mcpKeys';
 import VersionPublish from '@/pages/release/components/VersionPublish';
 import AddRole from '@/pages/setting/component/AddRole';
+import CardApiToken from '@/pages/setting/component/CardApiToken';
+import CardRobotApi from '@/pages/setting/component/CardRobotApi';
 import UserGroupModal from '@/pages/setting/component/UserGroupModal';
-import { ConstsCrawlerSource, ConstsUserRole } from '@/request/types';
+import {
+  ConstsCrawlerSource,
+  ConstsUserRole,
+  V1NavListResp,
+} from '@/request/types';
 import store from '@/store';
 import { setKbC, setKbId, setKbList, setUser } from '@/store/slices/config';
 import { theme } from '@/themes';
@@ -47,6 +54,7 @@ answerReads(path => {
     return { users: [{ id: 'u1', account: 'account-1' }] };
   if (path.endsWith('/knowledge_base/detail'))
     return { id: 'kb', perm: 'full_control' };
+  if (path.endsWith('/app/detail')) return { id: 'app', settings: {} };
   if (path.endsWith('/node/list/group/nav'))
     return [{ nav_id: 'nav', nav_name: '目录', list: [node] }];
   return [];
@@ -97,10 +105,34 @@ const look = () => ({
 });
 
 /**
- * Submits over and over while the server does not answer, tries to leave,
- * gets an error, and submits again.
+ * Clicks the button from the moment the server answers until the dialog is
+ * gone: it fades out for a moment after closing, with the button on it.
+ * @returns the titles it had from before the answer on
  */
-const use = async (reply: unknown = {}) => {
+const clickWhileClosing = async (el: HTMLElement) => {
+  const title = () =>
+    el.closest('[role=dialog]')!.querySelector('h2')!.textContent!;
+  const titles = new Set([title()]);
+  // the answer has arrived but nothing is drawn yet
+  for (let i = 0; i < 300; i++) {
+    await null;
+    el.click();
+  }
+  for (let i = 0; i < 30; i++) {
+    await sleep(i < 10 ? 0 : 20);
+    if (!el.isConnected) break;
+    titles.add(title());
+    el.click();
+  }
+  return [...titles];
+};
+
+/**
+ * Submits over and over while the server does not answer, tries to leave,
+ * gets an error, and submits again, also while the dialog closes.
+ * @param closes false: it goes on to a next step, with the same button
+ */
+const use = async (reply: unknown = {}, closes = true) => {
   forget();
   // the second one in the same tick, before anything is drawn again
   ok()!.click();
@@ -124,9 +156,20 @@ const use = async (reply: unknown = {}) => {
   ok()?.click();
   await sleep(100);
   const again = look();
-  await succeed(reply);
+  const el = ok()!;
+  const saved = succeed(reply);
+  const titles = closes ? await clickWhileClosing(el) : [];
+  await saved;
   await sleep(300);
-  return { slow, afterError, again, done: look() };
+  return { slow, afterError, again, titles, done: look() };
+};
+
+/** the directories of the document page, with one to rename */
+const Navs = () => {
+  const [navs, setNavs] = useState<V1NavListResp[]>([
+    { id: 'nav', name: '旧名字' },
+  ]);
+  return <DocPageNavs navList={navs} onNavListChange={setNavs} />;
 };
 
 const Import = () => {
@@ -163,29 +206,37 @@ const Import = () => {
   store.dispatch(setUser({ id: 'me', role: ConstsUserRole.UserRoleAdmin }));
   const out: Record<string, unknown> = {};
 
-  for (const [name, nav] of [
-    ['addNav', null],
-    ['renameNav', { id: 'nav', name: '旧名字' }],
-  ] as const) {
-    const close = await draw(
-      <Opened>
-        {(open, hide) => (
-          <NavEditModal
-            open={open}
-            onClose={hide}
-            onSuccess={hide}
-            nav={nav}
-            kb_id='kb'
-          />
-        )}
-      </Opened>,
-    );
-    await type(field(), '同名目录');
-    out[name] = await use();
-    await close();
-  }
+  let close = await draw(<Navs />);
+  button('添加目录').click();
+  await sleep(300);
+  await type(field(), '同名目录');
+  out.addNav = await use();
+  await close();
 
-  let close = await draw(
+  close = await draw(<Navs />);
+  document.querySelector<HTMLElement>('.nav-name + * button')!.click();
+  await sleep(300);
+  [...document.querySelectorAll<HTMLElement>('div')]
+    .filter(el => el.textContent === '修改目录')
+    .at(-1)!
+    .click();
+  await sleep(300);
+  await type(field(), '新名字');
+  out.renameNav = await use();
+  await close();
+
+  close = await draw(
+    <Opened>
+      {(open, hide) => (
+        <DocAddByCustomText open={open} onClose={hide} type={1} />
+      )}
+    </Opened>,
+  );
+  await type(field(), '文件夹');
+  out.folder = await use({ id: 'new' });
+  await close();
+
+  close = await draw(
     <Opened>
       {(open, hide) => (
         <UserGroupModal
@@ -216,6 +267,30 @@ const Import = () => {
   await type(field(), 'key');
   out.mcpKey = await use({ token: 'pwmcp_x', permission: 'doc_manage' });
   out.mcpKeyShown = dialog()?.textContent?.includes('密钥已创建');
+  await close();
+
+  close = await draw(<CardApiToken />);
+  button('创建 API Token').click();
+  await sleep(300);
+  await type(field(), 'token');
+  out.apiToken = await use({ id: 't1', token: 'pwapi_x' });
+  out.apiTokenShown = dialog()?.textContent?.includes('API Token 已创建');
+  await close();
+
+  // no dialog: the button itself waits
+  close = await draw(
+    <CardRobotApi kb={{ id: 'kb' }} url='https://wiki.example.com' />,
+  );
+  forget();
+  button('生成密钥').click();
+  button('生成密钥').click();
+  await sleep(100);
+  button('生成密钥').click();
+  await succeed({ secret_key: 'pwqa_x' });
+  out.qaKey = {
+    sent: changes.map(c => c.path),
+    canReset: !button('重置').disabled,
+  };
   await close();
 
   const invite = (
@@ -265,7 +340,7 @@ const Import = () => {
   store.dispatch(setKbC(true));
   close = await draw(<CreateWikiModal />);
   await type(field(), '新知识库');
-  out.wiki = await use({ id: 'kb' });
+  out.wiki = await use({ id: 'kb' }, false);
   out.wikiNextStep = dialog()?.textContent?.includes('导入样例文档');
   await close();
   store.dispatch(setKbC(false));

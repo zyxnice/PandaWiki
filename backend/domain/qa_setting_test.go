@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/cloudwego/eino/schema"
 )
 
 func TestNormalizeBlockWords(t *testing.T) {
@@ -38,6 +40,28 @@ func TestNormalizeBlockWords(t *testing.T) {
 	}
 	if _, err := NormalizeBlockWords(append(many, "再来一个")); !errors.As(err, &refused) || !strings.Contains(refused.Message, "1000 个") {
 		t.Fatalf("too many: %v", err)
+	}
+}
+
+// The settings page says it: words in single braces are not replaced, also
+// those of the default prompt, only the variables in double braces are.
+func TestPromptSingleBracesAreText(t *testing.T) {
+	render := func(content string) string {
+		t.Helper()
+		got, err := schema.SystemMessage(content).Format(t.Context(), PromptVars("2026-01-02", "怎么请假", "请假流程"), schema.GoTemplate)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("%d messages, %v", len(got), err)
+		}
+		return got[0].Content
+	}
+	if !strings.Contains(SystemDefaultPrompt, "{用户的问题}") || !strings.Contains(SystemDefaultPrompt, "{文档内容}") {
+		t.Fatal("the settings page names {用户的问题} and {文档内容} of the default prompt")
+	}
+	if got := render(SystemDefaultPrompt); got != SystemDefaultPrompt {
+		t.Errorf("the default prompt was changed: %s", got)
+	}
+	if got := render("{用户的问题} {{.Question}} {文档内容} {{.Documents}} {{.CurrentDate}}"); got != "{用户的问题} 怎么请假 {文档内容} 请假流程 2026-01-02" {
+		t.Errorf("got %s", got)
 	}
 }
 

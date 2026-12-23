@@ -46,8 +46,8 @@ func NewKnowledgeBaseHandler(
 	group.PUT("/detail", h.UpdateKnowledgeBase, h.auth.ValidateKBUserPermField(consts.UserKBPermissionFullControl, middleware.KBFieldID))
 	group.DELETE("/detail", h.DeleteKnowledgeBase, h.auth.ValidateUserRole(consts.UserRoleAdmin))
 
-	// user management
-	userGroup := group.Group("/user", h.auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+	// user management: signed-in people only, no API token
+	userGroup := group.Group("/user", h.auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 	userGroup.GET("/list", h.KBUserList)
 	userGroup.POST("/invite", h.KBUserInvite, h.Idem.Once(h.invitedUnchanged))
 	userGroup.PATCH("/update", h.KBUserUpdate)

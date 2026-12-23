@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-playground/validator"
@@ -22,6 +23,7 @@ import (
 	crawlerv1 "github.com/chaitin/panda-wiki/api/crawler/v1"
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
+	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/middleware"
@@ -45,6 +47,11 @@ type fakeCrawler struct {
 	listCalls int
 	listIDs   []string // uuid of each list request
 	downloads []string
+	// the crawler repeats the address of the file it reads: in the title and
+	// the text of the document, or (failed) as the error of every answer
+	repeatURL bool
+	failed    bool
+	fileURL   string
 }
 
 func (f *fakeCrawler) serve(t *testing.T) *httptest.Server {
@@ -54,8 +61,20 @@ func (f *fakeCrawler) serve(t *testing.T) *httptest.Server {
 		switch {
 		case r.URL.Path == "/api/docs/url/list":
 			f.listIDs = append(f.listIDs, r.URL.Query().Get("uuid"))
+			f.fileURL = r.URL.Query().Get("url")
+			if f.repeatURL {
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": !f.failed, "msg": "cannot read " + f.fileURL, "data": map[string]any{"docs": map[string]any{
+					"value":    map[string]any{"title": f.fileURL},
+					"children": []any{map[string]any{"value": map[string]any{"title": f.fileURL, "summary": f.fileURL}}},
+				}}})
+				return
+			}
 			_, _ = io.WriteString(w, `{"success":true,"data":{"docs":{}}}`)
 		case r.URL.Path == "/api/docs/url/export":
+			if f.failed {
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "msg": "cannot read " + f.fileURL})
+				return
+			}
 			_, _ = fmt.Fprintf(w, `{"success":true,"data":"task-%s"}`, uuid.NewString())
 		case r.URL.Path == "/api/tasks/list":
 			f.listCalls++
@@ -68,13 +87,20 @@ func (f *fakeCrawler) serve(t *testing.T) *httptest.Server {
 				if slices.Contains(f.drop, id) {
 					continue
 				}
-				data = append(data, map[string]string{"task_id": id, "status": "completed", "markdown": "/" + id + ".md"})
+				task := map[string]string{"task_id": id, "status": "completed", "markdown": "/" + id + ".md"}
+				if f.failed {
+					task["status"], task["err"] = "failed", "cannot read "+f.fileURL
+				}
+				data = append(data, task)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})
 		case strings.HasPrefix(r.URL.Path, "/api/tasks/download/"):
 			name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/tasks/download/"), ".md")
 			f.downloads = append(f.downloads, name)
 			_, _ = io.WriteString(w, "content of "+name)
+			if f.repeatURL {
+				_, _ = io.WriteString(w, " from "+f.fileURL)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -118,6 +144,10 @@ func (s *syncBuffer) lines(msg string) []string {
 }
 
 func newCrawlerEnv(t *testing.T) *crawlerEnv {
+	return newCrawlerEnvWithFiles(t, func(cfg *config.Config) usecase.InternalFiles { return unsignedFiles{cfg} })
+}
+
+func newCrawlerEnvWithFiles(t *testing.T, files func(cfg *config.Config) usecase.InternalFiles) *crawlerEnv {
 	mr := miniredis.RunT(t)
 	f := &fakeCrawler{}
 	srv := f.serve(t)
@@ -129,7 +159,7 @@ func newCrawlerEnv(t *testing.T) *crawlerEnv {
 	t.Cleanup(func() { _ = rdb.Close() })
 	logs := &syncBuffer{}
 	logger := &log.Logger{Logger: slog.New(slog.NewTextHandler(logs, nil))}
-	uc, err := usecase.NewCrawlerUsecase(logger, nil, rdb, cfg)
+	uc, err := usecase.NewCrawlerUsecase(logger, nil, rdb, cfg, files(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +173,27 @@ func newCrawlerEnv(t *testing.T) *crawlerEnv {
 		config:      cfg,
 	}
 	return &crawlerEnv{t: t, e: e, h: h, crawler: f, uc: uc, logs: logs}
+}
+
+// unsignedFiles is usecase.InternalFiles without attachment access control.
+type unsignedFiles struct{ cfg *config.Config }
+
+func (f unsignedFiles) InternalFileURL(_ context.Context, _, key string, _ time.Duration) (string, error) {
+	return f.cfg.StaticFileInternalURL(key), nil
+}
+
+// signedFiles is usecase.InternalFiles where files are protected: usable is
+// the only file that may be imported.
+type signedFiles struct {
+	cfg    *config.Config
+	usable string
+}
+
+func (f signedFiles) InternalFileURL(_ context.Context, _, key string, ttl time.Duration) (string, error) {
+	if key != f.usable {
+		return "", usecase.ErrFileNotUsable
+	}
+	return f.cfg.StaticFileInternalURL(domain.NewFileSigner("secret").Sign(key, time.Now().Add(ttl))), nil
 }
 
 // call runs a handler directly (the routes' auth middleware is covered by
@@ -376,4 +427,86 @@ func TestCrawlerMissingTaskLogTruncated(t *testing.T) {
 	if len(lines) != 1 || len(lines[0]) > 4000 || !strings.Contains(lines[0], "(+80 more)") || strings.Contains(lines[0], long) {
 		t.Fatalf("log not truncated (%d bytes): %.300s", len(lines[0]), lines[0])
 	}
+}
+
+// Where files are protected the crawler gets a signed address. It ends in
+// the file's name, and the signature goes no further: not into titles, texts
+// or logs, whatever the crawler answers.
+func TestCrawlerFileSignature(t *testing.T) {
+	kb := uuid.NewString()
+	key := kb + "/" + uuid.NewString() + ".docx"
+	env := func(t *testing.T) *crawlerEnv {
+		return newCrawlerEnvWithFiles(t, func(cfg *config.Config) usecase.InternalFiles { return signedFiles{cfg, key} })
+	}
+	parse := func(c *crawlerEnv, key string) (bool, string) {
+		ok, data := c.call(c.h.CrawlerParse, http.MethodPost, "/", fmt.Sprintf(`{"kb_id":%q,"crawler_source":"file","key":%q,"filename":"a.docx"}`, kb, key))
+		return ok, string(data)
+	}
+	clean := func(c *crawlerEnv, what string, texts ...string) {
+		t.Helper()
+		sig := domain.RedactFileSignatures(c.crawler.fileURL)
+		if sig == c.crawler.fileURL {
+			t.Fatalf("the crawler got no signature: %s", c.crawler.fileURL)
+		}
+		segment, _, _ := strings.Cut(c.crawler.fileURL[strings.Index(c.crawler.fileURL, "sig-"):], "/")
+		for _, text := range append(texts, strings.Join(c.logs.lines(""), "\n")) {
+			if strings.Contains(text, segment) {
+				t.Errorf("%s: signature in %s", what, text)
+			}
+		}
+	}
+
+	t.Run("read", func(t *testing.T) {
+		c := env(t)
+		c.crawler.repeatURL = true
+		ok, data := parse(c, key)
+		if !ok || !strings.HasSuffix(c.crawler.fileURL, "/"+key) {
+			t.Fatalf("parse %v, crawler reads %s", ok, c.crawler.fileURL)
+		}
+		var parsed crawlerv1.CrawlerParseResp
+		_ = json.Unmarshal([]byte(data), &parsed)
+		task, ok := c.export(kb, parsed.ID)
+		if !ok {
+			t.Fatal("export failed")
+		}
+		okOne, one := c.call(c.h.CrawlerResult, http.MethodGet, "/?task_id="+task, "")
+		okAll, all := c.call(c.h.CrawlerResults, http.MethodPost, "/", fmt.Sprintf(`{"task_ids":[%q]}`, task))
+		if !okOne || !okAll || !strings.Contains(string(one), key) || !strings.Contains(string(all), key) || !strings.Contains(data, key) {
+			t.Fatalf("results %s %s", one, all)
+		}
+		clean(c, "read", data, string(one), string(all))
+	})
+	t.Run("failed", func(t *testing.T) {
+		c := env(t)
+		ok, data := parse(c, key)
+		if !ok {
+			t.Fatal("parse failed")
+		}
+		var parsed crawlerv1.CrawlerParseResp
+		_ = json.Unmarshal([]byte(data), &parsed)
+		task, ok := c.export(kb, parsed.ID)
+		if !ok {
+			t.Fatal("export failed")
+		}
+		c.crawler.repeatURL, c.crawler.failed = true, true
+		if ok, _ := parse(c, key); ok {
+			t.Error("failed parse reported as done")
+		}
+		if _, ok := c.export(kb, parsed.ID); ok {
+			t.Error("failed export reported as done")
+		}
+		if ok, _ := c.call(c.h.CrawlerResult, http.MethodGet, "/?task_id="+task, ""); ok {
+			t.Error("failed task reported as done")
+		}
+		if len(c.logs.lines("cannot read")) < 3 {
+			t.Fatalf("the failures are not in the log: %q", c.logs.lines(""))
+		}
+		clean(c, "failed")
+	})
+	t.Run("not usable", func(t *testing.T) {
+		c := env(t)
+		if ok, _ := parse(c, uuid.NewString()+"/a.docx"); ok || c.crawler.fileURL != "" {
+			t.Errorf("a file that may not be used was given to the crawler: %s", c.crawler.fileURL)
+		}
+	})
 }

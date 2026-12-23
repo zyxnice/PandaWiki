@@ -123,11 +123,36 @@ test(
       '智能问答提示词',
       '提问完全匹配关键词',
       '弹框配置',
+      '问答机器人密钥',
+      '接口地址（Base URL）',
+      'https://wiki.example.com/share/v1',
+    );
+    has(
+      '/setting?tab=backend-info',
+      '创建 API Token',
+      '每日同步脚本',
+      'pwapi_…Ab12',
+      '现为数据运营：创建人的权限已降低',
+    );
+    has('dialog: create an API token', '名称', '文档管理', '数据运营');
+    has('dialog: the new API token', 'API Token 已创建', 'pwapi_new');
+    has(
+      'dialog: reset the key of the question-answering API',
+      '重置后旧密钥立即失效',
+    );
+    has(
+      '/setting?tab=security',
+      '附件访问控制',
+      '正在登记历史内容里的图片和附件：已发布的文档',
+      '访客没有登录',
+      '文档（2 个文件）',
     );
     // the notices of the upstream project have no setting
     hasNot('/setting?tab=robot', '版权');
     hasNot('/setting?tab=portal-website', '版权');
-    hasNot('dialog: 定制 Footer', '版权信息');
+    // the copyright of the site itself stays
+    has('dialog: 定制 Footer', '网站介绍信息', '版权信息', 'ICP 备案编号');
+    hasNot('dialog: 定制 Footer', 'PandaWiki 版权信息');
     has(
       '/setting?tab=portal-website',
       '密码认证',
@@ -144,6 +169,60 @@ test(
     );
     has('dialog: add an account', '添加新管理员');
     has('dialog: add a member of the knowledge base', '文档管理', '数据运营');
+  },
+);
+
+test(
+  'pages: the preview of the footer has the notice, as readers see it',
+  {
+    skip,
+  },
+  async () => {
+    const { footers } = await walk();
+    assert.equal(Object.keys(footers).length, 6);
+    assert.deepEqual(
+      Object.keys(footers).filter(
+        name => !footers[name].includes('本网站由 PandaWiki 提供技术支持'),
+      ),
+      [],
+      'footers without the notice',
+    );
+  },
+);
+
+test('pages: nothing leads to an empty page or card', { skip }, async () => {
+  const { menu, cards } = await walk();
+  assert.ok(Object.keys(menu).length >= 6, Object.keys(menu).join());
+  assert.deepEqual(
+    Object.keys(menu).filter(label => !menu[label]),
+    [],
+    'entries of the sidebar without a page',
+  );
+  assert.ok(cards.length >= 20, `${cards.length} cards`);
+  assert.deepEqual(
+    cards.filter(it => it.empty).map(it => it.title),
+    [],
+    'cards of the settings that are only a title',
+  );
+});
+
+test(
+  'pages: what is not implemented here has no entry',
+  {
+    skip,
+  },
+  async () => {
+    const { menu, cards, masked, implemented } = await walk();
+    // the parts that hide it, whatever they are used for at the moment
+    assert.equal(masked, '没有限制');
+    // an entry comes with its feature in IMPLEMENTED_FEATURES
+    const titles = cards.map(it => it.title);
+    const { contribute } = implemented;
+    assert.equal('贡献' in menu, contribute);
+    assert.equal(titles.includes('文档贡献'), contribute);
+    // the parts of this repository are cards of their own
+    for (const title of ['问答机器人 API', 'API Token', '附件访问控制'])
+      assert.ok(titles.includes(title), title);
   },
 );
 

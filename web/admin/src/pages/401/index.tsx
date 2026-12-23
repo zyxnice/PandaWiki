@@ -1,5 +1,6 @@
 import React from 'react';
 import NoPermissionImg from '@/assets/images/no-permission.png';
+import { closeFileSession } from '@/utils/fileSession';
 import { styled, Box, Typography, Button } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 
@@ -48,6 +49,7 @@ const Index = () => {
         <Button
           variant='outlined'
           onClick={() => {
+            closeFileSession();
             localStorage.removeItem('panda_wiki_token');
             navigate('/login');
           }}

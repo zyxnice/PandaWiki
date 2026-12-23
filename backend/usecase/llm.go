@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	modelkit "github.com/chaitin/ModelKit/v2/usecase"
 	"github.com/cloudwego/eino-ext/components/model/deepseek"
@@ -217,6 +219,9 @@ func (u *LLMUsecase) usableSystemPrompt(ctx context.Context, kbID, given string)
 	return content
 }
 
+// ChatWithAgent streams the answer of chatModel to onChunk. Thinking that the
+// provider returns apart (DeepSeek) is written as <think>...</think> in
+// front of the text that follows it, which our pages fold.
 func (u *LLMUsecase) ChatWithAgent(
 	ctx context.Context,
 	chatModel model.BaseChatModel,
@@ -224,12 +229,36 @@ func (u *LLMUsecase) ChatWithAgent(
 	usage *schema.TokenUsage,
 	onChunk func(ctx context.Context, dataType, chunk string) error,
 ) error {
+	thinking := false
+	return u.streamAnswer(ctx, chatModel, messages, usage, func(chunk string) error {
+		if !thinking {
+			thinking = true
+			chunk = "<think>" + chunk
+		}
+		return onChunk(ctx, "data", chunk)
+	}, func(chunk string) error {
+		if thinking {
+			thinking = false
+			chunk = "</think>\n" + chunk
+		}
+		return onChunk(ctx, "data", chunk)
+	})
+}
+
+// streamAnswer reads the answer of chatModel: thinking that the provider
+// returns apart goes to onThinking, the text to onText, in the order they
+// come in. One piece can carry the end of one and the start of the other.
+func (u *LLMUsecase) streamAnswer(
+	ctx context.Context,
+	chatModel model.BaseChatModel,
+	messages []*schema.Message,
+	usage *schema.TokenUsage,
+	onThinking, onText func(chunk string) error,
+) error {
 	resp, err := chatModel.Stream(ctx, messages)
 	if err != nil {
 		return fmt.Errorf("stream failed: %w", err)
 	}
-	firstReasoning := false
-	firstData := false
 
 	for {
 		msg, err := resp.Recv()
@@ -239,32 +268,20 @@ func (u *LLMUsecase) ChatWithAgent(
 		if err != nil {
 			return fmt.Errorf("recv failed: %w", err)
 		}
-		reasoning, ok := deepseek.GetReasoningContent(msg)
-		if ok {
-			if !firstReasoning {
-				firstReasoning = true
-				reasoning = "<think>" + reasoning
-			}
-			if err := onChunk(ctx, "data", reasoning); err != nil {
+		// set to usage
+		if msg.ResponseMeta != nil && msg.ResponseMeta.Usage != nil {
+			*usage = *msg.ResponseMeta.Usage
+		}
+		if reasoning, ok := deepseek.GetReasoningContent(msg); ok {
+			if err := onThinking(reasoning); err != nil {
 				return fmt.Errorf("on chunk reasoning: %w", err)
 			}
-			continue
-		}
-		if firstReasoning && !firstData {
-			firstData = true
-			msg.Content = "</think>\n" + msg.Content
-			if err := onChunk(ctx, "data", msg.Content); err != nil {
-				return fmt.Errorf("on chunk data: %w", err)
+			if msg.Content == "" {
+				continue
 			}
-			continue
 		}
-		if err := onChunk(ctx, "data", msg.Content); err != nil {
+		if err := onText(msg.Content); err != nil {
 			return fmt.Errorf("on chunk data: %w", err)
-		}
-
-		// set to usage
-		if msg.ResponseMeta.Usage != nil {
-			*usage = *msg.ResponseMeta.Usage
 		}
 	}
 
@@ -450,7 +467,7 @@ func (u *LLMUsecase) streamSummary(
 
 	usage := schema.TokenUsage{}
 	filter := newThinkingStreamFilter()
-	return u.ChatWithAgent(ctx, chatModel, []*schema.Message{
+	err = u.streamAnswer(ctx, chatModel, []*schema.Message{
 		{
 			Role:    "system",
 			Content: summaryPrompt,
@@ -459,46 +476,114 @@ func (u *LLMUsecase) streamSummary(
 			Role:    "user",
 			Content: fmt.Sprintf("文档名称：%s\n文档内容：%s", name, content),
 		},
-	}, &usage, func(ctx context.Context, dataType, chunk string) error {
-		if dataType != "data" {
-			return onChunk(ctx, dataType, chunk)
-		}
+	}, &usage, func(string) error {
+		filter.ThinkingApart()
+		return nil
+	}, func(chunk string) error {
 		cleaned := filter.Append(chunk)
 		if cleaned == "" {
 			return nil
 		}
-		return onChunk(ctx, dataType, cleaned)
+		return onChunk(ctx, "data", cleaned)
 	})
+	if err != nil {
+		return err
+	}
+	if rest := filter.Flush(); rest != "" {
+		return onChunk(ctx, "data", rest)
+	}
+	return nil
 }
 
+// thinkingStreamFilter leaves out the thinking a streamed answer starts with:
+// <think>...</think>, written by the model itself. The tags may arrive in
+// pieces. Later tags are part of the answer.
 type thinkingStreamFilter struct {
-	buffer strings.Builder
-	done   bool
+	state   thinkingState
+	held    string // received, not decided yet
+	thought bool   // there was thinking, left out here or returned apart
 }
+
+type thinkingState int
+
+const (
+	// no answer yet: nothing but white space, or the beginning of <think>,
+	// since the start or the last thinking
+	thinkingUndecided thinkingState = iota
+	thinkingInside
+	thinkingNone // the answer itself
+)
 
 func newThinkingStreamFilter() *thinkingStreamFilter {
 	return &thinkingStreamFilter{}
 }
 
+// ThinkingApart: the provider returned thinking apart from the text. The
+// text may still start with more of it, in tags.
+func (f *thinkingStreamFilter) ThinkingApart() {
+	f.thought = true
+	if f.state == thinkingUndecided {
+		f.held = strings.TrimLeftFunc(f.held, unicode.IsSpace)
+	}
+}
+
+// Append returns what of the answer can be passed on after chunk.
 func (f *thinkingStreamFilter) Append(chunk string) string {
-	if f.done {
-		return chunk
+	const open, end = "<think>", "</think>"
+	f.held += chunk
+	for f.state != thinkingNone {
+		if f.state == thinkingInside {
+			i := strings.Index(f.held, end)
+			if i < 0 {
+				// from here on only the beginning of the end tag matters
+				f.held = f.held[max(0, len(f.held)-len(end)+1):]
+				return ""
+			}
+			f.held, f.state = f.held[i+len(end):], thinkingUndecided
+		}
+		s := strings.TrimLeftFunc(f.held, unicode.IsSpace)
+		if f.thought {
+			f.held = s // the white space only set the thinking apart
+		}
+		switch {
+		case strings.HasPrefix(s, open):
+			f.held, f.state, f.thought = s[len(open):], thinkingInside, true
+		case strings.HasPrefix(open, s):
+			return ""
+		default:
+			f.state = thinkingNone
+		}
 	}
-	f.buffer.WriteString(chunk)
-	content := f.buffer.String()
-	if !strings.HasPrefix(content, "<think>") {
-		f.done = true
-		f.buffer.Reset()
-		return content
-	}
-	endIndex := strings.Index(content, "</think>")
-	if endIndex == -1 {
+	return f.take()
+}
+
+// Flush returns what is still held when the answer has ended: all of it if
+// it only looked like the beginning of <think>.
+func (f *thinkingStreamFilter) Flush() string {
+	if f.state != thinkingUndecided {
 		return ""
 	}
-	cleaned := strings.TrimSpace(content[endIndex+len("</think>"):])
-	f.done = true
-	f.buffer.Reset()
-	return cleaned
+	return f.take()
+}
+
+// loneThinkingEnd returns how many characters of a complete answer are
+// thinking that ends with </think> but starts without <think>: some models
+// are given the start tag in their prompt and only write the end tag. 0:
+// there is no such thinking. While such an answer streams, nothing tells its
+// thinking from the answer.
+func loneThinkingEnd(answer string) int {
+	before, rest, ok := strings.Cut(answer, "</think>")
+	if !ok || strings.Contains(before, "<think>") {
+		return 0
+	}
+	rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
+	return utf8.RuneCountInString(answer) - utf8.RuneCountInString(rest)
+}
+
+func (f *thinkingStreamFilter) take() string {
+	s := f.held
+	f.held = ""
+	return s
 }
 
 func (u *LLMUsecase) SplitByTokenLimit(text string, maxTokens int) ([]string, error) {

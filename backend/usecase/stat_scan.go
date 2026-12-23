@@ -49,7 +49,7 @@ type statShare[T any] struct {
 }
 
 type statEntry[T any] struct {
-	busy    chan struct{} // held while value is read or scanned
+	busy    chan struct{} // held while the fields below are read or written
 	value   T             // shared by requests: never changed
 	err     error         // the scan failed
 	expires time.Time
@@ -66,8 +66,13 @@ func (s *statShare[T]) entry(key string) *statEntry[T] {
 	}
 	now := time.Now()
 	for k, e := range s.entries {
-		if len(e.busy) == 0 && now.After(e.expires) {
-			delete(s.entries, k)
+		select {
+		case e.busy <- struct{}{}: // expires is only read while held
+			if now.After(e.expires) {
+				delete(s.entries, k)
+			}
+			<-e.busy
+		default: // in use, so not dropped
 		}
 	}
 	e := &statEntry[T]{busy: make(chan struct{}, 1)}

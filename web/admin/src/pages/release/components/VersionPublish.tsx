@@ -9,6 +9,7 @@ import {
 } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { convertToTree } from '@/utils/drag';
+import { defaultReleaseMessage } from '@/utils/releaseHistory';
 import { releaseSelection, unreleasedNavs } from '@/utils/releaseNav';
 import { message, Modal } from '@ctzhian/ui';
 import { Box, Checkbox, IconButton, Stack, TextField } from '@mui/material';
@@ -130,17 +131,14 @@ const VersionPublish = ({
       );
     }
   });
-  const [submitting, onSubmit] = useSubmitOnce(submit);
+  const [submitting, onSubmit] = useSubmitOnce(submit, open);
 
   useEffect(() => {
     const curTime = dayjs();
     if (open) {
       getData();
       setValue('tag', curTime.format('YYYY-MM-DD HH:mm:ss'));
-      setValue(
-        'message',
-        `${curTime.format('YYYY 年 MM 月 DD 日 HH 时 mm 分 ss 秒')}发布`,
-      );
+      setValue('message', defaultReleaseMessage(curTime));
     }
   }, [open, kb_id]);
 

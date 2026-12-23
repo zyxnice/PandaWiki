@@ -1,3 +1,4 @@
+import { useFileSession } from '@/hooks';
 import router from '@/router';
 import { theme } from '@/themes';
 import { ThemeProvider } from '@ctzhian/ui';
@@ -13,6 +14,7 @@ function App() {
   const onlyAllowShareApi = loginPage;
 
   const token = localStorage.getItem('panda_wiki_token') || '';
+  const fileSessionReady = useFileSession(token);
 
   if (!token && !onlyAllowShareApi) {
     window.location.href = window.__BASENAME__ + '/login';
@@ -21,7 +23,7 @@ function App() {
 
   return (
     <ThemeProvider theme={theme} defaultMode='light' storageManager={null}>
-      {routerView}
+      {fileSessionReady || loginPage ? routerView : null}
     </ThemeProvider>
   );
 }

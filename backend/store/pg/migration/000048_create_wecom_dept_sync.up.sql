@@ -3,7 +3,9 @@
 -- row: off), with the outcome of the last round. wecom_dept_groups: the
 -- user group (auth_groups) of each department, and since when a department
 -- is gone (disabled_at). The groups and their members stay in auth_groups.
--- Versions 45 to 47 are left to other features.
+-- There are no versions 45 to 47, and none may be added: only versions above
+-- the one a database is at are run, so a database already at 48 would never
+-- get them. A new migration takes a number above the highest one.
 CREATE TABLE IF NOT EXISTS wecom_dept_syncs (
     kb_id           text        NOT NULL,
     enabled         boolean     NOT NULL DEFAULT false,

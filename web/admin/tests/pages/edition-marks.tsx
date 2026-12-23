@@ -2,13 +2,28 @@
 // like a system administrator, with the settings on that show more fields,
 // and collects every text and hint on the way.
 import App from '@/App';
+import VersionMask from '@/components/VersionMask';
+import {
+  BUSINESS_VERSION_PERMISSION,
+  isFeatureImplemented,
+  PROFESSION_VERSION_PERMISSION,
+} from '@/constant/version';
+import { FormItem, SettingCardItem } from '@/pages/setting/component/Common';
 import router from '@/router';
 import store from '@/store';
+import { theme } from '@/themes';
+import { ThemeProvider } from '@ctzhian/ui';
 import { ErrorInfo, Component, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 import { MemoryRouter, NavigateFunction, useNavigate } from 'react-router-dom';
-import { answerReads, sleep, startBackend } from './fake-backend';
+import {
+  answerReads,
+  sleep,
+  startBackend,
+  succeed,
+  type,
+} from './fake-backend';
 
 startBackend({ panda_wiki_token: 'token', kb_id: 'kb' });
 // the version of the upstream project
@@ -49,9 +64,17 @@ const app = {
   settings: {
     title: '站点',
     btns: [],
-    web_app_custom_style: { show_brand_info: true, social_media_accounts: [] },
+    // stored by an older version that could switch the notice off
+    web_app_custom_style: {
+      show_brand_info: false as boolean | undefined,
+      social_media_accounts: [],
+    },
     footer_settings: { brand_groups: [] },
-    web_app_landing_configs: [],
+    // with a block, as a new knowledge base gets it: without one the dialogs
+    // open the settings of the navigation bar instead of their own
+    web_app_landing_configs: [
+      { type: 'banner', node_ids: [], banner_config: { title: '欢迎' } },
+    ],
     theme_and_style: {},
     web_app_comment_settings: { is_enable: true, moderation_enable: true },
     contribute_settings: on,
@@ -71,6 +94,43 @@ const app = {
     watermark_setting: 'visible',
     copy_setting: 'append',
   },
+};
+
+// one as it was given, one of an older build whose creator was demoted
+const token = {
+  id: 't1',
+  name: '每日同步脚本',
+  token_tail: 'Ab12',
+  legacy: false,
+  permission: 'doc_manage',
+  effective_permission: 'doc_manage',
+  user_id: 'u1',
+  user_account: 'admin',
+  user_name: '',
+  last_used_at: '2026-01-02T03:04:05Z',
+  last_used_ip: '192.0.2.10',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+};
+const tokens = [
+  token,
+  {
+    ...token,
+    id: 't2',
+    name: '统计脚本',
+    legacy: true,
+    permission: 'full_control',
+    effective_permission: 'data_operate',
+    last_used_at: null,
+  },
+];
+// counting only, while older content is still read, with something to report
+const fileAccess = {
+  mode: 'observe',
+  supported: true,
+  backfill: { done: false, phase: 'release', scanned: 120, finished_at: null },
+  denied: [{ reason: 'signed_out', observed: 3, refused: 0 }],
+  unusable: [{ node_id: 'doc', name: '文档', files: 2 }],
 };
 
 const requests: string[] = [];
@@ -100,6 +160,8 @@ answerReads(path => {
     '/api/v1/node/detail': { ...node, content: '<p>正文</p>', meta: {} },
     '/api/pro/v1/prompt': { content: '', summary_content: '' },
     '/api/pro/v1/block': { words: [] },
+    '/api/pro/v1/token/list': tokens,
+    '/api/v1/file/access': fileAccess,
   };
   if (path in answers) return answers[path];
   if (/\/stat\/(count|geo_count|browsers)$/.test(path)) return {};
@@ -140,6 +202,54 @@ const readable = () =>
     .filter(Boolean)
     .join('\n');
 
+/** what the page itself shows, next to the sidebar and below the header */
+const content = () => {
+  const el = [...document.querySelectorAll('div')].find(
+    it => getComputedStyle(it).marginLeft === '170px',
+  );
+  if (!el) throw new Error('no page next to the sidebar');
+  return el.innerText.trim();
+};
+
+/** cards of the settings by title, and whether there is anything below it */
+const cards = () =>
+  [...document.querySelectorAll('div')]
+    .filter(el => {
+      const { height, fontWeight, display } = getComputedStyle(el);
+      return height === '32px' && fontWeight === '700' && display === 'flex';
+    })
+    .map(el => ({
+      title: (el.firstElementChild as HTMLElement).innerText.trim(),
+      empty: !el.nextElementSibling?.childElementCount,
+    }));
+
+/** what the parts of a page show that need an edition nobody has here */
+const masked = async () => {
+  const el = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(el);
+  root.render(
+    <Provider store={store}>
+      <ThemeProvider theme={theme} defaultMode='light' storageManager={null}>
+        <VersionMask>没有限制</VersionMask>
+        <VersionMask permission={PROFESSION_VERSION_PERMISSION}>
+          内容
+        </VersionMask>
+        <FormItem label='一项设置' permission={BUSINESS_VERSION_PERMISSION}>
+          内容
+        </FormItem>
+        <SettingCardItem title='卡片' permission={BUSINESS_VERSION_PERMISSION}>
+          内容
+        </SettingCardItem>
+      </ThemeProvider>
+    </Provider>,
+  );
+  await sleep(200);
+  const text = el.innerText.trim();
+  root.unmount();
+  el.remove();
+  return text;
+};
+
 const clickText = async (text: string) => {
   const all = [
     ...document.querySelectorAll<HTMLElement>(
@@ -178,6 +288,7 @@ const walk = async () => {
   );
   await sleep(1500);
   const pages: Record<string, string> = {};
+  const settingCards: ReturnType<typeof cards> = [];
   const settings = [
     'portal-website',
     'robot',
@@ -210,8 +321,22 @@ const walk = async () => {
       for (const el of [...document.querySelectorAll('button')])
         if (el.innerText.trim() === '展开') el.click();
       await sleep(300);
+      settingCards.push(...cards());
       pages[path] += readable() + (await openSelects());
     }
+  }
+
+  // every entry of the sidebar, and what is there
+  navigate('/release');
+  await sleep(500);
+  const menu: Record<string, string> = {};
+  const entries = [
+    ...document.querySelectorAll<HTMLElement>('a:has(> button)'),
+  ].map(a => [a.innerText.trim(), a.getAttribute('href')!]);
+  for (const [label, path] of entries) {
+    navigate(path);
+    await sleep(700);
+    menu[label] = content();
   }
 
   // dialogs behind the pages
@@ -224,11 +349,50 @@ const walk = async () => {
     navigate('/release');
     await sleep(500);
   }
+  // the footer in the preview, whatever is stored for the notice in it
+  const footers: Record<string, string> = {};
+  const style = app.settings.web_app_custom_style;
+  for (const stored of [false, true, undefined]) {
+    style.show_brand_info = stored;
+    navigate('/setting?tab=portal-website');
+    await sleep(500);
+    await clickText('定制 Footer');
+    await sleep(500);
+    const tabs = [
+      ...document.querySelectorAll<HTMLElement>('[role=dialog] [role=tab]'),
+    ];
+    for (const [i, device] of ['computer', 'phone'].entries()) {
+      tabs[i].click();
+      await sleep(400);
+      footers[`${device}, stored: ${stored}`] = [
+        ...document.querySelectorAll<HTMLElement>(
+          '.show-content-container [data-component]',
+        ),
+      ].at(-1)!.innerText;
+    }
+    navigate('/release');
+    await sleep(500);
+  }
   navigate('/setting?tab=backend-info');
   await sleep(500);
   await clickText('添加 Wiki 站管理员');
   pages['dialog: add a member of the knowledge base'] =
     readable() + (await openSelects());
+  await clickText('取消');
+  await clickText('创建 API Token');
+  pages['dialog: create an API token'] = readable() + (await openSelects());
+  await type(
+    document.querySelector<HTMLInputElement>('[role=dialog] input[type=text]')!,
+    '新的脚本',
+  );
+  await clickText('创建');
+  await succeed({ id: 't3', token: 'pwapi_new' });
+  pages['dialog: the new API token'] = readable();
+  await clickText('我已保存');
+  navigate('/setting?tab=robot');
+  await sleep(700);
+  await clickText('重置');
+  pages['dialog: reset the key of the question-answering API'] = readable();
   await clickText('取消');
   await clickText('系统配置');
   pages['dialog: models'] = readable();
@@ -251,6 +415,13 @@ const walk = async () => {
   pages['dialog: about'] = readable();
   return {
     pages,
+    menu,
+    cards: settingCards,
+    footers,
+    masked: await masked(),
+    implemented: {
+      contribute: isFeatureImplemented('contribute'),
+    },
     about: about.innerText,
     requests: [...new Set(requests)],
     errors,

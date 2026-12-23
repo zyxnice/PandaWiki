@@ -373,7 +373,7 @@ const BatchActionBar = (props: BatchActionBarProps) => {
             try {
               // 上传文件并监听进度
               const resp = await postApiV1FileUpload(
-                { file: item.fileData },
+                { file: item.fileData, kb_id },
                 {
                   onUploadProgress: progressEvent => {
                     const percentCompleted = progressEvent.total
@@ -451,7 +451,7 @@ const BatchActionBar = (props: BatchActionBarProps) => {
         });
       }
     },
-    [setData, handleParse, queue],
+    [setData, handleParse, queue, kb_id],
   );
 
   const handleToggleSelectAll = useCallback(() => {

@@ -16,8 +16,8 @@ func setWecomEnv(t *testing.T) {
 		"WECOM_CORP_ID":             "ww0123456789abcdef",
 		"WECOM_AGENT_ID":            "1000002",
 		"WECOM_SECRET":              "env-secret",
-		"WECOM_CALLBACK_BASE_URL":   "https://wiki.meiquc.cn/",
-		"WECOM_ADMIN_CONSOLE_URL":   "https://wiki-admin.meiquc.cn",
+		"WECOM_CALLBACK_BASE_URL":   "https://wiki.example.com/",
+		"WECOM_ADMIN_CONSOLE_URL":   "https://wiki-admin.example.com",
 		"WECOM_ADMIN_USERIDS":       "Boss, IT-Admin",
 		"WECOM_ALLOWED_USERIDS":     "zhangsan",
 		"WECOM_ALLOWED_DEPARTMENTS": "2, 15",
@@ -36,7 +36,7 @@ func TestWecomEnv(t *testing.T) {
 	if !w.Enabled() || !w.AdminEnabled() {
 		t.Fatalf("not enabled: %+v", w)
 	}
-	if w.CallbackBaseURL != "https://wiki.meiquc.cn" {
+	if w.CallbackBaseURL != "https://wiki.example.com" {
 		t.Errorf("callback = %q (trailing slash not trimmed)", w.CallbackBaseURL)
 	}
 	if !slices.Equal(w.AdminUserIDs, []string{"boss", "it-admin"}) || !slices.Equal(w.AllowedUserIDs, []string{"zhangsan"}) {
@@ -74,8 +74,8 @@ func TestWecomRejectsBadConfig(t *testing.T) {
 		"partial":         {"WECOM_SECRET": ""},
 		"bad agent":       {"WECOM_AGENT_ID": "abc"},
 		"bad corp":        {"WECOM_CORP_ID": "corp"},
-		"callback path":   {"WECOM_CALLBACK_BASE_URL": "https://wiki.meiquc.cn/share"},
-		"callback scheme": {"WECOM_CALLBACK_BASE_URL": "wiki.meiquc.cn"},
+		"callback path":   {"WECOM_CALLBACK_BASE_URL": "https://wiki.example.com/share"},
+		"callback scheme": {"WECOM_CALLBACK_BASE_URL": "wiki.example.com"},
 		"admin url":       {"WECOM_ADMIN_CONSOLE_URL": "ftp://x"},
 		"department":      {"WECOM_ALLOWED_DEPARTMENTS": "2,abc"},
 		"verify file":     {"WECOM_DOMAIN_VERIFY_FILE": "../etc/passwd"},
@@ -103,7 +103,7 @@ func TestWecomRejectsBadConfig(t *testing.T) {
 // The secret must not be settable from the config file (only WECOM_SECRET).
 func TestWecomSecretNotReadFromConfigFile(t *testing.T) {
 	dir := t.TempDir()
-	yml := "wecom:\n  corp_id: ww1\n  agent_id: \"1\"\n  secret: file-secret\n  callback_base_url: https://wiki.meiquc.cn\n"
+	yml := "wecom:\n  corp_id: ww1\n  agent_id: \"1\"\n  secret: file-secret\n  callback_base_url: https://wiki.example.com\n"
 	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(yml), 0o600); err != nil {
 		t.Fatal(err)
 	}

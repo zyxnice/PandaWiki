@@ -102,6 +102,27 @@ func (h *ShareAuthMiddleware) OptionalAuthorize(next echo.HandlerFunc) echo.Hand
 	}
 }
 
+// Visitor returns who a request on the site of the X-KB-ID header comes
+// from, like OptionalAuthorize, and whether that knowledge base needs no
+// login (open). Without the header the request belongs to no site and the
+// visitor is signed out.
+func (h *ShareAuthMiddleware) Visitor(c echo.Context) (visitor domain.ShareVisitor, open bool) {
+	kbID := c.Request().Header.Get("X-KB-ID")
+	if kbID == "" {
+		return domain.ShareVisitor{SignedOut: true}, false
+	}
+	status, userID := h.checkSession(c, false)
+	if status != http.StatusOK {
+		return domain.ShareVisitor{SignedOut: true}, false
+	}
+	kb, err := h.kbUsecase.GetKnowledgeBase(c.Request().Context(), kbID)
+	if err != nil {
+		return domain.ShareVisitor{SignedOut: true}, false
+	}
+	return domain.ShareVisitor{AuthID: userID},
+		!kb.AccessSettings.EnterpriseAuth.Enabled && !kb.AccessSettings.SimpleAuth.Enabled
+}
+
 // checkSession checks the knowledge base login of the request. It returns
 // http.StatusOK when the request may read the knowledge base (with the
 // enterprise-login user id, 0 for no login or a password login),

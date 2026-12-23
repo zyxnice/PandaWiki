@@ -2,7 +2,7 @@
 # - ingressClassName: use the IngressClass bound to the EXISTING ALB instance
 #   (its AlbConfig). "alb" below is a placeholder.
 # - TLS: hosts listed under spec.tls make the controller auto-discover the
-#   matching certificate (the existing *.meiquc.cn cert) in Aliyun Certificate
+#   matching certificate (e.g. an existing *.example.com cert) in Aliyun Certificate
 #   Management. To pin it explicitly use the cert ID annotation instead
 #   (see README).
 # - SSE chat answers stream for minutes: raise the ALB listener idle timeout
@@ -20,7 +20,7 @@ spec:
   tls:
     - hosts:
         - wiki.meiquc.cn
-        # - wiki2.meiquc.cn # one entry per extra knowledge base host
+        # - wiki2.example.com # one entry per extra knowledge base host
   rules:
     # Public wiki -> Caddy sidecar (routes /share, /static-file, app, ...)
     - host: wiki.meiquc.cn
@@ -35,7 +35,7 @@ spec:
     # Extra knowledge bases (no edition cap in this fork): give each its own
     # host in the admin console (port 80, HTTPS off) and route that host to the
     # same Caddy service; Caddy picks the knowledge base by Host.
-    # - host: wiki2.meiquc.cn
+    # - host: wiki2.example.com
     #   http:
     #     paths:
     #       - path: /
@@ -46,8 +46,8 @@ spec:
     #             port: {number: 80}
 ---
 # Admin console on its own host. The admin SPA cannot live under a sub-path of
-# wiki.meiquc.cn. Pick a host covered by the *.meiquc.cn certificate (one
-# label only: "wiki-admin.meiquc.cn" works, "admin.wiki.meiquc.cn" does NOT).
+# the wiki's host. Pick a host covered by the certificate (*.example.com is one
+# label only: "wiki-admin.example.com" works, "admin.wiki.example.com" does NOT).
 #
 # The admin console is open to the internet (decision: no source-IP allow
 # list). It is protected by the admin password (use a long random one) and

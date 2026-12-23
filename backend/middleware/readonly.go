@@ -39,7 +39,8 @@ func (readonly *ReadOnlyMiddleware) ReadOnly(next echo.HandlerFunc) echo.Handler
 			method := c.Request().Method
 			// skip get
 			// skip /api/v1/user/login
-			if !isReadOnlyMethod(method) && path != "/api/v1/user/login" {
+			// skip /api/v1/file/session: the attachment cookie of a login
+			if !isReadOnlyMethod(method) && path != "/api/v1/user/login" && path != "/api/v1/file/session" {
 				readonly.logger.Warn("readonly mode rejected request",
 					"method", method,
 					"path", path)

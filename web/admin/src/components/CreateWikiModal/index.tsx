@@ -92,7 +92,7 @@ const CreateWikiModal = () => {
     }
     setActiveStep(prev => prev + 1);
   };
-  const [submitting, handleNext] = useSubmitOnce(next);
+  const [submitting, handleNext] = useSubmitOnce(next, open);
 
   const handleBack = () => {
     if (activeStep > 0) {

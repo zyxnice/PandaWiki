@@ -2,6 +2,7 @@ import { getApiV1KnowledgeBaseDetail } from '@/request/KnowledgeBase';
 import { useAppSelector, useAppDispatch } from '@/store';
 import { setKbDetail } from '@/store/slices/config';
 import { DraftBackup, getBrowserDraftBackup } from '@/utils/draftBackup';
+import { closeFileSession } from '@/utils/fileSession';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import {
   Box,
@@ -131,6 +132,7 @@ const Header = () => {
           }
           message.success('退出登录成功，请重新登录');
           setTimeout(() => {
+            closeFileSession();
             localStorage.removeItem('panda_wiki_token');
             navigate('/login');
           }, 1500);

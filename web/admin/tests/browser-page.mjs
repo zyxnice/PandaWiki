@@ -8,6 +8,11 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(root, 'package.json'));
 const esbuild = createRequire(require.resolve('vite'))('esbuild');
+// the editor's own Markdown parser, for pages that read an export with it
+const marked = ['@ctzhian/tiptap', '@tiptap/markdown', 'marked'].reduce(
+  (from, name) => createRequire(from).resolve(name),
+  path.join(root, 'package.json'),
+);
 
 /** @param name file in tests/pages/, e.g. 'version-diff.tsx' */
 export async function bundlePage(name) {
@@ -18,7 +23,7 @@ export async function bundlePage(name) {
     format: 'iife',
     platform: 'browser',
     jsx: 'automatic',
-    alias: { '@': path.join(root, 'src') },
+    alias: { '@': path.join(root, 'src'), marked },
     define: {
       'process.env.NODE_ENV': '"production"',
       'import.meta.env': '{}',
@@ -58,6 +63,7 @@ export async function bundlePage(name) {
     loader: {
       '.svg': 'dataurl',
       '.png': 'dataurl',
+      '.otf': 'dataurl',
       '.woff': 'empty',
       '.woff2': 'empty',
       '.ttf': 'empty',

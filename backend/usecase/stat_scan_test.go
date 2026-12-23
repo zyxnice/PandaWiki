@@ -56,6 +56,30 @@ func TestStatShareOneScan(t *testing.T) {
 	}
 }
 
+// Adding a result looks at how old the others are, also at one that another
+// request just wrote (go test -race fails if that is not synchronized).
+func TestStatShareDropsWhileScanning(t *testing.T) {
+	var share statShare[int]
+	slots := make(chan struct{}, 2)
+	quick := func(context.Context) (int, error) { return 1, nil }
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if _, err := share.get(context.Background(), slots, "a", time.Minute, quick); err != nil {
+			t.Error(err)
+		}
+	}()
+	time.Sleep(20 * time.Millisecond) // waiting for the goroutine would synchronize
+	if _, err := share.get(context.Background(), slots, "b", time.Minute, quick); err != nil {
+		t.Error(err)
+	}
+	wg.Wait()
+	if len(share.entries) != 2 {
+		t.Errorf("kept %d results", len(share.entries))
+	}
+}
+
 // At most as many scans as there are slots run at once; a request that does
 // not get one in time is told so instead of queueing on.
 func TestStatShareSlots(t *testing.T) {

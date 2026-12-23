@@ -11,6 +11,8 @@ import DocPageNavs from '@/pages/document/layout/DocPageNavs';
 import McpKeys from '@/pages/mcpKeys';
 import VersionPublish from '@/pages/release/components/VersionPublish';
 import AddRole from '@/pages/setting/component/AddRole';
+import CardApiToken from '@/pages/setting/component/CardApiToken';
+import CardRobotApi from '@/pages/setting/component/CardRobotApi';
 import UserGroupModal from '@/pages/setting/component/UserGroupModal';
 import {
   ConstsCrawlerSource,
@@ -52,6 +54,7 @@ answerReads(path => {
     return { users: [{ id: 'u1', account: 'account-1' }] };
   if (path.endsWith('/knowledge_base/detail'))
     return { id: 'kb', perm: 'full_control' };
+  if (path.endsWith('/app/detail')) return { id: 'app', settings: {} };
   if (path.endsWith('/node/list/group/nav'))
     return [{ nav_id: 'nav', nav_name: '目录', list: [node] }];
   return [];
@@ -264,6 +267,30 @@ const Import = () => {
   await type(field(), 'key');
   out.mcpKey = await use({ token: 'pwmcp_x', permission: 'doc_manage' });
   out.mcpKeyShown = dialog()?.textContent?.includes('密钥已创建');
+  await close();
+
+  close = await draw(<CardApiToken />);
+  button('创建 API Token').click();
+  await sleep(300);
+  await type(field(), 'token');
+  out.apiToken = await use({ id: 't1', token: 'pwapi_x' });
+  out.apiTokenShown = dialog()?.textContent?.includes('API Token 已创建');
+  await close();
+
+  // no dialog: the button itself waits
+  close = await draw(
+    <CardRobotApi kb={{ id: 'kb' }} url='https://wiki.example.com' />,
+  );
+  forget();
+  button('生成密钥').click();
+  button('生成密钥').click();
+  await sleep(100);
+  button('生成密钥').click();
+  await succeed({ secret_key: 'pwqa_x' });
+  out.qaKey = {
+    sent: changes.map(c => c.path),
+    canReset: !button('重置').disabled,
+  };
   await close();
 
   const invite = (

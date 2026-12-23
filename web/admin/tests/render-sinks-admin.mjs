@@ -448,7 +448,7 @@ export const ADMIN_SINKS = [
     NOTE.STATIC_IMG,
   ],
   [
-    'pages/setting/component/CardKB.tsx',
+    'pages/setting/component/CardApiToken.tsx',
     '<img src={NoData} width={104} />',
     NOTE.STATIC_IMG,
   ],
@@ -542,6 +542,11 @@ export const ADMIN_SINKS = [
     'pages/setting/component/ConfigKB.tsx',
     ">{`https://${kb.access_settings.hosts[0] === '*' ? window.location.hostname : kb.access_settings.hos",
     NOTE.KBURL,
+  ],
+  [
+    'pages/setting/component/FileAccessForm.tsx',
+    "window.open(`/doc/editor/${node.node_id}`, '_blank')",
+    NOTE.SITE_PATH,
   ],
   [
     'pages/setting/component/UserGroup/GroupTree.tsx',

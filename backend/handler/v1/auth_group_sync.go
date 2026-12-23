@@ -19,8 +19,10 @@ import (
 // AuthGroupSyncHandler serves the synchronization of the WeCom departments
 // into the user groups of a knowledge base, on the path the admin console's
 // request client already uses (implemented here, not by the closed-source
-// pro module). All of it needs full control of the knowledge base. Only
-// names and counts are returned, no mobile, email or position.
+// pro module). All of it needs full control of the knowledge base, and
+// changing the groups a signed-in person, no API token (as for groups made
+// by hand, auth_group.go). Only names and counts are returned, no mobile,
+// email or position.
 type AuthGroupSyncHandler struct {
 	*handler.BaseHandler
 	logger  *log.Logger
@@ -30,9 +32,9 @@ type AuthGroupSyncHandler struct {
 func NewAuthGroupSyncHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, auth middleware.AuthMiddleware, usecase *usecase.WecomDeptSyncUsecase) *AuthGroupSyncHandler {
 	h := &AuthGroupSyncHandler{BaseHandler: baseHandler, logger: logger.WithModule("handler.v1.auth_group_sync"), usecase: usecase}
 	g := e.Group("/api/pro/v1/auth/group/sync", auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
-	g.POST("", h.Sync)
+	g.POST("", h.Sync, middleware.RefuseToken)
 	g.GET("/status", h.Status)
-	g.PATCH("/setting", h.Setting)
+	g.PATCH("/setting", h.Setting, middleware.RefuseToken)
 	return h
 }
 
@@ -56,7 +58,7 @@ func (h *AuthGroupSyncHandler) syncError(c echo.Context, msg string, err error) 
 // Sync
 //
 //	@Summary		手动同步企业微信部门
-//	@Description	按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回 429）；正在同步时拒绝。上次的部门或成员有 30% 以上这次不见了时不写入，差异见 status 的 pending，确认后带上 pending.token 作为 confirm 再调用一次；confirm 和 pending.token 不一致时拒绝，不会同步。
+//	@Description	按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回 429）；正在同步时拒绝。上次的部门或成员有 30% 以上这次不见了时不写入，差异见 status 的 pending，确认后带上 pending.token 作为 confirm 再调用一次；confirm 和 pending.token 不一致时拒绝，不会同步。需要登录后台，不能使用 API Token 调用。
 //	@Tags			AuthGroup
 //	@Accept			json
 //	@Produce		json
@@ -108,7 +110,7 @@ func (h *AuthGroupSyncHandler) Status(c echo.Context) error {
 // Setting
 //
 //	@Summary		开关企业微信部门同步
-//	@Description	默认关闭。开启后马上同步一次（有其他知识库正在同步时排队，status 为 queued，轮到后自动开始），之后每小时一次；已经开启时再开启不会触发同步。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要知识库完全控制权限。
+//	@Description	默认关闭。开启后马上同步一次（有其他知识库正在同步时排队，status 为 queued，轮到后自动开始），之后每小时一次；已经开启时再开启不会触发同步。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。
 //	@Tags			AuthGroup
 //	@Accept			json
 //	@Produce		json

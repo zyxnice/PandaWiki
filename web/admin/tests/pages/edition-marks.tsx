@@ -17,7 +17,13 @@ import { ErrorInfo, Component, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 import { MemoryRouter, NavigateFunction, useNavigate } from 'react-router-dom';
-import { answerReads, sleep, startBackend } from './fake-backend';
+import {
+  answerReads,
+  sleep,
+  startBackend,
+  succeed,
+  type,
+} from './fake-backend';
 
 startBackend({ panda_wiki_token: 'token', kb_id: 'kb' });
 // the version of the upstream project
@@ -90,6 +96,43 @@ const app = {
   },
 };
 
+// one as it was given, one of an older build whose creator was demoted
+const token = {
+  id: 't1',
+  name: '每日同步脚本',
+  token_tail: 'Ab12',
+  legacy: false,
+  permission: 'doc_manage',
+  effective_permission: 'doc_manage',
+  user_id: 'u1',
+  user_account: 'admin',
+  user_name: '',
+  last_used_at: '2026-01-02T03:04:05Z',
+  last_used_ip: '192.0.2.10',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+};
+const tokens = [
+  token,
+  {
+    ...token,
+    id: 't2',
+    name: '统计脚本',
+    legacy: true,
+    permission: 'full_control',
+    effective_permission: 'data_operate',
+    last_used_at: null,
+  },
+];
+// counting only, while older content is still read, with something to report
+const fileAccess = {
+  mode: 'observe',
+  supported: true,
+  backfill: { done: false, phase: 'release', scanned: 120, finished_at: null },
+  denied: [{ reason: 'signed_out', observed: 3, refused: 0 }],
+  unusable: [{ node_id: 'doc', name: '文档', files: 2 }],
+};
+
 const requests: string[] = [];
 answerReads(path => {
   requests.push(path);
@@ -117,6 +160,8 @@ answerReads(path => {
     '/api/v1/node/detail': { ...node, content: '<p>正文</p>', meta: {} },
     '/api/pro/v1/prompt': { content: '', summary_content: '' },
     '/api/pro/v1/block': { words: [] },
+    '/api/pro/v1/token/list': tokens,
+    '/api/v1/file/access': fileAccess,
   };
   if (path in answers) return answers[path];
   if (/\/stat\/(count|geo_count|browsers)$/.test(path)) return {};
@@ -334,6 +379,21 @@ const walk = async () => {
   pages['dialog: add a member of the knowledge base'] =
     readable() + (await openSelects());
   await clickText('取消');
+  await clickText('创建 API Token');
+  pages['dialog: create an API token'] = readable() + (await openSelects());
+  await type(
+    document.querySelector<HTMLInputElement>('[role=dialog] input[type=text]')!,
+    '新的脚本',
+  );
+  await clickText('创建');
+  await succeed({ id: 't3', token: 'pwapi_new' });
+  pages['dialog: the new API token'] = readable();
+  await clickText('我已保存');
+  navigate('/setting?tab=robot');
+  await sleep(700);
+  await clickText('重置');
+  pages['dialog: reset the key of the question-answering API'] = readable();
+  await clickText('取消');
   await clickText('系统配置');
   pages['dialog: models'] = readable();
   await clickText('用户管理');
@@ -361,7 +421,6 @@ const walk = async () => {
     masked: await masked(),
     implemented: {
       contribute: isFeatureImplemented('contribute'),
-      apiCall: isFeatureImplemented('apiCall'),
     },
     about: about.innerText,
     requests: [...new Set(requests)],

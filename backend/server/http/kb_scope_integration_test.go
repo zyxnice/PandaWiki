@@ -81,6 +81,7 @@ func TestIntegrationKBScopeSameValue(t *testing.T) {
 		db.Where("id IN ?", []string{userID, adminID}).Delete(&domain.User{})
 		db.Where("user_id IN ?", []string{userID, adminID}).Delete(&domain.KBUsers{})
 		db.Where("token = ?", token).Delete(&domain.APIToken{})
+		db.Where("id = ?", kbA).Delete(&domain.KnowledgeBase{})
 	})
 	must := func(err error) {
 		t.Helper()
@@ -91,6 +92,8 @@ func TestIntegrationKBScopeSameValue(t *testing.T) {
 	must(db.Create(&domain.User{ID: userID, Account: "it-" + userID, Role: consts.UserRoleUser, CreatedAt: time.Now(), LastAccess: time.Now()}).Error)
 	must(db.Create(&domain.User{ID: adminID, Account: "it-" + adminID, Role: consts.UserRoleAdmin, CreatedAt: time.Now(), LastAccess: time.Now()}).Error)
 	must(db.Create(&domain.KBUsers{KBId: kbA, UserId: userID, Perm: consts.UserKBPermissionFullControl, CreatedAt: time.Now()}).Error)
+	// a token of a knowledge base that does not exist is refused
+	must(db.Create(&domain.KnowledgeBase{ID: kbA, Name: "it", CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
 	must(db.Create(&domain.APIToken{ID: uuid.NewString(), Name: "it", UserID: userID, Token: token, KbId: kbA, Permission: consts.UserKBPermissionFullControl, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
 
 	auth := middleware.NewJWTMiddleware(cfg, logger, pgrepo.NewUserAccessRepository(db, logger), pgrepo.NewAPITokenRepo(db, logger, rdb))

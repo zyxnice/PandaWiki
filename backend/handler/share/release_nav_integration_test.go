@@ -38,9 +38,8 @@ func TestIntegrationReleaseNavHomePage(t *testing.T) {
 	}
 	release := func(ticked []string, nodeIDs ...string) {
 		t.Helper()
-		_, err := pgrepo.NewNodeRepository(env.db, env.logger).CreateNodeReleases(env.ctx, kb, "u", nodeIDs)
+		_, err := kbs.PublishRelease(env.ctx, &domain.KBRelease{ID: uuid.NewString(), KBID: kb, Tag: "v", PublisherId: "u"}, ticked, nodeIDs)
 		env.must(err)
-		env.must(kbs.CreateKBReleaseWithNavs(env.ctx, &domain.KBRelease{ID: uuid.NewString(), KBID: kb, Tag: "v", CreatedAt: time.Now()}, ticked))
 	}
 	var app domain.App
 	env.must(env.db.Where("kb_id = ? AND type = ?", kb, domain.AppTypeWeb).First(&app).Error)

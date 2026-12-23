@@ -24,6 +24,7 @@ import (
 	_ "github.com/chaitin/panda-wiki/docs"
 
 	"github.com/chaitin/panda-wiki/config"
+	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	PWMiddleware "github.com/chaitin/panda-wiki/middleware"
 )
@@ -145,8 +146,10 @@ var sensitiveQueryKeys = map[string]struct{}{
 	"token": {}, "access_token": {}, "code": {}, "secret": {}, "password": {}, "signature": {},
 }
 
-// RedactURI masks the values of sensitive query parameters in a request URI.
+// RedactURI masks the values of sensitive query parameters and the file
+// signatures of internal services in a request URI.
 func RedactURI(uri string) string {
+	uri = domain.RedactFileSignatures(uri)
 	path, rawQuery, ok := strings.Cut(uri, "?")
 	if !ok || rawQuery == "" {
 		return uri

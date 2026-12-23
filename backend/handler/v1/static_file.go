@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/usecase"
 )
@@ -31,18 +34,54 @@ var staticFileTransport = func() *http.Transport {
 	return t
 }()
 
+// fileAccess is what storing and serving files needs from
+// usecase.FileAccessUsecase.
+type fileAccess interface {
+	RegisterUpload(ctx context.Context, key, kbID string, kind domain.FileOwnerKind, uploader string) error
+	Decide(ctx context.Context, key, siteKB string, who func() usecase.FileRequester) (usecase.FileDecision, error)
+	SplitSignature(key string) (rest string, signed, ok bool)
+	ConsoleSessionUser(ctx context.Context, token string, active func(ctx context.Context, userID string) bool) string
+}
+
 // StaticFile serves /static-file/<key> by proxying to a short-lived presigned
 // URL, so the bucket (e.g. Aliyun OSS) stays private and the browser stays on
-// the same origin. Objects are readable without login, as with the bundled
-// public-read MinIO bucket.
+// the same origin. Who may read an object is decided first
+// (usecase.FileAccessUsecase): in a knowledge base in mode off everyone with
+// the link, as with the bundled public-read MinIO bucket. A refused request
+// gets the same answer as one for an object that does not exist, before
+// object storage is asked (so never a 304 or a range error). No database
+// connection is held while the object is transferred.
 func (h *FileHandler) StaticFile(c echo.Context) error {
 	req := c.Request()
-	target, err := h.fileUsecase.PresignStaticFile(req.Context(), req.Method, req.URL.Path)
+	key, err := usecase.NormalizeStaticFileKey(req.URL.Path)
+	if err != nil {
+		return c.NoContent(http.StatusNotFound)
+	}
+	key, signed, ok := h.fileAccess.SplitSignature(key)
+	if !ok {
+		return staticFileNotFound(c)
+	}
+	cacheControl := usecase.FileCachePrivate
+	if !signed {
+		decision, err := h.fileAccess.Decide(req.Context(), key, req.Header.Get("X-KB-ID"), func() usecase.FileRequester {
+			return h.fileRequester(c)
+		})
+		if err != nil {
+			h.logger.Error("check file access failed", log.Error(err))
+			c.Response().Header().Set(echo.HeaderCacheControl, usecase.FileCachePrivate)
+			return c.NoContent(http.StatusServiceUnavailable)
+		}
+		if !decision.Allowed {
+			return staticFileNotFound(c)
+		}
+		cacheControl = decision.CacheControl
+	}
+	target, err := h.fileUsecase.PresignStaticFile(req.Context(), req.Method, key)
 	if err != nil {
 		if errors.Is(err, usecase.ErrInvalidStaticFileKey) {
 			return c.NoContent(http.StatusNotFound)
 		}
-		h.logger.Error("presign static file failed", log.Error(err), log.String("path", req.URL.Path))
+		h.logger.Error("presign static file failed", log.Error(err), log.String("path", domain.RedactFileSignatures(req.URL.Path)))
 		return c.NoContent(http.StatusBadGateway)
 	}
 	proxy := &httputil.ReverseProxy{
@@ -60,15 +99,45 @@ func (h *FileHandler) StaticFile(c echo.Context) error {
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			sanitizeStaticFileResponse(resp)
+			if cacheControl != "" {
+				if resp.StatusCode == http.StatusNotFound {
+					// like staticFileNotFound
+					resp.Header.Set(echo.HeaderCacheControl, usecase.FileCachePrivate)
+				} else {
+					resp.Header.Set(echo.HeaderCacheControl, cacheControl)
+				}
+			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			h.logger.Error("proxy static file failed", log.Error(err), log.String("path", r.URL.Path))
+			h.logger.Error("proxy static file failed", log.Error(err), log.String("path", domain.RedactFileSignatures(r.URL.Path)))
 			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
 	proxy.ServeHTTP(c.Response(), req)
 	return nil
+}
+
+// staticFileNotFound answers a request that may not have the file, the same
+// way as one for a file that does not exist.
+func staticFileNotFound(c echo.Context) error {
+	c.Response().Header().Set(echo.HeaderCacheControl, usecase.FileCachePrivate)
+	return c.NoContent(http.StatusNotFound)
+}
+
+// fileRequester reads who asks for a file: the front-end login of the site
+// the request came through, the visitor's upload identity, and the
+// attachment cookie of the admin console.
+func (h *FileHandler) fileRequester(c echo.Context) usecase.FileRequester {
+	who := usecase.FileRequester{Visitor: domain.ShareVisitor{SignedOut: true}}
+	if h.ShareAuthMiddleware != nil {
+		who.Visitor, who.OpenSite = h.ShareAuthMiddleware.Visitor(c)
+	}
+	who.Uploader = handler.VisitorUploader(c, who.Visitor.AuthID)
+	if cookie, err := c.Cookie(fileSessionCookie); err == nil {
+		who.ConsoleUser = h.fileAccess.ConsoleSessionUser(c.Request().Context(), cookie.Value, h.auth.AccountActive)
+	}
+	return who
 }
 
 // sanitizeStaticFileResponse hides storage-specific headers and error bodies and

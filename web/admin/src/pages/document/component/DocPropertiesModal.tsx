@@ -1,6 +1,7 @@
 import Card from '@/components/Card';
 import DragTree from '@/components/Drag/DragTree';
 import { Form, FormItem } from '@/pages/setting/component/Common';
+import { getFileAccess, type FileAccess } from '@/request/fileAccess';
 import { putApiV1NodeDetail } from '@/request/Node';
 import {
   editNodePermission,
@@ -46,8 +47,8 @@ import { IconShuaxin } from '@panda-wiki/icons';
 import SSEClient from '@/utils/fetch';
 import {
   ANSWER_WIDER_WARNING,
-  ATTACHMENT_WARNING,
   answerWider,
+  attachmentWarning,
   botGroupsWarning,
   inheritSources,
   isRestricted,
@@ -143,6 +144,8 @@ const DocPropertiesModal = ({
   // what inheriting gives (see inheritSources); null while loading
   const [preview, setPreview] = useState<InheritPreview[] | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
+  // the attachment access setting of the knowledge base (undefined: not known)
+  const [fileAccess, setFileAccess] = useState<FileAccess>();
   // drops the answers of requests made for an earlier opening
   const loadSeq = useRef(0);
   // "部分开放" (user groups) is available once visitor permissions are
@@ -450,6 +453,21 @@ const DocPropertiesModal = ({
     };
   }, []);
 
+  // it only matters, and is only loaded, for restricted documents
+  useEffect(() => {
+    if (!open || !restricted || !kb_id) return;
+    let stale = false;
+    getFileAccess({ kb_id, brief: true }).then(
+      res => {
+        if (!stale) setFileAccess(res);
+      },
+      () => undefined,
+    );
+    return () => {
+      stale = true;
+    };
+  }, [open, restricted, kb_id]);
+
   const levelRadios = (
     name: 'answerable' | 'visitable' | 'visible',
     disabled = false,
@@ -753,7 +771,7 @@ const DocPropertiesModal = ({
                 )}
                 {botWarning && <Alert severity='warning'>{botWarning}</Alert>}
                 {restricted && (
-                  <Alert severity='info'>{ATTACHMENT_WARNING}</Alert>
+                  <Alert severity='info'>{attachmentWarning(fileAccess)}</Alert>
                 )}
               </Stack>
             )}

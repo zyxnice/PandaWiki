@@ -1,7 +1,6 @@
 package pg
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -40,13 +39,12 @@ func kbNavsTx(tx *gorm.DB, kbID string) ([]*domain.Nav, error) {
 	return navs, err
 }
 
-// CheckReleaseNavs checks the navs ticked for the next release of kbID
+// checkReleaseNavsTx checks the navs ticked for the next release of kbID
 // (not nil) before any of nodeIDs is published: all are navs of the
 // knowledge base, and none of the nodes is in a nav that would stay
 // unreleased. A *domain.ReleaseNavError says what is wrong.
-func (r *KnowledgeBaseRepository) CheckReleaseNavs(ctx context.Context, kbID string, ticked, nodeIDs []string) error {
-	db := r.db.WithContext(ctx)
-	navs, err := kbNavsTx(db, kbID)
+func checkReleaseNavsTx(tx *gorm.DB, kbID string, ticked, nodeIDs []string) error {
+	navs, err := kbNavsTx(tx, kbID)
 	if err != nil {
 		return err
 	}
@@ -59,7 +57,7 @@ func (r *KnowledgeBaseRepository) CheckReleaseNavs(ctx context.Context, kbID str
 			return &domain.ReleaseNavError{Msg: "勾选的栏目不存在或不属于这个知识库，请刷新后重试"}
 		}
 	}
-	_, prev, err := latestReleaseTx(db, kbID)
+	_, prev, err := latestReleaseTx(tx, kbID)
 	if err != nil {
 		return err
 	}
@@ -70,7 +68,7 @@ func (r *KnowledgeBaseRepository) CheckReleaseNavs(ctx context.Context, kbID str
 	missing := map[string]bool{}
 	for _, chunk := range lo.Chunk(lo.Uniq(nodeIDs), mysqlBatchSize) {
 		var navIDs []string
-		if err := db.Model(&domain.Node{}).
+		if err := tx.Model(&domain.Node{}).
 			Where("kb_id = ?", kbID).
 			Where("id IN ?", chunk).
 			Where("nav_id IN ?", held).

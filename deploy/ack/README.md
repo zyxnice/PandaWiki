@@ -96,6 +96,8 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - 执行记录在 `pw_schema_migrations` 表里。MySQL 的 DDL 不能回滚，中途失败的迁移下次启动时从头重跑，已经生效的语句会跳过。DDL 等元数据锁最多 30 秒，不会长时间排队。
    - 迁移完成后会按迁移文件逐项核对实际表结构：每一列的类型、长度、是否可空、`utf8mb4_bin` 排序规则、生成列表达式，以及主键、唯一键、普通索引和外键。手工建过或改过的表、半途补的表，只要有一处不一致就拒绝启动，并列出差异。
    - `000002` 只新建 `conversation_message_sources`（每条新回答用到了哪些文档，包括从送进模型的历史回答继承来的，以及当时是否给过模型标题和链接，用于按当前权限复核历史回答），不改旧表、不补录旧数据。回退时先换回旧镜像（旧镜像不读这张表），需要时再手工执行 `backend/store/pg/migration_mysql_down/000002_create_conversation_message_sources.sql`（删表并删掉 `pw_schema_migrations` 里版本 2 的记录）。
+   - `000009` 只新建 `api_token_uses`（API Token 最近一次使用的时间和来源地址），不改旧表。回退到旧镜像不需要先处理这张表；新建的 API Token 在旧镜像上一律返回 401。**回退前先在后台关闭问答机器人 API**：旧镜像仍认现有密钥，没有新加的限制，后台也关不掉（两点都见 [docs/api-keys.md](../../docs/api-keys.md)）。需要时再手工执行 `backend/store/pg/migration_mysql_down/000009_create_api_token_uses.sql`。
+   - `000011` 只新建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`），不改旧表，旧镜像不读这些表。表里只存对象路径的哈希，不存链接。
 6. **对实例的影响**：
    - 连接池上限默认 api 和 consumer 各 10 个，空闲连接最多保留 2 个、1 分钟后关闭（`DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS`）。
    - 每条语句默认 10 秒超时（`DB_QUERY_TIMEOUT_SECONDS`），SELECT 还在服务端设了 `max_execution_time`。
@@ -330,8 +332,8 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 ## 9. 已知限制和注意事项
 
-1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有其中的 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、API Token、贡献审核等）。下面这些同前缀的接口由本仓库自己实现，可以正常使用：企业微信登录（`/share/pro/v1/auth/wecom|info|logout` 和回调，见第 12 节）、评论审核（`/api/pro/v1/comment_moderate`）、文档反馈（`/share/pro/v1/document/feedback`、`/api/pro/v1/document/list|feedback`）、发布历史（`/api/pro/v1/node/release/*`）、访客用户组和部门同步（`/api/pro/v1/auth/group/*`）、敏感词和自定义提示词（`/api/pro/v1/block`、`/api/pro/v1/prompt`）；以 `backend/handler` 里注册的路由为准。官方前端调用没有实现的接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
-   - **后台不再有「专业版可用」「商业版可用」这类标记**：本仓库有完整代码的功能直接能用，包括 AI 问答免责声明（前台、网页挂件、企业微信机器人各有自己的）、企业微信机器人的问答返回类型、提示词、评价开关、微信客服机器人的转人工关键词、GitHub 登录；没有实现的（钉钉、飞书、OAuth、CAS、LDAP 登录等）不显示入口，以前存下的配置保留在数据库里。开关和理由见 `backend/domain/license.go` 的 `baseEditionLimitationDefault` 和 `web/admin/src/constant/version.ts` 的 `IMPLEMENTED_FEATURES`。
+1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有其中的 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、贡献审核等）。下面这些同前缀的接口由本仓库自己实现，可以正常使用：企业微信登录（`/share/pro/v1/auth/wecom|info|logout` 和回调，见第 12 节）、评论审核（`/api/pro/v1/comment_moderate`）、文档反馈（`/share/pro/v1/document/feedback`、`/api/pro/v1/document/list|feedback`）、发布历史（`/api/pro/v1/node/release/*`）、访客用户组和部门同步（`/api/pro/v1/auth/group/*`）、敏感词和自定义提示词（`/api/pro/v1/block`、`/api/pro/v1/prompt`）、API Token（`/api/pro/v1/token/*`）；以 `backend/handler` 里注册的路由为准。官方前端调用没有实现的接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
+   - **后台不再有「专业版可用」「商业版可用」这类标记**：本仓库有完整代码的功能直接能用，包括 AI 问答免责声明（前台、网页挂件、企业微信机器人各有自己的）、企业微信机器人的问答返回类型、提示词、评价开关、微信客服机器人的转人工关键词、GitHub 登录、问答机器人 API、API Token、附件访问控制；没有实现或还没做完的（钉钉、飞书、OAuth、CAS、LDAP 登录，文档投稿等）不显示入口，以前存下的配置保留在数据库里。开关和理由见 `backend/domain/license.go` 的 `baseEditionLimitationDefault` 和 `web/admin/src/constant/version.ts` 的 `IMPLEMENTED_FEATURES`。
    - **上游署名始终保留**：「本网站由 PandaWiki 提供技术支持」和页脚的 PandaWiki 信息没有设置入口，也不能通过接口隐藏或替换。
    - **GitHub 登录**：任何 GitHub 用户都能登录，要限制就用访客用户组和文档权限。GitHub OAuth App 的回调地址填 `<知识库访问地址>/share/v1/openapi/github/callback`；api 要能访问 `github.com` 和 `api.github.com`（可以在后台填代理）。知识库要有固定的域名：监听方式里的域名只填了 `*`、也没填网址绝对路径前缀时，登录会被拒绝。知识库改成别的登录方式后，留着的 GitHub 配置不再放行任何人。
 2. **api 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy；后台登录和前台分享页的验证码题目存在进程内存里，多副本时大约一半的验证会失败。所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时后台和前台都会有短暂中断（admin nginx 也在这个 Pod 里）。
@@ -347,11 +349,13 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
      - api 和 consumer 一直重连 NATS（每 2 秒一次，不会像客户端默认那样 2 分钟后放弃）；
      - api 发消息时发现 stream 不存在，会自己重建 stream 再发；
      - consumer 重连后（以及每 30 秒）检查自己的 JetStream 消费者，发现没了就退出，由 K8s 重启。重启时重建订阅，并扫描所有知识库的最新发布版本，把**没有学习完成**（没有学习记录、学习中、等待中）的文档重新入队，所以丢掉的任务会自动补上。日志里会有 `nats lost its state` 和 `re-enqueued unfinished documents`。
+     - 发布先在一个数据库事务里写完（失败就全部回滚，什么都不变），提交后才把文档发进队列。这时发不出去不算发布失败：网站已经是新版，问答和搜索先用旧版。consumer 每 10 分钟检查最近 24 小时的发布，把发布满 10 分钟、consumer 还没碰过的文档补发一次，日志里会有 `released documents had not been sent to the retrieval index`。
      - 学习失败的文档不会自动重新入队，在后台点「重新学习」。
-   - 向量化失败会自动重试：每个任务最多投递 5 次，期间文档显示「学习中」，消息里写第几次失败；最后一次仍失败（或者是没配向量模型、模型维度不一致这类重试也没用的错误）显示「学习失败」并附原因。
+     - 以前的版本发布中途失败时，没上线的内容可能已经进了索引：升级后每个知识库再发布一次（没发布的目录要勾上）就一致了，发布哪一篇都行，不用逐篇重发。没有待发布的内容时，「发布新版本」窗口里显示「暂无未发布文档或目录」，右下角的确认按钮是灰的、点不了：先改动任意一篇文档并保存，再发布。
+   - 向量化失败会自动重试：每个任务最多投递 5 次，期间文档显示「学习中」，消息里写第几次失败；最后一次仍失败（或者是没配向量模型、模型维度不一致这类重试也没用的错误）显示「学习失败」并附原因。任务是一条一条处理的，排队期间知识库或文档已经被删除的任务直接跳过，不重试，不影响后面的文档；数据库出错等情况仍按上面的次数重试。
 5. **ALB 空闲超时**：AI 问答是 SSE 长连接。在 AlbConfig 里把 HTTPS 监听的 `idleTimeout` 调大（例如 600 秒），并把后端读超时调到对应的值，否则长回答会被截断。
 6. **上传大小**：admin nginx 的上传上限是 1000m；ALB 本身没有更小的限制。
-7. **`/static-file/*` 不需要登录**：和官方 MinIO 公共读的行为一致，靠对象 key 里的 UUID 防止被猜到。所以 **OSS 桶只能给 PandaWiki 用，不要放任何其他数据**，RAM 用户的权限也只限这个桶。
+7. **`/static-file/*` 默认不需要登录**：和官方 MinIO 公共读的行为一致，靠对象 key 里的 UUID 防止被猜到。需要限制时，在后台「设置 → 安全设置 → 附件访问控制」里按知识库打开（第 11 节第 6 条）。不管开没开，**OSS 桶只能给 PandaWiki 用，不要放任何其他数据**，RAM 用户的权限也只限这个桶；打开后也不要在 CDN 上缓存 `/static-file/*`。
 8. **镜像按 digest 固定**：`kustomization.yaml` 里 api、consumer、admin、可选的 redis 用 `digest:` 固定，tag 被覆盖也不影响。同步到 ACR 后 digest 不变（`skopeo copy --all` 或 ACR 的镜像同步会保留 manifest），只需改 `newName`。
 
 ## 10. 从现有 docker-compose 实例迁移（可选）
@@ -371,9 +375,31 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - 对查到的每个知识库二选一：把「文档评论」设为「禁用」（新旧版本都不再返回评论，评论保留）；或者删除这些评论（不能恢复）。处理完再换镜像。
    - 再次升级后，评论仍按原来的状态显示或隐藏，可以重新启用「文档评论」。如果回退期间「文档评论」「评论审核」都还开着，这期间的新评论在旧版本里直接显示，再次升级后变回待审核。
    - 文档反馈不受影响：旧版本不读 `document_feedbacks` 表，数据保留；这两个功能都没有新的数据库迁移。
-5. **`DB_DRIVER=postgres` 的环境换回旧镜像前，要先改迁移版本号**（本清单用 MySQL，不需要这一步，直接换镜像）：PostgreSQL 的迁移工具遇到旧镜像里没有的版本会拒绝启动，日志是 `migrate db failed: no migration found for version 48`。
-   - 先停掉新版本的 api 和 consumer（它们一启动又会升上去），再执行 `UPDATE schema_migrations SET version = 44;`，然后启动旧版本。`44` 是旧版本 `backend/store/pg/migration/` 里最大的编号，按实际要回退到的版本填。
+5. **`DB_DRIVER=postgres` 的环境换回旧镜像前，要先改迁移版本号**（本清单用 MySQL，不需要这一步，直接换镜像）：PostgreSQL 的迁移工具遇到旧镜像里没有的版本会拒绝启动，日志是 `migrate db failed: no migration found for version 50`。
+   - 先停掉新版本的 api 和 consumer（它们一启动又会升上去），再执行 `UPDATE schema_migrations SET version = 48;`，然后启动旧版本。填旧版本 `backend/store/pg/migration/` 里最大的编号：没有附件访问控制和问答机器人 API 改动、但有部门同步的版本是 48，更早的按实际填（例如 44）。
    - 只改版本号，不删表：44 之后的迁移只新建表，旧版本不读。再次升级时迁移会重跑一遍，已经建好的表和数据保留。
+6. **附件访问控制**（升级后默认关闭，行为不变）：
+   - 需要 `S3_EXTERNAL=true`（附件由 api 转发，本目录的默认配置），并且 `UPSTREAM_STATIC_FILE` 和 `UPSTREAM_API` 相同。
+   - Caddy 的附件路由会带上站点所属的知识库，由 api 启动时下发，不用手工改。后台 nginx 的改动在 `nginx-configmap.yaml`（`/static-file/` 清掉客户端自带的 `X-KB-ID`），要和 api 一起发布。
+   - consumer 启动后在后台登记历史内容里的附件：按主键每批 20 篇，每批之间至少停 100 毫秒，可以中断后接着跑。进度在设置页能看到，登记完成前不能切到「强制」。
+   - 建议先切到「观察」运行几天，看设置页里“本来会被拦截”的次数和原因，处理完页面列出的文档再切「强制」。切换在处理这次操作的 api 上立即生效，其他副本最多再过 2 秒（数据库卡住时要等它恢复），随时可以切回。放行的结果最多缓存 10 秒：读者被移出用户组或部门、文档撤下、评论被拒绝后，附件最多再过 10 秒打不开；原来不登录就能看的图片，已经打开过的浏览器还可能自己保留 5 分钟。
+   - **数据库变慢或卡住时**：所有知识库都是「关闭」时，附件照常打开，个别请求最多多等 0.1 秒。只要有一个知识库是「观察」或「强制」，或者有「强制」的知识库被删除过（见下一条），打开附件就要查数据库里它属于哪个知识库（结果缓存 10 秒）；这时数据库卡住，**所有知识库**没有缓存结果的附件都会受影响：只有「观察」的最多等 10 秒后照常打开，有「强制」的最多等 10 秒后返回 503（查不出属于谁就不能放行），数据库恢复后自动恢复。
+   - **删除知识库不会删除对象存储里的附件**。删除时是「强制」的：它的附件继续打不开（404），只有系统管理员在后台能打开；同时属于其他知识库的，那边有权限的读者照常能看；不影响其他知识库的附件。为此会留下它在 `file_access_settings` 和 `file_owners` 里的行。删除时是「关闭」或「观察」的，它的附件之后按没有登记的文件处理：没有别的知识库是「强制」时，有链接就能打开。所以想让附件继续能打开，删除前先切到「关闭」；已经删除的，由运维执行 `DELETE FROM file_access_settings WHERE kb_id = '<已删除的知识库 ID>'`，10 秒内生效，归属行由 consumer 每小时清理。
+   - 强制时后台图片要用 `Secure` cookie，所以后台必须走 HTTPS（或 localhost）。
+   - 回退：换旧镜像就行。**旧镜像不做检查，附件恢复成有链接就能打开**，它启动时会重新下发自己的 Caddy 配置；新建的 4 张表留着不影响旧镜像。再次升级后原来的模式继续生效，回退期间保存的文档、发布的版本和站点设置由后台任务补上登记（consumer 启动时开始，之后每小时一次）。
+   - **回退期间访客在评论和提问里发的图片不补登记**：路径是访客自己提交的，旧镜像没有记录是谁上传的，补登记等于允许拿别人的文件路径给自己授权。强制模式下这些图片读者打不开，后台有文档管理权限的人能打开；需要给读者看的，请访客重新上传。
+   - **回退期间不要删除「强制」的知识库**，等重新升级、补登记跑完（consumer 日志 `files of existing content registered`）再删。回退前已经登记的附件不受影响，知识库在回退期间删除后同样继续打不开。但回退期间在后台编辑器和设置页新上传的附件没有登记，路径里也不带知识库 ID；知识库这时删除，它的内容随之消失，重新升级后没有东西可以补登记，这些附件按没有登记的文件处理：**没有别的知识库是「强制」时，拿到链接就能打开**。已经这样删了的，只能由运维从对象存储里删掉这些文件。
+7. **附件访问控制、问答机器人 API、API Token 一起上线时**（两项功能对每个知识库默认都是关闭）：
+   - 配置：这几项功能没有新增或改变的环境变量、ConfigMap 和 Secret 项。同一批构建里还有访客地址的「标记」，它新增 ConfigMap 项 `PROXY_MARK_ENABLED`（本目录已经写好），升级、检查和回退见第 6 节「标记」。后台放开的高级设置和 GitHub 登录（第 9 节第 1 条）没有新的配置项，也没有数据库迁移。
+   - 路由：Caddy 的 `/static-file/*` 转发时多带站点所属的知识库（`X-KB-ID`，覆盖客户端自带的），api 启动时自动下发。这条路径由 Caddy 直接转给 api，不带第 6 节的标记，也不需要：附件权限只看站点和登录，访客地址按第 6 节表里「直接转给 api 的路径」得到。后台 nginx 的 `/static-file/` 清掉 `X-KB-ID`（`nginx-configmap.yaml`；`api.yaml` 的 `panda-wiki/nginx-conf-rev` 已改成 3，`kubectl apply -k` 会带着重建 Pod）。`/share/v1/chat/completions` 和 `/api/pro/v1/token/*` 走原有的转发规则，域名、端口、ALB 都不用改。自己另外维护 nginx 的，要照样加上 `/static-file/` 的 `proxy_set_header X-KB-ID "";`。
+   - 数据库：启动时自动执行，只新建表，不改旧表。两种数据库的编号和顺序不一样：
+     - MySQL（本清单）：`000009` 建 `api_token_uses`（API Token 最近使用记录），`000011` 建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`）。升级后可以用只读账号核对：`SELECT version, applied_at FROM pw_schema_migrations WHERE version IN (9, 11) LIMIT 100;`，应该有两行。
+     - `DB_DRIVER=postgres`：`000049` 建附件访问控制的 4 张表，`000050` 建 `api_token_uses`。升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 50 和 false。
+     - 从更早的镜像升级时，中间缺的迁移会一起补上，不用逐个版本升。
+   - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k deploy/ack`；app（前台）没有因为这几项功能改动，可以不换；同一批里文档解析和导出的修复、企业微信机器人回答页的免责声明也改了前台，要让前台一起生效，就把 app 换成同一个提交构建的镜像（第 9 节第 3 条）。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度（登记完就不再显示）。以前的版本发布失败过的知识库，再发布一次（第 9 节第 4 条）。
+   - 默认关闭时：附件照常凭链接打开，响应头不变，api 每 2 秒最多查一次各知识库的模式，不按附件查库；这次查询超过 0.1 秒没有结果，就按上次的结果放行，所以数据库卡住或连接池占满时附件也照常打开；保存、发布文档和上传文件时，在原来的事务里顺带登记附件归属；consumer 在后台分批登记历史内容，见第 6 条。
+   - 已经在用的问答机器人 API（以前就启用的知识库）：密钥不变，继续可用，但开始执行每个知识库每分钟 60 次、同时 5 个等限制，出错时返回对应的状态码而不再一律是 400，答案里不再有思考内容。旧的 API Token 继续可用，但不能再用来管理成员、用户组和 Token。见 [docs/api-keys.md](../../docs/api-keys.md)。
+   - 回退：先在后台关闭问答机器人 API（见第 4 节第 5 条 `000009` 的说明），并按第 4 条处理未通过的评论（回退到没有评论审核的版本时），再把 api、consumer、admin 一起换回旧镜像，`nginx-configmap.yaml` 也换回旧版本（不换也能用）。表不用删。`DB_DRIVER=postgres` 时先做第 5 条。附件访问控制按第 6 条。
 
 ## 12. 企业微信单点登录（可选）
 

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/labstack/echo/v4"
@@ -29,6 +30,10 @@ type AuthMiddleware interface {
 	RequireAnyKBPerm(role consts.UserKBPermission) echo.MiddlewareFunc
 	ValidateLicenseEdition(edition ...consts.LicenseEdition) echo.MiddlewareFunc
 	MustGetUserID(c echo.Context) (string, bool)
+	// AccountActive reports whether admin-console account userID still
+	// exists and may sign in, as Authorize checks on every request; for
+	// sessions that do not carry the bearer token (attachment cookie).
+	AccountActive(ctx context.Context, userID string) bool
 }
 
 func NewAuthMiddleware(config *config.Config, logger *log.Logger, userAccessRepo *pg.UserAccessRepository, apiTokenRepo *pg.APITokenRepo, wecom *usecase.WecomAuthUsecase, mcpTokens *usecase.MCPTokenUsecase) (AuthMiddleware, error) {

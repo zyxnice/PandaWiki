@@ -126,6 +126,9 @@ data:
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header X-Forwarded-Proto $scheme;
             proxy_set_header Host $http_host;
+            # files opened from the admin console are checked with the
+            # console's own cookie, not as a visitor of a site
+            proxy_set_header X-KB-ID "";
 
             proxy_cache off;
             proxy_buffering off;

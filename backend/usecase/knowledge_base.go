@@ -236,45 +236,36 @@ func (u *KnowledgeBaseUsecase) DeleteKnowledgeBase(ctx context.Context, kbID str
 	return nil
 }
 
+// CreateKBRelease publishes req.NodeIDs with a new release, or changes
+// nothing and returns an error. Once the release is made it is on the site:
+// that its documents cannot be sent to the retrieval index is not an error
+// of the release, NodeUsecase.RequeueUnsentVersions sends them later.
 func (u *KnowledgeBaseUsecase) CreateKBRelease(ctx context.Context, req *domain.CreateKBReleaseReq, userId string) (string, error) {
-	if req.NavIDs != nil {
-		// refuse before anything is published
-		if err := u.repo.CheckReleaseNavs(ctx, req.KBID, req.NavIDs, req.NodeIDs); err != nil {
-			return "", err
-		}
-	}
-	if len(req.NodeIDs) > 0 {
-		// create published nodes
-		releaseIDs, err := u.nodeRepo.CreateNodeReleases(ctx, req.KBID, userId, req.NodeIDs)
-		if err != nil {
-			return "", fmt.Errorf("failed to create published nodes: %w", err)
-		}
-		if len(releaseIDs) > 0 {
-			// async upsert vector content via mq
-			nodeContentVectorRequests := make([]*domain.NodeReleaseVectorRequest, 0)
-			for _, releaseID := range releaseIDs {
-				nodeContentVectorRequests = append(nodeContentVectorRequests, &domain.NodeReleaseVectorRequest{
-					KBID:          req.KBID,
-					NodeReleaseID: releaseID,
-					Action:        "upsert",
-				})
-			}
-			if err := u.ragRepo.AsyncUpdateNodeReleaseVector(ctx, nodeContentVectorRequests); err != nil {
-				return "", err
-			}
-		}
-	}
-
 	release := &domain.KBRelease{
 		ID:          uuid.New().String(),
 		KBID:        req.KBID,
 		Message:     req.Message,
 		Tag:         req.Tag,
 		PublisherId: userId,
-		CreatedAt:   time.Now(),
 	}
-	if err := u.repo.CreateKBReleaseWithNavs(ctx, release, req.NavIDs); err != nil {
+	versionIDs, err := u.repo.PublishRelease(ctx, release, req.NavIDs, req.NodeIDs)
+	if err != nil {
 		return "", fmt.Errorf("failed to create kb release: %w", err)
+	}
+
+	// async upsert vector content via mq, only after the commit: the consumer
+	// must not index what is not released
+	nodeContentVectorRequests := make([]*domain.NodeReleaseVectorRequest, 0, len(versionIDs))
+	for _, versionID := range versionIDs {
+		nodeContentVectorRequests = append(nodeContentVectorRequests, &domain.NodeReleaseVectorRequest{
+			KBID:          req.KBID,
+			NodeReleaseID: versionID,
+			Action:        "upsert",
+		})
+	}
+	if err := u.ragRepo.AsyncUpdateNodeReleaseVector(context.WithoutCancel(ctx), nodeContentVectorRequests); err != nil {
+		u.logger.Error("send released documents to the retrieval index failed, the consumer sends them later",
+			log.String("kb_id", req.KBID), log.String("release_id", release.ID), log.Int("documents", len(versionIDs)), log.Error(err))
 	}
 
 	return release.ID, nil

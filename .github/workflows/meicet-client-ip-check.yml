@@ -1,8 +1,9 @@
 # Runs the real chain of deploy/ack in containers (Caddy -> front end -> api)
 # and checks the client address the api records for page views and /share
 # requests, forged headers, restarts, and that the proxy mark stays out of
-# responses, logs and what the official front end sends to Sentry
-# (backend/cmd/api/client_ip_chain_integration_test.go).
+# responses, logs and what the official front end sends to Sentry; also that
+# attachments, which come without the mark, are still checked for the right
+# site and visitor (backend/cmd/api/client_ip_chain_integration_test.go).
 # Separate from the image builds because it needs both the front end and the
 # api; only runs when one of the files involved changes.
 name: Meicet Client IP Check
@@ -19,6 +20,9 @@ on:
       - 'backend/repo/pg/caddy_proxy_mark.go'
       - 'backend/repo/pg/knowledge_base.go'
       - 'backend/server/http/**'
+      - 'backend/handler/v1/static_file.go'
+      - 'backend/middleware/share_auth.go'
+      - 'backend/usecase/file_access.go'
       - 'web/app/Dockerfile'
       - 'web/app/next.config.ts'
       - 'web/app/package.json'
@@ -38,6 +42,9 @@ on:
       - 'backend/repo/pg/caddy_proxy_mark.go'
       - 'backend/repo/pg/knowledge_base.go'
       - 'backend/server/http/**'
+      - 'backend/handler/v1/static_file.go'
+      - 'backend/middleware/share_auth.go'
+      - 'backend/usecase/file_access.go'
       - 'web/app/Dockerfile'
       - 'web/app/next.config.ts'
       - 'web/app/package.json'

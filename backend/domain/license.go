@@ -50,6 +50,9 @@ type BaseEditionLimitation struct {
 //     turns moderation on; readers only see approved ones.
 //   - AllowNodeStats: the page views shown on a document in the web app, once
 //     turned on in the app settings (counted by this repository).
+//   - AllowOpenAIBotSettings: the question-answering API of a knowledge base
+//     (POST /share/v1/chat/completions), off until switched on, with a
+//     generated key (usecase/openai_bot.go).
 //   - AllowCustomDisclaimer: the text under every AI answer of the web app
 //     and of the answer page the WeCom bots link to.
 //   - AllowAdvancedBot: the WeCom app bot (answers as a card or as text, its
@@ -69,9 +72,10 @@ var baseEditionLimitationDefault = BaseEditionLimitation{
 	AllowCopyProtection: true,
 	AllowNodeStats:      true,
 
-	MaxSSOUser:            math.MaxInt,
-	AllowCustomDisclaimer: true,
-	AllowAdvancedBot:      true,
+	AllowOpenAIBotSettings: true,
+	MaxSSOUser:             math.MaxInt,
+	AllowCustomDisclaimer:  true,
+	AllowAdvancedBot:       true,
 }
 
 func GetBaseEditionLimitation(c context.Context) BaseEditionLimitation {

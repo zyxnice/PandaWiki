@@ -687,6 +687,7 @@ func TestIntegrationClientIPChain(t *testing.T) {
 	}
 	c.basePaths()
 	c.otherSpellings()
+	c.attachments()
 	if out := c.logs("api"); strings.Contains(out, chainWarning) {
 		t.Errorf("warning logged for a correct setup:\n%s", out)
 	}
@@ -993,6 +994,111 @@ func TestIntegrationClientIPChainNoMarkByDefault(t *testing.T) {
 		c.browse("/feedback", chainVisitor, own)
 		return len(c.sentOutside(chainVisitor)) > 0
 	})
+}
+
+// attachments opens files of the site while it checks who may (attachment
+// access control). Caddy sends /static-file/* straight to the api, with the
+// site in X-KB-ID and without the proxy mark: the api must still know the
+// site, the visitor's address and the visitor's login. No object storage
+// runs here, so a file the visitor may have answers 502, any other one 404.
+func (c *chain) attachments() {
+	c.t.Helper()
+	const may, mayNot = http.StatusBadGateway, http.StatusNotFound
+	must := func(err error) {
+		c.t.Helper()
+		if err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	now, logger := time.Now(), &log.Logger{Logger: slog.Default()}
+	file := func() string {
+		key := c.kb.ID + "/" + uuid.NewString() + ".png"
+		must(c.db.Create(&domain.FileOwner{KeyHash: domain.FileKeyHash(key), KBID: c.kb.ID, Kind: domain.FileOwnerUpload, CreatedAt: now}).Error)
+		return key
+	}
+	published, unpublished := file(), file()
+	nav := &domain.Nav{ID: uuid.NewString(), Name: "chain", KbID: c.kb.ID, CreatedAt: now, UpdatedAt: now}
+	must(c.db.Create(nav).Error)
+	open := domain.NodePermissions{Visible: consts.NodeAccessPermOpen, Visitable: consts.NodeAccessPermOpen, Answerable: consts.NodeAccessPermOpen}
+	node := &domain.Node{ID: uuid.NewString(), KBID: c.kb.ID, NavId: nav.ID, Type: domain.NodeTypeDocument, Name: "chain", Permissions: open,
+		Content: `<img src="/static-file/` + published + `">`, CreatedAt: now, UpdatedAt: now, EditTime: now}
+	must(c.db.Create(node).Error)
+	_, err := repo.NewNodeRepository(c.db, logger).CreateNodeReleases(c.t.Context(), c.kb.ID, "", []string{node.ID})
+	must(err)
+	must(repo.NewKnowledgeBaseRepository(c.db, &config.Config{}, logger, nil).CreateKBRelease(c.t.Context(),
+		&domain.KBRelease{ID: uuid.NewString(), KBID: c.kb.ID, Tag: "chain", Message: "chain", CreatedAt: now}))
+
+	get := func(key, visitor string, own map[string]string) int {
+		c.t.Helper()
+		return c.browse("/static-file/"+key, visitor, own)
+	}
+	check := func(what string, got, want int) {
+		c.t.Helper()
+		if got != want {
+			c.t.Errorf("attachment, %s: status %d, want %d", what, got, want)
+		}
+	}
+	check("not checked yet", get(unpublished, chainVisitor, nil), may)
+	must(c.db.Create(&domain.FileAccessSetting{KBID: c.kb.ID, Mode: domain.FileAccessEnforce, UpdatedAt: now}).Error)
+	c.eventually("the api checking attachments", 10*time.Second, func() bool { return get(unpublished, chainVisitor, nil) == mayNot })
+
+	// a site without login; Caddy replaces or removes what the visitor claims
+	for name, own := range map[string]map[string]string{
+		"plain":              nil,
+		"made-up site":       {"X-KB-ID": uuid.NewString()},
+		"made-up mark":       {consts.HeaderProxyMark: "guess"},
+		"mark as front end":  {consts.HeaderProxyMark: consts.ProxyMarkFrontEndOnly},
+		"made-up everything": {"X-Forwarded-For": "198.51.100.66", "X-Real-Ip": "198.51.100.66", "X-KB-ID": uuid.NewString(), consts.HeaderProxyMark: "guess"},
+	} {
+		probe := uuid.NewString()
+		check(name, get(published+"?probe="+probe, chainVisitor, own), may)
+		c.want("attachment, "+name, c.logged(probe), chainVisitor)
+		check(name+", unpublished", get(unpublished, chainVisitor, own), mayNot)
+	}
+
+	// a site with a password: the login is made through the front end, with
+	// the mark, and counts for attachments, which come without it
+	c.kb.AccessSettings.SimpleAuth = domain.SimpleAuth{Enabled: true, Password: uuid.NewString()}
+	c.setBase("")
+	check("not signed in", get(published, chainVisitor, nil), mayNot)
+	login := func(password string) (session string) {
+		c.t.Helper()
+		body, err := json.Marshal(map[string]string{"password": password})
+		must(err)
+		req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+c.port+"/share/v1/auth/login/simple", bytes.NewReader(body))
+		must(err)
+		req.Host = chainHost
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", chainVisitor)
+		r, err := c.client.Do(req)
+		must(err)
+		defer r.Body.Close()
+		for _, cookie := range r.Cookies() { // the front end sets others
+			if cookie.Name == domain.SessionName {
+				session = cookie.Name + "=" + cookie.Value
+			}
+		}
+		return session
+	}
+	if got := login("wrong"); got != "" {
+		c.t.Error("signed in with a wrong password")
+	}
+	session := login(c.kb.AccessSettings.SimpleAuth.Password)
+	if session == "" {
+		c.t.Fatal("not signed in")
+	}
+	signedIn, someone := map[string]string{"Cookie": session}, map[string]string{"Cookie": domain.SessionName + "=made-up"}
+	check("made-up login", get(published, chainVisitor, someone), mayNot)
+	probe := uuid.NewString()
+	check("signed in", get(published+"?probe="+probe, chainVisitor, signedIn), may)
+	c.want("attachment, signed in", c.logged(probe), chainVisitor)
+	check("signed in, unpublished", get(unpublished, chainVisitor, signedIn), mayNot)
+	check("signed in, made-up site", get(published, chainVisitor, map[string]string{"Cookie": session, "X-KB-ID": uuid.NewString()}), may)
+
+	c.kb.AccessSettings.SimpleAuth = domain.SimpleAuth{}
+	c.setBase("")
+	must(c.db.Delete(&domain.FileAccessSetting{}, "kb_id = ?", c.kb.ID).Error)
+	c.eventually("the api not checking attachments", 10*time.Second, func() bool { return get(unpublished, chainVisitor, nil) == may })
 }
 
 // rawGet sends a path to Caddy as it is written and returns the answer.

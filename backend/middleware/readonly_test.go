@@ -12,7 +12,8 @@ import (
 )
 
 // READONLY refuses every change through the admin API, also on the
-// /api/pro/v1 paths; reading and signing in keep working.
+// /api/pro/v1 paths; reading, signing in and getting the attachment cookie
+// keep working.
 func TestReadOnly(t *testing.T) {
 	t.Setenv("READONLY", "true")
 	e := echo.New()
@@ -28,6 +29,12 @@ func TestReadOnly(t *testing.T) {
 		{http.MethodGet, "/api/v1/node", http.StatusOK},
 		{http.MethodGet, "/api/pro/v1/block", http.StatusOK},
 		{http.MethodPost, "/api/v1/user/login", http.StatusOK},
+		{http.MethodPost, "/api/v1/file/session", http.StatusOK},
+		{http.MethodDelete, "/api/v1/file/session", http.StatusOK},
+		{http.MethodPost, "/api/v1/file/session/x", http.StatusServiceUnavailable},
+		{http.MethodPost, "/api/v1/file/upload", http.StatusServiceUnavailable},
+		{http.MethodPut, "/api/v1/file/access", http.StatusServiceUnavailable},
+		{http.MethodGet, "/api/v1/file/access", http.StatusOK},
 		{http.MethodPost, "/share/v1/chat/message", http.StatusOK},
 	} {
 		rec := httptest.NewRecorder()

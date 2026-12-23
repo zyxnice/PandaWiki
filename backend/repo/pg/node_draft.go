@@ -278,6 +278,7 @@ func (r *NodeRepository) UpdateNodeDraft(ctx context.Context, w *domain.NodeDraf
 	if !w.Source.Valid() || w.Source == domain.NodeDraftSourceRestore {
 		return nil, fmt.Errorf("invalid draft write source %q", w.Source)
 	}
+	fileKeys := domain.ExtractFileKeys(lo.FromPtr(w.Content))
 	var res *domain.NodeDraftWriteResult
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		cur, err := lockNodeForDraftTx(tx, w.KBID, w.NodeID)
@@ -305,6 +306,11 @@ func (r *NodeRepository) UpdateNodeDraft(ctx context.Context, w *domain.NodeDraf
 		updates, editTime := draftWriteUpdates(cur, w.UserID)
 		updates["name"] = c.name
 		updates["content"] = c.content
+		if w.Content != nil {
+			if err := saveDraftFilesTx(tx, cur.KBID, cur.ID, fileKeys, cur.Content, fileWriterFromCtx(ctx, w.UserID)); err != nil {
+				return err
+			}
+		}
 		metaExpr, metaArgs := r.setDraftStamp(r.db.JSONOrEmpty("meta"), nil, cur, dw, editTime)
 		updates["meta"] = gorm.Expr(metaExpr, metaArgs...)
 		return tx.Model(&domain.Node{}).Where("id = ?", cur.ID).Where("kb_id = ?", cur.KBID).Updates(updates).Error
@@ -439,6 +445,11 @@ func (r *NodeRepository) restoreDraft(ctx context.Context, req *domain.NodeDraft
 		if res.Changed {
 			updates["name"] = c.name
 			updates["content"] = c.content
+			// a restored link allows what it allowed before: whoever restores
+			// a version does not vouch for its files
+			if err := saveDraftFilesTx(tx, cur.KBID, cur.ID, domain.ExtractFileKeys(c.content), cur.Content, domain.FileWriter{OwnKBOnly: true}); err != nil {
+				return err
+			}
 		}
 		if len(metaArgs) > 0 {
 			updates["meta"] = gorm.Expr(metaExpr, metaArgs...)

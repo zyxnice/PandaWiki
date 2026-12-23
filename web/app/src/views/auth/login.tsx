@@ -17,6 +17,7 @@ import {
 import { getShareV1NodeList } from '@/request/ShareNode';
 import { parseNodeListResponse } from '@/utils/tree';
 import { clearCookie } from '@/utils/cookie';
+import { resolveLoginRedirect } from '@/utils/loginRedirect';
 
 import {
   IconKoulingrenzheng,
@@ -109,9 +110,14 @@ export default function Login() {
   const { kbDetail, themeMode, mobile = false, setNodeList } = useStore();
   const basePath = useBasePath();
 
+  // every login method (and the backend callbacks) returns here: same site only
   const redirectUrl =
     typeof window !== 'undefined'
-      ? `${window.location.origin}${basePath}${decodeURIComponent(searchParams.get('redirect') || '')}`
+      ? resolveLoginRedirect(
+          searchParams.get('redirect'),
+          basePath,
+          window.location.origin,
+        )
       : '';
 
   const handleLogin = async () => {

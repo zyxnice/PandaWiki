@@ -1,5 +1,15 @@
 import type { NextConfig } from 'next';
 
+// Document content can come from imports, crawlers or the API, not only the
+// editor, so the browser itself must refuse anything but http(s) pages in
+// iframes (no data:/blob: documents) and plugins (<object>/<embed>).
+// Only frame-src and object-src: no script policy, which would break Next.js
+// and the admin-configured statistics code. frame-ancestors is not set, so the
+// widget can still be embedded by other sites. /share (API) and /static-file
+// (uploads, incl. PDFs opened directly) are excluded: they are not pages.
+const CONTENT_SECURITY_POLICY = "frame-src http: https:; object-src 'none'";
+const CSP_SOURCE = '/:path((?!(?:[^/]+/)?(?:share|static-file)/).*)';
+
 const nextConfig: NextConfig = {
   distDir: 'dist',
   reactStrictMode: false,
@@ -17,6 +27,12 @@ const nextConfig: NextConfig = {
   transpilePackages: ['mermaid'],
   async headers() {
     return [
+      {
+        source: CSP_SOURCE,
+        headers: [
+          { key: 'Content-Security-Policy', value: CONTENT_SECURITY_POLICY },
+        ],
+      },
       {
         source: '/cap@0.0.6/:path*',
         headers: [

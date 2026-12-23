@@ -38,9 +38,11 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
           containerRef.current.innerHTML = safeSvg;
         }
       } catch (error: any) {
-        // 在渲染错误时显示简单文本表示
+        // 在渲染错误时显示简单文本表示；错误信息里带有流程图源码，只能当文本插入
         if (containerRef.current) {
-          containerRef.current.innerHTML = `<div>流程图渲染错误: ${error?.message}</div>`;
+          const errorBox = document.createElement('div');
+          errorBox.textContent = `流程图渲染错误: ${error?.message}`;
+          containerRef.current.replaceChildren(errorBox);
         }
       }
     };

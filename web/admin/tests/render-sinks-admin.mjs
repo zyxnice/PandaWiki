@@ -348,7 +348,7 @@ export const ADMIN_SINKS = [
   ],
   [
     'pages/document/editor/edit/Header.tsx',
-    "window.open(`/doc/editor/${res.id}`, '_blank');",
+    "window.open(`/doc/editor/${value.id}`, '_blank');",
     NOTE.SITE_PATH,
   ],
   ['pages/document/editor/edit/Header.tsx', 'window.open(', NOTE.KBURL],

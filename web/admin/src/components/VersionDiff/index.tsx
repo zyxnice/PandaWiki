@@ -3,10 +3,13 @@
 // history page: Markdown is compared as text (ReactDiffViewer), HTML with
 // the editor's own diff (EditorDiff).
 import { Editor, EditorDiff, useTiptap } from '@ctzhian/tiptap';
+// the type of the showStructuredDiff command
+import type {} from '@ctzhian/tiptap/dist/extension/extension/StructuredDiff';
 import { Box } from '@mui/material';
-import { Component, type ReactNode } from 'react';
+import { Component, useEffect, useMemo, type ReactNode } from 'react';
 import ReactDiffViewer from 'react-diff-viewer';
 import { diffUnavailableReason, isMarkdown } from '@/utils/versionDiff';
+import { plainLinkExtensions } from './plainLinks';
 
 const noticeSx = {
   mb: 2,
@@ -61,17 +64,20 @@ class FallbackToSource extends Component<
 const VersionContent = ({
   content,
   contentType,
+  plainLinks,
 }: {
   content: string;
   contentType?: string;
+  plainLinks?: boolean;
 }) => {
   const md = isMarkdown(contentType);
   // a new editor per version (the content type and the content are read
   // when the editor is created)
   const key = `${md ? 'md' : 'html'}:${content}`;
+  const Reader = plainLinks ? PlainLinkEditor : ReadOnlyEditor;
   return (
     <FallbackToSource key={key} source={content}>
-      <ReadOnlyEditor content={content} markdown={md} />
+      <Reader content={content} markdown={md} />
     </FallbackToSource>
   );
 };
@@ -101,6 +107,36 @@ const ReadOnlyEditor = ({
   return <Editor editor={editorRef.editor} />;
 };
 
+/**
+ * Shows content nobody has reviewed yet, or compares it with oldHtml the way
+ * EditorDiff does, without loading anything from the sites its links name.
+ */
+const PlainLinkEditor = ({
+  content,
+  markdown = false,
+  oldHtml,
+}: {
+  content: string;
+  markdown?: boolean;
+  oldHtml?: string;
+}) => {
+  const baseUrl = window.__BASENAME__ || '';
+  const extensions = useMemo(() => plainLinkExtensions(baseUrl), [baseUrl]);
+  const { editor } = useTiptap({
+    content: content || '',
+    contentType: markdown ? 'markdown' : 'html',
+    editable: false,
+    baseUrl,
+    extensions,
+    immediatelyRender: true,
+  });
+  useEffect(() => {
+    if (!editor || oldHtml === undefined) return;
+    editor.commands.showStructuredDiff(oldHtml, content);
+  }, [editor, oldHtml, content]);
+  return <Editor editor={editor} />;
+};
+
 interface VersionDiffProps {
   /** the older side; without it only newContent is shown */
   oldContent?: string;
@@ -110,6 +146,8 @@ interface VersionDiffProps {
   /** column titles of the Markdown diff */
   oldTitle?: string;
   newTitle?: string;
+  /** for content from readers: links without the icon of the site they name */
+  plainLinks?: boolean;
 }
 
 /** Compares oldContent with newContent, or shows newContent alone. */
@@ -120,10 +158,16 @@ const VersionDiff = ({
   newContentType,
   oldTitle,
   newTitle,
+  plainLinks,
 }: VersionDiffProps) => {
-  if (oldContent === undefined) {
-    return <VersionContent content={newContent} contentType={newContentType} />;
-  }
+  const version = (
+    <VersionContent
+      content={newContent}
+      contentType={newContentType}
+      plainLinks={plainLinks}
+    />
+  );
+  if (oldContent === undefined) return version;
   const reason = diffUnavailableReason(
     oldContent,
     newContent,
@@ -136,7 +180,7 @@ const VersionDiff = ({
         <Box sx={noticeSx}>
           {reason}，下面只显示{newTitle || '这个版本'}
         </Box>
-        <VersionContent content={newContent} contentType={newContentType} />
+        {version}
       </>
     );
   }
@@ -154,11 +198,15 @@ const VersionDiff = ({
   }
   return (
     <FallbackToSource key={`${oldContent}\n${newContent}`} source={newContent}>
-      <EditorDiff
-        oldHtml={oldContent}
-        newHtml={newContent}
-        baseUrl={window.__BASENAME__ || ''}
-      />
+      {plainLinks ? (
+        <PlainLinkEditor content={newContent} oldHtml={oldContent} />
+      ) : (
+        <EditorDiff
+          oldHtml={oldContent}
+          newHtml={newContent}
+          baseUrl={window.__BASENAME__ || ''}
+        />
+      )}
     </FallbackToSource>
   );
 };

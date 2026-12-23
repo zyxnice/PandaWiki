@@ -290,6 +290,94 @@ const active = () => {
       buttons: ['采纳', '拒绝', '关闭'].map(b => buttons(b).length),
     };
     await page.done();
+
+    // content that styles itself over the page stays in its box: the
+    // buttons are still the ones that are clicked
+    const over = 'position:fixed;inset:0;z-index:99999;background:#fff';
+    const covers: Record<string, string> = {
+      highlight: `<p><mark data-color="#fff;${over};display:block">C</mark></p>`,
+      cell: `<table><tbody><tr><td data-background-color="#fff;${over}"><p>C</p></td></tr></tbody></table>`,
+      flowchart: `<div data-type="flow" data-width="1px;${over};width:100%" data-code="graph TD;A-->B"></div>`,
+    };
+    out.covered = {};
+    for (const [name, content] of Object.entries(covers)) {
+      page = await show({ content, conflict: true });
+      for (const view of ['提交的内容', '提交人的改动']) {
+        await click(view);
+        await wait(600);
+        const at = (x: number, y: number) =>
+          !!document.elementFromPoint(x, y)?.closest('.ProseMirror');
+        const reachable = (text: string) => {
+          const button = buttons(text).at(-1)!;
+          const r = button.getBoundingClientRect();
+          return button.contains(
+            document.elementFromPoint(
+              r.x + r.width / 2,
+              r.y + r.height / 2,
+            ) as Node,
+          );
+        };
+        (out.covered as Record<string, unknown>)[`${name} ${view}`] = {
+          rendered: !!document.querySelector('.ProseMirror')?.textContent,
+          corner: at(5, 5) || at(innerWidth - 5, innerHeight - 5),
+          reachable: ['拒绝', '采纳', '提交的内容'].every(reachable),
+        };
+      }
+      await page.done();
+    }
+
+    // links are shown without loading anything from the site they name; a
+    // policy that blocks every load reports what would have been requested
+    const policy = document.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content =
+      "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'";
+    document.head.append(policy);
+    const loads: string[] = [];
+    document.addEventListener('securitypolicyviolation', e =>
+      loads.push(e.blockedURI),
+    );
+    new Image().src = 'https://control.example/';
+    await wait(200);
+    out.control = loads.splice(0);
+    const links = {
+      html: '<p>TEXT_END <a href="https://site.example/a">LINK_A</a></p><a type="block" href="https://site.example/b">LINK_B</a><p><a href="javascript:window.__ran++">LINK_C</a></p>',
+      md: 'TEXT_END [LINK_A](https://site.example/a) <https://site.example/LINK_B>\n\n<a href="https://site.example/c">LINK_C</a>\n',
+    };
+    out.links = {};
+    for (const [type, content] of Object.entries(links)) {
+      const meta = { emoji: '', content_type: type };
+      page = await show({
+        meta,
+        content,
+        base_content: content + '\n<p>b</p>',
+        original_node: {
+          ...base.original_node!,
+          meta,
+          content: content + '<p>OLD_END</p>',
+        },
+        conflict: true,
+      });
+      const shown: Record<string, unknown> = {};
+      for (const view of ['与当前草稿对比', '提交的内容', '当前草稿']) {
+        await click(view);
+        shown[view] = {
+          text: ['LINK_A', 'LINK_B', 'LINK_C'].every(t =>
+            page.text().includes(t),
+          ),
+          changes: document.querySelectorAll('.ProseMirror [class*="diff-"]')
+            .length,
+          hrefs: [...document.querySelectorAll('.ProseMirror a[href]')].map(a =>
+            a.getAttribute('href'),
+          ),
+        };
+      }
+      (out.links as Record<string, unknown>)[type] = {
+        shown,
+        loads: loads.splice(0),
+      };
+      await page.done();
+    }
     out.ran = marks.__ran;
     return out;
   })();

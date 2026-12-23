@@ -31,7 +31,7 @@ export function contributeNotice(detail: ContributeDetail) {
   if (!detail.conflict) return '';
   return detail.base_content === null
     ? '找不到提交时依据的原文，无法判断原文是否改过。采纳会用提交的内容覆盖当前草稿，请先对比。'
-    : '原文在提交后修改过。采纳会用提交的内容整篇覆盖当前草稿，请先对比。';
+    : '当前草稿和提交时依据的发布版本不同：原文可能在提交后改过，也可能提交前就有未发布的草稿。采纳会用提交的内容整篇覆盖当前草稿，请先对比。';
 }
 
 export type ContributeView = 'draft' | 'base' | 'content' | 'original';

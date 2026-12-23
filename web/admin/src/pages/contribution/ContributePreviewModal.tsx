@@ -38,7 +38,7 @@ const formatTime = (value?: string | null) =>
 
 /**
  * 一条贡献的查看和审核。正文只通过 VersionDiff 显示（和历史版本、草稿记录
- * 相同），不直接插入页面。
+ * 相同），不直接插入页面；审核时不向正文里的链接指向的网站发请求。
  */
 const ContributePreviewModal = ({
   open,
@@ -134,6 +134,7 @@ const ContributePreviewModal = ({
         return (
           <VersionDiff
             {...contribution}
+            plainLinks
             oldContent={original?.content ?? ''}
             oldContentType={
               original ? original.meta.content_type : detail.meta.content_type
@@ -145,6 +146,7 @@ const ContributePreviewModal = ({
         return (
           <VersionDiff
             {...contribution}
+            plainLinks
             oldContent={detail.base_content ?? ''}
             oldContentType={detail.meta.content_type}
             oldTitle='提交时的原文'
@@ -153,12 +155,13 @@ const ContributePreviewModal = ({
       case 'original':
         return (
           <VersionDiff
+            plainLinks
             newContent={original?.content ?? ''}
             newContentType={original?.meta.content_type}
           />
         );
       default:
-        return <VersionDiff {...contribution} />;
+        return <VersionDiff {...contribution} plainLinks />;
     }
   };
 
@@ -309,7 +312,14 @@ const ContributePreviewModal = ({
             >
               {detail.meta.emoji || <IconWenjian />} {contributeTitle(detail)}
             </Stack>
-            <Box sx={{ overflow: 'auto', maxHeight: 'calc(100vh - 460px)' }}>
+            {/* contain：正文里不管写了什么样式，都不能显示到这个框外面 */}
+            <Box
+              sx={{
+                overflow: 'auto',
+                maxHeight: 'calc(100vh - 460px)',
+                contain: 'paint',
+              }}
+            >
               {renderContent()}
             </Box>
           </Stack>
@@ -330,7 +340,7 @@ const ContributePreviewModal = ({
         <Box sx={{ fontSize: 14 }}>
           {detail?.conflict && (
             <Box sx={{ mb: 1, color: 'error.main' }}>
-              当前草稿和提交时的原文不同，采纳后之后的修改会被提交的内容整篇替换。
+              当前草稿和提交时依据的发布版本不同，采纳后当前草稿会被提交的内容整篇替换。
             </Box>
           )}
           只更新正文草稿，不会发布；被替换的草稿会存入草稿记录，可以还原。

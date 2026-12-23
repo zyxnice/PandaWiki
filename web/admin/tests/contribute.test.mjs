@@ -59,7 +59,7 @@ test('notices: conflict, unknown original, deleted document or folder', () => {
   assert.equal(c.contributeNotice(detail()), '');
   assert.match(
     c.contributeNotice(detail({ conflict: true })),
-    /原文在提交后修改过/,
+    /和提交时依据的发布版本不同.*也可能提交前就有未发布的草稿/,
   );
   assert.match(
     c.contributeNotice(detail({ conflict: true, base_content: null })),
@@ -142,7 +142,7 @@ test(
       dialogs: 1,
     });
 
-    assert.match(out.conflict.text, /原文在提交后修改过/);
+    assert.match(out.conflict.text, /和提交时依据的发布版本不同/);
     assert.deepEqual(out.conflict.views, [1, 1, 1]);
     assert.equal(out.conflict.beforeConfirm, 0);
     assert.deepEqual(out.conflict.sent, [
@@ -152,7 +152,7 @@ test(
     // refused by the version check: not closed, compared again
     assert.equal(out.changed.sent.length, 1);
     assert.equal(out.changed.closed, 0);
-    assert.match(out.changed.text, /原文在提交后修改过/);
+    assert.match(out.changed.text, /和提交时依据的发布版本不同/);
 
     assert.match(out.deleted.text, /原文已被删除/);
     assert.equal(out.deleted.approveDisabled, true);
@@ -167,5 +167,34 @@ test(
     assert.match(out.handled.text, /已离开的用户/);
     assert.match(out.handled.text, /理由甲/);
     assert.deepEqual(out.handled.buttons, [0, 0, 1]);
+
+    assert.equal(Object.keys(out.covered).length, 6);
+    for (const [name, seen] of Object.entries(out.covered)) {
+      assert.deepEqual(
+        seen,
+        { rendered: true, corner: false, reachable: true },
+        name,
+      );
+    }
+    assert.deepEqual(out.control, ['https://control.example/']);
+    for (const [type, { shown, loads }] of Object.entries(out.links)) {
+      assert.deepEqual(loads, [], `${type}: requests while reviewing`);
+      for (const [view, { text, changes, hrefs }] of Object.entries(shown)) {
+        assert.ok(text, `${type} ${view}: shows the links`);
+        // the comparison still marks what changed
+        assert.equal(
+          changes > 0,
+          type === 'html' && view === '与当前草稿对比',
+          `${type} ${view}: ${changes} changes marked`,
+        );
+        // the links still tell where they lead
+        assert.ok(
+          type === 'md' && view === '与当前草稿对比'
+            ? hrefs.length === 0
+            : hrefs.includes('https://site.example/a'),
+          `${type} ${view}: ${hrefs}`,
+        );
+      }
+    }
   },
 );

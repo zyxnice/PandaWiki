@@ -41,6 +41,8 @@ const NOTE = {
   NAV_LOGIN: '登录失效时跳到站内登录页，redirect 是编码后的当前地址。',
   LINKFIX:
     '文本处理：把文档里的链接补成完整地址，只改字符串；结果作为文档内容保存，显示时按文档内容检查。',
+  PLAIN_LINK:
+    '贡献审核里的链接：来自提交内容；同一个函数先用 isSafeLinkUrl 检查，不安全的地址不写 href。',
   MAPSCRIPT:
     '加载地图数据脚本：只由 MapChart 调用，地址是站内固定路径（basename + 固定文件名）。',
 };
@@ -280,6 +282,11 @@ export const ADMIN_SINKS = [
     'components/UploadFile/index.tsx',
     'img.src = event.target?.result as string;',
     NOTE.IMGLOAD,
+  ],
+  [
+    'components/VersionDiff/plainLinks.ts',
+    "link.setAttribute('href', String(href));",
+    NOTE.PLAIN_LINK,
   ],
   [
     'components/VersionMask/index.tsx',

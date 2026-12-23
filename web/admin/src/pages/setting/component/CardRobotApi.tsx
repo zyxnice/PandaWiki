@@ -176,7 +176,7 @@ const CardRobotApi = ({
       <Box sx={{ fontSize: 12, color: 'text.tertiary', lineHeight: '20px' }}>
         接口兼容 OpenAI 的 chat completions
         格式。只根据对所有人开放的文档回答；要让它回答受限文档，请在用户组里加入“OpenAI
-        兼容接口”，之后任何拿到密钥的人都能问到这些文档。每次只回答最后一条提问，不带之前的对话，也不返回引用来源。每分钟最多
+        兼容接口”，之后任何拿到密钥的人都能问到这些文档。每次只回答最后一条提问，不带之前的对话。不单独返回引用来源，但答案正文里可能带文档标题和链接。每分钟最多
         60 次、同时最多 5 个请求。
       </Box>
     </SettingCardItem>

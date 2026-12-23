@@ -5,7 +5,9 @@
 -- key; the key itself, which opens the file in mode off, is not stored.
 -- file_access_settings: the mode (no row = off). file_backfill_states: one
 -- row, how far the background registration of existing content has come;
--- cutoff_at is when these tables were created. New tables only.
+-- cutoff_at is when these tables were created. The mode and the owners of a
+-- knowledge base that was deleted in mode enforce stay: they keep its files,
+-- which stay in object storage, closed. New tables only.
 CREATE TABLE IF NOT EXISTS file_owners (
     key_hash   text        NOT NULL,
     kb_id      text        NOT NULL DEFAULT '',

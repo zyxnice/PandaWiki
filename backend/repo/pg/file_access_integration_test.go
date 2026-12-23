@@ -60,8 +60,9 @@ func newFileFixture(t *testing.T) *fileFixture {
 // forgetKB deletes everything recorded about the files of kb.
 func (f *fileFixture) forgetKB(t *testing.T, kb string) {
 	t.Helper()
-	must(t, deleteKBFileRows(f.db.DB, kb, 0))
+	// first: with it the owners stay
 	must(t, f.db.Where("kb_id = ?", kb).Delete(&domain.FileAccessSetting{}).Error)
+	must(t, deleteKBFileRows(f.db.DB, kb, 0))
 }
 
 // recorded counts the rows about the files of kb.
@@ -583,7 +584,10 @@ func TestIntegrationFileAccessSettings(t *testing.T) {
 		t.Helper()
 		modes, err := f.files.GetModes(f.ctx)
 		must(t, err)
-		return modes[kb]
+		if modes.Deleted[kb] {
+			t.Errorf("%s reported as deleted", kb)
+		}
+		return modes.KBs[kb]
 	}
 	if mode(f.kb) != "" {
 		t.Error("the default must be off")
@@ -620,8 +624,8 @@ func TestIntegrationFileAccessSettings(t *testing.T) {
 	}
 }
 
-// Deleting a knowledge base removes everything recorded for it, and nothing
-// of another one.
+// Deleting a knowledge base that does not enforce removes everything
+// recorded for it, and nothing of another one.
 func TestIntegrationDeleteKBFiles(t *testing.T) {
 	f := newFileFixture(t)
 	e := &itEnv{t: t, db: f.db, logger: f.logger, tag: uuid.NewString()[:8], ctx: f.ctx}
@@ -633,7 +637,7 @@ func TestIntegrationDeleteKBFiles(t *testing.T) {
 	gone := kbID + "/" + uuid.NewString() + ".png"
 	must(t, f.files.RegisterUpload(f.ctx, gone, kbID, domain.FileOwnerUpload, ""))
 	must(t, insertFileRefsTx(f.db.DB, fileContent{kbID: kbID, refType: domain.FileRefDraft, refID: uuid.NewString()}, []string{shared, gone}))
-	must(t, f.files.SetMode(f.ctx, kbID, domain.FileAccessEnforce, ""))
+	must(t, f.files.SetMode(f.ctx, kbID, domain.FileAccessObserve, ""))
 	keep := f.create(t, as(f.userA), f.userA, imgs(shared))
 
 	// more than one statement may delete at a time: one for all of them can
@@ -664,11 +668,13 @@ func TestIntegrationDeleteKBFiles(t *testing.T) {
 	if n := f.recorded(t, kbID); n < 5000 {
 		t.Errorf("the request deleted the rows itself, %d left", n)
 	}
-	if modes, err := f.files.GetModes(f.ctx); err != nil || modes[kbID] != "" {
-		t.Errorf("mode of a deleted knowledge base: %q, %v", modes[kbID], err)
+	if modes, err := f.files.GetModes(f.ctx); err != nil || modes.KBs[kbID] != "" || modes.Deleted[kbID] {
+		t.Errorf("mode of a deleted knowledge base: %+v, %v", modes, err)
 	}
-	f.wantBelongs(t, "file of the deleted knowledge base", gone, kbID, false)
-	f.wantBelongs(t, "file shared with another one", shared, kbID, false)
+	for _, k := range []string{gone, shared} {
+		f.wantBelongs(t, "file of the deleted knowledge base", k, kbID, false)
+		f.wantClosed(t, "file of the deleted knowledge base", k, false)
+	}
 	close(release)
 	draftSnapshotCleanups.Wait()
 	nodeDraftCleanupHook = nil
@@ -744,48 +750,116 @@ func TestIntegrationSaveLongContent(t *testing.T) {
 	}
 }
 
-// An older image deletes a knowledge base without what is recorded about
-// its files (after a rollback). Its mode must not apply to anybody else's
-// files, and its files belong to nobody.
-func TestIntegrationFilesOfKBDeletedByOlderImage(t *testing.T) {
+// Of a knowledge base that enforced when it was deleted, what tells its
+// files apart stays, so that they never open again: also when an older
+// image deleted it, which leaves everything it does not know about (after a
+// rollback). Its mode must not apply to anybody else's files.
+func TestIntegrationFilesOfDeletedEnforcingKB(t *testing.T) {
 	f := newFileFixture(t)
-	kb := newTreeKB(t, f.db)
-	loose, shared := f.upload(t, "", f.userA), f.upload(t, f.kb, f.userA)
-	under := f.upload(t, kb, f.userA)
-	for _, k := range []string{loose, shared} {
-		must(t, insertFileOwnersTx(f.db.DB, []domain.FileOwner{{KeyHash: domain.FileKeyHash(k), KBID: kb, Kind: domain.FileOwnerContent, CreatedAt: time.Now()}}))
-	}
-	must(t, f.files.SetMode(f.ctx, kb, domain.FileAccessEnforce, f.userA))
-	f.wantBelongs(t, "used by it", loose, kb, true)
-	must(t, f.db.Where("id = ?", kb).Delete(&domain.KnowledgeBase{}).Error)
-	t.Cleanup(func() { f.forgetKB(t, kb) })
+	admin := uuid.NewString()
+	must(t, f.db.Create(&domain.User{ID: admin, Account: "it-file-" + admin, Password: "x", Role: consts.UserRoleAdmin, CreatedAt: time.Now()}).Error)
+	t.Cleanup(func() { f.db.Where("id = ?", admin).Delete(&domain.User{}) })
+	sock, _ := fakeCaddyAdmin(t)
+	kbRepo := NewKnowledgeBaseRepository(f.db, &config.Config{CaddyAPI: sock}, f.logger, nil)
+	for name, remove := range map[string]func(t *testing.T, kb string){
+		"this version": func(t *testing.T, kb string) { must(t, kbRepo.DeleteKnowledgeBase(f.ctx, kb)) },
+		"older image": func(t *testing.T, kb string) {
+			must(t, f.db.Where("id = ?", kb).Delete(&domain.KnowledgeBase{}).Error)
+		},
+	} {
+		for _, mode := range []domain.FileAccessMode{domain.FileAccessEnforce, domain.FileAccessObserve, domain.FileAccessOff} {
+			t.Run(name+", "+string(mode), func(t *testing.T) {
+				closed := mode == domain.FileAccessEnforce
+				kb := newTreeKB(t, f.db)
+				t.Cleanup(func() { f.forgetKB(t, kb) })
+				loose, shared := f.upload(t, "", f.userA), f.upload(t, f.kb, f.userA)
+				under, unknown := f.upload(t, kb, f.userA), unregistered(kb)
+				other, nobodys := f.upload(t, f.kb, f.userA), unregistered("")
+				must(t, insertFileOwnersTx(f.db.DB, []domain.FileOwner{
+					{KeyHash: domain.FileKeyHash(loose), KBID: kb, Kind: domain.FileOwnerContent, CreatedAt: time.Now()},
+					{KeyHash: domain.FileKeyHash(shared), KBID: kb, Kind: domain.FileOwnerContent, CreatedAt: time.Now()},
+				}))
+				must(t, insertFileRefsTx(f.db.DB, fileContent{kbID: kb, refType: domain.FileRefDraft, refID: uuid.NewString()}, []string{under, shared}))
+				must(t, f.files.SetMode(f.ctx, kb, mode, f.userA))
+				f.wantBelongs(t, "used by it", loose, kb, true)
+				f.wantClosed(t, "not deleted yet", loose, false)
+				doc := f.create(t, as(f.userA), f.userA, imgs(shared))
+				kept := f.recorded(t, f.kb)
+				remove(t, kb)
 
-	modes, err := f.files.GetModes(f.ctx)
-	must(t, err)
-	if m, ok := modes[kb]; ok {
-		t.Errorf("a deleted knowledge base still has mode %q", m)
-	}
-	for _, k := range []string{loose, shared, under} {
-		f.wantBelongs(t, "file "+k, k, kb, false)
-	}
-	f.wantBelongs(t, "shared file", shared, f.kb, true)
+				check := func(when string) {
+					t.Helper()
+					modes, err := f.files.GetModes(f.ctx)
+					must(t, err)
+					if m, ok := modes.KBs[kb]; ok || modes.Deleted[kb] != closed {
+						t.Errorf("%s: mode %q, deleted while enforcing = %v", when, m, modes.Deleted[kb])
+					}
+					for _, k := range []string{loose, shared, under, unknown} {
+						f.wantBelongs(t, when, k, kb, false)
+						f.wantClosed(t, when, k, closed)
+					}
+					for _, k := range []string{other, nobodys} {
+						f.wantClosed(t, when+", another file", k, false)
+					}
+					f.wantBelongs(t, when+", shared file", shared, f.kb, true)
+				}
+				check("deleted")
+				draftSnapshotCleanups.Wait()
+				must(t, f.files.DeleteOrphanFileRows(f.ctx))
+				check("cleaned up")
+				// the setting and the two uploads and one link of others
+				want := int64(0)
+				if closed {
+					want = 4
+				}
+				if n := f.recorded(t, kb); n != want {
+					t.Errorf("%d rows of the deleted knowledge base left, want %d", n, want)
+				}
+				var links int64
+				must(t, f.db.Model(&domain.FileRef{}).Where("kb_id = ?", kb).Count(&links).Error)
+				if links != 0 {
+					t.Errorf("%d links of the deleted knowledge base left", links)
+				}
+				if n := f.recorded(t, f.kb); n != kept || kept < 3 {
+					t.Errorf("%d rows of another knowledge base, had %d", n, kept)
+				}
+				f.wantRefs(t, "document of another one", domain.FileRefDraft, doc, shared)
+				f.wantUploadedBy(t, loose, f.userA)
 
-	// what is left is deleted later, and only that
-	must(t, f.files.SetMode(f.ctx, f.kb, domain.FileAccessObserve, f.userA))
-	must(t, insertFileRefsTx(f.db.DB, fileContent{kbID: kb, refType: domain.FileRefDraft, refID: uuid.NewString()}, []string{under, shared}))
-	doc := f.create(t, as(f.userA), f.userA, imgs(shared))
-	kept := f.recorded(t, f.kb)
-	must(t, f.files.DeleteOrphanFileRows(f.ctx))
-	if n := f.recorded(t, kb); n != 0 {
-		t.Errorf("%d rows of the deleted knowledge base left", n)
+				// a document of another one gives nobody the files: not when it
+				// was saved without registration, nor when the uploader adds them
+				f.saveOld(t, f.doc(t, f.kb, "old", imgs(under, unknown, loose), "html", f.userA, domain.NodeStatusDraft))
+				f.wantBelongs(t, "linked by old content, uploaded to it", unknown, f.kb, !closed)
+				f.wantBelongs(t, "linked by old content, uploaded without a knowledge base", loose, f.kb, false)
+				f.create(t, as(f.userA), f.userA, imgs(loose))
+				f.wantBelongs(t, "linked by its uploader", loose, f.kb, !closed)
+				f.create(t, as(admin), admin, imgs(unknown, loose))
+				f.wantBelongs(t, "linked by an administrator", unknown, f.kb, true)
+				f.wantBelongs(t, "linked by an administrator", loose, f.kb, true)
+			})
+		}
 	}
-	if n := f.recorded(t, f.kb); n != kept || kept < 3 {
-		t.Errorf("%d rows of another knowledge base, had %d", n, kept)
-	}
-	f.wantRefs(t, "document of another one", domain.FileRefDraft, doc, shared)
 	// an upload made without a knowledge base is no leftover
+	loose := f.upload(t, "", f.userA)
 	must(t, deleteKBFileRows(f.db.DB, "", 0))
 	f.wantUploadedBy(t, loose, f.userA)
+}
+
+// saveOld saves a document again that was saved without registration.
+func (f *fileFixture) saveOld(t *testing.T, doc string) {
+	t.Helper()
+	var n domain.Node
+	must(t, f.db.Where("id = ?", doc).First(&n).Error)
+	f.update(t, as(f.userB), f.userB, doc, n.Content+"<p>more</p>")
+}
+
+func (f *fileFixture) wantClosed(t *testing.T, what, key string, want bool) {
+	t.Helper()
+	own, err := f.files.GetOwnership(f.ctx, key)
+	must(t, err)
+	if own.Closed != want {
+		t.Errorf("%s: closed = %v, want %v (%+v)", what, own.Closed, want, own)
+	}
 }
 
 func (f *fileFixture) wantUploadedBy(t *testing.T, key, user string) {
@@ -809,8 +883,8 @@ func TestIntegrationFileOwnerships(t *testing.T) {
 	t.Cleanup(func() { _ = f.db.Callback().Query().Remove(hook) })
 	owned, err := f.files.GetOwnerships(f.ctx, keys)
 	must(t, err)
-	if n := queries.Load(); n != 2 {
-		t.Errorf("%d queries, want 2", n)
+	if n := queries.Load(); n != 3 {
+		t.Errorf("%d queries, want 3", n)
 	}
 	for i, want := range [][]string{{f.kb}, nil, {f.kb, f.kb2}, {f.kb}, nil} {
 		got := owned[keys[i]].KBs()

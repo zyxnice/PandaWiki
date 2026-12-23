@@ -930,6 +930,115 @@ func TestIntegrationFileAccessModes(t *testing.T) {
 	}
 }
 
+// Deleting a knowledge base that enforces opens none of its files, and
+// closes nobody else's: they stay in object storage, and whoever has a link
+// would get them again.
+func TestIntegrationFileAccessKBDeleted(t *testing.T) {
+	env := newFileEnv(t)
+	loose := env.s3.put(uuid.NewString() + "/" + uuid.NewString() + ".png")
+	env.must(env.repo.RegisterUpload(env.ctx, loose, "", domain.FileOwnerUpload, domain.ConsoleUploader(env.users[consoleDoc])))
+	restricted, seen, open, unused := env.file(env.k1), env.file(env.k1), env.file(env.k1), env.file(env.k1)
+	unregistered := env.s3.put(env.k1.ID + "/" + uuid.NewString() + ".png")
+	env.draft(env.k1, "R", restricted, seen, loose)
+	env.draft(env.k1, "D", open)
+	env.publish(env.k1, "D", "R")
+	picture := env.upload(env.k1, "jia")
+	closed := map[string]string{"restricted": restricted, "opened before": seen, "of an open document": open, "not used": unused,
+		"not registered": unregistered, "uploaded without a knowledge base": loose, "picture of a visitor": picture}
+
+	// K0 stays, in mode off: an own file, one K1 used too, and one of K1
+	// that its administrators put into a document of K0
+	own, lent, borrowed := env.file(env.k0), env.file(env.k0), env.file(env.k1)
+	env.must(env.repo.RegisterUpload(env.ctx, lent, env.k1.ID, domain.FileOwnerContent, ""))
+	env.must(env.repo.RegisterUpload(env.ctx, borrowed, env.k0.ID, domain.FileOwnerContent, ""))
+	env.draft(env.k0, "D0", own, lent, borrowed)
+	env.publish(env.k0, "D0")
+	nobody := env.s3.put(uuid.NewString() + "/" + uuid.NewString() + ".png")
+	// K2 is deleted by an older image, which leaves everything it does not
+	// know about
+	k2File := env.file(env.k2)
+	env.draft(env.k2, "K2D", k2File)
+	env.publish(env.k2, "K2D")
+
+	env.mode(env.k1, domain.FileAccessEnforce)
+	env.mode(env.k2, domain.FileAccessEnforce)
+	admin, doc := env.openConsole(consoleAdmin), env.openConsole(consoleDoc)
+	refused := func(when string) {
+		t.Helper()
+		for name, key := range closed {
+			for _, kb := range []*domain.KnowledgeBase{nil, env.k0} {
+				env.want(when+", "+name, kb, "", key, false)
+			}
+		}
+		for _, kb := range []*domain.KnowledgeBase{nil, env.k0} {
+			env.want(when+", file of K2", kb, "", k2File, false)
+		}
+		for _, key := range []string{lent, borrowed} {
+			env.want(when+", also in K0, not through its site", nil, "", key, false)
+			env.want(when+", also in K0", env.k0, "", key, true)
+		}
+	}
+	refused("before")
+	env.want("before", env.k1, "jia", seen, true)
+	env.want("before", nil, "", nobody, false)
+
+	env.must(env.kbs.DeleteKnowledgeBase(env.ctx, env.k1.ID))
+	env.must(env.db.Where("id = ?", env.k2.ID).Delete(&domain.KnowledgeBase{}).Error)
+	// never open, also not for a moment while answers from before are
+	// reused and what was recorded is cleaned up
+	for start := time.Now(); time.Since(start) < 4*time.Second; time.Sleep(300 * time.Millisecond) {
+		refused("deleted")
+	}
+	for left := int64(1); left > 0; time.Sleep(100 * time.Millisecond) {
+		env.must(env.db.Model(&domain.FileRef{}).Where("kb_id = ?", env.k1.ID).Count(&left).Error)
+	}
+	env.must(env.repo.DeleteOrphanFileRows(env.ctx))
+	time.Sleep(10 * time.Second) // everything read before is forgotten
+	refused("cleaned up")
+	for name, key := range closed {
+		env.want("site of K1, "+name, env.k1, "jia", key, false)
+		env.want("its document manager, "+name, nil, doc, key, false)
+		env.want("system administrator, "+name, nil, admin, key, true)
+	}
+
+	// everybody else is back in mode off
+	for name, key := range map[string]string{"own file of K0": own, "file of nobody": nobody} {
+		for _, kb := range []*domain.KnowledgeBase{nil, env.k0} {
+			env.want(name, kb, "", key, true)
+			if cc, ok := env.get(kb, "", key).Header()["Cache-Control"]; ok {
+				t.Errorf("%s: Cache-Control %q", name, cc)
+			}
+		}
+	}
+
+	// naming one of the files in another knowledge base gets it nowhere
+	if _, err := env.files.InternalFileURL(env.ctx, env.k0.ID, restricted, time.Minute); !errors.Is(err, usecase.ErrFileNotUsable) {
+		t.Errorf("address for an internal service: %v", err)
+	}
+	env.draft(env.k0, "D0", own, lent, borrowed, restricted)
+	env.publish(env.k0, "D0")
+	time.Sleep(3 * time.Second)
+	env.want("linked by a document of K0", env.k0, "", restricted, false)
+
+	// when it cannot be read whose file it is, it may be one of them
+	unread := env.file(env.k1)
+	const hook = "it:broken"
+	env.must(env.db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == (domain.FileOwner{}).TableName() {
+			_ = tx.AddError(errors.New("database is away"))
+		}
+	}))
+	rec := env.get(nil, "", unread)
+	_, err := env.files.InternalFileURL(env.ctx, env.k0.ID, unread, time.Minute)
+	env.must(env.db.Callback().Query().Remove(hook))
+	if rec.Code != http.StatusServiceUnavailable || rec.Body.Len() != 0 {
+		t.Errorf("owner cannot be read: %d", rec.Code)
+	}
+	if err == nil {
+		t.Error("owner cannot be read: address for an internal service")
+	}
+}
+
 // Addresses for services inside the cluster.
 func TestIntegrationFileAccessInternalURL(t *testing.T) {
 	env := newFileEnv(t)

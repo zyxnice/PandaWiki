@@ -55,7 +55,10 @@ func (m FileAccessMode) Stricter(o FileAccessMode) FileAccessMode {
 }
 
 // FileAccessSetting is the mode a knowledge base was switched to. No row
-// means FileAccessOff.
+// means FileAccessOff. The row of a knowledge base that enforces stays when
+// it is deleted: its files are still in object storage, and must not open
+// again for whoever has a link (FileAccessModes.Deleted). An older image,
+// which knows nothing about the row, leaves it as well.
 type FileAccessSetting struct {
 	KBID string         `json:"kb_id" gorm:"column:kb_id;primaryKey"`
 	Mode FileAccessMode `json:"mode"`
@@ -65,6 +68,35 @@ type FileAccessSetting struct {
 }
 
 func (FileAccessSetting) TableName() string { return "file_access_settings" }
+
+// FileAccessModes is what all the settings say.
+type FileAccessModes struct {
+	// KBs: the knowledge bases whose mode is not off.
+	KBs map[string]FileAccessMode
+	// Deleted: knowledge bases that were deleted while they enforced. That
+	// counts for the files that belonged to them, never for files of nobody.
+	Deleted map[string]bool
+}
+
+// AllOff reports whether files open for everyone who has the link.
+func (m FileAccessModes) AllOff() bool { return len(m.KBs) == 0 && len(m.Deleted) == 0 }
+
+// Of returns the mode that applies to the files of kbID.
+func (m FileAccessModes) Of(kbID string) FileAccessMode {
+	if m.Deleted[kbID] {
+		return FileAccessEnforce
+	}
+	return FileAccessOff.Stricter(m.KBs[kbID])
+}
+
+// Strictest returns the strictest mode of any knowledge base there is.
+func (m FileAccessModes) Strictest() FileAccessMode {
+	mode := FileAccessOff
+	for _, o := range m.KBs {
+		mode = mode.Stricter(o)
+	}
+	return mode
+}
 
 // FileOwnerKind is how a file came to belong to a knowledge base.
 type FileOwnerKind string
@@ -106,6 +138,10 @@ type FileOwnership struct {
 	// PrefixKB is the knowledge base the file was uploaded to according to
 	// its key, "" when the first segment is no existing knowledge base.
 	PrefixKB string
+	// Closed: the file belonged to a knowledge base that was deleted while
+	// it enforced attachment access (FileAccessModes.Deleted). Its deletion
+	// must not open the file for anybody.
+	Closed bool
 }
 
 // KBs returns the knowledge bases the file belongs to.

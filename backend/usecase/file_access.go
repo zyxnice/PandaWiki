@@ -75,7 +75,9 @@ var (
 //     comments and conversations);
 //   - internal services with a signature for this file.
 //
-// Everyone else gets the answer of a file that does not exist.
+// Everyone else gets the answer of a file that does not exist. That stays so
+// when the knowledge base is deleted: only system administrators can open
+// its files then, and the readers of another one they belong to as well.
 type FileAccessUsecase struct {
 	repo     *pg.FileAccessRepository
 	nodeRepo *pg.NodeRepository
@@ -87,7 +89,7 @@ type FileAccessUsecase struct {
 	signer   domain.FileSigner
 
 	modeMu   sync.Mutex
-	modes    map[string]domain.FileAccessMode
+	modes    *domain.FileAccessModes
 	modesAt  time.Time
 	modesGen int
 
@@ -178,15 +180,14 @@ func (u *FileAccessUsecase) Decide(ctx context.Context, key, siteKB string, who 
 	if err != nil {
 		return FileDecision{}, err
 	}
-	if len(modes) == 0 {
+	if modes.AllOff() {
 		return FileDecision{Allowed: true}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, fileDecisionTimeout)
 	defer cancel()
 	own, ownAt, err := u.ownership(ctx, key)
 	if err != nil {
-		// whose file it is is not known: as strict as for a file of nobody
-		return u.undecided(effectiveFileMode(modes, siteKB, own), siteKB, err)
+		return u.undecided(unknownFileMode(modes), siteKB, err)
 	}
 	mode := effectiveFileMode(modes, siteKB, own)
 	if mode == domain.FileAccessOff {
@@ -217,28 +218,40 @@ func (u *FileAccessUsecase) undecided(mode domain.FileAccessMode, siteKB string,
 }
 
 // effectiveFileMode is the strictest mode of siteKB and the file's
-// knowledge bases, or of all knowledge bases when the file has none.
-func effectiveFileMode(modes map[string]domain.FileAccessMode, siteKB string, own domain.FileOwnership) domain.FileAccessMode {
-	mode := domain.FileAccessOff.Stricter(modes[siteKB])
+// knowledge bases, or of all knowledge bases when the file has none. A file
+// of a knowledge base that was deleted while it enforced stays enforced;
+// own may be from before the deletion and modes from after it.
+func effectiveFileMode(modes domain.FileAccessModes, siteKB string, own domain.FileOwnership) domain.FileAccessMode {
+	if own.Closed {
+		return domain.FileAccessEnforce
+	}
+	mode := modes.Of(siteKB)
 	kbs := own.KBs()
 	for _, id := range kbs {
-		mode = mode.Stricter(modes[id])
+		mode = mode.Stricter(modes.Of(id))
 	}
 	if len(kbs) == 0 {
-		for _, m := range modes {
-			mode = mode.Stricter(m)
-		}
+		mode = mode.Stricter(modes.Strictest())
 	}
 	return mode
 }
 
-// currentModes returns the knowledge bases that are not in mode off.
-func (u *FileAccessUsecase) currentModes(ctx context.Context) (map[string]domain.FileAccessMode, error) {
+// unknownFileMode is the mode for a file when it could not be read whose it
+// is: as strict as any answer could make it.
+func unknownFileMode(modes domain.FileAccessModes) domain.FileAccessMode {
+	if len(modes.Deleted) > 0 {
+		return domain.FileAccessEnforce
+	}
+	return modes.Strictest()
+}
+
+// currentModes returns the modes in effect.
+func (u *FileAccessUsecase) currentModes(ctx context.Context) (domain.FileAccessModes, error) {
 	u.modeMu.Lock()
 	modes, fresh, gen := u.modes, time.Since(u.modesAt) < fileModeTTL, u.modesGen
 	u.modeMu.Unlock()
 	if modes != nil && fresh {
-		return modes, nil
+		return *modes, nil
 	}
 	v, err, _ := u.flight.Do("modes|"+strconv.Itoa(gen), func() (any, error) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fileDecisionTimeout)
@@ -251,7 +264,7 @@ func (u *FileAccessUsecase) currentModes(ctx context.Context) (map[string]domain
 		defer u.modeMu.Unlock()
 		// a switch made while this was read wins
 		if u.modesGen == gen {
-			u.modes, u.modesAt = loaded, time.Now()
+			u.modes, u.modesAt = &loaded, time.Now()
 		}
 		return loaded, nil
 	})
@@ -260,11 +273,11 @@ func (u *FileAccessUsecase) currentModes(ctx context.Context) (map[string]domain
 			// keep the last known modes: with everything off, files stay
 			// available while the database is not
 			u.logger.Warn("read file access modes failed, using the last known", log.Error(err))
-			return modes, nil
+			return *modes, nil
 		}
-		return nil, err
+		return domain.FileAccessModes{}, err
 	}
-	return v.(map[string]domain.FileAccessMode), nil
+	return v.(domain.FileAccessModes), nil
 }
 
 func (u *FileAccessUsecase) forgetModes() {
@@ -527,7 +540,7 @@ func (u *FileAccessUsecase) consoleMayOpen(ctx context.Context, userID string, o
 	}
 	if len(kbs) == 0 {
 		// just uploaded without a knowledge base, not in a document yet
-		return own.UploadedBy(domain.ConsoleUploader(userID)), nil
+		return !own.Closed && own.UploadedBy(domain.ConsoleUploader(userID)), nil
 	}
 	for _, id := range kbs {
 		if rights.ManagesDocs(id) || (own.FromVisitor() && rights.ReadsData(id)) {
@@ -568,11 +581,14 @@ func (u *FileAccessUsecase) InternalFileURL(ctx context.Context, kbID, key strin
 	if err != nil {
 		return "", err
 	}
-	if len(modes) == 0 {
+	if modes.AllOff() {
 		return u.config.StaticFileInternalURL(key), nil
 	}
 	own, err := u.repo.GetOwnership(ctx, key)
 	mode := effectiveFileMode(modes, kbID, own)
+	if err != nil {
+		mode = unknownFileMode(modes)
+	}
 	if mode == domain.FileAccessOff {
 		return u.config.StaticFileInternalURL(key), nil
 	}
@@ -641,7 +657,7 @@ func (u *FileAccessUsecase) CheckQuestionFiles(ctx context.Context, kbID, upload
 	if err != nil {
 		return err
 	}
-	if modes[kbID] != domain.FileAccessEnforce {
+	if modes.Of(kbID) != domain.FileAccessEnforce {
 		return nil
 	}
 	_, err = u.checkVisitorFiles(ctx, kbID, paths, func(own domain.FileOwnership) bool {
@@ -674,7 +690,7 @@ func (u *FileAccessUsecase) checkVisitorFiles(ctx context.Context, kbID string, 
 			keys = append(keys, k)
 		}
 	}
-	if len(keys) < len(paths) && modes[kbID] == domain.FileAccessEnforce {
+	if len(keys) < len(paths) && modes.Of(kbID) == domain.FileAccessEnforce {
 		return nil, ErrFileNotUsable
 	}
 	return keys, nil
@@ -758,10 +774,10 @@ func fileDeniedKey(kbID string, day time.Time) string {
 // countDenied counts a refusal, or in observe what would have been one, for
 // every knowledge base concerned that is not in mode off. Neither the file
 // nor the visitor is recorded.
-func (u *FileAccessUsecase) countDenied(ctx context.Context, modes map[string]domain.FileAccessMode, siteKB string, own domain.FileOwnership, mode domain.FileAccessMode, reason domain.FileDenyReason) {
+func (u *FileAccessUsecase) countDenied(ctx context.Context, modes domain.FileAccessModes, siteKB string, own domain.FileOwnership, mode domain.FileAccessMode, reason domain.FileDenyReason) {
 	counted := map[string]bool{}
 	for _, id := range append([]string{siteKB}, own.KBs()...) {
-		if modes[id] == "" || counted[id] {
+		if modes.KBs[id] == "" || counted[id] {
 			continue
 		}
 		counted[id] = true
@@ -829,7 +845,7 @@ func (u *FileAccessUsecase) GetSetting(ctx context.Context, kbID string, brief b
 		return nil, err
 	}
 	resp := &domain.FileAccessResp{
-		Mode:      domain.FileAccessOff.Stricter(modes[kbID]),
+		Mode:      modes.Of(kbID),
 		Supported: u.supported(),
 		Backfill:  domain.FileBackfill{Done: st.FinishedAt != nil, Scanned: st.Scanned, FinishedAt: st.FinishedAt},
 		Denied:    []domain.FileDenyCount{},

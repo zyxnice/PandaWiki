@@ -34,20 +34,29 @@ func (r *FileAccessRepository) RegisterUpload(ctx context.Context, key, kbID str
 	}})
 }
 
-// GetModes returns the knowledge bases whose mode is not off.
-func (r *FileAccessRepository) GetModes(ctx context.Context) (map[string]domain.FileAccessMode, error) {
-	var rows []domain.FileAccessSetting
+// GetModes returns the knowledge bases whose mode is not off, and those that
+// were deleted while they enforced.
+func (r *FileAccessRepository) GetModes(ctx context.Context) (domain.FileAccessModes, error) {
+	var rows []struct {
+		KBID    string `gorm:"column:kb_id"`
+		Mode    domain.FileAccessMode
+		Deleted bool
+	}
 	if err := r.db.WithContext(ctx).Table("file_access_settings AS s").
-		Select("s.kb_id, s.mode").
-		// an older image deletes a knowledge base without its setting
-		Joins("JOIN knowledge_bases kb ON kb.id = s.kb_id").
+		Select("s.kb_id, s.mode, kb.id IS NULL AS deleted").
+		Joins("LEFT JOIN knowledge_bases kb ON kb.id = s.kb_id").
 		Where("s.mode <> ?", domain.FileAccessOff).
 		Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("get file access modes: %w", err)
+		return domain.FileAccessModes{}, fmt.Errorf("get file access modes: %w", err)
 	}
-	modes := make(map[string]domain.FileAccessMode, len(rows))
+	modes := domain.FileAccessModes{KBs: map[string]domain.FileAccessMode{}, Deleted: map[string]bool{}}
 	for _, row := range rows {
-		modes[row.KBID] = row.Mode
+		switch {
+		case !row.Deleted:
+			modes.KBs[row.KBID] = row.Mode
+		case row.Mode == domain.FileAccessEnforce:
+			modes.Deleted[row.KBID] = true
+		}
 	}
 	return modes, nil
 }
@@ -82,7 +91,7 @@ func (r *FileAccessRepository) GetOwnership(ctx context.Context, key string) (do
 	return owned[key], nil
 }
 
-// GetOwnerships is GetOwnership for several keys, with the same two
+// GetOwnerships is GetOwnership for several keys, with the same few
 // queries.
 func (r *FileAccessRepository) GetOwnerships(ctx context.Context, keys []string) (map[string]domain.FileOwnership, error) {
 	return loadFileOwnershipTx(r.db.WithContext(ctx), keys)

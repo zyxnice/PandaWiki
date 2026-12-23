@@ -154,7 +154,8 @@ func insertFileOwnersTx(tx *gorm.DB, rows []domain.FileOwner) error {
 
 // loadFileOwnershipTx returns, for each key, who it belongs to. A knowledge
 // base that no longer exists owns nothing, whether or not its rows are
-// deleted yet (see deleteKBFileRows).
+// deleted yet (see deleteKBFileRows); if it enforced until then, the file is
+// closed.
 func loadFileOwnershipTx(tx *gorm.DB, keys []string) (map[string]domain.FileOwnership, error) {
 	out := make(map[string]domain.FileOwnership, len(keys))
 	named := map[string]bool{}
@@ -181,20 +182,48 @@ func loadFileOwnershipTx(tx *gorm.DB, keys []string) (map[string]domain.FileOwne
 	if err != nil {
 		return nil, err
 	}
+	enforced, err := deletedEnforcingKBsTx(tx, lo.Filter(lo.Keys(named), func(id string, _ int) bool { return !kbs[id] }))
+	if err != nil {
+		return nil, err
+	}
 	byHash := map[string][]domain.FileOwner{}
+	closed := map[string]bool{}
 	for _, r := range owners {
 		if r.KBID == "" || kbs[r.KBID] {
 			byHash[r.KeyHash] = append(byHash[r.KeyHash], r)
 		}
+		if enforced[r.KBID] {
+			closed[r.KeyHash] = true
+		}
 	}
 	for i, k := range keys {
-		o := domain.FileOwnership{Rows: byHash[hashes[i]]}
-		if p := domain.FileKeyPrefix(k); kbs[p] {
+		p := domain.FileKeyPrefix(k)
+		o := domain.FileOwnership{Rows: byHash[hashes[i]], Closed: closed[hashes[i]] || enforced[p]}
+		if kbs[p] {
 			o.PrefixKB = p
 		}
 		out[k] = o
 	}
 	return out, nil
+}
+
+// deletedEnforcingKBsTx returns which of ids, knowledge bases that do not
+// exist (any more), enforced attachment access when they were deleted (see
+// domain.FileAccessSetting).
+func deletedEnforcingKBsTx(tx *gorm.DB, ids []string) (map[string]bool, error) {
+	enforced := make(map[string]bool, len(ids))
+	for _, chunk := range lo.Chunk(ids, fileRefBatch) {
+		var found []string
+		if err := tx.Model(&domain.FileAccessSetting{}).
+			Where("kb_id IN ? AND mode = ?", chunk, domain.FileAccessEnforce).
+			Pluck("kb_id", &found).Error; err != nil {
+			return nil, fmt.Errorf("get modes of deleted knowledge bases: %w", err)
+		}
+		for _, id := range found {
+			enforced[id] = true
+		}
+	}
+	return enforced, nil
 }
 
 // existingKBsTx returns which of the knowledge bases ids exist.
@@ -218,11 +247,13 @@ func existingKBsTx(tx *gorm.DB, ids []string) (map[string]bool, error) {
 // already, that w uploaded and no knowledge base uses yet, or that belongs
 // to a knowledge base whose documents w manages may be used; a system
 // administrator may use any file. Everything else (a file of another
-// knowledge base, a file nobody registered) stays as it is.
+// knowledge base or of a deleted one that enforced, a file nobody
+// registered) stays as it is.
 //
 // w nil: content from before registration links to them, and who wrote it is
-// not known. Files uploaded to another existing knowledge base, or uploaded
-// since registration by someone else, stay as they are.
+// not known. Files uploaded to another existing knowledge base, uploaded
+// since registration by someone else, or of a deleted knowledge base that
+// enforced stay as they are.
 func attachFilesTx(tx *gorm.DB, kbID string, keys []string, w *domain.FileWriter) error {
 	if len(keys) == 0 {
 		return nil
@@ -243,12 +274,12 @@ func attachFilesTx(tx *gorm.DB, kbID string, keys []string, w *domain.FileWriter
 			registered := slices.ContainsFunc(o.Rows, func(r domain.FileOwner) bool {
 				return r.Kind == domain.FileOwnerUpload || r.Kind == domain.FileOwnerVisitor
 			})
-			if o.PrefixKB == "" && !registered {
+			if o.PrefixKB == "" && !registered && !o.Closed {
 				allowed[k] = true
 			}
 			continue
 		}
-		if len(o.KBs()) == 0 && o.UploadedBy(domain.ConsoleUploader(w.UserID)) {
+		if len(o.KBs()) == 0 && !o.Closed && o.UploadedBy(domain.ConsoleUploader(w.UserID)) {
 			allowed[k] = true
 			continue
 		}
@@ -440,15 +471,36 @@ func deleteFileRows(db *gorm.DB, model any, scope func(*gorm.DB) *gorm.DB, pause
 	}
 }
 
+// deleteKBFileSettingTx deletes the attachment access setting of knowledge
+// base kbID, which is being deleted or no longer exists, unless it enforces:
+// then the setting stays, and with it the owners of its files (see
+// domain.FileAccessSetting).
+func deleteKBFileSettingTx(tx *gorm.DB, kbID string) error {
+	if err := tx.Where("kb_id = ? AND mode <> ?", kbID, domain.FileAccessEnforce).
+		Delete(&domain.FileAccessSetting{}).Error; err != nil {
+		return fmt.Errorf("delete file access setting: %w", err)
+	}
+	return nil
+}
+
 // deleteKBFileRows deletes the links and owners recorded for knowledge base
 // kbID, which no longer exists, in small statements with a pause after
 // each. Until they are gone they count for nothing (loadFileOwnershipTx).
+// The owners stay when it enforced: they tell which files were its own.
 func deleteKBFileRows(db *gorm.DB, kbID string, pause time.Duration) error {
 	if kbID == "" {
 		// uploads made without a knowledge base
 		return nil
 	}
-	for _, m := range []any{&domain.FileRef{}, &domain.FileOwner{}} {
+	enforced, err := deletedEnforcingKBsTx(db, []string{kbID})
+	if err != nil {
+		return err
+	}
+	models := []any{&domain.FileRef{}}
+	if !enforced[kbID] {
+		models = append(models, &domain.FileOwner{})
+	}
+	for _, m := range models {
 		if err := deleteFileRows(db, m, func(q *gorm.DB) *gorm.DB { return q.Where("kb_id = ?", kbID) }, pause); err != nil {
 			return fmt.Errorf("delete files of knowledge base: %w", err)
 		}
@@ -485,7 +537,8 @@ const fileCleanupPause = 100 * time.Millisecond
 
 // DeleteOrphanFileRows deletes what is recorded for knowledge bases that no
 // longer exist: left over by an interrupted cleanup, or by an older image,
-// which deletes a knowledge base without them.
+// which deletes a knowledge base without them. Of one that enforced, the
+// setting and the owners stay (deleteKBFileSettingTx).
 func (r *FileAccessRepository) DeleteOrphanFileRows(ctx context.Context) error {
 	db := r.db.WithContext(ctx)
 	named := map[string]bool{}
@@ -513,8 +566,8 @@ func (r *FileAccessRepository) DeleteOrphanFileRows(ctx context.Context) error {
 		if exist[kbID] {
 			continue
 		}
-		if err := db.Where("kb_id = ?", kbID).Delete(&domain.FileAccessSetting{}).Error; err != nil {
-			return fmt.Errorf("delete file access setting: %w", err)
+		if err := deleteKBFileSettingTx(db, kbID); err != nil {
+			return err
 		}
 		if err := deleteKBFileRows(db, kbID, fileCleanupPause); err != nil {
 			return err

@@ -7,8 +7,8 @@
 -- row, how far the background registration of existing content has come;
 -- cutoff_at is when these tables were created. Rows are removed with their
 -- document or knowledge base. New tables only: an older image ignores them
--- and serves every file to whoever has the link; what it writes is
--- registered by the next pass of a newer image. Rollback script:
+-- and serves every file to whoever has the link; documents and settings it
+-- saves are registered by the next pass of a newer image. Rollback script:
 -- store/pg/migration_mysql_down/000011_create_file_access.sql
 CREATE TABLE IF NOT EXISTS file_owners (
   key_hash   VARBINARY(64) NOT NULL,

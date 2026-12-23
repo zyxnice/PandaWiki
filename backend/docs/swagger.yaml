@@ -1105,6 +1105,7 @@ definitions:
       pic_urls:
         items:
           type: string
+        maxItems: 9
         type: array
       root_id:
         type: string

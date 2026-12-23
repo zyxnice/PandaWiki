@@ -7600,6 +7600,7 @@ const docTemplate = `{
                 },
                 "pic_urls": {
                     "type": "array",
+                    "maxItems": 9,
                     "items": {
                         "type": "string"
                     }

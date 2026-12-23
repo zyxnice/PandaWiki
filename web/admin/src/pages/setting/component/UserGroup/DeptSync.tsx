@@ -76,7 +76,11 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
         shownRound.current = finished;
       },
       () => {
-        // the request client already showed the error
+        // the request client already showed the error; a running round is
+        // asked about again, less often (say the api restarts)
+        if (!stopped && status?.status === 'running') {
+          timer = setTimeout(reload, 5 * POLL_MS);
+        }
       },
     );
     return () => {

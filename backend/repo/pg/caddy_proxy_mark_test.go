@@ -41,8 +41,8 @@ func reverseProxies(v any, found map[string][]map[string]any) {
 }
 
 // The front end gets the mark, always instead of the client's value, on the
-// route of proxyMarkPaths only. Its other route, the api and the file store
-// never get the header, whoever sent it.
+// route of proxyMarkPaths only. Its other route says so (if there is a mark
+// at all); the api and the file store never get the header, whoever sent it.
 func TestCaddyConfigProxyMark(t *testing.T) {
 	cfg := &config.Config{Upstreams: config.UpstreamsConfig{API: "api:1", App: "app:1", StaticFile: "files:1"}}
 	for _, mark := range []string{"MARKOFTHISPROCESS", ""} {
@@ -57,7 +57,7 @@ func TestCaddyConfigProxyMark(t *testing.T) {
 		if len(found["api:1"]) == 0 || len(found["app:1"]) == 0 || len(found["files:1"]) == 0 || len(found) != 3 {
 			t.Fatalf("unexpected upstreams: %v", found)
 		}
-		marked := 0
+		marked, frontEndOnly := 0, 0
 		for dial, handlers := range found {
 			for _, h := range handlers {
 				got, _ := json.Marshal(h["headers"])
@@ -67,6 +67,11 @@ func TestCaddyConfigProxyMark(t *testing.T) {
 					marked++
 					if dial != "app:1" {
 						t.Errorf("%s gets the mark", dial)
+					}
+				case `{"request":{"set":{"` + consts.HeaderProxyMark + `":["` + consts.ProxyMarkFrontEndOnly + `"]}}}`:
+					frontEndOnly++
+					if dial != "app:1" {
+						t.Errorf("%s gets the value for the front end", dial)
 					}
 				default:
 					t.Errorf("mark %q, %s: headers %s", mark, dial, got)
@@ -80,6 +85,9 @@ func TestCaddyConfigProxyMark(t *testing.T) {
 		}
 		if marked != want || len(routes) != want || strings.Count(body, "MARKOFTHISPROCESS") != want {
 			t.Errorf("mark %q: set by %d handlers in %d routes, want %d", mark, marked, len(routes), want)
+		}
+		if frontEndOnly != want {
+			t.Errorf("mark %q: %d routes to the front end say that they have none, want %d", mark, frontEndOnly, want)
 		}
 		for _, m := range routes {
 			if got, _ := json.Marshal(m); !strings.Contains(string(got), `"path_regexp":{"pattern":`) {
@@ -131,6 +139,8 @@ func TestProxyMarkPaths(t *testing.T) {
 		false: {
 			"/", "/docs", "/monitoring", "/monitoring/", "/Monitoring", "/docs/monitoring", "/share", "/share/",
 			"/_next/data/build/monitoring.json", "/panda-wiki-app-assets/_next/data/build/monitoring.json", "/panda-wiki-app-assets/_next/static/a.js",
+			// Next.js takes these for the paths above; the api refuses them (frontEndOnlyHeaders)
+			"/_next/data/x/share/v1/app/web/info.json", "/_next/data/x/welcome.json", "/welcome.rsc", "/auth/login.json", "/auth/home",
 			"/feedback", "/h5-chat", "/widget", "/home", "/welcomes", "/nodes", "/a/b/node", "/monitoring/x/node", "/auth/logout", "node",
 		},
 	} {

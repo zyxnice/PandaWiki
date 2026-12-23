@@ -61,20 +61,37 @@ func (r *KnowledgeBaseRepository) StartCaddySync(ctx context.Context, retry time
 // Sentry host that the visitor chooses, with all headers. So this lists what
 // needs the mark, not what must not have it.
 //
+// Next.js finds these paths in more spellings than Caddy, such as
+// /_next/data/x%2Fy/share/v1/comment.json, /share/../_next/data/... or
+// /auth/login.rsc. They are not listed: no page uses them, and the api refuses
+// what comes through them (frontEndOnlyHeaders).
+//
 // Caddy matches the decoded path without "//", "." and "..".
 const proxyMarkPaths = `(?is)^(/[^/]+)?/(share/.+|welcome|auth/login|(node|chat)(/.*)?)/?$`
 
 // proxyMarkHeaders are the header changes of a Caddy reverse_proxy handler
 // for consts.HeaderProxyMark: set to mark for proxyMarkPaths, removed ("")
-// on every other route to the front end, the api or the file store. Either
-// way a value sent by the client does not get through. It belongs to
-// reverse_proxy, not to a headers handler in front of it: reverse_proxy first
-// drops every header the client names in Connection.
+// on every route to the api or the file store. Either way a value sent by
+// the client does not get through. It belongs to reverse_proxy, not to a
+// headers handler in front of it: reverse_proxy first drops every header the
+// client names in Connection.
 func proxyMarkHeaders(mark string) map[string]any {
 	if mark == "" {
 		return map[string]any{"request": map[string]any{"delete": []string{consts.HeaderProxyMark}}}
 	}
 	return map[string]any{"request": map[string]any{"set": map[string][]string{consts.HeaderProxyMark: {mark}}}}
+}
+
+// frontEndOnlyHeaders are the same for the paths of the front end that are
+// not in proxyMarkPaths. A request that the front end passes on to the api
+// nevertheless would look as if the front end itself had sent it: with this
+// the api can tell and refuses it. Without marks (mark is "") every request
+// looks like that and there is nothing to refuse.
+func frontEndOnlyHeaders(mark string) map[string]any {
+	if mark != "" {
+		mark = consts.ProxyMarkFrontEndOnly
+	}
+	return proxyMarkHeaders(mark)
 }
 
 // hideProxyMark masks the mark in an answer of Caddy that goes to the log.

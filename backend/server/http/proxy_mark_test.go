@@ -128,6 +128,43 @@ func TestClientIPThroughFrontEnd(t *testing.T) {
 	}
 }
 
+// Caddy sent the request to the front end only, and Next.js, which knows more
+// spellings of a path, passed it on: it must not count as the front end's.
+func TestRefuseFrontEndOnly(t *testing.T) {
+	h := http.Header{"X-Forwarded-For": {"203.0.113.9, 172.19.66.29"}, consts.HeaderProxyMark: {consts.ProxyMarkFrontEndOnly}}
+	const app = "10.86.2.5:40000"
+	e, logs := markServer(t, "MARKOFTHISPROCESS")
+	handled := false
+	e.POST("/share/v1/chat/widget/search", func(c echo.Context) error {
+		handled = true
+		return c.NoContent(http.StatusOK)
+	})
+	for _, path := range []string{"/share/v1/chat/widget/search", "/none"} {
+		r := httptest.NewRequest(http.MethodPost, path, nil)
+		r.RemoteAddr, r.Header = app, h.Clone()
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, r)
+		if got := strings.TrimSpace(w.Body.String()); w.Code != http.StatusNotFound || got != `{"message":"Not Found"}` {
+			t.Errorf("%s: %d %s", path, w.Code, got)
+		}
+		if len(w.Result().Cookies()) > 0 {
+			t.Errorf("%s: a session was started", path)
+		}
+	}
+	if handled {
+		t.Error("the handler was called")
+	}
+	// the log says why, and does not suggest to change the configuration
+	if out := logs.String(); strings.Count(out, "msg=REQUEST_ERROR") != 2 || !strings.Contains(out, errFrontEndOnly.Error()) || strings.Contains(out, "its client address is private") {
+		t.Errorf("log:\n%s", out)
+	}
+	// without marks (docker-compose) nothing is refused
+	e, _ = markServer(t, "")
+	if got := askIP(t, e, app, h); got != "10.86.2.5" {
+		t.Errorf("no mark configured: got %s, want the peer", got)
+	}
+}
+
 // A process without a mark (tests, a configuration built by hand) trusts
 // nobody because of the header, in particular not an empty one.
 func TestNoProxyMarkConfigured(t *testing.T) {

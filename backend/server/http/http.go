@@ -132,6 +132,7 @@ func NewEcho(
 		},
 	}))
 
+	e.Use(refuseFrontEndOnly) // logged above, before anything else happens
 	e.Use(pwMiddleware.ReadOnly)
 	e.Use(sessionMiddleware.Session())
 
@@ -216,12 +217,13 @@ func ClientIPExtractor(trusted []netip.Prefix) echo.IPExtractor {
 // TRUSTED_PROXY_CIDRS (for example the ALB got new addresses, or a Caddy
 // site lacks its trusted proxies), or Caddy sends the proxy mark of another
 // api process (proxy_mark=wrong), and every client behind it shares that
-// one address for the login and chat limits.
+// one address for the login and chat limits. Not for requests that
+// refuseFrontEndOnly refuses: visitors can cause them in a correct setup.
 func warnMissingProxy(next echo.IPExtractor, logger *log.Logger) echo.IPExtractor {
 	var last atomic.Int64
 	return func(r *http.Request) string {
 		ip := next(r)
-		if len(r.Header.Values(echo.HeaderXForwardedFor)) == 0 {
+		if len(r.Header.Values(echo.HeaderXForwardedFor)) == 0 || proxyMarkState(r) == proxyMarkFrontEndOnly {
 			return ip
 		}
 		a, err := netip.ParseAddr(ip)

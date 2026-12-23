@@ -295,7 +295,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 										"upstreams": []map[string]any{
 											{"dial": app},
 										},
-										"headers": proxyMarkHeaders(""),
+										"headers": frontEndOnlyHeaders(r.config.HTTP.ProxyMark),
 									},
 								},
 							},

@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"net/http"
 	"net/netip"
 
@@ -19,6 +20,8 @@ const (
 	proxyMarkNone  = "none"  // not through Caddy and the front end
 	proxyMarkValid = "valid" // through the Caddy this process configured
 	proxyMarkWrong = "wrong" // from an earlier api process, or made up
+
+	proxyMarkFrontEndOnly = "front-end-only" // see refuseFrontEndOnly
 )
 
 // checkProxyMark removes consts.HeaderProxyMark from the request, so nothing
@@ -43,6 +46,8 @@ func checkProxyMark(want string) echo.MiddlewareFunc {
 				return next(c)
 			case len(got) == 1 && subtle.ConstantTimeCompare([]byte(got[0]), []byte(want)) == 1:
 				state = proxyMarkValid
+			case len(got) == 1 && got[0] == consts.ProxyMarkFrontEndOnly:
+				state = proxyMarkFrontEndOnly
 			}
 			r.Header.Del(consts.HeaderProxyMark)
 			c.SetRequest(r.WithContext(context.WithValue(r.Context(), proxyMarkKey{}, state)))
@@ -50,6 +55,23 @@ func checkProxyMark(want string) echo.MiddlewareFunc {
 		}
 	}
 }
+
+// refuseFrontEndOnly answers 404 to requests that Caddy sent to the front end
+// on a path without the mark, and that the front end passed on all the same:
+// Next.js accepts more spellings of a path than Caddy knows
+// (/_next/data/x/share/v1/comment.json). The api would take the front end for
+// the client, so a visitor could hide the address and use the front end's
+// limits. No page sends such requests.
+func refuseFrontEndOnly(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if proxyMarkState(c.Request()) == proxyMarkFrontEndOnly {
+			return echo.NewHTTPError(http.StatusNotFound).SetInternal(errFrontEndOnly) // only the log has the reason
+		}
+		return next(c)
+	}
+}
+
+var errFrontEndOnly = errors.New("passed on by the front end from a path that is not in proxyMarkPaths")
 
 func proxyMarkState(r *http.Request) string {
 	if state, ok := r.Context().Value(proxyMarkKey{}).(string); ok {

@@ -9,3 +9,8 @@ package consts
 //
 // In canonical form: Caddy's log filter compares it as it is.
 const HeaderProxyMark = "X-Pw-Proxy-Mark"
+
+// ProxyMarkFrontEndOnly is what Caddy puts into HeaderProxyMark, instead of
+// the mark, on the other requests to the front end. It is not a secret. The
+// front end has no reason to pass these on to the api, which refuses them.
+const ProxyMarkFrontEndOnly = "front-end-only"

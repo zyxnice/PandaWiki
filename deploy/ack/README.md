@@ -166,7 +166,7 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
    - **ALB 的地址会变**（扩容、重建）。在 ALB 控制台看到地址变了，要同时改这里和每个知识库「访问设置」里的可信代理，然后重启 api。漏改时 api 每 10 分钟最多打一条告警 `request came through a proxy but its client address is private`，这时所有用户会共用 ALB 的地址计数（登录不会被锁，见第 6 节；前台问答限流会被大家共享）。告警里的 `proxy_mark` 帮助判断原因：
      - `valid`：`x_forwarded_for` 里有访客地址时，是这里的 ALB 地址没填全，把里面那个没列出的内网地址加上；只有一个 ALB 地址时，是知识库的可信代理没填（或没填全）；
      - `wrong`：Caddy 还在用另一个 api 进程推送的配置，正常 10 秒左右自己更新，一直出现就重启 api；
-     - `none`：`peer` 是 `127.0.0.1` 时和 `valid` 一样处理；`peer` 是别的 Pod 时，是它没经过 Caddy、带着 `X-Forwarded-For` 直接调用了 api，这个头不会被采用；
+     - `none`：`peer` 是 `127.0.0.1` 时和 `valid` 一样处理；`peer` 是别的 Pod 时，是它没经过 Caddy、带着 `X-Forwarded-For` 直接调用了 api，这个头不会被采用（访客经过 Caddy 的请求都带标记头，不会落到这一项）；
      - `off`：`PROXY_MARK_ENABLED` 没有开。`peer` 是前台 Pod 时，确认第 6 节「标记」里的前提后打开它，不要把 Pod 网段填进 `TRUSTED_PROXY_CIDRS`；其他情况和 `valid` 一样处理。
 5. **NodePort 保留来源地址**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 两个 Service 设了 `externalTrafficPolicy: Local`，kube-proxy 不做 SNAT，Pod 看到的来源是 ALB 的地址，而不是节点地址。代价是只有运行 api Pod 的那个节点响应这两个 NodePort。ACK 的 ALB Ingress Controller 支持 Instance（NodePort）模式下的 `Local`：它会跟随 Pod 所在节点更新服务器组（控制器的更新记录里专门修过 Local 模式下节点变化后的调谐问题，确认集群里的 ALB Ingress Controller 是较新的版本）。部署后在 ALB 控制台看这两个服务器组：只应该有 api Pod 所在的节点，或者其他节点健康检查不通过；api Pod 换节点后服务器组要跟着变。
 6. **部署后验证真实地址**（第 7 节第 14～17 条）：外部访问后台登录，api 日志里记录的是真实公网地址；集群内另一个 Pod 伪造请求头不生效。
@@ -197,19 +197,20 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
      | 前台 | ALB → 节点 NodePort → Caddy | A | Caddy 信任 A（知识库「可信代理」里填了 ALB 地址）时保留原头并追加 A |
      | 前台，直接转给 api 的路径（问答、`/mcp`、`/sitemap.xml`、`/static-file/*` 等） | Caddy → api（同一个 Pod） | `127.0.0.1` | 不变 |
      | 前台，其他 `/share/*`，和会上报访问的页面（`/welcome`、`/node`、`/chat`、`/auth/login`） | Caddy → 前台程序（另一个 Pod） | api Pod 的地址 | 不变，另加标记头 `X-Pw-Proxy-Mark` |
-     | 前台，其余路径（静态资源、其他页面） | Caddy → 前台程序 | api Pod 的地址 | 不变，不加标记（访客自带的同名头会删掉） |
+     | 前台，其余路径（静态资源、其他页面） | Caddy → 前台程序 | api Pod 的地址 | 不变，标记头写成固定值 `front-end-only`（不是标记，也不保密；访客自带的同名头会被覆盖） |
      | 前台，加了标记的路径 | 前台程序 → api：浏览器的 `/share/*` 请求，和打开页面时的访问上报 | 前台 Pod 的地址 F | 原样带上，标记头也原样带上 |
 
      api 依次跳过 `127.0.0.1`（回环）、A（ALB），得到 P。经过前台程序的请求，对端是 F：F 会变，又在 Pod 网段里，不能填进 `TRUSTED_PROXY_CIDRS`，所以看标记。标记对，说明请求经过了自己的 Caddy，这一次把 F 也当作可信的一跳，再按同样的规则往左找，得到 P；没有标记或者标记不对，F 就是客户端地址。前台程序渲染页面时自己发给 api 的请求（不是替浏览器转发的）不带这些头，日志里仍然是 F，不影响统计和限流。客户端自己写的 `X-Forwarded-For` 在 P 左边，`X-Real-IP` 被忽略。集群里其他 Pod 直连 `panda-wiki-api:8000` 时，来源是它自己的 Pod 地址（不可信），伪造的头不起作用；直连 `panda-wiki-app:3010` 时得到的是 F，也不是伪造的地址；节点上的进程同理（`backend/server/http/` 的 `client_ip_test.go`、`proxy_mark_test.go`；用真实 Caddy、前台和 api 串起来的测试是 `backend/cmd/api/client_ip_chain_integration_test.go`）。
 
      **标记**（`backend/server/http/proxy_mark.go`、`backend/repo/pg/caddy_proxy_mark.go`）：
      - 由 `PROXY_MARK_ENABLED` 开启，程序默认关闭，本目录的 configmap 里是 `"true"`。标记的值由 api 进程每次启动随机生成，只在内存和 Caddy 的配置里（Caddy 存在 `caddy-config` 这个 emptyDir 里），不用配置。
-     - Caddy 只在上表那几类路径上加标记（`caddy_proxy_mark.go` 的 `proxyMarkPaths`），并覆盖访客自带的同名头；其他路径、直接转给 api 或对象存储的路径都删掉它。api 比较后就从请求里删掉，不会往下传。
+     - Caddy 只在上表那几类路径上加标记（`caddy_proxy_mark.go` 的 `proxyMarkPaths`），并覆盖访客自带的同名头；直接转给 api 或对象存储的路径删掉它。api 比较后就从请求里删掉，不会往下传。
+     - 转给前台程序的其他路径，这个头写成固定值 `front-end-only`，api 收到就返回 404，不查库、不计数，也不触发上面的告警。原因：同一个页面在 Next.js 里有很多写法（`/_next/data/x/share/v1/….json`、`/auth/login.rsc`、路径里带 `%2F` 或 `..`），Caddy 认不全；不拒绝的话，访客用这些写法就会被记成 F，藏起自己的地址，还能多用一份限流额度。正常页面不会这样请求。日志里这类请求是 `REQUEST_ERROR … status=404`，`err` 里有 `not in proxyMarkPaths`；如果是正常功能触发的，说明前台程序新增了转发路径，要在 `proxyMarkPaths` 里补上。
      - **标记不能发到集群外面**。自建的前台镜像不往外发任何东西。现在固定用的官方前台镜像带着 Sentry，有两个出口，都要堵住：
        - 服务端出错时，会把这次请求的全部请求头报给 `sentry.baizhi.cloud`。靠 `app.yaml` 里的 `hostAliases` 拦住（NetworkPolicy 在 Flannel 上不生效）。**用官方镜像又开着 `PROXY_MARK_ENABLED` 时不能删掉这一段**，`check.sh` 会检查；
        - `/monitoring?o=<数字>&p=<数字>` 会把访客的请求连同请求头转给 `o<数字>.ingest.sentry.io`，换成 `/_next/data/<构建号>/monitoring.json` 等写法也一样，域名由访客决定，`hostAliases` 拦不住。所以标记只加在需要的路径上，而不是逐个排除这些写法。
      - 标记不进日志：api 不记录请求头；访客中途断开时 Caddy 会把转发出去的请求头写进日志，所以推送的配置里带了一条日志过滤，去掉这个头。
-     - api 启动时先把带新标记的配置推给 Caddy，再开始接收请求，重启后的第一个请求就是新标记。重启那一刻还在前台程序里的请求带的是旧标记，按没有标记处理（记成 F），不会报错。如果 Caddy 当时也在重启、推送不到，api 每 10 秒再推一次直到成功；这期间 Caddy 用自己保存的旧配置，站点照常访问，访客地址记成 F。
+     - api 启动时先把带新标记的配置推给 Caddy，再开始接收请求，重启后的第一个请求就是新标记。重启那一刻还在前台程序里的请求带的是旧标记，按没有标记处理（记成 F），不会报错（固定值 `front-end-only` 不随重启变化，照常拒绝）。如果 Caddy 当时也在重启、推送不到，api 每 10 秒再推一次直到成功；这期间 Caddy 用自己保存的旧配置，站点照常访问，访客地址记成 F。
      - 只有 api 推送 Caddy 配置，consumer 和 migrate 不推送。api 必须是单副本（第 9 节第 2 条）：前台程序经 Service 转回来的请求要落到推送配置的那个 api，标记才对得上。
      - 升级：换 api 镜像，同时在 configmap 里加上 `PROXY_MARK_ENABLED: "true"`（`kubectl apply -k` 会一起更新；自己另外维护 configmap 的要手工加这一行），前台镜像不用换。漏加时表现和升级前一样，告警里是 `proxy_mark=off`。以前已经记下的地址不会改。
      - **回退**到没有这个功能的版本：旧程序启动时推送自己的配置，不带标记和日志过滤，收到同名头也不理会，也不认识 `PROXY_MARK_ENABLED`（可以留在 configmap 里），不用做任何清理。只想关掉这个功能时，把它改成 `"false"` 再重启 api。表现回到原来的样子：经过前台程序的请求都记成 F，统计里地区是「保留地址」，前台限流由所有访客共用，告警重新出现。
@@ -251,7 +252,7 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | 14 | **真实地址（外部）**：在办公网以外（例如手机流量）打开后台登录页，故意输错一次密码；同时在 <https://ip.sb> 之类的网站看自己的公网地址。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep 'login failed'` | 日志里 `ip=` 是刚才看到的公网地址，不是 `172.19.*`、`10.86.*` 或 `127.0.0.1`。再带一个伪造头试一次：`curl -s https://wiki-admin.meiquc.cn/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4' -d '{"account":"nobody","password":"x"}'`，日志里仍然是真实公网地址，不是 `1.2.3.4`。前台见第 17 条 |
 | 15 | **伪造无效（集群内）**：`kubectl -n panda-wiki run xff-test --rm -i --restart=Never --image=curlimages/curl -- curl -s http://panda-wiki-api:8000/api/v1/user/login -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4, 172.19.66.29' -d '{"account":"nobody","password":"x"}'`（镜像拉不到时换成 ACR 里任意带 curl 的镜像） | api 日志里这次的 `ip=` 是 xff-test 这个 Pod 的地址（`10.86.*`），不是 `1.2.3.4`；冒充 ALB 地址也没用。测完 Pod 会自动删除 |
 | 16 | ALB 控制台看 `panda-wiki-caddy`、`panda-wiki-nginx` 对应的服务器组 | 只有 api Pod 所在节点健康；`kubectl delete pod -l app=panda-wiki-api` 让 Pod 换节点后服务器组跟着变，站点恢复访问 |
-| 17 | **真实地址（经过前台程序）**：在办公网以外用浏览器打开知识库的一个页面，再执行 `curl -s -o /dev/null 'https://<知识库域名>/share/v1/app/web/info?probe=1' -H 'X-Forwarded-For: 1.2.3.4' -H 'X-Pw-Proxy-Mark: guess'`。集群内用第 15 条的方法起一个 Pod，带 `-H 'X-Forwarded-For: 1.2.3.4, 172.19.66.29' -H 'X-Pw-Proxy-Mark: guess' -H 'X-KB-ID: <知识库ID>'` 访问 `http://panda-wiki-api:8000/share/v1/app/web/info?probe=2` 和 `http://panda-wiki-app:3010/share/v1/app/web/info?probe=3`。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep -E 'stat/page\|probe='`，再看后台「统计」里的访客地区 | `stat/page` 和 `probe=1` 的 `remote_ip` 是自己的公网地址，不是 `10.86.*`、`172.19.*` 或 `1.2.3.4`；新的访问在统计里有地区，不是「保留地址」。`probe=2` 是测试 Pod 的地址，`probe=3` 是前台 Pod 的地址。除了集群内这两条自己造的请求，不再出现 `its client address is private` 告警。`rollout restart deploy/panda-wiki-api` 之后再试一次 `probe=1`，结果相同。用官方前台镜像时再执行 `kubectl -n panda-wiki exec deploy/panda-wiki-app -- grep sentry.baizhi.cloud /etc/hosts`，应该是 `127.0.0.1`（第 6 节「标记」） |
+| 17 | **真实地址（经过前台程序）**：在办公网以外用浏览器打开知识库的一个页面，再执行 `curl -s -o /dev/null 'https://<知识库域名>/share/v1/app/web/info?probe=1' -H 'X-Forwarded-For: 1.2.3.4' -H 'X-Pw-Proxy-Mark: guess'`，和 `curl -s -o /dev/null -w '%{http_code}\n' 'https://<知识库域名>/_next/data/x/share/v1/app/web/info.json?probe=4'`。集群内用第 15 条的方法起一个 Pod，带 `-H 'X-Forwarded-For: 1.2.3.4, 172.19.66.29' -H 'X-Pw-Proxy-Mark: guess' -H 'X-KB-ID: <知识库ID>'` 访问 `http://panda-wiki-api:8000/share/v1/app/web/info?probe=2` 和 `http://panda-wiki-app:3010/share/v1/app/web/info?probe=3`。然后 `kubectl -n panda-wiki logs deploy/panda-wiki-api -c api \| grep -E 'stat/page\|probe='`，再看后台「统计」里的访客地区 | `stat/page` 和 `probe=1` 的 `remote_ip` 是自己的公网地址，不是 `10.86.*`、`172.19.*` 或 `1.2.3.4`；新的访问在统计里有地区，不是「保留地址」。`probe=2` 是测试 Pod 的地址，`probe=3` 是前台 Pod 的地址。`probe=4` 返回 404。除了集群内这两条自己造的请求，不再出现 `its client address is private` 告警。`rollout restart deploy/panda-wiki-api` 之后再试一次 `probe=1`，结果相同。用官方前台镜像时再执行 `kubectl -n panda-wiki exec deploy/panda-wiki-app -- grep sentry.baizhi.cloud /etc/hosts`，应该是 `127.0.0.1`（第 6 节「标记」） |
 
 第 8 步如果失败，并且 api 日志里有 `/api/v1/file/upload/anydoc` 返回 401（日志里的 token 会显示成 `token=***`）：说明 crawler 没有带上 `?token=` 参数。这时**只能**把 crawler Pod 自己的固定 IP 以 `/32` 填进 `CRAWLER_UPLOAD_ALLOWED_CIDRS`（例如用 Terway 给 crawler 固定 IP，或者把 crawler 放到单独的 vSwitch 并只填这个 vSwitch），再重启 api。**不要填整个 Pod 网段或 vSwitch 网段**：admin nginx 也在里面，会让外部请求经 admin 转发后命中放行。
 

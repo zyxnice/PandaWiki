@@ -413,11 +413,13 @@ func (c *chain) setBase(path string) {
 // mark reads the current proxy mark from the configuration Caddy saved.
 func (c *chain) mark() string {
 	c.t.Helper()
-	m := regexp.MustCompile(`"(?i:` + consts.HeaderProxyMark + `)":\["([^"]+)"\]`).FindStringSubmatch(c.docker("exec", c.name("caddy"), "cat", "/config/caddy/autosave.json"))
-	if m == nil {
-		return ""
+	saved := c.docker("exec", c.name("caddy"), "cat", "/config/caddy/autosave.json")
+	for _, m := range regexp.MustCompile(`"(?i:`+consts.HeaderProxyMark+`)":\["([^"]+)"\]`).FindAllStringSubmatch(saved, -1) {
+		if m[1] != consts.ProxyMarkFrontEndOnly {
+			return m[1]
+		}
 	}
-	return m[1]
+	return ""
 }
 
 func (c *chain) want(what, got, want string) {
@@ -458,9 +460,7 @@ func TestIntegrationClientIPChain(t *testing.T) {
 	c.want("/share request below a base path", c.share(chainVisitor, nil), chainVisitor)
 	c.want("page view below a base path", c.page(chainVisitor, nil), chainVisitor)
 	c.setBase("")
-	for _, uri := range []string{"/", "/welcome", "/node", "/node/none", "/chat", "/auth/login", "/widget", "/feedback", "/h5-chat", "/nothing/here"} {
-		c.browse(uri, chainVisitor, nil)
-	}
+	c.otherSpellings()
 	if out := c.logs("api"); strings.Contains(out, chainWarning) {
 		t.Errorf("warning logged for a correct setup:\n%s", out)
 	}
@@ -574,7 +574,8 @@ func officialImage(t *testing.T) string {
 
 // sentOutside returns the hosts and URLs of the requests with visitor's
 // address that reached a host outside the cluster, and fails if any request
-// there has the proxy mark (or only its header).
+// there has the proxy mark (or its header with anything else than what Caddy
+// tells the front end about paths without it).
 func (c *chain) sentOutside(visitor string) []string {
 	c.t.Helper()
 	var requests []string
@@ -586,6 +587,9 @@ func (c *chain) sentOutside(visitor string) []string {
 		}
 		if strings.Contains(line, visitor) {
 			requests = append(requests, r.Host+r.URL)
+		}
+		if mark != "" {
+			line = strings.ReplaceAll(line, `"`+strings.ToLower(consts.HeaderProxyMark)+`":"`+consts.ProxyMarkFrontEndOnly+`"`, "")
 		}
 		if strings.Contains(strings.ToLower(line), strings.ToLower(consts.HeaderProxyMark)) || (mark != "" && strings.Contains(line, mark)) {
 			c.t.Errorf("the proxy mark was sent to %s%s", r.Host, r.URL)
@@ -605,6 +609,7 @@ func TestIntegrationClientIPChainOfficialFrontEnd(t *testing.T) {
 	}
 	c.want("/share request", c.share(chainVisitor, nil), chainVisitor)
 	c.want("page view", c.page(chainVisitor, nil), chainVisitor)
+	c.otherSpellings()
 	build := c.docker("exec", c.name("app"), "cat", "/app/app/dist/BUILD_ID")
 	for _, path := range []string{
 		"/monitoring", "/monitoring/", "/Monitoring", "//monitoring", "/%6donitoring", "/share/../monitoring", "/node/%2e%2e/monitoring",
@@ -619,6 +624,58 @@ func TestIntegrationClientIPChainOfficialFrontEnd(t *testing.T) {
 	t.Logf("%d requests were passed on", len(got))
 	if !slices.ContainsFunc(got, func(r string) bool { return strings.HasPrefix(r, tunnel) }) {
 		t.Error("no request was passed on, so this checks nothing")
+	}
+}
+
+// otherSpellings asks for paths that Next.js takes for one of
+// proxyMarkPaths and Caddy does not: the visitor must not become the front
+// end by them, which would hide the address and use another chat limit. The
+// api refuses such requests; no page may depend on them.
+func (c *chain) otherSpellings() {
+	c.t.Helper()
+	for _, uri := range []string{"/", "/home", "/welcome", "/node", "/node/none", "/chat", "/auth/login", "/widget", "/editor", "/feedback", "/h5-chat", "/nothing/here"} {
+		c.browse(uri, chainVisitor, nil)
+		c.browse(uri+"?_rsc=1", chainVisitor, map[string]string{"RSC": "1"}) // in-page navigation
+	}
+	c.share(chainVisitor, nil) // everything before is in the log now
+	if out := c.logs("api"); strings.Contains(out, "not in proxyMarkPaths") {
+		c.t.Errorf("a request of an ordinary page was refused:\n%s", out)
+	}
+	build := c.docker("exec", c.name("app"), "cat", "/app/app/dist/BUILD_ID")
+	const info = "/share/v1/app/web/info"
+	for _, uri := range []string{
+		"/_next/data/x" + info + ".json", "/_next/data/" + build + info + ".json", "/_next/data/x/docs" + info + ".json",
+		"/_next/data/x%2Fy%2Fz" + info + ".json", "/_next/data/%2e%2e%2f%2e%2e%2fy%2fz" + info + ".json",
+		"/share/../_next/data/x" + info + ".json", "/share/../_next/data/%2e%2e%2f%2e%2e%2fy%2fz" + info + ".json",
+		"/_next/data/x/welcome.json", "/_next/data/x%2Fy%2Fz/node/1.json", "/_next/data/x/auth/login.json",
+		"/welcome.rsc", "/node.rsc", "/chat.rsc", "/auth/login.rsc", "/auth/login.json", "/auth/login.segments/x.segment.rsc",
+		"/welcome/home", "/welcome/widget", "/auth/home", "/auth/widget", "/x%2Fy/welcome",
+	} {
+		c.rawGet(uri+"?probe=spelling", map[string]string{"Cookie": "x-pw-session-id=" + uuid.NewString()})
+	}
+	c.share(chainVisitor, nil)
+	app, passedOn := c.ip("app"), 0
+	for _, line := range regexp.MustCompile(`(?m)^.*msg=REQUEST.*(probe=spelling|/share/v1/stat/page).*$`).FindAllString(c.logs("api"), -1) {
+		if !strings.Contains(line, "remote_ip="+app+" ") {
+			continue
+		}
+		passedOn++
+		if !strings.Contains(line, "status=404") {
+			c.t.Errorf("a visitor's request was accepted as the front end's: %s", line)
+		}
+	}
+	if passedOn == 0 {
+		c.t.Error("the front end passed nothing on, so this checks nothing")
+	}
+	var views int64
+	if err := c.db.Model(&domain.StatPage{}).Where("ip = ?", app).Count(&views).Error; err != nil {
+		c.t.Fatal(err)
+	}
+	if views > 0 {
+		c.t.Errorf("%d page views are stored with the front end's address", views)
+	}
+	if strings.Contains(c.logs("api"), chainWarning) {
+		c.t.Error("a visitor's request made the api warn about its configuration")
 	}
 }
 

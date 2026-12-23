@@ -17,6 +17,7 @@ import (
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	v1 "github.com/chaitin/panda-wiki/handler/v1"
+	"github.com/chaitin/panda-wiki/usecase"
 )
 
 // mcpEnv is the console of deptEnv with the MCP token routes and, as the
@@ -192,7 +193,22 @@ func TestIntegrationMCPTokenCreate(t *testing.T) {
 	if r := env.do(roleFull2, "POST", "/api/v1/mcp_token/revoke", `{"id":"`+last.ID+`"}`); !r.Success {
 		t.Fatalf("revoke: %s", r.Body)
 	}
-	env.mustCreate(roleFull2, A, consts.UserKBPermissionDocManage)
+	last = env.mustCreate(roleFull2, A, consts.UserKBPermissionDocManage)
+
+	// and at most MCPTokenMaxActivePerUser over all knowledge bases: 4
+	// valid tokens on A and 6 on other knowledge bases
+	if r := env.do(roleFull2, "POST", "/api/v1/mcp_token/revoke", `{"id":"`+last.ID+`"}`); !r.Success {
+		t.Fatalf("revoke: %s", r.Body)
+	}
+	for i := range usecase.MCPTokenMaxActivePerUser - usecase.MCPTokenMaxActive + 1 {
+		id := uuid.NewString()
+		env.must(env.db.Create(&domain.MCPToken{ID: id, UserID: env.users[roleFull2], KBID: "kb-elsewhere-" + id, Name: fmt.Sprint("it ", i),
+			TokenHash: "it-" + id, TokenPrefix: "pwmcp_" + id[:8], Permission: consts.UserKBPermissionDocManage,
+			ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now()}).Error)
+	}
+	if r := env.create(roleFull2, A, consts.UserKBPermissionDocManage, 30); r.Success || !strings.Contains(r.Message, domain.ErrMCPTokenUserLimit.Error()) {
+		t.Fatalf("token over the account limit: %s", r.Body)
+	}
 }
 
 // TestIntegrationMCPTokenListRevoke: own tokens for everyone, every token of

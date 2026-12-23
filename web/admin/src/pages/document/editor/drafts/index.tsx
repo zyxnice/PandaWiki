@@ -12,6 +12,11 @@ import {
   restoreDraftSnapshot,
 } from '@/request/nodeDraft';
 import { useAppSelector } from '@/store';
+import {
+  draftEditedText,
+  draftPersonName,
+  NO_EDITOR_TEXT,
+} from '@/utils/draftRecord';
 import { Ellipsis, message, Modal } from '@ctzhian/ui';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import {
@@ -195,13 +200,16 @@ const Drafts = () => {
           sx={{ mb: 2, fontSize: 12, color: 'text.tertiary' }}
         >
           <Box>
-            {snapshot.editor_account || '未知用户'} 编辑于{' '}
-            {formatTime(snapshot.edited_at)}
+            {draftEditedText(
+              snapshot.editor_id,
+              snapshot.editor_account,
+              formatTime(snapshot.edited_at),
+            )}
           </Box>
           <Box>
             {formatTime(snapshot.created_at)} 被{' '}
-            {snapshot.operator_account || '未知用户'} 的
-            {DRAFT_SOURCE_LABEL[snapshot.source] || snapshot.source}替换
+            {draftPersonName(snapshot.operator_id, snapshot.operator_account)}{' '}
+            的{DRAFT_SOURCE_LABEL[snapshot.source] || snapshot.source}替换
           </Box>
           <Box>{formatSize(snapshot.content_size)}</Box>
         </Stack>
@@ -435,8 +443,10 @@ const Drafts = () => {
                   {DRAFT_SOURCE_LABEL[item.source] || item.source}
                 </Box>
                 <Ellipsis sx={{ flex: 1, width: 0 }}>
-                  {item.editor_account || '未知用户'} 编辑 ·{' '}
-                  {formatSize(item.content_size)}
+                  {item.editor_id
+                    ? `${draftPersonName(item.editor_id, item.editor_account)} 编辑`
+                    : NO_EDITOR_TEXT}{' '}
+                  · {formatSize(item.content_size)}
                 </Ellipsis>
               </Stack>
             </Box>

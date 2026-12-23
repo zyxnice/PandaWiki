@@ -26,11 +26,12 @@ func NewMCPTokenRepo(db *pg.DB, logger *log.Logger) *MCPTokenRepo {
 	return &MCPTokenRepo{db: db, logger: logger.WithModule("repo.pg.mcp_token")}
 }
 
-// Create inserts t unless its creator already has maxActive tokens on the
-// same knowledge base that are neither revoked nor expired at now
-// (domain.ErrMCPTokenLimit). The creator's account row is locked while
-// counting, so concurrent creations cannot exceed the limit.
-func (r *MCPTokenRepo) Create(ctx context.Context, t *domain.MCPToken, maxActive int, now time.Time) error {
+// Create inserts t unless its creator already has maxPerKB tokens on the
+// same knowledge base (domain.ErrMCPTokenLimit) or maxPerUser tokens in
+// all (domain.ErrMCPTokenUserLimit) that are neither revoked nor expired
+// at now. The creator's account row is locked while counting, so
+// concurrent creations cannot exceed the limits.
+func (r *MCPTokenRepo) Create(ctx context.Context, t *domain.MCPToken, maxPerKB, maxPerUser int, now time.Time) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var ids []string
 		if err := tx.Model(&domain.User{}).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
@@ -46,8 +47,16 @@ func (r *MCPTokenRepo) Create(ctx context.Context, t *domain.MCPToken, maxActive
 			Count(&n).Error; err != nil {
 			return fmt.Errorf("count mcp tokens: %w", err)
 		}
-		if n >= int64(maxActive) {
+		if n >= int64(maxPerKB) {
 			return domain.ErrMCPTokenLimit
+		}
+		if err := tx.Model(&domain.MCPToken{}).
+			Where("user_id = ? AND revoked_at IS NULL AND expires_at > ?", t.UserID, now).
+			Count(&n).Error; err != nil {
+			return fmt.Errorf("count mcp tokens of the account: %w", err)
+		}
+		if n >= int64(maxPerUser) {
+			return domain.ErrMCPTokenUserLimit
 		}
 		if err := tx.Create(t).Error; err != nil {
 			return fmt.Errorf("create mcp token: %w", err)

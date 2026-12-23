@@ -31,6 +31,7 @@ import { useEffect, useMemo, useState, useRef } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useAppSelector } from '@/store';
 import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
+import { useFeatureValueSupported } from '@/hooks/useVersionFeature';
 import { VersionCanUse } from '@/components/VersionMask';
 import { SettingCardItem, FormItem, SecretTextField } from './Common';
 
@@ -177,6 +178,18 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
     !isBusiness &&
     wecomEnabled &&
     source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeWeCom;
+
+  // visitor user groups: implemented by this repository (see
+  // IMPLEMENTED_FEATURES) for the logins whose members it lists (WeCom,
+  // GitHub), not tied to the license edition
+  const groupsImplemented = useFeatureValueSupported(
+    'visitorPermissionControl',
+  );
+  const showUserGroup =
+    isBusiness ||
+    (groupsImplemented &&
+      (isLocalWecom ||
+        source_type === EXTEND_CONSTS_SOURCE_TYPE.SourceTypeGitHub));
 
   useEffect(() => {
     const kbSourceType = kb.access_settings?.source_type;
@@ -1058,7 +1071,7 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
       {enabled === '2' &&
         source_type !== EXTEND_CONSTS_SOURCE_TYPE.SourceTypePassword && (
           <>
-            {isBusiness && (
+            {showUserGroup && (
               <UserGroup
                 memberList={memberList}
                 enabled={enabled}

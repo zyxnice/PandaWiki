@@ -20,9 +20,15 @@ func NewReadonlyMiddleware(logger *log.Logger) *ReadOnlyMiddleware {
 	}
 }
 
+// ReadOnlyMode reports whether READONLY is set: the admin API refuses
+// changes, and the MCP endpoint refuses its write tools.
+func ReadOnlyMode() bool {
+	return os.Getenv("READONLY") == "1" || strings.ToLower(os.Getenv("READONLY")) == "true"
+}
+
 // echo read only middleware, if request method is not get, return 403 forbidden
 func (readonly *ReadOnlyMiddleware) ReadOnly(next echo.HandlerFunc) echo.HandlerFunc {
-	readonlyMode := os.Getenv("READONLY") == "1" || strings.ToLower(os.Getenv("READONLY")) == "true"
+	readonlyMode := ReadOnlyMode()
 	return func(c echo.Context) error {
 		if !readonlyMode {
 			return next(c)

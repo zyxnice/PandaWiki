@@ -4,6 +4,7 @@ import (
 	"github.com/google/wire"
 
 	"github.com/chaitin/panda-wiki/handler"
+	"github.com/chaitin/panda-wiki/handler/mcp"
 	"github.com/chaitin/panda-wiki/middleware"
 	"github.com/chaitin/panda-wiki/usecase"
 )
@@ -24,6 +25,8 @@ type APIHandlers struct {
 	NavHandler           *NavHandler
 	WecomLoginHandler    *WecomLoginHandler
 	MCPTokenHandler      *MCPTokenHandler
+	AuthGroupHandler     *AuthGroupHandler
+	MCPHandler           *mcp.Handler
 }
 
 var ProviderSet = wire.NewSet(
@@ -46,6 +49,8 @@ var ProviderSet = wire.NewSet(
 	NewNavHandler,
 	NewWecomLoginHandler,
 	NewMCPTokenHandler,
+	NewAuthGroupHandler,
+	mcp.NewHandler,
 
 	wire.Struct(new(APIHandlers), "*"),
 )

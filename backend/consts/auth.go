@@ -3,7 +3,10 @@ package consts
 type SourceType string
 
 var (
-	BotSourceTypes = []SourceType{SourceTypeWidget, SourceTypeDingtalkBot, SourceTypeFeishuBot, SourceTypeLarkBot, SourceTypeWechatBot, SourceTypeWechatServiceBot, SourceTypeDiscordBot, SourceTypeWechatOfficialAccount}
+	// BotSourceTypes: identities (auths) of the bots, the widget and the
+	// API of a knowledge base, as opposed to signed-in people. They can be
+	// put in user groups; whoever uses the bot then gets its grants.
+	BotSourceTypes = []SourceType{SourceTypeWidget, SourceTypeDingtalkBot, SourceTypeFeishuBot, SourceTypeLarkBot, SourceTypeWechatBot, SourceTypeWecomAIBot, SourceTypeWechatServiceBot, SourceTypeDiscordBot, SourceTypeWechatOfficialAccount, SourceTypeOpenAIAPI, SourceTypeMcpServer}
 )
 
 const (
@@ -47,6 +50,8 @@ func (s SourceType) Name() string {
 		return "Discord 机器人"
 	case SourceTypeWechatOfficialAccount:
 		return "微信公众号"
+	case SourceTypeOpenAIAPI:
+		return "OpenAI 兼容接口"
 	case SourceTypeMcpServer:
 		return "MCP 服务器"
 	default:

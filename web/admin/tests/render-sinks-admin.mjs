@@ -36,7 +36,6 @@ const NOTE = {
   LOGIN_THIRD:
     '后端返回的第三方登录地址（企业微信等 OAuth 入口），不来自文档。',
   COMMENT: '注释。',
-  MCP: '读取当前主机名拼出显示用的 MCP 地址文本。',
   LINK_MORE: '设置卡片的“了解更多”链接：调用方传入写死的文档地址。',
   NAV_LOGIN: '登录失效时跳到站内登录页，redirect 是编码后的当前地址。',
   LINKFIX:
@@ -348,7 +347,7 @@ export const ADMIN_SINKS = [
   ],
   [
     'pages/document/editor/edit/Header.tsx',
-    "window.open(`/doc/editor/${res.id}`, '_blank');",
+    "window.open(`/doc/editor/${value.id}`, '_blank');",
     NOTE.SITE_PATH,
   ],
   ['pages/document/editor/edit/Header.tsx', 'window.open(', NOTE.KBURL],
@@ -420,6 +419,7 @@ export const ADMIN_SINKS = [
     '<img src={NoData} width={140} />',
     NOTE.STATIC_IMG,
   ],
+  ['pages/mcpKeys/index.tsx', 'window.location.origin,', NOTE.READLOC],
   [
     'pages/release/components/VersionDelete.tsx',
     "// updateNodeAction({ ids: data.map(item => item.id), kb_id, action: 'delete' }).then(() => {",
@@ -473,23 +473,8 @@ export const ADMIN_SINKS = [
   ],
   [
     'pages/setting/component/CardMCP.tsx',
-    'const hostRaw = kb?.access_settings?.hosts?.[0] || window.location.hostname;',
-    NOTE.MCP,
-  ],
-  [
-    'pages/setting/component/CardMCP.tsx',
-    "const host = hostRaw === '*' ? window.location.hostname : hostRaw;",
-    NOTE.MCP,
-  ],
-  [
-    'pages/setting/component/CardMCP.tsx',
-    "return `${protocol}://${window.location.hostname}${isHttps ? '' : `:${window.location.port}`}/mcp`;",
-    NOTE.MCP,
-  ],
-  [
-    'pages/setting/component/CardMCP.tsx',
-    "href: 'https://pandawiki.docs.baizhi.cloud/node/019aa45c-90c1-7e6f-b17a-74ab1b200153',",
-    NOTE.CONST_URL,
+    'text={[mcpEndpointURL(window.location.origin, path)]}',
+    NOTE.READLOC,
   ],
   [
     'pages/setting/component/CardRobotDing.tsx',

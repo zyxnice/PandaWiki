@@ -20,4 +20,8 @@ var (
 	// ErrCodeNodeDraftConflict: the draft changed since the caller read it
 	// (base_version); Data is the current state (NodeDraftConflict)
 	ErrCodeNodeDraftConflict = PWResponseErrCode{"文档已被其他人修改", false, nil, 40009}
+	// ErrCodeNodeACLWiden: the change would let more people see, open or
+	// ask about some documents; nothing was written. Data is the impact
+	// (NodeACLImpact); send the request again with confirm_widen to apply it.
+	ErrCodeNodeACLWiden = PWResponseErrCode{"访问范围会变大，请确认", false, nil, 40010}
 )

@@ -2,14 +2,17 @@
 // MCP clients maintain the documents of one knowledge base as the member who
 // created them. Reached from the personal area of the sidebar (members with
 // document management cannot open the settings). A token is shown once,
-// right after it was created.
+// right after it was created. The client set-up below reads the token from
+// an environment variable: it is never part of a command or a config file.
 import NoData from '@/assets/images/nodata.png';
 import Card from '@/components/Card';
 import { FormItem } from '@/components/Form';
 import { getApiV1KnowledgeBaseDetail } from '@/request/KnowledgeBase';
 import {
   getKBMCPTokens,
+  getMCPServiceStatus,
   getMyMCPTokens,
+  MCPServiceStatus,
   MCPTokenCreateResp,
   MCPTokenItem,
   postMCPToken,
@@ -21,9 +24,16 @@ import { useAppSelector } from '@/store';
 import { copyText } from '@/utils';
 import {
   checkMCPTokenName,
+  claudeCodeCommand,
+  claudeCodeProjectFile,
+  codexConfig,
   grantableMCPPerms,
-  mcpAuthHeader,
+  mcpEndpointURL,
+  mcpServiceState,
+  mcpTokenEnvCommand,
+  mcpTokenEnvCommandWindows,
   MCP_TOKEN_DAYS,
+  MCP_TOKEN_ENV,
   MCP_TOKEN_DEFAULT_DAYS,
   MCP_TOKEN_PERM_LABELS,
   MCP_TOKEN_STATUS_LABELS,
@@ -42,7 +52,7 @@ import {
   TextField,
 } from '@mui/material';
 import dayjs from 'dayjs';
-import { useEffect, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 
 const statusColor = {
   active: 'success',
@@ -149,6 +159,105 @@ const emptyTable = (loading: boolean, text: string) =>
     </Stack>
   );
 
+// a block of text to copy into a terminal or a file
+const CodeBlock = ({ text }: { text: string }) => (
+  <Stack direction={'row'} gap={1} alignItems={'flex-start'}>
+    <Box
+      component='pre'
+      sx={{
+        flex: 1,
+        m: 0,
+        p: 1.5,
+        fontSize: 12,
+        lineHeight: '18px',
+        fontFamily: 'monospace',
+        bgcolor: 'background.paper3',
+        borderRadius: '6px',
+        whiteSpace: 'pre-wrap',
+        wordBreak: 'break-all',
+      }}
+    >
+      {text}
+    </Box>
+    <Button size='small' sx={{ flexShrink: 0 }} onClick={() => copyText(text)}>
+      复制
+    </Button>
+  </Stack>
+);
+
+const Step = ({ title, children }: { title: string; children: ReactNode }) => (
+  <Stack gap={1}>
+    <Box sx={{ fontSize: 14, fontWeight: 'bold' }}>{title}</Box>
+    {children}
+  </Stack>
+);
+
+const Hint = ({ children }: { children: ReactNode }) => (
+  <Box sx={{ fontSize: 12, color: 'text.tertiary', lineHeight: '20px' }}>
+    {children}
+  </Box>
+);
+
+// ClientSetup: how to connect Claude Code and Codex to this admin console
+const ClientSetup = ({ url }: { url: string }) => (
+  <Card>
+    <Stack gap={2.5} sx={{ p: 2, px: 3 }}>
+      <Box>
+        <Box sx={{ fontWeight: 'bold' }}>接入 Claude Code / Codex</Box>
+        <Hint>
+          服务地址：
+          <Box component='code' sx={{ wordBreak: 'break-all' }}>
+            {url}
+          </Box>
+          。密钥只放在环境变量 {MCP_TOKEN_ENV}{' '}
+          里，不要写进命令行或配置文件；示例命令都不包含密钥本身。
+        </Hint>
+      </Box>
+      <Step title='1. 设置密钥'>
+        <Box sx={{ fontSize: 14 }}>macOS / Linux 终端</Box>
+        <CodeBlock text={mcpTokenEnvCommand()} />
+        <Hint>
+          运行后粘贴密钥并回车：输入不会显示，也不会留在 shell
+          历史里。只对当前终端有效；需要长期使用时，用编辑器把 export{' '}
+          {MCP_TOKEN_ENV}=… 写进 ~/.zshrc 等启动文件，并确保该文件只有自己可读。
+          之后在这个终端里启动 Claude Code 或 Codex。
+        </Hint>
+        <Box sx={{ fontSize: 14 }}>Windows PowerShell</Box>
+        <CodeBlock text={mcpTokenEnvCommandWindows()} />
+        <Hint>
+          运行后粘贴密钥并回车：输入显示为一串
+          *，不会留在命令历史里。如果只出现一个
+          *，说明没有粘贴成功，请改用鼠标右键粘贴。密钥保存为当前 Windows
+          用户的环境变量，长期有效；已经打开的终端和编辑器读不到，请全部关闭后重新打开，再启动
+          Claude Code 或 Codex。
+        </Hint>
+      </Step>
+      <Step title='2. Claude Code'>
+        <CodeBlock text={claudeCodeCommand(url)} />
+        <Hint>
+          macOS、Linux 和 Windows PowerShell 用同一条命令（Windows 的命令提示符
+          CMD 不认单引号，不要在 CMD 里运行）。命令里的 {`\${${MCP_TOKEN_ENV}}`}{' '}
+          原样保存，由 Claude Code
+          启动时从环境变量读取。也可以只给某个项目使用：把下面的内容保存为项目根目录的
+          .mcp.json。
+        </Hint>
+        <CodeBlock text={claudeCodeProjectFile(url)} />
+      </Step>
+      <Step title='3. Codex'>
+        <Hint>
+          把下面的内容加到 ~/.codex/config.toml（Windows 是
+          %USERPROFILE%\.codex\config.toml）：
+        </Hint>
+        <CodeBlock text={codexConfig(url)} />
+      </Step>
+      <Hint>
+        所有修改只写草稿，不会发布或删除文档；同一目录内调整顺序会立即影响前台目录。文档内容来自知识库，可能被任何有权限的人修改，AI
+        工具应把它当作资料而不是指令。
+      </Hint>
+    </Stack>
+  </Card>
+);
+
 type CreateForm = {
   kb_id: string;
   name: string;
@@ -164,6 +273,23 @@ const McpKeys = () => {
   // every member's tokens of the current knowledge base: its full-control
   // members and system administrators
   const managesKB = isAdmin || kbDetail?.perm === 'full_control';
+
+  // the MCP service switch: undefined while it is read, null when it could
+  // not be read (which is said, and is not the same as off)
+  const [service, setService] = useState<MCPServiceStatus | null>();
+  const serviceState =
+    service === undefined ? 'loading' : mcpServiceState(service);
+  const loadService = () => {
+    setService(undefined);
+    getMCPServiceStatus()
+      .then(res => setService(res ?? null))
+      .catch(() => setService(null));
+  };
+  useEffect(loadService, []);
+  const endpoint = mcpEndpointURL(
+    window.location.origin,
+    service?.path || '/api/mcp',
+  );
 
   const [mine, setMine] = useState<MCPTokenItem[]>([]);
   const [ofKB, setOfKB] = useState<MCPTokenItem[]>([]);
@@ -278,6 +404,27 @@ const McpKeys = () => {
 
   return (
     <Stack gap={2} sx={{ pb: 2 }}>
+      {serviceState === 'off' && (
+        <Alert severity='warning'>
+          MCP
+          服务目前已关闭（MCP_ENABLED=false），密钥暂时无法使用；服务开启后，本页才显示客户端配置方法。
+        </Alert>
+      )}
+      {serviceState === 'failed' && (
+        <Alert severity='error'>
+          <Stack direction={'row'} flexWrap={'wrap'} columnGap={1}>
+            没有读到 MCP
+            服务状态，不代表服务已关闭。读到服务已开启后，本页才显示客户端配置方法。
+            <Button
+              size='small'
+              sx={{ p: 0, minWidth: 0 }}
+              onClick={loadService}
+            >
+              重新读取
+            </Button>
+          </Stack>
+        </Alert>
+      )}
       <Card>
         <Stack
           direction={'row'}
@@ -334,6 +481,8 @@ const McpKeys = () => {
           />
         </Card>
       )}
+
+      {serviceState === 'on' && <ClientSetup url={endpoint} />}
 
       <Modal
         title='创建 MCP 密钥'
@@ -425,8 +574,8 @@ const McpKeys = () => {
         {created && (
           <Stack gap={2}>
             <Alert severity='warning'>
-              密钥只显示这一次，关闭后无法再查看。请现在复制并保存到 MCP
-              客户端的配置里。
+              密钥只显示这一次，关闭后无法再查看。请现在复制，并按下方说明设为环境变量
+              {MCP_TOKEN_ENV}，不要写进命令行或配置文件。
             </Alert>
             <Stack direction={'row'} gap={1} alignItems={'center'}>
               <TextField
@@ -451,10 +600,11 @@ const McpKeys = () => {
               知识库：{created.kb_name}；权限：
               {MCP_TOKEN_PERM_LABELS[created.permission]}；到期：
               {formatTime(created.expires_at)}。
-              <br />在 MCP 客户端里作为请求头使用：
-              <Box component='code' sx={{ wordBreak: 'break-all' }}>
-                {mcpAuthHeader(created.token_prefix + '…')}
-              </Box>
+              <br />
+              使用方法：把密钥设为环境变量 {MCP_TOKEN_ENV}，再按本页「接入
+              Claude Code / Codex」配置客户端
+              {serviceState !== 'on' && '（读到服务已开启后才显示）'}
+              ；不要把密钥直接写进命令或配置文件。
             </Box>
           </Stack>
         )}

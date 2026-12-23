@@ -179,6 +179,15 @@ type CreateNodeReq struct {
 	ContentType *string  `json:"content_type"`
 	MaxNode     int      `json:"-"`
 	Position    *float64 `json:"position"`
+	// CopyFrom: id of the node this one is a copy of (same knowledge base).
+	// A copy of a node that keeps its own permissions gets the same ones;
+	// otherwise (and without CopyFrom) the new node takes its parent
+	// folder's permissions (open at the top level) and follows them.
+	CopyFrom string `json:"copy_from"`
+	// ConfirmWiden: a copy whose permissions (its parent folder's) let more
+	// people in than the original's answers code 40010 with the impact and
+	// creates nothing; see MoveNodeReq.ConfirmWiden
+	ConfirmWiden string `json:"confirm_widen"`
 }
 
 type GetNodeListReq struct {
@@ -308,6 +317,12 @@ type ShareNodeListItemResp struct {
 	Permissions NodePermissions `json:"permissions" gorm:"type:jsonb"`
 }
 
+// ShareNodeParent is a published node's parent and live permissions.
+type ShareNodeParent struct {
+	ParentID    string
+	Permissions NodePermissions
+}
+
 type ShareNodeDetailItem struct {
 	ID          string                 `json:"id"`
 	Name        string                 `json:"name"`
@@ -331,6 +346,12 @@ type MoveNodeReq struct {
 	ParentID string `json:"parent_id"`
 	PrevID   string `json:"prev_id"`
 	NextID   string `json:"next_id"`
+	// ConfirmWiden: a move that lets more people see, open or ask about
+	// documents answers code 40010 with the impact (NodeACLImpact) and
+	// writes nothing; send it again with the impact's token here to apply
+	// it. If the widening differs by then, it is refused again with the
+	// new impact.
+	ConfirmWiden string `json:"confirm_widen"`
 }
 
 type NodeSummaryReq struct {
@@ -403,6 +424,8 @@ type BatchMoveReq struct {
 	IDs      []string `json:"ids" validate:"required"`
 	KBID     string   `json:"kb_id" validate:"required"`
 	ParentID string   `json:"parent_id"`
+	// ConfirmWiden: see MoveNodeReq.ConfirmWiden
+	ConfirmWiden string `json:"confirm_widen"`
 }
 
 type NodeCreateInfo struct {

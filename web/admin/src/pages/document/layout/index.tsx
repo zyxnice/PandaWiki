@@ -1,7 +1,9 @@
 import { useURLSearchParams } from '@/hooks';
 import VersionPublish from '@/pages/release/components/VersionPublish';
 import { postApiV1NavMove } from '@/request/Nav';
-import { getApiV1NodeListGroupNav, postApiV1NodeMoveNav } from '@/request/Node';
+import { getApiV1NodeListGroupNav } from '@/request/Node';
+import { moveNodesToNav } from '@/request/nodeAcl';
+import { runWithWidenConfirm } from '@/utils/widenConfirm';
 import {
   GithubComChaitinPandaWikiApiNodeV1NodeListGroupNavResp,
   V1NavListResp,
@@ -168,12 +170,15 @@ const Content = () => {
 
         // 文档树节点拖到目录
         treeDragHandlersRef.current?.onDragCancel?.();
-        postApiV1NodeMoveNav({
-          ids: [active.id as string],
-          kb_id: kb_id!,
-          nav_id: over.id as string,
-        }).then(() => {
-          message.success('已移动到该目录');
+        runWithWidenConfirm(confirm_widen =>
+          moveNodesToNav({
+            ids: [active.id as string],
+            kb_id: kb_id!,
+            nav_id: over.id as string,
+            confirm_widen,
+          }),
+        ).then(({ done }) => {
+          if (done) message.success('已移动到该目录');
           refresh();
         });
         return;

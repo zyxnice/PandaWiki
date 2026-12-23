@@ -40,6 +40,7 @@ import (
 	"github.com/chaitin/panda-wiki/pkg/captcha"
 	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
 	ipdbrepo "github.com/chaitin/panda-wiki/repo/ipdb"
+	mqrepo "github.com/chaitin/panda-wiki/repo/mq"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/store/ipdb"
@@ -61,13 +62,16 @@ import (
 // test can assert that a whole response does not contain it):
 //
 //	K1: enterprise login. Groups: dev (研发) > be (后端), mkt (市场).
-//	    jia is in be, yi is in mkt, ding is in no group.
+//	    jia is in be, wu directly in dev, yi is in mkt, both in be and
+//	    mkt, ding is in no group.
 //	    D open; R all three only for dev; C all closed;
 //	    V visible open, visitable and answerable only for dev;
 //	    A visible and answerable open, visitable only for dev;
 //	    L visible closed, visitable and answerable open;
 //	    folder F (open) holds R, V and FD (open);
-//	    folder H (visible closed, rest open) holds HD (open).
+//	    folder H (visible closed, rest open) holds HD (open);
+//	    BE all three only for be; MK all three only for mkt;
+//	    P all three partial with no group.
 //	K2: enterprise login, user k2u, document K2D open; group k2g grants K2R.
 //	K0: no login. D0 open, P0 partial with no group, C0 closed.
 type accessEnv struct {
@@ -87,8 +91,11 @@ type accessEnv struct {
 	llm *fakeLLM
 	rag *fakeRAG
 
-	appUC   *usecase.AppUsecase
-	chatUC  *usecase.ChatUsecase
+	appUC  *usecase.AppUsecase
+	chatUC *usecase.ChatUsecase
+	// nodeUC: the admin node usecase (permission edits, moves); its message
+	// queue is down, so the retrieval index is updated directly (fakeRAG)
+	nodeUC  *usecase.NodeUsecase
 	convUC  *usecase.ConversationUsecase
 	cookies map[string][]*http.Cookie // login label -> session cookies
 	cap     *captcha.Captcha
@@ -150,6 +157,8 @@ type fakeRAG struct {
 	docs map[string][]*domain.NodeContentChunk // dataset id -> chunks
 	// only: when set, only chunks of these node ids are retrieved
 	only map[string]bool
+	// groups: doc id -> answerable groups written to the index directly
+	groups map[string][]int
 }
 
 // retrieveOnly limits retrieval to the given node ids (none: everything).
@@ -180,10 +189,11 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 			continue
 		}
 		// like the built-in retrieval (store/rag/builtin_authority.go):
-		// partial is the granted groups, closed nobody, anything else
-		// (open, empty, unknown) everyone
+		// open is everyone, partial the granted groups, anything else
+		// (closed, empty, unknown) nobody
 		switch n.Permissions.Answerable {
-		case consts.NodeAccessPermClosed:
+		case consts.NodeAccessPermOpen:
+			out = append(out, c)
 		case consts.NodeAccessPermPartial:
 			if len(req.GroupIDs) == 0 {
 				continue
@@ -197,11 +207,28 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 			if cnt > 0 {
 				out = append(out, c)
 			}
-		default:
-			out = append(out, c)
 		}
 	}
 	return req.Query, out, nil
+}
+
+// UpdateDocumentGroupIDs records the retrieval index copy of the
+// answerable groups (retrieval above reads the live permissions anyway).
+func (f *fakeRAG) UpdateDocumentGroupIDs(_ context.Context, _ string, docID string, groupIDs []int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.groups == nil {
+		f.groups = map[string][]int{}
+	}
+	f.groups[docID] = groupIDs
+	return nil
+}
+
+// downProducer is a message queue that is down.
+type downProducer struct{}
+
+func (downProducer) Produce(context.Context, string, string, []byte) error {
+	return errors.New("nats: no responders available")
 }
 
 // fakeLLM is an OpenAI-compatible streaming chat endpoint that records
@@ -350,6 +377,8 @@ func (env *accessEnv) seed() {
 	mkAuth("jia", env.k1.ID, consts.SourceTypeGitHub)
 	mkAuth("yi", env.k1.ID, consts.SourceTypeGitHub)
 	mkAuth("ding", env.k1.ID, consts.SourceTypeGitHub)
+	mkAuth("wu", env.k1.ID, consts.SourceTypeGitHub)
+	mkAuth("both", env.k1.ID, consts.SourceTypeGitHub)
 	mkAuth("k1widget", env.k1.ID, consts.SourceTypeWidget)
 	mkGroup := func(label, kbID string, parent *uint, members ...uint) uint {
 		ids := make(pq.Int64Array, 0, len(members))
@@ -361,9 +390,9 @@ func (env *accessEnv) seed() {
 		env.group[label] = g.ID
 		return g.ID
 	}
-	dev := mkGroup("dev", env.k1.ID, nil)
-	mkGroup("be", env.k1.ID, &dev, env.auth["jia"])
-	mkGroup("mkt", env.k1.ID, nil, env.auth["yi"])
+	dev := mkGroup("dev", env.k1.ID, nil, env.auth["wu"])
+	be := mkGroup("be", env.k1.ID, &dev, env.auth["jia"], env.auth["both"])
+	mkt := mkGroup("mkt", env.k1.ID, nil, env.auth["yi"], env.auth["both"])
 	k2g := mkGroup("k2g", env.k2.ID, nil, env.auth["k2u"], env.auth["k2widget"])
 	mkGroup("k0g", env.k0.ID, nil)
 
@@ -389,6 +418,9 @@ func (env *accessEnv) seed() {
 			{label: "FD", parent: "F", p: perms(pOpen, pOpen, pOpen)},
 			{label: "H", folder: true, p: perms(pClosed, pOpen, pOpen)},
 			{label: "HD", parent: "H", p: perms(pOpen, pOpen, pOpen)},
+			{label: "BE", p: perms(pPartial, pPartial, pPartial), grant: all(be)},
+			{label: "MK", p: perms(pPartial, pPartial, pPartial), grant: all(mkt)},
+			{label: "P", p: perms(pPartial, pPartial, pPartial)},
 		},
 		env.k2: {
 			{label: "K2D", p: perms(pOpen, pOpen, pOpen)},
@@ -502,7 +534,8 @@ func (env *accessEnv) wire() {
 	chatUC, err := usecase.NewChatUsecase(llmUC, kbRepo, env.convUC, modelUC, appRepo, pgrepo.NewBlockWordRepo(db, logger), nodeRepo, authRepo, logger, access)
 	env.must(err)
 	env.chatUC = chatUC
-	nodeUC := usecase.NewNodeUsecase(nodeRepo, navRepo, appRepo, nil, userRepo, kbRepo, llmUC, env.rag, logger, nil, modelRepo, authRepo, modelUC, access)
+	nodeUC := usecase.NewNodeUsecase(nodeRepo, navRepo, appRepo, mqrepo.NewRAGRepository(downProducer{}), userRepo, kbRepo, llmUC, env.rag, logger, nil, modelRepo, authRepo, modelUC, access)
+	env.nodeUC = nodeUC
 	env.appUC = usecase.NewAppUsecase(appRepo, authRepo, navRepo, nodeRepo, kbRepo, nodeUC, logger, cfg, chatUC, rdb, access)
 	kbUC, err := usecase.NewKnowledgeBaseUsecase(kbRepo, nodeRepo, navRepo, nil, userRepo, env.rag, cacherepo.NewKBRepo(rdb), logger, cfg)
 	env.must(err)

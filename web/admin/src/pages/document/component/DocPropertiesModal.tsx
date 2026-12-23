@@ -3,9 +3,11 @@ import DragTree from '@/components/Drag/DragTree';
 import { Form, FormItem } from '@/pages/setting/component/Common';
 import { putApiV1NodeDetail } from '@/request/Node';
 import {
-  getApiV1NodePermission,
-  patchApiV1NodePermissionEdit,
-} from '@/request/NodePermission';
+  editNodePermission,
+  getNodePermission,
+  type NodePermission,
+  type NodePermissionEdit,
+} from '@/request/nodeAcl';
 import {
   createNodeSummaryStream,
   subscribeNodeSummaryStream,
@@ -15,6 +17,7 @@ import { getApiProV1AuthGroupList } from '@/request/pro/AuthGroup';
 import { GithubComChaitinPandaWikiProApiAuthV1AuthGroupListItem } from '@/request/pro/types';
 import {
   ConstsNodeAccessPerm,
+  DomainNodeGroupDetail,
   DomainNodeListItemResp,
   DomainNodeType,
 } from '@/request/types';
@@ -23,9 +26,11 @@ import { convertToTree } from '@/utils/drag';
 import { filterEmptyFolders } from '@/utils/tree';
 import { Icon, Modal, message } from '@ctzhian/ui';
 import {
+  Alert,
   Autocomplete,
   Box,
   Button,
+  Checkbox,
   FormControlLabel,
   Radio,
   RadioGroup,
@@ -34,12 +39,23 @@ import {
   styled,
 } from '@mui/material';
 import dayjs from 'dayjs';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
-import { VersionCanUse } from '@/components/VersionMask';
+import { useFeatureValueSupported } from '@/hooks';
 import { IconShuaxin } from '@panda-wiki/icons';
 import SSEClient from '@/utils/fetch';
+import {
+  ANSWER_WIDER_WARNING,
+  ATTACHMENT_WARNING,
+  answerWider,
+  botGroupsWarning,
+  inheritSources,
+  isRestricted,
+  permissionEditKey,
+  permissionSummaryText,
+  summaryRestricted,
+} from '@/utils/nodeAcl';
+import { runWithWidenConfirm } from '@/utils/widenConfirm';
 
 interface DocPropertiesModalProps {
   open: boolean;
@@ -54,18 +70,21 @@ const StyledText = styled('div')(({ theme }) => ({
   fontSize: 16,
 }));
 
+// a user group as the group list returns it; bots: the bot identities in
+// the group and its sub-groups (backend AuthGroupListItem.bots)
+type GroupOption = GithubComChaitinPandaWikiProApiAuthV1AuthGroupListItem & {
+  bots?: string[];
+};
+
+type Level = ConstsNodeAccessPerm | null;
+
 const PER_OPTIONS = [
   {
     label: '完全开放',
     value: ConstsNodeAccessPerm.NodeAccessPermOpen,
   },
   {
-    label: (
-      <Stack direction={'row'} alignItems={'center'}>
-        <span>部分开放</span>
-        <VersionCanUse permission={BUSINESS_VERSION_PERMISSION} />
-      </Stack>
-    ),
+    label: '部分开放',
     value: ConstsNodeAccessPerm.NodeAccessPermPartial,
   },
   {
@@ -74,6 +93,22 @@ const PER_OPTIONS = [
   },
 ];
 
+// how many folders the inheritance preview loads and shows
+const MAX_PREVIEW_SOURCES = 10;
+
+// a folder whose permissions the selection gets when inheriting; source ''
+// is the top level (perm null: open)
+type InheritPreview = { source: string; perm: NodePermission | null };
+
+const groupIds = (list: GroupOption[]) => list.map(item => item.id!);
+
+const detailIds = (list?: DomainNodeGroupDetail[]) =>
+  (list || []).map(item => item.auth_group_id!);
+
+const sameGroups = (a: DomainNodeGroupDetail[], b: DomainNodeGroupDetail[]) =>
+  a.length === b.length &&
+  a.every(x => b.some(y => y.auth_group_id === x.auth_group_id));
+
 const DocPropertiesModal = ({
   open,
   onCancel,
@@ -81,13 +116,31 @@ const DocPropertiesModal = ({
   onOk,
   isBatch = false,
 }: DocPropertiesModalProps) => {
-  const { kb_id, nav_id, license } = useAppSelector(state => state.config);
+  const { kb_id, nav_id } = useAppSelector(state => state.config);
   const [loading, setLoading] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const sseClientRef = useRef<SSEClient<StreamSummaryEvent> | null>(null);
-  const [userGroups, setUserGroups] = useState<
-    GithubComChaitinPandaWikiProApiAuthV1AuthGroupListItem[]
-  >([]);
+  const [userGroups, setUserGroups] = useState<GroupOption[]>([]);
+  const [inheritInfo, setInheritInfo] = useState<NodePermission | null>(null);
+  // the current permissions of a single document or folder: nothing can be
+  // saved before they are in (the form would otherwise send its defaults)
+  const [permState, setPermState] = useState<'loading' | 'ready' | 'failed'>(
+    'loading',
+  );
+  // permissionEditKey of the loaded permissions: unchanged ones are not sent
+  const loadedKey = useRef('');
+  // what inheriting gives (see inheritSources); null while loading
+  const [preview, setPreview] = useState<InheritPreview[] | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  // drops the answers of requests made for an earlier opening
+  const loadSeq = useRef(0);
+  // "部分开放" (user groups) is available once visitor permissions are
+  const partialSupported = useFeatureValueSupported('visitorPermissionControl');
+  const isFolder =
+    !isBatch && data?.[0]?.type === DomainNodeType.NodeTypeFolder;
+  const hasFolder = data.some(
+    item => item.type === DomainNodeType.NodeTypeFolder,
+  );
   const {
     control,
     handleSubmit,
@@ -98,22 +151,50 @@ const DocPropertiesModal = ({
   } = useForm({
     defaultValues: {
       name: '',
-      answerable: null as ConstsNodeAccessPerm | null,
-      visitable: null as ConstsNodeAccessPerm | null,
-      visible: null as ConstsNodeAccessPerm | null,
+      // inherit: the parent folder's permissions (open at the top level)
+      mode: 'custom' as 'inherit' | 'custom',
+      answerable: ConstsNodeAccessPerm.NodeAccessPermOpen as Level,
+      visitable: ConstsNodeAccessPerm.NodeAccessPermOpen as Level,
+      visible: ConstsNodeAccessPerm.NodeAccessPermOpen as Level,
+      // the answerable scope is the visitable one (the default)
+      syncAnswer: true,
+      applyToChildren: false,
       summary: '',
-      answerable_groups:
-        [] as GithubComChaitinPandaWikiProApiAuthV1AuthGroupListItem[],
-      visitable_groups:
-        [] as GithubComChaitinPandaWikiProApiAuthV1AuthGroupListItem[],
-      visible_groups:
-        [] as GithubComChaitinPandaWikiProApiAuthV1AuthGroupListItem[],
+      answerable_groups: [] as GroupOption[],
+      visitable_groups: [] as GroupOption[],
+      visible_groups: [] as GroupOption[],
     },
   });
 
+  const watchMode = watch('mode');
   const watchAnswerable = watch('answerable');
   const watchVisitable = watch('visitable');
   const watchVisible = watch('visible');
+  const watchSyncAnswer = watch('syncAnswer');
+  const watchVisitableGroups = watch('visitable_groups');
+  const watchAnswerableGroups = watch('answerable_groups');
+
+  // what may be asked about, as it will be saved
+  const effAnswerable = watchSyncAnswer ? watchVisitable : watchAnswerable;
+  const effAnswerableGroups = watchSyncAnswer
+    ? watchVisitableGroups
+    : watchAnswerableGroups;
+  const custom = watchMode === 'custom';
+  const botWarning =
+    custom && effAnswerable === ConstsNodeAccessPerm.NodeAccessPermPartial
+      ? botGroupsWarning(effAnswerableGroups)
+      : '';
+  const answerWarning =
+    custom &&
+    !watchSyncAnswer &&
+    answerWider(
+      { level: watchVisitable, groups: groupIds(watchVisitableGroups) },
+      { level: watchAnswerable, groups: groupIds(watchAnswerableGroups) },
+    );
+  const restricted = custom
+    ? isRestricted([watchVisible, watchVisitable, effAnswerable])
+    : (preview || []).some(item => summaryRestricted(item.perm));
+  const sources = isBatch ? inheritSources(data) : [data?.[0]?.parent_id || ''];
 
   const onGenerateSummary = () => {
     setSummaryLoading(true);
@@ -148,103 +229,203 @@ const DocPropertiesModal = ({
     );
   };
 
-  const onSubmit = handleSubmit(values => {
-    Promise.all([
-      patchApiV1NodePermissionEdit({
+  const onSubmit = handleSubmit(async values => {
+    if (permState !== 'ready') return;
+    const ids = data.map(item => item.id!);
+    let body: NodePermissionEdit;
+    if (values.mode === 'inherit') {
+      body = { kb_id: kb_id!, ids, inherit: true };
+    } else {
+      if (!values.visible || !values.visitable || !values.answerable) {
+        message.error('请为每一项权限选择一个范围');
+        return;
+      }
+      const answerable = values.syncAnswer
+        ? values.visitable
+        : values.answerable;
+      const answerableGroups = values.syncAnswer
+        ? values.visitable_groups
+        : values.answerable_groups;
+      body = {
         kb_id: kb_id!,
-        ids: data
-          .filter(item => item.type === DomainNodeType.NodeTypeDocument)
-          .map(item => item.id!),
+        ids,
         permissions: {
-          answerable: values.answerable as ConstsNodeAccessPerm,
-          visitable: values.visitable as ConstsNodeAccessPerm,
-          visible: values.visible as ConstsNodeAccessPerm,
+          visible: values.visible,
+          visitable: values.visitable,
+          answerable,
         },
-        answerable_groups: isBusiness
-          ? values.answerable_groups.map(item => item.id!)
-          : undefined,
-        visitable_groups: isBusiness
-          ? values.visitable_groups.map(item => item.id!)
-          : undefined,
-        visible_groups: isBusiness
-          ? values.visible_groups.map(item => item.id!)
-          : undefined,
-      }),
-
-      !isBatch
-        ? putApiV1NodeDetail({
-            id: data[0].id!,
-            name: values.name,
-            summary: values.summary,
-            kb_id: kb_id!,
-            nav_id: data[0].nav_id || nav_id || '',
-          })
-        : undefined,
-    ]).then(() => {
+        visible_groups: groupIds(values.visible_groups),
+        visitable_groups: groupIds(values.visitable_groups),
+        answerable_groups: groupIds(answerableGroups),
+      };
+    }
+    if (hasFolder && values.applyToChildren) {
+      body.apply_to_children = true;
+    }
+    // a single document or folder whose permissions were left as they are
+    // (say only the name changed) sends no permission change
+    const permChanged =
+      isBatch || permissionEditKey(body) !== loadedKey.current;
+    setLoading(true);
+    try {
+      if (permChanged) {
+        // a change that lets more people in is confirmed first
+        const { done } = await runWithWidenConfirm(confirm_widen =>
+          editNodePermission({ ...body, confirm_widen }),
+        );
+        if (!done) return;
+      }
+      if (!isBatch && !isFolder) {
+        await putApiV1NodeDetail({
+          id: data[0].id!,
+          name: values.name,
+          summary: values.summary,
+          kb_id: kb_id!,
+          nav_id: data[0].nav_id || nav_id || '',
+        });
+      }
       message.success('编辑成功');
       onOk();
-    });
+    } catch {
+      // the request client already showed the error
+    } finally {
+      setLoading(false);
+    }
   });
-
-  const isBusiness = useMemo(() => {
-    return BUSINESS_VERSION_PERMISSION.includes(license.edition!);
-  }, [license]);
 
   const tree = filterEmptyFolders(convertToTree(data));
 
   useEffect(() => {
     if (open && data) {
-      if (isBusiness) {
+      const seq = ++loadSeq.current;
+      if (partialSupported) {
         getApiProV1AuthGroupList({
           kb_id: kb_id!,
           page: 1,
           per_page: 9999,
         }).then(res => {
-          setUserGroups(res.list || []);
+          setUserGroups((res.list || []) as GroupOption[]);
         });
       }
-      if (isBatch) return;
+      if (isBatch) {
+        // a batch has no current permissions to start from: always sent
+        setPermState('ready');
+        return;
+      }
+      setPermState('loading');
       setValue('name', data[0].name!);
       setValue('summary', data[0].summary!);
-      getApiV1NodePermission({
+      getNodePermission({
         kb_id: kb_id!,
         id: data[0].id!,
-      }).then(res => {
-        const permissions = res.permissions!;
-        if (permissions) {
-          setValue('answerable', permissions.answerable!);
-          setValue('visitable', permissions.visitable!);
-          setValue('visible', permissions.visible!);
-        }
-        setValue(
-          'answerable_groups',
-          (res.answerable_groups || []).map((item: any) => ({
-            id: item.auth_group_id,
-            path: item.path || item.name,
-          })),
-        );
-        setValue(
-          'visitable_groups',
-          (res.visitable_groups || []).map((item: any) => ({
-            id: item.auth_group_id,
-            path: item.path || item.name,
-          })),
-        );
-        setValue(
-          'visible_groups',
-          (res.visible_groups || []).map((item: any) => ({
-            id: item.auth_group_id,
-            path: item.path || item.name,
-          })),
-        );
-      });
+      }).then(
+        res => {
+          if (seq !== loadSeq.current) return;
+          loadedKey.current = permissionEditKey(
+            res.inherit
+              ? { inherit: true }
+              : {
+                  permissions: res.permissions,
+                  visible_groups: detailIds(res.visible_groups),
+                  visitable_groups: detailIds(res.visitable_groups),
+                  answerable_groups: detailIds(res.answerable_groups),
+                },
+          );
+          setInheritInfo(res);
+          setValue('mode', res.inherit ? 'inherit' : 'custom');
+          const permissions = res.permissions;
+          if (permissions) {
+            setValue('answerable', permissions.answerable || null);
+            setValue('visitable', permissions.visitable || null);
+            setValue('visible', permissions.visible || null);
+          }
+          const toOptions = (list?: DomainNodeGroupDetail[]) =>
+            (list || []).map(item => ({
+              id: item.auth_group_id,
+              name: item.name,
+              path: item.name,
+            })) as GroupOption[];
+          setValue('answerable_groups', toOptions(res.answerable_groups));
+          setValue('visitable_groups', toOptions(res.visitable_groups));
+          setValue('visible_groups', toOptions(res.visible_groups));
+          // the two scopes are kept the same unless they already differ
+          setValue(
+            'syncAnswer',
+            permissions?.answerable === permissions?.visitable &&
+              sameGroups(
+                res.answerable_groups || [],
+                res.visitable_groups || [],
+              ),
+          );
+          setPermState('ready');
+        },
+        () => {
+          // the request client already showed the error
+          if (seq === loadSeq.current) setPermState('failed');
+        },
+      );
     }
-  }, [open, data, isBusiness]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, data, partialSupported]);
+
+  // inheriting: the permissions of the folders it then follows
+  const sourcesKey = sources.join(',');
+  useEffect(() => {
+    if (!open || watchMode !== 'inherit') return;
+    const seq = loadSeq.current;
+    setPreview(null);
+    setPreviewFailed(false);
+    Promise.all(
+      sources.slice(0, MAX_PREVIEW_SOURCES).map(source =>
+        source
+          ? getNodePermission({ kb_id: kb_id!, id: source }).then(perm => ({
+              source,
+              perm,
+            }))
+          : Promise.resolve({ source, perm: null }),
+      ),
+    ).then(
+      list => {
+        if (seq === loadSeq.current) setPreview(list);
+      },
+      () => {
+        if (seq === loadSeq.current) setPreviewFailed(true);
+      },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, watchMode, sourcesKey]);
+
+  // the selected groups with their full path and bots, once the list is in
+  useEffect(() => {
+    if (!userGroups.length) return;
+    const byId = new Map(userGroups.map(g => [g.id, g]));
+    for (const key of [
+      'answerable_groups',
+      'visitable_groups',
+      'visible_groups',
+    ] as const) {
+      const current = watch(key);
+      if (current.some(g => byId.has(g.id) && !g.bots)) {
+        setValue(
+          key,
+          current.map(g => byId.get(g.id) || g),
+        );
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userGroups, inheritInfo]);
 
   useEffect(() => {
     if (!open) {
+      loadSeq.current++;
       reset();
+      setInheritInfo(null);
+      setPermState('loading');
+      loadedKey.current = '';
+      setPreview(null);
+      setPreviewFailed(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useEffect(() => {
@@ -253,9 +434,83 @@ const DocPropertiesModal = ({
     };
   }, []);
 
+  const levelRadios = (
+    name: 'answerable' | 'visitable' | 'visible',
+    disabled = false,
+  ) => (
+    <Controller
+      name={name}
+      control={control}
+      render={({ field }) => (
+        <RadioGroup row {...field} value={field.value || ''} sx={{ gap: 2 }}>
+          {PER_OPTIONS.map(option => (
+            <FormControlLabel
+              key={option.value}
+              value={option.value}
+              control={<Radio size='small' />}
+              label={option.label}
+              disabled={
+                disabled ||
+                (!partialSupported &&
+                  option.value === ConstsNodeAccessPerm.NodeAccessPermPartial)
+              }
+            />
+          ))}
+        </RadioGroup>
+      )}
+    />
+  );
+
+  const groupPicker = (
+    name: 'answerable_groups' | 'visitable_groups' | 'visible_groups',
+    placeholder: string,
+  ) => (
+    <FormItem label=' '>
+      <Controller
+        name={name}
+        control={control}
+        render={({ field }) => (
+          <Autocomplete
+            {...field}
+            fullWidth
+            multiple
+            options={userGroups}
+            getOptionLabel={option => option.path || option.name || ''}
+            renderOption={(props, option) => (
+              <li {...props} key={option.id}>
+                {option.path || option.name}
+                {(option.bots || []).length > 0 && (
+                  <Box
+                    component='span'
+                    sx={{ ml: 1, fontSize: 12, color: 'warning.main' }}
+                  >
+                    含机器人
+                  </Box>
+                )}
+              </li>
+            )}
+            onChange={(_, value) => {
+              field.onChange(value);
+            }}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+            renderInput={params => (
+              <TextField
+                {...params}
+                placeholder={placeholder}
+                helperText={
+                  field.value.length === 0 ? '不选用户组表示谁都不能' : ''
+                }
+              />
+            )}
+          />
+        )}
+      />
+    </FormItem>
+  );
+
   return (
     <Modal
-      title={isBatch ? '批量设置权限' : '文档属性'}
+      title={isBatch ? '批量设置权限' : isFolder ? '文件夹权限' : '文档属性'}
       open={open}
       onCancel={() => {
         sseClientRef.current?.unsubscribe();
@@ -264,6 +519,7 @@ const DocPropertiesModal = ({
       width={700}
       okButtonProps={{
         loading: loading,
+        disabled: permState !== 'ready',
       }}
       onOk={onSubmit}
     >
@@ -275,13 +531,9 @@ const DocPropertiesModal = ({
               component={'span'}
               sx={{ fontWeight: 700, color: 'primary.main', px: 0.5 }}
             >
-              {
-                data.filter(
-                  item => item.type === DomainNodeType.NodeTypeDocument,
-                ).length
-              }
+              {data.length}
             </Box>
-            个文档，设置权限
+            个文档或文件夹，设置权限
           </Box>
           <Card
             sx={{
@@ -300,7 +552,12 @@ const DocPropertiesModal = ({
       )}
 
       <Form labelWidth={100} gap={3}>
-        {!isBatch && (
+        {isFolder && (
+          <FormItem label='文件夹'>
+            <StyledText>{data?.[0]?.name}</StyledText>
+          </FormItem>
+        )}
+        {!isBatch && !isFolder && (
           <>
             <FormItem label='文档名称' required>
               <Controller
@@ -339,157 +596,149 @@ const DocPropertiesModal = ({
             </FormItem>
           </>
         )}
-        <FormItem label='可被问答' sx={{ mt: isBatch ? 2 : 0 }}>
-          <Controller
-            name='answerable'
-            control={control}
-            render={({ field }) => (
-              <RadioGroup row {...field} sx={{ gap: 2 }}>
-                {PER_OPTIONS.map(option => (
-                  <FormControlLabel
-                    key={option.value}
-                    value={option.value}
-                    control={<Radio size='small' />}
-                    label={option.label}
-                    disabled={
-                      !isBusiness &&
-                      option.value ===
-                        ConstsNodeAccessPerm.NodeAccessPermPartial
-                    }
-                  />
-                ))}
-              </RadioGroup>
-            )}
-          />
-        </FormItem>
-        {watchAnswerable === ConstsNodeAccessPerm.NodeAccessPermPartial && (
-          <FormItem label=' '>
-            <Controller
-              name='answerable_groups'
-              control={control}
-              render={({ field }) => (
-                <Autocomplete
-                  {...field}
-                  fullWidth
-                  multiple
-                  options={userGroups}
-                  getOptionLabel={option => option.path!}
-                  onChange={(_, value) => {
-                    field.onChange(value);
-                  }}
-                  isOptionEqualToValue={(option, value) =>
-                    option.id === value.id
-                  }
-                  renderInput={params => (
-                    <TextField {...params} placeholder='可被问答的用户组' />
-                  )}
-                />
-              )}
-            />
+        {permState === 'loading' && (
+          <FormItem label='权限' sx={{ mt: isBatch ? 2 : 0 }}>
+            <StyledText sx={{ fontSize: 14 }}>正在加载当前权限…</StyledText>
           </FormItem>
         )}
-
-        <FormItem label='可被访问'>
-          <Controller
-            name='visitable'
-            control={control}
-            render={({ field }) => (
-              <RadioGroup row {...field} sx={{ gap: 2 }}>
-                {PER_OPTIONS.map(option => (
-                  <FormControlLabel
-                    key={option.value}
-                    value={option.value}
-                    control={<Radio size='small' />}
-                    label={option.label}
-                    disabled={
-                      !isBusiness &&
-                      option.value ===
-                        ConstsNodeAccessPerm.NodeAccessPermPartial
-                    }
-                  />
-                ))}
-              </RadioGroup>
+        {permState === 'failed' && (
+          <Alert severity='error'>
+            当前权限加载失败，暂不能保存，请关闭后重试
+          </Alert>
+        )}
+        {permState === 'ready' && (
+          <>
+            <FormItem label='权限来源' sx={{ mt: isBatch ? 2 : 0 }}>
+              <Controller
+                name='mode'
+                control={control}
+                render={({ field }) => (
+                  <RadioGroup row {...field} sx={{ gap: 2 }}>
+                    <FormControlLabel
+                      value='inherit'
+                      control={<Radio size='small' />}
+                      label='继承上级文件夹'
+                    />
+                    <FormControlLabel
+                      value='custom'
+                      control={<Radio size='small' />}
+                      label='自定义'
+                    />
+                  </RadioGroup>
+                )}
+              />
+            </FormItem>
+            {watchMode === 'inherit' && (
+              <FormItem label=' '>
+                <Stack gap={0.5} sx={{ fontSize: 14 }}>
+                  <StyledText sx={{ fontSize: 14 }}>
+                    {isBatch
+                      ? '保存后各自跟随上级文件夹的权限，上级权限改变时自动更新；在顶层时为完全开放。继承后将得到：'
+                      : '保存后跟随上级文件夹的权限，上级权限改变时自动更新。继承后将得到：'}
+                  </StyledText>
+                  {previewFailed ? (
+                    <Alert severity='error'>
+                      上级文件夹的权限加载失败，无法显示继承后的权限
+                    </Alert>
+                  ) : !preview ? (
+                    <StyledText sx={{ fontSize: 14 }}>
+                      正在加载上级文件夹的权限…
+                    </StyledText>
+                  ) : (
+                    preview.map(item => (
+                      <StyledText key={item.source} sx={{ fontSize: 14 }}>
+                        {item.source
+                          ? `“${item.perm?.name || '上级文件夹'}”`
+                          : '顶层'}
+                        ：{permissionSummaryText(item.perm)}
+                      </StyledText>
+                    ))
+                  )}
+                  {sources.length > MAX_PREVIEW_SOURCES && (
+                    <StyledText sx={{ fontSize: 14 }}>
+                      等共 {sources.length} 个上级文件夹
+                    </StyledText>
+                  )}
+                </Stack>
+              </FormItem>
             )}
-          />
-        </FormItem>
-        {watchVisitable === ConstsNodeAccessPerm.NodeAccessPermPartial && (
-          <FormItem label=' '>
-            <Controller
-              name='visitable_groups'
-              control={control}
-              render={({ field }) => (
-                <Autocomplete
-                  {...field}
-                  fullWidth
-                  multiple
-                  options={userGroups}
-                  getOptionLabel={option => option.path!}
-                  onChange={(_, value) => {
-                    field.onChange(value);
-                  }}
-                  isOptionEqualToValue={(option, value) =>
-                    option.id === value.id
-                  }
-                  renderInput={params => (
-                    <TextField {...params} placeholder='可被访问的用户组' />
+
+            {custom && (
+              <>
+                <FormItem label='导航内可见'>{levelRadios('visible')}</FormItem>
+                {watchVisible === ConstsNodeAccessPerm.NodeAccessPermPartial &&
+                  groupPicker('visible_groups', '导航内可见的用户组')}
+
+                <FormItem label='可被访问'>{levelRadios('visitable')}</FormItem>
+                {watchVisitable ===
+                  ConstsNodeAccessPerm.NodeAccessPermPartial &&
+                  groupPicker('visitable_groups', '可被访问的用户组')}
+
+                <FormItem label='可被问答'>
+                  <Controller
+                    name='syncAnswer'
+                    control={control}
+                    render={({ field }) => (
+                      <FormControlLabel
+                        control={
+                          <Checkbox
+                            size='small'
+                            checked={field.value}
+                            onChange={(_, checked) => field.onChange(checked)}
+                          />
+                        }
+                        label='与可被访问相同'
+                      />
+                    )}
+                  />
+                </FormItem>
+                {!watchSyncAnswer && (
+                  <>
+                    <FormItem label=' '>{levelRadios('answerable')}</FormItem>
+                    {watchAnswerable ===
+                      ConstsNodeAccessPerm.NodeAccessPermPartial &&
+                      groupPicker('answerable_groups', '可被问答的用户组')}
+                  </>
+                )}
+              </>
+            )}
+
+            {hasFolder && (
+              <FormItem label=' '>
+                <Controller
+                  name='applyToChildren'
+                  control={control}
+                  render={({ field }) => (
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          size='small'
+                          checked={field.value}
+                          onChange={(_, checked) => field.onChange(checked)}
+                        />
+                      }
+                      label='同时应用到所有子文档和子文件夹（它们改为继承）'
+                    />
                   )}
                 />
-              )}
-            />
-          </FormItem>
-        )}
-
-        <FormItem label='导航内可见'>
-          <Controller
-            name='visible'
-            control={control}
-            render={({ field }) => (
-              <RadioGroup row {...field} sx={{ gap: 2 }}>
-                {PER_OPTIONS.map(option => (
-                  <FormControlLabel
-                    key={option.value}
-                    value={option.value}
-                    control={<Radio size='small' />}
-                    label={option.label}
-                    disabled={
-                      !isBusiness &&
-                      option.value ===
-                        ConstsNodeAccessPerm.NodeAccessPermPartial
-                    }
-                  />
-                ))}
-              </RadioGroup>
+              </FormItem>
             )}
-          />
-        </FormItem>
-        {watchVisible === ConstsNodeAccessPerm.NodeAccessPermPartial && (
-          <FormItem label=' '>
-            <Controller
-              name='visible_groups'
-              control={control}
-              render={({ field }) => (
-                <Autocomplete
-                  {...field}
-                  fullWidth
-                  multiple
-                  options={userGroups}
-                  getOptionLabel={option => option.path!}
-                  onChange={(_, value) => {
-                    field.onChange(value);
-                  }}
-                  isOptionEqualToValue={(option, value) =>
-                    option.id === value.id
-                  }
-                  renderInput={params => (
-                    <TextField {...params} placeholder='导航内可见的用户组' />
-                  )}
-                />
-              )}
-            />
-          </FormItem>
+
+            {(answerWarning || botWarning || restricted) && (
+              <Stack gap={1}>
+                {answerWarning && (
+                  <Alert severity='warning'>{ANSWER_WIDER_WARNING}</Alert>
+                )}
+                {botWarning && <Alert severity='warning'>{botWarning}</Alert>}
+                {restricted && (
+                  <Alert severity='info'>{ATTACHMENT_WARNING}</Alert>
+                )}
+              </Stack>
+            )}
+          </>
         )}
 
-        {!isBatch && (
+        {!isBatch && !isFolder && (
           <FormItem label='内容摘要' sx={{ alignItems: 'flex-start' }}>
             <Controller
               name='summary'

@@ -1,3 +1,4 @@
+import { isFeatureImplemented } from '@/constant/version';
 import { ConstsUserKBPermission } from '@/request/types';
 import {
   IconNeirongguanli,
@@ -93,6 +94,18 @@ export const MENUS = [
 export const PERSONAL_PAGES = [
   { label: '我的 MCP 密钥', value: '/mcp-keys', feature: 'mcpToken' as const },
 ];
+
+/**
+ * the personal pages shown in the sidebar: implemented ones, and the MCP
+ * token page only while the backend's MCP service is on (mcpEnabled: GET
+ * /api/v1/mcp_token/service; false until known)
+ */
+export const shownPersonalPages = (mcpEnabled: boolean) =>
+  PERSONAL_PAGES.filter(
+    it =>
+      isFeatureImplemented(it.feature) &&
+      (it.feature !== 'mcpToken' || mcpEnabled),
+  );
 
 export const isPersonalPath = (pathname: string) =>
   PERSONAL_PAGES.some(it => pathname.startsWith(it.value));

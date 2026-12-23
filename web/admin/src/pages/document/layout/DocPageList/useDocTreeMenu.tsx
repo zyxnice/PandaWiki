@@ -72,6 +72,12 @@ export function useDocTreeMenu(
               onClick: () => handleUrl(item, k),
             })),
           },
+          // the folder's permissions (documents inside can inherit them)
+          {
+            label: '权限设置',
+            key: 'properties',
+            onClick: () => handleProperties(item),
+          },
         );
       }
 

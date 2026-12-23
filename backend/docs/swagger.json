@@ -8,6 +8,339 @@
     },
     "basePath": "/",
     "paths": {
+        "/api/pro/v1/auth/group/create": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "创建手工用户组。需要知识库完全控制权限；上级必须是本知识库的手工用户组，成员必须是本知识库的访客身份。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "创建用户组",
+                "parameters": [
+                    {
+                        "description": "group",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.AuthGroupCreateReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.AuthGroupCreateResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/auth/group/delete": {
+            "delete": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "删除没有子用户组的手工用户组，同时删除它的文档授权；返回原来授权给它的文档数。需要知识库完全控制权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "删除用户组",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.AuthGroupDeleteResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/auth/group/detail": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "用户组、上级、子用户组和授权给它的文档数。需要文档管理权限；只有完全控制权限才返回成员详情，其他人只看到数量。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "用户组详情",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.AuthGroupDetailResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/auth/group/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "本知识库的用户组，按树的顺序；path 为从顶层到该组的名称。需要文档管理权限；只有完全控制权限才返回成员 ID。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "用户组列表",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "name": "per_page",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.AuthGroupListResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/auth/group/move": {
+            "patch": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "把手工用户组移到 parent_id 下（0 为顶层），放在 prev_id 之后或 next_id 之前。成员会获得新上级组的全部授权。不能移到自己或子用户组下，不能移到同步来的用户组下。需要知识库完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "移动用户组",
+                "parameters": [
+                    {
+                        "description": "move",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.AuthGroupMoveReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/auth/group/tree": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "本知识库的用户组树。需要文档管理权限；只有完全控制权限才返回成员 ID。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "用户组树",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.AuthGroupTreeResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/auth/group/update": {
+            "patch": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "修改手工用户组的名称和成员。成员用 add_auth_ids / remove_auth_ids 增减（并发修改不会丢成员），或用 auth_ids 整体替换。同步来的用户组只读。需要知识库完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "更新用户组",
+                "parameters": [
+                    {
+                        "description": "group",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.AuthGroupUpdateReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/pro/v1/node/release/detail": {
             "get": {
                 "security": [
@@ -370,6 +703,7 @@
                             "SourceTypeOpenAIAPI",
                             "SourceTypeMcpServer"
                         ],
+                        "description": "SourceType: github (settings and members) or wecom (members; the\nWeCom settings come from the environment)",
                         "name": "source_type",
                         "in": "query",
                         "required": true
@@ -2113,6 +2447,43 @@
                 }
             }
         },
+        "/api/v1/mcp_token/service": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Whether the document MCP endpoint (POST /api/mcp on the admin console domain) is enabled, and its path. Any signed-in admin-console account.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_token"
+                ],
+                "summary": "MCP service status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.MCPServiceStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/model": {
             "put": {
                 "description": "update model",
@@ -2603,7 +2974,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "Create Node",
+                "description": "Create Node. A copy (copy_from) that would let more people see, open or\nask about it than the original answers code 40010 with the impact\n(domain.NodeACLImpact) and creates nothing; send it again with confirm_widen\nset to the impact's token to create it.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2711,7 +3082,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "Batch Move Node",
+                "description": "Batch Move Node. Permissions follow like /api/v1/node/move; a move that\nwidens access answers code 40010 with the impact unless confirm_widen is\nthe impact's token.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3209,7 +3580,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "Move Node",
+                "description": "Move Node. When the parent changes, the node (if it inherits) and the\nnodes below it that inherit take the new parent's permissions. A move that\nlets more people see, open or ask about documents answers code 40010 with\nthe impact (domain.NodeACLImpact) and changes nothing; send it again with\nconfirm_widen set to the impact's token to apply it (refused again with the\nnew impact if the widening is no longer the same).",
                 "consumes": [
                     "application/json"
                 ],
@@ -3248,7 +3619,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "Move node (and all its descendants if folder) to a different nav",
+                "description": "Move node (and all its descendants if folder) to a different nav. A moved\nnode whose parent stays behind goes to the top level (open, if it inherits).\nA move that widens access answers code 40010 like /api/v1/node/move.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3287,7 +3658,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "文档授权信息获取",
+                "description": "文档授权信息获取：当前生效的档位和用户组，以及是否继承、继承自哪个文件夹",
                 "consumes": [
                     "application/json"
                 ],
@@ -3342,7 +3713,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "文档授权信息更新",
+                "description": "设置文档和文件夹的权限（继承上级或自定义）。三项档位和用户组在一个事务里写入，\n继承它们的下级同时更新。档位只能是 open、partial、closed；partial 不选用户组表示谁都不能。\n访问范围会变大时返回 code 40010 和影响（domain.NodeACLImpact），不做修改；把影响里的 token\n放进 confirm_widen 重发才执行。放大的范围和确认时不一致（例如期间文件夹里新增了文档）会再次返回 40010。\n只缩小范围的修改不受单次 2000 个的上限限制。",
                 "consumes": [
                     "application/json"
                 ],
@@ -6734,6 +7105,10 @@
                 "kb_id"
             ],
             "properties": {
+                "confirm_widen": {
+                    "description": "ConfirmWiden: see MoveNodeReq.ConfirmWiden",
+                    "type": "string"
+                },
                 "ids": {
                     "type": "array",
                     "items": {
@@ -7460,10 +7835,18 @@
                 "type"
             ],
             "properties": {
+                "confirm_widen": {
+                    "description": "ConfirmWiden: a copy whose permissions (its parent folder's) let more\npeople in than the original's answers code 40010 with the impact and\ncreates nothing; see MoveNodeReq.ConfirmWiden",
+                    "type": "string"
+                },
                 "content": {
                     "type": "string"
                 },
                 "content_type": {
+                    "type": "string"
+                },
+                "copy_from": {
+                    "description": "CopyFrom: id of the node this one is a copy of (same knowledge base).\nA copy of a node that keeps its own permissions gets the same ones;\notherwise (and without CopyFrom) the new node takes its parent\nfolder's permissions (open at the top level) and follows them.",
                     "type": "string"
                 },
                 "emoji": {
@@ -7973,6 +8356,19 @@
                 }
             }
         },
+        "domain.MCPServiceStatus": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "Enabled: MCP_ENABLED (default true); when false POST /api/mcp answers\n404 and the console hides \"我的 MCP 密钥\"",
+                    "type": "boolean"
+                },
+                "path": {
+                    "description": "Path: where the endpoint is served on the admin console domain\n(\"/api/mcp\")",
+                    "type": "string"
+                }
+            }
+        },
         "domain.MCPTokenCreateReq": {
             "type": "object",
             "required": [
@@ -8315,6 +8711,10 @@
                 "kb_id"
             ],
             "properties": {
+                "confirm_widen": {
+                    "description": "ConfirmWiden: a move that lets more people see, open or ask about\ndocuments answers code 40010 with the impact (NodeACLImpact) and\nwrites nothing; send it again with the impact's token here to apply\nit. If the widening differs by then, it is refused again with the\nnew impact.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -10387,6 +10787,319 @@
                 }
             }
         },
+        "v1.AuthGroupCreateReq": {
+            "type": "object",
+            "required": [
+                "kb_id",
+                "name"
+            ],
+            "properties": {
+                "ids": {
+                    "description": "IDs: the direct members, visitor identities (auths.id) of the\nknowledge base, at most domain.MaxAuthGroupMembers",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: 1 to 100 characters",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "parent_id": {
+                    "description": "ParentID: a manual (not synced) group of the knowledge base; empty or 0\nfor a top-level group",
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.AuthGroupCreateResp": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.AuthGroupDeleteResp": {
+            "type": "object",
+            "properties": {
+                "node_count": {
+                    "description": "NodeCount: documents and folders that had a grant to the group (the\ngrants are deleted with it)",
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.AuthGroupDetailResp": {
+            "type": "object",
+            "properties": {
+                "auth_ids": {
+                    "description": "AuthIDs: the direct members; only for callers with full control of\nthe knowledge base (others get null)",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "auths": {
+                    "description": "Auths: the direct members; only for callers with full control of the\nknowledge base (others get the count only)",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_chaitin_panda-wiki_api_auth_v1.AuthItem"
+                    }
+                },
+                "bots": {
+                    "description": "Bots: the bot, widget and API identities (their source types) among\nthe members of the group and of its sub-groups. Whoever can use one of\nthem gets what the group may read or ask about.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/consts.SourceType"
+                    }
+                },
+                "children": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/v1.AuthGroupListItem"
+                    }
+                },
+                "count": {
+                    "description": "Count: number of direct members",
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "node_count": {
+                    "description": "NodeCount: documents and folders with a grant to this group",
+                    "type": "integer"
+                },
+                "parent": {
+                    "$ref": "#/definitions/v1.AuthGroupListItem"
+                },
+                "parent_id": {
+                    "type": "integer"
+                },
+                "path": {
+                    "description": "Path: names from the top-level group down to this one, joined by \"/\"",
+                    "type": "string"
+                },
+                "position": {
+                    "type": "number"
+                },
+                "source_type": {
+                    "$ref": "#/definitions/consts.SourceType"
+                },
+                "sync_id": {
+                    "description": "SyncID: id in the synced organization; empty for a manual group",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.AuthGroupListItem": {
+            "type": "object",
+            "properties": {
+                "auth_ids": {
+                    "description": "AuthIDs: the direct members; only for callers with full control of\nthe knowledge base (others get null)",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "bots": {
+                    "description": "Bots: the bot, widget and API identities (their source types) among\nthe members of the group and of its sub-groups. Whoever can use one of\nthem gets what the group may read or ask about.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/consts.SourceType"
+                    }
+                },
+                "count": {
+                    "description": "Count: number of direct members",
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parent_id": {
+                    "type": "integer"
+                },
+                "path": {
+                    "description": "Path: names from the top-level group down to this one, joined by \"/\"",
+                    "type": "string"
+                },
+                "position": {
+                    "type": "number"
+                },
+                "source_type": {
+                    "$ref": "#/definitions/consts.SourceType"
+                },
+                "sync_id": {
+                    "description": "SyncID: id in the synced organization; empty for a manual group",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.AuthGroupListResp": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/v1.AuthGroupListItem"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.AuthGroupMoveReq": {
+            "type": "object",
+            "required": [
+                "id",
+                "kb_id"
+            ],
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "next_id": {
+                    "type": "integer"
+                },
+                "parent_id": {
+                    "type": "integer"
+                },
+                "prev_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.AuthGroupTreeItem": {
+            "type": "object",
+            "properties": {
+                "auth_ids": {
+                    "description": "AuthIDs: the direct members; only for callers with full control of\nthe knowledge base (others get null)",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "bots": {
+                    "description": "Bots: the bot, widget and API identities (their source types) among\nthe members of the group and of its sub-groups. Whoever can use one of\nthem gets what the group may read or ask about.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/consts.SourceType"
+                    }
+                },
+                "children": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/v1.AuthGroupTreeItem"
+                    }
+                },
+                "count": {
+                    "description": "Count: number of direct members",
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "level": {
+                    "description": "Level: depth, 0 for a top-level group",
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parent_id": {
+                    "type": "integer"
+                },
+                "path": {
+                    "description": "Path: names from the top-level group down to this one, joined by \"/\"",
+                    "type": "string"
+                },
+                "position": {
+                    "type": "number"
+                },
+                "source_type": {
+                    "$ref": "#/definitions/consts.SourceType"
+                },
+                "sync_id": {
+                    "description": "SyncID: id in the synced organization; empty for a manual group",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.AuthGroupTreeResp": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/v1.AuthGroupTreeItem"
+                    }
+                }
+            }
+        },
+        "v1.AuthGroupUpdateReq": {
+            "type": "object",
+            "required": [
+                "id",
+                "kb_id"
+            ],
+            "properties": {
+                "add_auth_ids": {
+                    "description": "AddAuthIDs: members to add (already members are skipped)",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "auth_ids": {
+                    "description": "AuthIDs: the new full member list; null keeps the members",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: unchanged when empty",
+                    "type": "string",
+                    "maxLength": 100
+                },
+                "remove_auth_ids": {
+                    "description": "RemoveAuthIDs: members to remove (non-members are skipped)",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
         "v1.AuthLoginSimpleReq": {
             "type": "object",
             "required": [
@@ -10917,6 +11630,10 @@
                 "nav_id"
             ],
             "properties": {
+                "confirm_widen": {
+                    "description": "ConfirmWiden: see domain.MoveNodeReq.ConfirmWiden (a moved node whose\nparent stays behind goes to the top level)",
+                    "type": "string"
+                },
                 "ids": {
                     "type": "array",
                     "minItems": 1,
@@ -10940,23 +11657,41 @@
             ],
             "properties": {
                 "answerable_groups": {
-                    "description": "可被问答",
+                    "description": "groups granted for the partial levels (only groups of the knowledge\nbase; none or omitted = nobody); ignored for open and closed",
                     "type": "array",
                     "items": {
                         "type": "integer"
                     }
                 },
+                "apply_to_children": {
+                    "description": "ApplyToChildren: every document and folder below the given folders is\nset to inherit (also the ones that had their own permissions)",
+                    "type": "boolean"
+                },
+                "confirm_widen": {
+                    "description": "ConfirmWiden: an edit that lets more people see, open or ask about\nsome documents answers code 40010 with the impact\n(domain.NodeACLImpact) and writes nothing; send it again with the\nimpact's token here to apply it. If the widening differs by then\n(e.g. documents were added to the folder), it is refused again with\nthe new impact.",
+                    "type": "string"
+                },
                 "ids": {
                     "type": "array",
+                    "minItems": 1,
                     "items": {
                         "type": "string"
                     }
+                },
+                "inherit": {
+                    "description": "Inherit: take the parent folder's permissions (open at the top\nlevel) and follow them; Permissions and the groups are then ignored",
+                    "type": "boolean"
                 },
                 "kb_id": {
                     "type": "string"
                 },
                 "permissions": {
-                    "$ref": "#/definitions/domain.NodePermissions"
+                    "description": "Permissions: the nodes' own levels, each open, partial or closed\n(required unless Inherit)",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodePermissions"
+                        }
+                    ]
                 },
                 "visible_groups": {
                     "description": "导航内可见",
@@ -10975,7 +11710,13 @@
             }
         },
         "v1.NodePermissionEditResp": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+                "changed": {
+                    "description": "Changed: documents and folders whose permissions changed",
+                    "type": "integer"
+                }
+            }
         },
         "v1.NodePermissionResp": {
             "type": "object",
@@ -10988,6 +11729,26 @@
                     }
                 },
                 "id": {
+                    "type": "string"
+                },
+                "inherit": {
+                    "description": "Inherit: the node takes its parent folder's permissions (the values\nabove are the result); false: it keeps its own",
+                    "type": "boolean"
+                },
+                "inherit_from": {
+                    "description": "InheritFrom: the folder the permissions come from when Inherit; nil\nwhen they come from the top level (open)",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.NodePermissionSource"
+                        }
+                    ]
+                },
+                "name": {
+                    "description": "Name of the document or folder; the permission dialog shows it as the\nfolder a child inheriting from it follows",
+                    "type": "string"
+                },
+                "parent_id": {
+                    "description": "ParentID is its folder, \"\" = the top level",
                     "type": "string"
                 },
                 "permissions": {
@@ -11006,6 +11767,17 @@
                     "items": {
                         "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail"
                     }
+                }
+            }
+        },
+        "v1.NodePermissionSource": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
                 }
             }
         },

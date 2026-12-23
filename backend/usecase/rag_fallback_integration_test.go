@@ -105,8 +105,10 @@ func TestIntegrationRAGFallbackWhenQueueFails(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Delete(&domain.AuthGroup{}, group.ID).Error })
 	groups := []int{int(group.ID)}
-	if err := nodes.NodePermissionsEdit(ctx, v1.NodePermissionEditReq{KbId: kb, IDs: []string{locked},
-		Permissions: &domain.NodePermissions{Answerable: consts.NodeAccessPermPartial}, AnswerableGroups: &groups}); err != nil {
+	if _, err := nodes.NodePermissionsEdit(ctx, v1.NodePermissionEditReq{KbId: kb, IDs: []string{locked},
+		// visible / visitable stay as seeded (empty: closed)
+		Permissions:      &domain.NodePermissions{Visible: consts.NodeAccessPermClosed, Visitable: consts.NodeAccessPermClosed, Answerable: consts.NodeAccessPermPartial},
+		AnswerableGroups: &groups}); err != nil {
 		t.Fatalf("permissions: %v", err)
 	}
 	if g, ok := fake.groups[lockedDoc]; !ok || !slices.Equal(g, groups) {

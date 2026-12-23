@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 )
 
@@ -34,6 +35,32 @@ func (r *NodeRepository) GetNodeBriefs(ctx context.Context, kbID string, ids []s
 	}
 	for _, n := range rows {
 		out[n.ID] = n
+	}
+	return out, nil
+}
+
+// GetNodeGroupedPerms returns, for the nodes ids of kbID, the permissions
+// (visible, visitable, answerable) that name at least one user group of
+// kbID. A partial permission without any lets nobody in. Nodes without a
+// group are missing from the map.
+func (r *NodeRepository) GetNodeGroupedPerms(ctx context.Context, kbID string, ids []string) (map[string]map[consts.NodePermName]bool, error) {
+	out := map[string]map[consts.NodePermName]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []domain.NodeAuthGroup
+	if err := r.db.WithContext(ctx).Model(&domain.NodeAuthGroup{}).
+		Distinct("node_auth_groups.node_id", "node_auth_groups.perm").
+		Joins(nodeGroupSameKBJoin).
+		Where("nodes.kb_id = ? AND node_auth_groups.node_id IN ?", kbID, ids).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, g := range rows {
+		if out[g.NodeID] == nil {
+			out[g.NodeID] = map[consts.NodePermName]bool{}
+		}
+		out[g.NodeID][g.Perm] = true
 	}
 	return out, nil
 }

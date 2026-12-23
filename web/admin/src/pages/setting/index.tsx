@@ -118,7 +118,7 @@ const Setting = () => {
         {activeTab === 'feedback' && <CardFeedback kb={kb} />}
         {activeTab === 'robot' && <CardRobot kb={kb} url={url} />}
         {activeTab === 'portal-website' && <CardWeb kb={kb} refresh={getKb} />}
-        {activeTab === 'mcp' && <CardMCP kb={kb} />}
+        {activeTab === 'mcp' && <CardMCP />}
       </Card>
     </Box>
   );

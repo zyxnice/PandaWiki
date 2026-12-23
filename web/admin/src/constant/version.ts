@@ -300,11 +300,22 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'adminPermissionControl',
   // 访客用户组（手工组的增删改、层级、成员）和文档、目录的访问权限
   'visitorPermissionControl',
+  // AI 问答的敏感词（提问和回答），不过滤搜索、评论和文档
+  'sensitiveContentFilter',
+  // 智能问答和智能摘要的提示词
+  'customAIPrompt',
+  // 近 7、30、90 天的统计和文档浏览量
+  'trafficAnalysis',
   // 我的 MCP 密钥（后端总开关 MCP_ENABLED 关闭时入口仍会隐藏）
   'mcpToken',
   // 文档贡献：前台提交、后台审核（每个知识库的开关默认关闭）
   'contribute',
-  // 'authGroupSync'：企业微信部门同步上线时再加入
+  // 文档评论审核：开关、待审状态、通过和拒绝
+  'commentAudit',
+  // 文档反馈（读者对文档提的意见，不是 AI 回答的评价）
+  'documentFeedback',
+  // 企业微信部门自动同步为访客用户组
+  'authGroupSync',
 ];
 
 /**
@@ -312,11 +323,18 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
  * - mcpToken：侧边栏个人区域的“我的 MCP 密钥”。入口另外跟随后端总开关
  *   （GET /api/v1/mcp_token/service 的 enabled）：关闭时隐藏；页面 /mcp-keys
  *   本身一直可以打开。
- * - authGroupSync：用户组页的“同步组织架构”。部门同步实现前隐藏。
+ * - commentAudit：反馈设置里的“评论审核”和评论列表的状态、通过、拒绝。
+ * - documentFeedback：反馈设置里的“文档反馈”开关和反馈页的“文档反馈”。
+ * - authGroupSync：认证设置里的“企业微信部门”（部门同步为访客用户组）。
  * - contribute：设置里的“文档贡献”开关和“贡献”页。商业版从专业版起提供，但不在
  *   上面的版本功能表里，所以也放在这里。
  */
-export type ForkFeature = 'mcpToken' | 'authGroupSync' | 'contribute';
+export type ForkFeature =
+  | 'mcpToken'
+  | 'authGroupSync'
+  | 'commentAudit'
+  | 'documentFeedback'
+  | 'contribute';
 
 export const isFeatureImplemented = (
   key: keyof VersionInfo['features'] | ForkFeature,
@@ -324,7 +342,7 @@ export const isFeatureImplemented = (
 
 /**
  * 获取功能特性值。本仓库已实现的功能（IMPLEMENTED_FEATURES）在任何版本都视为
- * “支持”。
+ * “支持”；分基础、高级两档的视为“高级配置”。
  */
 export function getFeatureValue<K extends keyof VersionInfo['features']>(
   edition: ConstsLicenseEdition,
@@ -336,6 +354,9 @@ export function getFeatureValue<K extends keyof VersionInfo['features']>(
   ).features[key];
   if (isFeatureImplemented(key) && value === FeatureStatus.NOT_SUPPORTED) {
     return FeatureStatus.SUPPORTED as VersionInfo['features'][K];
+  }
+  if (isFeatureImplemented(key) && value === FeatureStatus.BASIC) {
+    return FeatureStatus.ADVANCED as VersionInfo['features'][K];
   }
   return value;
 }

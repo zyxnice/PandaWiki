@@ -29,7 +29,9 @@ import {
   codexConfig,
   grantableMCPPerms,
   mcpEndpointURL,
+  mcpServiceState,
   mcpTokenEnvCommand,
+  mcpTokenEnvCommandWindows,
   MCP_TOKEN_DAYS,
   MCP_TOKEN_ENV,
   MCP_TOKEN_DEFAULT_DAYS,
@@ -211,7 +213,8 @@ const ClientSetup = ({ url }: { url: string }) => (
           里，不要写进命令行或配置文件；示例命令都不包含密钥本身。
         </Hint>
       </Box>
-      <Step title='1. 在终端里设置密钥（macOS / Linux）'>
+      <Step title='1. 设置密钥'>
+        <Box sx={{ fontSize: 14 }}>macOS / Linux 终端</Box>
         <CodeBlock text={mcpTokenEnvCommand()} />
         <Hint>
           运行后粘贴密钥并回车：输入不会显示，也不会留在 shell
@@ -219,18 +222,32 @@ const ClientSetup = ({ url }: { url: string }) => (
           {MCP_TOKEN_ENV}=… 写进 ~/.zshrc 等启动文件，并确保该文件只有自己可读。
           之后在这个终端里启动 Claude Code 或 Codex。
         </Hint>
+        <Box sx={{ fontSize: 14 }}>Windows PowerShell</Box>
+        <CodeBlock text={mcpTokenEnvCommandWindows()} />
+        <Hint>
+          运行后粘贴密钥并回车：输入显示为一串
+          *，不会留在命令历史里。如果只出现一个
+          *，说明没有粘贴成功，请改用鼠标右键粘贴。密钥保存为当前 Windows
+          用户的环境变量，长期有效；已经打开的终端和编辑器读不到，请全部关闭后重新打开，再启动
+          Claude Code 或 Codex。
+        </Hint>
       </Step>
       <Step title='2. Claude Code'>
         <CodeBlock text={claudeCodeCommand(url)} />
         <Hint>
-          命令里的 {`\${${MCP_TOKEN_ENV}}`} 原样保存，由 Claude Code
+          macOS、Linux 和 Windows PowerShell 用同一条命令（Windows 的命令提示符
+          CMD 不认单引号，不要在 CMD 里运行）。命令里的 {`\${${MCP_TOKEN_ENV}}`}{' '}
+          原样保存，由 Claude Code
           启动时从环境变量读取。也可以只给某个项目使用：把下面的内容保存为项目根目录的
           .mcp.json。
         </Hint>
         <CodeBlock text={claudeCodeProjectFile(url)} />
       </Step>
       <Step title='3. Codex'>
-        <Hint>把下面的内容加到 ~/.codex/config.toml：</Hint>
+        <Hint>
+          把下面的内容加到 ~/.codex/config.toml（Windows 是
+          %USERPROFILE%\.codex\config.toml）：
+        </Hint>
         <CodeBlock text={codexConfig(url)} />
       </Step>
       <Hint>
@@ -257,13 +274,18 @@ const McpKeys = () => {
   // members and system administrators
   const managesKB = isAdmin || kbDetail?.perm === 'full_control';
 
-  // the MCP service switch; null until known
-  const [service, setService] = useState<MCPServiceStatus | null>(null);
-  useEffect(() => {
+  // the MCP service switch: undefined while it is read, null when it could
+  // not be read (which is said, and is not the same as off)
+  const [service, setService] = useState<MCPServiceStatus | null>();
+  const serviceState =
+    service === undefined ? 'loading' : mcpServiceState(service);
+  const loadService = () => {
+    setService(undefined);
     getMCPServiceStatus()
-      .then(res => setService(res))
+      .then(res => setService(res ?? null))
       .catch(() => setService(null));
-  }, []);
+  };
+  useEffect(loadService, []);
   const endpoint = mcpEndpointURL(
     window.location.origin,
     service?.path || '/api/mcp',
@@ -382,9 +404,25 @@ const McpKeys = () => {
 
   return (
     <Stack gap={2} sx={{ pb: 2 }}>
-      {service && !service.enabled && (
+      {serviceState === 'off' && (
         <Alert severity='warning'>
-          MCP 服务目前已关闭（MCP_ENABLED=false），密钥暂时无法使用。
+          MCP
+          服务目前已关闭（MCP_ENABLED=false），密钥暂时无法使用；服务开启后，本页才显示客户端配置方法。
+        </Alert>
+      )}
+      {serviceState === 'failed' && (
+        <Alert severity='error'>
+          <Stack direction={'row'} flexWrap={'wrap'} columnGap={1}>
+            没有读到 MCP
+            服务状态，不代表服务已关闭。读到服务已开启后，本页才显示客户端配置方法。
+            <Button
+              size='small'
+              sx={{ p: 0, minWidth: 0 }}
+              onClick={loadService}
+            >
+              重新读取
+            </Button>
+          </Stack>
         </Alert>
       )}
       <Card>
@@ -444,7 +482,7 @@ const McpKeys = () => {
         </Card>
       )}
 
-      {service?.enabled && <ClientSetup url={endpoint} />}
+      {serviceState === 'on' && <ClientSetup url={endpoint} />}
 
       <Modal
         title='创建 MCP 密钥'
@@ -564,8 +602,9 @@ const McpKeys = () => {
               {formatTime(created.expires_at)}。
               <br />
               使用方法：把密钥设为环境变量 {MCP_TOKEN_ENV}，再按本页「接入
-              Claude Code /
-              Codex」配置客户端；不要把密钥直接写进命令或配置文件。
+              Claude Code / Codex」配置客户端
+              {serviceState !== 'on' && '（读到服务已开启后才显示）'}
+              ；不要把密钥直接写进命令或配置文件。
             </Box>
           </Stack>
         )}

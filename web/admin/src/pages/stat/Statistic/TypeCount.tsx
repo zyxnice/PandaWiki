@@ -3,16 +3,17 @@ import { getApiV1StatCount } from '@/request/Stat';
 import BlueCard from '@/assets/images/blueCard.png';
 import PurpleCard from '@/assets/images/purpleCard.png';
 import Card from '@/components/Card';
-import { useAppSelector } from '@/store';
 import { addOpacityToColor } from '@/utils';
-import { Box, Stack } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { Alert, Box, Stack } from '@mui/material';
 import { ActiveTab } from '.';
 import { V1StatCountResp } from '@/request/types';
+import { useStat } from './useStat';
 
 const TypeCount = ({ tab }: { tab: ActiveTab }) => {
-  const { kb_id = '' } = useAppSelector(state => state.config);
-  const [data, setData] = useState<V1StatCountResp | null>(null);
+  const { data } = useStat<V1StatCountResp & { truncated?: boolean }>(
+    tab,
+    getApiV1StatCount,
+  );
 
   const list = [
     {
@@ -41,15 +42,8 @@ const TypeCount = ({ tab }: { tab: ActiveTab }) => {
     },
   ];
 
-  useEffect(() => {
-    if (!kb_id) return;
-    getApiV1StatCount({ kb_id, day: tab }).then(res => {
-      setData(res);
-    });
-  }, [tab, kb_id]);
-
   return (
-    <Stack direction={'row'} alignItems={'stretch'} gap={2}>
+    <Stack direction={'row'} alignItems={'stretch'} gap={2} flexWrap='wrap'>
       {list.map(it => (
         <Card
           key={it.value}
@@ -95,6 +89,12 @@ const TypeCount = ({ tab }: { tab: ActiveTab }) => {
           ></Box>
         </Card>
       ))}
+      {data?.truncated && (
+        <Alert severity='warning' sx={{ width: '100%' }}>
+          近 24
+          小时的访问记录太多，这个页面只统计了其中最新的一部分，实际数量更多。
+        </Alert>
+      )}
     </Stack>
   );
 };

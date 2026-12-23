@@ -32,7 +32,7 @@ func TestIntegrationStatHourBoundaries(t *testing.T) {
 	for _, zone := range zones {
 		// 11:00 local time in the zone; the window under test is [10:00, 11:00).
 		h := time.Date(2026, 3, 10, 11, 0, 0, 0, zone)
-		kbID := uuid.NewString()
+		kbID, otherKB := uuid.NewString(), uuid.NewString()
 		web := &domain.App{ID: uuid.NewString(), KBID: kbID, Name: "web", Type: domain.AppTypeWeb}
 		must(t, e.db.WithContext(ctx).Create(web).Error)
 		n := func(name string) string { return e.id(zone.String() + "-" + name) }
@@ -51,6 +51,9 @@ func TestIntegrationStatHourBoundaries(t *testing.T) {
 			must(t, stats.CreateStatPage(ctx, &domain.StatPage{KBID: kbID, NodeID: r.node, SessionID: fmt.Sprint(i), Scene: domain.StatPageSceneNodeDetail,
 				IP: fmt.Sprintf("10.1.1.%d", i), BrowserName: r.node, BrowserOS: r.node, RefererHost: r.node, CreatedAt: r.at}))
 			must(t, convs.CreateConversation(ctx, &domain.Conversation{ID: uuid.NewString(), Nonce: "n", KBID: kbID, AppID: web.ID, Subject: r.node, CreatedAt: r.at}))
+			must(t, e.db.WithContext(ctx).Create(&domain.Node{ID: r.node, KBID: kbID, Name: r.node, Type: domain.NodeTypeDocument, CreatedAt: h, UpdatedAt: h, EditTime: h}).Error)
+			// reported by another knowledge base: never a view of this document
+			must(t, stats.CreateStatPage(ctx, &domain.StatPage{KBID: otherKB, NodeID: r.node, Scene: domain.StatPageSceneNodeDetail, CreatedAt: r.at}))
 		}
 		_, _ = e.cache.HIncrBy(ctx, "geo:"+kbID+":"+h.Add(-time.Hour).Format("2006-01-02-15"), "杭州", 3).Result()
 		inLastHour := map[string]int64{n("first"): 1, n("last"): 1}
@@ -94,11 +97,36 @@ func TestIntegrationStatHourBoundaries(t *testing.T) {
 					t.Fatalf("%s: yesterday PV[%s] = %d, want %d", label, r.node, pv[r.node], want)
 				}
 			}
-			if ns := mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(ctx, n("y-first"))); ns.PV != 1 {
-				t.Fatalf("%s: node stats y-first = %d, want 1", label, ns.PV)
+			// page views of today; yesterday's are in node_stats already
+			for _, r := range rows {
+				want := int64(1)
+				if r.node == n("y-before") || r.node == n("y-first") {
+					want = 0
+				}
+				if ns := mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(ctx, kbID, r.node)); ns.PV != want {
+					t.Fatalf("%s: node stats %s = %d, want %d", label, r.node, ns.PV, want)
+				}
 			}
-			if ns := mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(ctx, n("y-before"))); ns.PV != 0 {
-				t.Fatalf("%s: node stats y-before = %d, want 0", label, ns.PV)
+			if ns := mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(ctx, uuid.NewString(), n("first"))); ns.PV != 0 {
+				t.Fatalf("%s: visits of another knowledge base are counted: %d", label, ns.PV)
+			}
+
+			// the visits kept one by one: from the first instant of the
+			// 24th whole hour before the current one
+			recent := mustRet[*domain.StatRecent](t)(stats.SumRecentVisits(ctx, kbID))
+			if recent.PageVisitCount != 5 || recent.IPCount != 5 || recent.SessionCount != 5 || recent.Truncated {
+				t.Fatalf("%s: recent visits %+v, want 5", label, recent)
+			}
+			for _, m := range []map[string]int64{recent.Pages, recent.RefererHosts, recent.Browsers, recent.OS} {
+				if len(m) != 5 || m[n("y-first")] != 1 || m[n("y-before")] != 0 {
+					t.Fatalf("%s: recent visits by name %v", label, m)
+				}
+			}
+			if c := mustRet[int64](t)(convs.GetConversationCount(ctx, kbID)); c != 5 {
+				t.Fatalf("%s: recent conversations %d, want 5", label, c)
+			}
+			if d := mustRet[[]domain.ConversationDistribution](t)(convs.GetConversationDistribution(ctx, kbID)); len(d) != 1 || d[0].Count != 5 {
+				t.Fatalf("%s: recent conversations by app %+v, want 5", label, d)
 			}
 
 			// Per-minute buckets of the last hour (created_at >= now-1h).
@@ -142,8 +170,8 @@ func TestIntegrationStatHourBoundaries(t *testing.T) {
 			t.Fatalf("%s: %d old hour rows left, want 1", zone, left)
 		}
 
-		for _, m := range []any{&domain.StatPage{}, &domain.Conversation{}, &domain.StatPageHour{}, &domain.App{}} {
-			must(t, e.db.WithContext(ctx).Where("kb_id = ?", kbID).Delete(m).Error)
+		for _, m := range []any{&domain.StatPage{}, &domain.Conversation{}, &domain.StatPageHour{}, &domain.App{}, &domain.Node{}} {
+			must(t, e.db.WithContext(ctx).Where("kb_id IN ?", []string{kbID, otherKB}).Delete(m).Error)
 		}
 	}
 }

@@ -50,13 +50,16 @@ func (r *NodeRepository) createNode(ctx context.Context, req *domain.CreateNodeR
 				return err
 			}
 		}
-		if req.ParentID != "" || req.CopyFrom != "" {
-			// the parent cannot be deleted or moved, nor the permissions the
-			// new node takes changed, between their read and the insert
-			// (lock order: knowledge base, then nodes)
-			if err := lockNodeTreeTx(tx, req.KBID); err != nil {
-				return err
-			}
+		// Always the tree lock first (lock order: knowledge base, then
+		// nodes). The parent cannot be deleted or moved, nor the
+		// permissions the new node takes changed, between their read and
+		// the insert. Also at the top level: when the positions there are
+		// used up, the create renumbers every top-level node from the order
+		// it read, which must not undo a move committed meanwhile nor lock
+		// those rows against a release or a permission change in another
+		// order.
+		if err := lockNodeTreeTx(tx, req.KBID); err != nil {
+			return err
 		}
 		// check count
 		var count int64
@@ -1402,6 +1405,14 @@ func (r *NodeRepository) TraverseNodesByCursor(ctx context.Context, callback fun
 func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId string, nodeIDs []string) ([]string, error) {
 	releaseIDs := make([]string, 0)
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Take the tree lock first, like moves and permission changes. They
+		// update document rows in an order of their own (a moved node,
+		// then what inherits from it); a release locking its rows in id
+		// order without this lock could hold one of them and wait for
+		// another, a deadlock that fails one of the two.
+		if err := lockNodeTreeTx(tx, kbID); err != nil {
+			return err
+		}
 		// update node status to published and return node ids
 		var updatedNodes []*domain.Node
 		if err := tx.Model(&domain.Node{}).

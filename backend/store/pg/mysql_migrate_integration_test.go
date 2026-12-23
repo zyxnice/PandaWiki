@@ -231,9 +231,10 @@ func TestMySQLUnreachableFailsFast(t *testing.T) {
 }
 
 // Rolling back the image: a binary built before migration 4 (draft
-// snapshots), 6 (permission inheritance) or 7 (contribution reviews) still
-// starts on a database a newer one migrated. Tables and versions it does not know are left alone
-// and not verified.
+// snapshots), 6 (permission inheritance), 7 (contribution reviews) or 10
+// (department synchronization) still starts on a database a newer one
+// migrated. Tables and versions it does not know are left alone and not
+// verified.
 func TestIntegrationMySQLOlderImageStartsOnNewerSchema(t *testing.T) {
 	raw, dbName := itMySQLDSN(t)
 	ctx := context.Background()
@@ -247,7 +248,7 @@ func TestIntegrationMySQLOlderImageStartsOnNewerSchema(t *testing.T) {
 	for _, c := range []struct {
 		before int
 		table  string
-	}{{4, "node_draft_snapshots"}, {6, "node_acl_inherits"}, {7, "contribute_reviews"}} {
+	}{{4, "node_draft_snapshots"}, {6, "node_acl_inherits"}, {7, "contribute_reviews"}, {10, "wecom_dept_syncs"}} {
 		var older []mysqlMigration
 		for _, m := range all {
 			if m.version < c.before || m.version >= 100 {

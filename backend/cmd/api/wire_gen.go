@@ -156,9 +156,17 @@ func createApp() (*App, error) {
 	contributeRepo := pg2.NewContributeRepo(db, nodeRepository, logger)
 	contributeUsecase := usecase.NewContributeUsecase(contributeRepo, nodeRepository, nodeUsecase, shareAccessUsecase, logger)
 	contributeHandler := v1.NewContributeHandler(echo, baseHandler, logger, authMiddleware, contributeUsecase)
+	qaSettingUsecase := usecase.NewQASettingUsecase(knowledgeBaseRepository, blockWordRepo, promptRepo, logger)
+	qaSettingHandler := v1.NewQASettingHandler(echo, baseHandler, logger, authMiddleware, qaSettingUsecase)
+	wecomDeptSyncRepo := pg2.NewWecomDeptSyncRepo(db, logger)
+	wecomDeptSyncUsecase := usecase.NewWecomDeptSyncUsecase(wecomDeptSyncRepo, cacheCache, wecomAuthUsecase, nodeUsecase, logger)
+	authGroupSyncHandler := v1.NewAuthGroupSyncHandler(echo, baseHandler, logger, authMiddleware, wecomDeptSyncUsecase)
 	mcpAuditRepo := pg2.NewMCPAuditRepo(db, logger)
 	mcpDocUsecase := usecase.NewMCPDocUsecase(nodeRepository, nodeUsecase, navRepository, mcpAuditRepo, cacheCache, logger)
 	mcpHandler := mcp.NewHandler(echo, configConfig, authMiddleware, mcpDocUsecase, cacheCache, logger)
+	documentFeedbackRepository := pg2.NewDocumentFeedbackRepository(db, logger)
+	documentFeedbackUsecase := usecase.NewDocumentFeedbackUsecase(documentFeedbackRepository, nodeRepository, authRepo, ipAddressRepo, shareAccessUsecase, logger)
+	docFeedbackHandler := v1.NewDocFeedbackHandler(echo, baseHandler, logger, authMiddleware, documentFeedbackUsecase)
 	apiHandlers := &v1.APIHandlers{
 		UserHandler:          userHandler,
 		KnowledgeBaseHandler: knowledgeBaseHandler,
@@ -177,7 +185,10 @@ func createApp() (*App, error) {
 		MCPTokenHandler:      mcpTokenHandler,
 		AuthGroupHandler:     authGroupHandler,
 		ContributeHandler:    contributeHandler,
+		QASettingHandler:     qaSettingHandler,
+		AuthGroupSyncHandler: authGroupSyncHandler,
 		MCPHandler:           mcpHandler,
+		DocFeedbackHandler:   docFeedbackHandler,
 	}
 	shareNodeHandler := share.NewShareNodeHandler(baseHandler, echo, nodeUsecase, logger)
 	shareNavHandler := share.NewShareNavHandler(baseHandler, echo, navUsecase, logger)
@@ -199,6 +210,7 @@ func createApp() (*App, error) {
 	shareCommonHandler := share.NewShareCommonHandler(echo, baseHandler, logger, fileUsecase, appUsecase)
 	shareWecomAuthHandler := share.NewShareWecomAuthHandler(echo, baseHandler, logger, wecomAuthUsecase, configConfig)
 	shareContributeHandler := share.NewShareContributeHandler(echo, baseHandler, logger, contributeUsecase, appUsecase, cacheCache)
+	shareDocFeedbackHandler := share.NewShareDocFeedbackHandler(echo, baseHandler, logger, documentFeedbackUsecase, appUsecase, cacheCache)
 	shareHandler := &share.ShareHandler{
 		ShareNodeHandler:         shareNodeHandler,
 		ShareNavHandler:          shareNavHandler,
@@ -215,6 +227,7 @@ func createApp() (*App, error) {
 		ShareCommonHandler:       shareCommonHandler,
 		ShareWecomAuthHandler:    shareWecomAuthHandler,
 		ShareContributeHandler:   shareContributeHandler,
+		ShareDocFeedbackHandler:  shareDocFeedbackHandler,
 	}
 	mcpRepository := pg2.NewMCPRepository(db, logger)
 	client, err := telemetry.NewClient(logger, knowledgeBaseRepository, modelUsecase, userUsecase, nodeRepository, conversationRepository, mcpRepository, configConfig)

@@ -27,7 +27,10 @@ type APIHandlers struct {
 	MCPTokenHandler      *MCPTokenHandler
 	AuthGroupHandler     *AuthGroupHandler
 	ContributeHandler    *ContributeHandler
+	QASettingHandler     *QASettingHandler
+	AuthGroupSyncHandler *AuthGroupSyncHandler
 	MCPHandler           *mcp.Handler
+	DocFeedbackHandler   *DocFeedbackHandler
 }
 
 var ProviderSet = wire.NewSet(
@@ -52,7 +55,10 @@ var ProviderSet = wire.NewSet(
 	NewMCPTokenHandler,
 	NewAuthGroupHandler,
 	NewContributeHandler,
+	NewQASettingHandler,
+	NewAuthGroupSyncHandler,
 	mcp.NewHandler,
+	NewDocFeedbackHandler,
 
 	wire.Struct(new(APIHandlers), "*"),
 )

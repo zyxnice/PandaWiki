@@ -271,3 +271,38 @@ func TestIntegrationMCPAuditLogs(t *testing.T) {
 		t.Fatalf("left %d rows, want the 2 recent ones", left)
 	}
 }
+
+func TestIntegrationMCPNodeGroupedPerms(t *testing.T) {
+	g := newGroupFixture(t)
+	dev := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "dev-"+uuid.NewString()[:8], 0, nil)).ID
+	other := newTreeKB(t, g.db)
+	foreignGroup := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, other, "x-"+uuid.NewString()[:8], 0, nil)).ID
+
+	a := g.create(t, "", domain.NodeTypeDocument, "")
+	b := g.create(t, "", domain.NodeTypeDocument, "")
+	foreign := g.mcpNode(t, other, "", "", domain.NodeTypeDocument, "x", "", 0)
+	// a: visible partial without a group, visitable partial for dev
+	_ = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{a}, ACL: domain.NodeACL{
+		Permissions: domain.NodePermissions{Visible: pPartial, Visitable: pPartial, Answerable: pClosed},
+		Groups:      map[consts.NodePermName][]int{consts.NodePermNameVisitable: {int(dev)}}}}))
+	_ = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{b}, ACL: aclOf(pClosed)}))
+	// a grant of b to a group of another knowledge base does not count, nor
+	// grants of a node of another knowledge base
+	must(t, g.db.Create(&domain.NodeAuthGroup{NodeID: b, AuthGroupID: int(foreignGroup), Perm: consts.NodePermNameAnswerable, CreatedAt: time.Now()}).Error)
+	must(t, g.db.Create(&domain.NodeAuthGroup{NodeID: foreign, AuthGroupID: int(foreignGroup), Perm: consts.NodePermNameVisible, CreatedAt: time.Now()}).Error)
+	t.Cleanup(func() { g.db.Where("auth_group_id = ?", foreignGroup).Delete(&domain.NodeAuthGroup{}) })
+
+	got, err := g.repo.GetNodeGroupedPerms(g.ctx, g.kb, []string{a, b, foreign, "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[a]) != 1 || !got[a][consts.NodePermNameVisitable] {
+		t.Fatalf("grouped: %v", got)
+	}
+	if got, err := g.repo.GetNodeGroupedPerms(g.ctx, other, []string{foreign}); err != nil || len(got[foreign]) != 1 {
+		t.Fatalf("in its own knowledge base: %v %v", got, err)
+	}
+	if got, err := g.repo.GetNodeGroupedPerms(g.ctx, g.kb, nil); err != nil || len(got) != 0 {
+		t.Fatalf("no ids: %v %v", got, err)
+	}
+}

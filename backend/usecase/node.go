@@ -44,6 +44,8 @@ type NodeUsecase struct {
 	rAGService   rag.RAGService
 	modelUsecase *ModelUsecase
 	fallback     ragFallback
+	views        statShare[int64] // see pageViews
+	viewSlots    chan struct{}
 }
 
 func NewNodeUsecase(
@@ -78,6 +80,7 @@ func NewNodeUsecase(
 		s3Client:     s3Client,
 		modelUsecase: modelUsecase,
 		fallback:     ragFallback{nodeRepo: nodeRepo, kbRepo: kbRepo, rag: ragService, logger: logger.WithModule("usecase.node")},
+		viewSlots:    make(chan struct{}, nodeViewSlots),
 	}
 }
 
@@ -129,11 +132,7 @@ func (u *NodeUsecase) GetNodeByKBID(ctx context.Context, id, kbId, format string
 		node.PublisherAccount = nodeRelease.PublisherAccount
 	}
 
-	nodeStat, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, node.ID)
-	if err != nil {
-		return nil, err
-	}
-	node.PV = nodeStat.PV
+	node.PV = u.pageViews(ctx, kbId, node.ID)
 	// of the stored draft, before any format conversion below
 	node.Version = domain.NodeDraftVersion(node.Name, node.Content, node.Meta.ContentType)
 
@@ -315,11 +314,7 @@ func (u *NodeUsecase) fillShareNodeDetail(ctx context.Context, kbID, nodeId, for
 		}
 
 		if webApp.Settings.StatsSetting.PVEnable {
-			nodeStat, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, nodeId)
-			if err != nil {
-				return err
-			}
-			node.PV = nodeStat.PV
+			node.PV = u.pageViews(ctx, kbID, nodeId)
 		}
 	}
 
@@ -335,13 +330,53 @@ func (u *NodeUsecase) fillShareNodeDetail(ctx context.Context, kbID, nodeId, for
 	return nil
 }
 
+const (
+	nodeViewsAge  = time.Minute
+	nodeViewSlots = 2 // documents counted at the same time in this process
+	// nodeViewsLimit: a count is given up after this long
+	nodeViewsLimit = 10 * time.Second
+)
+
+// nodeViewsWait is how long opening a document waits for its page views (a
+// variable for the tests).
+var nodeViewsWait = 500 * time.Millisecond
+
+// pageViews returns the page views of a document of kbID. Counting reads
+// today's visits of the document, so a popular one is not counted every
+// time it is opened: its readers share one count, up to nodeViewsAge old.
+// The document opens without the number (0) when it cannot be counted
+// within nodeViewsWait; a slow count goes on for the readers to come.
+func (u *NodeUsecase) pageViews(ctx context.Context, kbID, nodeID string) int64 {
+	views, _ := u.views.getSoon(ctx, nodeViewsWait, nodeViewsLimit, u.viewSlots, kbID+"/"+nodeID, nodeViewsAge, func(ctx context.Context) (int64, error) {
+		start := time.Now()
+		stats, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, kbID, nodeID)
+		// here, not below: once per count, not per reader
+		if took := time.Since(start); err != nil {
+			u.logger.Error("count page views failed", log.Error(err), log.String("node_id", nodeID), log.Any("took", took.String()))
+			return 0, err
+		} else if took > nodeViewsWait {
+			u.logger.Warn("counting page views is slow, the document was opened without them", log.String("node_id", nodeID), log.Any("took", took.String()))
+		}
+		return stats.PV, nil
+	})
+	return views
+}
+
 func (u *NodeUsecase) MoveNode(ctx context.Context, req *domain.MoveNodeReq) error {
+	_, err := u.MoveNodeACL(ctx, req)
+	return err
+}
+
+// MoveNodeACL moves like MoveNode and returns the permissions it
+// recomputed: ChangedIDs are the documents and folders whose permissions
+// changed (none when the parent stayed the same).
+func (u *NodeUsecase) MoveNodeACL(ctx context.Context, req *domain.MoveNodeReq) (*domain.NodeACLChange, error) {
 	change, err := u.nodeRepo.MoveNodeBetweenACL(ctx, req.ID, req.ParentID, req.PrevID, req.NextID, req.KbID, req.ConfirmWiden)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	u.syncACLChange(ctx, req.KbID, change)
-	return nil
+	return change, nil
 }
 
 // syncACLChange updates the retrieval index copy of the answerable

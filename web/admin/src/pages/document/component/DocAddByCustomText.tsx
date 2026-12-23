@@ -1,4 +1,5 @@
 import Emoji from '@/components/Emoji';
+import { isSubmitKey, useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { DomainCreateNodeReq, V1NodeDetailResp } from '@/request';
 import { postApiV1Node, putApiV1NodeDetail } from '@/request/Node';
 import { useAppSelector } from '@/store';
@@ -72,15 +73,15 @@ const DocAddByCustomText = ({
     onClose();
   };
 
-  const submit = (value: FormValues) => {
+  const submit = async (value: FormValues) => {
     if (data && onSubmitEdit) {
-      onSubmitEdit({ name: value.name, emoji: value.emoji }).then(ok => {
+      await onSubmitEdit({ name: value.name, emoji: value.emoji }).then(ok => {
         if (!ok) return;
         message.success('修改成功');
         handleClose();
       });
     } else if (data) {
-      putApiV1NodeDetail({
+      await putApiV1NodeDetail({
         id: data.id || '',
         kb_id: id,
         nav_id: data.nav_id || nav_id || '',
@@ -111,7 +112,7 @@ const DocAddByCustomText = ({
       if (parentId) {
         params.parent_id = parentId;
       }
-      postApiV1Node(params).then(({ id }) => {
+      await postApiV1Node(params).then(({ id }) => {
         message.success('创建成功');
         reset();
         handleClose();
@@ -130,6 +131,8 @@ const DocAddByCustomText = ({
       });
     }
   };
+
+  const [submitting, onOk] = useSubmitOnce(handleSubmit(submit));
 
   useEffect(() => {
     if (!open) return;
@@ -151,8 +154,11 @@ const DocAddByCustomText = ({
       open={open}
       width={600}
       okText={data ? '保存' : '创建'}
-      onCancel={handleClose}
-      onOk={handleSubmit(submit)}
+      // closed and opened again, it could be submitted a second time
+      onCancel={() => !submitting && handleClose()}
+      cancelButtonProps={{ disabled: submitting }}
+      okButtonProps={{ loading: submitting }}
+      onOk={onOk}
     >
       <Box sx={{ fontSize: 14, lineHeight: '36px' }}>{text}名称</Box>
       <Controller
@@ -166,6 +172,11 @@ const DocAddByCustomText = ({
             autoFocus
             size='small'
             placeholder={`请输入${text}名称`}
+            onKeyDown={e => {
+              if (!isSubmitKey(e)) return;
+              e.preventDefault();
+              onOk();
+            }}
             error={!!errors.name}
             helperText={errors.name?.message}
           />

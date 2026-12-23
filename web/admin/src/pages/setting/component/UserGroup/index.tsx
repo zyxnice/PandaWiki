@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { SettingCardItem } from '../Common';
 import { Modal, message } from '@ctzhian/ui';
 import { Box } from '@mui/material';
-import { postApiProV1AuthGroupSync } from '@/request/pro/AuthOrg';
 import {
   GithubComChaitinPandaWikiProApiAuthV1AuthItem,
   ConstsSourceType,
@@ -15,6 +14,7 @@ import {
   patchApiProV1AuthGroupMove,
   deleteApiProV1AuthGroupDelete,
 } from '@/request/pro/AuthGroup';
+import DeptSync from './DeptSync';
 import GroupTree from './GroupTree';
 import { isFeatureImplemented } from '@/constant/version';
 import { getAuthGroupBrief } from '@/request/authGroup';
@@ -34,10 +34,22 @@ const findGroup = (list: GroupNode[], id: number): GroupNode | undefined => {
 const findParentId = (list: GroupNode[], id: number) =>
   findGroup(list, id)?.parent_id;
 
+const boxSx = {
+  border: '1px dashed',
+  borderColor: 'divider',
+  borderRadius: '10px',
+  p: 1,
+  maxHeight: 400,
+  overflow: 'auto',
+};
+
 interface UserGroupProps {
   enabled: string;
   memberList: GithubComChaitinPandaWikiProApiAuthV1AuthItem[];
+  /** the login chosen in the form, maybe not saved yet */
   sourceType: ConstsSourceType;
+  /** WeCom login is saved and on: what the department sync needs */
+  wecomSaved: boolean;
   getAuth: () => void;
 }
 
@@ -45,6 +57,7 @@ const UserGroup = ({
   enabled,
   memberList,
   sourceType,
+  wecomSaved,
   getAuth,
 }: UserGroupProps) => {
   const { kb_id } = useAppSelector(state => state.config);
@@ -52,7 +65,6 @@ const UserGroup = ({
   const [userGroupModalType, setUserGroupModalType] = useState<'add' | 'edit'>(
     'add',
   );
-  const [syncLoading, setSyncLoading] = useState(false);
   const [userGroupModalData, setUserGroupModalData] =
     useState<GithubComChaitinPandaWikiProApiAuthV1AuthGroupTreeItem>();
   const [userGroupTree, setUserGroupTree] = useState<
@@ -134,76 +146,19 @@ const UserGroup = ({
     }).finally(getUserGroup);
   };
 
-  const handleSync = () => {
-    Modal.confirm({
-      title: '同步组织架构和成员',
-      content: '确定要同步组织架构和成员吗？',
-      onOk: async () => {
-        setSyncLoading(true);
-        await postApiProV1AuthGroupSync({
-          kb_id,
-          source_type: sourceType as 'dingtalk',
-        })
-          .then(() => {
-            message.success('同步成功');
-            getUserGroup();
-            getAuth();
-          })
-          .finally(() => {
-            setSyncLoading(false);
-          });
-      },
-    });
-  };
+  const syncedGroups = userGroupTree.filter(it => it.sync_id);
+  const canSync =
+    isFeatureImplemented('authGroupSync') &&
+    sourceType === ConstsSourceType.SourceTypeWeCom;
 
   return (
-    <SettingCardItem title='用户组'>
-      <Box
-        sx={{
-          border: '1px dashed',
-          borderColor: 'divider',
-          borderRadius: '10px',
-          p: 1,
-          maxHeight: 400,
-          overflow: 'auto',
-        }}
-      >
-        <GroupTree
-          data={userGroupTree.filter(it => !it.sync_id)}
-          onMove={handleMove}
-          onDelete={onDeleteUserGroup}
-          onClickMembers={item => {
-            setUserGroupModalData({
-              id: item.id,
-              name: item.name,
-              auth_ids: item.auth_ids,
-              sync_id: item.sync_id,
-            });
-            setUserGroupModalOpen(true);
-            setUserGroupModalType('edit');
-          }}
-          onEdit={(item, type) => {
-            setUserGroupModalData({
-              id: item.id,
-              name: item.name,
-              auth_ids: item.auth_ids,
-              sync_id: item.sync_id,
-            });
-            setUserGroupModalOpen(true);
-            setUserGroupModalType(type);
-          }}
-        />
-        {/* organization sync is not implemented yet: synced groups (none
-            until then) are listed read-only, without the sync button */}
-        {(isFeatureImplemented('authGroupSync') ||
-          userGroupTree.some(it => it.sync_id)) && (
+    <>
+      <SettingCardItem title='用户组'>
+        <Box sx={boxSx}>
           <GroupTree
-            data={userGroupTree.filter(it => it.sync_id)}
-            sync
-            onSync={
-              isFeatureImplemented('authGroupSync') ? handleSync : undefined
-            }
-            sourceType={sourceType}
+            data={userGroupTree.filter(it => !it.sync_id)}
+            onMove={handleMove}
+            onDelete={onDeleteUserGroup}
             onClickMembers={item => {
               setUserGroupModalData({
                 id: item.id,
@@ -211,10 +166,45 @@ const UserGroup = ({
                 auth_ids: item.auth_ids,
                 sync_id: item.sync_id,
               });
+              setUserGroupModalOpen(true);
+              setUserGroupModalType('edit');
+            }}
+            onEdit={(item, type) => {
+              setUserGroupModalData({
+                id: item.id,
+                name: item.name,
+                auth_ids: item.auth_ids,
+                sync_id: item.sync_id,
+              });
+              setUserGroupModalOpen(true);
+              setUserGroupModalType(type);
             }}
           />
-        )}
-      </Box>
+        </Box>
+      </SettingCardItem>
+      {/* synced groups are read-only: WeCom decides their names, levels and
+          members */}
+      {(canSync || syncedGroups.length > 0) && (
+        <SettingCardItem title='企业微信部门'>
+          {canSync && (
+            <DeptSync
+              // asks again once the login was saved, or the switch would
+              // stay off limits until the page is loaded again
+              key={`${kb_id}-${wecomSaved}`}
+              kb_id={kb_id}
+              onChanged={() => {
+                getUserGroup();
+                getAuth();
+              }}
+            />
+          )}
+          {syncedGroups.length > 0 && (
+            <Box sx={boxSx}>
+              <GroupTree data={syncedGroups} sync />
+            </Box>
+          )}
+        </SettingCardItem>
+      )}
       <UserGroupModal
         open={userGroupModalOpen}
         onCancel={() => {
@@ -230,7 +220,7 @@ const UserGroup = ({
         data={userGroupModalData}
         type={userGroupModalType}
       />
-    </SettingCardItem>
+    </>
   );
 };
 

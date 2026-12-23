@@ -1363,6 +1363,68 @@ func TestIntegrationMCPServiceAccess(t *testing.T) {
 	if a, b := scope(search, inside), scope(search, root); a != "closed/完全禁止/closed/closed" || b != "open/开放/open/open" {
 		t.Errorf("search_docs access: %s, %s", a, b)
 	}
+	// partial without any user group lets nobody in, and the reads say so;
+	// with a group it is partial as it is; a partial permission other than
+	// opening counts too
+	dev := &domain.AuthGroup{Name: "mcp-access-" + uuid.NewString()[:8], KbID: A, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	env.must(env.db.Create(dev).Error)
+	t.Cleanup(func() {
+		env.db.Where("auth_group_id = ?", dev.ID).Delete(&domain.NodeAuthGroup{})
+		env.db.Delete(dev)
+	})
+	devOnly := []int{int(dev.ID)}
+	lv := func(visible, visitable, answerable consts.NodeAccessPerm) domain.NodePermissions {
+		return domain.NodePermissions{Visible: visible, Visitable: visitable, Answerable: answerable}
+	}
+	op, pa := consts.NodeAccessPermOpen, consts.NodeAccessPermPartial
+	cases := []struct {
+		name string
+		acl  domain.NodeACL
+		want map[string]any // access as returned; a missing note is nil
+	}{
+		{"nobody", domain.NodeACL{Permissions: lv(op, pa, pa)},
+			map[string]any{"scope": "partial", "scope_text": usecase.MCPPartialNobodyText, "visible": "open", "answerable": "partial",
+				"note": "可被访问、可被问答设为部分开放，但没有选择任何用户组，目前没人能访问、问答"}},
+		{"grouped", domain.NodeACL{Permissions: lv(op, pa, pa), Groups: map[consts.NodePermName][]int{
+			consts.NodePermNameVisitable: devOnly, consts.NodePermNameAnswerable: devOnly}},
+			map[string]any{"scope": "partial", "scope_text": "部分开放", "visible": "open", "answerable": "partial", "note": nil}},
+		{"visible-grouped", domain.NodeACL{Permissions: lv(pa, op, op), Groups: map[consts.NodePermName][]int{
+			consts.NodePermNameVisible: devOnly}},
+			map[string]any{"scope": "open", "scope_text": "开放", "visible": "partial", "answerable": "open", "note": nil}},
+	}
+	ids := map[string]string{}
+	for i, c := range cases {
+		ids[c.name] = env.node(A, env.navA, "", domain.NodeTypeFolder, c.name+" access", "", "", float64(10+i))
+		if _, err := env.nodes.EditNodeACL(context.Background(), pgrepo.NodeACLEdit{KBID: A, IDs: []string{ids[c.name]}, ACL: c.acl}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accessOf := func(tool string, o toolOut, id string) map[string]any {
+		t.Helper()
+		for _, it := range o.JSON["items"].([]any) {
+			if m := it.(map[string]any); m["id"] == id {
+				return m["access"].(map[string]any)
+			}
+		}
+		t.Fatalf("%s did not return %s: %s", tool, id, o.Text)
+		return nil
+	}
+	tree = env.ok(tok, "list_tree", map[string]any{})
+	search = env.ok(tok, "search_docs", map[string]any{"query": " access"})
+	for _, c := range cases {
+		for tool, o := range map[string]toolOut{"list_tree": tree, "search_docs": search} {
+			got := accessOf(tool, o, ids[c.name])
+			for k, v := range c.want {
+				if got[k] != v {
+					t.Errorf("%s, %s: access %v, want %v", tool, c.name, got, c.want)
+					break
+				}
+			}
+		}
+		if got := env.ok(tok, "read_doc", map[string]any{"doc_id": ids[c.name]}).JSON["access"].(map[string]any); got["scope_text"] != c.want["scope_text"] || got["note"] != c.want["note"] {
+			t.Errorf("read_doc, %s: access %v, want %v", c.name, got, c.want)
+		}
+	}
 	descs := map[string]string{}
 	var listed struct {
 		Tools []struct{ Name, Description string } `json:"tools"`
@@ -1387,7 +1449,7 @@ func TestIntegrationMCPServiceAccess(t *testing.T) {
 		Name: "公开的笔记", CreatedAt: now, UpdatedAt: now}).Error)
 	t.Cleanup(func() { env.db.Where("kb_id = ?", A).Delete(&domain.NodeRelease{}) })
 	moved := env.ok(tok, "move_doc", map[string]any{"doc_id": root, "parent_id": restricted})
-	if !strings.Contains(moved.str("message"), "已移动") {
+	if !strings.Contains(moved.str("message"), "1 个跟随上级目录权限的文档或目录已改用新目录的权限（不会让更多人看到）") {
 		t.Errorf("move message: %s", moved.Text)
 	}
 	if p := env.stored(root).Permissions; p != closed.Permissions || env.stored(root).ParentID != restricted {
@@ -1423,5 +1485,10 @@ func TestIntegrationMCPServiceAccess(t *testing.T) {
 	env.must(env.db.Model(&domain.MCPAuditLog{}).Where("kb_id = ? AND tool = ?", A, "move_doc").Order("id").Pluck("reason", &reasons).Error)
 	if len(reasons) != 3 || reasons[1] != domain.MCPAuditReasonAccessWiden || reasons[2] != domain.MCPAuditReasonAccessWiden {
 		t.Errorf("move audit reasons: %v", reasons)
+	}
+	// within the same folder: no permission changes, none is reported
+	again := env.ok(tok, "move_doc", map[string]any{"doc_id": root, "parent_id": restricted})
+	if m := again.str("message"); !strings.Contains(m, "已移动") || strings.Contains(m, "权限") {
+		t.Errorf("move without permission changes: %s", m)
 	}
 }

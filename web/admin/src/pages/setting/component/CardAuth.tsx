@@ -1,6 +1,5 @@
 import { AuthSetting } from '@/api/type';
 import { ConstsSourceType } from '@/request/pro/types';
-import dayjs from 'dayjs';
 import AccountCircleIcon from '@mui/icons-material/AccountCircle';
 import {
   Box,
@@ -34,6 +33,8 @@ import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
 import { useFeatureValueSupported } from '@/hooks/useVersionFeature';
 import { VersionCanUse } from '@/components/VersionMask';
 import { SettingCardItem, FormItem, SecretTextField } from './Common';
+import { MemberName, MemberTime } from './MemberCells';
+import { memberTableHeight } from '@/utils/authGroup';
 
 interface CardAuthProps {
   kb: DomainKnowledgeBaseDetail;
@@ -283,7 +284,7 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
               sx={{ width: 20, height: 20, borderRadius: '50%' }}
             />
 
-            {text}
+            <MemberName name={text} member={record} />
           </Stack>
         );
       },
@@ -291,14 +292,7 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
     {
       title: 'created_at',
       dataIndex: 'created_at',
-      render: (text: string, record) => {
-        return (
-          <Box sx={{ color: 'text.secondary' }}>
-            {dayjs(text).fromNow()}加入，
-            {dayjs(record.last_login_time).fromNow()}活跃
-          </Box>
-        );
-      },
+      render: (_: string, record) => <MemberTime member={record} />,
     },
   ];
 
@@ -1085,6 +1079,7 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
                 dataSource={memberList}
                 showHeader={false}
                 rowKey='id'
+                height={memberTableHeight(memberList.length, '400px')}
                 size='small'
                 sx={{
                   '.MuiTableContainer-root': {

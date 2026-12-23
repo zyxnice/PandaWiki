@@ -176,6 +176,9 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		if err := tx.Create(node).Error; err != nil {
 			return err
 		}
+		if err := saveDraftFilesTx(tx, req.KBID, nodeIDStr, req.Content, "", fileWriterFromCtx(ctx, userId)); err != nil {
+			return err
+		}
 		if err := replaceNodeGrantsTx(tx, []string{nodeIDStr}, func(string) domain.NodeACL { return acl }); err != nil {
 			return err
 		}
@@ -307,6 +310,9 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		if req.Content != nil && *req.Content != currentNode.Content {
 			updateMap["content"] = *req.Content
 			updateStatus = true
+			if err := saveDraftFilesTx(tx, req.KBID, req.ID, *req.Content, currentNode.Content, fileWriterFromCtx(ctx, userId)); err != nil {
+				return err
+			}
 		}
 
 		if req.NavId != nil && *req.NavId != currentNode.NavId {
@@ -430,6 +436,9 @@ func (r *NodeRepository) Delete(ctx context.Context, kbID string, ids []string) 
 			nodeDeleteCollectedHook()
 		}
 		if err := deleteNodeACLTx(tx, kbID, allIDs); err != nil {
+			return err
+		}
+		if err := deleteNodeFileRefsTx(tx, kbID, allIDs); err != nil {
 			return err
 		}
 
@@ -1428,7 +1437,7 @@ func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId st
 		if err := tx.CreateInBatches(&nodeReleases, 100).Error; err != nil {
 			return err
 		}
-		return nil
+		return saveReleaseFilesTx(tx, kbID, nodeReleases)
 	}); err != nil {
 		return nil, err
 	}

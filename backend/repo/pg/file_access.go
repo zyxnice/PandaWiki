@@ -1,0 +1,174 @@
+package pg
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/samber/lo"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/store/pg"
+)
+
+// FileAccessRepository reads what is registered about uploaded files and
+// keeps the attachment access settings. Every query is bounded and uses the
+// primary key or an index.
+type FileAccessRepository struct {
+	db     *pg.DB
+	logger *log.Logger
+}
+
+func NewFileAccessRepository(db *pg.DB, logger *log.Logger) *FileAccessRepository {
+	return &FileAccessRepository{db: db, logger: logger.WithModule("repo.pg.file_access")}
+}
+
+// RegisterUpload records that object key was just uploaded: to which
+// knowledge base ("" for none), how, and by whom.
+func (r *FileAccessRepository) RegisterUpload(ctx context.Context, key, kbID string, kind domain.FileOwnerKind, uploader string) error {
+	return insertFileOwnersTx(r.db.WithContext(ctx), []domain.FileOwner{{
+		KeyHash: domain.FileKeyHash(key), KBID: kbID, Kind: kind, Uploader: uploader, CreatedAt: time.Now(),
+	}})
+}
+
+// GetModes returns the knowledge bases whose mode is not off.
+func (r *FileAccessRepository) GetModes(ctx context.Context) (map[string]domain.FileAccessMode, error) {
+	var rows []domain.FileAccessSetting
+	if err := r.db.WithContext(ctx).Model(&domain.FileAccessSetting{}).
+		Select("kb_id, mode").
+		Where("mode <> ?", domain.FileAccessOff).
+		Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("get file access modes: %w", err)
+	}
+	modes := make(map[string]domain.FileAccessMode, len(rows))
+	for _, row := range rows {
+		modes[row.KBID] = row.Mode
+	}
+	return modes, nil
+}
+
+// SetMode switches the mode of knowledge base kbID; gorm.ErrRecordNotFound
+// when there is no such knowledge base.
+func (r *FileAccessRepository) SetMode(ctx context.Context, kbID string, mode domain.FileAccessMode, userID string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// lock the row so a deletion cannot leave a setting behind
+		var ids []string
+		if err := tx.Model(&domain.KnowledgeBase{}).
+			Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Where("id = ?", kbID).Limit(1).Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "kb_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"mode", "updated_by", "updated_at"}),
+		}).Create(&domain.FileAccessSetting{KBID: kbID, Mode: mode, UpdatedBy: userID, UpdatedAt: time.Now()}).Error
+	})
+}
+
+// GetOwnership returns who the file of object key belongs to.
+func (r *FileAccessRepository) GetOwnership(ctx context.Context, key string) (domain.FileOwnership, error) {
+	owned, err := loadFileOwnershipTx(r.db.WithContext(ctx), []string{key})
+	if err != nil {
+		return domain.FileOwnership{}, err
+	}
+	return owned[key], nil
+}
+
+// GetConsoleRights returns what admin-console account userID may do in
+// kbIDs.
+func (r *FileAccessRepository) GetConsoleRights(ctx context.Context, userID string, kbIDs []string) (domain.ConsoleRights, error) {
+	return consoleRightsTx(r.db.WithContext(ctx), userID, kbIDs)
+}
+
+// UsedBySite reports whether the settings of a site of one of kbIDs use the
+// file.
+func (r *FileAccessRepository) UsedBySite(ctx context.Context, keyHash string, kbIDs []string) (bool, error) {
+	if len(kbIDs) == 0 {
+		return false, nil
+	}
+	var ids []string
+	if err := r.db.WithContext(ctx).Model(&domain.FileRef{}).
+		Where("key_hash = ? AND ref_type = ? AND kb_id IN ?", keyHash, domain.FileRefSite, kbIDs).
+		Limit(1).Pluck("ref_id", &ids).Error; err != nil {
+		return false, fmt.Errorf("get site file refs: %w", err)
+	}
+	return len(ids) > 0, nil
+}
+
+// PublishedFileRef is a published version that uses a file.
+type PublishedFileRef struct {
+	RefID  string
+	NodeID string
+}
+
+// GetPublishedRefs returns up to limit documents of kbID whose version in
+// release releaseID uses the file, ordered by version id, after afterRefID.
+func (r *FileAccessRepository) GetPublishedRefs(ctx context.Context, kbID, releaseID, keyHash, afterRefID string, limit int) ([]PublishedFileRef, error) {
+	var refs []PublishedFileRef
+	if err := r.db.WithContext(ctx).Table("file_refs AS r").
+		Select("r.ref_id, r.node_id").
+		Joins("JOIN kb_release_node_releases k ON k.release_id = ? AND k.node_release_id = r.ref_id", releaseID).
+		Where("r.key_hash = ? AND r.ref_type = ? AND r.ref_id > ? AND r.kb_id = ?", keyHash, domain.FileRefRelease, afterRefID, kbID).
+		Order("r.ref_id").
+		Limit(limit).
+		Scan(&refs).Error; err != nil {
+		return nil, fmt.Errorf("get published file refs: %w", err)
+	}
+	return refs, nil
+}
+
+// GetCommentNodes returns up to limit documents of kbID that have a comment
+// with the file as a picture which readers of the document see (the same
+// comments as CommentRepository.GetCommentList).
+func (r *FileAccessRepository) GetCommentNodes(ctx context.Context, kbID, keyHash string, limit int) ([]string, error) {
+	query := r.db.WithContext(ctx).Table("file_refs AS r").
+		Joins("JOIN comments c ON c.id = r.ref_id AND c.kb_id = r.kb_id AND c.node_id = r.node_id").
+		Where("r.key_hash = ? AND r.ref_type = ? AND r.kb_id = ?", keyHash, domain.FileRefComment, kbID)
+	if domain.GetBaseEditionLimitation(ctx).AllowCommentAudit {
+		query = query.Where("c.status = ?", domain.CommentStatusAccepted)
+	}
+	var ids []string
+	if err := query.Order("r.ref_id").Limit(limit).Pluck("r.node_id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("get comment file refs: %w", err)
+	}
+	return ids, nil
+}
+
+// GetUnusableNodes returns up to limit documents of kbID whose draft or
+// version in release releaseID links to files the knowledge base may not
+// use, those with most such files first.
+func (r *FileAccessRepository) GetUnusableNodes(ctx context.Context, kbID, releaseID string, limit int) ([]domain.FileUnusableNode, error) {
+	nodes := make([]domain.FileUnusableNode, 0)
+	if err := r.db.WithContext(ctx).Table("file_refs AS r").
+		Select("r.node_id, COUNT(DISTINCT r.key_hash) AS files").
+		Joins("LEFT JOIN file_owners o ON o.key_hash = r.key_hash AND o.kb_id = r.kb_id").
+		Joins("LEFT JOIN kb_release_node_releases k ON k.release_id = ? AND k.node_release_id = r.ref_id", releaseID).
+		Where("r.kb_id = ? AND o.key_hash IS NULL AND (r.ref_type = ? OR (r.ref_type = ? AND k.id IS NOT NULL))",
+			kbID, domain.FileRefDraft, domain.FileRefRelease).
+		Group("r.node_id").
+		Order("files DESC, r.node_id").
+		Limit(limit).
+		Scan(&nodes).Error; err != nil {
+		return nil, fmt.Errorf("get documents with unusable files: %w", err)
+	}
+	if len(nodes) == 0 {
+		return nodes, nil
+	}
+	var names []domain.Node
+	if err := r.db.WithContext(ctx).Model(&domain.Node{}).Select("id, name").
+		Where("kb_id = ? AND id IN ?", kbID, lo.Map(nodes, func(n domain.FileUnusableNode, _ int) string { return n.NodeID })).
+		Find(&names).Error; err != nil {
+		return nil, fmt.Errorf("get document names: %w", err)
+	}
+	byID := lo.KeyBy(names, func(n domain.Node) string { return n.ID })
+	for i := range nodes {
+		nodes[i].Name = byID[nodes[i].NodeID].Name
+	}
+	return nodes, nil
+}

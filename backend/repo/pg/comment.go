@@ -3,6 +3,8 @@ package pg
 import (
 	"context"
 
+	"gorm.io/gorm"
+
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
@@ -18,12 +20,20 @@ func NewCommentRepository(db *pg.DB, logger *log.Logger) *CommentRepository {
 	return &CommentRepository{db: db, logger: logger.WithModule("repo.pg.comment")}
 }
 
-func (r *CommentRepository) CreateComment(ctx context.Context, comment *domain.Comment) error {
-	// 插入到数据库中
-	if err := r.db.WithContext(ctx).Create(comment).Error; err != nil {
-		return err
+// CreateComment saves comment. fileKeys are the pictures of it that its
+// readers may open: files the commenter uploaded (see
+// FileAccessUsecase.ClaimVisitorFiles); other links open nothing.
+func (r *CommentRepository) CreateComment(ctx context.Context, comment *domain.Comment, fileKeys ...string) error {
+	if len(fileKeys) == 0 {
+		return r.db.WithContext(ctx).Create(comment).Error
 	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 插入到数据库中
+		if err := tx.Create(comment).Error; err != nil {
+			return err
+		}
+		return insertFileRefsTx(tx, fileContent{kbID: comment.KbID, refType: domain.FileRefComment, refID: comment.ID, nodeID: comment.NodeID}, fileKeys)
+	})
 }
 
 func (r *CommentRepository) GetCommentList(ctx context.Context, kbID, nodeID string) ([]*domain.ShareCommentListItem, int64, error) {
@@ -83,11 +93,10 @@ func (r *CommentRepository) GetCommentListByKbID(ctx context.Context, req *domai
 }
 
 func (r *CommentRepository) CommentDelete(ctx context.Context, kbID string, commentIDs []string) error {
-	query := r.db.WithContext(ctx).Model(&domain.Comment{}).
-		Where("kb_id = ? AND id IN (?)", kbID, commentIDs)
-
-	if err := query.Delete(&domain.Comment{}).Error; err != nil {
-		return err
-	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("kb_id = ? AND id IN (?)", kbID, commentIDs).Delete(&domain.Comment{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("ref_type = ? AND ref_id IN ? AND kb_id = ?", domain.FileRefComment, commentIDs, kbID).Delete(&domain.FileRef{}).Error
+	})
 }

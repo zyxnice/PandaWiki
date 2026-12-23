@@ -628,6 +628,9 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 		if err := tx.Where("kb_id = ?", kbID).Delete(&domain.NodeACLInherit{}).Error; err != nil {
 			return err
 		}
+		if err := deleteKBFilesTx(tx, kbID); err != nil {
+			return err
+		}
 		if kbDeleteNodesHook != nil {
 			kbDeleteNodesHook()
 		}

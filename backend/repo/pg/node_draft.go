@@ -210,6 +210,9 @@ func (r *NodeRepository) UpdateNodeDraft(ctx context.Context, w *domain.NodeDraf
 		updates := draftWriteUpdates(cur, w.UserID, res)
 		updates["name"] = c.name
 		updates["content"] = c.content
+		if err := saveDraftFilesTx(tx, cur.KBID, cur.ID, c.content, cur.Content, fileWriterFromCtx(ctx, w.UserID)); err != nil {
+			return err
+		}
 		return tx.Model(&domain.Node{}).Where("id = ?", cur.ID).Where("kb_id = ?", cur.KBID).Updates(updates).Error
 	})
 	if err != nil {
@@ -340,6 +343,11 @@ func (r *NodeRepository) restoreDraft(ctx context.Context, req *domain.NodeDraft
 		if res.Changed {
 			updates["name"] = c.name
 			updates["content"] = c.content
+			// a restored link allows what it allowed before: whoever restores
+			// a version does not vouch for its files
+			if err := saveDraftFilesTx(tx, cur.KBID, cur.ID, c.content, cur.Content, domain.FileWriter{OwnKBOnly: true}); err != nil {
+				return err
+			}
 		}
 		if len(metaArgs) > 0 {
 			updates["meta"] = gorm.Expr(metaExpr, metaArgs...)

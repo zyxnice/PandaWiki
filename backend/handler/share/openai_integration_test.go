@@ -632,8 +632,9 @@ func TestIntegrationOpenAIClientGone(t *testing.T) {
 	started, stopped := make(chan struct{}, 1), make(chan struct{}, 1)
 	env.llm.setRespond(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		// more pieces than the event channel holds
-		for i := 0; ; i++ {
+		// more pieces than the event channel holds, but not without end when
+		// nothing stops them
+		for i, begin := 0, time.Now(); time.Since(begin) < 30*time.Second; i++ {
 			if _, err := fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"piece %d \"}}]}\n\n", i); err != nil {
 				break
 			}
@@ -687,7 +688,7 @@ func TestIntegrationOpenAIClientGone(t *testing.T) {
 	env.llm.setRespond(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		piece := strings.Repeat("x", 64<<10)
-		for r.Context().Err() == nil {
+		for begin := time.Now(); r.Context().Err() == nil && time.Since(begin) < 30*time.Second; {
 			if _, err := fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"%s\"}}]}\n\n", piece); err != nil {
 				break
 			}
@@ -695,13 +696,19 @@ func TestIntegrationOpenAIClientGone(t *testing.T) {
 		}
 		stopped <- struct{}{}
 	})
-	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
-	env.must(err)
-	defer func() { _ = conn.Close() }()
+	// post sends the head of a request and body, which may be shorter than
+	// the length it announces
+	post := func(body string, length int) net.Conn {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+		env.must(err)
+		_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nX-KB-ID: %s\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
+			completionsPath, env.k1.ID, key, length, body)
+		env.must(err)
+		return conn
+	}
 	const streamHi = `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`
-	_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nX-KB-ID: %s\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
-		completionsPath, env.k1.ID, key, len(streamHi), streamHi)
-	env.must(err)
+	conn := post(streamHi, len(streamHi))
+	defer func() { _ = conn.Close() }()
 	waitFor(t, stopped, "the end of an answer whose client reads nothing")
 	env.waitIdle()
 	env.llm.setRespond(nil)
@@ -709,13 +716,10 @@ func TestIntegrationOpenAIClientGone(t *testing.T) {
 	old := openAIBodyTimeout
 	openAIBodyTimeout = 200 * time.Millisecond
 	defer func() { openAIBodyTimeout = old }()
-	pr, pw := io.Pipe()
-	defer func() { _ = pw.Close() }()
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+completionsPath, pr)
-	req.Header.Set("X-KB-ID", env.k1.ID)
-	req.Header.Set("Authorization", "Bearer "+key)
-	go func() { _, _ = pw.Write([]byte(`{"model":`)) }()
-	resp, err := http.DefaultClient.Do(req)
+	slow := post(`{"model":`, 100)
+	defer func() { _ = slow.Close() }()
+	env.must(slow.SetReadDeadline(time.Now().Add(15 * time.Second)))
+	resp, err := http.ReadResponse(bufio.NewReader(slow), nil)
 	env.must(err)
 	b, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
@@ -728,7 +732,7 @@ func TestIntegrationOpenAIClientGone(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"content":"slow answer"}}]}`+"\n\ndata: [DONE]\n\n")
 	})
-	req, _ = http.NewRequest(http.MethodPost, srv.URL+completionsPath, strings.NewReader(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+completionsPath, strings.NewReader(streamHi))
 	req.Header.Set("X-KB-ID", env.k1.ID)
 	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err = http.DefaultClient.Do(req)

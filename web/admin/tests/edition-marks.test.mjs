@@ -127,7 +127,9 @@ test(
     // the notices of the upstream project have no setting
     hasNot('/setting?tab=robot', '版权');
     hasNot('/setting?tab=portal-website', '版权');
-    hasNot('dialog: 定制 Footer', '版权信息');
+    // the copyright of the site itself stays
+    has('dialog: 定制 Footer', '网站介绍信息', '版权信息', 'ICP 备案编号');
+    hasNot('dialog: 定制 Footer', 'PandaWiki 版权信息');
     has(
       '/setting?tab=portal-website',
       '密码认证',
@@ -144,6 +146,24 @@ test(
     );
     has('dialog: add an account', '添加新管理员');
     has('dialog: add a member of the knowledge base', '文档管理', '数据运营');
+  },
+);
+
+test(
+  'pages: the preview of the footer has the notice, as readers see it',
+  {
+    skip,
+  },
+  async () => {
+    const { footers } = await walk();
+    assert.equal(Object.keys(footers).length, 6);
+    assert.deepEqual(
+      Object.keys(footers).filter(
+        name => !footers[name].includes('本网站由 PandaWiki 提供技术支持'),
+      ),
+      [],
+      'footers without the notice',
+    );
   },
 );
 

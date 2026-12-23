@@ -58,9 +58,17 @@ const app = {
   settings: {
     title: '站点',
     btns: [],
-    web_app_custom_style: { show_brand_info: true, social_media_accounts: [] },
+    // stored by an older version that could switch the notice off
+    web_app_custom_style: {
+      show_brand_info: false as boolean | undefined,
+      social_media_accounts: [],
+    },
     footer_settings: { brand_groups: [] },
-    web_app_landing_configs: [],
+    // with a block, as a new knowledge base gets it: without one the dialogs
+    // open the settings of the navigation bar instead of their own
+    web_app_landing_configs: [
+      { type: 'banner', node_ids: [], banner_config: { title: '欢迎' } },
+    ],
     theme_and_style: {},
     web_app_comment_settings: { is_enable: true, moderation_enable: true },
     contribute_settings: on,
@@ -296,6 +304,30 @@ const walk = async () => {
     navigate('/release');
     await sleep(500);
   }
+  // the footer in the preview, whatever is stored for the notice in it
+  const footers: Record<string, string> = {};
+  const style = app.settings.web_app_custom_style;
+  for (const stored of [false, true, undefined]) {
+    style.show_brand_info = stored;
+    navigate('/setting?tab=portal-website');
+    await sleep(500);
+    await clickText('定制 Footer');
+    await sleep(500);
+    const tabs = [
+      ...document.querySelectorAll<HTMLElement>('[role=dialog] [role=tab]'),
+    ];
+    for (const [i, device] of ['computer', 'phone'].entries()) {
+      tabs[i].click();
+      await sleep(400);
+      footers[`${device}, stored: ${stored}`] = [
+        ...document.querySelectorAll<HTMLElement>(
+          '.show-content-container [data-component]',
+        ),
+      ].at(-1)!.innerText;
+    }
+    navigate('/release');
+    await sleep(500);
+  }
   navigate('/setting?tab=backend-info');
   await sleep(500);
   await clickText('添加 Wiki 站管理员');
@@ -325,6 +357,7 @@ const walk = async () => {
     pages,
     menu,
     cards: settingCards,
+    footers,
     masked: await masked(),
     implemented: {
       contribute: isFeatureImplemented('contribute'),

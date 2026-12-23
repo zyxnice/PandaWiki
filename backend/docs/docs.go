@@ -348,6 +348,197 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/pro/v1/contribute/audit": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "通过或拒绝一条待审核的贡献，只生效一次。通过只写草稿，不发布：\n新增类在 parent_id 文件夹（或 nav_id 栏目的顶层）创建草稿文档，权限按目录继承；\n修改类替换原文草稿的正文，被替换的草稿存入草稿记录。base_version 是审核人看到的草稿版本，\n草稿已不是这个版本时返回 40009（data=domain.NodeDraftConflict）；原文在提交后改过时需要\noverwrite=true 才会覆盖。拒绝可以带理由。需要知识库文档管理权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contribute"
+                ],
+                "summary": "审核贡献",
+                "parameters": [
+                    {
+                        "description": "decision",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.ContributeAuditReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.ContributeAuditResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/contribute/detail": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "一条贡献的正文；修改类同时返回原文当前的草稿、提交时依据的发布版本，以及原文在提交后是否改过（conflict）。需要知识库文档管理权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contribute"
+                ],
+                "summary": "获取贡献详情",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.ContributeDetailResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/contribute/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "读者提交的新文档和修改建议，按提交时间倒序分页（每页最多 100 条），可按状态、文档标题和提交人姓名筛选，不含正文。提交人只返回显示名称。需要知识库文档管理权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contribute"
+                ],
+                "summary": "获取贡献列表",
+                "parameters": [
+                    {
+                        "maxLength": 255,
+                        "type": "string",
+                        "description": "AuthName: part of the submitter's name",
+                        "name": "auth_name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "maxLength": 255,
+                        "type": "string",
+                        "description": "NodeName: part of the title of the contribution or of the document",
+                        "name": "node_name",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "name": "page",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "name": "per_page",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "pending",
+                            "approved",
+                            "rejected"
+                        ],
+                        "type": "string",
+                        "x-enum-varnames": [
+                            "ContributeStatusPending",
+                            "ContributeStatusApproved",
+                            "ContributeStatusRejected"
+                        ],
+                        "description": "Status: pending, approved or rejected; empty for all",
+                        "name": "status",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.ContributeListResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/pro/v1/node/release/detail": {
             "get": {
                 "security": [
@@ -4740,6 +4931,59 @@ const docTemplate = `{
                 }
             }
         },
+        "/share/pro/v1/contribute/submit": {
+            "post": {
+                "description": "读者提交新文档，或对已发布文档的修改建议，进入后台审核，不会直接上线。\n知识库需开启“文档贡献”；每次提交都要验证码，每人每分钟最多 10 次。\n修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。\n新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。\n图片、附件、音视频、内嵌页面和站内文件只能使用原文里已有的。\n每人每篇文档最多 3 条待审修改，最多 10 篇待审新文档，合计最多 20 条。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ShareContribute"
+                ],
+                "summary": "提交文档贡献",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "kb id",
+                        "name": "X-KB-ID",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "contribution",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.SubmitContributeReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.SubmitContributeResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/share/v1/app/web/info": {
             "get": {
                 "description": "GetAppInfo",
@@ -5512,7 +5756,7 @@ const docTemplate = `{
         },
         "/share/v1/common/file/upload/url": {
             "post": {
-                "description": "前台用户上传文件,目前只支持图片文件上传",
+                "description": "已停用，一律拒绝。只有文档贡献编辑页用过这个接口，而贡献暂不支持上传文件（没有记录文件是谁上传的）",
                 "consumes": [
                     "application/json"
                 ],
@@ -5938,6 +6182,30 @@ const docTemplate = `{
                 "AuthTypeNull",
                 "AuthTypeSimple",
                 "AuthTypeEnterprise"
+            ]
+        },
+        "consts.ContributeStatus": {
+            "type": "string",
+            "enum": [
+                "pending",
+                "approved",
+                "rejected"
+            ],
+            "x-enum-varnames": [
+                "ContributeStatusPending",
+                "ContributeStatusApproved",
+                "ContributeStatusRejected"
+            ]
+        },
+        "consts.ContributeType": {
+            "type": "string",
+            "enum": [
+                "add",
+                "edit"
+            ],
+            "x-enum-varnames": [
+                "ContributeTypeAdd",
+                "ContributeTypeEdit"
             ]
         },
         "consts.CopySetting": {
@@ -8903,12 +9171,14 @@ const docTemplate = `{
             "enum": [
                 "admin",
                 "mcp",
-                "restore"
+                "restore",
+                "contribution"
             ],
             "x-enum-varnames": [
                 "NodeDraftSourceAdmin",
                 "NodeDraftSourceMCP",
-                "NodeDraftSourceRestore"
+                "NodeDraftSourceRestore",
+                "NodeDraftSourceContribution"
             ]
         },
         "domain.NodeListItemResp": {
@@ -11132,6 +11402,314 @@ const docTemplate = `{
                 }
             }
         },
+        "v1.ContributeAuditReq": {
+            "type": "object",
+            "required": [
+                "id",
+                "kb_id",
+                "status"
+            ],
+            "properties": {
+                "audit_reason": {
+                    "description": "AuditReason: optional reason of a rejection, at most 500 characters",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "base_version": {
+                    "description": "BaseVersion: original_node.version of the draft the reviewer was shown\n(required to approve a change); refused with code 40009 when the draft\nchanged since",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "nav_id": {
+                    "type": "string"
+                },
+                "overwrite": {
+                    "description": "Overwrite: the reviewer saw the conflict and replaces the current draft",
+                    "type": "boolean"
+                },
+                "parent_id": {
+                    "description": "ParentID, NavID: where an approved new document goes: a folder, or the\ntop level of a nav when ParentID is empty",
+                    "type": "string"
+                },
+                "status": {
+                    "enum": [
+                        "approved",
+                        "rejected"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeStatus"
+                        }
+                    ]
+                }
+            }
+        },
+        "v1.ContributeAuditResp": {
+            "type": "object",
+            "properties": {
+                "node_id": {
+                    "description": "NodeID: the document whose draft was written, \"\" for a rejection",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.ContributeDetailResp": {
+            "type": "object",
+            "properties": {
+                "audit_account": {
+                    "description": "AuditAccount: account of the reviewer, \"\" while pending or when the\naccount no longer exists",
+                    "type": "string"
+                },
+                "audit_reason": {
+                    "description": "AuditReason: why it was rejected, \"\" when not given",
+                    "type": "string"
+                },
+                "audit_time": {
+                    "description": "null while pending",
+                    "type": "string"
+                },
+                "auth_name": {
+                    "type": "string"
+                },
+                "base_content": {
+                    "description": "BaseContent: the published body the change was written against, null\nwhen unknown",
+                    "type": "string"
+                },
+                "conflict": {
+                    "description": "Conflict: the document's body is no longer the one the change was\nwritten against; approving needs overwrite",
+                    "type": "boolean"
+                },
+                "content": {
+                    "description": "Content: the submitted body",
+                    "type": "string"
+                },
+                "contribute_name": {
+                    "description": "ContributeName: title of the new document, or of the document when the\nchange was submitted",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "meta": {
+                    "$ref": "#/definitions/v1.ContributeMeta"
+                },
+                "node_deleted": {
+                    "description": "NodeDeleted: NodeID is set but the document no longer exists",
+                    "type": "boolean"
+                },
+                "node_id": {
+                    "description": "NodeID: the document changed or, once a new document is approved, created\n(\"\" before that)",
+                    "type": "string"
+                },
+                "node_name": {
+                    "description": "NodeName: its current title, \"\" when NodeDeleted",
+                    "type": "string"
+                },
+                "original_node": {
+                    "description": "OriginalNode: the document's current draft (edit); null for a new\ndocument and when the document was deleted",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.ContributeOriginalNode"
+                        }
+                    ]
+                },
+                "parent": {
+                    "description": "Parent: the folder the submitter chose for a new document; null for\nthe top level and for a change",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.ContributeParent"
+                        }
+                    ]
+                },
+                "reason": {
+                    "description": "Reason: the submitter's description",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "pending, approved, rejected",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeStatus"
+                        }
+                    ]
+                },
+                "submitter": {
+                    "description": "Submitter, AuthName: AuthName is \"\" unless Submitter is member",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.ContributeSubmitter"
+                        }
+                    ]
+                },
+                "type": {
+                    "description": "add: new document, edit: change of a document",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeType"
+                        }
+                    ]
+                }
+            }
+        },
+        "v1.ContributeItem": {
+            "type": "object",
+            "properties": {
+                "audit_account": {
+                    "description": "AuditAccount: account of the reviewer, \"\" while pending or when the\naccount no longer exists",
+                    "type": "string"
+                },
+                "audit_reason": {
+                    "description": "AuditReason: why it was rejected, \"\" when not given",
+                    "type": "string"
+                },
+                "audit_time": {
+                    "description": "null while pending",
+                    "type": "string"
+                },
+                "auth_name": {
+                    "type": "string"
+                },
+                "contribute_name": {
+                    "description": "ContributeName: title of the new document, or of the document when the\nchange was submitted",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "meta": {
+                    "$ref": "#/definitions/v1.ContributeMeta"
+                },
+                "node_deleted": {
+                    "description": "NodeDeleted: NodeID is set but the document no longer exists",
+                    "type": "boolean"
+                },
+                "node_id": {
+                    "description": "NodeID: the document changed or, once a new document is approved, created\n(\"\" before that)",
+                    "type": "string"
+                },
+                "node_name": {
+                    "description": "NodeName: its current title, \"\" when NodeDeleted",
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "Reason: the submitter's description",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "pending, approved, rejected",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeStatus"
+                        }
+                    ]
+                },
+                "submitter": {
+                    "description": "Submitter, AuthName: AuthName is \"\" unless Submitter is member",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.ContributeSubmitter"
+                        }
+                    ]
+                },
+                "type": {
+                    "description": "add: new document, edit: change of a document",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeType"
+                        }
+                    ]
+                }
+            }
+        },
+        "v1.ContributeListResp": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/v1.ContributeItem"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.ContributeMeta": {
+            "type": "object",
+            "properties": {
+                "content_type": {
+                    "description": "html or md",
+                    "type": "string"
+                },
+                "emoji": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.ContributeOriginalNode": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "meta": {
+                    "$ref": "#/definitions/v1.ContributeMeta"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "version": {
+                    "description": "Version: draft version, to send as base_version with the approval",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.ContributeParent": {
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name, NavID: \"\" when Deleted",
+                    "type": "string"
+                },
+                "nav_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.ContributeSubmitter": {
+            "type": "string",
+            "enum": [
+                "anonymous",
+                "member",
+                "left"
+            ],
+            "x-enum-varnames": [
+                "ContributeSubmitterAnonymous",
+                "ContributeSubmitterMember",
+                "ContributeSubmitterLeft"
+            ]
+        },
         "v1.ConversationListItems": {
             "type": "object",
             "properties": {
@@ -11956,6 +12534,79 @@ const docTemplate = `{
                 },
                 "session_count": {
                     "type": "integer"
+                }
+            }
+        },
+        "v1.SubmitContributeReq": {
+            "type": "object",
+            "required": [
+                "captcha_token",
+                "content",
+                "content_type",
+                "reason",
+                "type"
+            ],
+            "properties": {
+                "base_release_id": {
+                    "type": "string",
+                    "maxLength": 191
+                },
+                "captcha_token": {
+                    "type": "string"
+                },
+                "content": {
+                    "description": "Content: at most 1 MiB. Images, attachments, audio, video, embedded\npages and uploaded files may only be ones the original already has",
+                    "type": "string"
+                },
+                "content_type": {
+                    "type": "string",
+                    "enum": [
+                        "html",
+                        "md"
+                    ]
+                },
+                "emoji": {
+                    "type": "string",
+                    "maxLength": 32
+                },
+                "name": {
+                    "description": "Name, Emoji: title (at most 255 characters) and icon of a new document;\nignored for a change, which only replaces the body",
+                    "type": "string"
+                },
+                "node_id": {
+                    "description": "NodeID, BaseReleaseID: the document to change and the published\nversion it was read in (id of the document detail); edit only",
+                    "type": "string",
+                    "maxLength": 191
+                },
+                "parent_id": {
+                    "description": "ParentID: folder for a new document, \"\" for the top level; add only",
+                    "type": "string",
+                    "maxLength": 191
+                },
+                "reason": {
+                    "description": "Reason: description for the reviewer, at most 500 characters",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "type": {
+                    "enum": [
+                        "add",
+                        "edit"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeType"
+                        }
+                    ]
+                }
+            }
+        },
+        "v1.SubmitContributeResp": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "id of the contribution",
+                    "type": "string"
                 }
             }
         },

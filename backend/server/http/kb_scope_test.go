@@ -16,6 +16,7 @@ import (
 	echoMiddleware "github.com/labstack/echo/v4/middleware"
 
 	authv1 "github.com/chaitin/panda-wiki/api/auth/v1"
+	contributev1 "github.com/chaitin/panda-wiki/api/contribute/v1"
 	convv1 "github.com/chaitin/panda-wiki/api/conversation/v1"
 	crawlerv1 "github.com/chaitin/panda-wiki/api/crawler/v1"
 	kbv1 "github.com/chaitin/panda-wiki/api/kb/v1"
@@ -133,6 +134,9 @@ var kbRoutes = map[string]kbRoute{
 	"GET /api/pro/v1/auth/group/list":            {req: func() any { return &authv1.AuthGroupListReq{} }},
 	"GET /api/pro/v1/auth/group/tree":            {req: func() any { return &authv1.AuthGroupTreeReq{} }},
 	"GET /api/pro/v1/auth/group/detail":          {req: func() any { return &authv1.AuthGroupDetailReq{} }},
+	"GET /api/pro/v1/contribute/list":            {req: func() any { return &contributev1.ContributeListReq{} }},
+	"GET /api/pro/v1/contribute/detail":          {req: func() any { return &contributev1.ContributeDetailReq{} }},
+	"POST /api/pro/v1/contribute/audit":          {req: func() any { return &contributev1.ContributeAuditReq{} }},
 }
 
 // recordingAuth stands in for the auth middleware: the knowledge base check
@@ -184,6 +188,7 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewCrawlerHandler(e, base, auth, logger, &config.Config{}, nil, nil)
 	v1.NewMCPTokenHandler(e, base, logger, auth, nil)
 	v1.NewAuthGroupHandler(e, base, logger, auth, nil)
+	v1.NewContributeHandler(e, base, logger, auth, nil)
 }
 
 // kbField is the name the handler reads the knowledge base id under, from

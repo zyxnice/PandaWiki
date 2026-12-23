@@ -1,0 +1,128 @@
+package share
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/labstack/echo/v4"
+
+	v1 "github.com/chaitin/panda-wiki/api/share/v1"
+	"github.com/chaitin/panda-wiki/consts"
+	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/handler"
+	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/pkg/ratelimit"
+	"github.com/chaitin/panda-wiki/store/cache"
+	"github.com/chaitin/panda-wiki/usecase"
+)
+
+const (
+	// contributeMaxRequestBytes bounds the request before it is parsed: a
+	// 1 MiB body, escaped as JSON, and the other fields
+	contributeMaxRequestBytes = 3 << 20
+	// contributePerMinute: submissions (refused ones too) per person, or per
+	// address without a login
+	contributePerMinute = 10
+)
+
+// ShareContributeHandler takes the contributions of readers, on the path the
+// reader's request client already uses (implemented here, not by the
+// closed-source pro module). Their review: handler/v1/contribute.go.
+type ShareContributeHandler struct {
+	*handler.BaseHandler
+	logger  *log.Logger
+	usecase *usecase.ContributeUsecase
+	app     *usecase.AppUsecase
+	limit   *ratelimit.MinuteLimiter
+}
+
+func NewShareContributeHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, contributeUsecase *usecase.ContributeUsecase, app *usecase.AppUsecase, cache *cache.Cache) *ShareContributeHandler {
+	h := &ShareContributeHandler{BaseHandler: baseHandler, logger: logger.WithModule("handler.share.contribute"), usecase: contributeUsecase, app: app}
+	h.limit = ratelimit.NewMinuteLimiter(cache, "contribute", contributePerMinute, h.logger)
+	e.POST("/share/pro/v1/contribute/submit", h.Submit, h.ShareAuthMiddleware.Authorize)
+	return h
+}
+
+// Submit
+//
+//	@Summary		提交文档贡献
+//	@Description	读者提交新文档，或对已发布文档的修改建议，进入后台审核，不会直接上线。
+//	@Description	知识库需开启“文档贡献”；每次提交都要验证码，每人每分钟最多 10 次。
+//	@Description	修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。
+//	@Description	新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。
+//	@Description	图片、附件、音视频、内嵌页面和站内文件只能使用原文里已有的。
+//	@Description	每人每篇文档最多 3 条待审修改，最多 10 篇待审新文档，合计最多 20 条。
+//	@Tags			ShareContribute
+//	@Accept			json
+//	@Produce		json
+//	@Param			X-KB-ID	header		string					true	"kb id"
+//	@Param			body	body		v1.SubmitContributeReq	true	"contribution"
+//	@Success		200		{object}	domain.PWResponse{data=v1.SubmitContributeResp}
+//	@Router			/share/pro/v1/contribute/submit [post]
+func (h *ShareContributeHandler) Submit(c echo.Context) error {
+	ctx := c.Request().Context()
+	kbID := c.Request().Header.Get("X-KB-ID")
+	if kbID == "" {
+		return h.NewResponseWithError(c, "kb_id is required", nil)
+	}
+
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, contributeMaxRequestBytes)
+	var req v1.SubmitContributeReq
+	if err := c.Bind(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return h.NewResponseWithError(c, "提交的内容过大", nil)
+		}
+		return h.NewResponseWithError(c, "request body is invalid", err)
+	}
+	if err := c.Validate(&req); err != nil {
+		return h.NewResponseWithError(c, "提交的内容不完整或过长：正文和更新说明必填，更新说明最多 500 字", err)
+	}
+
+	appCtx := context.WithValue(ctx, consts.ContextKeyEdition, consts.GetLicenseEdition(c))
+	appInfo, err := h.app.GetAppDetailByKBIDAndAppType(appCtx, kbID, domain.AppTypeWeb)
+	if err != nil {
+		return h.NewResponseWithError(c, "failed to get document contribution settings", err)
+	}
+	if !appInfo.Settings.ContributeSettings.IsEnable {
+		return h.NewResponseWithError(c, "没有开启文档贡献", nil)
+	}
+
+	authID, remoteIP := domain.GetAuthID(c), c.RealIP()
+	// counted per knowledge base, before the captcha is spent
+	if !h.limit.Allow(ctx, kbID+":"+usecase.ContributeSubmitterKey(authID, remoteIP)) {
+		return h.NewResponseWithError(c, "提交过于频繁，请稍后再试", nil)
+	}
+	if !h.Captcha.ValidateToken(ctx, req.CaptchaToken) {
+		return h.NewResponseWithError(c, "验证码无效或已过期，请重试", nil)
+	}
+
+	id, err := h.usecase.Submit(ctx, kbID, authID, remoteIP, &req)
+	if err != nil {
+		return h.submitError(c, err)
+	}
+	return h.NewResponseWithData(c, v1.SubmitContributeResp{ID: id})
+}
+
+// submitError answers the errors a submitter can act on.
+func (h *ShareContributeHandler) submitError(c echo.Context, err error) error {
+	var refusal *usecase.ContributeRefusal
+	switch {
+	case errors.As(err, &refusal):
+		return h.NewResponseWithError(c, refusal.Msg, nil)
+	case errors.Is(err, domain.ErrContributeNodeNotFound):
+		return h.NewResponseWithErrCode(c, domain.ErrCodeNotFound)
+	case errors.Is(err, domain.ErrPermissionDenied):
+		return h.NewResponseWithErrCode(c, domain.ErrCodePermissionDenied)
+	case errors.Is(err, domain.ErrContributeBaseInvalid):
+		return h.NewResponseWithError(c, "原文版本无效，请先复制你的内容，再刷新页面重新提交", nil)
+	case errors.Is(err, domain.ErrContributeParentInvalid):
+		return h.NewResponseWithError(c, "所选目录不可用，请重新选择", nil)
+	case errors.Is(err, domain.ErrContributeTooManyPending):
+		return h.NewResponseWithError(c, "你待审核的提交已达上限，请等待审核后再提交", nil)
+	case errors.Is(err, domain.ErrContributeKBFull):
+		return h.NewResponseWithError(c, "待审核的贡献太多，请稍后再提交", nil)
+	}
+	return h.NewResponseWithError(c, "submit contribution failed", err)
+}

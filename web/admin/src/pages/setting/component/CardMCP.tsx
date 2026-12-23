@@ -1,273 +1,105 @@
-import { DomainKnowledgeBaseDetail } from '@/request/types';
-import {
-  Box,
-  FormControl,
-  FormControlLabel,
-  Radio,
-  RadioGroup,
-  TextField,
-  Stack,
-} from '@mui/material';
-import { SettingCardItem, FormItem, SecretTextField } from './Common';
+// "MCP 设置": this repository's MCP service (POST /api/mcp on the admin
+// console domain), with which AI tools maintain document drafts. Shows its
+// state and address and leads to the personal keys. Whether it is on is
+// decided by the deployment (MCP_ENABLED), so there is no switch here.
 import ShowText from '@/components/ShowText';
-import { Controller, useForm } from 'react-hook-form';
-import { useMemo, useState, useEffect } from 'react';
-import { message } from '@ctzhian/ui';
-import { getApiV1AppDetail, putApiV1App } from '@/request/App';
-import { DomainAppDetailResp, ConstsLicenseEdition } from '@/request/types';
+import { getMCPServiceStatus } from '@/request/mcpToken';
+import {
+  mcpEndpointURL,
+  mcpServiceState,
+  MCPServiceState,
+} from '@/utils/mcpToken';
+import { Box, Button, Chip, Stack } from '@mui/material';
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { FormItem, SettingCardItem } from './Common';
 
-interface CardMCPProps {
-  kb: DomainKnowledgeBaseDetail;
-}
+const STATES = {
+  loading: { label: '读取中', color: 'default', text: '' },
+  on: { label: '已开启', color: 'success', text: '可以用密钥连接。' },
+  off: {
+    label: '已关闭',
+    color: 'warning',
+    text: '由部署配置关闭（MCP_ENABLED=false），密钥暂时不能使用；要开启请联系部署管理员。',
+  },
+  failed: {
+    label: '读取失败',
+    color: 'error',
+    text: '没有读到服务状态，不代表服务已关闭。',
+  },
+} as const;
 
-const CardMCP = ({ kb }: CardMCPProps) => {
-  const [isEdit, setIsEdit] = useState(false);
+const CardMCP = () => {
+  const navigate = useNavigate();
+  const [state, setState] = useState<MCPServiceState>('loading');
+  const [path, setPath] = useState<string>();
 
-  const {
-    control,
-    handleSubmit,
-    watch,
-    setValue,
-    formState: { errors },
-  } = useForm({
-    defaultValues: {
-      is_enabled: false,
-      access: 'open' as 'open' | 'auth',
-      token: '',
-      tool_name: 'get_docs',
-      tool_desc: '为解决用户的问题从知识库中检索文档',
-    },
-  });
-
-  const isEnabled = watch('is_enabled');
-  const access = watch('access');
-  const [detail, setDetail] = useState<DomainAppDetailResp | null>(null);
-
-  const mcpUrl = useMemo(() => {
-    const hostRaw = kb?.access_settings?.hosts?.[0] || window.location.hostname;
-    const host = hostRaw === '*' ? window.location.hostname : hostRaw;
-    const sslPorts = kb?.access_settings?.ssl_ports || [];
-    const httpPorts = kb?.access_settings?.ports || [];
-    const isHttps = sslPorts.length > 0;
-    const protocol = isHttps ? 'https' : 'http';
-    if (!host) {
-      return `${protocol}://${window.location.hostname}${isHttps ? '' : `:${window.location.port}`}/mcp`;
-    }
-    if (isHttps) {
-      return `${protocol}://${host}/mcp`;
-    }
-    const port = httpPorts[0];
-    if (!port) return `${protocol}://${host}/mcp`;
-    return `${protocol}://${host}:${port}/mcp`;
-  }, [kb]);
-
-  const onSubmit = handleSubmit(() => {
-    if (!kb || !detail) return;
-    const payload: any = {
-      kb_id: kb.id!,
-      settings: {
-        mcp_server_settings: {
-          is_enabled: isEnabled,
-          docs_tool_settings: {
-            name: watch('tool_name'),
-            desc: watch('tool_desc'),
-          },
-          sample_auth: {
-            enabled: access === 'auth',
-            password: access === 'auth' ? watch('token') : '',
-          },
-        },
-      },
-    };
-    putApiV1App({ id: detail.id! }, payload).then(() => {
-      message.success('保存成功');
-      setIsEdit(false);
-      getDetail();
-    });
-  });
-
-  const getDetail = () => {
-    getApiV1AppDetail({ kb_id: kb.id!, type: '12' }).then(res => {
-      setDetail(res);
-      const is_enabled =
-        (res.settings as any)?.mcp_server_settings?.is_enabled ?? false;
-      const auth =
-        (res.settings as any)?.mcp_server_settings?.sample_auth ?? {};
-      const accessVal = auth.enabled ? 'auth' : 'open';
-      const tokenVal = auth.password ?? '';
-      const toolNameRaw =
-        (res.settings as any)?.mcp_server_settings?.docs_tool_settings?.name ??
-        '';
-      const toolDescRaw =
-        (res.settings as any)?.mcp_server_settings?.docs_tool_settings?.desc ??
-        '';
-      const toolName = toolNameRaw.trim() ? toolNameRaw : 'get_docs';
-      const toolDesc = toolDescRaw.trim()
-        ? toolDescRaw
-        : '为解决用户的问题从知识库中检索文档';
-      setValue('is_enabled', is_enabled);
-      setValue('access', accessVal);
-      setValue('token', tokenVal);
-      setValue('tool_name', toolName);
-      setValue('tool_desc', toolDesc);
-    });
+  const load = () => {
+    setState('loading');
+    getMCPServiceStatus()
+      .then(res => {
+        setState(mcpServiceState(res));
+        setPath(res?.path);
+      })
+      .catch(() => setState('failed'));
   };
 
-  useEffect(() => {
-    if (!kb) return;
-    getDetail();
-  }, [kb]);
+  useEffect(load, []);
+
+  const { label, color, text } = STATES[state];
 
   return (
-    <Box sx={{ width: 1000, margin: 'auto', pb: 4 }}>
-      <SettingCardItem
-        title='MCP 设置'
-        isEdit={isEdit}
-        onSubmit={onSubmit}
-        permission={[
-          ConstsLicenseEdition.LicenseEditionBusiness,
-          ConstsLicenseEdition.LicenseEditionEnterprise,
-        ]}
-        more={{
-          type: 'link',
-          href: 'https://pandawiki.docs.baizhi.cloud/node/019aa45c-90c1-7e6f-b17a-74ab1b200153',
-          target: '_blank',
-          text: '使用方法',
-        }}
-      >
-        <FormItem label='MCP Server'>
-          <FormControl>
-            <Controller
-              control={control}
-              name='is_enabled'
-              render={({ field }) => (
-                <RadioGroup
-                  {...field}
-                  onChange={e => {
-                    field.onChange(e.target.value === 'true');
-                    setIsEdit(true);
-                  }}
-                >
-                  <Stack direction={'row'}>
-                    <FormControlLabel
-                      value={true}
-                      control={<Radio size='small' />}
-                      label={<Box sx={{ width: 100 }}>启用</Box>}
-                    />
-                    <FormControlLabel
-                      value={false}
-                      control={<Radio size='small' />}
-                      label={<Box sx={{ width: 100 }}>禁用</Box>}
-                    />
-                  </Stack>
-                </RadioGroup>
-              )}
-            />
-          </FormControl>
-        </FormItem>
-
-        {isEnabled && (
-          <>
-            <FormItem label='MCP URL'>
-              <ShowText
-                text={[mcpUrl]}
-                copyable={true}
-                noEllipsis={true}
-                forceCopy={true}
-              />
-            </FormItem>
-
-            <FormItem label='MCP Tool名称'>
-              <Controller
-                control={control}
-                name='tool_name'
-                render={({ field }) => (
-                  <TextField
-                    {...field}
-                    fullWidth
-                    placeholder='自定义检索文档MCP Tool名称'
-                    onChange={e => {
-                      field.onChange(e.target.value);
-                      setIsEdit(true);
-                    }}
-                  />
-                )}
-              />
-            </FormItem>
-
-            <FormItem label='MCP Tool描述'>
-              <Controller
-                control={control}
-                name='tool_desc'
-                render={({ field }) => (
-                  <TextField
-                    {...field}
-                    fullWidth
-                    placeholder='自定义检索文档MCP Tool描述'
-                    onChange={e => {
-                      field.onChange(e.target.value);
-                      setIsEdit(true);
-                    }}
-                  />
-                )}
-              />
-            </FormItem>
-
-            <FormItem label='访问控制'>
-              <FormControl>
-                <Controller
-                  control={control}
-                  name='access'
-                  render={({ field }) => (
-                    <RadioGroup
-                      {...field}
-                      onChange={e => {
-                        field.onChange(e.target.value);
-                        setIsEdit(true);
-                      }}
-                    >
-                      <Stack direction={'row'}>
-                        <FormControlLabel
-                          value={'open'}
-                          control={<Radio size='small' />}
-                          label={<Box sx={{ width: 100 }}>完全公开</Box>}
-                        />
-                        <FormControlLabel
-                          value={'auth'}
-                          control={<Radio size='small' />}
-                          label={<Box sx={{ width: 100 }}>需要认证</Box>}
-                        />
-                      </Stack>
-                    </RadioGroup>
-                  )}
-                />
-              </FormControl>
-            </FormItem>
-
-            {access === 'auth' && (
-              <FormItem label='访问口令' required>
-                <Controller
-                  control={control}
-                  name='token'
-                  rules={{ required: '访问口令不能为空' }}
-                  render={({ field }) => (
-                    <SecretTextField
-                      {...field}
-                      fullWidth
-                      placeholder='访问口令'
-                      onChange={e => {
-                        field.onChange(e.target.value);
-                        setIsEdit(true);
-                      }}
-                      error={!!errors.token}
-                      helperText={errors.token?.message}
-                    />
-                  )}
-                />
-              </FormItem>
+    <Box sx={{ width: '100%', maxWidth: 1000, margin: 'auto', pb: 4 }}>
+      <SettingCardItem title='MCP 设置'>
+        <Box sx={{ fontSize: 14, color: 'text.secondary' }}>
+          用 Claude Code、Codex 等 AI
+          工具搜索、阅读、新建和修改文档草稿，发布仍在后台做。
+        </Box>
+        <FormItem label='服务状态'>
+          <Stack
+            direction='row'
+            alignItems='center'
+            flexWrap='wrap'
+            gap={1}
+            sx={{ flex: 1, minWidth: 0, fontSize: 14 }}
+          >
+            <Chip size='small' variant='outlined' label={label} color={color} />
+            <Box>{text}</Box>
+            {state === 'failed' && (
+              <Button size='small' onClick={load}>
+                重新读取
+              </Button>
             )}
-          </>
-        )}
+          </Stack>
+        </FormItem>
+        <FormItem label='服务地址'>
+          <ShowText
+            text={[mcpEndpointURL(window.location.origin, path)]}
+            noEllipsis
+            forceCopy
+          />
+        </FormItem>
+        <FormItem label='连接密钥'>
+          <Stack
+            direction='row'
+            alignItems='center'
+            flexWrap='wrap'
+            gap={1}
+            sx={{ flex: 1, minWidth: 0, fontSize: 14 }}
+          >
+            <Button
+              variant='contained'
+              size='small'
+              onClick={() => navigate('/mcp-keys')}
+            >
+              去创建密钥
+            </Button>
+            <Box>
+              每个人在「我的 MCP
+              密钥」页创建自己的密钥，客户端配置方法也在那里。
+            </Box>
+          </Stack>
+        </FormItem>
       </SettingCardItem>
     </Box>
   );

@@ -1,10 +1,12 @@
 # 用 Claude Code / Codex 维护知识库草稿（MCP 服务）
 
-后台域名上的 `/api/mcp` 是一个 MCP 服务（Streamable HTTP，无状态，只接受 POST），员工用自己的「MCP 密钥」从 Claude Code、Codex 等客户端读写**一个**知识库的文档草稿。知识库前台域名上原有的 `/mcp`（问答）是另一个服务，行为不变。
+后台域名上的 `/api/mcp` 是一个 MCP 服务（Streamable HTTP，无状态，只接受 POST），员工用自己的「MCP 密钥」从 Claude Code、Codex 等客户端读写**一个**知识库的文档草稿。上游商业版在知识库前台域名上的 `/mcp`（给读者用的只读检索）是另一套功能，本仓库没有实现。
 
 下文用 `https://wiki-admin.example.com` 代表后台域名。
 
 ## 1. 创建密钥
+
+后台「设置」→「MCP 设置」显示服务状态（已开启、已关闭、读取失败）和服务地址，并有按钮进入「我的 MCP 密钥」。服务由部署配置 `MCP_ENABLED` 开关，页面上不能改。
 
 后台左下角「我的 MCP 密钥」→「创建密钥」：选知识库、权限（文档管理或完全控制，不超过自己在该库的权限）和有效期（最长 90 天）。密钥只显示一次。
 
@@ -21,11 +23,20 @@ read -rs PANDAWIKI_MCP_TOKEN && export PANDAWIKI_MCP_TOKEN
 
 长期使用时，用编辑器把 `export PANDAWIKI_MCP_TOKEN=...` 写进 `~/.zshrc` 等启动文件，并保证文件只有自己可读。
 
-**Claude Code**（单引号让 shell 原样保留 `${...}`，Claude Code 连接时再从环境变量读取）：
+```powershell
+# Windows PowerShell 5.1 / PowerShell 7：粘贴密钥后回车，输入显示为 *，不进命令历史
+[Environment]::SetEnvironmentVariable('PANDAWIKI_MCP_TOKEN', [System.Net.NetworkCredential]::new('', (Read-Host 'MCP token' -AsSecureString)).Password, 'User')
+```
+
+Windows 的写法把密钥存成当前用户的环境变量，长期有效。已经打开的终端和编辑器读不到，要全部关闭后重新打开。粘贴后如果只出现一个 `*`，说明没有粘贴成功，改用鼠标右键粘贴。密钥在用户环境变量里是明文，不再使用时从 Windows 的用户环境变量里删除，并在后台吊销。
+
+**Claude Code**（macOS、Linux 和 Windows PowerShell 用同一条命令。单引号让 shell 原样保留 `${...}`，Claude Code 连接时再从环境变量读取；Windows 的命令提示符 CMD 不认单引号，不要在 CMD 里运行）：
 
 ```sh
-claude mcp add-json --scope user pandawiki '{"type":"http","url":"https://wiki-admin.example.com/api/mcp","headers":{"Authorization":"Bearer ${PANDAWIKI_MCP_TOKEN}"}}'
+claude mcp add --transport http --scope user pandawiki https://wiki-admin.example.com/api/mcp --header 'Authorization: Bearer ${PANDAWIKI_MCP_TOKEN}'
 ```
+
+不用 `claude mcp add-json`：Windows PowerShell 5.1 把参数传给外部程序时会丢掉 JSON 里的双引号。配好后运行 `claude mcp list`，`pandawiki` 显示 Connected 就是连上了；提示 `Missing environment variables` 说明当前终端里没有这个环境变量。
 
 只给某个项目用时，在项目根目录放 `.mcp.json`：
 
@@ -41,7 +52,7 @@ claude mcp add-json --scope user pandawiki '{"type":"http","url":"https://wiki-a
 }
 ```
 
-**Codex**（`~/.codex/config.toml`）：
+**Codex**（`~/.codex/config.toml`，Windows 是 `%USERPROFILE%\.codex\config.toml`）：
 
 ```toml
 [mcp_servers.pandawiki]
@@ -106,7 +117,7 @@ Redis 不可用时，读取照常，写入一律拒绝，并提示约 30 秒后�
 
 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `MCP_ENABLED` | `true` | 总开关。`false` 时 `/api/mcp` 返回 404，后台隐藏「我的 MCP 密钥」入口；已有密钥仍可查看和吊销 |
+| `MCP_ENABLED` | `true` | 总开关。`false` 时 `/api/mcp` 返回 404，后台隐藏侧边栏的「我的 MCP 密钥」入口，「设置」→「MCP 设置」显示已关闭；已有密钥仍可查看和吊销 |
 | `MCP_ALLOWED_HOSTS` | 空 | 允许的 Host（逗号分隔，`host` 或 `host:port`）。`WECOM_ADMIN_CONSOLE_URL` 的域名和本机回环地址总是允许，其他 Host 返回 403（防 DNS 重绑定） |
 | `MCP_ALLOWED_ORIGINS` | 空 | 允许的浏览器来源（`https://host[:port]`）。为空时，带 `Origin` 头的请求一律 403；命令行客户端不带 `Origin` |
 | `MCP_MAX_CONCURRENCY` | `3`；MySQL 且设置了 `DB_MAX_OPEN_CONNS` 时为它的 3/10（至少 1） | 每个 api 进程同时处理的 MCP 请求数。每个请求同一时刻最多占用 1 个数据库连接，所以 MCP 最多占用这么多连接，不会占满共享连接池。超出的请求最多等 2 秒，之后返回 503 和 `Retry-After`。请求体要在 30 秒内发完，读取期间不占这些名额（同时在读的请求体每个名额最多 4 个、每人最多 2 个，不论用几把密钥，超出返回 503）；请求体读完之前就被拒绝的请求（408、503、401、413 等）回答后立即断开连接，不再读剩下的请求体；读完后处理最长 30 秒 |

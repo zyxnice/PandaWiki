@@ -38,7 +38,8 @@ const formatTime = (value?: string | null) =>
 
 /**
  * 一条贡献的查看和审核。正文只通过 VersionDiff 显示（和历史版本、草稿记录
- * 相同），不直接插入页面；审核时不向正文里的链接指向的网站发请求。
+ * 相同），不直接插入页面；审核时不向正文里的链接指向的网站发请求，链接后面
+ * 写出地址，流程图只显示源代码。
  */
 const ContributePreviewModal = ({
   open,
@@ -134,7 +135,7 @@ const ContributePreviewModal = ({
         return (
           <VersionDiff
             {...contribution}
-            plainLinks
+            unreviewed
             oldContent={original?.content ?? ''}
             oldContentType={
               original ? original.meta.content_type : detail.meta.content_type
@@ -146,7 +147,7 @@ const ContributePreviewModal = ({
         return (
           <VersionDiff
             {...contribution}
-            plainLinks
+            unreviewed
             oldContent={detail.base_content ?? ''}
             oldContentType={detail.meta.content_type}
             oldTitle='提交时的原文'
@@ -155,13 +156,13 @@ const ContributePreviewModal = ({
       case 'original':
         return (
           <VersionDiff
-            plainLinks
+            unreviewed
             newContent={original?.content ?? ''}
             newContentType={original?.meta.content_type}
           />
         );
       default:
-        return <VersionDiff {...contribution} plainLinks />;
+        return <VersionDiff {...contribution} unreviewed />;
     }
   };
 

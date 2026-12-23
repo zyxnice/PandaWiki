@@ -283,8 +283,8 @@ export const ADMIN_SINKS = [
     NOTE.IMGLOAD,
   ],
   [
-    'components/VersionDiff/plainLinks.ts',
-    "link.setAttribute('href', String(href));",
+    'components/VersionDiff/unreviewed.ts',
+    "link.setAttribute('href', href);",
     NOTE.PLAIN_LINK,
   ],
   [

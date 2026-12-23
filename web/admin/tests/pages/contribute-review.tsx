@@ -370,12 +370,101 @@ const active = () => {
           hrefs: [...document.querySelectorAll('.ProseMirror a[href]')].map(a =>
             a.getAttribute('href'),
           ),
+          address: page.text().includes('https://site.example/a'),
         };
       }
       (out.links as Record<string, unknown>)[type] = {
         shown,
         loads: loads.splice(0),
       };
+      await page.done();
+    }
+
+    // the address of a link stays readable whatever its text and the styles
+    // around it are
+    page = await show({
+      content:
+        '<p><span style="font-size:0px;color:#ffffff"><a href="/\\hidden.example/x">https://good.example</a></span></p>' +
+        '<p>\u202e<a href="https://turned.example/x">\u202eLINK</a></p>',
+      type: 'add',
+      original_node: null,
+      base_content: null,
+    });
+    out.addresses = [...document.querySelectorAll('.ProseMirror bdi')].map(
+      el => ({
+        text: (el as HTMLElement).innerText,
+        size: getComputedStyle(el).fontSize,
+        color: getComputedStyle(el).color,
+        ltr: getComputedStyle(el).direction === 'ltr',
+        isolated: getComputedStyle(el).unicodeBidi === 'isolate',
+        seen: el.getBoundingClientRect().height > 10,
+      }),
+    );
+    loads.splice(0);
+    await page.done();
+
+    // flowcharts, the original ones too, are shown as their code and never
+    // drawn: a drawn one would load the image and show a different text
+    const chart = (name: string) =>
+      `graph TD\nA["<img src='https://chart.example/${name}.png'>"]-->B[${name} #9829;]\n%% <b>END_${name}</b>`;
+    const charts = {
+      html: (name: string) =>
+        `<p>TEXT</p><div data-type="flow" data-width="1px" data-code="${chart(
+          name,
+        )
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')}"></div>`,
+      md: (name: string) => `TEXT\n\n\`\`\`mermaid\n${chart(name)}\n\`\`\`\n`,
+    };
+    out.flowcharts = {};
+    for (const [type, body] of Object.entries(charts)) {
+      const meta = { emoji: '', content_type: type };
+      page = await show({
+        meta,
+        content: body('SAME') + '\n\n' + body('NEW'),
+        base_content: body('SAME') + '\n\n' + body('BASE'),
+        original_node: {
+          ...base.original_node!,
+          meta,
+          content: body('SAME') + '\n\n' + body('DRAFT'),
+        },
+        conflict: true,
+      });
+      for (const view of [
+        '与当前草稿对比',
+        '提交人的改动',
+        '提交的内容',
+        '当前草稿',
+      ]) {
+        await click(view);
+        await wait(800);
+        const text = page.text();
+        const compared = ['与当前草稿对比', '提交人的改动'].includes(view);
+        (out.flowcharts as Record<string, unknown>)[`${type} ${view}`] = {
+          labels: text.split('流程图源代码').length - 1,
+          // the Markdown comparison folds what did not change
+          code: [
+            ...(type === 'md' && compared ? [] : ['SAME']),
+            view === '当前草稿' ? 'DRAFT' : 'NEW',
+          ].every(
+            name =>
+              text.includes(
+                `A["<img src='https://chart.example/${name}.png'>"]-->B[${name} #9829;]`,
+              ) && text.includes(`%% <b>END_${name}</b>`),
+          ),
+          drawn: document.querySelectorAll(
+            '.ProseMirror svg, .ProseMirror img, svg[id^="mermaid"]',
+          ).length,
+          narrow: [...document.querySelectorAll('.ProseMirror pre')].some(
+            el => el.getBoundingClientRect().width < 200,
+          ),
+          marked: document.querySelectorAll(
+            '.ProseMirror div[class*="diff-modify"]',
+          ).length,
+          loads: loads.splice(0),
+        };
+      }
       await page.done();
     }
     out.ran = marks.__ran;

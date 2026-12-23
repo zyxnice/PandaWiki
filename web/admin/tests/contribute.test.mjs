@@ -1,7 +1,8 @@
 // Run: pnpm test (the dialog test needs Chrome or Chromium; CHROME_BIN picks
 // one). Review of contributions: what the page says and offers
 // (src/utils/contribute.ts), and the real dialog in a browser
-// (tests/pages/contribute-review.tsx): hostile content never runs, a change
+// (tests/pages/contribute-review.tsx): hostile content never runs, flowcharts
+// are shown as code, the addresses of links are written out, a change
 // is approved against the draft that was shown, and replacing a draft that
 // changed since needs an explicit confirmation.
 import assert from 'node:assert/strict';
@@ -179,8 +180,10 @@ test(
     assert.deepEqual(out.control, ['https://control.example/']);
     for (const [type, { shown, loads }] of Object.entries(out.links)) {
       assert.deepEqual(loads, [], `${type}: requests while reviewing`);
-      for (const [view, { text, changes, hrefs }] of Object.entries(shown)) {
+      for (const [view, seen] of Object.entries(shown)) {
+        const { text, changes, hrefs, address } = seen;
         assert.ok(text, `${type} ${view}: shows the links`);
+        assert.ok(address, `${type} ${view}: writes out the address`);
         // the comparison still marks what changed
         assert.equal(
           changes > 0,
@@ -195,6 +198,36 @@ test(
           `${type} ${view}: ${hrefs}`,
         );
       }
+    }
+    assert.equal(out.addresses.length, 2);
+    for (const [i, host] of ['hidden', 'turned'].entries()) {
+      const { text, color, ...rest } = out.addresses[i];
+      assert.match(text, new RegExp(`https?://${host}\\.example/x`));
+      assert.notEqual(color, 'rgb(255, 255, 255)');
+      assert.deepEqual(rest, {
+        size: '12px',
+        ltr: true,
+        isolated: true,
+        seen: true,
+      });
+    }
+
+    assert.equal(Object.keys(out.flowcharts).length, 8);
+    for (const [name, seen] of Object.entries(out.flowcharts)) {
+      // the Markdown comparison is text already
+      const text = /^md (?:与|提交人)/.test(name);
+      assert.deepEqual(
+        seen,
+        {
+          labels: text ? 0 : 2,
+          code: true,
+          drawn: 0,
+          narrow: false,
+          marked: /^html (?:与|提交人)/.test(name) ? 1 : 0,
+          loads: [],
+        },
+        name,
+      );
     }
   },
 );

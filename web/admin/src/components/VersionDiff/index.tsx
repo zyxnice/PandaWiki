@@ -9,7 +9,7 @@ import { Box } from '@mui/material';
 import { Component, useEffect, useMemo, type ReactNode } from 'react';
 import ReactDiffViewer from 'react-diff-viewer';
 import { diffUnavailableReason, isMarkdown } from '@/utils/versionDiff';
-import { plainLinkExtensions } from './plainLinks';
+import { unreviewedExtensions } from './unreviewed';
 
 const noticeSx = {
   mb: 2,
@@ -64,17 +64,17 @@ class FallbackToSource extends Component<
 const VersionContent = ({
   content,
   contentType,
-  plainLinks,
+  unreviewed,
 }: {
   content: string;
   contentType?: string;
-  plainLinks?: boolean;
+  unreviewed?: boolean;
 }) => {
   const md = isMarkdown(contentType);
   // a new editor per version (the content type and the content are read
   // when the editor is created)
   const key = `${md ? 'md' : 'html'}:${content}`;
-  const Reader = plainLinks ? PlainLinkEditor : ReadOnlyEditor;
+  const Reader = unreviewed ? UnreviewedEditor : ReadOnlyEditor;
   return (
     <FallbackToSource key={key} source={content}>
       <Reader content={content} markdown={md} />
@@ -109,9 +109,10 @@ const ReadOnlyEditor = ({
 
 /**
  * Shows content nobody has reviewed yet, or compares it with oldHtml the way
- * EditorDiff does, without loading anything from the sites its links name.
+ * EditorDiff does, without loading anything from the sites its links name
+ * and without drawing its flowcharts.
  */
-const PlainLinkEditor = ({
+const UnreviewedEditor = ({
   content,
   markdown = false,
   oldHtml,
@@ -121,7 +122,7 @@ const PlainLinkEditor = ({
   oldHtml?: string;
 }) => {
   const baseUrl = window.__BASENAME__ || '';
-  const extensions = useMemo(() => plainLinkExtensions(baseUrl), [baseUrl]);
+  const extensions = useMemo(() => unreviewedExtensions(baseUrl), [baseUrl]);
   const { editor } = useTiptap({
     content: content || '',
     contentType: markdown ? 'markdown' : 'html',
@@ -146,8 +147,11 @@ interface VersionDiffProps {
   /** column titles of the Markdown diff */
   oldTitle?: string;
   newTitle?: string;
-  /** for content from readers: links without the icon of the site they name */
-  plainLinks?: boolean;
+  /**
+   * for content from readers: links with their address and without the icon
+   * of the site they name, flowcharts as source code
+   */
+  unreviewed?: boolean;
 }
 
 /** Compares oldContent with newContent, or shows newContent alone. */
@@ -158,13 +162,13 @@ const VersionDiff = ({
   newContentType,
   oldTitle,
   newTitle,
-  plainLinks,
+  unreviewed,
 }: VersionDiffProps) => {
   const version = (
     <VersionContent
       content={newContent}
       contentType={newContentType}
-      plainLinks={plainLinks}
+      unreviewed={unreviewed}
     />
   );
   if (oldContent === undefined) return version;
@@ -198,8 +202,8 @@ const VersionDiff = ({
   }
   return (
     <FallbackToSource key={`${oldContent}\n${newContent}`} source={newContent}>
-      {plainLinks ? (
-        <PlainLinkEditor content={newContent} oldHtml={oldContent} />
+      {unreviewed ? (
+        <UnreviewedEditor content={newContent} oldHtml={oldContent} />
       ) : (
         <EditorDiff
           oldHtml={oldContent}

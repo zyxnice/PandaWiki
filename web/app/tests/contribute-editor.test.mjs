@@ -52,6 +52,14 @@ test(
       assert.match(menus.page, /贡献文档暂不支持上传/);
     });
 
+    await t.test('the Markdown toolbar offers no upload and no image', () => {
+      const { insert, tools } = seen.markdown;
+      assert.match(insert, /Mermaid 流程图/);
+      assert.doesNotMatch(insert, UNSUPPORTED);
+      assert.match(tools, /加粗[^]*链接/);
+      assert.doesNotMatch(tools, UNSUPPORTED);
+    });
+
     await t.test('a login that ran out keeps the text', () => {
       assert.match(seen.expired.page, /登录已过期[^]*内容已保留/);
       assert.match(seen.expired.content, /写了很久的内容/);

@@ -165,6 +165,46 @@ const menus = async () => {
   return report;
 };
 
+/** an existing Markdown document: what its toolbar offers */
+const markdown = async () => {
+  const stop = await start(
+    {
+      '/share/v1/node/detail': {
+        body: {
+          code: 0,
+          success: true,
+          data: {
+            id: 'r1',
+            name: '文档',
+            type: 2,
+            content: '# 原文\n',
+            meta: { content_type: 'md' },
+          },
+        },
+      },
+    },
+    'n1',
+  );
+  const insertButton = (await until('toolbar', () =>
+    labelled('插入').find(el => el.tagName === 'BUTTON'),
+  )) as Element;
+  click(insertButton);
+  await until('insert menu', () => popovers().includes('流程图'));
+  const insert = popovers();
+  click(document.querySelector('.MuiBackdrop-root')!);
+  await until('menu closed', () => !popovers().includes('流程图'));
+
+  // the icon buttons are named by their tooltips only
+  const row = insertButton.closest('.MuiStack-root')!.parentElement!;
+  row.querySelectorAll('button').forEach(el => {
+    el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+  });
+  await until('names', () => popovers().includes('链接'));
+  const report = { insert, tools: popovers() };
+  await stop();
+  return report;
+};
+
 /** writes a new document and submits it; reports what the reader sees */
 const submit = async (reply: Reply) => {
   const stop = await start();
@@ -232,6 +272,7 @@ const buttons = async (nodeType: number) => {
 
 (window as unknown as { result: unknown }).result = (async () => ({
   menus: await menus(),
+  markdown: await markdown(),
   expired: await submit({
     status: 401,
     body: { code: 401, message: 'Unauthorized' },

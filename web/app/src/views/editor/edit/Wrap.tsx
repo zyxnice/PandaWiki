@@ -340,7 +340,8 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
                     });
                   }}
                   height='calc(100vh - 340px)'
-                  // 工具栏里的上传、粘贴和拖入文件都走这里：明确提示，不插入内容
+                  // 不能上传：不显示“上传文件”和图片按钮；粘贴和拖入文件明确提示，不插入内容
+                  showUpload={false}
                   onUpload={() => {
                     message.error(UPLOAD_UNSUPPORTED);
                     return Promise.reject(new Error(UPLOAD_UNSUPPORTED));

@@ -146,6 +146,8 @@ func TestMCPContentRefusesMarkdown(t *testing.T) {
 		{"autolink", "<javascript:alert(1)>", "javascript:"},
 		{"autolink data", "<data:text/html,x>", "data:"},
 		{"html link", `<a href="javascript:alert(1)">x</a>`, "javascript:"},
+		{"bare iframe", "a <iframe> b", "<iframe> 的 src"},
+		{"bare input", "a <input> b", "<input> 只允许"},
 		{"script after a closed fence", "```\ncode\n```\n<script>alert(1)</script>\n", "<script>"},
 		{"fence of other char does not close", "~~~\n```\n~~~\n<script>x</script>", "<script>"},
 		// the review's cases: lone backticks in two paragraphs, a backtick
@@ -155,40 +157,65 @@ func TestMCPContentRefusesMarkdown(t *testing.T) {
 		{"backtick in attribute", "<p title=\"`\">\n<iframe src=\"javascript:alert(1)\"></iframe>\n<img src=x onerror=alert(1)>\n</p><p title=\"`\">x</p>", "onerror"},
 		{"fence in pre", "<pre>\n```\n<img src=y onerror=alert(1)>\n```\n</pre>", "onerror"},
 		{"reference on next line", "[x][id]\n\n[id]:\n  javascript:alert(1)", "javascript:"},
-		// code the editor might not show as code: only what is dangerous
-		// counts there, and it is refused
-		{"tilde before a code span", "用法示例 ~`<iframe src=\"data:text/html,x\"></iframe>`", "不允许 <iframe> 标签（在代码里"},
-		{"dollar tilde before a code span", "$~`<img src=x onerror=alert(1)>`", "onerror"},
+		// code the editor might not show as code (tier 2): only what is
+		// harmful wherever it ends up counts there, and it is refused
+		{"tilde before a code span", "用法示例 ~`<iframe src=\"data:text/html,x\"></iframe>`", "<iframe> 只能加载 http 或 https 地址（在代码里"},
+		{"dollar tilde before a code span", "$~`<iframe src=\"data:text/html,x\"></iframe>`", "data:text/html"},
 		{"code span over an empty list item", "示例代码 `a\n1. \nx <iframe src=\"data:text/html,x\"></iframe> b`", "<iframe>"},
-		{"code span over an empty bullet", "示例代码 `a\n* \nx <script>x</script> b`", "<script>"},
-		{"code span over a tabbed item", "1.  a ``\n \t1. \n  x <script>x</script>\n \tb``", "<script>"},
+		{"code span over an empty bullet", "示例代码 `a\n* \nx <iframe src=\"data:text/html,x\"></iframe> b`", "<iframe>"},
+		{"code span over a tabbed item", "1.  a ``\n \t1. \n  x <iframe src=\"data:text/html,x\"></iframe>\n \tb``", "<iframe>"},
 		{"indented line after a quote", "> -\n    <iframe src=\"data:text/html,x\"></iframe>", "<iframe>"},
-		{"indented line after a quoted rule", "- a\n> ---\n    <script>x</script>", "<script>"},
-		{"tab line after a quoted item", "> 1.\n\t<img src=x onerror=alert(1)>", "onerror"},
-		{"later span after a broken one", "~a `b~ c` `<script>x</script>`", "<script>"},
-		{"tag before span", "<a_b title=\"`\"> <script>x</script> `", "<script>"},
-		{"pipe in table code", "| a |\n| - |\n| `x|<script>x</script>` |", "<script>"},
-		{"code in image description", "![ `<script>x</script>` ](https://example.com/a.png)", "<script>"},
+		{"indented line after a quoted rule", "- a\n> ---\n    <iframe src=\"data:text/html,x\"></iframe>", "<iframe>"},
+		{"tab line after a quoted item", "> 1.\n\t<a href=\"javascript:x\">a</a>", "javascript:"},
+		{"later span after a broken one", "~a `b~ c` `<iframe src=\"data:text/html,x\"></iframe>`", "<iframe>"},
+		{"tag before span", "<a_b title=\"`\"> <iframe src=\"data:text/html,x\"></iframe> `", "data:text/html"},
+		{"pipe in table code", "| a |\n| - |\n| `x|<iframe src=\"data:text/html,x\"></iframe>` |", "<iframe>"},
+		{"code in image description", "![ `<iframe src=\"data:text/html,x\"></iframe>` ](https://example.com/a.png)", "<iframe>"},
 		{"link in code", "`[x](javascript:alert(1))`", "javascript:"},
-		{"iframe in code", "`<iframe src=\"https://example.com\"></iframe>`", "<iframe>"},
-		{"event handler on an unknown tag in code", "`<x onclick=alert(1)>`", "onclick"},
-		// fenced code not written the plainest way
-		{"alert container", ":::alert\n```\n<script>x</script>\n```\n:::", "<script>"},
-		{"fence in an open container", ":::alert\n\n```\n<script>x</script>\n```", "<script>"},
-		{"math block around fence", "$$\n\n```\n$$\n<script>x</script>\n```", "<script>"},
-		{"closer marked accepts", "```\nx\n```~\n<script>x</script>\n```", "<script>"},
-		{"unclosed fence", "```\n<script>x</script>", "<script>"},
-		{"fence without a blank line before", "text\n```\n<script>x</script>\n```", "<script>"},
-		{"indented fence", " ```\n<script>x</script>\n```", "<script>"},
-		{"fence in a list", "- a\n\n  ```\n  <script>x</script>\n  ```", "<script>"},
-		{"fence after a stray fence line", "> ```\n\n```\n<script>x</script>\n```", "<script>"},
-		{"fence after an open comment", "<!--\n\n```\n<script>x</script>\n```\n\n-->", "<script>"},
-		{"fence after an open pre", "<pre>\n\n```\n<script>x</script>\n```\n</pre>", "<script>"},
-		{"closer with a tab", "```\na\n```\t\n\n```\n<script>x</script>\n```", "<script>"},
-		{"indented code in list", "- a\n\n      <script>x</script>", "<script>"},
-		{"unclosed quote hides nothing", "<b title='\n\n<iframe src=\"data:text/html,x\"></iframe>", "data:"},
-		{"escaped tag with a handler", "\\<img src=x onerror=alert(1)>", "onerror"},
-		{"not a tag name, handler", "$a<b$ onclick=alert(1)>", "onclick"},
+		{"entity link in code", "`[x](&#106;avascript:alert(1))`", "javascript:"},
+		{"autolink in code", "`<vbscript:x>`", "vbscript:"},
+		{"javascript href in code", "`<a href=\"javascript:;\">`", "javascript:"},
+		{"iframe javascript in code", "`<iframe src=\"javascript:x\"></iframe>`", "<iframe>"},
+		{"iframe srcdoc in code", "`<iframe srcdoc=\"x\"></iframe>`", "srcdoc"},
+		{"embed in code", "`<embed src=\"data:text/html,x\">`", "<embed>"},
+		{"object in code", "    <object data=\"x.swf\"></object>", "<object>"},
+		{"flowchart attribute in code", "`<div data-code=\"click A call f()\">`", "click 回调"},
+		{"escaped iframe", "\\<iframe src=data:text/html,x>", "<iframe>"},
+		{"not a tag name, javascript", "$a<iframe$ src=javascript:x>", "javascript:"},
+		{"long tag in code", "`" + `<b title="` + strings.Repeat("x", mdLongTag), "没有结束（超过 64KB）"},
+		// fenced code not written the plainest way (tier 2)
+		{"alert container", ":::alert\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```\n:::", "<iframe>"},
+		{"fence in an open container", ":::alert\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"math block around fence", "$$\n\n```\n$$\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"closer marked accepts", "```\nx\n```~\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"unclosed fence", "```\n<iframe src=\"data:text/html,x\"></iframe>", "<iframe>"},
+		{"indented fence", " ```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"fence in a list", "- a\n\n  ```\n  <iframe src=\"data:text/html,x\"></iframe>\n  ```", "<iframe>"},
+		{"fence after a stray fence line", "  ```\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"fence after an open comment", "<!--\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```\n\n-->", "<iframe>"},
+		{"fence after an open pre", "<pre>\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```\n</pre>", "<iframe>"},
+		{"closer with a tab", "```\na\n```\t\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"indented code in list", "- a\n\n      <iframe src=\"data:text/html,x\"></iframe>", "<iframe>"},
+		// marked reads on over the fence: an HTML block the CommonMark
+		// parser does not see, a reference definition over lines
+		{"fence after a tag line", "# t\n<a_b>\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"fence after a processing instruction", "<?x\n\nfoo?>```\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"fence after the end of an instruction", "<?x\n\nfoo?>```\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"fence after an unended instruction", "<?>\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"fence after a declaration", "<!x\n\n```\n>\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"fence after CDATA", "<![cdata[\n\n```\n]]>\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"pre with a form feed", "# 示例\n\n<pre\fa</script>xa\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"pre with a no-break space", "示例 `a\n<pre\u00a0x>`\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"textarea with an ideographic space", "<textarea\u3000x\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"script ended by another name", "<script\v\n</pre>\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"style ended by another name", "<style>\n</pre>\n\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"title over a blank line", "# 说明\n\n[a]: https://example.com \"\n\n```\"\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"single quoted title", "[a]: https://example.com '\n```'\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"parenthesized title on the next line", "[a]:\n  https://example.com\n  (\n\n```)\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"title with an escaped quote", "[a]: /u \"x\\\\\"\n\n```\"\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"label over lines", "[a\n```\n]: x\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"label over a blank line", "[a\n\n```\n]: x\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
+		{"destination on the fence line", "[a]:\n```\n<iframe src=\"data:text/html,x\"></iframe>\n```", "<iframe>"},
 		// flowcharts, in any tier
 		{"mermaid javascript link", "```mermaid\ngraph TD\nA[x]-->B\nclick A href \"javascript:alert(1)\" _self\n```", "javascript:"},
 		{"mermaid callback", "```mermaid\ngraph TD\nA-->B\nclick A call alert(1)\n```", "click 回调"},
@@ -202,6 +229,12 @@ func TestMCPContentRefusesMarkdown(t *testing.T) {
 		{"mermaid in a quote", "> ```mermaid\n> graph TD\n> click A href \"javascript:x\"\n> ```", "javascript:"},
 		{"mermaid unclosed", "```mermaid\ngraph TD\nclick A call x()", "click 回调"},
 		{"mermaid with tilde fence", "~~~ mermaid\ngraph TD\nclick A call x()\n~~~", "click 回调"},
+		{"mermaid links", "```mermaid\nsequenceDiagram\nparticipant A\nlinks A: {\"打开\": \"javascript#58;x\"}\nA->>B: hi\n```", "javascript:"},
+		{"mermaid links not http", "```mermaid\nsequenceDiagram\nlinks A: {\"打开\": \"//example.com\"}\n```", "links"},
+		{"mermaid link not http", "```mermaid\nsequenceDiagram\nlink A: 文档 @ ftp://example.com\n```", "links"},
+		{"mermaid html entity", "```mermaid\ngraph TD\nA-->B\nclick A \"javascript&#58;x\"\n```", "javascript:"},
+		{"mermaid data iframe", "```mermaid\ngraph TD\nA[\"<iframe src='data&colon;text/html,x'>\"]\n```", "data:text/html"},
+		{"mermaid data object", "```mermaid\ngraph TD\nA[\"<object data='data:image/svg+xml,x'>\"]\n```", "data:"},
 	} {
 		f := CheckMCPContent(true, "", c.body)
 		if len(f) == 0 {
@@ -246,6 +279,36 @@ func TestMCPContentAllowsMarkdownCode(t *testing.T) {
 		"用 \\<name> 表示占位，\\<x y=1> 也是。",
 		"```mermaid\ngraph TD\nA[开始]-->B{判断}\nclick A href \"https://example.com/a\" _blank\nclick B \"https://example.com/b\" \"提示\"\n```",
 		"```mermaid\n%%{init: {\"theme\": \"dark\"}}%%\nsequenceDiagram\nA->>B: hi\n```",
+		"```mermaid\nsequenceDiagram\nA->>B: hi\nlink A: 文档 @ https://example.com\nlinks B: {\"仪表盘\": \"https://example.com/d\", \"wiki\": \"http://example.com/w\"}\n```",
+		"```mermaid\ngraph LR\nA-->|调用 callback|B\n```",
+		// a fence right after a paragraph, a list or a quote
+		"text\n```\n<script>x</script>\n```",
+		"- a\n```\n<script>x</script>\n```",
+		"> a\n```\n<script>x</script>\n```",
+		"```\na\n```\n```\n<script>x</script>\n```",
+		// a reference definition on one line, a closed HTML block
+		"[a]: https://example.com \"标题\"\n[b]: https://example.com/b (说明)\n\n```html\n<script>x</script>\n```",
+		"<?xml version=\"1.0\"?>\n\n```html\n<script>x</script>\n```",
+		"<!DOCTYPE html>\n\n```html\n<script>x</script>\n```",
+		// normal documents the review found refused
+		"代码如下：\n```html\n<script src=\"https://cdn.example.com/a.js\"></script>\n<div onclick=\"go()\">x</div>\n```\n",
+		"1. 安装依赖\n\n   ```bash\n   npm i\n   ```\n\n2. 完成\n\n```html\n<script src=\"https://cdn.example.com/a.js\"></script>\n<div onclick=\"go()\">x</div>\n```\n",
+		"- 第一步\n\n  ```bash\n  npm i\n  ```\n\n```html\n<script src=\"https://cdn.example.com/a.js\"></script>\n<div onclick=\"go()\">x</div>\n```\n",
+		"> 提示\n> ```bash\n> npm i\n> ```\n\n```html\n<script src=\"https://cdn.example.com/a.js\"></script>\n<div onclick=\"go()\">x</div>\n```\n",
+		"在 head 里加 `<meta charset=\"utf-8\">`",
+		"引入 `<link rel=\"stylesheet\" href=\"a.css\">`",
+		"使用 `<script>` 标签加载",
+		"`<iframe>` 嵌入视频",
+		"`<style>` 写样式",
+		"`<svg>` 图标",
+		"事件 `onclick` 与 `<button onclick=\"f()\">`",
+		"- `<script>` 列表里提到",
+		"| 标签 | 说明 |\n|---|---|\n| `<script>` | 脚本 |\n",
+		"    缩进代码 <script>\n",
+		"> **注意**：`<style>` 会被过滤",
+		"`<img src=x onerror=alert(1)>` 是 XSS 示例",
+		"`<iframe src=\"https://example.com/v\"></iframe>` 和 `<x onclick=alert(1)>`",
+		"示例 `<a href=\"https://example.com\">` 和 `<img src=\"data:image/png;base64,AA\">`",
 	} {
 		if f := CheckMCPContent(true, "", body); len(f) > 0 {
 			t.Errorf("%q refused: %v", body, f)
@@ -296,6 +359,29 @@ func TestMCPContentOnlyNewFindings(t *testing.T) {
 	}
 	if f := CheckMCPContent(true, oldMD, oldMD+"\n[b](javascript:new())"); len(f) != 1 || f[0].Line != 4 {
 		t.Fatalf("new markdown link: %v", f)
+	}
+	// an example in code (tier 2) stays excused while it stays in code;
+	// moved out of code it is new
+	iframe := `<iframe src="data:text/html,x"></iframe>`
+	for _, c := range []struct{ name, old, moved string }{
+		{"list fence", "- 示例\n\n  ```html\n  " + iframe + "\n  ```\n", iframe + "\n"},
+		{"inline code", "示例 `" + iframe + "`\n", "示例 " + iframe + "\n"},
+		{"quote fence", "> ```\n> " + iframe + "\n> ```\n", iframe + "\n"},
+		{"escaped", "示例 \\" + iframe + "\n", "示例 " + iframe + "\n"},
+	} {
+		if f := CheckMCPContent(true, c.old, c.old+"\n后文\n"); len(f) > 0 {
+			t.Errorf("%s: untouched old example refused: %v", c.name, f)
+		}
+		if f := CheckMCPContent(true, c.old, "示例\n\n> `"+iframe+"`\n"); len(f) > 0 {
+			t.Errorf("%s: example moved to other code refused: %v", c.name, f)
+		}
+		if f := CheckMCPContent(true, c.old, c.moved); len(f) == 0 {
+			t.Errorf("%s: example moved out of code not refused", c.name)
+		}
+	}
+	// what was outside code may go into code
+	if f := CheckMCPContent(true, iframe+"\n", "示例 `"+iframe+"`\n"); len(f) > 0 {
+		t.Errorf("old iframe put in code refused: %v", f)
 	}
 }
 

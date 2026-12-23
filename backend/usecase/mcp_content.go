@@ -78,14 +78,9 @@ var mcpRawTextTags = map[string]bool{
 	"iframe": true, "noembed": true, "noframes": true, "noscript": true, "plaintext": true,
 }
 
-// mcpDangerTags: elements that run code, load other pages or change how the
-// page loads; refused even in Markdown code the editor might not show as
-// code (mcpAllowedTags allows iframe, in the editor's own form only).
-var mcpDangerTags = map[string]bool{
-	"script": true, "style": true, "iframe": true, "frame": true, "frameset": true,
-	"object": true, "embed": true, "applet": true, "base": true, "meta": true,
-	"link": true, "portal": true, "svg": true, "math": true,
-}
+// mcpFrameTags: elements that load another page, with the attribute that
+// names it.
+var mcpFrameTags = map[string]string{"iframe": "src", "frame": "src", "embed": "src", "object": "data"}
 
 // mcpMaxFindings: a body with more findings than this is refused without
 // comparing with the old body (and without keeping them all in memory).
@@ -99,8 +94,8 @@ const MCPContentRules = "正文写入检查（发现不允许的内容时整次�
 	"style 属性只能是普通样式，不能含 url()、expression()、@import、反斜杠或注释；" +
 	"iframe 只能是编辑器生成的形式（src 为 http/https，属性限 width、height、class、data-type、data-align、align、frameborder、allowfullscreen、autoplay、loop）；" +
 	"input 只能是任务列表的 checkbox；流程图（mermaid 代码块和 data-code）不能有 click 回调、javascript: 或危险的 data: 地址，不能改安全设置，链接只能是 http/https。" +
-	"Markdown 里的 HTML 和链接按同一套规则检查。只有顶格、前面空一行、有结束标记、不在列表或引用里的 ``` 或 ~~~ 代码块完全不检查；" +
-	"其他代码（行内代码、缩进代码、列表或引用里的代码块）里仍不能出现 script、iframe、object、embed 等标签、on 开头的事件属性和危险地址，示例代码请放进顶格的代码块。" +
+	"Markdown 里的 HTML 和链接按同一套规则检查。顶格、有结束标记、不在列表或引用里的 ``` 或 ~~~ 代码块完全不检查；" +
+	"其他代码（行内代码、缩进代码、列表或引用里的代码块）只拒绝加载非 http/https 地址的 iframe、embed、object 和 javascript:、vbscript:、data:text/html 地址，这类示例请放进顶格的代码块。" +
 	"原文里已有、这次没有改动的内容不受影响。"
 
 // MCPContentFinding is one thing not allowed in a body.
@@ -117,10 +112,9 @@ type MCPContentFinding struct {
 	// always: reported even if the old body had it too (the body could
 	// not be checked at all)
 	always bool
-	// danger: runs code or loads another page (mcpDangerTags, event
-	// handlers, javascript: and data: addresses, flowchart callbacks);
-	// other findings are only not what the editor writes
-	danger bool
+	// soft: found where the editor may or may not show it as code (only
+	// what is harmful anywhere is reported there, see harmfulTag)
+	soft bool
 }
 
 // mcpTooMany is the finding of a body with more than mcpMaxFindings.
@@ -130,8 +124,13 @@ var mcpTooMany = MCPContentFinding{Line: 1, always: true, key: "too-many",
 func (f MCPContentFinding) String() string { return fmt.Sprintf("第 %d 行：%s", f.Line, f.What) }
 
 // CheckMCPContent returns what newBody has that is not allowed and that
-// oldBody did not already have (empty: newBody may be stored). markdown
-// selects the Markdown rules (content type "md"), HTML otherwise.
+// oldBody did not already have in a place of the same kind (empty: newBody
+// may be stored). markdown selects the Markdown rules (content type "md"),
+// HTML otherwise.
+//
+// A finding of the old body excuses the same finding of the new one where
+// it was outside code, or where both are in code (soft); what was code
+// and no longer is (an example moved out of a code block) is new.
 func CheckMCPContent(markdown bool, oldBody, newBody string) []MCPContentFinding {
 	found := scanMCPContent(markdown, newBody)
 	if len(found) == 0 {
@@ -142,17 +141,25 @@ func CheckMCPContent(markdown bool, oldBody, newBody string) []MCPContentFinding
 			return []MCPContentFinding{f}
 		}
 	}
-	had := map[string]int{}
+	had := map[string]int{}     // outside code
+	hadSoft := map[string]int{} // in code
 	for _, f := range scanMCPContent(markdown, oldBody) {
-		had[f.key]++
+		if f.soft {
+			hadSoft[f.key]++
+		} else {
+			had[f.key]++
+		}
 	}
 	var out []MCPContentFinding
 	for _, f := range found {
-		if had[f.key] > 0 {
+		switch {
+		case f.soft && hadSoft[f.key] > 0:
+			hadSoft[f.key]--
+		case had[f.key] > 0:
 			had[f.key]--
-			continue
+		default:
+			out = append(out, f)
 		}
-		out = append(out, f)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Line < out[j].Line })
 	return out
@@ -186,7 +193,10 @@ func (l lineIndex) line(offset int) int {
 
 // scanMCPHTML tokenizes body as a browser would (case, entities, unquoted
 // attributes) and reports every tag or attribute not allowed.
-func scanMCPHTML(body string) []MCPContentFinding {
+func scanMCPHTML(body string) []MCPContentFinding { return scanHTML(body, false) }
+
+// scanHTML: scanMCPHTML; soft: only what is harmful (harmfulTag).
+func scanHTML(body string, soft bool) []MCPContentFinding {
 	lines := newLineIndex(body)
 	z := xhtml.NewTokenizer(strings.NewReader(body))
 	var out []MCPContentFinding
@@ -208,7 +218,7 @@ func scanMCPHTML(body string) []MCPContentFinding {
 		if tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
 			continue
 		}
-		fs := checkTag(z, raw, lines.line(at), false)
+		fs := checkTag(z, raw, lines.line(at), soft)
 		out = append(out, fs...)
 		if len(out) > mcpMaxFindings {
 			return []MCPContentFinding{mcpTooMany}
@@ -220,9 +230,9 @@ func scanMCPHTML(body string) []MCPContentFinding {
 }
 
 // checkTag reports what is not allowed in the start tag z has just read
-// (raw: its source). soft: only what is dangerous (MCPContentFinding.danger)
-// counts, for text the editor may or may not show as code.
-func checkTag(z *xhtml.Tokenizer, raw string, line int, soft bool) (out []MCPContentFinding) {
+// (raw: its source). soft: only what is harmful wherever it ends up
+// (harmfulTag), for text the editor may or may not show as code.
+func checkTag(z *xhtml.Tokenizer, raw string, line int, soft bool) []MCPContentFinding {
 	name, hasAttr := z.TagName()
 	tag := string(name)
 	var attrs [][2]string
@@ -231,46 +241,42 @@ func checkTag(z *xhtml.Tokenizer, raw string, line int, soft bool) (out []MCPCon
 		k, v, hasAttr = z.TagAttr()
 		attrs = append(attrs, [2]string{string(k), string(v)})
 	}
-	add := func(danger bool, what string) {
-		out = append(out, MCPContentFinding{Line: line, What: what, key: "tag:" + raw, rawText: mcpRawTextTags[tag], danger: danger})
+	var out []MCPContentFinding
+	add := func(what string) {
+		out = append(out, MCPContentFinding{Line: line, What: what, key: "tag:" + raw, rawText: mcpRawTextTags[tag], soft: soft})
 	}
 	if soft {
-		defer func() { out = dangerOnly(out) }()
+		for _, why := range harmfulTag(tag, attrs) {
+			add(why)
+		}
+		return out
 	}
 	if !mcpAllowedTags[tag] {
-		add(mcpDangerTags[tag], fmt.Sprintf("不允许 <%s> 标签", tag))
-		if !soft {
-			return out
-		}
-		// in soft mode an unknown tag is let through: its attributes
-		// still count
-	} else if soft && mcpDangerTags[tag] {
-		// iframe: allowed in the editor's own form, but not where the
-		// editor might not show it as code
-		add(true, fmt.Sprintf("不允许 <%s> 标签", tag))
+		add(fmt.Sprintf("不允许 <%s> 标签", tag))
+		return out
 	}
 	for _, a := range attrs {
 		k, v := a[0], a[1]
 		switch {
 		case strings.HasPrefix(k, "on"):
-			add(true, fmt.Sprintf("<%s> 不允许事件属性 %s", tag, k))
+			add(fmt.Sprintf("<%s> 不允许事件属性 %s", tag, k))
 		case k == "srcdoc":
-			add(true, fmt.Sprintf("<%s> 不允许 srcdoc 属性", tag))
+			add(fmt.Sprintf("<%s> 不允许 srcdoc 属性", tag))
 		case k == "style" && badStyle(v) != "":
-			add(badStyle(v) != " <", fmt.Sprintf("<%s> 的 style 不允许%s", tag, badStyle(v)))
+			add(fmt.Sprintf("<%s> 的 style 不允许%s", tag, badStyle(v)))
 		case tag == "iframe" && !mcpIframeAttrs[k]:
-			add(false, fmt.Sprintf("<iframe> 不允许 %s 属性（只允许编辑器生成的形式）", k))
+			add(fmt.Sprintf("<iframe> 不允许 %s 属性（只允许编辑器生成的形式）", k))
 		case tag == "input" && !mcpInputAttrs[k]:
-			add(false, fmt.Sprintf("<input> 不允许 %s 属性（只允许任务列表的勾选框）", k))
+			add(fmt.Sprintf("<input> 不允许 %s 属性（只允许任务列表的勾选框）", k))
 		default:
 			if why := badURL(v); why != "" {
-				add(true, fmt.Sprintf("<%s> 的 %s %s", tag, k, why))
+				add(fmt.Sprintf("<%s> 的 %s %s", tag, k, why))
 			}
 		}
 		if k == "data-code" {
 			// a flowchart (the editor's flow node draws it with mermaid)
 			for _, why := range mermaidProblems(v) {
-				add(true, fmt.Sprintf("<%s> 的 data-code（流程图）%s", tag, why))
+				add(fmt.Sprintf("<%s> 的 data-code（流程图）%s", tag, why))
 			}
 		}
 	}
@@ -278,21 +284,40 @@ func checkTag(z *xhtml.Tokenizer, raw string, line int, soft bool) (out []MCPCon
 	case "iframe":
 		src, ok := attrValue(attrs, "src")
 		if !ok || !httpURL(src) {
-			add(false, "<iframe> 的 src 必须是 http 或 https 地址")
+			add("<iframe> 的 src 必须是 http 或 https 地址")
 		}
 	case "input":
 		if typ, _ := attrValue(attrs, "type"); !strings.EqualFold(strings.TrimSpace(typ), "checkbox") {
-			add(false, "<input> 只允许任务列表的勾选框（type=\"checkbox\"）")
+			add("<input> 只允许任务列表的勾选框（type=\"checkbox\"）")
 		}
 	}
 	return out
 }
 
-func dangerOnly(in []MCPContentFinding) []MCPContentFinding {
-	out := in[:0]
-	for _, f := range in {
-		if f.danger {
-			out = append(out, f)
+// harmfulTag explains what in a tag runs code or loads a page wherever it
+// is shown: an iframe, frame, embed or object loading anything but an
+// http(s) address (or with srcdoc), a javascript:, vbscript: or
+// data:text/html address in any attribute, and what a flowchart may not
+// contain. Merely naming other tags or attributes (<script>, onclick) is
+// not.
+func harmfulTag(tag string, attrs [][2]string) []string {
+	var out []string
+	if attr, ok := mcpFrameTags[tag]; ok {
+		if v, ok := attrValue(attrs, attr); ok && !httpURL(v) {
+			out = append(out, fmt.Sprintf("<%s> 只能加载 http 或 https 地址", tag))
+		}
+		if _, ok := attrValue(attrs, "srcdoc"); ok {
+			out = append(out, fmt.Sprintf("<%s> 不允许 srcdoc 属性", tag))
+		}
+	}
+	for _, a := range attrs {
+		if why := harmfulURL(a[1]); why != "" {
+			out = append(out, fmt.Sprintf("<%s> 的 %s %s", tag, a[0], why))
+		}
+		if a[0] == "data-code" {
+			for _, why := range mermaidProblems(a[1]) {
+				out = append(out, fmt.Sprintf("<%s> 的 data-code（流程图）%s", tag, why))
+			}
 		}
 	}
 	return out
@@ -336,6 +361,18 @@ func badURL(v string) string {
 		}
 		if !mcpDataImageTypes[mime] {
 			return "不能使用 data: 地址（只允许 png/jpeg/gif/webp/bmp/avif 图片）"
+		}
+	}
+	return ""
+}
+
+// harmfulURL explains why v runs code or a page when followed ("" when
+// it does not): javascript:, vbscript:, livescript: and data:text/html.
+func harmfulURL(v string) string {
+	u := normalizeURL(v)
+	for _, scheme := range []string{"javascript:", "vbscript:", "livescript:", "data:text/html"} {
+		if strings.HasPrefix(u, scheme) {
+			return "不能使用 " + scheme + " 地址"
 		}
 	}
 	return ""

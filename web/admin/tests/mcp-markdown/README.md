@@ -4,7 +4,7 @@
 
 这里的脚本用编辑器本身渲染一批样本，结果写入 `backend/usecase/testdata/mcp_markdown_render.json.gz`。后端测试 `TestMCPMarkdownMatchesEditor` 直接读取这个文件，并要求以下两点：
 
-- 只要编辑器的渲染结果里有危险内容（脚本、内嵌页面、事件属性、脚本地址、流程图的回调和安全设置等），后端检查就必须拒绝这个样本。
+- 只要编辑器的渲染结果里有有害内容（加载非 http(s) 地址的 iframe、embed、object，`javascript:`、`vbscript:`、`data:text/html` 地址，流程图的回调、脚本地址和安全设置等），后端检查就必须拒绝这个样本。编辑器会丢掉 `script` 标签和事件属性，所以只出现这些不算。
 - 标记为代码示例的样本必须能通过检查。
 
 每个样本记录三种渲染结果：
@@ -37,7 +37,7 @@ rm usecase/testdata/local-1.json.gz   # 不要提交
 
 样本分以下几类：
 
-- 复审报告里的写法；
+- 复审报告里的写法（含跨行的引用定义标题、marked 按 JS 空白认的 `<pre` 等 HTML 块、时序图的 `links`）；
 - 必须能写的代码示例；
 - 各种行内或块级结构在代码前面开始、在代码里结束的组合；
 - 列表、引用、表格、HTML 块和 `:::` 容器里的代码；

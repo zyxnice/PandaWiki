@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"fmt"
 	"runtime"
 	"runtime/metrics"
 	"sort"
@@ -39,6 +40,26 @@ func TestMCPMarkdownCheckIsFast(t *testing.T) {
 	if f := CheckMCPContent(true, "", b.String()); len(f) > 0 {
 		t.Fatalf("ordinary document refused: %v", f[0])
 	}
+	// an outline: lists six levels deep, a list in a quote
+	b.Reset()
+	for b.Len() < MCPMaxDocBytes-3000 {
+		b.WriteString("## 小节\n\n说明文字，包含 **粗体** 和 `code`。\n\n")
+		for l := range 6 {
+			b.WriteString(strings.Repeat("  ", l) + "- 这一层的条目：说明文字，长度和正常文档差不多。\n")
+		}
+		b.WriteString("\n> 提示：\n> - 引用里的列表\n>   - 第二层\n\n")
+	}
+	if f := CheckMCPContent(true, "", b.String()); len(f) > 0 {
+		t.Fatalf("outline refused: %v", f[0])
+	}
+	// configuration examples: list markers in fenced code open no lists
+	b.Reset()
+	for b.Len() < MCPMaxDocBytes/2 {
+		b.WriteString("配置示例：\n\n```yaml\nservices:\n  app:\n    ports:\n" + strings.Repeat("      - \"8080:80\"\n", 20) + "```\n\n")
+	}
+	if f := CheckMCPContent(true, "", b.String()); len(f) > 0 {
+		t.Fatalf("configuration examples refused: %v", f[0])
+	}
 }
 
 // A body too complex to check is refused even if the old body was too.
@@ -75,8 +96,20 @@ func TestMCPMarkdownCheckMemory(t *testing.T) {
 	// each unit repeated as often as the check takes it, up to the size
 	// limit: the most it parses
 	accepted := func(body string) bool {
+		body += "x" // as the check below gets it
 		slow, big := mdTooComplex(body)
 		return !slow && !big && strings.Count(body, "<") <= mdMaxTags
+	}
+	measure := func(name, body string) {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		peak := mcpHeapPeak(func() { CheckMCPContent(true, body, body+"x") })
+		runtime.ReadMemStats(&after)
+		peakAll = max(peakAll, peak)
+		t.Logf("%s (%d KB): heap peak %.1f MB, allocated %.1f MB", name, len(body)>>10, float64(peak)/(1<<20), float64(after.TotalAlloc-before.TotalAlloc)/(1<<20))
+		if peak > 100<<20 {
+			t.Errorf("%s: heap peak %d MB", name, peak>>20)
+		}
 	}
 	for i, unit := range append(units, "x\n", "| a |\n") {
 		n := sort.Search(MCPMaxDocBytes/len(unit), func(n int) bool { return !accepted(strings.Repeat(unit, n+1)) })
@@ -84,16 +117,33 @@ func TestMCPMarkdownCheckMemory(t *testing.T) {
 		if i >= len(units) {
 			body = table + body
 		}
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		peak := mcpHeapPeak(func() { CheckMCPContent(true, body, body+"x") })
-		runtime.ReadMemStats(&after)
-		peakAll = max(peakAll, peak)
-		t.Logf("%q × %d: heap peak %.1f MB, allocated %.1f MB", unit, n, float64(peak)/(1<<20), float64(after.TotalAlloc-before.TotalAlloc)/(1<<20))
-		if peak > 100<<20 {
-			t.Errorf("%q: heap peak %d MB", unit, peak>>20)
+		measure(fmt.Sprintf("%q × %d", unit, n), body)
+	}
+	// lists and quotes nested deep: line i is indented i % depth levels
+	nested := func(depth int, unit string, lines int) string {
+		var b strings.Builder
+		for i := range lines {
+			b.WriteString(strings.Repeat("  ", i%depth) + unit)
+		}
+		return b.String()
+	}
+	for _, depth := range []int{4, 10, 40, 80, 300} {
+		for _, unit := range []string{"- a\n", "- a\n\n", "> - a\n", "1. a\n\n", "- [ ] a\n"} {
+			n := sort.Search(MCPMaxDocBytes/len(unit), func(n int) bool {
+				body := nested(depth, unit, n+1)
+				return len(body) > MCPMaxDocBytes || !accepted(body)
+			})
+			measure(fmt.Sprintf("%q nested %d deep × %d", unit, depth, n), nested(depth, unit, max(n, 1)))
 		}
 	}
+	// the same after a fence that is no code block (it ends with the HTML
+	// block it is in)
+	const notCode = "<div>\n```\n\n"
+	n := sort.Search(MCPMaxDocBytes, func(n int) bool {
+		body := notCode + nested(40, "- a\n\n", n+1)
+		return len(body) > MCPMaxDocBytes || !accepted(body)
+	})
+	measure(fmt.Sprintf("nested after a fence in HTML × %d", n), notCode+nested(40, "- a\n\n", max(n, 1)))
 	// HTML bodies are tokenized once
 	for _, unit := range []string{"<b>", "<x>", "<b onclick=x>", "<div data-code=\"click A call x\">", "<a href=javascript:x>"} {
 		body := strings.Repeat(unit, MCPMaxDocBytes/len(unit))

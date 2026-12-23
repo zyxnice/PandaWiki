@@ -768,7 +768,7 @@ func TestIntegrationMCPServiceContentChecks(t *testing.T) {
 		"<img src=x onerror=alert(1)>",
 		"<details open ontoggle=alert(1)>x</details>",
 		"<svg/onload=alert(1)>",
-		"`<img src=x onerror=alert(1)>`",
+		"`<iframe src=\"data:text/html,x\"></iframe>`",
 		"```mermaid\ngraph TD\nA-->B\nclick A call alert(1)\n```",
 	} {
 		before := env.version(mdDoc)
@@ -777,7 +777,7 @@ func TestIntegrationMCPServiceContentChecks(t *testing.T) {
 			t.Fatalf("%s: saved", bad)
 		}
 	}
-	md := "text\n\n```html\n<script>alert(1)</script>\n<img onerror=x>\n```\n\n`List<String>` [ok](https://example.com) ![i](/static-file/a.png)\n\n<span style=\"color: red\">红</span>"
+	md := "text\n\n```html\n<script>alert(1)</script>\n<img onerror=x>\n```\n\n`List<String>` `<script>` [ok](https://example.com) ![i](/static-file/a.png)\n\n<span style=\"color: red\">红</span>"
 	env.ok(tok, "update_doc", map[string]any{"doc_id": mdDoc, "base_version": env.version(mdDoc), "content": md})
 	if env.stored(mdDoc).Content != md {
 		t.Fatal("markdown rewritten")

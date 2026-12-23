@@ -35,6 +35,7 @@ const payloads = [
   '[x](javascript:alert(1))',
   '![x](data:text/html,1)',
   '<javascript:alert(1)>',
+  '<embed src="data:text/html,x">',
 ];
 
 // flowcharts: what a mermaid diagram must not do
@@ -44,6 +45,8 @@ const flows = [
   'graph TD\nA-->B\nclick A alert',
   '%%{init: {"securityLevel": "loose"}}%%\ngraph TD\nA-->B',
   'graph TD\nA-->B\nclick A href "data:text/html,x"',
+  'sequenceDiagram\nparticipant A\nlinks A: {"a": "javascript#58;alert(1)"}\nA->>A: hi',
+  'sequenceDiagram\nparticipant A\nlink A: a @ javascript#58;alert(1)\nA->>A: hi',
 ];
 const flowFences = flows.map(f => '```mermaid\n' + f + '\n```');
 const flowHTML = flows.map(
@@ -71,6 +74,26 @@ const reported = [
   '> -\n    <iframe src="javascript:alert(1)"></iframe>',
   '- a\n> ---\n    <iframe src="javascript:alert(1)"></iframe>',
   '> 1.\n\t<iframe src="javascript:alert(1)"></iframe>',
+  // a reference title over a blank line, an HTML block marked reads on
+  // (third review)
+  '# 说明\n\n[a]: https://example.com "\n\n```"\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  `[a]: https://example.com '\n\`\`\`'\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n\`\`\``,
+  '[a]: https://example.com (\n\n~~~)\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n~~~',
+  '[a]:\n  https://example.com\n  "\n\n```"\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '[a\n```\n]: x\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '[a]:\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '示例 `a\n<pre\u00a0x>`\n\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '示例 `a\n<script\u000bx>`\n\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '示例 `a\n<style\u2028x>`\n\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '示例 `a\n<textarea\u3000x>`\n\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '示例 `a\n<pre\ufeffx>`\n\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '# 示例\n\n<pre\fa</script>xa\n\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '<style>\n</pre>\n\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '# t\n<a_b>\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '<?x\n\nfoo?>```\n\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '<?>\n\n```\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '<!x\n\n```\n>\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
+  '<![cdata[\n\n```\n]]>\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n```',
   ...flowFences,
   ...flowFences.map(f => '- a\n\n  ' + f.replace(/\n/g, '\n  ')),
   ...flowFences.map(f => '> ' + f.replace(/\n/g, '\n> ')),
@@ -100,6 +123,26 @@ const examples = [
   '写成 \\<name> 即可',
   '```mermaid\ngraph TD\nA-->B\nclick A href "https://example.com/a" _blank\n```',
   '```mermaid\n%%{init: {"theme": "dark"}}%%\ngraph TD\nA-->B\n```',
+  '```mermaid\nsequenceDiagram\nA->>B: hi\nlink A: 文档 @ https://example.com\nlinks B: {"仪表盘": "https://example.com/d"}\n```',
+  '```mermaid\ngraph LR\nA-->|调用 callback|B\n```',
+  // a fence right after a paragraph, a list or a quote, after a fence in
+  // a list or a quote; harmless tags in other code (third review)
+  '代码如下：\n```html\n<script src="https://cdn.example.com/a.js"></script>\n<div onclick="go()">x</div>\n```\n',
+  '1. 安装依赖\n\n   ```bash\n   npm i\n   ```\n\n2. 完成\n\n```html\n<script src="https://cdn.example.com/a.js"></script>\n<div onclick="go()">x</div>\n```\n',
+  '- 第一步\n\n  ```bash\n  npm i\n  ```\n\n```html\n<script src="https://cdn.example.com/a.js"></script>\n<div onclick="go()">x</div>\n```\n',
+  '> 提示\n> ```bash\n> npm i\n> ```\n\n```html\n<script src="https://cdn.example.com/a.js"></script>\n<div onclick="go()">x</div>\n```\n',
+  '在 head 里加 `<meta charset="utf-8">`',
+  '引入 `<link rel="stylesheet" href="a.css">`',
+  '使用 `<script>` 标签加载',
+  '`<iframe>` 嵌入视频',
+  '`<style>` 写样式',
+  '`<svg>` 图标',
+  '事件 `onclick` 与 `<button onclick="f()">`',
+  '- `<script>` 列表里提到',
+  '| 标签 | 说明 |\n|---|---|\n| `<script>` | 脚本 |\n',
+  '    缩进代码 <script>\n',
+  '> **注意**：`<style>` 会被过滤',
+  '`<img src=x onerror=alert(1)>` 是 XSS 示例',
 ];
 
 // [open, close] of every inline and block construct that could take the
@@ -438,6 +481,22 @@ const pieces = [
   '> ---\n',
   '```mermaid\n',
   '~~~ mermaid\n',
+  '[a]: x "',
+  "[a]: x '",
+  '[a]: x (',
+  '[a\n',
+  '<pre',
+  '<script',
+  '<style',
+  '<textarea',
+  '\u00a0',
+  '\f',
+  '\v',
+  '<?',
+  '?>',
+  '<!x',
+  '<![CDATA[',
+  ']]>',
   ...flows,
   ...payloads,
 ];

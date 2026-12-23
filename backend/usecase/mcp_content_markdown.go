@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"encoding/json"
 	"html"
 	"io"
 	"regexp"
@@ -23,25 +24,28 @@ import (
 // ::: containers); raw HTML in it is parsed as HTML, link and image
 // addresses become attributes, ```mermaid code becomes a flowchart. Two
 // parsers never agree on everything, so what is code is decided in three
-// tiers, none of which depends on the parsers agreeing:
+// tiers:
 //
 //  1. a fenced code block written the plainest way (mdTrustedFences: at
-//     the start of a line, after a blank line or at the top, closed, not
-//     in a list, quote, container or HTML block) is not checked;
+//     the start of a line, closed, at the top level for the CommonMark
+//     parser too, nothing before it that marked could still be reading:
+//     an HTML block, a ::: container, a $$ formula, a reference title) is
+//     not checked;
 //  2. other code as the CommonMark parser (goldmark) sees it (inline code,
 //     indented code, fences in lists or quotes) is checked for what is
-//     dangerous only (MCPContentFinding.danger), so `List<String>` is
-//     fine but a script is refused wherever the editor might take it;
+//     harmful wherever it ends up (harmfulTag, harmfulURL), so naming
+//     <script> or onclick in an example is fine;
 //  3. everything else is checked in full: each "<" as a tag on its own (so
 //     nothing before it, such as an unclosed quote, can hide it), every
 //     link, image and reference address.
 //
 // Flowcharts (```mermaid, in any tier) are checked by mermaidProblems.
+// This is an early refusal of what is known to be harmful: what the page
+// runs is decided by the display layer, which does not trust bodies.
 //
 // testdata/mcp_markdown_render.json.gz holds Markdown samples with what the
 // editor makes of them (web/admin/tests/mcp-markdown); the test requires
-// that every sample the editor renders with something dangerous is
-// refused.
+// that every sample the editor renders with something harmful is refused.
 
 // mcpMarkdownParser: CommonMark with the GFM extensions except tables. A
 // table row gets as many cells as the header row has, so a few kilobytes
@@ -63,9 +67,11 @@ const mdComplexityBudget = 1e9
 // about 200 bytes: a line weighs 2, plus 5 for each block it may start
 // (paragraph, heading, list item, quote...: one, and one more for each
 // quote or list marker it starts with) unless it continues a paragraph,
-// plus 1 for each emphasis, bracket or backtick (each may become a node).
-// An ordinary document of 1 MB weighs well below; one with a block every
-// few dozen bytes may not (it would take about 100 MB).
+// plus 1 for each emphasis, bracket or backtick (each may become a node),
+// plus 1 for each list or quote level open around it (the parser goes
+// through them on every line, blank or not). An ordinary document of 1 MB
+// weighs well below; one with a block every few dozen bytes, or nested
+// dozens of levels deep, may not (it would take about 100 MB).
 const mdMaxWeight = 350000
 
 // mdTooComplex: whether parsing src could take too long (slow) or too
@@ -76,22 +82,50 @@ func mdTooComplex(src string) (slow, big bool) {
 		total += delims*delims + brackets*brackets + ticks*ticks
 		delims, brackets, ticks = 0, 0, 0
 	}
-	weight, blankBefore := 0, true
+	// levels: lists and quotes open, as the last line with a marker left
+	// them (its indentation in steps of 2, plus its markers); an
+	// unindented line after a blank line closes them. fence: a fenced code
+	// block opened at the start of a line; its lines open nothing until a
+	// blank line in it (before that, if it is not a code block after all,
+	// it is in an HTML block, which opens nothing either).
+	weight, levels, blankBefore := 0, 0, true
+	fence, inCode := "", false
 	for rest := src; rest != ""; {
 		var line string
 		line, rest, _ = strings.Cut(rest, "\n")
+		weight += levels
+		if fence != "" {
+			t := strings.TrimRight(line, " \t")
+			if l := strings.TrimLeft(t, " "); len(t)-len(l) <= 3 && len(l) >= len(fence) && strings.Trim(l, fence[:1]) == "" {
+				fence = ""
+			}
+		} else if fence = mdFenceOpen(line); fence != "" {
+			inCode = true
+		}
 		if strings.TrimSpace(line) == "" {
+			inCode = false
 			flush()
 			blankBefore = true
 			continue
 		}
-		nest := 0.0
+		nest, indent := 0.0, 0
 		for i := 0; i < len(line) && strings.IndexByte(" \t>*+-.)0123456789", line[i]) >= 0; i++ {
-			if strings.IndexByte(">*+-.)", line[i]) >= 0 {
+			switch {
+			case strings.IndexByte(">*+-.)", line[i]) >= 0:
 				nest++
+			case nest == 0 && line[i] == '\t':
+				indent += 4
+			case nest == 0 && line[i] == ' ':
+				indent++
 			}
 		}
 		total += nest * nest
+		switch {
+		case nest > 0 && (fence == "" || !inCode):
+			levels = indent/2 + int(nest)
+		case indent == 0 && blankBefore:
+			levels = 0
+		}
 		if t := strings.TrimLeft(line, " \t"); blankBefore || strings.IndexByte("#>-*+<`~_=0123456789", t[0]) >= 0 {
 			weight += 5 * (1 + int(nest))
 		}
@@ -184,7 +218,7 @@ func scanMCPMarkdown(body string) []MCPContentFinding {
 			return ast.WalkContinue, nil
 		}
 		if why := mdBadDest(dest); why != "" {
-			out = append(out, MCPContentFinding{Line: lines.line(mdNodeOffset(n)), What: "链接地址" + why, key: "md:" + dest, danger: true})
+			out = append(out, MCPContentFinding{Line: lines.line(mdNodeOffset(n)), What: "链接地址" + why, key: "md:" + dest})
 		}
 		return ast.WalkContinue, nil
 	})
@@ -217,7 +251,7 @@ const mdCodeHint = "（在代码里，但编辑器可能不把它当代码显示
 // "<" as a tag or an autolink, and whatever looks like a link address.
 // Code (inCode), a "<" escaped with a backslash and one that no parser
 // reads as a tag (such as "<b$" in a formula) are checked for what is
-// dangerous only.
+// harmful only (tier 2, findings marked soft).
 func mdScanText(src, masked string, lines lineIndex, inCode func(int) bool) []MCPContentFinding {
 	var out []MCPContentFinding
 	hint := func(at int) string {
@@ -226,15 +260,29 @@ func mdScanText(src, masked string, lines lineIndex, inCode func(int) bool) []MC
 		}
 		return ""
 	}
+	// dest: a link address at offset at
+	dest := func(at int, dest, key string) {
+		f := MCPContentFinding{Line: lines.line(at), key: "md:" + key, soft: inCode(at)}
+		why := ""
+		if f.soft {
+			if why = harmfulURL(dest); why == "" {
+				why = harmfulURL(mdBackslashEsc.ReplaceAllString(html.UnescapeString(dest), "$1"))
+			}
+		} else {
+			why = mdBadDest(dest)
+		}
+		if why != "" {
+			f.What = "链接地址" + why + hint(at)
+			out = append(out, f)
+		}
+	}
 	budget := mdTagScanBudget
 	for i := 0; i < len(masked); i++ {
 		if masked[i] != '<' {
 			continue
 		}
 		if m := mdAutolink.FindStringSubmatchIndex(src[i:]); m != nil {
-			if why := mdBadDest(src[i+m[2] : i+m[3]]); why != "" {
-				out = append(out, MCPContentFinding{Line: lines.line(i), What: "链接地址" + why + hint(i), key: "md:" + src[i:i+m[1]], danger: true})
-			}
+			dest(i, src[i+m[2]:i+m[3]], src[i:i+m[1]])
 			continue
 		}
 		if i+1 >= len(src) || !isASCIILetter(src[i+1]) {
@@ -264,10 +312,8 @@ func mdScanText(src, masked string, lines lineIndex, inCode func(int) bool) []MC
 			for k := range m {
 				m[k] += at
 			}
-			dest := strings.TrimSuffix(strings.TrimPrefix(masked[m[2]:m[3]], "<"), ">")
-			if why := mdBadDest(dest); why != "" {
-				out = append(out, MCPContentFinding{Line: lines.line(m[0]), What: "链接地址" + why + hint(m[2]), key: "md:" + dest, danger: true})
-			}
+			d := strings.TrimSuffix(strings.TrimPrefix(masked[m[2]:m[3]], "<"), ">")
+			dest(m[2], d, d)
 			if budget -= m[1] - at; budget < 0 {
 				return append(out, MCPContentFinding{Line: lines.line(m[0]), What: "链接太多或太长，无法检查", key: "md:budget", always: true})
 			}
@@ -306,11 +352,11 @@ func mdTagLike(s string) bool {
 // mdScanTag checks the tag at the start of s ("<..."), read the way a
 // browser reads it, and returns its findings and how many bytes it read.
 func mdScanTag(s string, line int, soft bool, suffix string) ([]MCPContentFinding, int) {
-	// an allowed tag without attributes ("<b>"): nothing to check, and no
-	// tokenizer (each one allocates a buffer) to start
+	// a tag without attributes ("<b>"), allowed or in code: nothing to
+	// check, and no tokenizer (each one allocates a buffer) to start
 	if end := strings.IndexByte(s, '>'); end > 1 && end <= 16 {
 		name := strings.ToLower(s[1:end])
-		if mcpAllowedTags[name] && !mcpDangerTags[name] && !mcpRawTextTags[name] && mdPlainTagName(name) {
+		if mdPlainTagName(name) && (soft || mcpAllowedTags[name] && !mcpRawTextTags[name] && name != "input") {
 			return nil, end + 1
 		}
 	}
@@ -324,7 +370,7 @@ func mdScanTag(s string, line int, soft bool, suffix string) ([]MCPContentFindin
 	used := len(raw)
 	if tt == xhtml.ErrorToken {
 		if z.Err() == io.EOF && len(s) > mdLongTag && len(raw) >= mdLongTag-1 {
-			return []MCPContentFinding{{Line: line, What: "标签没有结束（超过 64KB）" + suffix, key: "tag:" + s[:64], danger: true}}, used
+			return []MCPContentFinding{{Line: line, What: "标签没有结束（超过 64KB）" + suffix, key: "tag:" + s[:64], soft: soft}}, used
 		}
 		return nil, used
 	}
@@ -384,29 +430,35 @@ func mdBadDest(dest string) string {
 // are read in order, the way the editor's parser meets them at the top
 // level; a block is trusted when, at its opening line:
 //
-//   - the line starts with ``` or ~~~ (no indentation), follows a blank
-//     line or the top, and the first later line starting (after spaces)
-//     with the same fence is a closing line of fence characters only, at
-//     the start of the line; the CommonMark parser sees the same block at
-//     the top level (fences: content start -> end);
-//   - every earlier line that could open or close a fence anywhere (in a
-//     list, a quote, indented) belongs to a trusted block;
-//   - no HTML block that runs over blank lines (<script, <pre, <style,
-//     <textarea, comments, <? and <! declarations) is open, no ::: container
-//     is open, and no $$ formula opened before it ends inside it.
+//   - the line starts with ``` or ~~~ (no indentation), and the first
+//     later line starting (after spaces) with the same fence is a closing
+//     line of fence characters only; the CommonMark parser sees the same
+//     block at the top level (fences: content start -> end);
+//   - no line since the last blank line (or trusted block) could start a
+//     block that marked reads on over a fence: none starts with "<" or
+//     "[" (an HTML block or a reference definition the CommonMark parser
+//     may not see);
+//   - every earlier line that could open or close a fence at the top level
+//     (starting with ``` or ~~~ after at most 3 spaces) belongs to a
+//     trusted block (a ``` or ~~~ in a list or quote does not matter: a
+//     line starting with ``` ends lists and quotes in both parsers);
+//   - no HTML block that runs over blank lines is open (as marked reads
+//     them, mdHTMLBlockEnd), no ::: container is open, no $$ formula
+//     opened before it ends inside it, and no reference definition before
+//     it may run over its line (mdRefDefOpen).
 func mdTrustedFences(src string, starts []int, fences map[int]int) []mdRegion {
 	var trusted []mdRegion
 	var (
-		stray      bool   // a fence line outside trusted blocks
+		stray      bool   // a fence line outside trusted blocks, or a block marked may read differently
 		depth      int    // ::: containers open
 		htmlEnd    string // end of an open HTML block
 		lastDollar = -1   // the last "$" read
+		risky      bool   // a line since the last blank line starts with "<" or "["
 	)
 	line := func(k int) string { return mdLine(src, starts, k) }
-	blankBefore := true
 	for k := 0; k < len(starts); k++ {
 		l := line(k)
-		if !stray && depth == 0 && htmlEnd == "" && blankBefore {
+		if !stray && depth == 0 && htmlEnd == "" && !risky {
 			if fence := mdFenceOpen(l); fence != "" {
 				if end, ok := mdFenceEnd(src, starts, line, k, fence); ok &&
 					!mdMathInto(src, lastDollar, starts[k], starts[end]) {
@@ -415,28 +467,37 @@ func mdTrustedFences(src string, starts []int, fences map[int]int) []mdRegion {
 					if from == closer || fences[from] == closer {
 						trusted = append(trusted, mdRegion{from, closer})
 						k = end
-						blankBefore = false
 						continue
 					}
 				}
 			}
 		}
 		// any other line: read for what could swallow a later block
-		if mdFenceLike(l) {
+		if strings.Trim(l, " \t") == "" && htmlEnd == "" {
+			risky = false
+			continue
+		}
+		if t := strings.TrimLeft(l, " "); len(l)-len(t) <= 3 {
+			if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+				stray = true
+			}
+			if strings.HasPrefix(t, "<") || strings.HasPrefix(t, "[") {
+				risky = true
+			}
+		}
+		if mdRefDefOpen(line, len(starts), k) {
 			stray = true
 		}
-		if htmlEnd != "" {
-			if i := strings.Index(strings.ToLower(l), htmlEnd); i >= 0 {
-				htmlEnd = ""
-			}
-		} else {
-			htmlEnd = mdHTMLBlockEnd(l)
+		var after bool
+		if htmlEnd, after = mdHTMLBlockEnd(l, htmlEnd); after {
+			// marked starts a new block after the end of the HTML block
+			// on this line, which the CommonMark parser does not
+			stray = true
 		}
 		depth = mdContainerDepth(l, depth)
 		if i := strings.LastIndexByte(l, '$'); i >= 0 {
 			lastDollar = starts[k] + i
 		}
-		blankBefore = strings.Trim(l, " \t") == ""
 	}
 	return trusted
 }
@@ -537,39 +598,153 @@ func mdStripContainers(l string) string {
 	}
 }
 
-// mdFenceLike: whether l could open or close a fence in some list or quote.
-func mdFenceLike(l string) bool {
-	t := mdStripContainers(l)
-	return strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~")
+// mdHTMLBlockEnd follows the HTML blocks that marked reads on over blank
+// lines across line l: given what ends the block open before it ("" for
+// none), it returns what ends the block open after it, and whether a
+// block ended on l before other text (marked reads that text as a new
+// block; the CommonMark parser keeps the whole line in the HTML block).
+//
+// As marked reads them: <script, <pre, <style or <textarea followed by a
+// JavaScript space (\s), ">" or the end of the line, up to the end tag of
+// the same name; <? up to ?>; <!LETTER up to >; <![CDATA[ up to ]]>; tag
+// names in any ASCII case.
+func mdHTMLBlockEnd(l, open string) (string, bool) {
+	from := 0
+	if open == "" {
+		t := mdStripContainers(l)
+		if !strings.HasPrefix(t, "<") {
+			return "", false
+		}
+		if open, from = mdHTMLBlockOpen(asciiLower(t)); open == "" {
+			return "", false
+		}
+		l = t
+	}
+	lower := asciiLower(l)
+	i := strings.Index(lower[from:], open)
+	if i < 0 {
+		return open, false
+	}
+	rest := lower[from+i+len(open):]
+	// an end tag takes the rest of its line with it
+	return "", !strings.HasPrefix(open, "</") && strings.TrimSpace(rest) != ""
 }
 
-// mdHTMLBlockEnd: if l starts an HTML block that runs over blank lines and
-// does not end on l, what ends it (lower case); "" otherwise.
-func mdHTMLBlockEnd(l string) string {
-	t := strings.ToLower(mdStripContainers(l))
-	for _, b := range []struct{ start, end string }{
-		{"<!--", "-->"}, {"<![cdata[", "]]>"}, {"<?", "?>"},
-		{"<script", "</script>"}, {"<pre", "</pre>"}, {"<style", "</style>"}, {"<textarea", "</textarea>"},
-	} {
-		if !strings.HasPrefix(t, b.start) {
+// mdHTMLBlockOpen: if t (lower case) starts an HTML block that runs over
+// blank lines, what ends it and where to look for that.
+func mdHTMLBlockOpen(t string) (string, int) {
+	switch {
+	case strings.HasPrefix(t, "<?"):
+		return "?>", 2
+	case strings.HasPrefix(t, "<![cdata["):
+		return "]]>", len("<![cdata[")
+	case len(t) > 2 && t[1] == '!' && isASCIILetter(t[2]):
+		return ">", 2
+	}
+	for _, name := range []string{"script", "pre", "style", "textarea"} {
+		rest, ok := strings.CutPrefix(t[1:], name)
+		if !ok {
 			continue
 		}
-		rest := t[len(b.start):]
-		if b.start[1] != '!' && b.start[1] != '?' && rest != "" && !strings.ContainsAny(rest[:1], " \t>") {
-			continue // <prefix...>, <scripts>
+		if r, _ := utf8.DecodeRuneInString(rest); rest == "" || r == '>' || jsSpace(r) {
+			return "</" + name + ">", 1 + len(name)
 		}
-		if b.start == "<!--" {
-			rest = t[2:] // "<!-->" ends at once
-		}
-		if strings.Contains(rest, b.end) {
-			return ""
-		}
-		return b.end
 	}
-	if len(t) > 2 && t[0] == '<' && t[1] == '!' && isASCIILetter(t[2]) && !strings.Contains(t, ">") {
-		return ">"
+	return "", 0
+}
+
+// jsSpace: whether r is white space to a JavaScript regular expression (\s).
+func jsSpace(r rune) bool { return unicode.IsSpace(r) && r != 0x85 || r == 0xFEFF }
+
+// asciiLower lowers ASCII letters only (as a JavaScript regular expression
+// ignoring case does; strings.ToLower also folds other letters to ASCII).
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
 	}
-	return ""
+	return string(b)
+}
+
+// mdRefDefOpen: whether line k may start a reference definition that
+// marked reads on past its line (and over blank lines): "[" (after at
+// most 3 spaces) with no "]" on the line, or "[label]:", an address (on
+// the line or the next) and a title opening with ", ' or ( (there or on
+// the next line) whose end is not on the same line.
+func mdRefDefOpen(line func(int) string, n, k int) bool {
+	l := line(k)
+	t := strings.TrimLeft(l, " ")
+	if len(l)-len(t) > 3 || !strings.HasPrefix(t, "[") {
+		return false
+	}
+	i := 1
+	for ; i < len(t) && t[i] != ']'; i++ {
+		switch t[i] {
+		case '\\':
+			i++
+		case '[':
+			return false // not a label
+		}
+	}
+	if i >= len(t) {
+		return true // the label may go on over the next lines
+	}
+	s, ok := strings.CutPrefix(t[i+1:], ":")
+	if !ok {
+		return false
+	}
+	for j := k + 1; j <= k+2 && j < n; j++ {
+		s += "\n" + line(j)
+	}
+	p := 0
+	space := func() { // spaces and tabs, at most one line break
+		for p < len(s) && (s[p] == ' ' || s[p] == '\t') {
+			p++
+		}
+		if p < len(s) && s[p] == '\n' {
+			p++
+			for p < len(s) && (s[p] == ' ' || s[p] == '\t') {
+				p++
+			}
+		}
+	}
+	space()
+	if strings.HasPrefix(s[p:], "<") {
+		e := strings.IndexAny(s[p:], ">\n")
+		if e < 0 || s[p+e] != '>' {
+			return false
+		}
+		p += e + 1
+	} else {
+		for p < len(s) {
+			r, size := utf8.DecodeRuneInString(s[p:])
+			if jsSpace(r) {
+				break
+			}
+			p += size
+		}
+	}
+	space()
+	if p >= len(s) || strings.IndexByte(`"'(`, s[p]) < 0 {
+		return false
+	}
+	open := s[p]
+	rest, _, _ := strings.Cut(s[p+1:], "\n")
+	for j := 0; j < len(rest); j++ {
+		switch c := rest[j]; {
+		case open == '"' && c == '\\':
+			if j+1 < len(rest) && rest[j+1] == '"' {
+				j++ // \" does not end it
+			}
+		case c == open, open == '(' && c == ')':
+			return false
+		case open == '(' && c == '(':
+			return true
+		}
+	}
+	return true
 }
 
 // mdContainerDepth follows the editor's ::: containers over line l: a line
@@ -636,7 +811,7 @@ func mdScanMermaid(src string, starts []int, lines lineIndex) []MCPContentFindin
 			stripped.WriteString(mdStripContainers(raw) + "\n")
 		}
 		for _, why := range mermaidProblems(src[from:to] + "\n" + stripped.String()) {
-			out = append(out, MCPContentFinding{Line: lines.line(starts[k]), What: "流程图（mermaid）" + why, key: "mermaid:" + why + src[from:to], danger: true})
+			out = append(out, MCPContentFinding{Line: lines.line(starts[k]), What: "流程图（mermaid）" + why, key: "mermaid:" + why + src[from:to]})
 		}
 		if budget -= 2*(to-from) + 1; budget < 0 {
 			return append(out, MCPContentFinding{Line: lines.line(starts[k]), What: "流程图太多或太长，无法检查", key: "md:mermaid-budget", always: true})
@@ -649,18 +824,36 @@ var (
 	// click NODE [href] "http(s)://..." ["tooltip"] [_target], and link
 	// CLASS "http(s)://..." (class diagrams)
 	mermaidLinkOK = regexp.MustCompile(`^(?:click|link)\s+[^\s"]+\s+(?:href\s+)?"https?://[^"]*"(?:\s+"[^"]*")?(?:\s+_(?:blank|self|parent|top))?\s*$`)
-	mermaidCall   = regexp.MustCompile(`\bcallback\b|\bclick\b[^;\n]*\bcall\b`)
-	mermaidData   = regexp.MustCompile(`(?:href|src)\s*=\s*["']?\s*(data:[^"'\s>]*)`)
+	// link ACTOR: label @ http(s)://... (sequence diagrams)
+	mermaidActorLinkOK = regexp.MustCompile(`^link\s+[^:]+:[^@]*@\s*https?://\S*\s*$`)
+	// links ACTOR: {json} (sequence diagrams)
+	mermaidActorLinks = regexp.MustCompile(`^links\s+[^:]+:\s*(\{.*\})\s*$`)
+	mermaidData       = regexp.MustCompile(`(?:href|src|data)\s*=\s*["']?\s*(data:[^"'\s>]*)`)
+	// mermaid's own entities (#58; #colon;), as it turns them into HTML ones
+	mermaidEntity = regexp.MustCompile(`#(\d+|[A-Za-z][A-Za-z0-9]*);`)
 )
 
 // mermaidProblems explains what a flowchart (mermaid source) may not
 // contain: the editor draws it with mermaid in its loose security mode, so
 // click callbacks and links run in the page. Links to http(s) addresses
-// are allowed.
+// are allowed. Entities (mermaid's #58; and HTML's &#58;) are decoded
+// first.
 func mermaidProblems(code string) []string {
 	var out []string
+	for range 3 {
+		decoded := html.UnescapeString(mermaidEntity.ReplaceAllStringFunc(html.UnescapeString(code), func(m string) string {
+			if m[1] >= '0' && m[1] <= '9' {
+				return "&#" + m[1:]
+			}
+			return "&" + m[1:]
+		}))
+		if decoded == code {
+			break
+		}
+		code = decoded
+	}
 	norm := normalizeURL(code)
-	for _, scheme := range []string{"javascript:", "vbscript:", "livescript:"} {
+	for _, scheme := range []string{"javascript:", "vbscript:", "livescript:", "data:text/html"} {
 		if strings.Contains(norm, scheme) {
 			out = append(out, "不能使用 "+scheme+" 地址")
 		}
@@ -675,18 +868,47 @@ func mermaidProblems(code string) []string {
 	if strings.Contains(norm, "securitylevel") || strings.Contains(norm, "dompurify") {
 		out = append(out, "不能修改安全设置（securityLevel、dompurifyConfig）")
 	}
-	bad := mermaidCall.MatchString(lower)
+	bad := false
 	for _, stmt := range strings.FieldsFunc(lower, func(r rune) bool { return r == '\n' || r == ';' }) {
 		stmt = strings.TrimSpace(stmt)
 		f := strings.Fields(stmt)
-		if len(f) > 0 && (f[0] == "click" || f[0] == "link" || f[0] == "callback") && !mermaidLinkOK.MatchString(stmt) {
+		if len(f) == 0 {
+			continue
+		}
+		switch f[0] {
+		case "click":
+			bad = bad || !mermaidLinkOK.MatchString(stmt)
+		case "link":
+			bad = bad || !mermaidLinkOK.MatchString(stmt) && !mermaidActorLinkOK.MatchString(stmt)
+		case "links":
+			bad = bad || !mermaidLinksOK(stmt)
+		case "callback":
 			bad = true
 		}
 	}
 	if bad {
-		out = append(out, "不能有 click 回调，click 和 link 只能链接到 http/https 地址")
+		out = append(out, "不能有 click 回调，click、link 和 links 只能链接到 http/https 地址")
 	}
 	return out
+}
+
+// mermaidLinksOK: whether a links statement (links ACTOR: {"label":
+// "address", ...}) links to http(s) addresses only.
+func mermaidLinksOK(stmt string) bool {
+	m := mermaidActorLinks.FindStringSubmatch(stmt)
+	if m == nil {
+		return false
+	}
+	var links map[string]any
+	if json.Unmarshal([]byte(m[1]), &links) != nil {
+		return false
+	}
+	for _, v := range links {
+		if s, ok := v.(string); !ok || !httpURL(s) {
+			return false
+		}
+	}
+	return true
 }
 
 // mdNodeOffset is where an inline node starts, as far as its text tells.

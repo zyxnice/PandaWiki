@@ -6,7 +6,7 @@ import { CheckCircle } from '@mui/icons-material';
 import { Box, Button, MenuItem, Select, Stack, TextField } from '@mui/material';
 import { FormItem } from '@/components/Form';
 import { Modal } from '@ctzhian/ui';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useAppSelector } from '@/store';
 import { useFeatureValueSupported } from '@/hooks';
@@ -24,6 +24,10 @@ const PERM_MAP = {
 const MemberAdd = ({ refresh }: { refresh: () => void }) => {
   const [addMember, setAddMember] = useState(false);
   const [password, setPassword] = useState('');
+  // The password sent for an account that is not known to exist yet. With
+  // another one, submitting again after the answer was lost would not be the
+  // same request (request/writeGuard.ts), and the password shown not the real one.
+  const pending = useRef({ account: '', password: '' });
   const { kbList, refreshAdminRequest } = useAppSelector(state => state.config);
 
   const {
@@ -66,12 +70,15 @@ const MemberAdd = ({ refresh }: { refresh: () => void }) => {
   };
 
   const submit = handleSubmit(async data => {
-    const password = generatePassword();
+    if (pending.current.account !== data.account)
+      pending.current = { account: data.account, password: generatePassword() };
+    const { password } = pending.current;
     const res = await postApiV1UserCreate({
       account: data.account,
       password,
       role: data.role,
     });
+    pending.current = { account: '', password: '' };
     // the account exists now: its password has to be shown whatever happens
     // to the invitation below
     setPassword(password);

@@ -16,6 +16,11 @@ declare module 'axios' {
      * the rejected value is the response body ({ code, message, data }).
      */
     silentErrorCodes?: number[];
+    /**
+     * Set by writeGuard: the toast when no answer says whether the write was
+     * carried out.
+     */
+    unknownOutcomeText?: string;
   }
 }
 
@@ -30,7 +35,11 @@ type ErrorResponse = {
 
 type RequestError = {
   code?: string;
-  config?: { url?: string; silentRouteNotFound?: boolean };
+  config?: {
+    url?: string;
+    silentRouteNotFound?: boolean;
+    unknownOutcomeText?: string;
+  };
   response?: ErrorResponse;
 };
 
@@ -82,6 +91,13 @@ export const businessErrorToastText = (
 export const errorToastText = (error: RequestError): string | null => {
   if (error.code === 'ERR_CANCELED') return null;
   const response = error.response;
+  // no answer, or only the page of a gateway in between (502, 504)
+  if (
+    error.config?.unknownOutcomeText &&
+    (!response ||
+      ((response.status || 0) >= 500 && !bodyMessage(response.data)))
+  )
+    return error.config.unknownOutcomeText;
   if (isRouteNotFound(response)) {
     if (error.config?.silentRouteNotFound) return null;
     if (isProPath(error.config?.url)) return NOT_IMPLEMENTED_MESSAGE;
@@ -89,8 +105,6 @@ export const errorToastText = (error: RequestError): string | null => {
   // the backend explains itself in the body (e.g. 503 "企业微信暂时无法连接，
   // 请稍后再试"); the reason phrase is the fallback, and HTTP/2 has none
   return (
-    bodyMessage(response?.data) ||
-    response?.statusText ||
-    DEFAULT_ERROR_MESSAGE
+    bodyMessage(response?.data) || response?.statusText || DEFAULT_ERROR_MESSAGE
   );
 };

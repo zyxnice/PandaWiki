@@ -1,5 +1,6 @@
 import { postApiV1KnowledgeBaseRelease } from '@/request/KnowledgeBase';
 import { ConstsUserRole } from '@/request/types';
+import { isOutcomeUnknown } from '@/request/writeGuard';
 import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { useAppDispatch, useAppSelector } from '@/store';
 import {
@@ -47,6 +48,8 @@ const CreateWikiModal = () => {
     onSubmit: () => Promise<Record<'id', string>[]>;
   }>(null);
   const step6DecorateRef = useRef<{ onSubmit: () => Promise<void> }>(null);
+  // the same for every try, or each would create a release
+  const releaseTagRef = useRef('');
 
   const onCancel = () => {
     dispatch(setKbC(false));
@@ -57,10 +60,11 @@ const CreateWikiModal = () => {
   };
 
   const onPublish = () => {
+    releaseTagRef.current ||= `${dayjs().format('YYYYMMDD')}-${Math.random().toString(36).substring(2, 8)}`;
     return postApiV1KnowledgeBaseRelease({
       kb_id,
       message: '创建 Wiki 站点',
-      tag: `${dayjs().format('YYYYMMDD')}-${Math.random().toString(36).substring(2, 8)}`,
+      tag: releaseTagRef.current,
       node_ids: nodeIds,
     });
   };
@@ -75,8 +79,11 @@ const CreateWikiModal = () => {
       const nodes = await step3ImportRef.current?.onSubmit?.();
       setNodeIds((nodes || []).map(item => item.id));
     } else if (activeStep === 3) {
-      // a failed release can be repeated on the release page
-      await onPublish().catch(() => {});
+      // a failed release can be repeated on the release page; if it may have
+      // been created, the user was asked to click again: here
+      await onPublish().catch(error => {
+        if (isOutcomeUnknown(error)) throw error;
+      });
     } else if (activeStep === 5) {
       await step6DecorateRef.current?.onSubmit?.();
     } else if (activeStep === 6) {
@@ -119,6 +126,7 @@ const CreateWikiModal = () => {
       setTimeout(() => {
         setNodeIds([]);
         setActiveStep(0);
+        releaseTagRef.current = '';
       }, 300);
     }
     dispatch(setIsCreateWikiModalOpen(open));

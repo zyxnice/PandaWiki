@@ -65,7 +65,7 @@ jobs:
       - name: Lint changed admin files
         working-directory: web/admin
         run: |
-          files="src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx src/App.tsx src/request/httpError.ts src/components/VersionMask/index.tsx src/components/Sidebar/Version.tsx src/components/Sidebar/AuthTypeModal.tsx src/pages/document/editor/history/index.tsx src/components/VersionDiff/index.tsx"
+          files="src/pages/login/index.tsx src/pages/setting/component/CardAuth.tsx src/request/wecom.ts src/constant/version.ts src/components/System/component/MemberAdd.tsx src/App.tsx src/request/httpError.ts src/components/VersionMask/index.tsx src/components/Sidebar/Version.tsx src/components/Sidebar/AuthTypeModal.tsx src/pages/document/editor/history/index.tsx src/components/VersionDiff/index.tsx src/request/writeGuard.ts src/api/request.ts"
           pnpm exec eslint $files
           pnpm exec prettier --check $files tests/*.mjs
 

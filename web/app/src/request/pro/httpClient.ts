@@ -11,6 +11,11 @@
  */
 
 import {
+  guardWrite,
+  noteResponse,
+  type WriteExtra,
+} from "@/request/writeGuard";
+import {
   getServerBasePath,
   getServerHeader,
   getServerPathname,
@@ -212,7 +217,27 @@ export class HttpClient<SecurityDataType = unknown> {
     }
   };
 
-  public request = async <T = any, E = any>({
+  // writes are not sent twice, see writeGuard.ts
+  public request = <T = any, E = any>(
+    params: FullRequestParams & { isAlert?: boolean },
+  ): Promise<ExtractDataProp<T>> =>
+    guardWrite(params, (extra) =>
+      this.send<T>({
+        ...params,
+        ...extra,
+        headers: { ...params.headers, ...extra.headers } as HeadersInit,
+      }).catch((error) => {
+        // no answer at all; reads stay silent
+        const text = params.isAlert !== false && extra.unknownOutcomeText;
+        if (text && error instanceof Error && error.name !== "AbortError")
+          alert.error(text);
+        throw error;
+      }),
+    );
+
+  private send = async <T = any>({
+    unknownOutcomeText,
+    alreadyDoneText,
     isAlert = true,
     body,
     secure,
@@ -223,7 +248,7 @@ export class HttpClient<SecurityDataType = unknown> {
     baseUrl,
     cancelToken,
     ...params
-  }: FullRequestParams & { isAlert?: boolean }): Promise<
+  }: FullRequestParams & WriteExtra & { isAlert?: boolean }): Promise<
     ExtractDataProp<T>
   > => {
     const secureParams =
@@ -312,7 +337,10 @@ export class HttpClient<SecurityDataType = unknown> {
 
       try {
         data = await response[responseFormat]();
-      } catch (error) {}
+      } catch (error) {
+        // the connection was lost before the answer was complete
+        if (unknownOutcomeText && !(error instanceof SyntaxError)) throw error;
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
@@ -328,7 +356,9 @@ export class HttpClient<SecurityDataType = unknown> {
           if (urlObj.pathname !== "/api/v1/user/profile") {
             if (isAlert) {
               alert.error(
-                (data as DomainResponse).message! || response.statusText,
+                (data as DomainResponse).message! ||
+                  (response.status >= 500 && unknownOutcomeText) ||
+                  response.statusText,
               );
             }
           }
@@ -338,7 +368,15 @@ export class HttpClient<SecurityDataType = unknown> {
         return Promise.reject({
           ...data,
           code: response.status === 200 ? data.code : response.status,
+          status: response.status,
         });
+      }
+      if (typeof window !== "undefined" && response.ok) {
+        const note = noteResponse(
+          (name) => response.headers.get(name),
+          alreadyDoneText,
+        );
+        if (note) alert.info(note);
       }
       return data.data;
     });

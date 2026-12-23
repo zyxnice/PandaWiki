@@ -1171,3 +1171,87 @@ func TestIntegrationMCPServiceReadOnly(t *testing.T) {
 		t.Fatalf("read only: %d refusals audited", n)
 	}
 }
+
+// TestIntegrationMCPServiceWithReleaseHistory: MCP writes keep draft
+// records and the overwrite check, what is published from an MCP draft
+// is in the release history (moves and restores included), and the web
+// app's watermark and copy settings do not change what MCP reads.
+func TestIntegrationMCPServiceWithReleaseHistory(t *testing.T) {
+	env := newSvcEnv(t)
+	A := env.kbA
+	ctx := context.Background()
+	tok := env.mustCreate(roleDoc, A, consts.UserKBPermissionDocManage)
+	folder := env.node(A, env.navA, "", domain.NodeTypeFolder, "folder", "", "", 1)
+	t.Cleanup(func() { env.db.Where("kb_id = ?", A).Delete(&domain.NodeRelease{}) })
+
+	id := env.ok(tok.Token, "create_doc", map[string]any{"title": "发布测试", "parent_id": folder, "content": "第一版\n"}).str("id")
+	v1 := env.version(id)
+	env.ok(tok.Token, "update_doc", map[string]any{"doc_id": id, "base_version": v1, "content": "第二版\n"})
+	var snaps []domain.NodeDraftSnapshot
+	env.must(env.db.Where("node_id = ?", id).Order("id").Find(&snaps).Error)
+	if len(snaps) != 1 || snaps[0].Source != domain.NodeDraftSourceMCP || snaps[0].Version != v1 {
+		t.Fatalf("draft records after an MCP write: %+v", snaps)
+	}
+	env.refused(tok.Token, "update_doc", map[string]any{"doc_id": id, "base_version": v1, "content": "旧版本上改"}, domain.MCPAuditReasonConflict)
+
+	// published from the console: the MCP draft is the version
+	publish := func() string {
+		t.Helper()
+		ids, err := env.nodes.CreateNodeReleases(ctx, A, env.users[roleFull], []string{id})
+		env.must(err)
+		if len(ids) != 1 {
+			t.Fatalf("published %v", ids)
+		}
+		return ids[0]
+	}
+	r1 := publish()
+	list, err := env.nodes.ListNodeReleases(ctx, A, id)
+	env.must(err)
+	if len(list) != 1 || list[0].ID != r1 || list[0].EditorID != env.users[roleDoc] || list[0].Meta.ContentType != domain.ContentTypeMD {
+		t.Fatalf("history after publishing: %+v", list)
+	}
+	if d, err := env.nodes.GetNodeRelease(ctx, A, id, r1); err != nil || d.Content != "第二版\n" {
+		t.Fatalf("published version: %+v %v", d, err)
+	}
+
+	// an MCP move and edit, published again: both versions listed
+	env.ok(tok.Token, "move_doc", map[string]any{"doc_id": id, "parent_id": ""})
+	env.ok(tok.Token, "update_doc", map[string]any{"doc_id": id, "base_version": env.version(id), "content": "第三版\n"})
+	if o := env.ok(tok.Token, "read_doc", map[string]any{"doc_id": id}); o.str("status") != "draft_changed" {
+		t.Fatalf("after editing a published document: %s", o.Text)
+	}
+	r2 := publish()
+	list, err = env.nodes.ListNodeReleases(ctx, A, id)
+	env.must(err)
+	if len(list) != 2 || list[0].ID != r2 || list[1].ID != r1 {
+		t.Fatalf("history after moving and publishing again: %+v", list)
+	}
+
+	// the first version restored into the draft from the console: MCP reads
+	// it, sees the restore as a draft record, and its stale version
+	// conflicts
+	before := env.version(id)
+	_, err = env.nodes.RestoreNodeDraftFromRelease(ctx, &domain.NodeDraftReleaseRestore{KBID: A, NodeID: id, ReleaseID: r1, UserID: env.users[roleFull], BaseVersion: before})
+	env.must(err)
+	if o := env.ok(tok.Token, "read_doc", map[string]any{"doc_id": id}); o.str("content") != "第二版\n" {
+		t.Fatalf("read after restoring a version: %s", o.Text)
+	}
+	if d := env.ok(tok.Token, "list_drafts", map[string]any{"doc_id": id}); !strings.Contains(d.Text, `"source":"restore"`) {
+		t.Fatalf("drafts after restoring a version: %s", d.Text)
+	}
+	env.refused(tok.Token, "update_doc", map[string]any{"doc_id": id, "base_version": before, "content": "x"}, domain.MCPAuditReasonConflict)
+
+	// a web app with a visible watermark and copying disabled: MCP reads
+	// the whole body as it is
+	appID := uuid.NewString()
+	env.must(env.db.Create(&domain.App{ID: appID, KBID: A, Name: "web", Type: domain.AppTypeWeb, Settings: domain.AppSettings{Title: "站点",
+		WatermarkSetting: consts.WatermarkVisible, WatermarkContent: "内部资料", CopySetting: consts.CopySettingDisabled},
+		CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+	t.Cleanup(func() { env.db.Where("id = ?", appID).Delete(&domain.App{}) })
+	if o := env.ok(tok.Token, "read_doc", map[string]any{"doc_id": id}); o.str("content") != "第二版\n" || strings.Contains(o.Text, "内部资料") {
+		t.Fatalf("read with watermark and copy protection: %s", o.Text)
+	}
+	if o := env.ok(tok.Token, "search_docs", map[string]any{"query": "第二版"}); !strings.Contains(o.Text, id) {
+		t.Fatalf("search with watermark and copy protection: %s", o.Text)
+	}
+}

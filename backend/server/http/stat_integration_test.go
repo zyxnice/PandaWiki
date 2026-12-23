@@ -16,7 +16,9 @@ import (
 	"github.com/chaitin/panda-wiki/domain"
 	v1 "github.com/chaitin/panda-wiki/handler/v1"
 	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
+	ipdbrepo "github.com/chaitin/panda-wiki/repo/ipdb"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
+	"github.com/chaitin/panda-wiki/store/ipdb"
 	"github.com/chaitin/panda-wiki/usecase"
 	"github.com/chaitin/panda-wiki/utils"
 )
@@ -41,7 +43,8 @@ func newStatEnv(t *testing.T) *statEnv {
 	today := time.Now().UTC()
 	env.now = time.Date(today.Year(), today.Month(), today.Day(), 2, 30, 0, 0, time.UTC)
 	utils.Now = func() time.Time { return env.now }
-	stat := usecase.NewStatUseCase(env.stats, pgrepo.NewNodeRepository(env.db, env.logger), env.convs, pgrepo.NewAppRepository(env.db, env.logger), nil,
+	stat := usecase.NewStatUseCase(env.stats, pgrepo.NewNodeRepository(env.db, env.logger), env.convs, pgrepo.NewAppRepository(env.db, env.logger),
+		ipdbrepo.NewIPAddressRepo(ipdb.NewFromBytes(nil, env.logger), env.logger),
 		cacherepo.NewGeoCache(env.rdb, env.db, env.logger), pgrepo.NewAuthRepo(env.db, env.logger, env.rdb), pgrepo.NewKnowledgeBaseRepository(env.db, env.cfg, env.logger, nil), env.logger)
 	v1.NewStatHandler(env.base, env.e, stat, env.logger, env.auth)
 	t.Cleanup(func() {
@@ -139,8 +142,8 @@ func TestIntegrationStatPeriods(t *testing.T) {
 	}{
 		{1, 0, "文档甲=2 文档乙=1"},
 		{7, 10, "文档乙=11 文档甲=2"},
-		{30, 110, "=100 文档乙=11 文档甲=2"},
-		{90, 117, "=100 文档乙=11 文档甲=9"},
+		{30, 110, "已删除或不存在的文档=100 文档乙=11 文档甲=2"},
+		{90, 117, "已删除或不存在的文档=100 文档乙=11 文档甲=9"},
 	} {
 		get := func(path string, v any) {
 			t.Helper()
@@ -191,6 +194,74 @@ func TestIntegrationStatPeriods(t *testing.T) {
 		if len(apps) != 1 || apps[0].AppType != domain.AppTypeWeb || apps[0].Count != 1+tc.older {
 			t.Errorf("%d days: conversations by app %+v", tc.day, apps)
 		}
+	}
+}
+
+// A visit whose document has no title to show says why, without telling the
+// former title of a deleted document, or that of another knowledge base.
+func TestIntegrationStatPagesWithoutTitle(t *testing.T) {
+	env := newStatEnv(t)
+	nodes := pgrepo.NewNodeRepository(env.db, env.logger)
+	doc := func(kb, name string) string {
+		id := uuid.NewString()
+		env.must(env.db.Create(&domain.Node{ID: id, KBID: kb, Name: name, Type: domain.NodeTypeDocument, CreatedAt: env.now, UpdatedAt: env.now, EditTime: env.now}).Error)
+		env.must(env.db.Create(&domain.NodeRelease{ID: uuid.NewString(), KBID: kb, NodeID: id, Name: name, Type: domain.NodeTypeDocument, CreatedAt: env.now, UpdatedAt: env.now}).Error)
+		return id
+	}
+	t.Cleanup(func() {
+		for _, m := range []any{&domain.NodeRelease{}, &domain.NodeReleaseBackup{}} {
+			env.db.Where("kb_id IN ?", []string{env.kbA, env.kbB}).Delete(m)
+		}
+	})
+	kept, deleted, untitled := doc(env.kbA, "在的文档"), doc(env.kbA, "删掉的机密"), doc(env.kbA, "")
+	foreign := doc(env.kbB, "别的库的机密")
+	for i, id := range []string{kept, deleted, untitled, foreign, "mistyped"} {
+		for range 5 - i {
+			env.visit(env.kbA, id, "10.0.0.1", "", env.now)
+		}
+	}
+	_, err := nodes.Delete(t.Context(), env.kbA, []string{deleted})
+	env.must(err)
+	// it is still known for a while under its title, which is not told
+	var backups int64
+	env.must(env.db.Model(&domain.NodeReleaseBackup{}).Where("node_id = ? AND name = ?", deleted, "删掉的机密").Count(&backups).Error)
+	if backups != 1 {
+		t.Fatalf("%d backups of the deleted document", backups)
+	}
+
+	r := env.do(roleData, http.MethodGet, statURL("hot_pages", env.kbA, 1), "")
+	var pages []domain.HotPage
+	if !r.Success || json.Unmarshal(r.Data, &pages) != nil {
+		t.Fatalf("hot pages: %d %s", r.Code, r.Body)
+	}
+	var got []string
+	for _, p := range pages {
+		got = append(got, fmt.Sprintf("%s=%d", p.NodeName, p.Count))
+	}
+	if want := "在的文档=5 已删除或不存在的文档=4 （无标题）=3 已删除或不存在的文档=2 已删除或不存在的文档=1"; strings.Join(got, " ") != want {
+		t.Errorf("hot pages %v, want %s", got, want)
+	}
+	if strings.Contains(r.Body, "机密") {
+		t.Errorf("a title of a deleted document or of another knowledge base: %s", r.Body)
+	}
+
+	// the latest visits, one by one
+	env.must(env.db.Where("kb_id = ?", env.kbA).Delete(&domain.StatPage{}).Error)
+	env.must(env.stats.CreateStatPage(t.Context(), &domain.StatPage{KBID: env.kbA, SessionID: "s", Scene: domain.StatPageSceneWelcome, CreatedAt: env.now}))
+	for i, id := range []string{"", kept, deleted, untitled, foreign} {
+		env.visit(env.kbA, id, "10.0.0.1", "", env.now.Add(-time.Duration(i+1)*time.Minute))
+	}
+	r = env.do(roleData, http.MethodGet, "/api/v1/stat/instant_pages?kb_id="+env.kbA, "")
+	var visits []domain.InstantPageResp
+	if !r.Success || json.Unmarshal(r.Data, &visits) != nil {
+		t.Fatalf("instant pages: %d %s", r.Code, r.Body)
+	}
+	got = nil
+	for _, v := range visits {
+		got = append(got, v.NodeName)
+	}
+	if want := "欢迎页||在的文档|已删除或不存在的文档|（无标题）|已删除或不存在的文档"; strings.Join(got, "|") != want || strings.Contains(r.Body, "机密") {
+		t.Errorf("instant pages %v, want %s: %s", got, want, r.Body)
 	}
 }
 

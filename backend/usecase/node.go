@@ -251,21 +251,30 @@ func (u *NodeUsecase) reparentShareNodes(ctx context.Context, kbID string, nodes
 // parent when it is visible (one row read), otherwise found by walking up
 // the release, so a hidden folder's id is never returned.
 func (u *NodeUsecase) GetShareNodeDetail(ctx context.Context, kbID, nodeId, format string, authId uint) (*shareV1.ShareNodeDetailResp, *domain.PWResponseErrCode, error) {
-	node, err := u.nodeRepo.GetNodeReleaseDetailByKBIDAndID(ctx, kbID, nodeId)
-	if err != nil {
-		return nil, &domain.ErrCodeNotFound, nil
-	}
 	e, err := u.access.Evaluator(ctx, kbID, domain.ShareVisitor{AuthID: authId})
 	if err != nil {
 		u.logger.Error("check node access failed", log.Error(err), log.String("node_id", nodeId))
 		return nil, &domain.ErrCodeInternalError, nil
 	}
-	// node.Permissions are the live permissions (nodes.permissions)
-	if access := e.Access(nodeId, node.Permissions); !access.Visitable {
+	// the live permissions first, and the body only for who may open it: the
+	// time an answer takes must not tell a hidden document from a missing one
+	perms, err := u.nodeRepo.GetNodeReleaseParentsByIDs(ctx, kbID, []string{nodeId})
+	if err != nil {
+		return nil, nil, err
+	}
+	p, ok := perms[nodeId]
+	if !ok {
+		return nil, &domain.ErrCodeNotFound, nil
+	}
+	if access := e.Access(nodeId, p.Permissions); !access.Visitable {
 		if !access.Visible {
 			return nil, &domain.ErrCodeNotFound, nil
 		}
 		return nil, &domain.ErrCodePermissionDenied, nil
+	}
+	node, err := u.nodeRepo.GetNodeReleaseDetailByKBIDAndID(ctx, kbID, nodeId)
+	if err != nil {
+		return nil, &domain.ErrCodeNotFound, nil
 	}
 	if node.ParentID != "" {
 		direct, err := u.nodeRepo.GetNodeReleaseParentsByIDs(ctx, kbID, []string{node.ParentID})

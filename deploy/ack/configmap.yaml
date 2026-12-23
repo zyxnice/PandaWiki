@@ -64,7 +64,8 @@ data:
   # api logs a warning when a proxied request resolves to a private address.
   # Required with DB_DRIVER=mysql (the api refuses to start without it); a
   # malformed entry also stops it. Never list the pod network or the node
-  # vSwitch: any pod or node could then forge client addresses.
+  # vSwitch: any pod or node could then forge client addresses. The front end
+  # (its own pod) needs no entry: Caddy marks what it sends there (README 6).
   TRUSTED_PROXY_CIDRS: "172.19.66.29,172.19.66.30,172.19.136.27,172.19.136.28"
   # Public Q&A / search requests per client address and minute (an office
   # behind one NAT address shares it; 0 = off).

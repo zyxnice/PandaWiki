@@ -3,7 +3,8 @@
 # (/app/run/caddy-admin.sock) at startup and whenever knowledge-base access
 # settings change. The admin nginx is here too so that both proxies reach
 # the api over loopback and no pod address has to be trusted (README 6).
-# Keep replicas: 1: each api replica only updates its own Caddy, and the
+# Keep replicas: 1: each api replica only updates its own Caddy (and only
+# accepts the proxy mark it gave to that Caddy, README 6), and the
 # captchas (login and public pages) keep their challenges in process memory,
 # so a second replica would fail about half of the captcha checks.
 apiVersion: apps/v1

@@ -38,24 +38,12 @@ type KnowledgeBaseRepository struct {
 }
 
 func NewKnowledgeBaseRepository(db *pg.DB, config *config.Config, logger *log.Logger, rag rag.RAGService) *KnowledgeBaseRepository {
-	r := &KnowledgeBaseRepository{
+	return &KnowledgeBaseRepository{
 		db:     db,
 		config: config,
 		logger: logger.WithModule("repo.pg.knowledge_base"),
 		rag:    rag,
 	}
-	ctx := context.Background()
-	kbList, err := r.GetKnowledgeBaseList(ctx)
-	if err != nil {
-		r.logger.Error("failed to get knowledge base list", "error", err)
-		return r
-	}
-	if len(kbList) > 0 {
-		if err := r.SyncKBAccessSettingsToCaddy(ctx, kbList); err != nil {
-			r.logger.Error("failed to sync kb access settings to caddy", "error", err)
-		}
-	}
-	return r
 }
 
 func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Context, kbList []*domain.KnowledgeBaseListItem) error {
@@ -189,6 +177,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 										"upstreams": []map[string]any{
 											{"dial": api},
 										},
+										"headers":        proxyMarkHeaders(""),
 										"flush_interval": -1,
 										"transport": map[string]any{
 											"protocol":      "http",
@@ -218,6 +207,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 										"upstreams": []map[string]any{
 											{"dial": api},
 										},
+										"headers": proxyMarkHeaders(""),
 									},
 								},
 							},
@@ -251,6 +241,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 														"upstreams": []map[string]any{
 															{"dial": staticFile},
 														},
+														"headers":        proxyMarkHeaders(""),
 														"flush_interval": -1,
 														"transport": map[string]any{
 															"protocol":      "http",
@@ -279,6 +270,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 										"upstreams": []map[string]any{
 											{"dial": app},
 										},
+										"headers": proxyMarkHeaders(r.config.HTTP.ProxyMark),
 									},
 								},
 							},
@@ -320,7 +312,8 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 		}
 	}
 	config := map[string]any{
-		"apps": apps,
+		"apps":    apps,
+		"logging": caddyLogging(),
 	}
 	newBody, _ := json.Marshal(config)
 	tr := &http.Transport{
@@ -343,7 +336,7 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		r.logger.Error("failed to update caddy config", "error", string(body))
+		r.logger.Error("failed to update caddy config", "error", r.hideProxyMark(string(body)))
 		return domain.ErrSyncCaddyConfigFailed
 	}
 	return nil

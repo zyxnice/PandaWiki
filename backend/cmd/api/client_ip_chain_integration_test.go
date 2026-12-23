@@ -1,0 +1,532 @@
+//go:build integration
+
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/nats-io/nats.go"
+
+	"github.com/chaitin/panda-wiki/config"
+	"github.com/chaitin/panda-wiki/consts"
+	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/store/pg"
+)
+
+// The client address over the real chain of deploy/ack, in containers:
+//
+//	test process ("ALB") -> Caddy (shares the api's network, like the pod)
+//	  -> front end (its own address) -> api
+//
+// plus an "intruder" container, another pod of the cluster. The images are
+// the ones of the deployment: stock Caddy 2.10, the front end as built by
+// web/app/Dockerfile, and the api binary built from this tree.
+//
+//	cd web/app && pnpm build && docker build -t panda-wiki-app:chain .
+//	cd backend && PW_IT_APP_IMAGE=panda-wiki-app:chain \
+//	  go test -count=1 -tags integration ./cmd/api -run IntegrationClientIPChain -v
+//
+// Everything it creates is named pw-chain-<random>-* and removed at the end.
+const (
+	chainCaddyImage = "caddy:2.10-alpine" // deploy/ack/kustomization.yaml
+	chainHost       = "wiki.example.com"
+	chainVisitor    = "203.0.113.9"
+	chainWarning    = "its client address is private"
+)
+
+type chain struct {
+	t      *testing.T
+	prefix string
+	alb    string // address of the test process as the containers see it
+	port   string // published port 80 of the "pod" (Caddy)
+	kb     string
+	db     *pg.DB
+	client *http.Client
+	seen   bytes.Buffer // every response a browser received
+}
+
+func (c *chain) name(s string) string { return c.prefix + "-" + s }
+
+func (c *chain) tryDocker(args ...string) (string, error) {
+	out, err := exec.Command("docker", args...).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func (c *chain) docker(args ...string) string {
+	c.t.Helper()
+	out, err := c.tryDocker(args...)
+	if err != nil {
+		c.t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+func (c *chain) ip(container string) string {
+	c.t.Helper()
+	return c.docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", c.name(container))
+}
+
+func (c *chain) hostPort(container, port string) string {
+	c.t.Helper()
+	first, _, _ := strings.Cut(c.docker("port", c.name(container), port), "\n")
+	_, p, err := net.SplitHostPort(first)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return p
+}
+
+func (c *chain) eventually(what string, limit time.Duration, ok func() bool) {
+	c.t.Helper()
+	for end := time.Now().Add(limit); !ok(); time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(end) {
+			logs := ""
+			for _, s := range []string{"api", "caddy", "app"} {
+				out, _ := c.tryDocker("logs", "--tail", "15", c.name(s))
+				logs += "\n--- " + s + "\n" + out
+			}
+			c.t.Fatalf("timed out: %s%s", what, logs)
+		}
+	}
+}
+
+func buildLinux(t *testing.T, arch, pkg string) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "bin")
+	cmd := exec.Command("go", "build", "-o", out, pkg)
+	cmd.Dir = filepath.Join("..", "..")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build %s: %v\n%s", pkg, err, b)
+	}
+	return out
+}
+
+func startChain(t *testing.T) *chain {
+	t.Helper()
+	appImage := os.Getenv("PW_IT_APP_IMAGE")
+	if appImage == "" {
+		t.Skip("PW_IT_APP_IMAGE not set (see the comment in this file)")
+	}
+	c := &chain{t: t, prefix: "pw-chain-" + uuid.NewString()[:8], client: &http.Client{
+		Timeout:       30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+	t.Cleanup(func() {
+		for _, s := range []string{"intruder", "consumer", "app", "api", "caddy", "pod", "pg", "redis", "nats"} {
+			_, _ = c.tryDocker("rm", "-f", "-v", c.name(s))
+		}
+		_, _ = c.tryDocker("volume", "rm", c.name("run"), c.name("config"))
+		_, _ = c.tryDocker("network", "rm", c.prefix)
+	})
+	arch := c.docker("version", "-f", "{{.Server.Arch}}")
+	apiBin, consumerBin := buildLinux(t, arch, "./cmd/api"), buildLinux(t, arch, "./cmd/consumer")
+	migrations, err := filepath.Abs(filepath.Join("..", "..", "store", "pg", "migration"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	net := []string{"--network", c.prefix}
+	run := func(name string, args ...string) {
+		t.Helper()
+		c.docker(append([]string{"run", "-d", "--name", c.name(name)}, args...)...)
+	}
+	c.docker("network", "create", c.prefix)
+	c.alb = c.docker("network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", c.prefix)
+	run("pg", append(net, "-p", "127.0.0.1::5432", "-e", "POSTGRES_USER=pw", "-e", "POSTGRES_PASSWORD=pw", "-e", "POSTGRES_DB=pw", "postgres:16-alpine")...)
+	run("redis", append(net, "redis:6.2", "redis-server", "--requirepass", "pw")...)
+	run("nats", append(net, "-p", "127.0.0.1::4222", "nats:2.11-alpine", "-js")...)
+	// the pod: Caddy and the api share this container's network
+	run("pod", append(net, "-p", "127.0.0.1::80", chainCaddyImage, "sleep", "3600")...)
+	run("intruder", append(net, chainCaddyImage, "sleep", "3600")...)
+	c.port = c.hostPort("pod", "80")
+	pod := []string{"--network", "container:" + c.name("pod")}
+
+	// one site without login; its trusted proxy is the ALB, as README 6 says
+	c.eventually("PostgreSQL", time.Minute, func() bool {
+		_, err := c.tryDocker("exec", c.name("pg"), "pg_isready", "-h", "127.0.0.1", "-U", "pw")
+		return err == nil
+	})
+	t.Chdir(filepath.Dir(migrations))
+	c.db, err = pg.NewDB(&config.Config{PG: config.PGConfig{DSN: "host=127.0.0.1 port=" + c.hostPort("pg", "5432") + " user=pw password=pw dbname=pw sslmode=disable"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	kb := &domain.KnowledgeBase{ID: uuid.NewString(), Name: "chain", CreatedAt: now, UpdatedAt: now, AccessSettings: domain.AccessSettings{
+		Hosts: []string{chainHost}, Ports: []int{80}, TrustedProxies: []string{c.alb + "/32"},
+	}}
+	if err := c.db.Create(kb).Error; err != nil {
+		t.Fatal(err)
+	}
+	c.kb = kb.ID
+	if err := c.db.Create(&domain.App{ID: uuid.NewString(), KBID: kb.ID, Name: "chain", Type: domain.AppTypeWeb, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// the consumer does not start without the stream of the retrieval service
+	c.eventually("NATS", 20*time.Second, func() bool {
+		nc, err := nats.Connect("nats://127.0.0.1:" + c.hostPort("nats", "4222"))
+		if err != nil {
+			return false
+		}
+		defer nc.Close()
+		js, err := nc.JetStream()
+		if err != nil {
+			return false
+		}
+		_, err = js.AddStream(&nats.StreamConfig{Name: "raglite", Subjects: []string{"raglite.events.>"}})
+		return err == nil
+	})
+
+	// Caddy as in deploy/ack/api.yaml
+	run("caddy", append(pod, "-v", c.name("run")+":/var/run/caddy", "-v", c.name("config")+":/config",
+		"-e", "CADDY_ADMIN=unix//var/run/caddy/caddy-admin.sock",
+		chainCaddyImage, "caddy", "run", "--resume", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile")...)
+	backend := []string{"-v", c.name("run") + ":/app/run", "-w", "/app",
+		"-e", "PG_DSN=host=" + c.name("pg") + " user=pw password=pw dbname=pw sslmode=disable",
+		"-e", "REDIS_ADDR=" + c.name("redis") + ":6379", "-e", "REDIS_PASSWORD=pw",
+		"-e", "MQ_NATS_SERVER=nats://" + c.name("nats") + ":4222",
+		"-e", "S3_EXTERNAL=true", "-e", "S3_ENDPOINT=127.0.0.1:1", "-e", "S3_BUCKET=chain", "-e", "S3_SECRET_KEY=x",
+		"-e", "JWT_SECRET=chain", "-e", "ADMIN_PASSWORD=" + uuid.NewString(),
+		"-e", "SENTRY_ENABLED=false", "-e", "TELEMETRY_ENABLED=false",
+		"-e", "UPSTREAM_API=127.0.0.1:8000", "-e", "UPSTREAM_APP=" + c.name("app") + ":3010",
+		"-e", "TRUSTED_PROXY_CIDRS=" + c.alb,
+	}
+	create := func(name, bin string, network []string) {
+		t.Helper()
+		args := append([]string{"create", "--name", c.name(name)}, network...)
+		c.docker(append(append(args, backend...), chainCaddyImage, "/bin/"+name)...)
+		c.docker("cp", bin, c.name(name)+":/bin/"+name)
+		c.docker("cp", migrations, c.name(name)+":/app/migration")
+	}
+	c.eventually("Caddy's admin socket", 20*time.Second, func() bool {
+		_, err := c.tryDocker("exec", c.name("caddy"), "test", "-S", "/var/run/caddy/caddy-admin.sock")
+		return err == nil
+	})
+	create("api", apiBin, pod)
+	create("consumer", consumerBin, net) // started by the test, with Caddy's socket within reach
+	c.docker("start", c.name("api"))
+	run("app", append(net, "-e", "TARGET=http://"+c.name("pod")+":8000", appImage)...)
+	c.eventually("the site", time.Minute, c.up)
+	return c
+}
+
+// up reports whether a request passes the whole chain.
+func (c *chain) up() bool {
+	r, err := c.request(http.MethodGet, "/share/v1/app/web/info", chainVisitor, nil)
+	if err != nil {
+		return false
+	}
+	defer r.Body.Close()
+	_, _ = io.Copy(io.Discard, r.Body)
+	return r.StatusCode == http.StatusOK
+}
+
+// request is what the ALB sends to Caddy: the visitor's own headers, with
+// the visitor's address appended to X-Forwarded-For.
+func (c *chain) request(method, uri, visitor string, own map[string]string) (*http.Response, error) {
+	req, err := http.NewRequest(method, "http://127.0.0.1:"+c.port+uri, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Host = chainHost
+	for k, v := range own {
+		req.Header.Set(k, v)
+	}
+	xff := visitor
+	if v := own["X-Forwarded-For"]; v != "" {
+		xff = v + ", " + visitor
+	}
+	req.Header.Set("X-Forwarded-For", xff)
+	return c.client.Do(req)
+}
+
+// browse sends a visitor's request and records everything that came back.
+func (c *chain) browse(uri, visitor string, own map[string]string) int {
+	c.t.Helper()
+	r, err := c.request(http.MethodGet, uri, visitor, own)
+	if err != nil {
+		c.t.Fatalf("GET %s: %v", uri, err)
+	}
+	defer r.Body.Close()
+	fmt.Fprintf(&c.seen, "\n=== GET %s: %s\n", uri, r.Status)
+	_ = r.Header.Write(&c.seen)
+	_, _ = io.Copy(&c.seen, r.Body)
+	return r.StatusCode
+}
+
+// intrude sends a request from another pod straight to target.
+func (c *chain) intrude(target, uri string, headers ...string) {
+	c.t.Helper()
+	args := []string{"exec", c.name("intruder"), "wget", "-q", "-T", "10", "-O", "-",
+		"--header", "Host: " + chainHost, "--header", "X-KB-ID: " + c.kb}
+	for _, h := range headers {
+		args = append(args, "--header", h)
+	}
+	if out, err := c.tryDocker(append(args, "http://"+c.name(target)+uri)...); err != nil && !strings.Contains(out, "server returned error") {
+		c.t.Fatalf("request from the intruder: %v\n%s", err, out)
+	}
+}
+
+func (c *chain) logs(container string) string {
+	c.t.Helper()
+	return c.docker("logs", c.name(container))
+}
+
+// logged returns c.RealIP() of the request marked with probe, from the
+// api's request log.
+func (c *chain) logged(probe string) (ip string) {
+	c.t.Helper()
+	re := regexp.MustCompile(`msg=REQUEST\S* remote_ip=(\S+) .*` + probe)
+	c.eventually("request log of "+probe, 10*time.Second, func() bool {
+		m := re.FindStringSubmatch(c.logs("api"))
+		if m != nil {
+			ip = strings.Trim(m[1], `"`)
+		}
+		return m != nil
+	})
+	return ip
+}
+
+// share is the address the api sees for a browser request to /share/*.
+func (c *chain) share(visitor string, own map[string]string) string {
+	c.t.Helper()
+	probe := uuid.NewString()
+	c.browse("/share/v1/app/web/info?probe="+probe, visitor, own)
+	return c.logged(probe)
+}
+
+// page is the address stored for a page view, which the front end reports
+// itself.
+func (c *chain) page(visitor string, own map[string]string) (ip string) {
+	c.t.Helper()
+	session := uuid.NewString()
+	headers := map[string]string{"Cookie": "x-pw-session-id=" + session}
+	for k, v := range own {
+		headers[k] = v
+	}
+	c.browse("/welcome", visitor, headers)
+	c.eventually("page view of "+session, 10*time.Second, func() bool {
+		var rows []domain.StatPage
+		if err := c.db.Where("session_id = ?", session).Find(&rows).Error; err != nil {
+			c.t.Fatal(err)
+		}
+		if len(rows) > 0 {
+			ip = rows[0].IP
+		}
+		return len(rows) > 0
+	})
+	return ip
+}
+
+// mark reads the current proxy mark from the configuration Caddy saved.
+func (c *chain) mark() string {
+	c.t.Helper()
+	m := regexp.MustCompile(`"(?i:` + consts.HeaderProxyMark + `)":\["([^"]+)"\]`).FindStringSubmatch(c.docker("exec", c.name("caddy"), "cat", "/config/caddy/autosave.json"))
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+func (c *chain) want(what, got, want string) {
+	c.t.Helper()
+	if got != want {
+		c.t.Errorf("%s: the api sees %s, want %s", what, got, want)
+	}
+}
+
+func TestIntegrationClientIPChain(t *testing.T) {
+	c := startChain(t)
+	intruder, app := c.ip("intruder"), c.ip("app")
+	const forged = "198.51.100.66"
+
+	// 1. visitors
+	c.want("/share request", c.share(chainVisitor, nil), chainVisitor)
+	c.want("page view", c.page(chainVisitor, nil), chainVisitor)
+	c.want("another visitor", c.share("198.51.100.20", nil), "198.51.100.20")
+	c.want("IPv6 /share request", c.share("2001:db8::7", nil), "2001:db8::7")
+	c.want("IPv6 page view", c.page("2001:db8::7", nil), "2001:db8::7")
+	probe := uuid.NewString()
+	c.browse("/sitemap.xml?probe="+probe, chainVisitor, map[string]string{"X-Forwarded-For": forged, consts.HeaderProxyMark: "guess"})
+	c.want("route from Caddy straight to the api", c.logged(probe), chainVisitor)
+	for name, own := range map[string]map[string]string{
+		"forged address":         {"X-Forwarded-For": forged, "X-Real-Ip": forged},
+		"forged address and own": {"X-Forwarded-For": forged, consts.HeaderProxyMark: "guess"},
+		// hop-by-hop removal must not take the mark away
+		"mark named in Connection": {"X-Forwarded-For": forged, "Connection": consts.HeaderProxyMark},
+	} {
+		c.want("/share, "+name, c.share(chainVisitor, own), chainVisitor)
+		c.want("page view, "+name, c.page(chainVisitor, own), chainVisitor)
+	}
+	if out := c.logs("api"); strings.Contains(out, chainWarning) {
+		t.Errorf("warning logged for a correct setup:\n%s", out)
+	}
+	if t.Failed() {
+		return // the rest builds on this
+	}
+
+	// 2. other pods cannot claim to be anyone
+	first := c.mark()
+	if len(first) < 20 {
+		t.Fatalf("no usable proxy mark in Caddy's configuration: %d characters", len(first))
+	}
+	direct := func(target string, headers ...string) string {
+		t.Helper()
+		probe := uuid.NewString()
+		c.intrude(target, "/share/v1/app/web/info?probe="+probe, append(headers, "X-Forwarded-For: "+forged+", "+c.alb)...)
+		return c.logged(probe)
+	}
+	c.want("pod -> api", direct("pod:8000"), intruder)
+	c.want("pod -> api with a made-up mark", direct("pod:8000", consts.HeaderProxyMark+": guess"), intruder)
+	c.want("pod -> front end", direct("app:3010"), app)
+	c.want("pod -> front end with a made-up mark", direct("app:3010", consts.HeaderProxyMark+": guess"), app)
+	c.want("pod -> Caddy", direct("pod:80"), intruder)
+
+	// 3. the consumer, with Caddy's socket within reach, leaves the
+	// configuration alone
+	c.docker("start", c.name("consumer"))
+	time.Sleep(5 * time.Second)
+	if c.docker("inspect", "-f", "{{.State.Running}}", c.name("consumer")) != "true" {
+		t.Fatalf("consumer stopped:\n%s", c.logs("consumer"))
+	}
+	c.want("/share after the consumer started", c.share(chainVisitor, nil), chainVisitor)
+
+	// 4. the api restarts: a new mark is in Caddy before the first request
+	// is answered, the old one is worthless
+	c.docker("restart", "-t", "5", c.name("api"))
+	c.eventually("the site after the restart", 30*time.Second, c.up)
+	second := c.mark()
+	if second == "" || second == first {
+		t.Fatal("the proxy mark did not change with the restart")
+	}
+	c.want("/share after the restart", c.share(chainVisitor, nil), chainVisitor)
+	c.want("page view after the restart", c.page(chainVisitor, nil), chainVisitor)
+	c.want("pod -> api with the old mark", direct("pod:8000", consts.HeaderProxyMark+": "+first), intruder)
+
+	// 5. Caddy is down while the api restarts and comes back with the
+	// configuration it saved (the old mark): the api tries again
+	c.docker("stop", c.name("caddy"))
+	c.docker("restart", "-t", "5", c.name("api"))
+	c.eventually("the api without Caddy", 30*time.Second, func() bool {
+		return strings.Contains(c.docker("logs", "--tail", "20", c.name("api")), "failed to sync kb access settings to caddy")
+	})
+	c.docker("start", c.name("caddy"))
+	c.eventually("a new mark in Caddy", 40*time.Second, func() bool {
+		if _, err := c.tryDocker("exec", c.name("caddy"), "true"); err != nil {
+			return false // still starting
+		}
+		m := c.mark()
+		return m != "" && m != second
+	})
+	third := c.mark()
+	c.eventually("the site after both restarted", 30*time.Second, c.up)
+	c.want("/share after both restarted", c.share(chainVisitor, nil), chainVisitor)
+
+	// 6. the mark reaches neither a browser nor a log
+	for _, uri := range []string{"/", "/welcome", "/node", "/node/none", "/chat", "/auth/login", "/widget", "/nothing/here", "/share/v1/none", "/share/v1/node/detail?id=none", "/%FF"} {
+		c.browse(uri, chainVisitor, nil)
+	}
+	c.browse("/welcome", chainVisitor, map[string]string{"RSC": "1"}) // page data for in-page navigation
+	for _, uri := range []string{"/welcome", "/share/v1/app/web/info"} {
+		if r, err := c.request(http.MethodTrace, uri, chainVisitor, nil); err == nil {
+			_ = r.Header.Write(&c.seen)
+			_, _ = io.Copy(&c.seen, r.Body)
+			_ = r.Body.Close()
+		}
+	}
+	c.foreignHosts()
+	c.abort(biggestChunk(t, c))
+	c.docker("stop", "-t", "5", c.name("api"))
+	c.browse("/share/v1/app/web/info", chainVisitor, nil) // front end cannot reach the api
+	c.browse("/welcome", chainVisitor, nil)
+	c.docker("stop", "-t", "5", c.name("app"))
+	if code := c.browse("/welcome", chainVisitor, nil); code != http.StatusBadGateway {
+		t.Errorf("front end down: status %d", code)
+	}
+	where := map[string]string{"response": c.seen.String()}
+	for _, s := range []string{"api", "app", "caddy", "consumer"} {
+		where[s+" log"] = c.logs(s)
+	}
+	for what, text := range where {
+		for i, m := range []string{first, second, third} {
+			if at := strings.Index(text, m); at >= 0 {
+				t.Errorf("mark %d in the %s: ...%s", i+1, what, strings.ReplaceAll(text[max(0, at-300):at], m, "***"))
+			}
+		}
+	}
+}
+
+// foreignHosts asks for pages under the name of a host that listens for
+// requests (the intruder): the front end rewrites URLs, and must not send
+// the visitor's headers to a host the visitor named.
+func (c *chain) foreignHosts() {
+	c.t.Helper()
+	evil := c.name("intruder")
+	c.docker("exec", "-d", evil, "sh", "-c", "while true; do nc -l -p 80 -w 3 >> /tmp/received; done")
+	c.eventually("the intruder listening", 10*time.Second, func() bool {
+		_, err := c.tryDocker("exec", c.name("app"), "wget", "-q", "-T", "1", "-O", "-", "http://"+evil+"/selftest")
+		_ = err // nc never answers; what counts is that the request arrived
+		out, _ := c.tryDocker("exec", evil, "cat", "/tmp/received")
+		return strings.Contains(out, "/selftest")
+	})
+	for _, uri := range []string{"/", "/welcome", "/node", "/share/v1/app/web/info", "//" + evil + "/node", "/x//" + evil + "/node/1"} {
+		for _, header := range []string{"Host", "X-Forwarded-Host"} {
+			req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+c.port+uri, nil)
+			if err != nil {
+				c.t.Fatal(err)
+			}
+			req.Header.Set("X-Forwarded-For", chainVisitor)
+			req.Header.Set(header, evil)
+			if req.Host = chainHost; header == "Host" {
+				req.Host = evil
+			}
+			r, err := c.client.Do(req)
+			if err != nil {
+				c.t.Fatal(err)
+			}
+			_ = r.Header.Write(&c.seen)
+			_, _ = io.Copy(&c.seen, r.Body)
+			_ = r.Body.Close()
+		}
+	}
+	if out := c.docker("exec", evil, "cat", "/tmp/received"); strings.Contains(strings.ToLower(out), "x-forwarded-for") {
+		c.t.Errorf("a visitor's request was sent to a host named by the visitor:\n%s", regexp.MustCompile(`(?i)`+consts.HeaderProxyMark+`: \S+`).ReplaceAllString(out, consts.HeaderProxyMark+": ***"))
+	}
+}
+
+// biggestChunk returns the URL path of the largest static file of the
+// front end.
+func biggestChunk(t *testing.T, c *chain) string {
+	t.Helper()
+	file, _, _ := strings.Cut(c.docker("exec", c.name("app"), "sh", "-c", "cd /app/app/dist/static && ls -S chunks/*.js"), "\n")
+	return "/panda-wiki-app-assets/_next/static/" + file
+}
+
+// abort starts a download through Caddy and drops the connection, which
+// makes Caddy log the request it sent to the front end. From inside the
+// network: the port published by Docker would swallow the whole file.
+func (c *chain) abort(uri string) {
+	c.t.Helper()
+	head := c.docker("exec", c.name("intruder"), "sh", "-c",
+		"wget -q -O - --header 'Host: "+chainHost+"' 'http://"+c.name("pod")+uri+"' 2>/dev/null | head -c 100")
+	if head == "" {
+		c.t.Fatalf("GET %s: no content", uri)
+	}
+	c.eventually("Caddy noticing the aborted download", 15*time.Second, func() bool {
+		return strings.Contains(c.logs("caddy"), "aborting with incomplete response")
+	})
+}

@@ -33,6 +33,13 @@ for variant in base redis; do
   tp=$(awk '/TRUSTED_PROXY_CIDRS:/{print $2}' "$out")
   [ -n "$tp" ] || fail "$variant" "TRUSTED_PROXY_CIDRS empty"
   case "$tp" in *10.86.*|*/16*|*/20*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses: $tp";; esac
+  # requests come back from the front end through the panda-wiki-api Service;
+  # only the api process that configured this Caddy accepts its proxy mark, so
+  # there must never be two of them (README 6)
+  api=$(awk 'BEGIN{RS="---"} $0 ~ "kind: Deployment" && $0 ~ "\n  name: panda-wiki-api\n" {print}' "$out")
+  grep -q '^  replicas: 1$' <<<"$api" || fail "$variant" "panda-wiki-api must have exactly 1 replica"
+  grep -q '^    type: Recreate$' <<<"$api" || fail "$variant" "panda-wiki-api must use the Recreate strategy"
+  grep -q 'UPSTREAM_APP: panda-wiki-app:3010' "$out" || fail "$variant" "Caddy must send pages to panda-wiki-app:3010"
   grep -q 'sentry.baizhi.cloud' "$out" || fail "$variant" "app hostAliases for sentry.baizhi.cloud missing"
   grep -q "REDIS_KEY_PREFIX: 'pandawiki:'" "$out" || fail "$variant" "REDIS_KEY_PREFIX is not pandawiki:"
   grep -q 'key: MYSQL_DSN' "$out" || fail "$variant" "MYSQL_DSN not wired into api/consumer"

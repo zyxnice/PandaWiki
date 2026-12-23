@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -153,5 +154,24 @@ func TestNewConfigFailsOnMalformedBool(t *testing.T) {
 	t.Setenv("S3_EXTERNAL", "ture")
 	if _, err := NewConfig(); err == nil {
 		t.Fatal("NewConfig should fail on S3_EXTERNAL=ture")
+	}
+}
+
+// Every process has its own proxy mark; it cannot be set from outside.
+func TestProxyMarkIsRandom(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("config.yml", []byte("http:\n  proxymark: fixed\n  proxy_mark: fixed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.HTTP.ProxyMark) < 26 || a.HTTP.ProxyMark == b.HTTP.ProxyMark {
+		t.Fatalf("proxy marks of %d and %d characters, equal: %v", len(a.HTTP.ProxyMark), len(b.HTTP.ProxyMark), a.HTTP.ProxyMark == b.HTTP.ProxyMark)
 	}
 }

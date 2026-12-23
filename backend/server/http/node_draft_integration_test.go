@@ -50,6 +50,7 @@ func TestIntegrationNodeDraftAPI(t *testing.T) {
 		}
 		return c
 	}
+	account := func(role string) string { return "it-" + role + "-" + env.users[role][:8] }
 	put := func(role string, body map[string]any) deptResp {
 		t.Helper()
 		body["kb_id"], body["id"] = env.kbA, doc
@@ -85,7 +86,7 @@ func TestIntegrationNodeDraftAPI(t *testing.T) {
 	r = put(roleFull, map[string]any{"content": "# mine", "base_version": v1Version})
 	c := conflictOf(r)
 	if c.Success || c.Code != domain.ErrCodeNodeDraftConflict.Code || c.Data.CurrentVersion != v2Version ||
-		c.Data.EditorID != env.users[roleDoc] || c.Data.EditorAccount != "it-"+roleDoc+"-"+env.users[roleDoc][:8] || c.Data.UpdatedAt.IsZero() {
+		c.Data.EditorID != env.users[roleDoc] || c.Data.EditorAccount != account(roleDoc) || c.Data.UpdatedAt.IsZero() {
 		t.Fatalf("conflict response %d %s", r.Code, r.Body)
 	}
 	// overwriting after seeing it: force with the current version
@@ -103,6 +104,14 @@ func TestIntegrationNodeDraftAPI(t *testing.T) {
 	var list []domain.NodeDraftSnapshotListItem
 	if !r.Success || json.Unmarshal(r.Data, &list) != nil || len(list) != 2 || list[0].Version != v2Version || list[1].Version != v1Version {
 		t.Fatalf("list: %s", r.Body)
+	}
+	// each one names who wrote its own content, when and how; the document
+	// was written before that was recorded
+	if s := list[0]; s.EditorAccount != account(roleDoc) || s.ContentSource != domain.NodeDraftSourceAdmin || s.EditedAt == nil || s.EditedAt.After(s.CreatedAt) {
+		t.Fatalf("newest record: %+v", s)
+	}
+	if s := list[1]; s.EditorID != "" || s.EditedAt != nil || s.ContentSource != "" || s.OperatorAccount != account(roleDoc) {
+		t.Fatalf("oldest record: %+v", s)
 	}
 	var raw []map[string]any
 	_ = json.Unmarshal(r.Data, &raw)
@@ -161,6 +170,69 @@ func TestIntegrationNodeDraftAPI(t *testing.T) {
 	if json.Unmarshal(r.Data, &after) != nil || after.Content != "# v2" || after.Version != v2Version || after.Status != domain.NodeStatusUnreleased || after.Meta.Summary != "摘要" {
 		t.Fatalf("after restore: %s", r.Body)
 	}
+}
+
+// The first record of a new document: written by whoever saved it, when and
+// how. A document created with a body (and not as a copy) was imported.
+func TestIntegrationNodeDraftFirstRecordAPI(t *testing.T) {
+	env := newDeptEnv(t)
+	nodeRepo := pgrepo.NewNodeRepository(env.db, env.logger)
+	nodeUsecase := usecase.NewNodeUsecase(nodeRepo, pgrepo.NewNavRepository(env.db, env.logger), nil, nil, nil, nil, nil, nil, env.logger, nil, nil, nil, nil, nil)
+	v1.NewNodeHandler(env.base, env.e, nodeUsecase, env.auth, env.logger)
+	nav := uuid.NewString()
+	env.must(env.db.Create(&domain.Nav{ID: nav, KbID: env.kbA, Name: "nav"}).Error)
+	t.Cleanup(func() {
+		env.db.Where("kb_id = ?", env.kbA).Delete(&domain.NodeDraftSnapshot{})
+		env.db.Where("kb_id = ?", env.kbA).Delete(&domain.Node{})
+		env.db.Where("id = ?", nav).Delete(&domain.Nav{})
+	})
+	call := func(role, method, target string, body map[string]any) json.RawMessage {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		r := env.do(role, method, target, string(b))
+		if !r.Success {
+			t.Fatalf("%s %s: %d %s", method, target, r.Code, r.Body)
+		}
+		return r.Data
+	}
+	create := func(body map[string]any) string {
+		t.Helper()
+		body["kb_id"], body["nav_id"], body["type"], body["name"] = env.kbA, nav, domain.NodeTypeDocument, "标题"
+		var res struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(call(roleDoc, http.MethodPost, "/api/v1/node", body), &res); err != nil || res.ID == "" {
+			t.Fatalf("create: %v", err)
+		}
+		return res.ID
+	}
+	save := func(role, id, content string) {
+		t.Helper()
+		call(role, http.MethodPut, "/api/v1/node/detail", map[string]any{"kb_id": env.kbA, "id": id, "content": content})
+	}
+	first := func(what, id string, source domain.NodeDraftSource) {
+		t.Helper()
+		var list []domain.NodeDraftSnapshotListItem
+		if err := json.Unmarshal(call(roleDoc, http.MethodGet, "/api/v1/node/draft/snapshot/list?kb_id="+env.kbA+"&node_id="+id, nil), &list); err != nil || len(list) != 1 {
+			t.Fatalf("%s: %+v (%v)", what, list, err)
+		}
+		if s := list[0]; s.EditorID != env.users[roleDoc] || s.EditedAt == nil || s.ContentSource != source || s.OperatorID != env.users[roleFull] {
+			t.Fatalf("%s: %+v", what, s)
+		}
+	}
+
+	id := create(map[string]any{"content": ""})
+	save(roleDoc, id, "一句")
+	save(roleFull, id, "一句，再一句")
+	first("written after the document was created", id, domain.NodeDraftSourceAdmin)
+
+	imported := create(map[string]any{"content": "导入的正文"})
+	save(roleFull, imported, "改过的正文")
+	first("imported", imported, domain.NodeDraftSourceImport)
+
+	duplicate := create(map[string]any{"content": "改过的正文", "copy_from": imported})
+	save(roleFull, duplicate, "再改")
+	first("copied", duplicate, domain.NodeDraftSourceAdmin)
 }
 
 // The version in the detail is the one of the stored draft: an html document

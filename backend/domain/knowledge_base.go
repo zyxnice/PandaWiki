@@ -208,6 +208,11 @@ type CreateKBReleaseReq struct {
 	Message string   `json:"message" validate:"required"`
 	Tag     string   `json:"tag" validate:"required"`
 	NodeIDs []string `json:"node_ids"` // create release after these nodes published
+	// NavIDs: the unreleased navs (new, renamed or moved) to publish with this
+	// release; a new nav that is not listed stays unreleased, any other one
+	// keeps its published name and position. A new nav must be listed when
+	// node_ids has nodes of it. Omitted or null = all navs.
+	NavIDs []string `json:"nav_ids"`
 }
 
 type KBReleaseListItemResp struct {

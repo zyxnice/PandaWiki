@@ -155,12 +155,13 @@ test('documents can be granted to departments, listed after manual groups', () =
 });
 
 test('a document left with disabled groups only says that nobody gets in', () => {
-  assert.equal(s.groupChoiceHint([]), '不选用户组表示谁都不能');
+  const hint = selected => s.groupChoiceHint(selected, '谁都不能打开');
+  assert.equal(hint([]), '不选用户组表示谁都不能打开');
   assert.equal(
-    s.groupChoiceHint([{ id: 3, disabled: true }]),
-    '所选用户组都已停用，现在谁都不能',
+    hint([{ id: 3, disabled: true }]),
+    '所选用户组都已停用，现在谁都不能打开',
   );
-  assert.equal(s.groupChoiceHint([{ id: 3, disabled: true }, { id: 1 }]), '');
+  assert.equal(hint([{ id: 3, disabled: true }, { id: 1 }]), '');
 });
 
 test('the department sync is switched on by the feature list', () => {

@@ -270,7 +270,7 @@ func (r *ContributeRepo) ApproveEdit(ctx context.Context, a *domain.ContributeEd
 		if contentType != domain.ContentTypeMD && cur.Meta.ContentType != domain.ContentTypeMD {
 			contentType = cur.Meta.ContentType
 		}
-		res, err = r.nodes.prepareDraftWriteTx(tx, cur, draftChange{
+		dw, err := r.nodes.prepareDraftWriteTx(tx, cur, draftChange{
 			name:        cur.Name,
 			content:     a.Content,
 			contentType: contentType,
@@ -280,17 +280,21 @@ func (r *ContributeRepo) ApproveEdit(ctx context.Context, a *domain.ContributeEd
 		if err != nil {
 			return err
 		}
+		res = &dw.NodeDraftWriteResult
 		if !res.Changed {
 			return nil
 		}
 		if !a.Overwrite && domain.ContributeOutdated(a.BaseVersion, a.Name, cur.Content, cur.Meta.ContentType) {
 			return domain.ErrContributeOverwrite
 		}
-		updates := draftWriteUpdates(cur, a.UserID, res)
+		updates, editTime := draftWriteUpdates(cur, a.UserID)
 		updates["content"] = a.Content
+		metaExpr, metaArgs := r.db.JSONOrEmpty("meta"), []any{}
 		if contentType != cur.Meta.ContentType {
-			updates["meta"] = gorm.Expr(r.db.JSONSetText("meta", "content_type"), contentType)
+			metaExpr, metaArgs = r.db.JSONSetText(metaExpr, "content_type"), append(metaArgs, contentType)
 		}
+		metaExpr, metaArgs = r.nodes.setDraftStamp(metaExpr, metaArgs, cur, dw, editTime)
+		updates["meta"] = gorm.Expr(metaExpr, metaArgs...)
 		return tx.Model(&domain.Node{}).Where("id = ?", cur.ID).Where("kb_id = ?", cur.KBID).Updates(updates).Error
 	})
 	if err != nil {

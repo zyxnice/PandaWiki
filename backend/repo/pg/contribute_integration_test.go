@@ -334,6 +334,7 @@ func TestIntegrationContributeApproveEdit(t *testing.T) {
 	d := f.doc(t, f.kb, "标题", "v1", "html", f.userA, domain.NodeStatusPublished)
 	id, err := f.submit(t, "auth:1", d, "v2")
 	must(t, err)
+	from := time.Now()
 
 	// the draft the reviewer saw is not the current one any more
 	a := f.approval(t, id, d)
@@ -384,6 +385,8 @@ func TestIntegrationContributeApproveEdit(t *testing.T) {
 	if snaps := f.snaps(t, d); len(snaps) != 2 || snaps[1].Content != "v2" {
 		t.Fatalf("snapshots %+v", snaps)
 	}
+	// the record of "v2" says that it came from a contribution
+	wantAuthor(t, "approved change", f.records(t, d, 2)[0], f.accountB, domain.NodeDraftSourceContribution, from, time.Now())
 }
 
 func TestIntegrationContributeApproveChangedDocument(t *testing.T) {

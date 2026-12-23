@@ -8,19 +8,14 @@ import {
 } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { convertToTree } from '@/utils/drag';
+import { releaseSelection, unreleasedNavs } from '@/utils/releaseNav';
 import { message, Modal } from '@ctzhian/ui';
-import {
-  Box,
-  Checkbox,
-  Chip,
-  IconButton,
-  Stack,
-  TextField,
-} from '@mui/material';
+import { Box, Checkbox, IconButton, Stack, TextField } from '@mui/material';
 import { IconXiajiantou } from '@panda-wiki/icons';
 import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
+import UnreleasedNavs from './UnreleasedNavs';
 
 function normalizeNavGroupResponse(
   res: any,
@@ -68,6 +63,8 @@ const VersionPublish = ({
   const [navList, setNavList] = useState<
     GithubComChaitinPandaWikiApiNodeV1NodeListGroupNavResp[]
   >([]);
+  // 用户取消勾选的未发布目录
+  const [untickedNavIds, setUntickedNavIds] = useState<Set<string>>(new Set());
   const [expandedNavIds, setExpandedNavIds] = useState<Set<string>>(new Set());
   const [list, setList] = useState<DomainNodeListItemResp[]>([]);
 
@@ -96,20 +93,27 @@ const VersionPublish = ({
         .filter(item => item.type === 1)
         .map(item => item.id!);
       setFolderIds(folders);
+      setUntickedNavIds(new Set());
       setExpandedNavIds(new Set());
     });
   };
 
   const onSubmit = handleSubmit(data => {
-    const nodeIds = Array.from(new Set([...selected, ...folderIds]));
-    const hasReleasedNavs = releasedNavs.length > 0;
+    const { nav_ids, node_ids } = releaseSelection(
+      navs,
+      selected,
+      folderIds,
+      untickedNavIds,
+    );
 
-    // 有选中的文档/文件夹，或存在未发布目录时，允许提交
-    if (nodeIds.length > 0 || hasReleasedNavs) {
+    // 有选中的文档/文件夹或未发布目录时，允许提交。nav_ids 总是要传：不传表示
+    // 发布全部目录，包括打开窗口之后别人刚建的
+    if (node_ids.length > 0 || nav_ids.length > 0) {
       postApiV1KnowledgeBaseRelease({
         kb_id,
         ...data,
-        ...(nodeIds.length ? { node_ids: nodeIds } : {}),
+        nav_ids,
+        ...(node_ids.length ? { node_ids } : {}),
       }).then(() => {
         message.success(`${data.tag} 版本发布成功`);
         reset();
@@ -119,7 +123,9 @@ const VersionPublish = ({
       });
     } else {
       message.error(
-        list.length > 0 ? '请选择要发布的文档' : '暂无未发布文档或目录',
+        list.length > 0 || navs.length > 0
+          ? '请选择要发布的文档或目录'
+          : '暂无未发布文档或目录',
       );
     }
   });
@@ -138,9 +144,7 @@ const VersionPublish = ({
 
   const selectedTotal = list.filter(it => selected.includes(it.id!)).length;
 
-  const releasedNavs = navList.filter(
-    nav => (nav as any).is_released === false || nav.is_released === false,
-  );
+  const navs = unreleasedNavs(navList);
 
   return (
     <Modal
@@ -149,7 +153,7 @@ const VersionPublish = ({
       onCancel={onClose}
       onOk={onSubmit}
       okButtonProps={{
-        disabled: releasedNavs.length === 0 && list.length === 0,
+        disabled: navs.length === 0 && list.length === 0,
       }}
     >
       <>
@@ -197,38 +201,13 @@ const VersionPublish = ({
             />
           )}
         />
-        {releasedNavs.length > 0 && (
-          <Stack sx={{ mt: 1 }}>
-            <Box sx={{ fontSize: 14, mb: 0.5 }}>
-              未发布目录
-              <Box
-                component='span'
-                sx={{ color: 'text.tertiary', fontSize: 12, pl: 1 }}
-              >
-                共 {releasedNavs.length} 个
-              </Box>
-            </Box>
-            <Stack direction='row' flexWrap='wrap' gap={0.5} useFlexGap>
-              {releasedNavs.map((nav, idx) => {
-                const navId =
-                  nav.nav_id || (nav as any).navId || `released-nav-${idx}`;
-                return (
-                  <Chip
-                    key={navId}
-                    label={nav.nav_name || (nav as any).navName || '未分类'}
-                    size='small'
-                    variant='outlined'
-                    sx={{
-                      fontSize: 12,
-                      height: 24,
-                      borderRadius: 2,
-                      '& .MuiChip-label': { px: 1 },
-                    }}
-                  />
-                );
-              })}
-            </Stack>
-          </Stack>
+        {navs.length > 0 && (
+          <UnreleasedNavs
+            navs={navs}
+            selected={selected}
+            unticked={untickedNavIds}
+            onChange={setUntickedNavIds}
+          />
         )}
         {list.length > 0 && (
           <Stack
@@ -275,7 +254,7 @@ const VersionPublish = ({
             </Stack>
           </Stack>
         )}
-        {releasedNavs.length === 0 && list.length === 0 && (
+        {navs.length === 0 && list.length === 0 && (
           <Box sx={{ mt: 1, fontSize: 13, color: 'text.tertiary' }}>
             暂无未发布文档或目录
           </Box>

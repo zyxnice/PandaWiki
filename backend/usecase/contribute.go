@@ -364,5 +364,6 @@ func (u *ContributeUsecase) approveNew(ctx context.Context, req *v1.ContributeAu
 	return u.repo.ApproveNew(ctx, c.ID, &domain.CreateNodeReq{
 		KBID: req.KbID, NavId: navID, ParentID: req.ParentID, Type: domain.NodeTypeDocument,
 		Name: c.Name, Content: c.Content, Emoji: c.Emoji, ContentType: &c.ContentType, MaxNode: maxNode,
+		Source: domain.NodeDraftSourceContribution,
 	}, userID)
 }

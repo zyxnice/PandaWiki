@@ -11,6 +11,7 @@ import (
 	"hash/fnv"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
+	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/pkg/captcha"
@@ -175,6 +177,43 @@ func TestIntegrationAccessCatalog(t *testing.T) {
 	rec = env.do(http.MethodGet, "/share/v1/node/list", env.k0.ID, "", "")
 	env.assertHas("node/list public", rec.Body.String(), mk(env.tag, "D0", "title"), mk(env.tag, "D0", "summary"))
 	env.assertNone("node/list public", rec.Body.String(), "P0", "C0")
+}
+
+// A hidden document is answered with the same work as one that does not
+// exist: above all its body, whose size would show in the time the answer
+// takes, is not read.
+func TestIntegrationAccessHiddenDetailQueries(t *testing.T) {
+	env := newAccessEnv(t)
+	env.login("yi", env.k1.ID, env.auth["yi"])
+	var queries []string
+	env.must(env.db.Callback().Query().After("gorm:query").Register("it:record", func(db *gorm.DB) {
+		queries = append(queries, db.Statement.SQL.String())
+	}))
+	t.Cleanup(func() { _ = env.db.Callback().Query().Remove("it:record") })
+	detail := func(kb, who, id string) (string, []string) {
+		queries = nil
+		rec := env.do(http.MethodGet, "/share/v1/node/detail?id="+id, kb, who, "")
+		return fmt.Sprintf("%d %s", rec.Code, rec.Body.String()), queries
+	}
+	for _, c := range []struct{ kb, who, id string }{
+		{env.k0.ID, "", env.node["C0"]}, {env.k0.ID, "", env.node["P0"]},
+		{env.k1.ID, "yi", env.node["C"]}, {env.k1.ID, "yi", env.node["R"]},
+	} {
+		detail(c.kb, c.who, uuid.NewString()) // the knowledge base is cached now
+		missing, missingQueries := detail(c.kb, c.who, uuid.NewString())
+		hidden, hiddenQueries := detail(c.kb, c.who, c.id)
+		if hidden != missing {
+			t.Errorf("hidden %s, missing %s", hidden, missing)
+		}
+		if len(missingQueries) == 0 || !slices.Equal(hiddenQueries, missingQueries) {
+			t.Errorf("hidden:\n%s\nmissing:\n%s", strings.Join(hiddenQueries, "\n"), strings.Join(missingQueries, "\n"))
+		}
+	}
+	// one that may be seen but not opened says so, also without its body
+	denied, deniedQueries := detail(env.k1.ID, "yi", env.node["V"])
+	if !strings.Contains(denied, fmt.Sprint(domain.ErrCodePermissionDenied.Code)) || slices.ContainsFunc(deniedQueries, func(q string) bool { return strings.Contains(q, "node_releases.*") }) {
+		t.Errorf("not visitable: %s\n%s", denied, strings.Join(deniedQueries, "\n"))
+	}
 }
 
 // solveCaptcha gets a valid captcha token the way the browser widget does.

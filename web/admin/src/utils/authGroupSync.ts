@@ -120,9 +120,9 @@ export function groupChoices<T extends SyncableGroup>(
 }
 
 /** the hint below the chosen groups of a partial level */
-export function groupChoiceHint(selected: SyncableGroup[]) {
-  if (!selected?.length) return '不选用户组表示谁都不能';
+export function groupChoiceHint(selected: SyncableGroup[], nobody: string) {
+  if (!selected?.length) return `不选用户组表示${nobody}`;
   return selected.every(g => g.disabled)
-    ? '所选用户组都已停用，现在谁都不能'
+    ? `所选用户组都已停用，现在${nobody}`
     : '';
 }

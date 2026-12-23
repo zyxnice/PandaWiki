@@ -108,6 +108,12 @@ func (h *NodeHandler) CreateNode(c echo.Context) error {
 	}
 
 	req.MaxNode = domain.GetBaseEditionLimitation(ctx).MaxNode
+	// a new document in the console starts empty; one that comes with a
+	// body and is not a copy was imported
+	req.Source = domain.NodeDraftSourceAdmin
+	if req.Content != "" && req.CopyFrom == "" {
+		req.Source = domain.NodeDraftSourceImport
+	}
 
 	id, err := h.usecase.Create(c.Request().Context(), req, authInfo.UserId)
 	if err != nil {

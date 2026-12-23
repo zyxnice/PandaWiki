@@ -7,7 +7,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	v1 "github.com/chaitin/panda-wiki/api/stat/v1"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/store/pg"
@@ -30,36 +29,6 @@ func (r *StatRepository) CreateStatPage(ctx context.Context, stat *domain.StatPa
 	return r.db.WithContext(ctx).Model(&domain.StatPage{}).Create(stat).Error
 }
 
-func (r *StatRepository) GetHotPages(ctx context.Context, kbID string) ([]*domain.HotPage, error) {
-	var hotPages []*domain.HotPage
-	if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
-		Where("kb_id = ?", kbID).
-		Where("node_id != '' ").
-		Where("scene = ?", domain.StatPageSceneNodeDetail).
-		Group("node_id").
-		Select("node_id, COUNT(*) as count").
-		Order("count DESC").
-		Limit(10).
-		Find(&hotPages).Error; err != nil {
-		return nil, err
-	}
-	return hotPages, nil
-}
-
-func (r *StatRepository) GetHotPagesNoLimit(ctx context.Context, kbID string) ([]*domain.HotPage, error) {
-	var hotPages []*domain.HotPage
-	if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
-		Where("kb_id = ?", kbID).
-		Where("node_id != '' ").
-		Where("scene = ?", domain.StatPageSceneNodeDetail).
-		Group("node_id").
-		Select("node_id, COUNT(*) as count").
-		Find(&hotPages).Error; err != nil {
-		return nil, err
-	}
-	return hotPages, nil
-}
-
 func (r *StatRepository) GetHotScene(ctx context.Context, kbID string) (map[domain.StatPageScene]int64, error) {
 	var scenes map[domain.StatPageScene]int64
 	if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
@@ -72,62 +41,6 @@ func (r *StatRepository) GetHotScene(ctx context.Context, kbID string) (map[doma
 		return nil, err
 	}
 	return scenes, nil
-}
-
-func (r *StatRepository) GetHotRefererHosts(ctx context.Context, kbID string) ([]*domain.HotRefererHost, error) {
-	var hotRefererHosts []*domain.HotRefererHost
-	if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
-		Where("kb_id = ? AND referer_host != ?", kbID, "").
-		Group("referer_host").
-		Select("referer_host, COUNT(*) as count").
-		Order("count DESC").
-		Limit(10).
-		Find(&hotRefererHosts).Error; err != nil {
-		return nil, err
-	}
-	return hotRefererHosts, nil
-}
-
-func (r *StatRepository) GetHotBrowsers(ctx context.Context, kbID string) (*domain.HotBrowser, error) {
-	var hotBrowsers *domain.HotBrowser
-	var osCount []domain.BrowserCount
-	var browserCount []domain.BrowserCount
-
-	query := r.db.WithContext(ctx).Model(&domain.StatPage{}).
-		Where("kb_id = ?", kbID).
-		Where("browser_name != '' ").
-		Group("browser_name").
-		Select("browser_name as name, COUNT(*) as count")
-	if err := query.Order("count DESC").Limit(10).Find(&browserCount).Error; err != nil {
-		return nil, err
-	}
-
-	query = r.db.WithContext(ctx).Model(&domain.StatPage{}).
-		Where("kb_id = ?", kbID).
-		Where("browser_os != '' ").
-		Group("browser_os").
-		Select("browser_os as name, COUNT(*) as count")
-	if err := query.Order("count DESC").Limit(10).Find(&osCount).Error; err != nil {
-		return nil, err
-	}
-
-	hotBrowsers = &domain.HotBrowser{
-		OS:      osCount,
-		Browser: browserCount,
-	}
-
-	return hotBrowsers, nil
-}
-
-func (r *StatRepository) GetStatPageCount(ctx context.Context, kbID string) (*v1.StatCountResp, error) {
-	var count v1.StatCountResp
-	if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
-		Where("kb_id = ?", kbID).
-		Select("COUNT(DISTINCT ip) as ip_count, COUNT(DISTINCT session_id) as session_count, COUNT(*) as page_visit_count").
-		Scan(&count).Error; err != nil {
-		return nil, err
-	}
-	return &count, nil
 }
 
 func (r *StatRepository) GetInstantCount(ctx context.Context, kbID string) ([]*domain.InstantCountResp, error) {
@@ -169,7 +82,8 @@ func (r *StatRepository) RemoveOldData(ctx context.Context) error {
 	return nil
 }
 
-// GetYesterdayPVByNode 获取昨天的PV数据，按node_id分组
+// GetYesterdayPVByNode 获取昨天的PV数据，按node_id分组。node_id 和 kb_id 都来自访客上报，
+// 只计入文档所属知识库的访问，与 GetNodeStatsByNodeId 当天的口径一致
 func (r *StatRepository) GetYesterdayPVByNode(ctx context.Context) (map[string]int64, error) {
 	type PVResult struct {
 		NodeID string
@@ -178,11 +92,11 @@ func (r *StatRepository) GetYesterdayPVByNode(ctx context.Context) (map[string]i
 
 	var results []PVResult
 	if err := r.db.WithContext(ctx).Model(&domain.StatPage{}).
-		Where("created_at < ?", utils.GetTimeHourOffset(0)).
-		Where("created_at >= ?", utils.GetTimeHourOffset(-24)).
-		Where("node_id != ?", "").
-		Group("node_id").
-		Select("node_id, COUNT(*) as count").
+		Joins("JOIN nodes ON nodes.id = stat_pages.node_id AND nodes.kb_id = stat_pages.kb_id").
+		Where("stat_pages.created_at < ?", utils.GetTimeHourOffset(0)).
+		Where("stat_pages.created_at >= ?", utils.GetTimeHourOffset(-24)).
+		Group("stat_pages.node_id").
+		Select("stat_pages.node_id, COUNT(*) as count").
 		Find(&results).Error; err != nil {
 		return nil, err
 	}

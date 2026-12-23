@@ -51,10 +51,18 @@ import {
   botGroupsWarning,
   inheritSources,
   isRestricted,
+  NO_GROUP_TEXT,
   permissionEditKey,
   permissionSummaryText,
   summaryRestricted,
 } from '@/utils/nodeAcl';
+import {
+  groupChoiceHint,
+  groupChoices,
+  groupKind,
+  groupLabel,
+  isSyncedGroup,
+} from '@/utils/authGroupSync';
 import { runWithWidenConfirm } from '@/utils/widenConfirm';
 
 interface DocPropertiesModalProps {
@@ -74,6 +82,8 @@ const StyledText = styled('div')(({ theme }) => ({
 // the group and its sub-groups (backend AuthGroupListItem.bots)
 type GroupOption = GithubComChaitinPandaWikiProApiAuthV1AuthGroupListItem & {
   bots?: string[];
+  /** a synced group whose department is gone or whose sync is off */
+  disabled?: boolean;
 };
 
 type Level = ConstsNodeAccessPerm | null;
@@ -474,11 +484,16 @@ const DocPropertiesModal = ({
             {...field}
             fullWidth
             multiple
-            options={userGroups}
-            getOptionLabel={option => option.path || option.name || ''}
+            options={groupChoices(userGroups, field.value)}
+            groupBy={
+              userGroups.some(isSyncedGroup)
+                ? option => groupKind(option)
+                : undefined
+            }
+            getOptionLabel={option => groupLabel(option)}
             renderOption={(props, option) => (
               <li {...props} key={option.id}>
-                {option.path || option.name}
+                {groupLabel(option)}
                 {(option.bots || []).length > 0 && (
                   <Box
                     component='span'
@@ -497,9 +512,7 @@ const DocPropertiesModal = ({
               <TextField
                 {...params}
                 placeholder={placeholder}
-                helperText={
-                  field.value.length === 0 ? '不选用户组表示谁都不能' : ''
-                }
+                helperText={groupChoiceHint(field.value, NO_GROUP_TEXT[name])}
               />
             )}
           />

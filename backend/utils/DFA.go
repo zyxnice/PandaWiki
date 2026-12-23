@@ -5,44 +5,30 @@ import (
 	"sync"
 )
 
-var (
-	dfaInstance map[string]*DFAInstance
-	mu          sync.RWMutex
-)
-
+// DFAInstance is a word list ready for matching.
 type DFAInstance struct {
-	DFA      *DFA
+	DFA *DFA
+	// BuffSize is the length (in characters) of the longest word: a stream
+	// has to hold back BuffSize-1 characters to catch a word split between
+	// two chunks.
 	BuffSize int
 }
 
-// GetDFA returns the singleton instance of DFA
-func GetDFA(kbID string) *DFAInstance {
-	mu.RLock()
-	defer mu.RUnlock()
-	return dfaInstance[kbID]
-}
-
-// InitDFA Initialize a new DFA. --> this func used by pro
-func InitDFA(kbID string, words []string) {
-	mu.Lock()
-	defer mu.Unlock()
-	newDFA := &DFA{
-		Root: NewTrieNode(),
-	}
-	var BuffSize int // 默认为0
+// NewDFAInstance builds the matcher of words; nil when there is none.
+func NewDFAInstance(words []string) *DFAInstance {
+	d := &DFAInstance{DFA: &DFA{Root: NewTrieNode()}}
 	for _, word := range words {
-		newDFA.AddWord(word)
-		if BuffSize < len([]rune(word)) {
-			BuffSize = len([]rune(word))
+		n := len([]rune(word))
+		if n == 0 {
+			continue // an empty word would match everywhere
 		}
+		d.DFA.AddWord(word)
+		d.BuffSize = max(d.BuffSize, n)
 	}
-	if dfaInstance == nil {
-		dfaInstance = make(map[string]*DFAInstance)
+	if d.BuffSize == 0 {
+		return nil
 	}
-	dfaInstance[kbID] = &DFAInstance{
-		DFA:      newDFA,
-		BuffSize: BuffSize,
-	}
+	return d
 }
 
 // TrieNode Define the nodes of DFA
@@ -133,27 +119,25 @@ func (d *DFA) DeleteWordBatch(words []string) {
 	wg.Wait()
 }
 
-// Filter the input text and replace sensitive words
-func (d *DFA) Filter(text string) string {
-	result := []rune(text)             // 转化为rune
-	for i := 0; i < len(result); i++ { // 外层循环，遍历每个字符作为起始点
+// Mark sets masked[i] for every character of text that is part of a word:
+// of all words, also those that contain or overlap each other. masked has
+// the length of text; what is set in it stays set.
+func (d *DFA) Mark(text []rune, masked []bool) {
+	for i := range text {
 		node := d.Root
-		j := i
-		for j < len(result) { // 内层循环，尝试匹配敏感词
-			if nextNode, exists := node.Children[result[j]]; exists { // 如果当前字符在子节点中存在
-				node = nextNode // 下移
-				if node.IsEnd { // 是否为结尾，即匹配到敏感词，替换为*
-					for k := i; k <= j; k++ {
-						result[k] = '🚫'
-					}
-				}
-				j++ // next char
-			} else {
+		for j := i; j < len(text); j++ {
+			next, ok := node.Children[text[j]]
+			if !ok {
 				break
+			}
+			node = next
+			if node.IsEnd {
+				for k := i; k <= j; k++ {
+					masked[k] = true
+				}
 			}
 		}
 	}
-	return string(result)
 }
 
 // Check  if the input text contains sensitive words

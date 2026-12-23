@@ -264,6 +264,138 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/pro/v1/auth/group/sync": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回 429）；正在同步时拒绝。上次的部门或成员有 30% 以上这次不见了时不写入，差异见 status 的 pending，确认后带上 pending.token 作为 confirm 再调用一次；confirm 和 pending.token 不一致时拒绝，不会同步。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "手动同步企业微信部门",
+                "parameters": [
+                    {
+                        "description": "sync",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.AuthGroupSyncReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "synchronized a moment ago",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/auth/group/sync/setting": {
+            "patch": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "默认关闭。开启后马上同步一次（有其他知识库正在同步时排队，status 为 queued，轮到后自动开始），之后每小时一次；已经开启时再开启不会触发同步。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要知识库完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "开关企业微信部门同步",
+                "parameters": [
+                    {
+                        "description": "setting",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.AuthGroupSyncSettingReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/auth/group/sync/status": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "本知识库的部门同步开关、最近一次同步的结果和增减数量（或正在排队、同步中）、没有执行的原因，以及等待确认的差异。需要知识库完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "企业微信部门同步状态",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.AuthGroupSyncStatusResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/pro/v1/auth/group/tree": {
             "get": {
                 "security": [
@@ -343,6 +475,253 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/block": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "读取知识库的敏感词表。需要知识库完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "block"
+                ],
+                "summary": "读取敏感词",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.BlockWordsResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "用 block_words 整份替换知识库的敏感词表，空数组表示清空。需要知识库完全控制权限。\n保存时去掉空行和重复的词；最多 1000 个，每个最多 50 个字，超出时拒绝保存。返回实际保存的词表。\n只作用于 AI 问答：提问包含敏感词时不回答，回答中的敏感词替换为 🚫；区分大小写和全角半角。不过滤搜索、评论和文档。\n保存后立即生效；同时运行的其他进程最多 5 秒后生效。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "block"
+                ],
+                "summary": "保存敏感词",
+                "parameters": [
+                    {
+                        "description": "body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.SaveBlockWordsReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.BlockWordsResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/comment_moderate": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "通过（status=1）或拒绝（status=-1）本知识库的评论，一次最多 100 条。有任何一条不属于 kb_id（或已被删除）时整批不改；重复提交同一状态结果相同。需要知识库数据运营权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "comment"
+                ],
+                "summary": "批量审核评论",
+                "parameters": [
+                    {
+                        "description": "comments and their new status",
+                        "name": "req",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.CommentModerateListReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/document/feedback": {
+            "delete": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "一次最多 100 条（ids=1\u0026ids=2）。有任何一条不属于 kb_id（或已被删除）时整批不删。需要知识库数据运营权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "documentFeedback"
+                ],
+                "summary": "批量删除文档反馈",
+                "parameters": [
+                    {
+                        "maxItems": 100,
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "IDs: at most 100 (one page of the list), as ids=1\u0026ids=2",
+                        "name": "ids",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/document/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "读者对文档提交的意见，新的在前，每页最多 100 条；node_id 只看一篇文档。文档已删除的也会列出（node_deleted 为 true，标题为提交时的标题）。需要知识库数据运营权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "documentFeedback"
+                ],
+                "summary": "文档反馈列表",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "NodeID: only this document (also after it was deleted)",
+                        "name": "node_id",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "name": "page",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "name": "per_page",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.DocFeedBackLists"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     }
                 }
@@ -452,6 +831,103 @@ const docTemplate = `{
                                             "items": {
                                                 "$ref": "#/definitions/domain.NodeReleaseListItem"
                                             }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/prompt": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "读取知识库的智能问答和智能摘要提示词；没有自定义的返回默认提示词。需要知识库完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "prompt"
+                ],
+                "summary": "读取提示词",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.Prompt"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "整份替换知识库的提示词设置，返回保存后的内容。需要知识库完全控制权限。\n提示词为空（或与默认提示词相同）时恢复默认。智能问答提示词按 Go 模板解析，只能使用 Question、Documents、CurrentDate 三个变量；\n保存前会试解析和试渲染，不合法时拒绝保存并说明位置。智能摘要提示词原样发送，不支持变量。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "prompt"
+                ],
+                "summary": "保存提示词",
+                "parameters": [
+                    {
+                        "description": "body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.UpdatePromptReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.Prompt"
                                         }
                                     }
                                 }
@@ -4501,6 +4977,84 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/stat/trend": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "最近 7、30 或 90 个自然日每天的访问和问答数，日期按 tz_offset 指定的时区划分。\n数据来自按小时的汇总，当前这个小时还没有汇总；某天没有任何汇总时各项为 null，表示没有数据，不是 0。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "stat"
+                ],
+                "summary": "按天趋势",
+                "parameters": [
+                    {
+                        "enum": [
+                            1,
+                            7,
+                            30,
+                            90
+                        ],
+                        "type": "integer",
+                        "x-enum-varnames": [
+                            "StatDay1",
+                            "StatDay7",
+                            "StatDay30",
+                            "StatDay90"
+                        ],
+                        "description": "天数，含今天",
+                        "name": "day",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "maximum": 840,
+                        "minimum": -720,
+                        "type": "integer",
+                        "description": "划分日期的时区比 UTC 早多少分钟，东八区是 480；默认 0",
+                        "name": "tz_offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/v1.StatTrendDay"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/user": {
             "get": {
                 "description": "GetUser",
@@ -4735,6 +5289,47 @@ const docTemplate = `{
                         "description": "error page",
                         "schema": {
                             "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/share/pro/v1/document/feedback": {
+            "post": {
+                "description": "读者对一篇已发布文档提交意见（内容有误、看不懂等）。知识库开启“文档反馈”且读者能打开这篇文档时才接受；每位读者每分钟最多 10 次，需要人机验证。内容按纯文本保存，不支持图片。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "share_document_feedback"
+                ],
+                "summary": "提交文档反馈",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "kb id",
+                        "name": "X-KB-ID",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "feedback",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.ShareDocumentFeedbackReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
                         }
                     }
                 }
@@ -7158,6 +7753,18 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.BlockWordsResp": {
+            "type": "object",
+            "properties": {
+                "words": {
+                    "description": "敏感词，没有时为空数组",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "domain.BrandGroup": {
             "type": "object",
             "properties": {
@@ -7428,11 +8035,52 @@ const docTemplate = `{
                 "node_type": {
                     "type": "integer"
                 },
+                "pic_urls": {
+                    "description": "PicUrls: uploaded pictures (/static-file/...), for the moderator",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "root_id": {
                     "type": "string"
                 },
                 "status": {
                     "description": "status : -1 reject 0 pending 1 accept",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus"
+                        }
+                    ]
+                }
+            }
+        },
+        "domain.CommentModerateListReq": {
+            "type": "object",
+            "required": [
+                "ids",
+                "kb_id",
+                "status"
+            ],
+            "properties": {
+                "ids": {
+                    "description": "IDs: at most 100 comments (one page of the admin list)",
+                    "type": "array",
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status: 1 approve (shown to readers), -1 reject (hidden)",
+                    "enum": [
+                        1,
+                        -1
+                    ],
                     "allOf": [
                         {
                             "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus"
@@ -7739,6 +8387,13 @@ const docTemplate = `{
                 "message": {
                     "type": "string"
                 },
+                "nav_ids": {
+                    "description": "NavIDs: the unreleased navs (new, renamed or moved) to publish with this\nrelease; a new nav that is not listed stays unreleased, any other one\nkeeps its published name and position. A new nav must be listed when\nnode_ids has nodes of it. Omitted or null = all navs.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "node_ids": {
                     "description": "create release after these nodes published",
                     "type": "array",
@@ -7908,6 +8563,69 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "content": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.DocumentFeedbackInfo": {
+            "type": "object",
+            "properties": {
+                "auth_user_id": {
+                    "description": "AuthUserID: enterprise-login user (auths.id), 0 without one",
+                    "type": "integer"
+                },
+                "avatar": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "description": "NodeName: the document's title when the feedback was sent, shown when\nthe document has been deleted",
+                    "type": "string"
+                },
+                "remote_ip": {
+                    "type": "string"
+                },
+                "user_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.DocumentFeedbackListItem": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "correction_suggestion": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "info": {
+                    "$ref": "#/definitions/domain.DocumentFeedbackInfo"
+                },
+                "ip_address": {
+                    "$ref": "#/definitions/domain.IPAddress"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "node_deleted": {
+                    "description": "NodeDeleted: the document no longer exists",
+                    "type": "boolean"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "description": "NodeName: the current title, or the one at the time of the feedback\nwhen the document has been deleted",
                     "type": "string"
                 }
             }
@@ -8811,6 +9529,14 @@ const docTemplate = `{
                     "description": "bytes",
                     "type": "integer"
                 },
+                "content_source": {
+                    "description": "ContentSource: how EditorID wrote this content; \"\" when not recorded",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
+                },
                 "content_type": {
                     "type": "string"
                 },
@@ -8818,6 +9544,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "edited_at": {
+                    "description": "EditedAt: when this content was saved; null when not recorded",
+                    "type": "string"
+                },
+                "edited_before": {
+                    "description": "EditedBefore: a time this content was saved at the latest, in place of\nedited_at in records of older versions (they kept the document's last\nwrite of any kind, e.g. a publish); null otherwise",
                     "type": "string"
                 },
                 "editor_account": {
@@ -8844,7 +9575,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "source": {
-                    "$ref": "#/definitions/domain.NodeDraftSource"
+                    "description": "Source, OperatorID, OperatorAccount, CreatedAt: the write that\nreplaced this content: how, by whom and when",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
                 },
                 "version": {
                     "type": "string"
@@ -8858,6 +9594,14 @@ const docTemplate = `{
                     "description": "bytes",
                     "type": "integer"
                 },
+                "content_source": {
+                    "description": "ContentSource: how EditorID wrote this content; \"\" when not recorded",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
+                },
                 "content_type": {
                     "type": "string"
                 },
@@ -8865,6 +9609,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "edited_at": {
+                    "description": "EditedAt: when this content was saved; null when not recorded",
+                    "type": "string"
+                },
+                "edited_before": {
+                    "description": "EditedBefore: a time this content was saved at the latest, in place of\nedited_at in records of older versions (they kept the document's last\nwrite of any kind, e.g. a publish); null otherwise",
                     "type": "string"
                 },
                 "editor_account": {
@@ -8891,7 +9640,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "source": {
-                    "$ref": "#/definitions/domain.NodeDraftSource"
+                    "description": "Source, OperatorID, OperatorAccount, CreatedAt: the write that\nreplaced this content: how, by whom and when",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
                 },
                 "version": {
                     "type": "string"
@@ -8903,12 +9657,14 @@ const docTemplate = `{
             "enum": [
                 "admin",
                 "mcp",
-                "restore"
+                "restore",
+                "import"
             ],
             "x-enum-varnames": [
                 "NodeDraftSourceAdmin",
                 "NodeDraftSourceMCP",
-                "NodeDraftSourceRestore"
+                "NodeDraftSourceRestore",
+                "NodeDraftSourceImport"
             ]
         },
         "domain.NodeListItemResp": {
@@ -9512,6 +10268,35 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.Prompt": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "description": "智能问答提示词（自定义），按模板解析；没有自定义时是默认提示词",
+                    "type": "string"
+                },
+                "enable_preset": {
+                    "description": "true：智能问答用下面几个开关组合的提示词，不用 content",
+                    "type": "boolean"
+                },
+                "enable_preset_auto_language": {
+                    "description": "允许AI自动匹配用户提问的语言进行回复",
+                    "type": "boolean"
+                },
+                "enable_preset_general_info": {
+                    "description": "允许AI结合通用知识进行补充回答",
+                    "type": "boolean"
+                },
+                "enable_preset_reference": {
+                    "description": "在回答中显示引用来源",
+                    "type": "boolean"
+                },
+                "summary_content": {
+                    "description": "智能摘要提示词，原样发送给模型；没有自定义时是默认提示词",
+                    "type": "string"
+                }
+            }
+        },
         "domain.ProviderModelListItem": {
             "type": "object",
             "properties": {
@@ -9612,6 +10397,25 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.SaveBlockWordsReq": {
+            "type": "object",
+            "required": [
+                "block_words",
+                "kb_id"
+            ],
+            "properties": {
+                "block_words": {
+                    "description": "完整的词表，必传；空数组表示清空。最多 1000 个，每个最多 50 个字",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "kb_id": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.ScoreType": {
             "type": "integer",
             "enum": [
@@ -9703,6 +10507,33 @@ const docTemplate = `{
                 },
                 "role": {
                     "$ref": "#/definitions/schema.RoleType"
+                }
+            }
+        },
+        "domain.ShareDocumentFeedbackReq": {
+            "type": "object",
+            "required": [
+                "captcha_token",
+                "content",
+                "node_id"
+            ],
+            "properties": {
+                "captcha_token": {
+                    "description": "CaptchaToken: a solved captcha (/share/v1/captcha), used once",
+                    "type": "string"
+                },
+                "content": {
+                    "description": "Content: the problem, plain text, 1 to 1000 characters",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "correction_suggestion": {
+                    "description": "CorrectionSuggestion: plain text, at most 1000 characters, optional",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "node_id": {
+                    "type": "string"
                 }
             }
         },
@@ -10066,6 +10897,39 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.UpdatePromptReq": {
+            "type": "object",
+            "required": [
+                "kb_id"
+            ],
+            "properties": {
+                "content": {
+                    "description": "智能问答提示词，最多 10000 个字；空表示恢复默认",
+                    "type": "string"
+                },
+                "enable_preset": {
+                    "description": "默认 false",
+                    "type": "boolean"
+                },
+                "enable_preset_auto_language": {
+                    "description": "以下三个开关不传时为 true",
+                    "type": "boolean"
+                },
+                "enable_preset_general_info": {
+                    "type": "boolean"
+                },
+                "enable_preset_reference": {
+                    "type": "boolean"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "summary_content": {
+                    "description": "智能摘要提示词，最多 5000 个字；空表示恢复默认",
+                    "type": "string"
+                }
+            }
+        },
         "domain.UploadByUrlReq": {
             "type": "object",
             "required": [
@@ -10383,6 +11247,10 @@ const docTemplate = `{
         "github_com_chaitin_panda-wiki_api_auth_v1.AuthItem": {
             "type": "object",
             "properties": {
+                "account": {
+                    "description": "Account: the WeCom userid; \"\" for other login sources",
+                    "type": "string"
+                },
                 "avatar_url": {
                     "type": "string"
                 },
@@ -10397,6 +11265,14 @@ const docTemplate = `{
                 },
                 "last_login_time": {
                     "type": "string"
+                },
+                "never_logged_in": {
+                    "description": "NeverLoggedIn: created by the WeCom department sync, its owner has not\nsigned in yet; LastLoginTime then says nothing",
+                    "type": "boolean"
+                },
+                "out_of_sync": {
+                    "description": "OutOfSync: in none of the synced departments (left the corp, disabled,\nor outside the visible range of the app); always false while the\nWeCom department sync is off",
+                    "type": "boolean"
                 },
                 "source_type": {
                     "$ref": "#/definitions/consts.SourceType"
@@ -10442,7 +11318,12 @@ const docTemplate = `{
                 "count": {
                     "type": "integer"
                 },
+                "in_release": {
+                    "description": "on the site, maybe still with an earlier name or position",
+                    "type": "boolean"
+                },
                 "is_released": {
+                    "description": "on the site as it is now",
                     "type": "boolean"
                 },
                 "list": {
@@ -10877,6 +11758,10 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "disabled": {
+                    "description": "Disabled: a synced group whose department is gone, or whose\nsynchronization is off: it has no members, its grants let nobody in",
+                    "type": "boolean"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -10932,6 +11817,10 @@ const docTemplate = `{
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "disabled": {
+                    "description": "Disabled: a synced group whose department is gone, or whose\nsynchronization is off: it has no members, its grants let nobody in",
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "integer"
@@ -10996,6 +11885,177 @@ const docTemplate = `{
                 }
             }
         },
+        "v1.AuthGroupSyncPending": {
+            "type": "object",
+            "properties": {
+                "departments_after": {
+                    "type": "integer"
+                },
+                "departments_before": {
+                    "type": "integer"
+                },
+                "granted_nodes": {
+                    "description": "GrantedNodes: documents and folders granted to those departments",
+                    "type": "integer"
+                },
+                "members_after": {
+                    "type": "integer"
+                },
+                "members_before": {
+                    "type": "integer"
+                },
+                "removed_department_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "removed_departments": {
+                    "description": "RemovedDepartments / RemovedMembers: how many; the names of the first\n50 of each",
+                    "type": "integer"
+                },
+                "removed_member_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "removed_members": {
+                    "type": "integer"
+                },
+                "token": {
+                    "description": "Token: send it back as confirm to apply exactly these changes",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.AuthGroupSyncReq": {
+            "type": "object",
+            "required": [
+                "kb_id",
+                "source_type"
+            ],
+            "properties": {
+                "confirm": {
+                    "description": "Confirm: the token of the pending changes (AuthGroupSyncPending) to\napply them although much disappears; refused when it is not the\npending one. If they are not the same any more once WeCom was read\nagain, nothing is written and the new ones are pending",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "source_type": {
+                    "description": "SourceType: only wecom",
+                    "type": "string",
+                    "enum": [
+                        "wecom"
+                    ]
+                }
+            }
+        },
+        "v1.AuthGroupSyncResult": {
+            "type": "object",
+            "properties": {
+                "groups_created": {
+                    "type": "integer"
+                },
+                "groups_disabled": {
+                    "type": "integer"
+                },
+                "groups_moved": {
+                    "type": "integer"
+                },
+                "groups_renamed": {
+                    "type": "integer"
+                },
+                "groups_restored": {
+                    "type": "integer"
+                },
+                "members_joined": {
+                    "description": "MembersJoined / MembersLeft: people who got into a synced group for\nthe first time / are in none any more",
+                    "type": "integer"
+                },
+                "members_left": {
+                    "type": "integer"
+                },
+                "members_moved": {
+                    "description": "MembersMoved: people in other departments than before",
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.AuthGroupSyncSettingReq": {
+            "type": "object",
+            "required": [
+                "enabled",
+                "kb_id"
+            ],
+            "properties": {
+                "enabled": {
+                    "description": "Enabled: true starts a round at once, or as soon as no other one is\nrunning (nothing when it was on already); false removes the members of\nevery synced group and marks the groups disabled (document grants stay)",
+                    "type": "boolean"
+                },
+                "kb_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.AuthGroupSyncStatusResp": {
+            "type": "object",
+            "properties": {
+                "available": {
+                    "description": "Available: WeCom login is configured and on for this knowledge base",
+                    "type": "boolean"
+                },
+                "departments": {
+                    "description": "Departments, Members, Result: of the last round that was applied",
+                    "type": "integer"
+                },
+                "enabled": {
+                    "description": "Enabled: off by default",
+                    "type": "boolean"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "last_success_at": {
+                    "description": "LastSuccessAt: end of the last round that was applied, null: none yet",
+                    "type": "string"
+                },
+                "members": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "pending": {
+                    "description": "Pending: set while Reason is drop, or when the round that was to apply\nit was interrupted before it wrote anything. A confirmed one that is\nnot completely written is not in it: the next round goes on with it,\nand Message says so",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.AuthGroupSyncPending"
+                        }
+                    ]
+                },
+                "reason": {
+                    "description": "Reason code of a blocked or failed round, \"\" otherwise; Message is the\ntext to show, also set while queued",
+                    "type": "string"
+                },
+                "result": {
+                    "$ref": "#/definitions/v1.AuthGroupSyncResult"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status of the last round: \"\" before the first, queued (just switched\non, waits for the round of another knowledge base), running, success,\nblocked (stopped by a protection, nothing written), failed",
+                    "type": "string"
+                },
+                "trigger": {
+                    "description": "Trigger of the last round: schedule or manual",
+                    "type": "string"
+                }
+            }
+        },
         "v1.AuthGroupTreeItem": {
             "type": "object",
             "properties": {
@@ -11025,6 +12085,10 @@ const docTemplate = `{
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "disabled": {
+                    "description": "Disabled: a synced group whose department is gone, or whose\nsynchronization is off: it has no members, its grants let nobody in",
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "integer"
@@ -11318,6 +12382,20 @@ const docTemplate = `{
             "properties": {
                 "id": {
                     "type": "string"
+                }
+            }
+        },
+        "v1.DocFeedBackLists": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.DocumentFeedbackListItem"
+                    }
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },
@@ -11955,6 +13033,43 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "session_count": {
+                    "type": "integer"
+                },
+                "truncated": {
+                    "description": "true：近 24 小时的访问记录太多，只统计了其中最新的一部分",
+                    "type": "boolean"
+                }
+            }
+        },
+        "v1.StatTrendDay": {
+            "type": "object",
+            "properties": {
+                "conversation_count": {
+                    "description": "问答次数，没有数据时为 null",
+                    "type": "integer"
+                },
+                "date": {
+                    "description": "日期，2006-01-02",
+                    "type": "string"
+                },
+                "expected_hours": {
+                    "description": "应有的小时数：以前的日期是 24，今天是已经过完的小时数",
+                    "type": "integer"
+                },
+                "hours": {
+                    "description": "有数据的小时数",
+                    "type": "integer"
+                },
+                "ip_count": {
+                    "description": "独立 IP 数，按小时去重后相加，没有数据时为 null",
+                    "type": "integer"
+                },
+                "page_visit_count": {
+                    "description": "访问次数，没有数据时为 null",
+                    "type": "integer"
+                },
+                "session_count": {
+                    "description": "访问用户数，按小时去重后相加，没有数据时为 null",
                     "type": "integer"
                 }
             }

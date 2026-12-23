@@ -95,13 +95,14 @@ const DraftConflictDialog = ({
       setLatest(res);
       if (res.version) {
         // the detail's editor is whoever saved anything last (a summary
-        // too): it names the body's editor only if nothing changed since
+        // too), and so is its time: the conflict's editor and time stay true
+        // only if nothing changed since
         const same = res.version === conflict.current_version;
         onSeen({
           current_version: res.version,
           editor_id: same ? conflict.editor_id : '',
           editor_account: same ? conflict.editor_account : '',
-          updated_at: res.updated_at || '',
+          updated_at: same ? conflict.updated_at : res.updated_at || '',
         });
       }
     } finally {

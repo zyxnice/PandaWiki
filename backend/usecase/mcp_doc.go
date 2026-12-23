@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,12 +56,14 @@ type MCPDocUsecase struct {
 type mcpNodeStore interface {
 	GetByID(ctx context.Context, id, kbID string) (*v1.NodeDetailResp, error)
 	GetNodeBriefs(ctx context.Context, kbID string, ids []string) (map[string]*domain.MCPNodeBrief, error)
+	GetNodeGroupedPerms(ctx context.Context, kbID string, ids []string) (map[string]map[consts.NodePermName]bool, error)
 	ListNodeChildren(ctx context.Context, kbID, parentID, navID string, cursor *domain.MCPTreeCursor, limit int) ([]*domain.MCPTreeRow, error)
 	SearchNodeDrafts(ctx context.Context, kbID, text, afterID string, limit int) ([]*domain.MCPSearchRow, error)
 	GetNodeSiblingNeighbor(ctx context.Context, kbID, parentID, anchorID, excludeID string, before bool) (string, error)
 	Create(ctx context.Context, req *domain.CreateNodeReq, userID string) (string, error)
 	UpdateNodeDraft(ctx context.Context, w *domain.NodeDraftWrite) (*domain.NodeDraftWriteResult, error)
 	ListNodeDraftSnapshots(ctx context.Context, kbID, nodeID string) ([]*domain.NodeDraftSnapshotListItem, error)
+	GetNodeDraftConflict(ctx context.Context, kbID, nodeID string) (*domain.NodeDraftConflict, error)
 	RestoreNodeDraftSnapshot(ctx context.Context, req *domain.NodeDraftRestore) (*domain.NodeDraftWriteResult, error)
 }
 
@@ -70,7 +73,7 @@ type mcpNodeStore interface {
 // confirmation (req.ConfirmWiden stays empty), so a move that would let
 // more people see, open or ask about documents is always refused.
 type mcpNodeMover interface {
-	MoveNode(ctx context.Context, req *domain.MoveNodeReq) error
+	MoveNodeACL(ctx context.Context, req *domain.MoveNodeReq) (*domain.NodeACLChange, error)
 }
 
 type mcpNavStore interface {
@@ -185,15 +188,34 @@ type MCPAccess struct {
 	// Scope: open (开放: anyone), partial (部分开放: only the chosen user
 	// groups) or closed (完全禁止: nobody), of opening it (visitable)
 	Scope string `json:"scope"`
-	// ScopeText: Scope in Chinese
+	// ScopeText: Scope in Chinese; for partial without any user group it
+	// says that nobody can open it now
 	ScopeText string `json:"scope_text"`
 	// Visible: of showing it in the navigation; Answerable: of the AI
 	// answering from it (same values as Scope)
 	Visible    string `json:"visible"`
 	Answerable string `json:"answerable"`
+	// Note: which of the three are partial without any user group (nobody
+	// is let in by them); empty when none is
+	Note string `json:"note,omitempty"`
 }
 
 var mcpScopeText = map[string]string{"open": "开放", "partial": "部分开放", "closed": "完全禁止"}
+
+// MCPPartialNobodyText is ScopeText of a partial permission that names no
+// user group: it lets nobody in.
+const MCPPartialNobodyText = "部分开放，但没有选择任何用户组，目前没人能访问"
+
+// mcpPermWords: each permission's name and what it lets people do, for
+// MCPAccess.Note.
+var mcpPermWords = []struct {
+	name        consts.NodePermName
+	label, verb string
+}{
+	{consts.NodePermNameVisible, "导航内可见", "在导航里看到"},
+	{consts.NodePermNameVisitable, "可被访问", "访问"},
+	{consts.NodePermNameAnswerable, "可被问答", "问答"},
+}
 
 // mcpLevel is a permission level for clients; an unset or unknown one is
 // closed (the public site lets nobody in on it).
@@ -204,10 +226,55 @@ func mcpLevel(p consts.NodeAccessPerm) string {
 	return "closed"
 }
 
-func mcpAccess(p domain.NodePermissions) MCPAccess {
-	scope := mcpLevel(p.Visitable)
-	return MCPAccess{Scope: scope, ScopeText: mcpScopeText[scope], Visible: mcpLevel(p.Visible), Answerable: mcpLevel(p.Answerable)}
+// mcpAccess describes permissions p; grouped are those of p that name at
+// least one user group (a partial one that names none lets nobody in).
+func mcpAccess(p domain.NodePermissions, grouped map[consts.NodePermName]bool) MCPAccess {
+	levels := map[consts.NodePermName]string{
+		consts.NodePermNameVisible:    mcpLevel(p.Visible),
+		consts.NodePermNameVisitable:  mcpLevel(p.Visitable),
+		consts.NodePermNameAnswerable: mcpLevel(p.Answerable),
+	}
+	scope := levels[consts.NodePermNameVisitable]
+	a := MCPAccess{Scope: scope, ScopeText: mcpScopeText[scope], Visible: levels[consts.NodePermNameVisible],
+		Answerable: levels[consts.NodePermNameAnswerable]}
+	var labels, verbs []string
+	for _, w := range mcpPermWords {
+		if levels[w.name] == "partial" && !grouped[w.name] {
+			labels = append(labels, w.label)
+			verbs = append(verbs, w.verb)
+		}
+	}
+	if len(labels) > 0 {
+		a.Note = fmt.Sprintf("%s设为部分开放，但没有选择任何用户组，目前没人能%s", strings.Join(labels, "、"), strings.Join(verbs, "、"))
+	}
+	if scope == "partial" && !grouped[consts.NodePermNameVisitable] {
+		a.ScopeText = MCPPartialNobodyText
+	}
+	return a
 }
+
+// groupedPerms reads which permissions of the nodes perms name a user
+// group; only nodes with a partial permission need it.
+func (u *MCPDocUsecase) groupedPerms(ctx context.Context, kbID string, perms map[string]domain.NodePermissions) (map[string]map[consts.NodePermName]bool, error) {
+	var ids []string
+	for id, p := range perms {
+		if mcpLevel(p.Visible) == "partial" || mcpLevel(p.Visitable) == "partial" || mcpLevel(p.Answerable) == "partial" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	sort.Strings(ids)
+	grouped, err := u.nodes.GetNodeGroupedPerms(ctx, kbID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read user groups of permissions: %w", err)
+	}
+	return grouped, nil
+}
+
+// UpdatedAt of the three answers below is the same time: when the title or
+// body was last edited (domain.NodeDraftEditedAt).
 
 type MCPTreeItem struct {
 	ID         string    `json:"id"`
@@ -297,9 +364,13 @@ type MCPDraftItem struct {
 	Version     string     `json:"version"`
 	Editor      string     `json:"editor"`
 	EditedAt    *time.Time `json:"edited_at"`
-	ReplacedBy  string     `json:"replaced_by"`
-	Source      string     `json:"source"`
-	CreatedAt   time.Time  `json:"created_at"`
+	// ContentSource: how Editor wrote this content; "" when not recorded
+	ContentSource string `json:"content_source"`
+	// ReplacedBy, Source, CreatedAt: the write that replaced it: by whom,
+	// how and when
+	ReplacedBy string    `json:"replaced_by"`
+	Source     string    `json:"source"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 type MCPListDraftsResp struct {
@@ -526,17 +597,17 @@ func decodeCursor(s string, v any) error {
 	return nil
 }
 
-// draftConflict describes the current draft of n for a client whose
-// base version is out of date. Who last changed the title or body is the
-// operator of the newest draft record, as for the repository's own
-// conflicts; without a record it is not known (nodes.editor_id may name
-// someone who only changed the summary).
-func (u *MCPDocUsecase) draftConflict(ctx context.Context, kbID string, n *v1.NodeDetailResp, cur string) *MCPToolError {
-	c := domain.NodeDraftConflict{CurrentVersion: cur, UpdatedAt: n.UpdatedAt}
-	if snaps, err := u.nodes.ListNodeDraftSnapshots(ctx, kbID, n.ID); err == nil && len(snaps) > 0 {
-		c.EditorID, c.EditorAccount = snaps[0].OperatorID, snaps[0].OperatorAccount
+// draftConflict refuses a write of document id whose base version is out of
+// date, like the repository's own check.
+func (u *MCPDocUsecase) draftConflict(ctx context.Context, kbID, id string) error {
+	c, err := u.nodes.GetNodeDraftConflict(ctx, kbID, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errMCPNotFound
 	}
-	return conflictError(&c)
+	if err != nil {
+		return err
+	}
+	return conflictError(c)
 }
 
 func conflictError(c *domain.NodeDraftConflict) *MCPToolError {
@@ -596,9 +667,17 @@ func (u *MCPDocUsecase) SearchDocs(ctx context.Context, c *domain.MCPCaller, req
 		rows = rows[:limit]
 		resp.NextCursor = rows[limit-1].ID
 	}
+	perms := make(map[string]domain.NodePermissions, len(rows))
+	for _, r := range rows {
+		perms[r.ID] = r.Permissions
+	}
+	grouped, err := u.groupedPerms(ctx, c.KBID, perms)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range rows {
 		resp.Items = append(resp.Items, MCPSearchItem{ID: r.ID, Title: r.Name, Type: mcpNodeType(r.Type), Status: MCPDocStatus(r.Status),
-			ParentID: r.ParentID, Snippet: plainSnippet(r.Snippet), UpdatedAt: r.EditTime, Access: mcpAccess(r.Permissions)})
+			ParentID: r.ParentID, Snippet: plainSnippet(r.Snippet), UpdatedAt: r.EditedAt(), Access: mcpAccess(r.Permissions, grouped[r.ID])})
 	}
 	return resp, nil
 }
@@ -658,9 +737,17 @@ func (u *MCPDocUsecase) ListTree(ctx context.Context, c *domain.MCPCaller, req *
 		last := rows[limit-1]
 		resp.NextCursor = encodeCursor(domain.MCPTreeCursor{Position: last.Position, ID: last.ID})
 	}
+	perms := make(map[string]domain.NodePermissions, len(rows))
+	for _, r := range rows {
+		perms[r.ID] = r.Permissions
+	}
+	grouped, err := u.groupedPerms(ctx, c.KBID, perms)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range rows {
 		resp.Items = append(resp.Items, MCPTreeItem{ID: r.ID, Title: r.Name, Type: mcpNodeType(r.Type), Status: MCPDocStatus(r.Status),
-			NavID: r.NavID, ParentID: r.ParentID, ChildCount: r.ChildCount, UpdatedAt: r.EditTime, Access: mcpAccess(r.Permissions)})
+			NavID: r.NavID, ParentID: r.ParentID, ChildCount: r.ChildCount, UpdatedAt: r.EditedAt(), Access: mcpAccess(r.Permissions, grouped[r.ID])})
 	}
 	// the navs, also for an empty knowledge base: create_doc at the root
 	// needs one
@@ -700,12 +787,16 @@ func (u *MCPDocUsecase) ReadDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	if err != nil {
 		return nil, err
 	}
+	grouped, err := u.groupedPerms(ctx, c.KBID, map[string]domain.NodePermissions{n.ID: n.Permissions})
+	if err != nil {
+		return nil, err
+	}
 	version := domain.NodeDraftVersion(n.Name, n.Content, n.Meta.ContentType)
 	row.BaseVersion = version
 	ct := mcpContentType(n.Meta.ContentType)
 	resp = &MCPReadResp{ID: n.ID, Title: n.Name, Type: mcpNodeType(n.Type), ContentType: ct, Status: MCPDocStatus(n.Status),
-		Version: version, ParentID: n.ParentID, NavID: n.NavId, Editor: n.EditorAccount, UpdatedAt: n.UpdatedAt,
-		Access: mcpAccess(n.Permissions), View: "raw", Notice: MCPUntrustedNotice}
+		Version: version, ParentID: n.ParentID, NavID: n.NavId, Editor: n.EditorAccount, UpdatedAt: domain.NodeDraftEditedAt(n.Meta.NodeDraftStamp, n.EditTime),
+		Access: mcpAccess(n.Permissions, grouped[n.ID]), View: "raw", Notice: MCPUntrustedNotice}
 	body := n.Content
 	if view == "markdown" && ct == domain.ContentTypeHTML && body != "" {
 		md, err := u.md(body)
@@ -762,7 +853,7 @@ func (u *MCPDocUsecase) ListDrafts(ctx context.Context, c *domain.MCPCaller, req
 		}
 		resp.Items = append(resp.Items, MCPDraftItem{ID: s.ID, Title: s.Name, ContentType: mcpContentType(s.ContentType),
 			SizeBytes: s.ContentSize, Version: s.Version, Editor: s.EditorAccount, EditedAt: s.EditedAt,
-			ReplacedBy: s.OperatorAccount, Source: string(s.Source), CreatedAt: s.CreatedAt})
+			ContentSource: string(s.ContentSource), ReplacedBy: s.OperatorAccount, Source: string(s.Source), CreatedAt: s.CreatedAt})
 	}
 	return resp, nil
 }
@@ -818,7 +909,7 @@ func (u *MCPDocUsecase) CreateDoc(ctx context.Context, c *domain.MCPCaller, req 
 		var err error
 		id, err = u.nodes.Create(ctx, &domain.CreateNodeReq{
 			KBID: c.KBID, NavId: navID, ParentID: req.ParentID, Type: domain.NodeTypeDocument,
-			Name: title, Content: req.Content, ContentType: &ct,
+			Name: title, Content: req.Content, ContentType: &ct, Source: domain.NodeDraftSourceMCP,
 			MaxNode: domain.GetBaseEditionLimitation(ctx).MaxNode,
 		}, c.UserID)
 		switch {
@@ -940,7 +1031,7 @@ func (u *MCPDocUsecase) UpdateDoc(ctx context.Context, c *domain.MCPCaller, req 
 	}
 	cur := domain.NodeDraftVersion(n.Name, n.Content, n.Meta.ContentType)
 	if req.BaseVersion != cur {
-		return nil, u.draftConflict(ctx, c.KBID, n, cur)
+		return nil, u.draftConflict(ctx, c.KBID, n.ID)
 	}
 	var body *string
 	switch {
@@ -1109,8 +1200,10 @@ func (u *MCPDocUsecase) MoveDoc(ctx context.Context, c *domain.MCPCaller, req *d
 		return nil, err
 	}
 	started = true
+	var change *domain.NodeACLChange
 	err = u.write(ctx, row, func() (string, string, error) {
-		err := u.mover.MoveNode(ctx, &domain.MoveNodeReq{ID: req.DocID, KbID: c.KBID, ParentID: parentID, PrevID: prev, NextID: next})
+		var err error
+		change, err = u.mover.MoveNodeACL(ctx, &domain.MoveNodeReq{ID: req.DocID, KbID: c.KBID, ParentID: parentID, PrevID: prev, NextID: next})
 		var widen *domain.NodeACLWidenError
 		switch {
 		case errors.As(err, &widen):
@@ -1128,7 +1221,15 @@ func (u *MCPDocUsecase) MoveDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	if err != nil {
 		return nil, err
 	}
-	return &MCPWriteResp{ID: req.DocID, Changed: true, Message: "已移动；同一目录内的顺序会立即影响前台目录，上级目录的变化在下次发布后生效。跟随上级目录权限的文档已改用新目录的权限（只会收紧）"}, nil
+	msg := "已移动；同一目录内的顺序会立即影响前台目录，上级目录的变化在下次发布后生效。"
+	if change != nil && len(change.ChangedIDs) > 0 {
+		// a move that would let more people in is refused above, so nobody
+		// gets in who could not before; this is not always narrower in
+		// words (closed to partial without any user group lets nobody in
+		// either)
+		msg += fmt.Sprintf("%d 个跟随上级目录权限的文档或目录已改用新目录的权限（不会让更多人看到）", len(change.ChangedIDs))
+	}
+	return &MCPWriteResp{ID: req.DocID, Changed: true, Message: msg}, nil
 }
 
 // MCPRestoreUncheckedNote: restore_draft writes the record as it was,

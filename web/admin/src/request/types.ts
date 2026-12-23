@@ -740,6 +740,13 @@ export interface DomainConversationSetting {
 export interface DomainCreateKBReleaseReq {
   kb_id: string;
   message: string;
+  /**
+   * NavIDs: the unreleased navs (new, renamed or moved) to publish with this
+   * release; a new nav that is not listed stays unreleased, any other one
+   * keeps its published name and position. A new nav must be listed when
+   * node_ids has nodes of it. Omitted or null = all navs.
+   */
+  nav_ids?: string[];
   /** create release after these nodes published */
   node_ids?: string[];
   tag: string;
@@ -1493,6 +1500,9 @@ export interface GithubComChaitinPandaWikiApiAuthV1AuthGetResp {
 
 export interface GithubComChaitinPandaWikiApiNodeV1NodeListGroupNavResp {
   count?: number;
+  /** on the site, maybe still with an earlier name or position */
+  in_release?: boolean;
+  /** on the site as it is now */
   is_released?: boolean;
   list?: DomainNodeListItemResp[];
   nav_id?: string;

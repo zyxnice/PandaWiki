@@ -7,6 +7,7 @@ import CommentInput, {
 import { DocWidth } from '@/constant';
 import { useBasePath } from '@/hooks';
 import { useCopyProtection } from '@/hooks/useCopyProtection';
+import { docFeedbackEnabled } from '@/utils/docFeedback';
 import { getDocContentSx } from '@/utils/getDocContentSx';
 import { useStore } from '@/provider';
 import {
@@ -28,6 +29,7 @@ import FolderList from './folderList';
 import AdjacentDocNav from './components/AdjacentDocNav';
 import DocMetaInfo from './components/DocMetaInfo';
 import CommentSection from './components/CommentSection';
+import DocFeedback from './components/DocFeedback';
 
 dayjs.extend(relativeTime);
 dayjs.locale('zh-cn');
@@ -211,6 +213,10 @@ const DocContent = ({
         )}
         {info.type === 1 && <FolderList list={info.list} />}
       </Box>
+
+      {docFeedbackEnabled(kbDetail?.settings, info.type) && (
+        <DocFeedback key={docId} docId={docId} basePath={basePath} />
+      )}
 
       {adjacentDocs && (adjacentDocs.prev || adjacentDocs.next) && (
         <AdjacentDocNav

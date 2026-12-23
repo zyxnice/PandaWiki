@@ -1,0 +1,253 @@
+//go:build integration
+
+package pg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"github.com/chaitin/panda-wiki/config"
+	"github.com/chaitin/panda-wiki/domain"
+)
+
+type releaseFixture struct {
+	*draftFixture
+	kbRepo *KnowledgeBaseRepository
+	navs   *NavRepository
+}
+
+func newReleaseFixture(t *testing.T) *releaseFixture {
+	f := &releaseFixture{draftFixture: newDraftFixture(t)}
+	f.kbRepo = NewKnowledgeBaseRepository(f.db, &config.Config{}, f.repo.logger, nil)
+	f.navs = NewNavRepository(f.db, f.repo.logger)
+	must(t, f.navs.Update(context.Background(), f.kb, f.nav, "A"))
+	t.Cleanup(func() {
+		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}} {
+			f.db.Where("kb_id = ?", f.kb).Delete(m)
+		}
+	})
+	return f
+}
+
+func (f *releaseFixture) newNav(t *testing.T, name string) string {
+	t.Helper()
+	nav := &domain.Nav{ID: uuid.NewString(), KbID: f.kb, Name: name, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	must(t, f.navs.Create(context.Background(), nav, nil))
+	return nav.ID
+}
+
+// docIn creates an unpublished document of nav.
+func (f *releaseFixture) docIn(t *testing.T, nav string) string {
+	t.Helper()
+	id := f.doc(t, f.kb, "doc", "body", "md", f.userA, domain.NodeStatusUnreleased)
+	f.setNav(t, id, nav)
+	return id
+}
+
+func (f *releaseFixture) setNav(t *testing.T, id, nav string) {
+	t.Helper()
+	must(t, f.db.Model(&domain.Node{}).Where("id = ?", id).Update("nav_id", nav).Error)
+}
+
+// publish is what the publish dialog does: check, publish nodeIDs, release.
+func (f *releaseFixture) publish(t *testing.T, ticked []string, nodeIDs ...string) *domain.KBRelease {
+	t.Helper()
+	ctx := context.Background()
+	if ticked != nil {
+		must(t, f.kbRepo.CheckReleaseNavs(ctx, f.kb, ticked, nodeIDs))
+	}
+	_, err := f.repo.CreateNodeReleases(ctx, f.kb, f.userA, nodeIDs)
+	must(t, err)
+	rel := &domain.KBRelease{ID: uuid.NewString(), KBID: f.kb, Tag: "v", PublisherId: f.userA, CreatedAt: time.Now()}
+	must(t, f.kbRepo.CreateKBReleaseWithNavs(ctx, rel, ticked))
+	return rel
+}
+
+// site is what the site shows: the navs in order, and the nav of every
+// published document.
+func (f *releaseFixture) site(t *testing.T) (navs []string, navOf map[string]string) {
+	t.Helper()
+	ctx := context.Background()
+	list, err := f.navs.GetReleaseList(ctx, f.kb)
+	must(t, err)
+	for _, n := range list {
+		navs = append(navs, n.Name)
+	}
+	items, err := f.repo.GetNodeReleaseListByKBID(ctx, f.kb)
+	must(t, err)
+	navOf = map[string]string{}
+	for _, it := range items {
+		navOf[it.ID] = it.NavId
+	}
+	return navs, navOf
+}
+
+func (f *releaseFixture) wantSite(t *testing.T, what string, navs []string, navOf map[string]string) {
+	t.Helper()
+	gotNavs, gotOf := f.site(t)
+	if !slices.Equal(gotNavs, navs) || fmt.Sprint(gotOf) != fmt.Sprint(navOf) {
+		t.Fatalf("%s: site shows navs %v and documents %v, want %v and %v", what, gotNavs, gotOf, navs, navOf)
+	}
+}
+
+func TestIntegrationReleaseNavSelection(t *testing.T) {
+	f := newReleaseFixture(t)
+	ctx := context.Background()
+	d1, d2 := f.docIn(t, f.nav), f.docIn(t, f.nav)
+	f.publish(t, nil, d1, d2)
+	f.wantSite(t, "first release", []string{"A"}, map[string]string{d1: f.nav, d2: f.nav})
+
+	// somebody else's new nav, not ticked: not on the site, whatever else is
+	// published; A renamed but not ticked keeps its name there
+	n := f.newNav(t, "N")
+	dn := f.docIn(t, n)
+	must(t, f.navs.Update(ctx, f.kb, f.nav, "A renamed"))
+	_, err := f.save(t, d1, "body 2", f.userA, nil)
+	must(t, err)
+	f.publish(t, []string{}, d1)
+	f.wantSite(t, "nothing ticked", []string{"A"}, map[string]string{d1: f.nav, d2: f.nav})
+	if d, err := f.repo.GetNodeReleaseDetailByKBIDAndID(ctx, f.kb, d1); err != nil || d.Content != "body 2" {
+		t.Fatalf("the ticked document: %+v (%v)", d, err)
+	}
+
+	// a published document moved into the unpublished nav stays where the
+	// site has it, also when others are published
+	f.setNav(t, d2, n)
+	f.publish(t, []string{f.nav}, d1)
+	f.wantSite(t, "A ticked", []string{"A renamed"}, map[string]string{d1: f.nav, d2: f.nav})
+
+	// published outside a release (a release that failed halfway) in the
+	// new nav: stays out with it
+	_, err = f.repo.CreateNodeReleases(ctx, f.kb, f.userA, []string{dn})
+	must(t, err)
+	f.publish(t, []string{})
+	f.wantSite(t, "never on the site", []string{"A renamed"}, map[string]string{d1: f.nav, d2: f.nav})
+
+	// ticked: the nav and its documents
+	f.publish(t, []string{n}, dn)
+	f.wantSite(t, "N ticked", []string{"A renamed", "N"}, map[string]string{d1: f.nav, d2: n, dn: n})
+
+	// a published nav deleted after its documents moved into a new one: until
+	// that is ticked the site keeps both as they are
+	m := f.newNav(t, "M")
+	f.setNav(t, d2, m)
+	f.setNav(t, dn, m)
+	must(t, f.navs.Delete(ctx, f.kb, n))
+	f.publish(t, []string{}, d1)
+	f.wantSite(t, "N deleted, M not ticked", []string{"A renamed", "N"}, map[string]string{d1: f.nav, d2: n, dn: n})
+	f.publish(t, []string{m})
+	f.wantSite(t, "M ticked", []string{"A renamed", "M"}, map[string]string{d1: f.nav, d2: m, dn: m})
+
+	// callers that do not say: every nav as it is now
+	f.newNav(t, "P")
+	must(t, f.navs.Update(ctx, f.kb, f.nav, "A again"))
+	f.publish(t, nil, d1)
+	f.wantSite(t, "all", []string{"A again", "M", "P"}, map[string]string{d1: f.nav, d2: m, dn: m})
+}
+
+func TestIntegrationReleaseNavFirstRelease(t *testing.T) {
+	f := newReleaseFixture(t)
+	n := f.newNav(t, "N")
+	d, dn := f.docIn(t, f.nav), f.docIn(t, n)
+	f.publish(t, []string{f.nav}, d)
+	f.wantSite(t, "first release", []string{"A"}, map[string]string{d: f.nav})
+	f.publish(t, []string{n}, dn)
+	f.wantSite(t, "second release", []string{"A", "N"}, map[string]string{d: f.nav, dn: n})
+}
+
+func TestIntegrationReleaseNavCheck(t *testing.T) {
+	f := newReleaseFixture(t)
+	ctx := context.Background()
+	d := f.docIn(t, f.nav)
+	f.publish(t, nil, d)
+	n, m := f.newNav(t, "N 栏"), f.newNav(t, "M 栏")
+	dn, dm := f.docIn(t, n), f.docIn(t, m)
+	otherNav := uuid.NewString()
+	other := newTreeKB(t, f.db)
+	must(t, f.db.Create(&domain.Nav{ID: otherNav, KbID: other, Name: "other"}).Error)
+
+	refused := func(what string, ticked, nodeIDs []string, want ...string) {
+		t.Helper()
+		var e *domain.ReleaseNavError
+		if err := f.kbRepo.CheckReleaseNavs(ctx, f.kb, ticked, nodeIDs); !errors.As(err, &e) {
+			t.Fatalf("%s: %v, want a refusal", what, err)
+		}
+		for _, w := range want {
+			if !strings.Contains(e.Msg, w) {
+				t.Errorf("%s: %q does not name %s", what, e.Msg, w)
+			}
+		}
+	}
+	refused("a nav of another knowledge base", []string{n, otherNav}, nil, "不属于这个知识库")
+	refused("no such nav", []string{"missing"}, nil, "不属于这个知识库")
+	refused("a document of a new nav that is not ticked", []string{m}, []string{d, dn}, "「N 栏」", "一起发布")
+	refused("documents of two", []string{}, []string{dm, dn}, "「N 栏」", "「M 栏」")
+
+	// many nodes: more than one IN list
+	many := []string{d}
+	for i := 0; i < 2*mysqlBatchSize; i++ {
+		many = append(many, uuid.NewString())
+	}
+	must(t, f.kbRepo.CheckReleaseNavs(ctx, f.kb, []string{}, many))
+	refused("in the last chunk", []string{}, append(many, dn), "「N 栏」")
+
+	must(t, f.kbRepo.CheckReleaseNavs(ctx, f.kb, []string{n}, []string{d, dn}))
+	// a published nav that was renamed keeps its published name: its
+	// documents can be published without it
+	must(t, f.navs.Update(ctx, f.kb, f.nav, "renamed"))
+	must(t, f.kbRepo.CheckReleaseNavs(ctx, f.kb, []string{}, []string{d}))
+}
+
+// A release that waits for another one follows it: what the other one just
+// published stays, and the later one is the live one.
+func TestIntegrationReleaseNavConcurrent(t *testing.T) {
+	f := newReleaseFixture(t)
+	d := f.docIn(t, f.nav)
+	f.publish(t, nil, d)
+	n := f.newNav(t, "N")
+
+	done := make(chan error, 1)
+	rel := &domain.KBRelease{ID: uuid.NewString(), KBID: f.kb, Tag: "waits", PublisherId: f.userA, CreatedAt: time.Now()}
+	must(t, f.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockNodeTreeTx(tx, f.kb); err != nil {
+			return err
+		}
+		go func() { done <- f.kbRepo.CreateKBReleaseWithNavs(context.Background(), rel, []string{}) }()
+		select {
+		case err := <-done:
+			t.Fatalf("did not wait for the other release (%v)", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		// the other release publishes N, on a server whose clock is ahead
+		at := time.Now().Add(time.Second)
+		id := uuid.NewString()
+		if err := tx.Create(&domain.KBRelease{ID: id, KBID: f.kb, Tag: "first", CreatedAt: at}).Error; err != nil {
+			return err
+		}
+		for navID, name := range map[string]string{f.nav: "A", n: "N"} {
+			if err := tx.Create(&domain.NavRelease{ID: uuid.NewString(), NavID: navID, ReleaseID: id, KbID: f.kb, Name: name, Position: float64(len(name)), CreatedAt: at}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	must(t, <-done)
+	latest, err := f.kbRepo.GetLatestRelease(context.Background(), f.kb)
+	must(t, err)
+	if latest.ID != rel.ID {
+		t.Fatalf("live release %s (%v), want the one that finished last", latest.Tag, latest.CreatedAt)
+	}
+	navs, _ := f.site(t)
+	slices.Sort(navs)
+	if !slices.Equal(navs, []string{"A", "N"}) {
+		t.Fatalf("navs %v: what the other release published is gone", navs)
+	}
+}

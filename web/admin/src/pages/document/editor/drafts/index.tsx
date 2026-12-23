@@ -3,6 +3,7 @@ import { DocWidth } from '@/constant/enums';
 import { getApiV1NodeDetail } from '@/request';
 import {
   DRAFT_SOURCE_LABEL,
+  DraftContentSource,
   DraftSnapshotDetail,
   DraftSnapshotItem,
   getDraftSnapshotDetail,
@@ -15,7 +16,8 @@ import { useAppSelector } from '@/store';
 import {
   draftEditedText,
   draftPersonName,
-  NO_EDITOR_TEXT,
+  draftReplacedText,
+  draftTimeText,
 } from '@/utils/draftRecord';
 import { Ellipsis, message, Modal } from '@ctzhian/ui';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
@@ -41,7 +43,7 @@ import { WrapContext } from '..';
 const CATALOG_WIDTH = 292;
 
 const formatTime = (value?: string | null) =>
-  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '未知时间';
+  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '';
 
 const formatSize = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`;
@@ -49,9 +51,27 @@ const formatSize = (bytes: number) => {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 };
 
+/** 这条内容自己是怎么保存的（不是后来替换它的操作）；没有记录时不显示 */
+const SourceTag = ({ source }: { source?: DraftContentSource }) =>
+  source ? (
+    <Box
+      sx={{
+        bgcolor: 'text.disabled',
+        color: 'white',
+        borderRadius: '4px',
+        px: 0.5,
+        lineHeight: '18px',
+        flexShrink: 0,
+      }}
+    >
+      {DRAFT_SOURCE_LABEL[source] || source}
+    </Box>
+  ) : null;
+
 /**
  * 草稿记录：保存覆盖草稿前自动留下的旧草稿。可查看、与当前草稿对比、恢复到
- * 草稿（只改草稿，不发布）。
+ * 草稿（只改草稿，不发布）。列表写的是每条内容自己的保存时间、编辑人和来源，
+ * 什么时候被谁用什么方式替换只写在详情里。
  */
 const Drafts = () => {
   const { id = '' } = useParams();
@@ -199,17 +219,22 @@ const Drafts = () => {
           gap={2}
           sx={{ mb: 2, fontSize: 12, color: 'text.tertiary' }}
         >
-          <Box>
+          <Stack direction='row' alignItems='center' gap={1}>
+            <SourceTag source={snapshot.content_source} />
             {draftEditedText(
               snapshot.editor_id,
               snapshot.editor_account,
               formatTime(snapshot.edited_at),
+              formatTime(snapshot.edited_before),
             )}
-          </Box>
+          </Stack>
           <Box>
-            {formatTime(snapshot.created_at)} 被{' '}
-            {draftPersonName(snapshot.operator_id, snapshot.operator_account)}{' '}
-            的{DRAFT_SOURCE_LABEL[snapshot.source] || snapshot.source}替换
+            {draftReplacedText(
+              snapshot.operator_id,
+              snapshot.operator_account,
+              formatTime(snapshot.created_at),
+              DRAFT_SOURCE_LABEL[snapshot.source] || snapshot.source,
+            )}
           </Box>
           <Box>{formatSize(snapshot.content_size)}</Box>
         </Stack>
@@ -422,7 +447,10 @@ const Drafts = () => {
                 {item.name || '（无标题）'}
               </Ellipsis>
               <Box sx={{ fontSize: 13, color: 'text.tertiary' }}>
-                {formatTime(item.created_at)}
+                {draftTimeText(
+                  formatTime(item.edited_at),
+                  formatTime(item.edited_before),
+                )}
               </Box>
               <Stack
                 direction='row'
@@ -430,23 +458,10 @@ const Drafts = () => {
                 gap={1}
                 sx={{ mt: 1, fontSize: 12, color: 'text.tertiary' }}
               >
-                <Box
-                  sx={{
-                    bgcolor: 'text.disabled',
-                    color: 'white',
-                    borderRadius: '4px',
-                    px: 0.5,
-                    lineHeight: '18px',
-                    flexShrink: 0,
-                  }}
-                >
-                  {DRAFT_SOURCE_LABEL[item.source] || item.source}
-                </Box>
+                <SourceTag source={item.content_source} />
                 <Ellipsis sx={{ flex: 1, width: 0 }}>
-                  {item.editor_id
-                    ? `${draftPersonName(item.editor_id, item.editor_account)} 编辑`
-                    : NO_EDITOR_TEXT}{' '}
-                  · {formatSize(item.content_size)}
+                  {draftPersonName(item.editor_id, item.editor_account)} ·{' '}
+                  {formatSize(item.content_size)}
                 </Ellipsis>
               </Stack>
             </Box>

@@ -1,0 +1,190 @@
+// Run with: node --test tests/search-empty.test.mjs
+// Every search of the front end says so when it has nothing to list: the
+// search dialog, the same in the widget, and the mobile catalog's filter. A
+// failed search is not called "no results".
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const appDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Runs one component without a DOM: hooks keep their state between calls of
+// render(), elements stay { type, props }, components of other modules are
+// not entered.
+function mount(file, modules, props = {}) {
+  const state = [];
+  let at = 0;
+  const hooks = {
+    useState: initial => {
+      const i = at++;
+      if (!(i in state)) state[i] = initial;
+      return [state[i], v => (state[i] = v)];
+    },
+    useMemo: fn => fn(),
+    useEffect: () => {},
+  };
+  const React = {
+    createElement: (type, p, ...children) => ({
+      type,
+      props: { ...p, children },
+    }),
+  };
+  // any name of a module that is not given: a component of that name
+  const other = () =>
+    new Proxy(
+      { __esModule: true, default: 'default' },
+      { get: (t, name) => t[name] ?? (() => () => name) },
+    );
+  const require = name =>
+    ({ react: { __esModule: true, default: React, ...hooks }, ...modules })[
+      name
+    ] ?? other();
+  const { outputText } = ts.transpileModule(
+    fs.readFileSync(path.join(appDir, file), 'utf8'),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2020,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
+      fileName: file,
+    },
+  );
+  const mod = { exports: {} };
+  new Function('module', 'exports', 'require', 'React', outputText)(
+    mod,
+    mod.exports,
+    require,
+    React,
+  );
+  const render = () => {
+    at = 0;
+    return mod.exports.default(props);
+  };
+  const all = el =>
+    Array.isArray(el)
+      ? el.flatMap(all)
+      : el && typeof el === 'object' && el.props
+        ? [el, ...all(el.props.children)]
+        : [];
+  const text = el =>
+    Array.isArray(el)
+      ? el.map(text).join('')
+      : el && typeof el === 'object'
+        ? text(el.props?.children)
+        : typeof el === 'string' || typeof el === 'number'
+          ? String(el)
+          : '';
+  return {
+    find: match => all(render()).find(match),
+    text: () => text(render()),
+  };
+}
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+for (const [file, request, call] of [
+  [
+    'src/components/QaModal/SearchDocContent.tsx',
+    '@/request/ShareChatSearch',
+    'postShareV1ChatSearch',
+  ],
+  [
+    'src/views/widget/SearchDocContent.tsx',
+    '@/request',
+    'postShareV1ChatWidgetSearch',
+  ],
+]) {
+  test(`search dialog: ${file}`, async () => {
+    let answer;
+    let solve = async () => ({ token: 't' });
+    const view = mount(
+      file,
+      {
+        '@/provider': { useStore: () => ({ kbDetail: {} }) },
+        '@/hooks': { useBasePath: () => '' },
+        '@/utils/getImagePath': { getImagePath: src => src },
+        '@ctzhian/ui': { message: { error: () => {} } },
+        '@cap.js/widget': {
+          __esModule: true,
+          default: class {
+            solve() {
+              return solve();
+            }
+          },
+        },
+        [request]: { [call]: () => answer() },
+      },
+      { placeholder: '搜索' },
+    );
+    const search = async result => {
+      answer = result;
+      const input = () => view.find(el => el.props.onKeyDown);
+      input().props.onChange({ target: { value: '词' } });
+      input().props.onKeyDown({ key: 'Enter', preventDefault: () => {} });
+      await settle();
+      return view.text();
+    };
+
+    assert.doesNotMatch(view.text(), /暂无相关结果|搜索失败/);
+    // the very first search failing used to leave the dialog blank
+    const failed = () => Promise.reject({ success: false });
+    assert.match(await search(failed), /搜索失败，请稍后重试/);
+    // null is what the API answers without results
+    const none = await search(async () => ({ node_result: null }));
+    assert.match(none, /暂无相关结果/);
+    assert.doesNotMatch(none, /搜索失败/);
+    const found = await search(async () => ({
+      node_result: [{ node_id: '1', name: '文档一' }],
+    }));
+    assert.match(found, /共找到 1 个结果.*文档一/);
+    assert.doesNotMatch(found, /暂无相关结果|搜索失败/);
+    // after a search that worked: not "no results" either
+    const again = await search(failed);
+    assert.match(again, /搜索失败，请稍后重试/);
+    assert.doesNotMatch(again, /暂无相关结果|文档一/);
+    solve = () => Promise.reject(new Error('captcha'));
+    assert.match(
+      await search(async () => ({ node_result: null })),
+      /搜索失败，请稍后重试/,
+    );
+  });
+}
+
+test('mobile catalog filter', () => {
+  const tree = [{ id: '1', name: '公开文档' }];
+  const view = mount('src/views/node/CatalogH5.tsx', {
+    '@/provider': { useStore: () => ({ tree, nodeList: tree }) },
+    '@/utils': {
+      filterTreeBySearch: (items, term) =>
+        items.filter(it => it.name.includes(term.trim())),
+    },
+    '@/utils/tree': { addExpandState: items => ({ tree: items }) },
+    ahooks: { useDebounce: value => value },
+    'next/navigation': { useParams: () => ({}) },
+    './CatalogFolder': { __esModule: true, default: 'CatalogFolder' },
+  });
+  const type = value =>
+    view
+      .find(el => el.props.placeholder === '搜索')
+      .props.onChange({
+        target: { value },
+      });
+  const items = () => !!view.find(el => el.type === 'CatalogFolder');
+  assert.ok(items());
+  assert.doesNotMatch(view.text(), /暂无相关结果/);
+  type('zz');
+  assert.ok(!items());
+  assert.match(view.text(), /暂无相关结果/);
+  type('公开');
+  assert.ok(items());
+  assert.doesNotMatch(view.text(), /暂无相关结果/);
+  // an empty catalog is not a search without results
+  tree.length = 0;
+  type(' ');
+  assert.doesNotMatch(view.text(), /暂无相关结果/);
+});

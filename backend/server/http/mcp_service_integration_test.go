@@ -278,6 +278,11 @@ func TestIntegrationMCPServiceProtocol(t *testing.T) {
 			t.Errorf("%s does not say bodies are untrusted", n)
 		}
 	}
+	for _, n := range []string{"search_docs", "list_tree", "read_doc"} {
+		if !strings.Contains(desc[n], "updated_at 是标题或正文最后一次被编辑的时间") {
+			t.Errorf("%s does not say what updated_at is", n)
+		}
+	}
 	for _, n := range []string{"create_doc", "update_doc"} {
 		if !strings.Contains(desc[n], usecase.MCPContentRules) {
 			t.Errorf("%s does not state the content rules", n)
@@ -680,6 +685,16 @@ func TestIntegrationMCPServiceEditing(t *testing.T) {
 	if len(items) != 2 || int64(items[1].(map[string]any)["draft_id"].(float64)) != snap.ID || strings.Contains(drafts.Text, "ALPHA") {
 		t.Fatalf("drafts: %s", drafts.Text)
 	}
+	// the first record is the body create_doc wrote, the newest one what
+	// update_doc made of it before the console replaced that
+	var docAccount string
+	env.must(env.db.Raw("SELECT account FROM users WHERE id = ?", env.users[roleDoc]).Scan(&docAccount).Error)
+	for i, replaced := range []struct{ by, source string }{{fullAccount, "admin"}, {docAccount, "mcp"}} {
+		it := items[i].(map[string]any)
+		if it["editor"] != docAccount || it["content_source"] != "mcp" || it["edited_at"] == nil || it["replaced_by"] != replaced.by || it["source"] != replaced.source {
+			t.Fatalf("draft %d: %v", i, it)
+		}
+	}
 	page := env.ok(tok.Token, "list_drafts", map[string]any{"doc_id": id, "limit": 1})
 	if page.str("next_cursor") == "" || len(env.ok(tok.Token, "list_drafts", map[string]any{"doc_id": id, "limit": 1, "cursor": page.str("next_cursor")}).JSON["items"].([]any)) != 1 {
 		t.Fatalf("drafts paging: %s", page.Text)
@@ -731,6 +746,112 @@ func TestIntegrationMCPServiceEditing(t *testing.T) {
 	}
 	if !strings.Contains(env.ok(tok.Token, "list_tree", map[string]any{}).Text, `"child_count":2`) {
 		t.Error("folder child count")
+	}
+}
+
+// TestIntegrationMCPServiceUpdatedAt: read_doc, list_tree and search_docs
+// give the same updated_at, when the title or body was last edited, and
+// nothing else changes it.
+func TestIntegrationMCPServiceUpdatedAt(t *testing.T) {
+	env := newSvcEnv(t)
+	A := env.kbA
+	tok := env.mustCreate(roleDoc, A, consts.UserKBPermissionDocManage).Token
+	folder := env.node(A, env.navA, "", domain.NodeTypeFolder, "folder", "", "", 1)
+	updatedAt := func(what, id string) time.Time {
+		t.Helper()
+		read := env.ok(tok, "read_doc", map[string]any{"doc_id": id}).str("updated_at")
+		at, err := time.Parse(time.RFC3339Nano, read)
+		env.must(err)
+		for tool, args := range map[string]map[string]any{"list_tree": {"parent_id": folder}, "search_docs": {"query": "alpha"}} {
+			found := false
+			for _, it := range env.ok(tok, tool, args).JSON["items"].([]any) {
+				if it := it.(map[string]any); it["id"] == id {
+					found = true
+					if it["updated_at"] != read {
+						t.Fatalf("%s: %s says %v, read_doc %s", what, tool, it["updated_at"], read)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("%s: not in %s", what, tool)
+			}
+		}
+		return at
+	}
+	between := func(what string, at, from, to time.Time) {
+		t.Helper()
+		if at.Before(from.Add(-time.Millisecond)) || at.After(to.Add(time.Millisecond)) {
+			t.Fatalf("%s: updated_at %v, want between %v and %v", what, at, from, to)
+		}
+	}
+
+	from := time.Now()
+	created := env.ok(tok, "create_doc", map[string]any{"title": "doc", "parent_id": folder, "content": "alpha 1"})
+	id := created.str("id")
+	between("created", updatedAt("created", id), from, time.Now())
+
+	// never published: the time of the edit, not of the creation
+	time.Sleep(20 * time.Millisecond)
+	from = time.Now()
+	env.ok(tok, "update_doc", map[string]any{"doc_id": id, "base_version": created.str("version"), "content": "alpha 2"})
+	edited := updatedAt("edited", id)
+	between("edited", edited, from, time.Now())
+
+	// published, summary and icon, moved, permissions: not edits
+	ctx := context.Background()
+	time.Sleep(20 * time.Millisecond)
+	version := env.version(id)
+	_, err := env.nodes.CreateNodeReleases(ctx, A, env.users[roleFull], []string{id})
+	env.must(err)
+	t.Cleanup(func() { env.db.Where("node_id = ?", id).Delete(&domain.NodeRelease{}) })
+	_, err = env.nodes.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: id, KBID: A, Summary: ptrTo("改过的摘要"), Emoji: ptrTo("x")}, env.users[roleFull])
+	env.must(err)
+	env.node(A, env.navA, folder, domain.NodeTypeDocument, "other", "", domain.ContentTypeMD, 1)
+	env.ok(tok, "move_doc", map[string]any{"doc_id": id, "parent_id": folder})
+	env.must(env.db.Model(&domain.Node{}).Where("id = ?", id).Updates(map[string]any{
+		"permissions": domain.NodePermissions{Answerable: consts.NodeAccessPermClosed, Visitable: consts.NodeAccessPermClosed, Visible: consts.NodeAccessPermOpen}}).Error)
+	if n := env.stored(id); !n.UpdatedAt.After(edited) || !n.EditTime.After(edited) {
+		t.Fatalf("premise: the row was written later (%v, %v)", n.UpdatedAt, n.EditTime)
+	}
+	if at := updatedAt("not edited", id); !at.Equal(edited) {
+		t.Fatalf("updated_at %v, want the last edit %v", at, edited)
+	}
+	if env.version(id) != version {
+		t.Fatal("version changed")
+	}
+
+	// a title change is one; the version check still works on the version
+	from = time.Now()
+	env.ok(tok, "update_doc", map[string]any{"doc_id": id, "base_version": version, "title": "doc 2"})
+	between("renamed", updatedAt("renamed", id), from, time.Now())
+	env.refused(tok, "update_doc", map[string]any{"doc_id": id, "base_version": version, "title": "doc 3"}, domain.MCPAuditReasonConflict)
+
+	// edited by a version that does not record the time (a rollback, another
+	// replica during an upgrade): not the time of the edit before
+	time.Sleep(20 * time.Millisecond)
+	_, err = env.nodes.CreateNodeReleases(ctx, A, env.users[roleFull], []string{id})
+	env.must(err)
+	env.must(env.db.Model(&domain.Node{}).Where("id = ?", id).Updates(map[string]any{
+		"content": "alpha old version", "status": domain.NodeStatusDraft, "edit_time": time.Now()}).Error)
+	if got, at := updatedAt("old version", id), env.stored(id).EditTime; !got.Equal(at) {
+		t.Fatalf("edited by the old version: %v, want %v", got, at)
+	}
+	// ... a summary does not make the time before that right again
+	_, err = env.nodes.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: id, KBID: A, Summary: ptrTo("又改的摘要")}, env.users[roleFull])
+	env.must(err)
+	if got, at := updatedAt("old version, summary", id), env.stored(id).EditTime; !got.Equal(at) {
+		t.Fatalf("edited by the old version: %v, want %v", got, at)
+	}
+	from = time.Now()
+	env.ok(tok, "update_doc", map[string]any{"doc_id": id, "base_version": env.version(id), "content": "alpha 3"})
+	between("edited again", updatedAt("edited again", id), from, time.Now())
+
+	// written before the time was recorded: the same time in all three
+	old := env.node(A, env.navA, folder, domain.NodeTypeDocument, "old", "alpha old", domain.ContentTypeMD, 5)
+	env.must(env.db.Model(&domain.Node{}).Where("id = ?", old).Update("edit_time", time.Now().Add(-time.Hour)).Error)
+	// as read back: the column has no time zone on PostgreSQL
+	if got, at := updatedAt("old", old), env.stored(old).EditTime; !got.Equal(at) {
+		t.Fatalf("old document: %v, want %v", got, at)
 	}
 }
 
@@ -1363,6 +1484,68 @@ func TestIntegrationMCPServiceAccess(t *testing.T) {
 	if a, b := scope(search, inside), scope(search, root); a != "closed/完全禁止/closed/closed" || b != "open/开放/open/open" {
 		t.Errorf("search_docs access: %s, %s", a, b)
 	}
+	// partial without any user group lets nobody in, and the reads say so;
+	// with a group it is partial as it is; a partial permission other than
+	// opening counts too
+	dev := &domain.AuthGroup{Name: "mcp-access-" + uuid.NewString()[:8], KbID: A, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	env.must(env.db.Create(dev).Error)
+	t.Cleanup(func() {
+		env.db.Where("auth_group_id = ?", dev.ID).Delete(&domain.NodeAuthGroup{})
+		env.db.Delete(dev)
+	})
+	devOnly := []int{int(dev.ID)}
+	lv := func(visible, visitable, answerable consts.NodeAccessPerm) domain.NodePermissions {
+		return domain.NodePermissions{Visible: visible, Visitable: visitable, Answerable: answerable}
+	}
+	op, pa := consts.NodeAccessPermOpen, consts.NodeAccessPermPartial
+	cases := []struct {
+		name string
+		acl  domain.NodeACL
+		want map[string]any // access as returned; a missing note is nil
+	}{
+		{"nobody", domain.NodeACL{Permissions: lv(op, pa, pa)},
+			map[string]any{"scope": "partial", "scope_text": usecase.MCPPartialNobodyText, "visible": "open", "answerable": "partial",
+				"note": "可被访问、可被问答设为部分开放，但没有选择任何用户组，目前没人能访问、问答"}},
+		{"grouped", domain.NodeACL{Permissions: lv(op, pa, pa), Groups: map[consts.NodePermName][]int{
+			consts.NodePermNameVisitable: devOnly, consts.NodePermNameAnswerable: devOnly}},
+			map[string]any{"scope": "partial", "scope_text": "部分开放", "visible": "open", "answerable": "partial", "note": nil}},
+		{"visible-grouped", domain.NodeACL{Permissions: lv(pa, op, op), Groups: map[consts.NodePermName][]int{
+			consts.NodePermNameVisible: devOnly}},
+			map[string]any{"scope": "open", "scope_text": "开放", "visible": "partial", "answerable": "open", "note": nil}},
+	}
+	ids := map[string]string{}
+	for i, c := range cases {
+		ids[c.name] = env.node(A, env.navA, "", domain.NodeTypeFolder, c.name+" access", "", "", float64(10+i))
+		if _, err := env.nodes.EditNodeACL(context.Background(), pgrepo.NodeACLEdit{KBID: A, IDs: []string{ids[c.name]}, ACL: c.acl}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accessOf := func(tool string, o toolOut, id string) map[string]any {
+		t.Helper()
+		for _, it := range o.JSON["items"].([]any) {
+			if m := it.(map[string]any); m["id"] == id {
+				return m["access"].(map[string]any)
+			}
+		}
+		t.Fatalf("%s did not return %s: %s", tool, id, o.Text)
+		return nil
+	}
+	tree = env.ok(tok, "list_tree", map[string]any{})
+	search = env.ok(tok, "search_docs", map[string]any{"query": " access"})
+	for _, c := range cases {
+		for tool, o := range map[string]toolOut{"list_tree": tree, "search_docs": search} {
+			got := accessOf(tool, o, ids[c.name])
+			for k, v := range c.want {
+				if got[k] != v {
+					t.Errorf("%s, %s: access %v, want %v", tool, c.name, got, c.want)
+					break
+				}
+			}
+		}
+		if got := env.ok(tok, "read_doc", map[string]any{"doc_id": ids[c.name]}).JSON["access"].(map[string]any); got["scope_text"] != c.want["scope_text"] || got["note"] != c.want["note"] {
+			t.Errorf("read_doc, %s: access %v, want %v", c.name, got, c.want)
+		}
+	}
 	descs := map[string]string{}
 	var listed struct {
 		Tools []struct{ Name, Description string } `json:"tools"`
@@ -1387,7 +1570,7 @@ func TestIntegrationMCPServiceAccess(t *testing.T) {
 		Name: "公开的笔记", CreatedAt: now, UpdatedAt: now}).Error)
 	t.Cleanup(func() { env.db.Where("kb_id = ?", A).Delete(&domain.NodeRelease{}) })
 	moved := env.ok(tok, "move_doc", map[string]any{"doc_id": root, "parent_id": restricted})
-	if !strings.Contains(moved.str("message"), "已移动") {
+	if !strings.Contains(moved.str("message"), "1 个跟随上级目录权限的文档或目录已改用新目录的权限（不会让更多人看到）") {
 		t.Errorf("move message: %s", moved.Text)
 	}
 	if p := env.stored(root).Permissions; p != closed.Permissions || env.stored(root).ParentID != restricted {
@@ -1423,5 +1606,10 @@ func TestIntegrationMCPServiceAccess(t *testing.T) {
 	env.must(env.db.Model(&domain.MCPAuditLog{}).Where("kb_id = ? AND tool = ?", A, "move_doc").Order("id").Pluck("reason", &reasons).Error)
 	if len(reasons) != 3 || reasons[1] != domain.MCPAuditReasonAccessWiden || reasons[2] != domain.MCPAuditReasonAccessWiden {
 		t.Errorf("move audit reasons: %v", reasons)
+	}
+	// within the same folder: no permission changes, none is reported
+	again := env.ok(tok, "move_doc", map[string]any{"doc_id": root, "parent_id": restricted})
+	if m := again.str("message"); !strings.Contains(m, "已移动") || strings.Contains(m, "权限") {
+		t.Errorf("move without permission changes: %s", m)
 	}
 }

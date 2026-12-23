@@ -368,6 +368,17 @@ export const ADMIN_SINKS = [
     '<img src={NoData} width={174} />',
     NOTE.STATIC_IMG,
   ],
+  ['pages/feedback/Comments.tsx', 'src={getBasePath(url)}', NOTE.IMG],
+  [
+    'pages/feedback/DocumentFeedback.tsx',
+    "window.open(`${siteUrl}/node/${record.node_id}`, '_blank');",
+    NOTE.KBURL,
+  ],
+  [
+    'pages/feedback/DocumentFeedback.tsx',
+    "<img src={NoData} width={174} alt='' />",
+    NOTE.STATIC_IMG,
+  ],
   [
     'pages/feedback/Evaluate.tsx',
     '<img src={user?.avatar || Logo} width={16} />',

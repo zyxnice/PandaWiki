@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 )
 
@@ -15,6 +16,12 @@ import (
 // reads document bodies except the search snippet.
 
 const mcpBriefColumns = "id, kb_id, nav_id, COALESCE(parent_id, '') AS parent_id, type, status, name, COALESCE(position, 0) AS position, permissions"
+
+// mcpEditedColumns are the columns of domain.MCPNodeEdited.
+func (r *NodeRepository) mcpEditedColumns() string {
+	return "edit_time, " + r.db.JSONText("meta", "draft_edited_at") + " AS draft_edited_at, " +
+		r.db.JSONText("meta", "draft_row_time") + " AS draft_row_time"
+}
 
 // GetNodeBriefs returns the nodes ids of kbID without their bodies, by id.
 // Ids of other knowledge bases (or of no node) are missing from the map.
@@ -38,13 +45,39 @@ func (r *NodeRepository) GetNodeBriefs(ctx context.Context, kbID string, ids []s
 	return out, nil
 }
 
+// GetNodeGroupedPerms returns, for the nodes ids of kbID, the permissions
+// (visible, visitable, answerable) that name at least one user group of
+// kbID. A partial permission without any lets nobody in. Nodes without a
+// group are missing from the map.
+func (r *NodeRepository) GetNodeGroupedPerms(ctx context.Context, kbID string, ids []string) (map[string]map[consts.NodePermName]bool, error) {
+	out := map[string]map[consts.NodePermName]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []domain.NodeAuthGroup
+	if err := r.db.WithContext(ctx).Model(&domain.NodeAuthGroup{}).
+		Distinct("node_auth_groups.node_id", "node_auth_groups.perm").
+		Joins(nodeGroupSameKBJoin).
+		Where("nodes.kb_id = ? AND node_auth_groups.node_id IN ?", kbID, ids).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, g := range rows {
+		if out[g.NodeID] == nil {
+			out[g.NodeID] = map[consts.NodePermName]bool{}
+		}
+		out[g.NodeID][g.Perm] = true
+	}
+	return out, nil
+}
+
 // ListNodeChildren lists the children of parentID ("" = the root) in kbID,
 // ordered by position then id, at most limit rows after cursor (nil = from
 // the start). navID, when set, keeps only nodes of that nav. Folders get
 // their number of direct children.
 func (r *NodeRepository) ListNodeChildren(ctx context.Context, kbID, parentID, navID string, cursor *domain.MCPTreeCursor, limit int) ([]*domain.MCPTreeRow, error) {
 	q := r.db.WithContext(ctx).Model(&domain.Node{}).
-		Select(mcpBriefColumns+", edit_time").
+		Select(mcpBriefColumns+", "+r.mcpEditedColumns()).
 		Where("kb_id = ?", kbID)
 	q = whereParent(q, parentID)
 	if navID != "" {
@@ -119,7 +152,7 @@ func (r *NodeRepository) SearchNodeDrafts(ctx context.Context, kbID, text, after
 	}
 	pattern := "%" + escapeLike(text) + "%"
 	q := r.db.WithContext(ctx).Model(&domain.Node{}).
-		Select(mcpBriefColumns+", edit_time, "+snippet+" AS snippet", text).
+		Select(mcpBriefColumns+", "+r.mcpEditedColumns()+", "+snippet+" AS snippet", text).
 		Where("kb_id = ?", kbID).
 		Where("(name LIKE ? OR content LIKE ?)", pattern, pattern)
 	if afterID != "" {

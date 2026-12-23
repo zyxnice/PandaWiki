@@ -7,9 +7,12 @@ import HostReferer from './HostReferer';
 import HotDocs from './HotDocs';
 import QAReferer from './QAReferer';
 import RTVisitor from './RTVisitor';
+import StatNote from './StatNote';
+import Trend from './Trend';
 import TypeCount from './TypeCount';
 import { useAppSelector } from '@/store';
 import { VersionCanUse } from '@/components/VersionMask';
+import { useFeatureValueSupported } from '@/hooks';
 import {
   BUSINESS_VERSION_PERMISSION,
   PROFESSION_VERSION_PERMISSION,
@@ -26,12 +29,17 @@ export type ActiveTab = 1 | 7 | 30 | 90;
 
 const Statistic = () => {
   const { license } = useAppSelector(state => state.config);
+  // implemented by this repository (IMPLEMENTED_FEATURES), not tied to the
+  // license edition
+  const enabled = useFeatureValueSupported('trafficAnalysis');
   const [tab, setTab] = useState<ActiveTab>(1);
   const isWideScreen = useMediaQuery('(min-width:1190px)');
 
   const timeList = useMemo(() => {
-    const isPro = PROFESSION_VERSION_PERMISSION.includes(license.edition!);
-    const isBusiness = BUSINESS_VERSION_PERMISSION.includes(license.edition!);
+    const isPro =
+      enabled || PROFESSION_VERSION_PERMISSION.includes(license.edition!);
+    const isBusiness =
+      enabled || BUSINESS_VERSION_PERMISSION.includes(license.edition!);
     return [
       { label: '近 24 小时', value: 1, disabled: false },
       {
@@ -44,7 +52,7 @@ const Statistic = () => {
           >
             <span>近 7 天</span>
             <VersionCanUse
-              permission={PROFESSION_VERSION_PERMISSION}
+              permission={enabled ? undefined : PROFESSION_VERSION_PERMISSION}
               mode='icon'
             />
           </Stack>
@@ -62,7 +70,7 @@ const Statistic = () => {
           >
             <span>近 30 天</span>
             <VersionCanUse
-              permission={BUSINESS_VERSION_PERMISSION}
+              permission={enabled ? undefined : BUSINESS_VERSION_PERMISSION}
               mode='icon'
             />
           </Stack>
@@ -80,7 +88,7 @@ const Statistic = () => {
           >
             <span>近 90 天</span>
             <VersionCanUse
-              permission={BUSINESS_VERSION_PERMISSION}
+              permission={enabled ? undefined : BUSINESS_VERSION_PERMISSION}
               mode='icon'
             />
           </Stack>
@@ -89,7 +97,7 @@ const Statistic = () => {
         disabled: !isBusiness,
       },
     ];
-  }, [license]);
+  }, [license, enabled]);
 
   return (
     <Box sx={{ p: 2 }}>
@@ -102,6 +110,8 @@ const Statistic = () => {
         />
       </Box>
       <TypeCount tab={tab} />
+      <StatNote tab={tab} />
+      {tab !== 1 && <Trend tab={tab} />}
       <Stack
         direction={isWideScreen ? 'row' : 'column'}
         gap={2}

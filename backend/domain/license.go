@@ -45,13 +45,19 @@ type BaseEditionLimitation struct {
 //   - AllowWatermark, AllowCopyProtection: the web app's watermark and copy
 //     settings (stored in the app settings, applied by web/app). Only full
 //     control may save them (PUT /api/v1/app), and only known values.
+//   - AllowCommentAudit: comments wait for approval when the knowledge base
+//     turns moderation on; readers only see approved ones.
+//   - AllowNodeStats: the page views shown on a document in the web app, once
+//     turned on in the app settings (counted by this repository).
 var baseEditionLimitationDefault = BaseEditionLimitation{
 	MaxKb:               math.MaxInt,
 	MaxAdmin:            math.MaxInt64,
 	MaxNode:             math.MaxInt,
 	AllowAdminPerm:      true,
+	AllowCommentAudit:   true,
 	AllowWatermark:      true,
 	AllowCopyProtection: true,
+	AllowNodeStats:      true,
 }
 
 func GetBaseEditionLimitation(c context.Context) BaseEditionLimitation {

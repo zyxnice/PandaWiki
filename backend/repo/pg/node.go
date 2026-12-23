@@ -39,13 +39,16 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 	}
 	nodeIDStr := nodeID.String()
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if req.ParentID != "" || req.CopyFrom != "" {
-			// the parent cannot be deleted or moved, nor the permissions the
-			// new node takes changed, between their read and the insert
-			// (lock order: knowledge base, then nodes)
-			if err := lockNodeTreeTx(tx, req.KBID); err != nil {
-				return err
-			}
+		// Always the tree lock first (lock order: knowledge base, then
+		// nodes). The parent cannot be deleted or moved, nor the
+		// permissions the new node takes changed, between their read and
+		// the insert. Also at the top level: when the positions there are
+		// used up, the create renumbers every top-level node from the order
+		// it read, which must not undo a move committed meanwhile nor lock
+		// those rows against a release or a permission change in another
+		// order.
+		if err := lockNodeTreeTx(tx, req.KBID); err != nil {
+			return err
 		}
 		// check count
 		var count int64
@@ -141,7 +144,7 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 			nodeACLReadHook()
 		}
 
-		now := time.Now()
+		now := time.Now().Truncate(time.Microsecond) // as precise as the columns
 		meta := domain.NodeMeta{Emoji: req.Emoji}
 		if req.Summary != nil {
 			meta.Summary = *req.Summary
@@ -149,6 +152,9 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		if req.ContentType != nil {
 			meta.ContentType = *req.ContentType
 		}
+		// the first draft is this user's too
+		meta.NodeDraftStamp = domain.NewNodeDraftStamp(domain.NodeDraftVersion(req.Name, req.Content, meta.ContentType), userId, req.Source, now)
+		meta.RowTime = domain.NodeDraftRowTime(now)
 
 		node := &domain.Node{
 			ID:        nodeIDStr,
@@ -323,22 +329,22 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		}
 
 		// Handle multiple meta field updates
+		metaExpr := r.db.JSONOrEmpty("meta")
+		var metaArgs []any
 		if req.Emoji != nil || req.Summary != nil || req.ContentType != nil {
-			metaExpr := "meta"
-			var args []any
 			metaUpdated := false
 
 			// Compare and update Emoji
 			if req.Emoji != nil && *req.Emoji != currentNode.Meta.Emoji {
 				metaExpr = r.db.JSONSetText(metaExpr, "emoji")
-				args = append(args, *req.Emoji) // First parameter for emoji
+				metaArgs = append(metaArgs, *req.Emoji) // First parameter for emoji
 				metaUpdated = true
 			}
 
 			// Compare and update Summary
 			if req.Summary != nil && *req.Summary != currentNode.Meta.Summary {
 				metaExpr = r.db.JSONSetText(metaExpr, "summary")
-				args = append(args, *req.Summary) // Second parameter for summary
+				metaArgs = append(metaArgs, *req.Summary) // Second parameter for summary
 				metaUpdated = true
 			}
 
@@ -346,13 +352,12 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 			if currentNode.Meta.ContentType == "" { // can only modify content_type if it was empty before
 				if req.ContentType != nil && *req.ContentType != currentNode.Meta.ContentType {
 					metaExpr = r.db.JSONSetText(metaExpr, "content_type")
-					args = append(args, *req.ContentType) // Second parameter for content_type
+					metaArgs = append(metaArgs, *req.ContentType) // Second parameter for content_type
 					metaUpdated = true
 				}
 			}
 
 			if metaUpdated {
-				updateMap["meta"] = gorm.Expr(metaExpr, args...)
 				updateStatus = true
 			}
 		}
@@ -362,7 +367,7 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		if finalContentType == "" && req.ContentType != nil {
 			finalContentType = *req.ContentType
 		}
-		draftRes, err = r.prepareDraftWriteTx(tx, &currentNode, draftChange{
+		dw, err := r.prepareDraftWriteTx(tx, &currentNode, draftChange{
 			name:        lo.FromPtrOr(req.Name, currentNode.Name),
 			content:     lo.FromPtrOr(req.Content, currentNode.Content),
 			contentType: finalContentType,
@@ -372,11 +377,18 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		if err != nil {
 			return err
 		}
+		draftRes = &dw.NodeDraftWriteResult
 
 		// If any field is updated and node released, set status to draft
+		editTime := currentNode.EditTime
 		if updateStatus && currentNode.Status != domain.NodeStatusUnreleased {
+			editTime = time.Now().Truncate(time.Microsecond) // as precise as the column
 			updateMap["status"] = domain.NodeStatusDraft
-			updateMap["edit_time"] = time.Now()
+			updateMap["edit_time"] = editTime
+		}
+		metaExpr, metaArgs = r.setDraftStamp(metaExpr, metaArgs, &currentNode, dw, editTime)
+		if len(metaArgs) > 0 {
+			updateMap["meta"] = gorm.Expr(metaExpr, metaArgs...)
 		}
 
 		// Perform update if there are changes
@@ -1000,7 +1012,8 @@ func (r *NodeRepository) GetRecommendNodeListByIDs(ctx context.Context, kbID str
 	return nodes, nil
 }
 
-// GetRecommendNodeListByNavIDs get node list by nav ids
+// GetRecommendNodeListByNavIDs lists the nodes that release releaseID of
+// kbID has in the navs navIds (not where the console has them now)
 func (r *NodeRepository) GetRecommendNodeListByNavIDs(ctx context.Context, kbID string, releaseID string, navIds []string) ([]*domain.RecommendNodeListResp, error) {
 	var nodes []*domain.RecommendNodeListResp
 	if err := r.db.WithContext(ctx).
@@ -1009,8 +1022,8 @@ func (r *NodeRepository) GetRecommendNodeListByNavIDs(ctx context.Context, kbID 
 		Joins("LEFT JOIN nodes ON nodes.id = node_releases.node_id").
 		Where("node_releases.kb_id = ?", kbID).
 		Where("kb_release_node_releases.release_id = ?", releaseID).
-		Where("nodes.nav_id IN ?", navIds).
-		Select("node_releases.node_id as id, node_releases.name, node_releases.type, " + r.db.JSONText("node_releases.meta", "summary") + " as summary, " + r.db.JSONText("node_releases.meta", "emoji") + " as emoji, node_releases.parent_id, node_releases.position, nodes.permissions, nodes.nav_id").
+		Where("kb_release_node_releases.nav_id IN ?", navIds).
+		Select("node_releases.node_id as id, node_releases.name, node_releases.type, " + r.db.JSONText("node_releases.meta", "summary") + " as summary, " + r.db.JSONText("node_releases.meta", "emoji") + " as emoji, node_releases.parent_id, node_releases.position, nodes.permissions, kb_release_node_releases.nav_id").
 		Order("node_releases.position ASC").
 		Find(&nodes).Error; err != nil {
 		return nil, err
@@ -1391,6 +1404,14 @@ func (r *NodeRepository) TraverseNodesByCursor(ctx context.Context, callback fun
 func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId string, nodeIDs []string) ([]string, error) {
 	releaseIDs := make([]string, 0)
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Take the tree lock first, like moves and permission changes. They
+		// update document rows in an order of their own (a moved node,
+		// then what inherits from it); a release locking its rows in id
+		// order without this lock could hold one of them and wait for
+		// another, a deadlock that fails one of the two.
+		if err := lockNodeTreeTx(tx, kbID); err != nil {
+			return err
+		}
 		// update node status to published and return node ids
 		var updatedNodes []*domain.Node
 		if err := tx.Model(&domain.Node{}).
@@ -1405,6 +1426,9 @@ func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId st
 		}
 		nodeReleases := make([]*domain.NodeRelease, len(updatedNodes))
 		for i, updatedNode := range updatedNodes {
+			// who wrote the draft is about the draft, not its published copy
+			meta := updatedNode.Meta
+			meta.NodeDraftStamp = domain.NodeDraftStamp{}
 			// create node release
 			nodeRelease := &domain.NodeRelease{
 				ID:          uuid.New().String(),
@@ -1414,7 +1438,7 @@ func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId st
 				NodeID:      updatedNode.ID,
 				Type:        updatedNode.Type,
 				Name:        updatedNode.Name,
-				Meta:        updatedNode.Meta,
+				Meta:        meta,
 				Content:     updatedNode.Content,
 				ParentID:    updatedNode.ParentID,
 				Position:    updatedNode.Position,

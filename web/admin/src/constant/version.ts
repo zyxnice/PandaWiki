@@ -302,6 +302,8 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'visitorPermissionControl',
   // 我的 MCP 密钥（后端总开关 MCP_ENABLED 关闭时入口仍会隐藏）
   'mcpToken',
+  // 问答机器人 API（每个知识库默认关闭）和 API Token
+  'apiCall',
   // 'authGroupSync'：企业微信部门同步上线时再加入
 ];
 

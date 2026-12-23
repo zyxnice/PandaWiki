@@ -268,7 +268,12 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		// get words
 		onChunkAC, flushBuffer := u.CreateAcOnChunk(ctx, req.KBID, &answer, eventCh, blockWords)
 
-		chatErr := u.llmUsecase.ChatWithAgent(ctx, chatModel, messages, &usage, onChunkAC)
+		var chatErr error
+		if req.AppType == domain.AppTypeOpenAIAPI {
+			chatErr = u.chatWithoutThinking(ctx, chatModel, messages, &usage, onChunkAC, eventCh)
+		} else {
+			chatErr = u.llmUsecase.ChatWithAgent(ctx, chatModel, messages, &usage, onChunkAC)
+		}
 
 		// 处理缓冲区中剩余的内容
 		if flushBuffer != nil {

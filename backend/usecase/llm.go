@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	modelkit "github.com/chaitin/ModelKit/v2/usecase"
 	"github.com/cloudwego/eino-ext/components/model/deepseek"
@@ -403,7 +404,7 @@ func (u *LLMUsecase) streamSummary(
 
 	usage := schema.TokenUsage{}
 	filter := newThinkingStreamFilter()
-	return u.ChatWithAgent(ctx, chatModel, []*schema.Message{
+	err = u.ChatWithAgent(ctx, chatModel, []*schema.Message{
 		{
 			Role:    "system",
 			Content: summaryPrompt,
@@ -422,36 +423,82 @@ func (u *LLMUsecase) streamSummary(
 		}
 		return onChunk(ctx, dataType, cleaned)
 	})
+	if err != nil {
+		return err
+	}
+	if rest := filter.Flush(); rest != "" {
+		return onChunk(ctx, "data", rest)
+	}
+	return nil
 }
 
+// thinkingStreamFilter leaves out the thinking a streamed answer starts with:
+// <think>...</think>, written by ChatWithAgent or by the model itself. The
+// tags may arrive in pieces. Later tags are part of the answer.
 type thinkingStreamFilter struct {
-	buffer strings.Builder
-	done   bool
+	state thinkingState
+	held  string // received, not decided yet
 }
+
+type thinkingState int
+
+const (
+	thinkingUndecided thinkingState = iota // nothing but the beginning of <think>
+	thinkingInside
+	thinkingEnded // only white space since </think>
+	thinkingNone  // the answer itself
+)
 
 func newThinkingStreamFilter() *thinkingStreamFilter {
 	return &thinkingStreamFilter{}
 }
 
+// Append returns what of the answer can be passed on after chunk.
 func (f *thinkingStreamFilter) Append(chunk string) string {
-	if f.done {
-		return chunk
+	const open, end = "<think>", "</think>"
+	f.held += chunk
+	if f.state == thinkingUndecided {
+		s := strings.TrimLeftFunc(f.held, unicode.IsSpace)
+		switch {
+		case strings.HasPrefix(s, open):
+			f.held, f.state = s[len(open):], thinkingInside
+		case strings.HasPrefix(open, s):
+			return ""
+		default:
+			f.state = thinkingNone
+		}
 	}
-	f.buffer.WriteString(chunk)
-	content := f.buffer.String()
-	if !strings.HasPrefix(content, "<think>") {
-		f.done = true
-		f.buffer.Reset()
-		return content
+	if f.state == thinkingInside {
+		i := strings.Index(f.held, end)
+		if i < 0 {
+			// from here on only the beginning of the end tag matters
+			f.held = f.held[max(0, len(f.held)-len(end)+1):]
+			return ""
+		}
+		f.held, f.state = f.held[i+len(end):], thinkingEnded
 	}
-	endIndex := strings.Index(content, "</think>")
-	if endIndex == -1 {
+	if f.state == thinkingEnded {
+		if f.held = strings.TrimLeftFunc(f.held, unicode.IsSpace); f.held == "" {
+			return ""
+		}
+		f.state = thinkingNone
+	}
+	return f.take()
+}
+
+// Flush returns what is still held when the answer has ended: all of it if
+// it only looked like the beginning of <think>.
+func (f *thinkingStreamFilter) Flush() string {
+	if f.state != thinkingUndecided {
 		return ""
 	}
-	cleaned := strings.TrimSpace(content[endIndex+len("</think>"):])
-	f.done = true
-	f.buffer.Reset()
-	return cleaned
+	return f.take()
+}
+
+func (f *thinkingStreamFilter) take() string {
+	s := f.held
+	f.held = ""
+	return s
 }
 
 func (u *LLMUsecase) SplitByTokenLimit(text string, maxTokens int) ([]string, error) {

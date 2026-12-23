@@ -46,6 +46,10 @@ var (
 	openAIAnswerTimeout = 10 * time.Minute
 	// openAIWriteTimeout: the client must take each piece within this time
 	openAIWriteTimeout = 30 * time.Second
+	// openAIThinkingPing: while a reasoning model thinks, which is not sent,
+	// a stream gets an empty piece this often, so that proxies on the way do
+	// not end a connection that looks dead
+	openAIThinkingPing = 15 * time.Second
 )
 
 // openAIFailure is an error answer: the HTTP status, used while nothing was
@@ -115,7 +119,7 @@ func openAITooMany(message string, retryAfter int) *openAIFailure {
 // ChatCompletions OpenAI API compatible chat completions
 //
 //	@Summary		ChatCompletions
-//	@Description	问答机器人 API，兼容 OpenAI 的 chat completions 格式。Authorization 填 Bearer 加问答机器人密钥（后台“设置”里生成，不是 API Token，也不是 MCP 密钥）。只用最后一条 user 消息提问，每次请求互相独立；其他参数接受但不起作用。只根据对所有人开放、或授权给问答机器人的文档回答。每个知识库每分钟最多 60 次、同时最多 5 个，超出返回 429；请求体最大 1 MB，最多 100 条消息，问题最长 4000 字。
+//	@Description	问答机器人 API，兼容 OpenAI 的 chat completions 格式。Authorization 填 Bearer 加问答机器人密钥（后台“设置”里生成，不是 API Token，也不是 MCP 密钥）。只用最后一条 user 消息提问，每次请求互相独立；其他参数接受但不起作用。只根据对所有人开放、或授权给问答机器人的文档回答。不返回推理模型的思考过程，也不单独返回引用来源。每个知识库每分钟最多 60 次、同时最多 5 个，超出返回 429；请求体最大 1 MB，最多 100 条消息，问题最长 4000 字。
 //	@Tags			share_chat
 //	@Accept			json
 //	@Produce		json
@@ -267,13 +271,16 @@ func (h *ShareChatHandler) readOpenAIRequest(c echo.Context) (*domain.OpenAIComp
 }
 
 // answerOpenAI turns the events of the chat into one JSON answer or a
-// stream. A stream starts with the first piece of the answer, so an error
-// before it still gets its own HTTP status. Documents the answer is based on
+// stream. A stream starts with the first piece of the answer, or once the
+// model has been thinking for openAIThinkingPing, so an error before that
+// still gets its own HTTP status. Documents the answer is based on
 // ("chunk_result") are not part of OpenAI's format and are not sent.
 func (h *ShareChatHandler) answerOpenAI(ctx context.Context, c echo.Context, kbID string, req *domain.OpenAICompletionsRequest, eventCh <-chan domain.SSEEvent) error {
 	id := "chatcmpl-" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	created := time.Now().Unix()
+	sent := time.Now() // the last piece of the stream, or its request
 	chunk := func(choices []domain.OpenAIStreamChoice, usage *domain.OpenAIUsage) error {
+		sent = time.Now()
 		return h.writeOpenAIEvent(c, domain.OpenAIStreamResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: req.Model, Choices: choices, Usage: usage})
 	}
 	delta := func(d domain.OpenAIDelta, finish *string) error {
@@ -337,6 +344,20 @@ func (h *ShareChatHandler) answerOpenAI(ctx context.Context, c echo.Context, kbI
 			err := start()
 			if err == nil {
 				err = delta(domain.OpenAIDelta{Content: &event.Content}, nil)
+			}
+			if err != nil {
+				return gone(err)
+			}
+		case "thinking":
+			if !req.Stream || time.Since(sent) < openAIThinkingPing {
+				continue
+			}
+			var err error
+			if c.Response().Committed {
+				empty := ""
+				err = delta(domain.OpenAIDelta{Content: &empty}, nil)
+			} else {
+				err = start()
 			}
 			if err != nil {
 				return gone(err)

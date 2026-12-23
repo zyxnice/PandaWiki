@@ -7877,7 +7877,7 @@ paths:
       consumes:
       - application/json
       description: 问答机器人 API，兼容 OpenAI 的 chat completions 格式。Authorization 填 Bearer
-        加问答机器人密钥（后台“设置”里生成，不是 API Token，也不是 MCP 密钥）。只用最后一条 user 消息提问，每次请求互相独立；其他参数接受但不起作用。只根据对所有人开放、或授权给问答机器人的文档回答。每个知识库每分钟最多
+        加问答机器人密钥（后台“设置”里生成，不是 API Token，也不是 MCP 密钥）。只用最后一条 user 消息提问，每次请求互相独立；其他参数接受但不起作用。只根据对所有人开放、或授权给问答机器人的文档回答。不返回推理模型的思考过程，也不单独返回引用来源。每个知识库每分钟最多
         60 次、同时最多 5 个，超出返回 429；请求体最大 1 MB，最多 100 条消息，问题最长 4000 字。
       parameters:
       - description: Knowledge Base ID

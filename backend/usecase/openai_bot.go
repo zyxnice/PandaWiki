@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/domain"
@@ -119,6 +121,36 @@ func (u *AppUsecase) AuthenticateOpenAIBot(ctx context.Context, kbID, key string
 	}
 	if kb.AccessSettings.IsForbidden {
 		return domain.ErrOpenAIBotDisabled
+	}
+	return nil
+}
+
+// chatWithoutThinking is ChatWithAgent for clients that show an answer as it
+// is: unlike our pages they do not fold <think>, so the thinking of a
+// reasoning model is left out, of the record too. It is taken out before
+// onChunk looks for blocked words, which could change the tags. Each piece
+// left out is reported as an empty "thinking" event.
+func (u *ChatUsecase) chatWithoutThinking(
+	ctx context.Context,
+	chatModel model.BaseChatModel,
+	messages []*schema.Message,
+	usage *schema.TokenUsage,
+	onChunk func(ctx context.Context, dataType, chunk string) error,
+	eventCh chan<- domain.SSEEvent,
+) error {
+	filter := newThinkingStreamFilter()
+	err := u.llmUsecase.ChatWithAgent(ctx, chatModel, messages, usage, func(ctx context.Context, dataType, chunk string) error {
+		if chunk = filter.Append(chunk); chunk == "" {
+			eventCh <- domain.SSEEvent{Type: "thinking"}
+			return nil
+		}
+		return onChunk(ctx, dataType, chunk)
+	})
+	if err != nil {
+		return err
+	}
+	if rest := filter.Flush(); rest != "" {
+		return onChunk(ctx, "data", rest)
 	}
 	return nil
 }

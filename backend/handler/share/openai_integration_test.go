@@ -306,6 +306,14 @@ func TestIntegrationOpenAIIdentity(t *testing.T) {
 	prompt, _ = ask(tricks[0], nil)
 	env.assertHas("granted", prompt, mk(env.tag, "R", "content"))
 	env.assertNone("still not granted", prompt, "C", "MK", "P")
+
+	// a model asked to cite documents links them; the links work outside the
+	// site once its address is set
+	site := env.k1.AccessSettings
+	site.BaseURL = "https://wiki.example.com"
+	env.must(env.db.Model(&domain.KnowledgeBase{}).Where("id = ?", env.k1.ID).Update("access_settings", &site).Error)
+	prompt, _ = ask(tricks[0], nil)
+	env.assertHas("link", prompt, "URL: https://wiki.example.com/node/"+env.node["D"])
 }
 
 // TestIntegrationOpenAIFormat: answers as OpenAI's clients expect them.
@@ -396,6 +404,123 @@ func TestIntegrationOpenAIFormat(t *testing.T) {
 		if content != "你好" {
 			t.Errorf("streamed %q", content)
 		}
+	}
+}
+
+// TestIntegrationOpenAIThinking: what a reasoning model thinks is not part
+// of the answer, with a stream and without, whether the model sends it in
+// its own field or in <think> tags; nothing of it is in the record either.
+// The web page still gets it (and folds it).
+func TestIntegrationOpenAIThinking(t *testing.T) {
+	env := newAccessEnv(t)
+	key := env.enableBot(env.k1)
+	env.chatH.botLimit = ratelimit.NewBotAPILimiter(env.rdb, ratelimit.BotAPILimits{PerMinute: 1000, Concurrent: 1}, env.logger)
+	provider := func(p string) {
+		t.Helper()
+		env.must(env.db.Model(&domain.Model{}).Where("type = ?", domain.ModelTypeChat).Updates(map[string]any{"provider": p, "api_key": "it"}).Error)
+	}
+	t.Cleanup(func() { provider("OpenAI") })
+	respond := func(deltas ...string) {
+		env.llm.setRespond(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, d := range deltas {
+				_, _ = fmt.Fprintf(w, `data: {"id":"x","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":%s}]}`+"\n\n", d)
+			}
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		})
+	}
+	// streamed returns the answer put together from the pieces of a stream
+	streamed := func(body string) (content string) {
+		t.Helper()
+		for _, l := range strings.Split(strings.TrimSpace(body), "\n\n") {
+			var ch struct {
+				Choices []struct {
+					Delta struct{ Content string }
+				}
+			}
+			if l = strings.TrimPrefix(l, "data: "); l == "[DONE]" {
+				return content
+			}
+			env.must(json.Unmarshal([]byte(l), &ch))
+			for _, c := range ch.Choices {
+				content += c.Delta.Content
+			}
+		}
+		t.Fatalf("the stream does not end: %s", body)
+		return ""
+	}
+	recorded := func() string {
+		t.Helper()
+		var m domain.ConversationMessage
+		env.must(env.db.Where("kb_id = ? AND role = ?", env.k1.ID, "assistant").Order("created_at DESC, id DESC").First(&m).Error)
+		return m.Content
+	}
+	fields := []string{`{"role":"assistant","content":""}`, `{"reasoning_content":"SECRET-THOUGHT 先看"}`, `{"reasoning_content":"文档一"}`,
+		`{"content":"Step "}`, `{"content":"one\n"}`, `{"content":"two"}`}
+	for _, c := range []struct {
+		name, provider, want string
+		deltas               []string
+	}{
+		{"own field", "DeepSeek", "Step one\ntwo", fields},
+		{"tags", "OpenAI", "Step one\ntwo", []string{`{"content":"\n"}`, `{"content":"<think>"}`, `{"content":"SECRET-THOUGHT"}`, `{"content":"</think>"}`,
+			`{"content":"\n\n"}`, `{"content":"Step "}`, `{"content":"one\n"}`, `{"content":"two"}`}},
+		{"tags in pieces", "OpenAI", "Step one\ntwo", []string{`{"content":"<th"}`, `{"content":"ink>SECRET-THOUGHT</"}`, `{"content":"think>\nStep "}`, `{"content":"one\ntwo"}`}},
+		{"only thinking", "DeepSeek", "", fields[:3]},
+		{"no thinking", "OpenAI", "<b> is not <think>x</think>", []string{`{"content":"<"}`, `{"content":"b> is not <think>x</think>"}`}},
+		{"start of a tag only", "OpenAI", "<th", []string{`{"content":"<th"}`}},
+	} {
+		provider(c.provider)
+		respond(c.deltas...)
+		rec := env.complete(env.k1.ID, key, askHi)
+		var full struct {
+			Choices []struct{ Message struct{ Content string } }
+		}
+		env.must(json.Unmarshal(rec.Body.Bytes(), &full))
+		if rec.Code != 200 || len(full.Choices) != 1 || full.Choices[0].Message.Content != c.want {
+			t.Errorf("%s: %d %s, want %q", c.name, rec.Code, rec.Body, c.want)
+		}
+		env.waitIdle()
+		if got := recorded(); got != c.want {
+			t.Errorf("%s: recorded %q, want %q", c.name, got, c.want)
+		}
+		rec = env.complete(env.k1.ID, key, `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		if got := streamed(rec.Body.String()); rec.Code != 200 || got != c.want || strings.Contains(rec.Body.String(), "SECRET-THOUGHT") {
+			t.Errorf("%s, stream: %d %q, want %q (%s)", c.name, rec.Code, got, c.want, rec.Body)
+		}
+		env.waitIdle()
+	}
+
+	// a blocked word inside the tag does not break it
+	provider("DeepSeek")
+	respond(fields...)
+	env.must(env.db.Create(&domain.Setting{KBID: env.k1.ID, Key: domain.SettingBlockWords, Value: []byte(`{"words":["think","two"]}`)}).Error)
+	t.Cleanup(func() { env.db.Where("kb_id = ?", env.k1.ID).Delete(&domain.Setting{}) })
+	utils.InitDFA(env.k1.ID, []string{"think", "two"})
+	for _, body := range []string{askHi, `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`} {
+		rec := env.complete(env.k1.ID, key, body)
+		got := rec.Body.String()
+		if strings.Contains(got, "SECRET-THOUGHT") || strings.Contains(got, "文档一") || strings.Contains(got, "two") || !strings.Contains(got, "🚫🚫🚫") {
+			t.Errorf("with blocked words: %s", got)
+		}
+		env.waitIdle()
+	}
+	env.must(env.db.Where("kb_id = ?", env.k1.ID).Delete(&domain.Setting{}).Error)
+
+	// the web page gets the thinking as before
+	respond(fields...)
+	if got := eventsJSON(env.chat(&domain.ChatRequest{KBID: env.k1.ID, AppType: domain.AppTypeWeb, Message: "hi"})); !strings.Contains(got, "SECRET-THOUGHT") || strings.Contains(got, `"thinking"`) {
+		t.Errorf("web answer: %s", got)
+	}
+
+	// while the model thinks for long, a stream sends empty pieces, so that
+	// proxies do not take the connection for a dead one
+	old := openAIThinkingPing
+	openAIThinkingPing = 0
+	defer func() { openAIThinkingPing = old }()
+	rec := env.complete(env.k1.ID, key, `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	first, _, _ := strings.Cut(rec.Body.String(), "Step")
+	if n := strings.Count(first, `"delta":{`); n != 3 || strings.Contains(first, "SECRET-THOUGHT") || streamed(rec.Body.String()) != "Step one\ntwo" {
+		t.Errorf("%d pieces up to the start of the answer, want 3: %s", n, rec.Body)
 	}
 }
 

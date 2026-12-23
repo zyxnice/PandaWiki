@@ -207,7 +207,12 @@ const active = () => {
     ok.click();
     ok.click();
     await wait(400);
-    out.approve = { sent, ...page.state };
+    out.approve = {
+      sent,
+      ...page.state,
+      // only the review itself is left, not the confirmation
+      dialogs: document.querySelectorAll('.MuiDialog-root').length,
+    };
     await page.done();
 
     // a conflict: said, both comparisons offered, overwriting is explicit

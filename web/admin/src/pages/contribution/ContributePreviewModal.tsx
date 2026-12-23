@@ -97,13 +97,13 @@ const ContributePreviewModal = ({
       if (isDraftConflict(err)) {
         message.warning('原文刚刚又被修改过，已重新加载，请重新对比');
       }
-      setConfirmOpen(false);
-      setDocModalOpen(false);
-      setRejectOpen(false);
       load();
     } finally {
       busyRef.current = false;
       setSubmitting(false);
+      setConfirmOpen(false);
+      setRejectOpen(false);
+      setDocModalOpen(false);
       onHandled();
     }
   };

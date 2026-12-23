@@ -139,6 +139,7 @@ test(
       ],
       closed: 1,
       handled: 1,
+      dialogs: 1,
     });
 
     assert.match(out.conflict.text, /原文在提交后修改过/);

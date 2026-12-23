@@ -147,6 +147,7 @@ type MCPTokenKBRevokeReq struct {
 var (
 	ErrMCPTokenNotFound     = errors.New("MCP 密钥不存在")
 	ErrMCPTokenLimit        = errors.New("这个知识库下你的有效 MCP 密钥已达上限，请先吊销不用的")
+	ErrMCPTokenUserLimit    = errors.New("你在所有知识库的有效 MCP 密钥合计已达上限，请先吊销不用的")
 	ErrMCPTokenPermission   = errors.New("MCP 密钥的权限不能超过你在该知识库的当前权限")
 	ErrMCPTokenKBNotFound   = errors.New("知识库不存在")
 	ErrMCPTokenInvalidPerm  = errors.New("MCP 密钥的权限只能是文档管理或完全控制")

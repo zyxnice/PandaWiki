@@ -36,7 +36,9 @@ func (m *JWTMiddleware) WithMCPTokens(a MCPTokenAuthenticator) *JWTMiddleware {
 // the account is re-checked like an admin-console session (a WeCom member
 // that left or was disabled: 401, at most wecomMemberRecheck late; WeCom
 // unreachable: 503). The request then carries CtxAuthInfo as a token of
-// that knowledge base and permission, and MCPAuthInfo.
+// that knowledge base and permission, and MCPAuthInfo. A refused token
+// that exists is left in the echo context (domain.MCPKeyRefusalKey) for
+// the endpoint to audit.
 func (m *JWTMiddleware) AuthorizeMCP(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		raw, ok := strings.CutPrefix(c.Request().Header.Get(echo.HeaderAuthorization), "Bearer ")
@@ -48,6 +50,10 @@ func (m *JWTMiddleware) AuthorizeMCP(next echo.HandlerFunc) echo.HandlerFunc {
 		}
 		ctx := c.Request().Context()
 		tok, err := m.mcpTokens.Authenticate(ctx, raw)
+		var known *usecase.MCPTokenRefusedError
+		if errors.As(err, &known) {
+			c.Set(domain.MCPKeyRefusalKey, &known.Refusal)
+		}
 		if errors.Is(err, usecase.ErrMCPTokenRefused) {
 			return c.JSON(http.StatusUnauthorized, domain.PWResponse{
 				Success: false,
@@ -62,6 +68,10 @@ func (m *JWTMiddleware) AuthorizeMCP(next echo.HandlerFunc) echo.HandlerFunc {
 			})
 		}
 		if err := m.checkAccount(ctx, tok.UserID); err != nil {
+			if errors.Is(err, errAccountInactive) {
+				c.Set(domain.MCPKeyRefusalKey, &domain.MCPKeyRefusal{TokenID: tok.ID, UserID: tok.UserID, KBID: tok.KBID,
+					Reason: domain.MCPAuditReasonAccountInactive})
+			}
 			return m.refuseInactive(c, tok.UserID, err)
 		}
 		m.mcpTokens.Touch(ctx, tok, c.RealIP())

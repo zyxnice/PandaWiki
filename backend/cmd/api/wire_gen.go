@@ -9,6 +9,7 @@ package main
 import (
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/handler"
+	"github.com/chaitin/panda-wiki/handler/mcp"
 	"github.com/chaitin/panda-wiki/handler/share"
 	"github.com/chaitin/panda-wiki/handler/v1"
 	"github.com/chaitin/panda-wiki/log"
@@ -152,6 +153,9 @@ func createApp() (*App, error) {
 	mcpTokenHandler := v1.NewMCPTokenHandler(echo, baseHandler, logger, authMiddleware, mcpTokenUsecase)
 	authGroupUsecase := usecase.NewAuthGroupUsecase(authRepo, nodeUsecase, logger)
 	authGroupHandler := v1.NewAuthGroupHandler(echo, baseHandler, logger, authMiddleware, authGroupUsecase)
+	mcpAuditRepo := pg2.NewMCPAuditRepo(db, logger)
+	mcpDocUsecase := usecase.NewMCPDocUsecase(nodeRepository, navRepository, mcpAuditRepo, cacheCache, logger)
+	mcpHandler := mcp.NewHandler(echo, configConfig, authMiddleware, mcpDocUsecase, cacheCache, logger)
 	apiHandlers := &v1.APIHandlers{
 		UserHandler:          userHandler,
 		KnowledgeBaseHandler: knowledgeBaseHandler,
@@ -169,6 +173,7 @@ func createApp() (*App, error) {
 		WecomLoginHandler:    wecomLoginHandler,
 		MCPTokenHandler:      mcpTokenHandler,
 		AuthGroupHandler:     authGroupHandler,
+		MCPHandler:           mcpHandler,
 	}
 	shareNodeHandler := share.NewShareNodeHandler(baseHandler, echo, nodeUsecase, logger)
 	shareNavHandler := share.NewShareNavHandler(baseHandler, echo, navUsecase, logger)

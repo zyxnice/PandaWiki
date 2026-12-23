@@ -26,8 +26,8 @@ type fakeMCPStore struct {
 	notBefore []time.Time
 }
 
-func (f *fakeMCPStore) Create(_ context.Context, t *domain.MCPToken, maxActive int, _ time.Time) error {
-	if maxActive != MCPTokenMaxActive {
+func (f *fakeMCPStore) Create(_ context.Context, t *domain.MCPToken, maxPerKB, maxPerUser int, _ time.Time) error {
+	if maxPerKB != MCPTokenMaxActive || maxPerUser != MCPTokenMaxActivePerUser {
 		return errors.New("unexpected limit")
 	}
 	if f.createErr != nil {

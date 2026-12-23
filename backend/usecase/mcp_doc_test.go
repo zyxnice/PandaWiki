@@ -1,0 +1,427 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	navv1 "github.com/chaitin/panda-wiki/api/nav/v1"
+	v1 "github.com/chaitin/panda-wiki/api/node/v1"
+	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/pkg/ratelimit"
+)
+
+// fakeMCPNodes is one document "d1" of kb "kb" (and nothing else).
+type fakeMCPNodes struct {
+	mcpNodeStore
+	node   v1.NodeDetailResp
+	events *[]string
+	// updateErr: what UpdateNodeDraft answers
+	updateErr error
+	written   *domain.NodeDraftWrite
+	// noSnaps: the document has no draft record yet
+	noSnaps bool
+}
+
+func (f *fakeMCPNodes) GetByID(_ context.Context, id, kb string) (*v1.NodeDetailResp, error) {
+	if id != f.node.ID || kb != f.node.KbID {
+		return nil, gorm.ErrRecordNotFound
+	}
+	n := f.node
+	return &n, nil
+}
+
+func (f *fakeMCPNodes) UpdateNodeDraft(_ context.Context, w *domain.NodeDraftWrite) (*domain.NodeDraftWriteResult, error) {
+	*f.events = append(*f.events, "write")
+	if f.updateErr != nil {
+		return nil, f.updateErr
+	}
+	f.written = w
+	name, content := f.node.Name, f.node.Content
+	if w.Name != nil {
+		name = *w.Name
+	}
+	if w.Content != nil {
+		content = *w.Content
+	}
+	return &domain.NodeDraftWriteResult{Version: domain.NodeDraftVersion(name, content, f.node.Meta.ContentType), Changed: true, SnapshotID: 7}, nil
+}
+
+func (f *fakeMCPNodes) ListNodeDraftSnapshots(context.Context, string, string) ([]*domain.NodeDraftSnapshotListItem, error) {
+	if f.noSnaps {
+		return nil, nil
+	}
+	return []*domain.NodeDraftSnapshotListItem{{ID: 3, OperatorID: "u-other", OperatorAccount: "other"}}, nil
+}
+
+type fakeMCPAudit struct {
+	events    *[]string
+	rows      []domain.MCPAuditLog
+	finishes  []domain.MCPAuditFinish
+	insertErr error
+	finishErr error
+}
+
+func (a *fakeMCPAudit) InsertMCPAuditLog(_ context.Context, row *domain.MCPAuditLog) error {
+	*a.events = append(*a.events, "audit:"+string(row.Result))
+	if a.insertErr != nil {
+		return a.insertErr
+	}
+	row.ID = int64(len(a.rows) + 1)
+	a.rows = append(a.rows, *row)
+	return nil
+}
+
+func (a *fakeMCPAudit) FinishMCPAuditLog(_ context.Context, id int64, f domain.MCPAuditFinish) error {
+	*a.events = append(*a.events, "finish:"+string(f.Result))
+	if a.finishErr != nil {
+		return a.finishErr
+	}
+	a.finishes = append(a.finishes, f)
+	a.rows[id-1].Result = f.Result
+	a.rows[id-1].Reason = f.Reason
+	a.rows[id-1].NewVersion = f.NewVersion
+	return nil
+}
+
+type fakeMCPLimiter struct {
+	d   ratelimit.MCPDecision
+	err error
+	// once: keys FirstThisMinute has seen; onceErr: Redis down
+	once    map[string]bool
+	onceErr error
+}
+
+func (l *fakeMCPLimiter) AllowWrite(context.Context, string) (ratelimit.MCPDecision, error) {
+	return l.d, l.err
+}
+
+func (l *fakeMCPLimiter) FirstThisMinute(_ context.Context, key string) (bool, error) {
+	if l.onceErr != nil {
+		return false, l.onceErr
+	}
+	if l.once == nil {
+		l.once = map[string]bool{}
+	}
+	first := !l.once[key]
+	l.once[key] = true
+	return first, nil
+}
+
+type fakeMCPNavs struct{}
+
+func (fakeMCPNavs) GetList(context.Context, string) ([]navv1.NavListResp, error) { return nil, nil }
+
+type mcpDocEnv struct {
+	uc     *MCPDocUsecase
+	nodes  *fakeMCPNodes
+	audit  *fakeMCPAudit
+	lim    *fakeMCPLimiter
+	events []string
+	caller *domain.MCPCaller
+}
+
+func newMCPDocEnv(body string) *mcpDocEnv {
+	env := &mcpDocEnv{caller: &domain.MCPCaller{TokenID: "t1", UserID: "u1", KBID: "kb", IP: "10.0.0.1", UserAgent: strings.Repeat("ü", 200)}}
+	env.nodes = &fakeMCPNodes{events: &env.events, node: v1.NodeDetailResp{ID: "d1", KbID: "kb", Type: domain.NodeTypeDocument,
+		Name: "doc", Content: body, Meta: domain.NodeMeta{ContentType: domain.ContentTypeMD}, EditorAccount: "editor", UpdatedAt: time.Now()}}
+	env.audit = &fakeMCPAudit{events: &env.events}
+	env.lim = &fakeMCPLimiter{d: ratelimit.MCPDecision{Allowed: true}}
+	env.uc = newMCPDocUsecase(env.nodes, fakeMCPNavs{}, env.audit, env.lim, &log.Logger{Logger: slog.Default()})
+	return env
+}
+
+func (env *mcpDocEnv) version() string {
+	n := env.nodes.node
+	return domain.NodeDraftVersion(n.Name, n.Content, n.Meta.ContentType)
+}
+
+func strp(s string) *string { return &s }
+
+// wantToolError returns a copy of the refusal (a value, not an error).
+func wantToolError(t *testing.T, err error, reason, text string) MCPToolError {
+	t.Helper()
+	var te *MCPToolError
+	if !errors.As(err, &te) || te.Reason != reason || !strings.Contains(te.Msg, text) {
+		t.Fatalf("got %v, want tool error %s containing %q", err, reason, text)
+	}
+	return *te
+}
+
+// The audit row is inserted (pending) before the write and finished after
+// it; the write never starts without its row.
+func TestMCPUpdateAuditsAroundTheWrite(t *testing.T) {
+	env := newMCPDocEnv("hello world")
+	base := env.version()
+	resp, err := env.uc.UpdateDoc(context.Background(), env.caller, &domain.MCPUpdateDocReq{DocID: "d1", BaseVersion: base,
+		Edits: []domain.MCPEdit{{OldText: "world", NewText: "there"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(env.events, ","); got != "audit:pending,write,finish:success" {
+		t.Fatalf("order: %s", got)
+	}
+	row := env.audit.rows[0]
+	if row.Tool != "update_doc" || row.NodeID != "d1" || row.BaseVersion != base || row.NewVersion != resp.Version ||
+		row.Result != domain.MCPAuditSuccess || row.TokenID != "t1" || row.UserID != "u1" || row.KBID != "kb" || row.IP != "10.0.0.1" {
+		t.Fatalf("row: %+v", row)
+	}
+	if len(row.UserAgent) > domain.MCPAuditUserAgentMax || !strings.HasPrefix(row.UserAgent, "ü") {
+		t.Fatalf("user agent not cut on a rune: %d bytes", len(row.UserAgent))
+	}
+	if *env.nodes.written.Content != "hello there" || env.nodes.written.Source != domain.NodeDraftSourceMCP || env.nodes.written.BaseVersion != base {
+		t.Fatalf("written: %+v", env.nodes.written)
+	}
+	if resp.DraftID != 7 || !resp.Changed {
+		t.Fatalf("resp: %+v", resp)
+	}
+}
+
+func TestMCPUpdateNotWrittenWithoutAudit(t *testing.T) {
+	env := newMCPDocEnv("hello")
+	env.audit.insertErr = errors.New("db down")
+	_, err := env.uc.UpdateDoc(context.Background(), env.caller, &domain.MCPUpdateDocReq{DocID: "d1", BaseVersion: env.version(), Content: strp("new")})
+	if err == nil {
+		t.Fatal("write went ahead")
+	}
+	for _, e := range env.events {
+		if e == "write" {
+			t.Fatalf("written without an audit row: %v", env.events)
+		}
+	}
+}
+
+// A result that cannot be recorded leaves the row pending (with the
+// version the write was going to produce); the write itself stands.
+func TestMCPUpdateFinishFailureLeavesPending(t *testing.T) {
+	env := newMCPDocEnv("hello")
+	env.audit.finishErr = errors.New("db down")
+	resp, err := env.uc.UpdateDoc(context.Background(), env.caller, &domain.MCPUpdateDocReq{DocID: "d1", BaseVersion: env.version(), Content: strp("new")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(env.events, ","), "finish:"); n != mcpAuditFinishTries {
+		t.Fatalf("finish tried %d times: %v", n, env.events)
+	}
+	if r := env.audit.rows[0]; r.Result != domain.MCPAuditPending || r.NewVersion != resp.Version {
+		t.Fatalf("row: %+v", r)
+	}
+}
+
+func TestMCPUpdateConflicts(t *testing.T) {
+	env := newMCPDocEnv("hello")
+	// stale base version: refused before writing, with who changed it last
+	_, err := env.uc.UpdateDoc(context.Background(), env.caller, &domain.MCPUpdateDocReq{DocID: "d1", BaseVersion: "stale", Content: strp("x")})
+	te := wantToolError(t, err, domain.MCPAuditReasonConflict, "版本冲突")
+	if te.Conflict.CurrentVersion != env.version() || te.Conflict.EditorAccount != "other" {
+		t.Fatalf("conflict: %+v", te.Conflict)
+	}
+	if r := env.audit.rows[0]; r.Result != domain.MCPAuditConflict || r.BaseVersion != "stale" {
+		t.Fatalf("row: %+v", r)
+	}
+	// without a draft record who changed the body is not known: never
+	// nodes.editor_id, which may only have changed the summary
+	env.nodes.noSnaps = true
+	_, err = env.uc.UpdateDoc(context.Background(), env.caller, &domain.MCPUpdateDocReq{DocID: "d1", BaseVersion: "stale", Content: strp("x")})
+	if te := wantToolError(t, err, domain.MCPAuditReasonConflict, "（未知）"); te.Conflict.EditorAccount != "" || te.Conflict.EditorID != "" {
+		t.Fatalf("conflict without a record: %+v", te.Conflict)
+	}
+	env.nodes.noSnaps = false
+	// changed between the read and the locked write: the repository's
+	// conflict is reported and audited as such
+	env.nodes.updateErr = &domain.NodeDraftConflictError{Conflict: domain.NodeDraftConflict{CurrentVersion: "v9", EditorAccount: "bob"}}
+	_, err = env.uc.UpdateDoc(context.Background(), env.caller, &domain.MCPUpdateDocReq{DocID: "d1", BaseVersion: env.version(), Content: strp("x")})
+	te = wantToolError(t, err, domain.MCPAuditReasonConflict, "bob")
+	if te.Conflict.CurrentVersion != "v9" {
+		t.Fatalf("conflict: %+v", te.Conflict)
+	}
+	if f := env.audit.finishes[len(env.audit.finishes)-1]; f.Result != domain.MCPAuditConflict || f.NewVersion != "" {
+		t.Fatalf("finish: %+v", f)
+	}
+}
+
+func TestMCPUpdateEdits(t *testing.T) {
+	env := newMCPDocEnv("aaa b aaa c")
+	base := env.version()
+	upd := func(edits ...domain.MCPEdit) error {
+		_, err := env.uc.UpdateDoc(context.Background(), env.caller, &domain.MCPUpdateDocReq{DocID: "d1", BaseVersion: base, Edits: edits})
+		return err
+	}
+	wantToolError(t, upd(domain.MCPEdit{OldText: "aaa", NewText: "x"}), domain.MCPAuditReasonManyMatches, "出现了 2 次")
+	wantToolError(t, upd(domain.MCPEdit{OldText: "zzz", NewText: "x"}), domain.MCPAuditReasonNoMatch, "没有找到")
+	// overlapping occurrences count: "aa" is in "xaaay" twice
+	wantToolError(t, upd(domain.MCPEdit{OldText: "aaa b", NewText: "xaaay b"}, domain.MCPEdit{OldText: "aa", NewText: "y"}), domain.MCPAuditReasonManyMatches, "第 2 处")
+	// the second edit sees the result of the first; a later failure
+	// saves nothing
+	wantToolError(t, upd(domain.MCPEdit{OldText: "aaa b", NewText: "q"}, domain.MCPEdit{OldText: "nope", NewText: "x"}), domain.MCPAuditReasonNoMatch, "第 2 处")
+	for _, e := range env.events {
+		if e == "write" {
+			t.Fatalf("written: %v", env.events)
+		}
+	}
+	if err := upd(domain.MCPEdit{OldText: "aaa b", NewText: "q"}, domain.MCPEdit{OldText: "aaa", NewText: "r"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := *env.nodes.written.Content; got != "q r c" {
+		t.Fatalf("content %q", got)
+	}
+	wantToolError(t, upd(domain.MCPEdit{OldText: "", NewText: "x"}), domain.MCPAuditReasonInvalid, "为空")
+	for _, r := range env.audit.rows[:4] {
+		if r.Result != domain.MCPAuditRefused {
+			t.Fatalf("refusal audited as %+v", r)
+		}
+	}
+}
+
+func TestMCPUpdateRefusals(t *testing.T) {
+	env := newMCPDocEnv("<p>old</p>")
+	base := env.version()
+	ctx := context.Background()
+	upd := func(req domain.MCPUpdateDocReq) error {
+		req.DocID, req.BaseVersion = orDefault(req.DocID, "d1"), orDefault(req.BaseVersion, base)
+		_, err := env.uc.UpdateDoc(ctx, env.caller, &req)
+		return err
+	}
+	wantToolError(t, upd(domain.MCPUpdateDocReq{DocID: "other", Content: strp("x")}), domain.MCPAuditReasonNotFound, "不存在")
+	wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp(strings.Repeat("x", MCPMaxDocBytes+1))}), domain.MCPAuditReasonTooLarge, "1 MB")
+	wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp("x"), Edits: []domain.MCPEdit{{OldText: "a"}}}), domain.MCPAuditReasonInvalid, "只能选一个")
+	wantToolError(t, upd(domain.MCPUpdateDocReq{}), domain.MCPAuditReasonInvalid, "没有要修改")
+	wantToolError(t, upd(domain.MCPUpdateDocReq{Title: strp("a\nb")}), domain.MCPAuditReasonInvalid, "换行")
+	wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp("ok\n<script>x</script>")}), domain.MCPAuditReasonHTMLForbidden, "第 2 行")
+	// Markdown documents: the Markdown rules
+	wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp("a\n\n[x](javascript:alert(1))")}), domain.MCPAuditReasonHTMLForbidden, "第 3 行：链接地址")
+	// limits: over the limit or Redis down, nothing is written
+	env.lim.d = ratelimit.MCPDecision{RetryAfter: 12 * time.Second}
+	te := wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp("new")}), domain.MCPAuditReasonRateLimited, "12 秒")
+	if te.RetryAfter != 12*time.Second {
+		t.Fatalf("retry after %s", te.RetryAfter)
+	}
+	wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp("new")}), domain.MCPAuditReasonRateLimited, "12 秒")
+	env.lim.d, env.lim.err = ratelimit.MCPDecision{}, ratelimit.ErrMCPLimiterUnavailable
+	wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp("new")}), domain.MCPAuditReasonLimiterDown, "拒绝")
+	wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp("new")}), domain.MCPAuditReasonLimiterDown, "拒绝")
+	// refusals by the write limits: one audit row a minute per reason
+	limited := map[string]int{}
+	for _, r := range env.audit.rows {
+		limited[r.Reason]++
+	}
+	if limited[domain.MCPAuditReasonRateLimited] != 1 || limited[domain.MCPAuditReasonLimiterDown] != 1 || limited[domain.MCPAuditReasonInvalid] != 3 {
+		t.Fatalf("audit rows by reason: %v", limited)
+	}
+	for _, e := range env.events {
+		if e == "write" || e == "audit:pending" {
+			t.Fatalf("refused write started: %v", env.events)
+		}
+	}
+	// an unchanged body is no write (and spends no write quota)
+	env.lim.err = errors.New("must not be asked")
+	resp, err := env.uc.UpdateDoc(ctx, env.caller, &domain.MCPUpdateDocReq{DocID: "d1", BaseVersion: base, Content: strp("<p>old</p>")})
+	if err != nil || resp.Changed {
+		t.Fatalf("unchanged: %+v %v", resp, err)
+	}
+}
+
+func orDefault(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+func TestMCPReadPages(t *testing.T) {
+	env := newMCPDocEnv(strings.Repeat("字", 25000))
+	ctx := context.Background()
+	r, err := env.uc.ReadDoc(ctx, env.caller, &domain.MCPReadDocReq{DocID: "d1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.TotalChars != 25000 || len([]rune(r.Content)) != mcpReadDefault || r.NextOffset != mcpReadDefault || r.Version != env.version() || r.Notice == "" {
+		t.Fatalf("first page: total %d len %d next %d", r.TotalChars, len([]rune(r.Content)), r.NextOffset)
+	}
+	r, err = env.uc.ReadDoc(ctx, env.caller, &domain.MCPReadDocReq{DocID: "d1", Offset: r.NextOffset, MaxChars: 1 << 30})
+	if err != nil || len([]rune(r.Content)) != 5000 || r.NextOffset != -1 {
+		t.Fatalf("last page: %d %d %v", len([]rune(r.Content)), r.NextOffset, err)
+	}
+	if row := env.audit.rows[len(env.audit.rows)-1]; row.Tool != "read_doc" || row.Result != domain.MCPAuditSuccess || row.BaseVersion != env.version() {
+		t.Fatalf("read audit: %+v", row)
+	}
+	_, err = env.uc.ReadDoc(ctx, env.caller, &domain.MCPReadDocReq{DocID: "d1", Offset: 25001})
+	wantToolError(t, err, domain.MCPAuditReasonInvalid, "offset")
+	// reads are answered even when the audit row cannot be written
+	env.audit.insertErr = errors.New("db down")
+	if _, err := env.uc.ReadDoc(ctx, env.caller, &domain.MCPReadDocReq{DocID: "d1"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMCPReadMarkdownView(t *testing.T) {
+	env := newMCPDocEnv(`<h2>标题</h2><p>段落 <strong>粗</strong></p><span data-tag="attachment" data-url="/static-file/a.pdf" data-title="a.pdf">a.pdf</span>`)
+	env.nodes.node.Meta.ContentType = domain.ContentTypeHTML
+	r, err := env.uc.ReadDoc(context.Background(), env.caller, &domain.MCPReadDocReq{DocID: "d1", View: "markdown"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Lossy || r.View != "markdown" || !strings.Contains(r.Content, "## 标题") || !strings.Contains(r.Content, "**粗**") {
+		t.Fatalf("markdown view: %+v", r)
+	}
+	if r.Version != env.version() {
+		t.Fatal("version of the view, not of the stored body")
+	}
+}
+
+// Refusals of a known token are recorded once a minute per token and
+// reason, also when Redis cannot tell (then per process, bounded).
+func TestMCPAuditKeyRefusalOncePerMinute(t *testing.T) {
+	env := newMCPDocEnv("")
+	ctx := context.Background()
+	now := time.Date(2026, 12, 23, 10, 0, 5, 0, time.UTC)
+	env.uc.now = func() time.Time { return now }
+	refuse := func(token, reason string) {
+		env.uc.AuditKeyRefusal(ctx, &domain.MCPCaller{TokenID: token, UserID: "u", KBID: "kb", IP: "10.0.0.2", UserAgent: "ua"},
+			domain.MCPAuditToolRequest, reason)
+	}
+	for i := 0; i < 5; i++ {
+		refuse("t1", domain.MCPAuditReasonTokenRevoked)
+		refuse("t1", domain.MCPAuditReasonRateLimited)
+		refuse("t2", domain.MCPAuditReasonTokenRevoked)
+	}
+	if len(env.audit.rows) != 3 {
+		t.Fatalf("%d rows", len(env.audit.rows))
+	}
+	r := env.audit.rows[0]
+	if r.TokenID != "t1" || r.UserID != "u" || r.KBID != "kb" || r.Tool != domain.MCPAuditToolRequest || r.Result != domain.MCPAuditRefused ||
+		r.Reason != domain.MCPAuditReasonTokenRevoked || r.IP != "10.0.0.2" || r.UserAgent != "ua" {
+		t.Fatalf("row %+v", r)
+	}
+
+	// Redis down: once per minute in this process
+	env.lim.onceErr = ratelimit.ErrMCPLimiterUnavailable
+	env.audit.rows = nil
+	for i := 0; i < 5; i++ {
+		refuse("t1", domain.MCPAuditReasonTokenRevoked)
+	}
+	if len(env.audit.rows) != 1 {
+		t.Fatalf("redis down: %d rows", len(env.audit.rows))
+	}
+	now = now.Add(time.Minute)
+	refuse("t1", domain.MCPAuditReasonTokenRevoked)
+	refuse("t1", domain.MCPAuditReasonTokenRevoked)
+	if len(env.audit.rows) != 2 {
+		t.Fatalf("next minute: %d rows", len(env.audit.rows))
+	}
+	// and at most mcpMinuteSetMax keys a minute
+	env.audit.rows = nil
+	for i := 0; i < mcpMinuteSetMax+50; i++ {
+		refuse(fmt.Sprintf("k%d", i), domain.MCPAuditReasonTokenExpired)
+	}
+	if len(env.audit.rows) != mcpMinuteSetMax-1 {
+		t.Fatalf("bounded: %d rows", len(env.audit.rows))
+	}
+}

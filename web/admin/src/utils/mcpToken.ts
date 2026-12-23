@@ -43,6 +43,47 @@ export const checkMCPTokenName = (
   return { ok: true, name: n };
 };
 
-/** the request header a client sends with the token */
-export const mcpAuthHeader = (token: string) =>
-  `Authorization: Bearer ${token}`;
+/**
+ * the environment variable the client configurations read the token from:
+ * the token is never written into a configuration file or a command line
+ * (shell history)
+ */
+export const MCP_TOKEN_ENV = 'PANDAWIKI_MCP_TOKEN';
+
+/** the server name in the client configurations */
+export const MCP_SERVER_NAME = 'pandawiki';
+
+/** the MCP endpoint on the admin console the page is opened from */
+export const mcpEndpointURL = (origin: string, path = '/api/mcp') =>
+  origin.replace(/\/+$/, '') + path;
+
+/** reads the token without echo, so it stays out of the screen and history */
+export const mcpTokenEnvCommand = () =>
+  `read -rs ${MCP_TOKEN_ENV} && export ${MCP_TOKEN_ENV}`;
+
+/** the Claude Code server entry: the header is expanded from the variable */
+export const claudeCodeServer = (url: string) => ({
+  type: 'http',
+  url,
+  headers: { Authorization: `Bearer \${${MCP_TOKEN_ENV}}` },
+});
+
+/** adds the server for every project (single quotes: the shell keeps ${...}) */
+export const claudeCodeCommand = (url: string) =>
+  `claude mcp add-json --scope user ${MCP_SERVER_NAME} '${JSON.stringify(claudeCodeServer(url))}'`;
+
+/** the same server in a project's .mcp.json */
+export const claudeCodeProjectFile = (url: string) =>
+  JSON.stringify(
+    { mcpServers: { [MCP_SERVER_NAME]: claudeCodeServer(url) } },
+    null,
+    2,
+  );
+
+/** the Codex entry for ~/.codex/config.toml */
+export const codexConfig = (url: string) =>
+  [
+    `[mcp_servers.${MCP_SERVER_NAME}]`,
+    `url = ${JSON.stringify(url)}`,
+    `bearer_token_env_var = ${JSON.stringify(MCP_TOKEN_ENV)}`,
+  ].join('\n');

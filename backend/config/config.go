@@ -35,6 +35,36 @@ type Config struct {
 	Crawler           CrawlerConfig `mapstructure:"crawler"`
 	// Wecom is the WeCom (企业微信) single sign-on configuration.
 	Wecom WecomConfig `mapstructure:"wecom"`
+	// MCP configures the document MCP endpoint of the admin console
+	// (POST /api/mcp).
+	MCP MCPConfig `mapstructure:"-"`
+}
+
+// MCPConfig configures POST /api/mcp, where Claude Code, Codex and other MCP
+// clients maintain drafts with personal MCP tokens. Set from the
+// environment only.
+type MCPConfig struct {
+	// Enabled (MCP_ENABLED, default true): off answers 404 on /api/mcp and
+	// hides "我的 MCP 密钥" in the admin console; tokens can still be listed
+	// and revoked.
+	Enabled bool
+	// AllowedHosts (MCP_ALLOWED_HOSTS, comma separated "host" or
+	// "host:port", lower case): Host headers /api/mcp answers. The host of
+	// WECOM_ADMIN_CONSOLE_URL is always added, and so are localhost,
+	// 127.0.0.1 and [::1] (any port). A "host" entry matches without a port
+	// or with :80 / :443; "host:port" matches exactly. Other hosts get 403
+	// (DNS rebinding).
+	AllowedHosts []string
+	// AllowedOrigins (MCP_ALLOWED_ORIGINS, comma separated
+	// "scheme://host[:port]", lower case): a request with an Origin header
+	// not listed gets 403. Command-line clients send no Origin. Empty by
+	// default: no browser page may call the endpoint.
+	AllowedOrigins []string
+	// MaxConcurrent (MCP_MAX_CONCURRENCY): MCP requests one api process
+	// handles at the same time; each uses at most one database connection
+	// at a time, so MCP never holds more than this many connections of the
+	// pool. Default: 3 (with MySQL: 3/10 of DB_MAX_OPEN_CONNS, at least 1).
+	MaxConcurrent int
 }
 
 // WecomConfig configures WeCom (企业微信) web OAuth login for the admin
@@ -591,6 +621,27 @@ func overrideWithEnv(c *Config) error {
 	}
 	c.HTTP.ShareChatPerMinute = 120
 	intEnv("SHARE_CHAT_RATE_PER_MIN", &c.HTTP.ShareChatPerMinute)
+	// MCP endpoint
+	c.MCP.Enabled = true
+	boolEnv("MCP_ENABLED", &c.MCP.Enabled, false)
+	c.MCP.AllowedHosts = lowerAll(splitList(os.Getenv("MCP_ALLOWED_HOSTS")))
+	c.MCP.AllowedOrigins = nil
+	for _, o := range lowerAll(splitList(os.Getenv("MCP_ALLOWED_ORIGINS"))) {
+		o = strings.TrimRight(o, "/")
+		u, err := url.Parse(o)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" {
+			errs = append(errs, fmt.Errorf("invalid entry in MCP_ALLOWED_ORIGINS: %q (want scheme://host[:port])", o))
+			continue
+		}
+		c.MCP.AllowedOrigins = append(c.MCP.AllowedOrigins, o)
+	}
+	intEnv("MCP_MAX_CONCURRENCY", &c.MCP.MaxConcurrent)
+	if c.MCP.MaxConcurrent == 0 {
+		c.MCP.MaxConcurrent = 3
+		if c.DB.IsMySQL() && c.DB.MaxOpenConns > 0 {
+			c.MCP.MaxConcurrent = max(1, c.DB.MaxOpenConns*3/10)
+		}
+	}
 	if env := os.Getenv("WECOM_ALLOWED_DEPARTMENTS"); env != "" {
 		c.Wecom.AllowedDepartments = nil
 		for _, p := range splitList(env) {

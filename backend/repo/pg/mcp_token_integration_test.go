@@ -48,21 +48,33 @@ func TestIntegrationMCPTokenRepo(t *testing.T) {
 
 	// Create: at most maxActive valid tokens per account and knowledge base
 	t1 := newToken(member.ID, kbA, consts.UserKBPermissionDocManage)
-	must(t, r.Create(ctx, t1, 2, now))
+	must(t, r.Create(ctx, t1, 2, 100, now))
 	t2 := newToken(member.ID, kbA, consts.UserKBPermissionDocManage)
-	must(t, r.Create(ctx, t2, 2, now))
-	if err := r.Create(ctx, newToken(member.ID, kbA, consts.UserKBPermissionDocManage), 2, now); !errors.Is(err, domain.ErrMCPTokenLimit) {
+	must(t, r.Create(ctx, t2, 2, 100, now))
+	if err := r.Create(ctx, newToken(member.ID, kbA, consts.UserKBPermissionDocManage), 2, 100, now); !errors.Is(err, domain.ErrMCPTokenLimit) {
 		t.Fatalf("third token: %v", err)
 	}
 	// another knowledge base has its own limit
 	tB := newToken(member.ID, kbB, consts.UserKBPermissionDocManage)
-	must(t, r.Create(ctx, tB, 2, now))
+	must(t, r.Create(ctx, tB, 2, 100, now))
 	// expired tokens do not count
 	must(t, e.db.Model(&domain.MCPToken{}).Where("id = ?", t2.ID).Update("expires_at", now.Add(-time.Second)).Error)
 	t3 := newToken(member.ID, kbA, consts.UserKBPermissionDocManage)
-	must(t, r.Create(ctx, t3, 2, now))
-	if err := r.Create(ctx, newToken("no-such-user-"+e.tag, kbA, consts.UserKBPermissionDocManage), 2, now); err == nil {
+	must(t, r.Create(ctx, t3, 2, 100, now))
+	if err := r.Create(ctx, newToken("no-such-user-"+e.tag, kbA, consts.UserKBPermissionDocManage), 2, 100, now); err == nil {
 		t.Fatal("token of a missing account created")
+	}
+	// and at most maxPerUser valid tokens per account over all knowledge
+	// bases: t1, tB and t3 are valid (t2 expired)
+	if err := r.Create(ctx, newToken(member.ID, kbB, consts.UserKBPermissionDocManage), 2, 3, now); !errors.Is(err, domain.ErrMCPTokenUserLimit) {
+		t.Fatalf("token over the account limit: %v", err)
+	}
+	if n := mustRet[int64](t)(func() (int64, error) {
+		var n int64
+		err := e.db.Model(&domain.MCPToken{}).Where("user_id = ?", member.ID).Count(&n).Error
+		return n, err
+	}()); n != 4 {
+		t.Fatalf("tokens of the account: %d", n)
 	}
 
 	// GetAuthRow: the token with its creator's standing
@@ -93,7 +105,7 @@ func TestIntegrationMCPTokenRepo(t *testing.T) {
 		t.Fatalf("limit 1: %+v", l)
 	}
 	adminToken := newToken(adminID, kbA, consts.UserKBPermissionFullControl)
-	must(t, r.Create(ctx, adminToken, 2, now))
+	must(t, r.Create(ctx, adminToken, 2, 100, now))
 	ofA := mustRet[[]*domain.MCPTokenListItem](t)(r.ListByKB(ctx, kbA, 10))
 	if len(ofA) != 4 {
 		t.Fatalf("tokens of A: %d", len(ofA))
@@ -157,9 +169,9 @@ func TestIntegrationMCPTokenRepo(t *testing.T) {
 	// base only; given the permission back, they stay revoked
 	must(t, kbRepo.UpdateKBUserPerm(ctx, kbA, member.ID, consts.UserKBPermissionFullControl))
 	dFull := newToken(member.ID, kbA, consts.UserKBPermissionFullControl)
-	must(t, r.Create(ctx, dFull, 5, now))
+	must(t, r.Create(ctx, dFull, 5, 100, now))
 	dDoc := newToken(member.ID, kbA, consts.UserKBPermissionDocManage)
-	must(t, r.Create(ctx, dDoc, 5, now))
+	must(t, r.Create(ctx, dDoc, 5, 100, now))
 	must(t, kbRepo.UpdateKBUserPerm(ctx, kbA, member.ID, consts.UserKBPermissionFullControl)) // unchanged: nothing revoked
 	if revoked(dFull.ID) || revoked(dDoc.ID) {
 		t.Fatal("token revoked while the member keeps full control")
@@ -181,7 +193,7 @@ func TestIntegrationMCPTokenRepo(t *testing.T) {
 	}
 	// removed from a knowledge base: its tokens there only
 	t4 := newToken(member.ID, kbA, consts.UserKBPermissionDocManage)
-	must(t, r.Create(ctx, t4, 5, now))
+	must(t, r.Create(ctx, t4, 5, 100, now))
 	must(t, kbRepo.DeleteKBUser(ctx, kbA, member.ID))
 	if !revoked(t4.ID) || revoked(tB.ID) {
 		t.Fatalf("after removal from A: A revoked=%v, B revoked=%v", revoked(t4.ID), revoked(tB.ID))
@@ -204,7 +216,7 @@ func TestIntegrationMCPTokenRepo(t *testing.T) {
 	}
 	// the account deleted
 	t5 := newToken(adminID, kbB, consts.UserKBPermissionFullControl)
-	must(t, r.Create(ctx, t5, 5, now))
+	must(t, r.Create(ctx, t5, 5, 100, now))
 	must(t, users.DeleteUser(ctx, adminID))
 	if !revoked(t5.ID) {
 		t.Fatal("token kept after its account was deleted")
@@ -247,8 +259,8 @@ func TestIntegrationMCPTokenCreateConcurrent(t *testing.T) {
 	// the account row shared (what Create itself would do with a shared lock)
 	// and has not inserted yet. Create must wait for it, then see its token
 	// and refuse.
-	must(t, r.Create(ctx, newToken(), limit, now))
-	must(t, r.Create(ctx, newToken(), limit, now))
+	must(t, r.Create(ctx, newToken(), limit, 100, now))
+	must(t, r.Create(ctx, newToken(), limit, 100, now))
 	tx := e.db.WithContext(ctx).Begin()
 	must(t, tx.Error)
 	defer tx.Rollback()
@@ -264,7 +276,7 @@ func TestIntegrationMCPTokenCreateConcurrent(t *testing.T) {
 		t.Fatalf("competing creation: locked %v, counted %d", locked, counted)
 	}
 	done := make(chan error, 1)
-	go func() { done <- r.Create(ctx, newToken(), limit, now) }()
+	go func() { done <- r.Create(ctx, newToken(), limit, 100, now) }()
 	select {
 	case err := <-done:
 		t.Fatalf("Create did not wait for the account row held by a concurrent creation (err %v)", err)
@@ -295,7 +307,7 @@ func TestIntegrationMCPTokenCreateConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			errs <- r.Create(ctx, newToken(), limit, now)
+			errs <- r.Create(ctx, newToken(), limit, 100, now)
 		}()
 	}
 	close(start)

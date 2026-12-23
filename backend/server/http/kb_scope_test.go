@@ -97,6 +97,7 @@ var kbRoutes = map[string]kbRoute{
 	"GET /api/v1/stat/hot_pages":                 {req: func() any { return &statv1.StatHotPagesReq{} }},
 	"GET /api/v1/stat/referer_hosts":             {req: func() any { return &statv1.StatRefererHostsReq{} }},
 	"GET /api/v1/stat/browsers":                  {req: func() any { return &statv1.StatBrowsersReq{} }},
+	"GET /api/v1/stat/trend":                     {req: func() any { return &statv1.StatTrendReq{} }},
 	"GET /api/v1/node/list":                      {req: func() any { return &domain.GetNodeListReq{} }},
 	"GET /api/v1/node/list/group/nav":            {req: func() any { return &nodev1.NodeListGroupNavReq{} }},
 	"GET /api/v1/node/stats":                     {req: func() any { return &nodev1.NodeStatsReq{} }},

@@ -94,11 +94,36 @@ func TestIntegrationStatHourBoundaries(t *testing.T) {
 					t.Fatalf("%s: yesterday PV[%s] = %d, want %d", label, r.node, pv[r.node], want)
 				}
 			}
-			if ns := mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(ctx, n("y-first"))); ns.PV != 1 {
-				t.Fatalf("%s: node stats y-first = %d, want 1", label, ns.PV)
+			// page views of today; yesterday's are in node_stats already
+			for _, r := range rows {
+				want := int64(1)
+				if r.node == n("y-before") || r.node == n("y-first") {
+					want = 0
+				}
+				if ns := mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(ctx, kbID, r.node)); ns.PV != want {
+					t.Fatalf("%s: node stats %s = %d, want %d", label, r.node, ns.PV, want)
+				}
 			}
-			if ns := mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(ctx, n("y-before"))); ns.PV != 0 {
-				t.Fatalf("%s: node stats y-before = %d, want 0", label, ns.PV)
+			if ns := mustRet[*domain.NodeStats](t)(nodes.GetNodeStatsByNodeId(ctx, uuid.NewString(), n("first"))); ns.PV != 0 {
+				t.Fatalf("%s: visits of another knowledge base are counted: %d", label, ns.PV)
+			}
+
+			// the visits kept one by one: from the first instant of the
+			// 24th whole hour before the current one
+			recent := mustRet[*domain.StatRecent](t)(stats.SumRecentVisits(ctx, kbID))
+			if recent.PageVisitCount != 5 || recent.IPCount != 5 || recent.SessionCount != 5 || recent.Truncated {
+				t.Fatalf("%s: recent visits %+v, want 5", label, recent)
+			}
+			for _, m := range []map[string]int64{recent.Pages, recent.RefererHosts, recent.Browsers, recent.OS} {
+				if len(m) != 5 || m[n("y-first")] != 1 || m[n("y-before")] != 0 {
+					t.Fatalf("%s: recent visits by name %v", label, m)
+				}
+			}
+			if c := mustRet[int64](t)(convs.GetConversationCount(ctx, kbID)); c != 5 {
+				t.Fatalf("%s: recent conversations %d, want 5", label, c)
+			}
+			if d := mustRet[[]domain.ConversationDistribution](t)(convs.GetConversationDistribution(ctx, kbID)); len(d) != 1 || d[0].Count != 5 {
+				t.Fatalf("%s: recent conversations by app %+v, want 5", label, d)
 			}
 
 			// Per-minute buckets of the last hour (created_at >= now-1h).

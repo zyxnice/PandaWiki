@@ -106,6 +106,46 @@ func (StatPageHour) TableName() string {
 	return "stat_page_hours"
 }
 
+// StatRecent adds up the page visits that are still kept one by one: the
+// last 24 whole hours and the current one.
+type StatRecent struct {
+	PageVisitCount int64
+	IPCount        int64            // different addresses
+	SessionCount   int64            // different sessions
+	Pages          map[string]int64 // document id -> visits
+	RefererHosts   map[string]int64
+	Browsers       map[string]int64
+	OS             map[string]int64
+	Truncated      bool // more visits than one scan reads: only the newest ones are in here
+}
+
+// StatHourCount are the figures of one stored hour.
+type StatHourCount struct {
+	Hour              time.Time
+	IPCount           int64
+	SessionCount      int64
+	PageVisitCount    int64
+	ConversationCount int64
+}
+
+// StatHours adds up hourly rows. Addresses and sessions are counted per
+// hour, so one seen in several hours is in the sums several times; referer
+// hosts, browsers and systems are the first ten of each hour.
+type StatHours struct {
+	Hours []StatHourCount // every stored hour, also outside the summed period; hours without a row are missing
+
+	PageVisitCount    int64
+	IPCount           int64
+	SessionCount      int64
+	ConversationCount int64
+	Geo               map[string]int64
+	Conversations     map[string]int64 // app type -> conversations
+	RefererHosts      map[string]int64
+	Pages             map[string]int64
+	Browsers          map[string]int64
+	OS                map[string]int64
+}
+
 // NodeStats node表统计数据
 type NodeStats struct {
 	ID     int64  `json:"id" gorm:"primaryKey;autoIncrement"`

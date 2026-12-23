@@ -2,10 +2,8 @@ package usecase
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"slices"
-	"sort"
+	"strconv"
 
 	"github.com/jinzhu/copier"
 	"github.com/samber/lo"
@@ -30,6 +28,7 @@ type StatUseCase struct {
 	logger           *log.Logger
 	geoCacheRepo     *cache.GeoRepo
 	authRepo         *pg.AuthRepo
+	scans            *statScans
 }
 
 func NewStatUseCase(repo *pg.StatRepository, nodeRepo *pg.NodeRepository, conversationRepo *pg.ConversationRepository, appRepo *pg.AppRepository, ipRepo *ipdb.IPAddressRepo, geoCacheRepo *cache.GeoRepo, authRepo *pg.AuthRepo, kbRepo *pg.KnowledgeBaseRepository, logger *log.Logger) *StatUseCase {
@@ -43,6 +42,7 @@ func NewStatUseCase(repo *pg.StatRepository, nodeRepo *pg.NodeRepository, conver
 		authRepo:         authRepo,
 		kbRepo:           kbRepo,
 		logger:           logger.WithModule("usecase.stats"),
+		scans:            newStatScans(),
 	}
 }
 
@@ -63,19 +63,9 @@ func (u *StatUseCase) RecordPage(ctx context.Context, stat *domain.StatPage) err
 	return nil
 }
 
-func (u *StatUseCase) ValidateStatDay(statDay consts.StatDay, edition consts.LicenseEdition) error {
+func (u *StatUseCase) ValidateStatDay(statDay consts.StatDay) error {
 	switch statDay {
-	case consts.StatDay1:
-		return nil
-	case consts.StatDay7:
-		if edition == consts.LicenseEditionFree {
-			return domain.ErrPermissionDenied
-		}
-		return nil
-	case consts.StatDay30, consts.StatDay90:
-		if !slices.Contains([]consts.LicenseEdition{consts.LicenseEditionBusiness, consts.LicenseEditionEnterprise}, edition) {
-			return domain.ErrPermissionDenied
-		}
+	case consts.StatDay1, consts.StatDay7, consts.StatDay30, consts.StatDay90:
 		return nil
 	default:
 		u.logger.Error("stat day is invalid")
@@ -84,152 +74,76 @@ func (u *StatUseCase) ValidateStatDay(statDay consts.StatDay, edition consts.Lic
 }
 
 func (u *StatUseCase) GetHotPages(ctx context.Context, kbID string, day consts.StatDay) ([]*domain.HotPage, error) {
-	switch day {
-	case consts.StatDay1:
-		hotPages, err := u.repo.GetHotPages(ctx, kbID)
-		if err != nil {
-			return nil, err
-		}
-		nodeIDs := lo.Uniq(lo.Map(hotPages, func(page *domain.HotPage, _ int) string {
-			return page.NodeID
-		}))
-		docNames, err := u.nodeRepo.GetNodeNameByNodeIDs(ctx, kbID, nodeIDs)
-		if err != nil {
-			return nil, err
-		}
-		for _, page := range hotPages {
-			page.NodeName = docNames[page.NodeID]
-		}
-		return hotPages, nil
-	case consts.StatDay7, consts.StatDay30, consts.StatDay90:
-		hotPages, err := u.repo.GetHotPagesNoLimit(ctx, kbID)
-		if err != nil {
-			return nil, err
-		}
-
-		hotPagesMap := lo.SliceToMap(hotPages, func(page *domain.HotPage) (string, int64) {
-			return page.NodeID, page.Count
-		})
-
-		hotPageMapHour, err := u.repo.GetHotPagesByHour(ctx, kbID, int64(day)*24)
-		if err != nil {
-			return nil, err
-		}
-
-		for pageKey, count := range hotPagesMap {
-			hotPageMapHour[pageKey] += count
-		}
-
-		finalPage := make([]*domain.HotPage, 0)
-		for pageKey, count := range hotPageMapHour {
-			finalPage = append(finalPage, &domain.HotPage{
-				Count:  count,
-				NodeID: pageKey,
-			})
-		}
-
-		sort.Slice(finalPage, func(i, j int) bool {
-			return finalPage[i].Count > finalPage[j].Count
-		})
-
-		if len(finalPage) > 10 {
-			finalPage = finalPage[:10]
-		}
-
-		nodeIDs := lo.Uniq(lo.Map(finalPage, func(page *domain.HotPage, _ int) string {
-			return page.NodeID
-		}))
-		docNames, err := u.nodeRepo.GetNodeNameByNodeIDs(ctx, kbID, nodeIDs)
-		if err != nil {
-			return nil, err
-		}
-		for i := range finalPage {
-			finalPage[i].NodeName = docNames[finalPage[i].NodeID]
-		}
-
-		return finalPage, nil
-
-	default:
-		return nil, errors.New("invalid stat day")
-	}
-
-}
-
-func (u *StatUseCase) GetHotRefererHosts(ctx context.Context, kbID string, day consts.StatDay) ([]*domain.HotRefererHost, error) {
-	switch day {
-	case consts.StatDay1:
-		return u.repo.GetHotRefererHosts(ctx, kbID)
-	case consts.StatDay7, consts.StatDay30, consts.StatDay90:
-		refererHostMap, err := u.repo.GetHotRefererHostsByHour(ctx, kbID, int64(day)*24)
-		if err != nil {
-			return nil, err
-		}
-
-		// 转换 map 为 slice 并排序
-		var hotRefererHosts []*domain.HotRefererHost
-		for host, count := range refererHostMap {
-			hotRefererHosts = append(hotRefererHosts, &domain.HotRefererHost{
-				RefererHost: host,
-				Count:       count,
-			})
-		}
-
-		// 按 count 降序排序
-		sort.Slice(hotRefererHosts, func(i, j int) bool {
-			return hotRefererHosts[i].Count > hotRefererHosts[j].Count
-		})
-
-		// 取前10个
-		if len(hotRefererHosts) > 10 {
-			hotRefererHosts = hotRefererHosts[:10]
-		}
-
-		return hotRefererHosts, nil
-	default:
-		return nil, errors.New("invalid stat day")
-	}
-}
-
-func (u *StatUseCase) GetHotBrowsers(ctx context.Context, kbID string, day consts.StatDay) (*domain.HotBrowser, error) {
-	switch day {
-	case consts.StatDay1:
-		hotBrowsers, err := u.repo.GetHotBrowsers(ctx, kbID)
-		if err != nil {
-			return nil, err
-		}
-		return hotBrowsers, nil
-	case consts.StatDay7, consts.StatDay30, consts.StatDay90:
-		hotBrowsers, err := u.repo.GetHotBrowsersByHour(ctx, kbID, int64(day)*24)
-		if err != nil {
-			return nil, err
-		}
-		return hotBrowsers, nil
-	default:
-		return nil, errors.New("invalid stat day")
-	}
-}
-
-func (u *StatUseCase) GetStatCount(ctx context.Context, kbID string, day consts.StatDay) (*v1.StatCountResp, error) {
-	count, err := u.repo.GetStatPageCount(ctx, kbID)
+	counts, err := u.periodCounts(ctx, kbID, day,
+		func(r *domain.StatRecent) map[string]int64 { return r.Pages },
+		func(h *domain.StatHours) map[string]int64 { return h.Pages })
 	if err != nil {
 		return nil, err
 	}
+	nodeIDs := lo.Map(counts, func(c domain.BrowserCount, _ int) string { return c.Name })
+	docNames, err := u.nodeRepo.GetNodeNameByNodeIDs(ctx, kbID, nodeIDs)
+	if err != nil {
+		return nil, err
+	}
+	return lo.Map(counts, func(c domain.BrowserCount, _ int) *domain.HotPage {
+		return &domain.HotPage{NodeID: c.Name, NodeName: docNames[c.Name], Count: c.Count}
+	}), nil
+}
 
+func (u *StatUseCase) GetHotRefererHosts(ctx context.Context, kbID string, day consts.StatDay) ([]*domain.HotRefererHost, error) {
+	counts, err := u.periodCounts(ctx, kbID, day,
+		func(r *domain.StatRecent) map[string]int64 { return r.RefererHosts },
+		func(h *domain.StatHours) map[string]int64 { return h.RefererHosts })
+	if err != nil {
+		return nil, err
+	}
+	return lo.Map(counts, func(c domain.BrowserCount, _ int) *domain.HotRefererHost {
+		return &domain.HotRefererHost{RefererHost: c.Name, Count: c.Count}
+	}), nil
+}
+
+func (u *StatUseCase) GetHotBrowsers(ctx context.Context, kbID string, day consts.StatDay) (*domain.HotBrowser, error) {
+	browsers, err := u.periodCounts(ctx, kbID, day,
+		func(r *domain.StatRecent) map[string]int64 { return r.Browsers },
+		func(h *domain.StatHours) map[string]int64 { return h.Browsers })
+	if err != nil {
+		return nil, err
+	}
+	systems, err := u.periodCounts(ctx, kbID, day,
+		func(r *domain.StatRecent) map[string]int64 { return r.OS },
+		func(h *domain.StatHours) map[string]int64 { return h.OS })
+	if err != nil {
+		return nil, err
+	}
+	return &domain.HotBrowser{OS: systems, Browser: browsers}, nil
+}
+
+func (u *StatUseCase) GetStatCount(ctx context.Context, kbID string, day consts.StatDay) (*v1.StatCountResp, error) {
+	recent, err := u.recentVisits(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
 	conversationCount, err := u.conversationRepo.GetConversationCount(ctx, kbID)
 	if err != nil {
 		return nil, err
 	}
-	count.ConversationCount = conversationCount
+	count := &v1.StatCountResp{
+		IPCount:           recent.IPCount,
+		SessionCount:      recent.SessionCount,
+		PageVisitCount:    recent.PageVisitCount,
+		ConversationCount: conversationCount,
+		Truncated:         recent.Truncated,
+	}
 
 	if day > consts.StatDay1 {
-		countHour, err := u.repo.GetStatPageCountByHour(ctx, kbID, int64(day)*24)
+		hours, err := u.statHours(ctx, kbID, day)
 		if err != nil {
 			return nil, err
 		}
-		count.IPCount += countHour.IPCount
-		count.ConversationCount += countHour.ConversationCount
-		count.SessionCount += countHour.SessionCount
-		count.PageVisitCount += countHour.PageVisitCount
+		count.IPCount += hours.IPCount
+		count.ConversationCount += hours.ConversationCount
+		count.SessionCount += hours.SessionCount
+		count.PageVisitCount += hours.PageVisitCount
 	}
 
 	return count, nil
@@ -313,11 +227,11 @@ func (u *StatUseCase) GetGeoCount(ctx context.Context, kbID string, day consts.S
 	}
 
 	if day > consts.StatDay1 {
-		geoCountHour, err := u.geoCacheRepo.GetGeoByHour(ctx, kbID, int64(day)*24)
+		hours, err := u.statHours(ctx, kbID, day)
 		if err != nil {
 			return nil, err
 		}
-		for k, v := range geoCountHour {
+		for k, v := range hours.Geo {
 			geoCount[k] += v
 		}
 	}
@@ -347,12 +261,17 @@ func (u *StatUseCase) GetConversationDistribution(ctx context.Context, kbID stri
 	}
 
 	if day > consts.StatDay1 {
-		m, err := u.conversationRepo.GetConversationDistributionByHour(ctx, kbID, int64(day)*24)
+		hours, err := u.statHours(ctx, kbID, day)
 		if err != nil {
 			return nil, err
 		}
 
-		for appType, v := range m {
+		for k, v := range hours.Conversations {
+			n, err := strconv.Atoi(k)
+			if err != nil {
+				continue
+			}
+			appType := domain.AppType(n)
 			if existDist, ok := mergedDistributions[appType]; ok {
 				existDist.Count += v
 			} else {

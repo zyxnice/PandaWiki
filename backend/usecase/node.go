@@ -129,7 +129,7 @@ func (u *NodeUsecase) GetNodeByKBID(ctx context.Context, id, kbId, format string
 		node.PublisherAccount = nodeRelease.PublisherAccount
 	}
 
-	nodeStat, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, node.ID)
+	nodeStat, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, kbId, node.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +315,7 @@ func (u *NodeUsecase) fillShareNodeDetail(ctx context.Context, kbID, nodeId, for
 		}
 
 		if webApp.Settings.StatsSetting.PVEnable {
-			nodeStat, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, nodeId)
+			nodeStat, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, kbID, nodeId)
 			if err != nil {
 				return err
 			}

@@ -1,6 +1,8 @@
 package v1
 
 import (
+	"errors"
+
 	"github.com/labstack/echo/v4"
 
 	v1 "github.com/chaitin/panda-wiki/api/stat/v1"
@@ -40,7 +42,16 @@ func NewStatHandler(baseHandler *handler.BaseHandler, echo *echo.Echo, usecase *
 	group.GET("/hot_pages", h.StatHotPages)
 	group.GET("/referer_hosts", h.StatRefererHosts)
 	group.GET("/browsers", h.StatBrowsers)
+	group.GET("/trend", h.StatTrend)
 	return h
+}
+
+// statError tells a visitor of a busy statistics page to try again.
+func (h *StatHandler) statError(c echo.Context, msg string, err error) error {
+	if errors.Is(err, domain.ErrStatBusy) {
+		return h.NewResponseWithError(c, "统计查询较多，请稍后再试", err)
+	}
+	return h.NewResponseWithError(c, msg, err)
 }
 
 // StatCount 全局统计
@@ -64,14 +75,14 @@ func (h *StatHandler) StatCount(c echo.Context) error {
 		return h.NewResponseWithError(c, "validation failed", err)
 	}
 
-	if err := h.usecase.ValidateStatDay(req.Day, consts.GetLicenseEdition(c)); err != nil {
+	if err := h.usecase.ValidateStatDay(req.Day); err != nil {
 		h.logger.Error("validate stat day failed")
 		return h.NewResponseWithErrCode(c, domain.ErrCodePermissionDenied)
 	}
 
 	count, err := h.usecase.GetStatCount(c.Request().Context(), req.KbID, req.Day)
 	if err != nil {
-		return h.NewResponseWithError(c, "get count failed", err)
+		return h.statError(c, "get count failed", err)
 	}
 	return h.NewResponseWithData(c, count)
 }
@@ -97,14 +108,14 @@ func (h *StatHandler) StatGeoCountReq(c echo.Context) error {
 		return h.NewResponseWithError(c, "validation failed", err)
 	}
 
-	if err := h.usecase.ValidateStatDay(req.Day, consts.GetLicenseEdition(c)); err != nil {
+	if err := h.usecase.ValidateStatDay(req.Day); err != nil {
 		h.logger.Error("validate stat day failed")
 		return h.NewResponseWithErrCode(c, domain.ErrCodePermissionDenied)
 	}
 
 	geoCount, err := h.usecase.GetGeoCount(c.Request().Context(), req.KbID, req.Day)
 	if err != nil {
-		return h.NewResponseWithError(c, "get geo count failed", err)
+		return h.statError(c, "get geo count failed", err)
 	}
 	return h.NewResponseWithData(c, geoCount)
 }
@@ -130,14 +141,14 @@ func (h *StatHandler) StatConversationDistribution(c echo.Context) error {
 		return h.NewResponseWithError(c, "validation failed", err)
 	}
 
-	if err := h.usecase.ValidateStatDay(req.Day, consts.GetLicenseEdition(c)); err != nil {
+	if err := h.usecase.ValidateStatDay(req.Day); err != nil {
 		h.logger.Error("validate stat day failed")
 		return h.NewResponseWithErrCode(c, domain.ErrCodePermissionDenied)
 	}
 
 	distribution, err := h.usecase.GetConversationDistribution(c.Request().Context(), req.KbID, req.Day)
 	if err != nil {
-		return h.NewResponseWithError(c, "get conversation distribution failed", err)
+		return h.statError(c, "get conversation distribution failed", err)
 	}
 	return h.NewResponseWithData(c, distribution)
 }
@@ -163,13 +174,13 @@ func (h *StatHandler) StatHotPages(c echo.Context) error {
 		return h.NewResponseWithError(c, "validation failed", err)
 	}
 
-	if err := h.usecase.ValidateStatDay(req.Day, consts.GetLicenseEdition(c)); err != nil {
+	if err := h.usecase.ValidateStatDay(req.Day); err != nil {
 		return h.NewResponseWithError(c, err.Error(), err)
 	}
 
 	hotPages, err := h.usecase.GetHotPages(c.Request().Context(), req.KbID, req.Day)
 	if err != nil {
-		return h.NewResponseWithError(c, "get hot pages failed", err)
+		return h.statError(c, "get hot pages failed", err)
 	}
 	return h.NewResponseWithData(c, hotPages)
 }
@@ -195,13 +206,13 @@ func (h *StatHandler) StatRefererHosts(c echo.Context) error {
 		return h.NewResponseWithError(c, "validation failed", err)
 	}
 
-	if err := h.usecase.ValidateStatDay(req.Day, consts.GetLicenseEdition(c)); err != nil {
+	if err := h.usecase.ValidateStatDay(req.Day); err != nil {
 		return h.NewResponseWithError(c, err.Error(), err)
 	}
 
 	refererHosts, err := h.usecase.GetHotRefererHosts(c.Request().Context(), req.KbID, req.Day)
 	if err != nil {
-		return h.NewResponseWithError(c, "get hot referer hosts failed", err)
+		return h.statError(c, "get hot referer hosts failed", err)
 	}
 	return h.NewResponseWithData(c, refererHosts)
 }
@@ -227,15 +238,44 @@ func (h *StatHandler) StatBrowsers(c echo.Context) error {
 		return h.NewResponseWithError(c, "validation failed", err)
 	}
 
-	if err := h.usecase.ValidateStatDay(req.Day, consts.GetLicenseEdition(c)); err != nil {
+	if err := h.usecase.ValidateStatDay(req.Day); err != nil {
 		return h.NewResponseWithError(c, err.Error(), err)
 	}
 
 	hotBrowsers, err := h.usecase.GetHotBrowsers(c.Request().Context(), req.KbID, req.Day)
 	if err != nil {
-		return h.NewResponseWithError(c, "get hot browsers failed", err)
+		return h.statError(c, "get hot browsers failed", err)
 	}
 	return h.NewResponseWithData(c, hotBrowsers)
+}
+
+// StatTrend 按天趋势
+//
+//	@Summary		按天趋势
+//	@Description	最近 7、30 或 90 个自然日每天的访问和问答数，日期按 tz_offset 指定的时区划分。
+//	@Description	数据来自按小时的汇总，当前这个小时还没有汇总；某天没有任何汇总时各项为 null，表示没有数据，不是 0。
+//	@Tags			stat
+//	@Accept			json
+//	@Produce		json
+//	@Security		bearerAuth
+//	@Param			para	query		v1.StatTrendReq	true	"para"
+//	@Success		200		{object}	domain.PWResponse{data=[]v1.StatTrendDay}
+//	@Router			/api/v1/stat/trend [get]
+func (h *StatHandler) StatTrend(c echo.Context) error {
+	var req v1.StatTrendReq
+	if err := c.Bind(&req); err != nil {
+		return h.NewResponseWithError(c, "invalid request parameters", err)
+	}
+
+	if err := c.Validate(&req); err != nil {
+		return h.NewResponseWithError(c, "validation failed", err)
+	}
+
+	trend, err := h.usecase.GetTrend(c.Request().Context(), req.KbID, req.Day, req.TzOffset)
+	if err != nil {
+		return h.statError(c, "get trend failed", err)
+	}
+	return h.NewResponseWithData(c, trend)
 }
 
 // GetInstantCount get instant count

@@ -621,8 +621,10 @@ func TestIntegrationWecomDeptSyncHourly(t *testing.T) {
 	}
 
 	// the hour is claimed: another process, or a restart, does not run again
+	// (the departments may come from the shared directory, the status of
+	// the members is asked every round)
 	e.u.syncHourly()
-	if n := e.corp.Calls("/cgi-bin/department/list"); n != 0 {
+	if n := e.corp.Calls("/cgi-bin/user/get"); n != 0 {
 		t.Errorf("a second round in the same hour")
 	}
 	e.offset.Add(int64(time.Hour))

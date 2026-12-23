@@ -302,6 +302,10 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'visitorPermissionControl',
   // 我的 MCP 密钥（后端总开关 MCP_ENABLED 关闭时入口仍会隐藏）
   'mcpToken',
+  // 文档评论审核：开关、待审状态、通过和拒绝
+  'commentAudit',
+  // 文档反馈（读者对文档提的意见，不是 AI 回答的评价）
+  'documentFeedback',
   // 'authGroupSync'：企业微信部门同步上线时再加入
 ];
 
@@ -311,8 +315,14 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
  *   （GET /api/v1/mcp_token/service 的 enabled）：关闭时隐藏；页面 /mcp-keys
  *   本身一直可以打开。
  * - authGroupSync：用户组页的“同步组织架构”。部门同步实现前隐藏。
+ * - commentAudit：反馈设置里的“评论审核”和评论列表的状态、通过、拒绝。
+ * - documentFeedback：反馈设置里的“文档反馈”开关和反馈页的“文档反馈”。
  */
-export type ForkFeature = 'mcpToken' | 'authGroupSync';
+export type ForkFeature =
+  | 'mcpToken'
+  | 'authGroupSync'
+  | 'commentAudit'
+  | 'documentFeedback';
 
 export const isFeatureImplemented = (
   key: keyof VersionInfo['features'] | ForkFeature,

@@ -86,6 +86,8 @@ type CommentListItem struct {
 	Status    CommentStatus `json:"status"`              // status : -1 reject 0 pending 1 accept
 	IPAddress *IPAddress    `json:"ip_address" gorm:"-"` // ip地址
 	CreatedAt time.Time     `json:"created_at"`
+	// PicUrls: uploaded pictures (/static-file/...), for the moderator
+	PicUrls pq.StringArray `json:"pic_urls" gorm:"type:text[]"`
 }
 
 type CommentDeleteReq struct {
@@ -93,6 +95,18 @@ type CommentDeleteReq struct {
 	IDS  []string `json:"ids" validate:"required"`
 }
 
+// CommentModerateListReq approves or rejects comments of one knowledge base,
+// all of them or (when any is not a comment of kb_id) none.
+type CommentModerateListReq struct {
+	KbID string `json:"kb_id" validate:"required"`
+	// IDs: at most 100 comments (one page of the admin list)
+	IDs []string `json:"ids" validate:"required,min=1,max=100,dive,required"`
+	// Status: 1 approve (shown to readers), -1 reject (hidden)
+	Status CommentStatus `json:"status" validate:"required,oneof=1 -1"`
+}
+
+// ShareCommentListItem is a comment as readers get it: info.remote_ip and
+// ip_address.ip are masked, info.auth_user_id and info.email are empty.
 type ShareCommentListItem struct {
 	ID        string         `json:"id" gorm:"primaryKey"`
 	KbID      string         `json:"kb_id"`

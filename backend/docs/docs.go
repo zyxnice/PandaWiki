@@ -348,6 +348,156 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/pro/v1/comment_moderate": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "通过（status=1）或拒绝（status=-1）本知识库的评论，一次最多 100 条。有任何一条不属于 kb_id（或已被删除）时整批不改；重复提交同一状态结果相同。需要知识库数据运营权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "comment"
+                ],
+                "summary": "批量审核评论",
+                "parameters": [
+                    {
+                        "description": "comments and their new status",
+                        "name": "req",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.CommentModerateListReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/document/feedback": {
+            "delete": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "一次最多 100 条（ids=1\u0026ids=2）。有任何一条不属于 kb_id（或已被删除）时整批不删。需要知识库数据运营权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "documentFeedback"
+                ],
+                "summary": "批量删除文档反馈",
+                "parameters": [
+                    {
+                        "maxItems": 100,
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "IDs: at most 100 (one page of the list), as ids=1\u0026ids=2",
+                        "name": "ids",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/document/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "读者对文档提交的意见，新的在前，每页最多 100 条；node_id 只看一篇文档。文档已删除的也会列出（node_deleted 为 true，标题为提交时的标题）。需要知识库数据运营权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "documentFeedback"
+                ],
+                "summary": "文档反馈列表",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "NodeID: only this document (also after it was deleted)",
+                        "name": "node_id",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "name": "page",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "name": "per_page",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.DocFeedBackLists"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/pro/v1/node/release/detail": {
             "get": {
                 "security": [
@@ -4740,6 +4890,47 @@ const docTemplate = `{
                 }
             }
         },
+        "/share/pro/v1/document/feedback": {
+            "post": {
+                "description": "读者对一篇已发布文档提交意见（内容有误、看不懂等）。知识库开启“文档反馈”且读者能打开这篇文档时才接受；每位读者每分钟最多 10 次，需要人机验证。内容按纯文本保存，不支持图片。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "share_document_feedback"
+                ],
+                "summary": "提交文档反馈",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "kb id",
+                        "name": "X-KB-ID",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "feedback",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.ShareDocumentFeedbackReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/share/v1/app/web/info": {
             "get": {
                 "description": "GetAppInfo",
@@ -7428,11 +7619,52 @@ const docTemplate = `{
                 "node_type": {
                     "type": "integer"
                 },
+                "pic_urls": {
+                    "description": "PicUrls: uploaded pictures (/static-file/...), for the moderator",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "root_id": {
                     "type": "string"
                 },
                 "status": {
                     "description": "status : -1 reject 0 pending 1 accept",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus"
+                        }
+                    ]
+                }
+            }
+        },
+        "domain.CommentModerateListReq": {
+            "type": "object",
+            "required": [
+                "ids",
+                "kb_id",
+                "status"
+            ],
+            "properties": {
+                "ids": {
+                    "description": "IDs: at most 100 comments (one page of the admin list)",
+                    "type": "array",
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status: 1 approve (shown to readers), -1 reject (hidden)",
+                    "enum": [
+                        1,
+                        -1
+                    ],
                     "allOf": [
                         {
                             "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus"
@@ -7908,6 +8140,69 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "content": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.DocumentFeedbackInfo": {
+            "type": "object",
+            "properties": {
+                "auth_user_id": {
+                    "description": "AuthUserID: enterprise-login user (auths.id), 0 without one",
+                    "type": "integer"
+                },
+                "avatar": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "description": "NodeName: the document's title when the feedback was sent, shown when\nthe document has been deleted",
+                    "type": "string"
+                },
+                "remote_ip": {
+                    "type": "string"
+                },
+                "user_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.DocumentFeedbackListItem": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "correction_suggestion": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "info": {
+                    "$ref": "#/definitions/domain.DocumentFeedbackInfo"
+                },
+                "ip_address": {
+                    "$ref": "#/definitions/domain.IPAddress"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "node_deleted": {
+                    "description": "NodeDeleted: the document no longer exists",
+                    "type": "boolean"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "description": "NodeName: the current title, or the one at the time of the feedback\nwhen the document has been deleted",
                     "type": "string"
                 }
             }
@@ -9706,6 +10001,33 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.ShareDocumentFeedbackReq": {
+            "type": "object",
+            "required": [
+                "captcha_token",
+                "content",
+                "node_id"
+            ],
+            "properties": {
+                "captcha_token": {
+                    "description": "CaptchaToken: a solved captcha (/share/v1/captcha), used once",
+                    "type": "string"
+                },
+                "content": {
+                    "description": "Content: the problem, plain text, 1 to 1000 characters",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "correction_suggestion": {
+                    "description": "CorrectionSuggestion: plain text, at most 1000 characters, optional",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "node_id": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.ShareNodeDetailItem": {
             "type": "object",
             "properties": {
@@ -11318,6 +11640,20 @@ const docTemplate = `{
             "properties": {
                 "id": {
                     "type": "string"
+                }
+            }
+        },
+        "v1.DocFeedBackLists": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.DocumentFeedbackListItem"
+                    }
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },

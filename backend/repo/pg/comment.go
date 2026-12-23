@@ -3,6 +3,9 @@ package pg
 import (
 	"context"
 
+	"github.com/samber/lo"
+	"gorm.io/gorm"
+
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
@@ -90,4 +93,32 @@ func (r *CommentRepository) CommentDelete(ctx context.Context, kbID string, comm
 		return err
 	}
 	return nil
+}
+
+// ModerateComments sets the status of all commentIDs, or of none of them
+// (domain.ErrCommentNotInKB) when any is not a comment of kbID. Setting the
+// status a comment already has succeeds as well: RowsAffected counts matched
+// rows on both databases (MySQL connects with clientFoundRows).
+func (r *CommentRepository) ModerateComments(ctx context.Context, kbID string, commentIDs []string, status domain.CommentStatus) error {
+	ids := lo.Uniq(commentIDs)
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&domain.Comment{}).Where("kb_id = ? AND id IN ?", kbID, ids).Update("status", status)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != int64(len(ids)) {
+			return domain.ErrCommentNotInKB
+		}
+		return nil
+	})
+}
+
+// CountAcceptedComments returns how many of commentIDs are comments readers
+// see on nodeID of kbID.
+func (r *CommentRepository) CountAcceptedComments(ctx context.Context, kbID, nodeID string, commentIDs []string) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&domain.Comment{}).
+		Where("kb_id = ? AND node_id = ? AND status = ? AND id IN ?", kbID, nodeID, domain.CommentStatusAccepted, commentIDs).
+		Count(&n).Error
+	return n, err
 }

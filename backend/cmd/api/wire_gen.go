@@ -156,6 +156,9 @@ func createApp() (*App, error) {
 	mcpAuditRepo := pg2.NewMCPAuditRepo(db, logger)
 	mcpDocUsecase := usecase.NewMCPDocUsecase(nodeRepository, nodeUsecase, navRepository, mcpAuditRepo, cacheCache, logger)
 	mcpHandler := mcp.NewHandler(echo, configConfig, authMiddleware, mcpDocUsecase, cacheCache, logger)
+	documentFeedbackRepository := pg2.NewDocumentFeedbackRepository(db, logger)
+	documentFeedbackUsecase := usecase.NewDocumentFeedbackUsecase(documentFeedbackRepository, nodeRepository, authRepo, ipAddressRepo, shareAccessUsecase, logger)
+	docFeedbackHandler := v1.NewDocFeedbackHandler(echo, baseHandler, logger, authMiddleware, documentFeedbackUsecase)
 	apiHandlers := &v1.APIHandlers{
 		UserHandler:          userHandler,
 		KnowledgeBaseHandler: knowledgeBaseHandler,
@@ -174,6 +177,7 @@ func createApp() (*App, error) {
 		MCPTokenHandler:      mcpTokenHandler,
 		AuthGroupHandler:     authGroupHandler,
 		MCPHandler:           mcpHandler,
+		DocFeedbackHandler:   docFeedbackHandler,
 	}
 	shareNodeHandler := share.NewShareNodeHandler(baseHandler, echo, nodeUsecase, logger)
 	shareNavHandler := share.NewShareNavHandler(baseHandler, echo, navUsecase, logger)
@@ -194,6 +198,7 @@ func createApp() (*App, error) {
 	openapiV1Handler := share.NewOpenapiV1Handler(echo, baseHandler, logger, authUsecase, appUsecase)
 	shareCommonHandler := share.NewShareCommonHandler(echo, baseHandler, logger, fileUsecase, appUsecase)
 	shareWecomAuthHandler := share.NewShareWecomAuthHandler(echo, baseHandler, logger, wecomAuthUsecase, configConfig)
+	shareDocFeedbackHandler := share.NewShareDocFeedbackHandler(echo, baseHandler, logger, documentFeedbackUsecase, appUsecase, cacheCache)
 	shareHandler := &share.ShareHandler{
 		ShareNodeHandler:         shareNodeHandler,
 		ShareNavHandler:          shareNavHandler,
@@ -209,6 +214,7 @@ func createApp() (*App, error) {
 		OpenapiV1Handler:         openapiV1Handler,
 		ShareCommonHandler:       shareCommonHandler,
 		ShareWecomAuthHandler:    shareWecomAuthHandler,
+		ShareDocFeedbackHandler:  shareDocFeedbackHandler,
 	}
 	mcpRepository := pg2.NewMCPRepository(db, logger)
 	client, err := telemetry.NewClient(logger, knowledgeBaseRepository, modelUsecase, userUsecase, nodeRepository, conversationRepository, mcpRepository, configConfig)

@@ -1085,12 +1085,40 @@ definitions:
         type: string
       node_type:
         type: integer
+      pic_urls:
+        description: 'PicUrls: uploaded pictures (/static-file/...), for the moderator'
+        items:
+          type: string
+        type: array
       root_id:
         type: string
       status:
         allOf:
         - $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus'
         description: 'status : -1 reject 0 pending 1 accept'
+    type: object
+  domain.CommentModerateListReq:
+    properties:
+      ids:
+        description: 'IDs: at most 100 comments (one page of the admin list)'
+        items:
+          type: string
+        maxItems: 100
+        minItems: 1
+        type: array
+      kb_id:
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus'
+        description: 'Status: 1 approve (shown to readers), -1 reject (hidden)'
+        enum:
+        - 1
+        - -1
+    required:
+    - ids
+    - kb_id
+    - status
     type: object
   domain.CommentReq:
     properties:
@@ -1402,6 +1430,53 @@ definitions:
   domain.DisclaimerSettings:
     properties:
       content:
+        type: string
+    type: object
+  domain.DocumentFeedbackInfo:
+    properties:
+      auth_user_id:
+        description: 'AuthUserID: enterprise-login user (auths.id), 0 without one'
+        type: integer
+      avatar:
+        type: string
+      email:
+        type: string
+      node_name:
+        description: |-
+          NodeName: the document's title when the feedback was sent, shown when
+          the document has been deleted
+        type: string
+      remote_ip:
+        type: string
+      user_name:
+        type: string
+    type: object
+  domain.DocumentFeedbackListItem:
+    properties:
+      content:
+        type: string
+      correction_suggestion:
+        type: string
+      created_at:
+        type: string
+      id:
+        example: "0"
+        type: string
+      info:
+        $ref: '#/definitions/domain.DocumentFeedbackInfo'
+      ip_address:
+        $ref: '#/definitions/domain.IPAddress'
+      kb_id:
+        type: string
+      node_deleted:
+        description: 'NodeDeleted: the document no longer exists'
+        type: boolean
+      node_id:
+        type: string
+      node_name:
+        description: |-
+          NodeName: the current title, or the one at the time of the feedback
+          when the document has been deleted
         type: string
     type: object
   domain.EnterpriseAuth:
@@ -2635,6 +2710,26 @@ definitions:
       role:
         $ref: '#/definitions/schema.RoleType'
     type: object
+  domain.ShareDocumentFeedbackReq:
+    properties:
+      captcha_token:
+        description: 'CaptchaToken: a solved captcha (/share/v1/captcha), used once'
+        type: string
+      content:
+        description: 'Content: the problem, plain text, 1 to 1000 characters'
+        maxLength: 1000
+        type: string
+      correction_suggestion:
+        description: 'CorrectionSuggestion: plain text, at most 1000 characters, optional'
+        maxLength: 1000
+        type: string
+      node_id:
+        type: string
+    required:
+    - captcha_token
+    - content
+    - node_id
+    type: object
   domain.ShareNodeDetailItem:
     properties:
       children:
@@ -3744,6 +3839,15 @@ definitions:
       id:
         type: string
     type: object
+  v1.DocFeedBackLists:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/domain.DocumentFeedbackListItem'
+        type: array
+      total:
+        type: integer
+    type: object
   v1.KBUserInviteReq:
     properties:
       kb_id:
@@ -4657,6 +4761,100 @@ paths:
       summary: 更新用户组
       tags:
       - AuthGroup
+  /api/pro/v1/comment_moderate:
+    post:
+      consumes:
+      - application/json
+      description: 通过（status=1）或拒绝（status=-1）本知识库的评论，一次最多 100 条。有任何一条不属于 kb_id（或已被删除）时整批不改；重复提交同一状态结果相同。需要知识库数据运营权限。
+      parameters:
+      - description: comments and their new status
+        in: body
+        name: req
+        required: true
+        schema:
+          $ref: '#/definitions/domain.CommentModerateListReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 批量审核评论
+      tags:
+      - comment
+  /api/pro/v1/document/feedback:
+    delete:
+      description: 一次最多 100 条（ids=1&ids=2）。有任何一条不属于 kb_id（或已被删除）时整批不删。需要知识库数据运营权限。
+      parameters:
+      - collectionFormat: multi
+        description: 'IDs: at most 100 (one page of the list), as ids=1&ids=2'
+        in: query
+        items:
+          type: integer
+        maxItems: 100
+        minItems: 1
+        name: ids
+        required: true
+        type: array
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 批量删除文档反馈
+      tags:
+      - documentFeedback
+  /api/pro/v1/document/list:
+    get:
+      description: 读者对文档提交的意见，新的在前，每页最多 100 条；node_id 只看一篇文档。文档已删除的也会列出（node_deleted
+        为 true，标题为提交时的标题）。需要知识库数据运营权限。
+      parameters:
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      - description: 'NodeID: only this document (also after it was deleted)'
+        in: query
+        name: node_id
+        type: string
+      - in: query
+        minimum: 1
+        name: page
+        required: true
+        type: integer
+      - in: query
+        minimum: 1
+        name: per_page
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.DocFeedBackLists'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 文档反馈列表
+      tags:
+      - documentFeedback
   /api/pro/v1/node/release/detail:
     get:
       description: |-
@@ -7390,6 +7588,34 @@ paths:
       summary: WecomShareTicket
       tags:
       - share_auth
+  /share/pro/v1/document/feedback:
+    post:
+      consumes:
+      - application/json
+      description: 读者对一篇已发布文档提交意见（内容有误、看不懂等）。知识库开启“文档反馈”且读者能打开这篇文档时才接受；每位读者每分钟最多 10
+        次，需要人机验证。内容按纯文本保存，不支持图片。
+      parameters:
+      - description: kb id
+        in: header
+        name: X-KB-ID
+        required: true
+        type: string
+      - description: feedback
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.ShareDocumentFeedbackReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      summary: 提交文档反馈
+      tags:
+      - share_document_feedback
   /share/v1/app/web/info:
     get:
       consumes:

@@ -353,7 +353,7 @@ func (env *accessEnv) seed() {
 	kbIDs := []string{env.k1.ID, env.k2.ID, env.k0.ID}
 	t.Cleanup(func() {
 		for _, m := range []any{&domain.Node{}, &domain.NodeRelease{}, &domain.KBRelease{}, &domain.KBReleaseNodeRelease{},
-			&domain.Nav{}, &domain.NavRelease{}, &domain.App{}, &domain.Auth{}, &domain.AuthGroup{}, &domain.Comment{},
+			&domain.Nav{}, &domain.NavRelease{}, &domain.App{}, &domain.Auth{}, &domain.AuthGroup{}, &domain.Comment{}, &domain.DocumentFeedback{},
 			&domain.Conversation{}, &domain.ConversationMessage{}} {
 			db.Where("kb_id IN ?", kbIDs).Delete(m)
 		}
@@ -565,6 +565,7 @@ func (env *accessEnv) wire() {
 	NewShareNodeHandler(base, e, nodeUC, logger)
 	NewShareNavHandler(base, e, usecase.NewNavUsecase(navRepo, nodeRepo, nil, kbRepo, env.rag, logger), logger)
 	NewShareCommentHandler(e, base, logger, usecase.NewCommentUsecase(pgrepo.NewCommentRepository(db, logger), logger, nodeRepo, ipRepo, authRepo, access), env.appUC)
+	NewShareDocFeedbackHandler(e, base, logger, usecase.NewDocumentFeedbackUsecase(pgrepo.NewDocumentFeedbackRepository(db, logger), nodeRepo, authRepo, ipRepo, access, logger), env.appUC, rdb)
 	NewShareConversationHandler(base, e, env.convUC, logger)
 	NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg)
 	NewShareWechatHandler(e, base, logger, env.appUC, env.convUC, nil, nil, nil)

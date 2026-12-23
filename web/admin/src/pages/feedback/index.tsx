@@ -3,7 +3,9 @@ import Card from '@/components/Card';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { useState } from 'react';
+import { isFeatureImplemented } from '@/constant/version';
 import Comments from './Comments';
+import DocumentFeedback from './DocumentFeedback';
 import Evaluate from './Evaluate';
 import { Stack, Select, MenuItem } from '@mui/material';
 import { CusTabs } from '@ctzhian/ui';
@@ -13,7 +15,6 @@ const Feedback = () => {
   const { tab: tabParam } = useParams();
   const [tab, setTab] = useState(tabParam || 'evaluate');
   const [commentStatus, setCommentStatus] = useState(99);
-  const [showCommentsFilter, setShowCommentsFilter] = useState(false);
 
   return (
     <Card>
@@ -38,9 +39,12 @@ const Feedback = () => {
           list={[
             { label: 'AI 问答评价', value: 'evaluate' },
             { label: '文档评论', value: 'comments' },
+            ...(isFeatureImplemented('documentFeedback')
+              ? [{ label: '文档反馈', value: 'doc-feedback' }]
+              : []),
           ]}
         />
-        {showCommentsFilter && (
+        {tab === 'comments' && isFeatureImplemented('commentAudit') && (
           <Select
             value={commentStatus}
             sx={{ width: 120 }}
@@ -55,13 +59,11 @@ const Feedback = () => {
           </Select>
         )}
       </Stack>
-      {tab === 'comments' && (
-        <Comments
-          commentStatus={commentStatus}
-          setShowCommentsFilter={setShowCommentsFilter}
-        />
-      )}
+      {tab === 'comments' && <Comments commentStatus={commentStatus} />}
       {tab === 'evaluate' && <Evaluate />}
+      {tab === 'doc-feedback' && isFeatureImplemented('documentFeedback') && (
+        <DocumentFeedback />
+      )}
     </Card>
   );
 };

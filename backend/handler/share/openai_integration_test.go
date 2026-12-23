@@ -463,6 +463,8 @@ func TestIntegrationOpenAIThinking(t *testing.T) {
 		{"own field", "DeepSeek", "Step one\ntwo", fields},
 		{"end tag in the thinking", "DeepSeek", "Step one", []string{`{"reasoning_content":"tag </think> SECRET-THOUGHT"}`, `{"content":"Step one"}`}},
 		{"thinking and text in one piece", "DeepSeek", "Step one", []string{`{"reasoning_content":"SECRET-THOUGHT","content":"Step"}`, `{"content":" one"}`}},
+		{"in tags after its own field", "DeepSeek", "Step one", []string{`{"reasoning_content":"SECRET-THOUGHT"}`, `{"content":"\n<think>SECRET-"}`, `{"content":"THOUGHT</think>\nStep"}`, `{"content":" one"}`}},
+		{"in tags and its own field in one piece", "DeepSeek", "Step one", []string{`{"reasoning_content":"SECRET-THOUGHT","content":"<think>SECRET-THOUGHT</think>Step one"}`}},
 		{"thinking again after text", "DeepSeek", "Step one", []string{`{"reasoning_content":"SECRET-THOUGHT"}`, `{"content":"Step"}`, `{"reasoning_content":"SECRET-THOUGHT"}`, `{"content":" one"}`}},
 		{"tags", "OpenAI", "Step one\ntwo", []string{`{"content":"\n"}`, `{"content":"<think>"}`, `{"content":"SECRET-THOUGHT"}`, `{"content":"</think>"}`,
 			`{"content":"\n\n"}`, `{"content":"Step "}`, `{"content":"one\n"}`, `{"content":"two"}`}},

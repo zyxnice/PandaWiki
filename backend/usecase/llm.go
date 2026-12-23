@@ -507,22 +507,23 @@ type thinkingStreamFilter struct {
 type thinkingState int
 
 const (
-	thinkingUndecided thinkingState = iota // nothing but the beginning of <think>
+	// no answer yet: nothing but white space, or the beginning of <think>,
+	// since the start or the last thinking
+	thinkingUndecided thinkingState = iota
 	thinkingInside
-	thinkingEnded // only white space since </think>
-	thinkingNone  // the answer itself
+	thinkingNone // the answer itself
 )
 
 func newThinkingStreamFilter() *thinkingStreamFilter {
 	return &thinkingStreamFilter{}
 }
 
-// ThinkingApart: the provider returned thinking apart from the text, so the
-// text does not start with it.
+// ThinkingApart: the provider returned thinking apart from the text. The
+// text may still start with more of it, in tags.
 func (f *thinkingStreamFilter) ThinkingApart() {
 	f.thought = true
 	if f.state == thinkingUndecided {
-		f.state = thinkingEnded
+		f.held = strings.TrimLeftFunc(f.held, unicode.IsSpace)
 	}
 }
 
@@ -530,8 +531,20 @@ func (f *thinkingStreamFilter) ThinkingApart() {
 func (f *thinkingStreamFilter) Append(chunk string) string {
 	const open, end = "<think>", "</think>"
 	f.held += chunk
-	if f.state == thinkingUndecided {
+	for f.state != thinkingNone {
+		if f.state == thinkingInside {
+			i := strings.Index(f.held, end)
+			if i < 0 {
+				// from here on only the beginning of the end tag matters
+				f.held = f.held[max(0, len(f.held)-len(end)+1):]
+				return ""
+			}
+			f.held, f.state = f.held[i+len(end):], thinkingUndecided
+		}
 		s := strings.TrimLeftFunc(f.held, unicode.IsSpace)
+		if f.thought {
+			f.held = s // the white space only set the thinking apart
+		}
 		switch {
 		case strings.HasPrefix(s, open):
 			f.held, f.state, f.thought = s[len(open):], thinkingInside, true
@@ -540,21 +553,6 @@ func (f *thinkingStreamFilter) Append(chunk string) string {
 		default:
 			f.state = thinkingNone
 		}
-	}
-	if f.state == thinkingInside {
-		i := strings.Index(f.held, end)
-		if i < 0 {
-			// from here on only the beginning of the end tag matters
-			f.held = f.held[max(0, len(f.held)-len(end)+1):]
-			return ""
-		}
-		f.held, f.state = f.held[i+len(end):], thinkingEnded
-	}
-	if f.state == thinkingEnded {
-		if f.held = strings.TrimLeftFunc(f.held, unicode.IsSpace); f.held == "" {
-			return ""
-		}
-		f.state = thinkingNone
 	}
 	return f.take()
 }

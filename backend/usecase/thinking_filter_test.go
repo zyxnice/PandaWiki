@@ -10,6 +10,8 @@ func TestThinkingStreamFilter(t *testing.T) {
 		"\n <think>\nsecret < </thin </think>\n\n答案": "答案",
 		"<think></think>答案":                          "答案",
 		"<think>secret":                              "", // cut off while thinking
+		"<think>a</think>\n<think>b</think>\n答案":     "答案",
+		"<think>a</think> <th":                       "<th",
 		"<think>secret</think>\n":                    "",
 		"":                                           "",
 		" \n答案":                                      " \n答案",

@@ -1357,6 +1357,137 @@
                 }
             }
         },
+        "/api/v1/file/access": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "知识库附件（/static-file/）的访问控制模式、历史内容补录进度，以及近 7 天被拦截（强制）或本来会被拦截（观察）的次数和原因。需要文档管理权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "file"
+                ],
+                "summary": "附件访问控制设置",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "知识库 ID",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.FileAccessResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "off 关闭（有链接即可打开），observe 观察（照常放行，只统计本来会被拦截的次数和原因），enforce 强制（只有能打开引用文档的人才能打开附件）。立即生效，可随时切回。历史内容补录完成前不能切到 enforce；附件不经本服务转发时只能是 off。需要完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "file"
+                ],
+                "summary": "切换附件访问控制模式",
+                "parameters": [
+                    {
+                        "description": "模式",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.UpdateFileAccessReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/file/session": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "后台页面里的图片请求带不了请求头里的令牌：签发只用于 /static-file/ 的短时 cookie（HttpOnly、Secure、SameSite=Strict，10 分钟）。后台打开期间定时调用续期，同一次登录得到同一个 cookie。不接受 API Token。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "file"
+                ],
+                "summary": "签发附件 cookie",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "退出登录时调用：本次登录的附件 cookie 立即失效。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "file"
+                ],
+                "summary": "作废附件 cookie",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/file/upload": {
             "post": {
                 "description": "Upload File",
@@ -8017,6 +8148,117 @@
                 }
             }
         },
+        "domain.FileAccessMode": {
+            "type": "string",
+            "enum": [
+                "off",
+                "observe",
+                "enforce"
+            ],
+            "x-enum-varnames": [
+                "FileAccessOff",
+                "FileAccessObserve",
+                "FileAccessEnforce"
+            ]
+        },
+        "domain.FileAccessResp": {
+            "type": "object",
+            "properties": {
+                "backfill": {
+                    "$ref": "#/definitions/domain.FileBackfill"
+                },
+                "denied": {
+                    "description": "Denied counts, for the last FileAccessDays days, the requests that\nwere refused (enforce) or would have been (observe), by reason.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.FileDenyCount"
+                    }
+                },
+                "mode": {
+                    "$ref": "#/definitions/domain.FileAccessMode"
+                },
+                "supported": {
+                    "description": "Supported: files are served by this service. false when the reverse\nproxy reads object storage directly (bundled public-read MinIO); only\noff is possible then.",
+                    "type": "boolean"
+                },
+                "unusable": {
+                    "description": "Unusable lists documents whose draft or published version links to\nfiles the knowledge base may not use (at most 20): enforcing hides\nthose files from their readers.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.FileUnusableNode"
+                    }
+                }
+            }
+        },
+        "domain.FileBackfill": {
+            "type": "object",
+            "properties": {
+                "done": {
+                    "description": "Done: everything existing at the first start is registered.",
+                    "type": "boolean"
+                },
+                "finished_at": {
+                    "description": "FinishedAt is when the first full pass ended (null while running).",
+                    "type": "string"
+                },
+                "phase": {
+                    "description": "Phase is what is being read now, \"\" before the start and when done.",
+                    "type": "string"
+                },
+                "scanned": {
+                    "description": "Scanned is how many rows have been read so far.",
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.FileDenyCount": {
+            "type": "object",
+            "properties": {
+                "observed": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "$ref": "#/definitions/domain.FileDenyReason"
+                },
+                "refused": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.FileDenyReason": {
+            "type": "string",
+            "enum": [
+                "unregistered",
+                "other_kb",
+                "unpublished",
+                "no_permission",
+                "signed_out",
+                "no_site"
+            ],
+            "x-enum-varnames": [
+                "FileDenyUnregistered",
+                "FileDenyOtherKB",
+                "FileDenyUnpublished",
+                "FileDenyNoPermission",
+                "FileDenySignedOut",
+                "FileDenyNoSite"
+            ]
+        },
+        "domain.FileUnusableNode": {
+            "type": "object",
+            "properties": {
+                "files": {
+                    "description": "Files is the number of such files.",
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.FooterSettings": {
             "type": "object",
             "properties": {
@@ -9941,6 +10183,31 @@
                 },
                 "settings": {
                     "$ref": "#/definitions/domain.AppSettings"
+                }
+            }
+        },
+        "domain.UpdateFileAccessReq": {
+            "type": "object",
+            "required": [
+                "kb_id",
+                "mode"
+            ],
+            "properties": {
+                "kb_id": {
+                    "type": "string"
+                },
+                "mode": {
+                    "description": "off, observe or enforce. enforce is refused until the files of\nexisting content are registered (FileAccessResp.Backfill.Done).",
+                    "enum": [
+                        "off",
+                        "observe",
+                        "enforce"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.FileAccessMode"
+                        }
+                    ]
                 }
             }
         },

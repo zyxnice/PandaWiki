@@ -47,6 +47,8 @@ type BaseEditionLimitation struct {
 //     control may save them (PUT /api/v1/app), and only known values.
 //   - AllowCommentAudit: comments wait for approval when the knowledge base
 //     turns moderation on; readers only see approved ones.
+//   - AllowNodeStats: the page views shown on a document in the web app, once
+//     turned on in the app settings (counted by this repository).
 var baseEditionLimitationDefault = BaseEditionLimitation{
 	MaxKb:               math.MaxInt,
 	MaxAdmin:            math.MaxInt64,
@@ -55,6 +57,7 @@ var baseEditionLimitationDefault = BaseEditionLimitation{
 	AllowCommentAudit:   true,
 	AllowWatermark:      true,
 	AllowCopyProtection: true,
+	AllowNodeStats:      true,
 }
 
 func GetBaseEditionLimitation(c context.Context) BaseEditionLimitation {

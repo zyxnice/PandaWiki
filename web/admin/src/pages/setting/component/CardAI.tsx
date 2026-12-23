@@ -1,7 +1,7 @@
 import { getApiProV1Prompt, putApiProV1Prompt } from '@/request/pro/Prompt';
 import { DomainKnowledgeBaseDetail } from '@/request/types';
 import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
-import { useAppSelector } from '@/store';
+import { useFeatureValueSupported } from '@/hooks';
 import { message, Modal } from '@ctzhian/ui';
 import VersionMask from '@/components/VersionMask';
 import {
@@ -12,10 +12,10 @@ import {
   TextField,
   styled,
 } from '@mui/material';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { FormItem, SettingCardItem } from './Common';
-import { DomainUpdatePromptReq } from '@/request/pro/types';
+import { DomainPrompt } from '@/request/pro/types';
 
 interface CardAIProps {
   kb: DomainKnowledgeBaseDetail;
@@ -25,13 +25,33 @@ const StyledRadioLabel = styled(Box)(({ theme }) => ({
   width: 100,
 }));
 
+const StyledNote = styled('div')(({ theme }) => ({
+  fontSize: 12,
+  lineHeight: '20px',
+  color: theme.palette.text.tertiary,
+}));
+
+/** The form values of a prompt setting as the backend returned it. */
+const formValues = (res: DomainPrompt) => ({
+  content: res.content || '',
+  summary_content: res.summary_content || '',
+  enable_preset: res.enable_preset ?? false,
+  enable_preset_auto_language: res.enable_preset_auto_language ?? true,
+  enable_preset_general_info: res.enable_preset_general_info ?? true,
+  enable_preset_reference: res.enable_preset_reference ?? true,
+});
+
 const CardAI = ({ kb }: CardAIProps) => {
   const [isEdit, setIsEdit] = useState(false);
-  const { license } = useAppSelector(state => state.config);
+  // implemented by this repository (IMPLEMENTED_FEATURES), not tied to the
+  // license edition
+  const enabled = useFeatureValueSupported('customAIPrompt');
+  // the stored setting; saving replaces all of it, so nothing is saved
+  // before it was read
+  const [saved, setSaved] = useState<ReturnType<typeof formValues>>();
 
-  const { control, handleSubmit, setValue, getValues, watch } = useForm({
+  const { control, handleSubmit, setValue, reset, watch } = useForm({
     defaultValues: {
-      interval: 0,
       content: '',
       summary_content: '',
       enable_preset: false,
@@ -44,75 +64,47 @@ const CardAI = ({ kb }: CardAIProps) => {
   const enable_preset = watch('enable_preset');
 
   const onSubmit = handleSubmit(async data => {
-    await putApiProV1Prompt({
-      kb_id: kb.id!,
-      content: data.content,
-      summary_content: data.summary_content,
-      enable_preset: data.enable_preset,
-      enable_preset_auto_language: data.enable_preset_auto_language,
-      enable_preset_general_info: data.enable_preset_general_info,
-      enable_preset_reference: data.enable_preset_reference,
-    });
-
+    if (!saved) return;
+    const res = await putApiProV1Prompt({ kb_id: kb.id!, ...data });
+    // an emptied prompt comes back as the default one
+    const values = formValues(res);
+    reset(values);
+    setSaved(values);
     message.success('保存成功');
     setIsEdit(false);
   });
 
-  const isPro = useMemo(() => {
-    return PROFESSION_VERSION_PERMISSION.includes(license.edition!);
-  }, [license]);
-
   useEffect(() => {
-    if (!kb.id || !PROFESSION_VERSION_PERMISSION.includes(license.edition!))
-      return;
-    getApiProV1Prompt({ kb_id: kb.id! }).then(res => {
-      setValue('content', res.content || '');
-      setValue('summary_content', res.summary_content || '');
-      setValue('enable_preset', res.enable_preset ?? false);
-      setValue(
-        'enable_preset_auto_language',
-        res.enable_preset_auto_language ?? true,
-      );
-      setValue(
-        'enable_preset_general_info',
-        res.enable_preset_general_info ?? true,
-      );
-      setValue('enable_preset_reference', res.enable_preset_reference ?? true);
-    });
-  }, [kb, isPro]);
+    if (!kb.id || !enabled) return;
+    let stale = false; // another knowledge base was opened meanwhile
+    setSaved(undefined);
+    setIsEdit(false);
+    getApiProV1Prompt({ kb_id: kb.id! })
+      .then(res => {
+        if (stale) return;
+        const values = formValues(res);
+        reset(values);
+        setSaved(values);
+      })
+      .catch(() => {}); // the request client showed why
+    return () => {
+      stale = true;
+    };
+  }, [kb.id, enabled]);
 
   const onResetPrompt = (type: 'content' | 'summary_content' = 'content') => {
     Modal.confirm({
       title: '提示',
       content: `确定要重置为默认${type === 'content' ? '智能问答' : '智能摘要'}提示词吗？`,
       onOk: () => {
-        let params: DomainUpdatePromptReq = {
-          kb_id: kb.id!,
-          content: '',
-          summary_content: getValues('summary_content'),
-          enable_preset: getValues('enable_preset'),
-          enable_preset_auto_language: getValues('enable_preset_auto_language'),
-          enable_preset_general_info: getValues('enable_preset_general_info'),
-          enable_preset_reference: getValues('enable_preset_reference'),
-        };
-        if (type === 'summary_content') {
-          params = {
-            kb_id: kb.id!,
-            summary_content: '',
-            content: getValues('content'),
-            enable_preset: getValues('enable_preset'),
-            enable_preset_auto_language: getValues(
-              'enable_preset_auto_language',
-            ),
-            enable_preset_general_info: getValues('enable_preset_general_info'),
-            enable_preset_reference: getValues('enable_preset_reference'),
-          };
-        }
-        putApiProV1Prompt(params).then(() => {
-          getApiProV1Prompt({ kb_id: kb.id! }).then(res => {
-            setValue(type, res[type] || '');
-            message.success('重置成功');
-          });
+        if (!saved) return;
+        // only this prompt: changes of the others that are not saved yet
+        // stay in the form and are not saved along with it
+        putApiProV1Prompt({ kb_id: kb.id!, ...saved, [type]: '' }).then(res => {
+          const values = formValues(res);
+          setValue(type, values[type]);
+          setSaved(values);
+          message.success('重置成功');
         });
       },
     });
@@ -127,7 +119,9 @@ const CardAI = ({ kb }: CardAIProps) => {
       }}
     >
       <SettingCardItem title='智能问答' isEdit={isEdit} onSubmit={onSubmit}>
-        <VersionMask permission={PROFESSION_VERSION_PERMISSION}>
+        <VersionMask
+          permission={enabled ? undefined : PROFESSION_VERSION_PERMISSION}
+        >
           <FormItem label='智能问答提示词'>
             <Controller
               control={control}
@@ -181,7 +175,7 @@ const CardAI = ({ kb }: CardAIProps) => {
                   <TextField
                     {...field}
                     fullWidth
-                    disabled={!isPro}
+                    disabled={!saved}
                     multiline
                     rows={20}
                     placeholder='智能问答提示词'
@@ -192,6 +186,13 @@ const CardAI = ({ kb }: CardAIProps) => {
                   />
                 )}
               />
+              <StyledNote sx={{ mt: 1 }}>
+                访客的问题、检索到的文档和当天日期会自动附在提示词后面发给
+                AI，提示词里不用再写。需要在提示词中间引用时可以用变量{' '}
+                {'{{.Question}}'}、{'{{.Documents}}'}、{'{{.CurrentDate}}'}
+                。要原样写出 {'{{'} 请写成 {'{{"{{"}}'}。最多 10000
+                个字，清空后保存即恢复默认；保存时会试着生成一次，写法有误会提示在第几行。
+              </StyledNote>
             </FormItem>
           ) : (
             <>
@@ -302,7 +303,7 @@ const CardAI = ({ kb }: CardAIProps) => {
                 <TextField
                   {...field}
                   fullWidth
-                  disabled={!isPro}
+                  disabled={!saved}
                   multiline
                   rows={5}
                   placeholder='智能摘要提示词'
@@ -313,6 +314,10 @@ const CardAI = ({ kb }: CardAIProps) => {
                 />
               )}
             />
+            <StyledNote sx={{ mt: 1 }}>
+              用于生成文档摘要，原样发给 AI，不支持变量。最多 5000
+              个字，清空后保存即恢复默认。
+            </StyledNote>
           </FormItem>
         </VersionMask>
 

@@ -14,6 +14,9 @@ var ErrPermissionDenied = errors.New("permission denied")
 
 var ErrInternalServerError = errors.New("internal server error")
 
+// ErrStatBusy: other statistics scans did not finish in time, try again.
+var ErrStatBusy = errors.New("statistics are busy")
+
 var ErrMaxNodeLimitReached = errors.New("max node limit reached")
 
 // ErrInvalidCredentials: unknown account or wrong password (a login

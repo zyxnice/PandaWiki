@@ -300,6 +300,12 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'adminPermissionControl',
   // 访客用户组（手工组的增删改、层级、成员）和文档、目录的访问权限
   'visitorPermissionControl',
+  // AI 问答的敏感词（提问和回答），不过滤搜索、评论和文档
+  'sensitiveContentFilter',
+  // 智能问答和智能摘要的提示词
+  'customAIPrompt',
+  // 近 7、30、90 天的统计和文档浏览量
+  'trafficAnalysis',
   // 我的 MCP 密钥（后端总开关 MCP_ENABLED 关闭时入口仍会隐藏）
   'mcpToken',
   // 文档评论审核：开关、待审状态、通过和拒绝
@@ -330,7 +336,7 @@ export const isFeatureImplemented = (
 
 /**
  * 获取功能特性值。本仓库已实现的功能（IMPLEMENTED_FEATURES）在任何版本都视为
- * “支持”。
+ * “支持”；分基础、高级两档的视为“高级配置”。
  */
 export function getFeatureValue<K extends keyof VersionInfo['features']>(
   edition: ConstsLicenseEdition,
@@ -342,6 +348,9 @@ export function getFeatureValue<K extends keyof VersionInfo['features']>(
   ).features[key];
   if (isFeatureImplemented(key) && value === FeatureStatus.NOT_SUPPORTED) {
     return FeatureStatus.SUPPORTED as VersionInfo['features'][K];
+  }
+  if (isFeatureImplemented(key) && value === FeatureStatus.BASIC) {
+    return FeatureStatus.ADVANCED as VersionInfo['features'][K];
   }
   return value;
 }

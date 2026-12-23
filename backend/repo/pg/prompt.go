@@ -26,47 +26,54 @@ func NewPromptRepo(db *pg.DB, logger *log.Logger) *PromptRepo {
 	}
 }
 
-func (r *PromptRepo) GetPromptContent(ctx context.Context, kbID string) (string, error) {
+// GetPrompt returns the saved prompt setting; without one, or when the
+// stored value cannot be read as one, the default setting (no custom text).
+func (r *PromptRepo) GetPrompt(ctx context.Context, kbID string) (*domain.Prompt, error) {
 	var setting domain.Setting
-	var prompt domain.Prompt
+	prompt := domain.DefaultPromptSetting()
 	err := r.db.WithContext(ctx).Table("settings").
 		Where(map[string]any{"kb_id": kbID, "key": domain.SettingKeySystemPrompt}).
 		First(&setting).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", nil
+			return &prompt, nil
 		}
-		return "", err
+		return nil, err
 	}
-
 	if err := json.Unmarshal(setting.Value, &prompt); err != nil {
+		r.logger.Error("stored prompt setting is unreadable, using the default prompts", log.String("kb_id", kbID), log.Error(err))
+		prompt = domain.DefaultPromptSetting()
+	}
+	return &prompt, nil
+}
+
+// SavePrompt replaces the prompt setting of kbID.
+func (r *PromptRepo) SavePrompt(ctx context.Context, kbID string, prompt *domain.Prompt) error {
+	return saveSetting(ctx, r.db, kbID, domain.SettingKeySystemPrompt, prompt)
+}
+
+// GetPromptContent returns the custom question answering prompt, or the one
+// put together from the switches; "" when the default applies.
+func (r *PromptRepo) GetPromptContent(ctx context.Context, kbID string) (string, error) {
+	prompt, err := r.GetPrompt(ctx, kbID)
+	if err != nil {
 		return "", err
 	}
-
 	if prompt.EnablePreset {
-		return r.buildPresetPrompt(prompt), nil
+		return r.buildPresetPrompt(*prompt), nil
 	}
-
 	return prompt.Content, nil
 }
 
+// GetSummaryPrompt returns the summary prompt, the default when there is no
+// custom one. It is sent to the model as it is, not parsed as a template.
 func (r *PromptRepo) GetSummaryPrompt(ctx context.Context, kbID string) (string, error) {
-	var setting domain.Setting
-	var prompt domain.Prompt
-	err := r.db.WithContext(ctx).Table("settings").
-		Where(map[string]any{"kb_id": kbID, "key": domain.SettingKeySystemPrompt}).
-		First(&setting).Error
+	prompt, err := r.GetPrompt(ctx, kbID)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return domain.SystemDefaultSummaryPrompt, nil
-		}
-		return "", err
-	}
-	if err := json.Unmarshal(setting.Value, &prompt); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(prompt.SummaryContent) == "" {
-		prompt.SummaryContent = domain.SystemDefaultSummaryPrompt
+		return domain.SystemDefaultSummaryPrompt, nil
 	}
 	return prompt.SummaryContent, nil
 }

@@ -44,6 +44,8 @@ type NodeUsecase struct {
 	rAGService   rag.RAGService
 	modelUsecase *ModelUsecase
 	fallback     ragFallback
+	views        statShare[int64] // see pageViews
+	viewSlots    chan struct{}
 }
 
 func NewNodeUsecase(
@@ -78,6 +80,7 @@ func NewNodeUsecase(
 		s3Client:     s3Client,
 		modelUsecase: modelUsecase,
 		fallback:     ragFallback{nodeRepo: nodeRepo, kbRepo: kbRepo, rag: ragService, logger: logger.WithModule("usecase.node")},
+		viewSlots:    make(chan struct{}, nodeViewSlots),
 	}
 }
 
@@ -129,11 +132,7 @@ func (u *NodeUsecase) GetNodeByKBID(ctx context.Context, id, kbId, format string
 		node.PublisherAccount = nodeRelease.PublisherAccount
 	}
 
-	nodeStat, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, node.ID)
-	if err != nil {
-		return nil, err
-	}
-	node.PV = nodeStat.PV
+	node.PV = u.pageViews(ctx, kbId, node.ID)
 	// of the stored draft, before any format conversion below
 	node.Version = domain.NodeDraftVersion(node.Name, node.Content, node.Meta.ContentType)
 
@@ -315,11 +314,7 @@ func (u *NodeUsecase) fillShareNodeDetail(ctx context.Context, kbID, nodeId, for
 		}
 
 		if webApp.Settings.StatsSetting.PVEnable {
-			nodeStat, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, nodeId)
-			if err != nil {
-				return err
-			}
-			node.PV = nodeStat.PV
+			node.PV = u.pageViews(ctx, kbID, nodeId)
 		}
 	}
 
@@ -333,6 +328,29 @@ func (u *NodeUsecase) fillShareNodeDetail(ctx context.Context, kbID, nodeId, for
 		}
 	}
 	return nil
+}
+
+const (
+	nodeViewsAge  = time.Minute
+	nodeViewSlots = 2 // documents counted at the same time in this process
+)
+
+// pageViews returns the page views of a document of kbID. Counting reads
+// today's visits of the document, so a popular one is not counted every
+// time it is opened: its readers share one count, up to nodeViewsAge old.
+// The document opens without the number when it cannot be counted.
+func (u *NodeUsecase) pageViews(ctx context.Context, kbID, nodeID string) int64 {
+	views, err := u.views.get(ctx, u.viewSlots, kbID+"/"+nodeID, nodeViewsAge, func(ctx context.Context) (int64, error) {
+		stats, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, kbID, nodeID)
+		if err != nil {
+			return 0, err
+		}
+		return stats.PV, nil
+	})
+	if err != nil {
+		u.logger.Error("count page views failed", log.Error(err), log.String("node_id", nodeID))
+	}
+	return views
 }
 
 func (u *NodeUsecase) MoveNode(ctx context.Context, req *domain.MoveNodeReq) error {

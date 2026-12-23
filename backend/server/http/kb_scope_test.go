@@ -97,6 +97,7 @@ var kbRoutes = map[string]kbRoute{
 	"GET /api/v1/stat/hot_pages":                 {req: func() any { return &statv1.StatHotPagesReq{} }},
 	"GET /api/v1/stat/referer_hosts":             {req: func() any { return &statv1.StatRefererHostsReq{} }},
 	"GET /api/v1/stat/browsers":                  {req: func() any { return &statv1.StatBrowsersReq{} }},
+	"GET /api/v1/stat/trend":                     {req: func() any { return &statv1.StatTrendReq{} }},
 	"GET /api/v1/node/list":                      {req: func() any { return &domain.GetNodeListReq{} }},
 	"GET /api/v1/node/list/group/nav":            {req: func() any { return &nodev1.NodeListGroupNavReq{} }},
 	"GET /api/v1/node/stats":                     {req: func() any { return &nodev1.NodeStatsReq{} }},
@@ -136,6 +137,10 @@ var kbRoutes = map[string]kbRoute{
 	"POST /api/pro/v1/comment_moderate":          {req: func() any { return &domain.CommentModerateListReq{} }},
 	"GET /api/pro/v1/document/list":              {req: func() any { return &domain.DocumentFeedbackListReq{} }},
 	"DELETE /api/pro/v1/document/feedback":       {req: func() any { return &domain.DocumentFeedbackDeleteReq{} }},
+	"GET /api/pro/v1/block":                      {req: func() any { return &domain.BlockWordsReq{} }},
+	"POST /api/pro/v1/block":                     {req: func() any { return &domain.SaveBlockWordsReq{} }},
+	"GET /api/pro/v1/prompt":                     {req: func() any { return &domain.GetPromptReq{} }},
+	"PUT /api/pro/v1/prompt":                     {req: func() any { return &domain.UpdatePromptReq{} }},
 }
 
 // recordingAuth stands in for the auth middleware: the knowledge base check
@@ -188,6 +193,7 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewMCPTokenHandler(e, base, logger, auth, nil)
 	v1.NewAuthGroupHandler(e, base, logger, auth, nil)
 	v1.NewDocFeedbackHandler(e, base, logger, auth, nil)
+	v1.NewQASettingHandler(e, base, logger, auth, nil)
 }
 
 // kbField is the name the handler reads the knowledge base id under, from

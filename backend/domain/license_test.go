@@ -30,7 +30,7 @@ func TestBaseEditionLimitationDefaultHasNoQuantityCaps(t *testing.T) {
 func TestBaseEditionLimitationDefaultKeepsFeatureSwitches(t *testing.T) {
 	l := GetBaseEditionLimitation(context.Background())
 	want := BaseEditionLimitation{MaxKb: math.MaxInt, MaxNode: math.MaxInt, MaxAdmin: math.MaxInt64,
-		AllowAdminPerm: true, AllowCommentAudit: true, AllowWatermark: true, AllowCopyProtection: true}
+		AllowAdminPerm: true, AllowCommentAudit: true, AllowWatermark: true, AllowCopyProtection: true, AllowNodeStats: true}
 	if l != want {
 		t.Fatalf("unexpected default limitation %+v", l)
 	}

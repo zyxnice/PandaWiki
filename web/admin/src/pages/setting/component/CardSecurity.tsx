@@ -7,6 +7,12 @@ import {
   DomainKnowledgeBaseDetail,
 } from '@/request/types';
 import { useAppSelector } from '@/store';
+import {
+  addBlockWords,
+  blockWordsProblem,
+  MAX_BLOCK_WORDS,
+  MAX_BLOCK_WORD_LENGTH,
+} from '@/utils/blockWords';
 import { message } from '@ctzhian/ui';
 import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
 import { useFeatureValueSupported } from '@/hooks';
@@ -175,11 +181,16 @@ const WatermarkForm = ({
 };
 
 const KeywordsForm = ({ kb }: { kb: DomainKnowledgeBaseDetail }) => {
-  const { license } = useAppSelector(state => state.config);
+  // implemented by this repository (IMPLEMENTED_FEATURES), not tied to the
+  // license edition
+  const enabled = useFeatureValueSupported('sensitiveContentFilter');
   const [questionInputValue, setQuestionInputValue] = useState('');
   const [isEdit, setIsEdit] = useState(false);
+  // the stored list was read: saving replaces it, so it is not editable
+  // before that
+  const [loaded, setLoaded] = useState(false);
 
-  const { control, handleSubmit, setValue } = useForm({
+  const { control, handleSubmit, setValue, watch } = useForm({
     defaultValues: {
       interval: 0,
       content: '',
@@ -187,7 +198,15 @@ const KeywordsForm = ({ kb }: { kb: DomainKnowledgeBaseDetail }) => {
     },
   });
 
+  const words = watch('block_words');
+
   const onSubmit = handleSubmit(async data => {
+    if (!loaded) return;
+    const problem = blockWordsProblem(data.block_words);
+    if (problem) {
+      message.error(problem);
+      return;
+    }
     await postApiProV1Block({
       kb_id: kb.id!,
       block_words: data.block_words,
@@ -198,18 +217,28 @@ const KeywordsForm = ({ kb }: { kb: DomainKnowledgeBaseDetail }) => {
   });
 
   useEffect(() => {
-    if (!kb.id || !BUSINESS_VERSION_PERMISSION.includes(license.edition!))
-      return;
-    getApiProV1Block({ kb_id: kb.id! }).then(res => {
-      setValue('block_words', res.words || []);
-    });
-  }, [kb, license.edition]);
+    if (!kb.id || !enabled) return;
+    let stale = false; // another knowledge base was opened meanwhile
+    setLoaded(false);
+    setIsEdit(false);
+    setValue('block_words', []);
+    getApiProV1Block({ kb_id: kb.id! })
+      .then(res => {
+        if (stale) return;
+        setValue('block_words', res.words || []);
+        setLoaded(true);
+      })
+      .catch(() => {}); // the request client showed why
+    return () => {
+      stale = true;
+    };
+  }, [kb.id, enabled]);
 
   return (
     <SettingCardItem title='内容合规' isEdit={isEdit} onSubmit={onSubmit}>
       <FormItem
         vertical
-        permission={BUSINESS_VERSION_PERMISSION}
+        permission={enabled ? undefined : BUSINESS_VERSION_PERMISSION}
         label='屏蔽 AI 问答中的关键字'
       >
         <Controller
@@ -220,6 +249,7 @@ const KeywordsForm = ({ kb }: { kb: DomainKnowledgeBaseDetail }) => {
               {...field}
               multiple
               freeSolo
+              disabled={!loaded}
               inputValue={questionInputValue}
               options={[]}
               fullWidth
@@ -229,14 +259,23 @@ const KeywordsForm = ({ kb }: { kb: DomainKnowledgeBaseDetail }) => {
               onChange={(_, newValue) => {
                 setIsEdit(true);
 
-                const newValues = [...new Set(newValue as string[])];
-                field.onChange(newValues);
+                field.onChange(
+                  addBlockWords([], (newValue as string[]).join('\n')),
+                );
               }}
               renderInput={params => (
                 <TextField
                   {...params}
-                  placeholder='屏蔽 AI 问答中的关键字，可输入多个，回车确认'
+                  placeholder='屏蔽 AI 问答中的关键字，可输入多个，回车确认；粘贴多行时一行一个'
                   variant='outlined'
+                  onPaste={e => {
+                    const text = e.clipboardData.getData('text');
+                    if (!/[\r\n]/.test(text.trim())) return;
+                    // the input has a single line and would join the words
+                    e.preventDefault();
+                    setIsEdit(true);
+                    field.onChange(addBlockWords(field.value, text));
+                  }}
                   onBlur={() => {
                     // 失去焦点时自动添加当前输入的值
                     const trimmedValue = questionInputValue.trim();
@@ -252,6 +291,16 @@ const KeywordsForm = ({ kb }: { kb: DomainKnowledgeBaseDetail }) => {
           )}
         />
       </FormItem>
+      <StyledNote>
+        只作用于 AI 问答：提问包含这些词时不回答，也不会随后面的追问发给
+        AI；回答中出现时逐字替换为“🚫”。不过滤搜索、评论和文档内容。
+        按原文匹配，区分大小写和全角、半角，需要时请都加上。
+      </StyledNote>
+      <StyledNote>
+        现在有 {words.length} 个，最多 {MAX_BLOCK_WORDS} 个，每个最多{' '}
+        {MAX_BLOCK_WORD_LENGTH}{' '}
+        个字。保存后，新的提问立即按新的词表处理；词越短越容易误伤正常的回答。
+      </StyledNote>
     </SettingCardItem>
   );
 };

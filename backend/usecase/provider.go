@@ -42,4 +42,5 @@ var ProviderSet = wire.NewSet(
 	NewAuthGroupUsecase,
 	NewMCPDocUsecase,
 	NewDocumentFeedbackUsecase,
+	NewQASettingUsecase,
 )

@@ -37,6 +37,7 @@ const errors = () => toasts.filter(([t]) => t === 'error').map(([, m]) => m);
 let vite;
 let api;
 let request;
+let guard;
 
 before(async () => {
   await new Promise(resolve => backend.listen(0, '127.0.0.1', resolve));
@@ -70,9 +71,11 @@ before(async () => {
     ...(await load('/src/request/File.ts')),
     ...(await load('/src/request/App.ts')),
     ...(await load('/src/request/pro/AuthGroup.ts')),
+    ...(await load('/src/request/pro/ApiToken.ts')),
     ...(await load('/src/api/index.tsx')),
   };
   request = (await load('/src/request/httpClient.ts')).default;
+  guard = await load('/src/request/writeGuard.ts');
 });
 
 after(async () => {
@@ -177,6 +180,84 @@ test('the answer was given before: said so', async () => {
   assert.deepEqual(toasts, [
     ['info', '上次其实已经提交成功，这次没有重复创建'],
   ]);
+});
+
+test('a page that says it itself: no toast, and the same key', async () => {
+  const QUIET = { unknownOutcomeText: '', alreadyDoneText: '' };
+  const add = params => api.postApiV1NavAdd({ name: 'a', kb_id: 'k' }, params);
+  answer = n => {
+    if (n === 1) return DROP;
+    if (n === 2) return { status: 504, html: '<html>504</html>' };
+    if (n === 3)
+      return { status: 503, body: { success: false, message: '还在处理' } };
+    headers['Idempotency-Replayed'] = 'true';
+    return OK;
+  };
+  await lost(add(QUIET));
+  await lost(add({ unknownOutcomeText: '自己的说明' }));
+  assert.deepEqual(toasts, [['error', '自己的说明']]);
+  toasts.length = 0;
+  await lost(add(QUIET));
+  assert.deepEqual(errors(), ['还在处理'], 'what the backend says is shown');
+  toasts.length = 0;
+  await add(QUIET);
+  assert.deepEqual(toasts, []);
+  assert.equal(new Set(hits.map(h => h.key)).size, 1);
+  assert.equal(new Set(hits.map(h => h.body)).size, 1);
+});
+
+test('turned away on the way there: the first try may still have been carried out', async () => {
+  for (const status of [401, 403, 429]) {
+    hits = [];
+    const away = { status, body: { success: false, message: '稍后再试' } };
+    answer = n => [DROP, away, OK][n - 1];
+    await lost(addNav('a'));
+    await lost(addNav('a'));
+    await addNav('a');
+    assert.equal(new Set(hits.map(h => h.key)).size, 1, `${status}`);
+    // without a try before it nothing was carried out
+    hits = [];
+    answer = n => [away, OK][n - 1];
+    await lost(addNav('a'));
+    await addNav('a');
+    assert.notEqual(hits[0].key, hits[1].key, `${status}`);
+  }
+});
+
+test('whether a page may offer another try', async t => {
+  const { isRepeatable, repeatableUntil } = guard;
+  const load = () => api.getApiV1AppDetail({ kb_id: 'k', type: '1' });
+  const until = repeatableUntil('/api/v1/node');
+  assert.ok(isRepeatable(until));
+  assert.equal(repeatableUntil('/api/v1/node/action'), 0, 'not a new thing');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.timers.tick(51 * 60 * 1000);
+  assert.ok(!isRepeatable(until), 'the key is not kept that long');
+  t.mock.timers.reset();
+  // an older backend
+  headers = {};
+  await load();
+  assert.ok(!isRepeatable(until));
+  const never = repeatableUntil('/api/v1/node');
+  headers = { 'Idempotency-Supported': '1' };
+  await load();
+  assert.ok(isRepeatable(until));
+  assert.ok(!isRepeatable(never), 'that one was sent to the older backend');
+});
+
+test('a new API token is protected like the other things that are created', async () => {
+  answer = n => (n === 1 ? DROP : OK);
+  const create = () =>
+    api.postApiProV1TokenCreate({
+      kb_id: 'k',
+      name: 't',
+      permission: 'full_control',
+    });
+  await lost(create());
+  assert.deepEqual(errors(), [SAFE]);
+  await create();
+  assert.ok(hits[0].key);
+  assert.equal(hits[0].key, hits[1].key);
 });
 
 test('the browser itself sent the request again: nothing to tell', async () => {

@@ -1,6 +1,7 @@
 import { AppType, IconMap, ModelProvider } from '@/constant/enums';
 import {
   ConstsNodeRagInfoStatus,
+  DomainCreateNodeReq,
   DomainNodePermissions,
 } from '@/request/types';
 
@@ -207,15 +208,17 @@ export interface ITreeItem {
   permissions?: DomainNodePermissions;
   collapsed?: boolean;
   /**
-   * A new row after "保存": what was typed, and whether the server has not
+   * A new row after "保存": what was sent, and whether the server has not
    * answered yet (sending), said no (refused) or never answered (unknown: it
    * may exist). Kept with the tree, not in the drawn row: that one is drawn
    * anew when its folder is closed and opened or it was scrolled out of view.
    */
   creating?: {
     state: 'sending' | 'refused' | 'unknown';
-    name: string;
-    emoji?: string;
+    /** sent again as it is by "再试一次": only then the backend knows it */
+    request: DomainCreateNodeReq;
+    /** until when that does not create a second one (repeatableUntil) */
+    repeatable: number;
     /** the next list that is loaded replaces the row (checkSentRows) */
     checking?: boolean;
   };

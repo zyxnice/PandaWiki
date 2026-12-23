@@ -18,9 +18,15 @@ declare module 'axios' {
     silentErrorCodes?: number[];
     /**
      * Set by writeGuard: the toast when no answer says whether the write was
-     * carried out.
+     * carried out. A page that says so itself passes '' for none; a 5xx with
+     * a message of the backend is still shown (see isUnanswered).
      */
     unknownOutcomeText?: string;
+    /**
+     * Set by writeGuard for another try: the toast when the first one turns
+     * out to have been carried out. '' for none.
+     */
+    alreadyDoneText?: string;
   }
 }
 
@@ -87,17 +93,20 @@ export const businessErrorToastText = (
   return bodyMessage(body) || DEFAULT_ERROR_MESSAGE;
 };
 
+/**
+ * No answer, or only the page of a gateway in between (502, 504): there is no
+ * message of the backend to show.
+ */
+export const isUnanswered = (response?: ErrorResponse): boolean =>
+  !response?.status ||
+  (response.status >= 500 && !bodyMessage(response.data));
+
 /** Text for a non-2xx response or transport error; null means no toast. */
 export const errorToastText = (error: RequestError): string | null => {
   if (error.code === 'ERR_CANCELED') return null;
   const response = error.response;
-  // no answer, or only the page of a gateway in between (502, 504)
-  if (
-    error.config?.unknownOutcomeText &&
-    (!response ||
-      ((response.status || 0) >= 500 && !bodyMessage(response.data)))
-  )
-    return error.config.unknownOutcomeText;
+  const own = error.config?.unknownOutcomeText;
+  if (own !== undefined && isUnanswered(response)) return own || null;
   if (isRouteNotFound(response)) {
     if (error.config?.silentRouteNotFound) return null;
     if (isProPath(error.config?.url)) return NOT_IMPLEMENTED_MESSAGE;

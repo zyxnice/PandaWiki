@@ -5,9 +5,10 @@ import { ITreeItem } from '@/api';
 import DragTree from '@/components/Drag/DragTree';
 import DocAddByCustomText from '@/pages/document/component/DocAddByCustomText';
 import DocPageList from '@/pages/document/layout/DocPageList';
+import request from '@/request/httpClient';
 import { DomainNodeListItemResp } from '@/request/types';
 import store from '@/store';
-import { setKbId } from '@/store/slices/config';
+import { setKbId, setNavId } from '@/store/slices/config';
 import { theme } from '@/themes';
 import { ThemeProvider } from '@ctzhian/ui';
 import dayjs from 'dayjs';
@@ -35,8 +36,16 @@ window.open = url => {
   return null;
 };
 
-type Request = { method: string; url: string; name?: string };
+type Request = {
+  method: string;
+  url: string;
+  name?: string;
+  key?: string;
+  body?: string;
+};
 let requests: Request[] = [];
+/** of the answers: none of an api that does not recognise a second try */
+let replyHeaders = '';
 let waiting: ((status: number, body: unknown) => void)[] = [];
 /** answers all requests on their way */
 const answer = async (status: number, body: unknown) => {
@@ -67,13 +76,16 @@ class MockXHR extends EventTarget {
   open(method: string, url: string) {
     this.request = { method: method.toUpperCase(), url };
   }
-  setRequestHeader() {}
+  setRequestHeader(name: string, value: string) {
+    if (name === 'Idempotency-Key') this.request.key = value;
+  }
   getAllResponseHeaders() {
-    return 'content-type: application/json';
+    return `content-type: application/json${replyHeaders}`;
   }
   abort() {}
   send(body?: string) {
-    requests.push({ ...this.request, name: body && JSON.parse(body).name });
+    const name = body && JSON.parse(body).name;
+    requests.push({ ...this.request, name, body });
     waiting.push((status, reply) => {
       if (!status) return this.onerror?.();
       this.response = this.responseText = JSON.stringify(reply);
@@ -231,6 +243,7 @@ const lookRow = () => {
     // whether it can be saved: null when there is no such button
     save: save ? !save.disabled : null,
     refresh: !!button('body', '刷新列表'),
+    retry: !!button('body', '再试一次'),
     hint: document.querySelector('.MuiFormHelperText-root')?.textContent || '',
     requests: requests.length,
   };
@@ -240,15 +253,20 @@ const toasts = () =>
   [...document.querySelectorAll('[role=alert], .MuiAlert-message')]
     .map(e => e.textContent)
     .join('|') || document.body.innerText;
+/** the messages that were shown since the last time, each once per message */
+const newToasts = () =>
+  [...document.querySelectorAll<HTMLElement>('.MuiAlert-message')]
+    .filter(e => !e.dataset.seen && (e.dataset.seen = 'yes'))
+    .map(e => e.textContent);
 /** saves name in a new row, with a second click and Enter right after */
 const send = async (name: string) => {
   requests = [];
   await type(rowInput()!, name);
   await tryAgain();
 };
-const tryAgain = async () => {
-  button('body', '保存')?.click();
-  button('body', '保存')?.click();
+const tryAgain = async (text = '保存') => {
+  button('body', text)?.click();
+  button('body', text)?.click();
   const input = rowInput();
   if (input) enter(input);
   await sleep(100);
@@ -316,11 +334,12 @@ w.docCreate = (async () => {
     timeout: () => sleep(1500),
   })) {
     close = await draw(<Tree row={{}} />);
+    newToasts();
     await send('没有回应的文档');
     const sending = lookRow();
     await end();
     const after = lookRow();
-    const told = toasts().includes('“没有回应的文档”可能已经建成');
+    const told = newToasts();
     await tryAgain();
     const cancel = !!button('body', '取消');
     refreshed = 0;
@@ -557,6 +576,141 @@ w.docCreate = (async () => {
   await lost();
   close = await draw(<Page />);
   out.returnedUnknown = lookRow();
+  button('body', '刷新列表')?.click();
+  await reload();
+  close();
+
+  // an api that recognises a second try by its key: it can be sent again
+  const SUPPORTED = '\r\nidempotency-supported: 1';
+  /** the page loads something, which tells what the api can do */
+  const hello = async (headers: string) => {
+    replyHeaders = headers;
+    void request({ path: '/api/v1/user', method: 'GET' });
+    await sleep(50);
+    await answer(200, { success: true, data: {} });
+  };
+  const gateway = () => answer(504, '<html>504 Gateway Time-out</html>');
+  const timeout = async () => {
+    await sleep(1500);
+    waiting = []; // the browser gave these up
+  };
+  /** whether all tries were the same request, to be recognised */
+  const allSame = () =>
+    !!requests[0].key &&
+    requests.every(
+      r => r.key === requests[0].key && r.body === requests[0].body,
+    );
+  await hello(SUPPORTED);
+  const again: Record<string, unknown> = {};
+  for (const [how, end] of Object.entries({ lost, gateway, timeout })) {
+    close = await draw(<Tree row={{}} />);
+    newToasts();
+    await send('再试一次的文档');
+    await end();
+    const after = lookRow();
+    const told = newToasts();
+    const cancel = !!button('body', '取消');
+    await tryAgain('再试一次');
+    const sending = lookRow();
+    // no answer again, and then the one that was given before
+    await end();
+    const twice = lookRow();
+    const toldTwice = newToasts();
+    await tryAgain('再试一次');
+    replyHeaders = `${SUPPORTED}\r\nidempotency-replayed: true`;
+    await created('again-id');
+    replyHeaders = SUPPORTED;
+    again[how] = {
+      after,
+      told,
+      cancel,
+      sending,
+      twice,
+      toldTwice,
+      done: newToasts(),
+      requests: requests.length,
+      same: allSame(),
+      saved: treeData[0].children?.map(c => [c.id, c.name, !!c.creating]),
+    };
+    close();
+  }
+  out.again = again;
+
+  // the api was set back to an older one meanwhile: no second try
+  close = await draw(<Tree row={{}} />);
+  await send('退回旧版时的文档');
+  await lost();
+  const offered = lookRow();
+  await hello('');
+  requests.pop();
+  newToasts();
+  await tryAgain('再试一次');
+  const setBack = lookRow();
+  await hello(SUPPORTED);
+  requests.pop();
+  await tryAgain('再试一次');
+  out.setBack = { offered, setBack, still: lookRow(), told: newToasts() };
+  close();
+
+  // what the server says itself is not said a second time in other words
+  close = await draw(<Tree row={{}} />);
+  await send('服务器说明原因的文档');
+  await answer(503, { success: false, message: '还在处理' });
+  const busy = [newToasts(), lookRow()];
+  // turned away before it was looked at: still nothing known about the first
+  await tryAgain('再试一次');
+  await answer(429, { success: false, message: '请求太频繁' });
+  const turnedAway = [newToasts(), lookRow()];
+  // the server looked and says no: nothing was created
+  await tryAgain('再试一次');
+  await refused();
+  const no = [newToasts(), lookRow()];
+  const sameUntilNo = allSame();
+  await type(rowInput()!, '改过的名字');
+  await tryAgain();
+  await created('changed-id');
+  out.againRefused = {
+    busy,
+    turnedAway,
+    no,
+    sameUntilNo,
+    changed: [
+      requests.at(-1)!.name,
+      requests.at(-1)!.key !== requests[0].key,
+      newToasts(),
+    ],
+  };
+  close();
+
+  // away and back again: another 栏目, whose id would make it another request
+  close = await draw(<Page />);
+  await sendNew('换栏目再试的目录');
+  await visit('other');
+  await lost();
+  const toldAway = newToasts();
+  await visit('nav');
+  store.dispatch(setNavId('other-nav'));
+  await sleep(100);
+  const back = lookRow();
+  await tryAgain('再试一次');
+  refreshed = 0;
+  await created('moved-id');
+  const recreated = [allSame(), refreshed, lookRow().value ?? null];
+  // the other way out is still there
+  await sendNew('刷新列表看的目录');
+  await lost();
+  refreshed = 0;
+  button('body', '刷新列表')?.click();
+  await sleep(100);
+  const asking = [refreshed, lookRow()];
+  out.againAway = {
+    toldAway,
+    back,
+    recreated,
+    asking,
+    loaded: (await reload()).value ?? null,
+    requests: requests.length,
+  };
   close();
 
   out.opened = opened;

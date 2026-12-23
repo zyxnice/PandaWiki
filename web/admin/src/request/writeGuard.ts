@@ -56,6 +56,9 @@ type Params = {
   method?: string;
   signal?: unknown;
   cancelToken?: unknown;
+  /** of a page that says this itself: its own text, '' for no toast */
+  unknownOutcomeText?: string;
+  alreadyDoneText?: string;
 };
 
 /** what the client adds to the request */
@@ -91,7 +94,13 @@ export const noteResponse = (
 
 /** The whole request as a text, null when it cannot be compared (files). */
 const contentOf = (params: Params): string | null => {
-  const content = { ...params, signal: undefined, cancelToken: undefined };
+  const content = {
+    ...params,
+    signal: undefined,
+    cancelToken: undefined,
+    unknownOutcomeText: undefined,
+    alreadyDoneText: undefined,
+  };
   let comparable = true;
   try {
     const text = JSON.stringify(content, (name, value) => {
@@ -119,6 +128,18 @@ export const isOutcomeUnknown = (error: unknown): boolean =>
   typeof error !== 'object' ||
   error instanceof Error ||
   Number((error as { status?: unknown }).status) >= 500;
+
+/**
+ * For a page that offers "再试一次" itself: until when a POST that is sent
+ * first now can be sent again, with the same content, without being carried
+ * out twice. 0 when the backend does not recognise it (an older one).
+ */
+export const repeatableUntil = (path: string): number =>
+  supported && ONCE_ROUTES.has(path) ? Date.now() + KEEP_KEY_MS : 0;
+
+/** Whether that still holds: the backend may have been set back meanwhile. */
+export const isRepeatable = (until: number): boolean =>
+  supported && Date.now() < until;
 
 const keyFor = (content: string): Key => {
   const now = Date.now();
@@ -164,12 +185,14 @@ export const guardWrite = <T>(
   }
 
   const extra: WriteExtra = {};
-  if (once && keys.has(content)) extra.alreadyDoneText = ALREADY_DONE;
+  const retry = once && keys.has(content);
+  if (retry) extra.alreadyDoneText = params.alreadyDoneText ?? ALREADY_DONE;
   const key = once ? keyFor(content) : undefined;
   if (key) extra.headers = { 'Idempotency-Key': key.key };
   if (once || !cancellable)
     extra.unknownOutcomeText =
-      once && supported ? SAFE_TO_REPEAT : OUTCOME_UNKNOWN;
+      params.unknownOutcomeText ??
+      (once && supported ? SAFE_TO_REPEAT : OUTCOME_UNKNOWN);
 
   const done = () => {
     if (inflight.get(content) === run) inflight.delete(content);
@@ -183,7 +206,12 @@ export const guardWrite = <T>(
     },
     error => {
       done();
-      if (!isOutcomeUnknown(error)) keys.delete(content);
+      // turned away on the way there (401, 429...): that says nothing about
+      // the try before, which may have been carried out
+      const open =
+        isOutcomeUnknown(error) ||
+        (retry && Number((error as { status?: unknown }).status) >= 400);
+      if (!open) keys.delete(content);
       else if (key) keys.set(content, key);
       throw error;
     },

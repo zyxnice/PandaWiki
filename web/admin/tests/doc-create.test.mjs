@@ -85,28 +85,42 @@ const sending = value => ({
   readOnly: true,
   save: false,
   refresh: false,
+  retry: false,
   hint: '',
   requests: 1,
 });
+// of an api that would create it a second time
 const unknown = value => ({
   value,
   readOnly: true,
   save: null,
   refresh: true,
+  retry: false,
   hint: `没有收到服务器的回应，“${value}”可能已经建成。请先刷新列表看一下，确实没有再重新创建。`,
   requests: 1,
+});
+// of an api that recognises the second try
+const repeatable = (value, requests = 1) => ({
+  value,
+  readOnly: true,
+  save: null,
+  refresh: true,
+  retry: true,
+  hint: `没有收到服务器的回应，不确定“${value}”是否已经建成。可以再试一次，不会重复创建；也可以刷新列表看一下。`,
+  requests,
 });
 const refused = value => ({
   value,
   readOnly: false,
   save: true,
   refresh: false,
+  retry: false,
   hint: '没有建成，可以修改后再保存',
   requests: 1,
 });
 
 test(
-  'row in the tree: without an answer it is not saved again, but said that it may exist',
+  'row in the tree: without an answer of an older api it is not saved again, but said that it may exist',
   { skip },
   async () => {
     const { noAnswer } = await run();
@@ -114,7 +128,7 @@ test(
     for (const [how, r] of Object.entries(noAnswer)) {
       assert.deepEqual(r.sending, sending(name), how);
       assert.deepEqual(r.after, unknown(name), how);
-      assert.ok(r.told, `${how}: also a message`);
+      assert.deepEqual(r.told, [r.after.hint], `${how}: one message as well`);
       assert.equal(r.again, 1, `${how}: not sent again`);
       // the row would be gone, next to a list from before it was created
       assert.equal(r.cancel, false, `${how}: only the list can tell`);
@@ -183,5 +197,72 @@ test(
     ]);
     assert.equal(returnedCreated, 1, 'the list of the new page is loaded');
     assert.deepEqual(returnedUnknown, unknown('离开后断开的目录'));
+  },
+);
+
+test(
+  'row in the tree: without an answer it can be sent again, said once each time',
+  { skip },
+  async () => {
+    const { again } = await run();
+    const name = '再试一次的文档';
+    for (const [how, r] of Object.entries(again)) {
+      assert.deepEqual(r.after, repeatable(name), how);
+      assert.deepEqual(r.told, [repeatable(name).hint], how);
+      assert.equal(r.cancel, false, `${how}: it may exist`);
+      assert.deepEqual(r.sending, { ...sending(name), requests: 2 }, how);
+      assert.deepEqual(r.twice, repeatable(name, 2), how);
+      assert.deepEqual(r.toldTwice, [repeatable(name).hint], how);
+      assert.deepEqual(r.done, ['创建成功'], how);
+      assert.equal(r.requests, 3, how);
+      assert.ok(r.same, `${how}: the backend can tell that it is the same`);
+      assert.deepEqual(r.saved, [['again-id', name, false]], how);
+    }
+    assert.deepEqual(Object.keys(again), ['lost', 'gateway', 'timeout']);
+  },
+);
+
+test(
+  'row in the tree: another try that is turned away, or refused',
+  { skip },
+  async () => {
+    const { busy, turnedAway, no, sameUntilNo, changed } = (await run())
+      .againRefused;
+    const name = '服务器说明原因的文档';
+    assert.deepEqual(busy, [['还在处理'], repeatable(name)]);
+    assert.deepEqual(turnedAway, [['请求太频繁'], repeatable(name, 2)]);
+    assert.deepEqual(no, [['栏目无效'], { ...refused(name), requests: 3 }]);
+    assert.ok(sameUntilNo);
+    assert.deepEqual(changed, ['改过的名字', true, ['创建成功']]);
+  },
+);
+
+test(
+  'row in the tree: no other try once the api does not recognise it any more',
+  { skip },
+  async () => {
+    const { offered, setBack, still, told } = (await run()).setBack;
+    const name = '退回旧版时的文档';
+    assert.deepEqual(offered, repeatable(name));
+    assert.deepEqual(setBack, unknown(name));
+    assert.deepEqual(still, unknown(name));
+    assert.deepEqual(told, []);
+  },
+);
+
+test(
+  'row in the tree: another try after opening another 栏目 is the same request',
+  { skip },
+  async () => {
+    const { toldAway, back, recreated, asking, loaded, requests } = (
+      await run()
+    ).againAway;
+    const name = '换栏目再试的目录';
+    assert.deepEqual(toldAway, [repeatable(name).hint]);
+    assert.deepEqual(back, repeatable(name));
+    assert.deepEqual(recreated, [true, 1, null]);
+    assert.deepEqual(asking, [1, repeatable('刷新列表看的目录')]);
+    assert.equal(loaded, null, 'the list that was asked for replaces the row');
+    assert.equal(requests, 1);
   },
 );

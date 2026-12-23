@@ -91,7 +91,7 @@ test('batch import: every folder is created once', { skip }, async () => {
 });
 
 test(
-  'Enter right after a dialog closed does not open it again',
+  'Enter or Space right after a dialog closed does not open it again',
   { skip },
   async () => {
     const { enter } = await run();
@@ -103,10 +103,16 @@ test(
     assert.deepEqual(enter.held, { ...closed, sent: 1 });
     assert.deepEqual(enter.cancelled, { ...closed, sent: 0 });
     assert.deepEqual(enter.gone, { ...closed, sent: 0 });
+    assert.deepEqual(enter.space, { ...closed, sent: 1 });
+    assert.deepEqual(enter.spaceThenEnter, { ...closed, sent: 1 });
+    assert.deepEqual(enter.item, { ...closed, sent: 0 });
     // the button still works with the keyboard: a moment later, or at once
     // after Escape or another key
     assert.deepEqual(enter.later, { ...opened, sent: 1 });
     assert.deepEqual(enter.escape, { ...opened, sent: 0 });
     assert.deepEqual(enter.tab, { ...opened, sent: 1 });
+    assert.deepEqual(enter.spaceLater, { ...opened, sent: 1 });
+    // a text gets every key
+    assert.deepEqual(enter.typing, { focus: true, typed: [true, true] });
   },
 );

@@ -1,7 +1,7 @@
 import '@/assets/fonts/font.css';
 import '@/assets/styles/index.css';
 import '@/assets/styles/markdown.css';
-import { ignoreEnterAfterDialog } from './utils/enterAfterDialog';
+import { ignoreEnterAfterDialog } from '@panda-wiki/ui/enterAfterDialog';
 import { wrapWindowOpen } from './utils/getBasename';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';

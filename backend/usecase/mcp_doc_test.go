@@ -13,6 +13,7 @@ import (
 
 	navv1 "github.com/chaitin/panda-wiki/api/nav/v1"
 	v1 "github.com/chaitin/panda-wiki/api/node/v1"
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/pkg/ratelimit"
@@ -28,6 +29,15 @@ type fakeMCPNodes struct {
 	written   *domain.NodeDraftWrite
 	// noSnaps: the document has no draft record yet
 	noSnaps bool
+	// grouped: what GetNodeGroupedPerms answers; groupedAsked: the ids it
+	// was asked for
+	grouped      map[string]map[consts.NodePermName]bool
+	groupedAsked [][]string
+}
+
+func (f *fakeMCPNodes) GetNodeGroupedPerms(_ context.Context, _ string, ids []string) (map[string]map[consts.NodePermName]bool, error) {
+	f.groupedAsked = append(f.groupedAsked, ids)
+	return f.grouped, nil
 }
 
 func (f *fakeMCPNodes) GetByID(_ context.Context, id, kb string) (*v1.NodeDetailResp, error) {
@@ -115,17 +125,24 @@ func (l *fakeMCPLimiter) FirstThisMinute(_ context.Context, key string) (bool, e
 	return first, nil
 }
 
-// fakeMCPMover answers moves with err and records them.
+// fakeMCPMover answers moves with change (or err) and records them.
 type fakeMCPMover struct {
 	events *[]string
 	moved  []domain.MoveNodeReq
+	change *domain.NodeACLChange
 	err    error
 }
 
-func (m *fakeMCPMover) MoveNode(_ context.Context, req *domain.MoveNodeReq) error {
+func (m *fakeMCPMover) MoveNodeACL(_ context.Context, req *domain.MoveNodeReq) (*domain.NodeACLChange, error) {
 	*m.events = append(*m.events, "move")
 	m.moved = append(m.moved, *req)
-	return m.err
+	if m.err != nil {
+		return nil, m.err
+	}
+	if m.change == nil {
+		return &domain.NodeACLChange{}, nil
+	}
+	return m.change, nil
 }
 
 // GetNodeBriefs: d1 at the root and the folder f1 of kb.
@@ -473,6 +490,17 @@ func TestMCPMoveDocAccessWiden(t *testing.T) {
 	if len(env.mover.moved) != 1 || env.mover.moved[0] != (domain.MoveNodeReq{ID: "d1", KbID: "kb", ParentID: "f1"}) {
 		t.Fatalf("moved %+v", env.mover.moved)
 	}
+	// nothing inherits, or the new folder allows the same: no permission
+	// changed, so none is said to have
+	if strings.Contains(resp.Message, "权限") {
+		t.Errorf("move without permission changes: %q", resp.Message)
+	}
+	env.mover.change = &domain.NodeACLChange{ChangedIDs: []string{"d1", "d2"}, Impact: domain.NodeACLImpact{Changed: 2}}
+	resp, err = env.uc.MoveDoc(context.Background(), env.caller, &domain.MCPMoveDocReq{DocID: "d1", ParentID: &f1})
+	if err != nil || !strings.Contains(resp.Message, "2 个跟随上级目录权限的文档或目录已改用新目录的权限（不会让更多人看到）") ||
+		strings.Contains(resp.Message, "收紧") {
+		t.Fatalf("move that narrowed 2: %+v %v", resp, err)
+	}
 
 	for _, refusal := range []error{
 		fmt.Errorf("move: %w", &domain.NodeACLWidenError{Impact: domain.NodeACLImpact{Changed: 3, Widened: 2, Token: "t"}}),
@@ -493,5 +521,70 @@ func TestMCPMoveDocAccessWiden(t *testing.T) {
 		if m.ConfirmWiden != "" {
 			t.Errorf("MCP move sent a confirmation: %+v", m)
 		}
+	}
+}
+
+// access describes the permission of opening (visitable) as scope and the
+// other two as they are; unset and unknown levels are closed; a partial
+// one that names no user group lets nobody in and says so.
+func TestMCPAccess(t *testing.T) {
+	g := func(names ...consts.NodePermName) map[consts.NodePermName]bool {
+		m := map[consts.NodePermName]bool{}
+		for _, n := range names {
+			m[n] = true
+		}
+		return m
+	}
+	p := func(visible, visitable, answerable string) domain.NodePermissions {
+		return domain.NodePermissions{Visible: consts.NodeAccessPerm(visible), Visitable: consts.NodeAccessPerm(visitable), Answerable: consts.NodeAccessPerm(answerable)}
+	}
+	for _, c := range []struct {
+		name    string
+		perms   domain.NodePermissions
+		grouped map[consts.NodePermName]bool
+		want    MCPAccess
+	}{
+		{"three levels", p("open", "partial", "closed"), g(consts.NodePermNameVisitable),
+			MCPAccess{Scope: "partial", ScopeText: "部分开放", Visible: "open", Answerable: "closed"}},
+		{"another three", p("closed", "open", "partial"), g(consts.NodePermNameAnswerable),
+			MCPAccess{Scope: "open", ScopeText: "开放", Visible: "closed", Answerable: "partial"}},
+		{"unknown values", p("public", "everyone", "open"), nil,
+			MCPAccess{Scope: "closed", ScopeText: "完全禁止", Visible: "closed", Answerable: "open"}},
+		{"empty", domain.NodePermissions{}, nil,
+			MCPAccess{Scope: "closed", ScopeText: "完全禁止", Visible: "closed", Answerable: "closed"}},
+		{"partial without groups", p("partial", "partial", "partial"), nil,
+			MCPAccess{Scope: "partial", ScopeText: MCPPartialNobodyText, Visible: "partial", Answerable: "partial",
+				Note: "导航内可见、可被访问、可被问答设为部分开放，但没有选择任何用户组，目前没人能在导航里看到、访问、问答"}},
+		{"only answering without groups", p("open", "partial", "partial"), g(consts.NodePermNameVisitable),
+			MCPAccess{Scope: "partial", ScopeText: "部分开放", Visible: "open", Answerable: "partial",
+				Note: "可被问答设为部分开放，但没有选择任何用户组，目前没人能问答"}},
+		{"a group of another permission does not count", p("partial", "partial", "closed"), g(consts.NodePermNameVisible),
+			MCPAccess{Scope: "partial", ScopeText: MCPPartialNobodyText, Visible: "partial", Answerable: "closed",
+				Note: "可被访问设为部分开放，但没有选择任何用户组，目前没人能访问"}},
+	} {
+		if got := mcpAccess(c.perms, c.grouped); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// read_doc asks for the user groups only when a permission is partial.
+func TestMCPReadDocAccess(t *testing.T) {
+	env := newMCPDocEnv("body")
+	ctx := context.Background()
+	env.nodes.node.Permissions = domain.NodePermissions{Visible: consts.NodeAccessPermOpen, Visitable: consts.NodeAccessPermClosed, Answerable: "x"}
+	r, err := env.uc.ReadDoc(ctx, env.caller, &domain.MCPReadDocReq{DocID: "d1"})
+	if err != nil || r.Access != (MCPAccess{Scope: "closed", ScopeText: "完全禁止", Visible: "open", Answerable: "closed"}) || len(env.nodes.groupedAsked) != 0 {
+		t.Fatalf("no partial: %+v %v, asked %v", r, err, env.nodes.groupedAsked)
+	}
+	env.nodes.node.Permissions = domain.NodePermissions{Visible: consts.NodeAccessPermPartial, Visitable: consts.NodeAccessPermPartial, Answerable: consts.NodeAccessPermPartial}
+	r, err = env.uc.ReadDoc(ctx, env.caller, &domain.MCPReadDocReq{DocID: "d1"})
+	if err != nil || r.Access.ScopeText != MCPPartialNobodyText || len(env.nodes.groupedAsked) != 1 || env.nodes.groupedAsked[0][0] != "d1" {
+		t.Fatalf("partial without groups: %+v %v, asked %v", r.Access, err, env.nodes.groupedAsked)
+	}
+	env.nodes.grouped = map[string]map[consts.NodePermName]bool{"d1": {consts.NodePermNameVisible: true, consts.NodePermNameVisitable: true, consts.NodePermNameAnswerable: true}}
+	r, err = env.uc.ReadDoc(ctx, env.caller, &domain.MCPReadDocReq{DocID: "d1"})
+	if err != nil || r.Access != (MCPAccess{Scope: "partial", ScopeText: "部分开放", Visible: "partial", Answerable: "partial"}) {
+		t.Fatalf("partial with groups: %+v %v", r.Access, err)
 	}
 }

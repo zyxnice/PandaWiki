@@ -336,12 +336,20 @@ func (u *NodeUsecase) fillShareNodeDetail(ctx context.Context, kbID, nodeId, for
 }
 
 func (u *NodeUsecase) MoveNode(ctx context.Context, req *domain.MoveNodeReq) error {
+	_, err := u.MoveNodeACL(ctx, req)
+	return err
+}
+
+// MoveNodeACL moves like MoveNode and returns the permissions it
+// recomputed: ChangedIDs are the documents and folders whose permissions
+// changed (none when the parent stayed the same).
+func (u *NodeUsecase) MoveNodeACL(ctx context.Context, req *domain.MoveNodeReq) (*domain.NodeACLChange, error) {
 	change, err := u.nodeRepo.MoveNodeBetweenACL(ctx, req.ID, req.ParentID, req.PrevID, req.NextID, req.KbID, req.ConfirmWiden)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	u.syncACLChange(ctx, req.KbID, change)
-	return nil
+	return change, nil
 }
 
 // syncACLChange updates the retrieval index copy of the answerable

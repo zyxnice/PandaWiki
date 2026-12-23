@@ -28,7 +28,7 @@ import (
 //   - uploaded files (/static-file/...) may not be named anywhere, not even
 //     in a link or in text, unless the original names them;
 //   - nor may a style or a flowchart load or cover anything
-//     (contribute_content_style.go).
+//     (contribute_content_style.go, contribute_content_mermaid.go).
 //
 // An image or attachment without an address is one whose file was never
 // uploaded: it is refused too, so that nothing is lost silently.
@@ -52,12 +52,14 @@ type contributeRefs struct {
 	// breaks are left out, as a browser does in an address
 	split int
 	// styles: what only the original may style (readStyle, readAttrValue,
-	// readMermaidStyles), named for the visitor
+	// readMermaidCode), named for the visitor
 	styles map[string]string
+	// statements: style statements and @{...} of flowcharts looked at
+	statements int
 	// unfinished: images, attachments and embedded pages without an
 	// address: what it is -> how many
 	unfinished map[string]int
-	// tooMany: more images or tags than can be checked
+	// tooMany: more images, tags or flowchart styles than can be checked
 	tooMany bool
 }
 
@@ -72,9 +74,14 @@ func (r *contributeRefs) add(address string) {
 func checkContributeRefs(markdown bool, base, body string) string {
 	now := newContributeRefs(markdown, body)
 	if now.tooMany {
-		return "图片或标签太多，无法检查，请拆成多篇"
+		return "图片、标签或流程图样式太多，无法检查，请拆成多篇"
 	}
 	had := newContributeRefs(markdown, base)
+	// the editor may not show other code as code, so it is checked too
+	code := ""
+	if markdown {
+		code = "（如果是代码示例，请放进顶格、前面空一行并且有结束标记的 ``` 代码块）"
+	}
 	var added []string
 	for what, n := range now.unfinished {
 		if n > had.unfinished[what] {
@@ -82,7 +89,7 @@ func checkContributeRefs(markdown bool, base, body string) string {
 		}
 	}
 	if len(added) > 0 {
-		return "暂不支持上传图片、附件、音视频和绘图，以下内容没有文件，请删除后再提交：" + listAddresses(added)
+		return "暂不支持上传图片、附件、音视频和绘图，以下内容没有文件，请删除后再提交：" + listAddresses(added) + code
 	}
 	for key, address := range now.resources {
 		if _, ok := had.resources[key]; !ok {
@@ -90,7 +97,7 @@ func checkContributeRefs(markdown bool, base, body string) string {
 		}
 	}
 	if len(added) > 0 {
-		return "暂不支持新增图片、附件、音视频和内嵌页面，只能保留原文里已有的；请删除：" + listAddresses(added)
+		return "暂不支持新增图片、附件、音视频和内嵌页面，只能保留原文里已有的；请删除：" + listAddresses(added) + code
 	}
 	for key := range now.files {
 		if !had.files[key] {
@@ -109,7 +116,7 @@ func checkContributeRefs(markdown bool, base, body string) string {
 		}
 	}
 	if len(added) > 0 {
-		return "样式只支持颜色、字体、字号、对齐、缩进和宽度，请删除：" + listAddresses(added)
+		return "样式只支持颜色、字体、字号、对齐、缩进和宽度，请删除：" + listAddresses(added) + code
 	}
 	return ""
 }
@@ -170,7 +177,8 @@ var contributeMediaTags = map[string]string{"img": "图片", "video": "视频", 
 // readTag collects what the start tag z has just read loads and styles.
 func (r *contributeRefs) readTag(z *xhtml.Tokenizer) {
 	name, more := z.TagName()
-	media := contributeMediaTags[string(name)]
+	tag := string(name)
+	media := contributeMediaTags[tag]
 	var attrs [][2]string
 	for more {
 		var k, v []byte
@@ -180,7 +188,7 @@ func (r *contributeRefs) readTag(z *xhtml.Tokenizer) {
 	// a link with a download attribute becomes an attachment, whose
 	// address may be in href
 	_, download := attrValue(attrs, "download")
-	if tag, _ := attrValue(attrs, "data-tag"); tag == "attachment" {
+	if kind, _ := attrValue(attrs, "data-tag"); kind == "attachment" {
 		download = true
 	}
 	if download {
@@ -199,7 +207,9 @@ func (r *contributeRefs) readTag(z *xhtml.Tokenizer) {
 	for _, a := range attrs {
 		k, v := a[0], a[1]
 		switch {
-		case contributeLoadAttrs[k], k == "href" && download:
+		case contributeLoadAttrs[k], k == "href" && (download || tag != "a"):
+			// only on an ordinary link does href wait for a click (an
+			// <image> in a flowchart label loads it)
 			r.add(v)
 			address = address || resourceKey(v) != ""
 		case k == "style":
@@ -210,7 +220,9 @@ func (r *contributeRefs) readTag(z *xhtml.Tokenizer) {
 			if looksLikeAddress(v) {
 				r.add(v)
 			}
-			r.readAttrValue(k, v)
+			if editorAttr(k) {
+				r.readAttrValue(k, v)
+			}
 		}
 	}
 	if media != "" && !address {
@@ -218,29 +230,16 @@ func (r *contributeRefs) readTag(z *xhtml.Tokenizer) {
 	}
 }
 
-var (
-	// an inline image: "![alt](address", alt with at most one level of
-	// brackets
-	contributeInlineImage = regexp.MustCompile(`^!\[(?:[^\[\]\\]|\\.|\[(?:[^\[\]\\]|\\.)*\])*\]\(\s*(<[^>\n]*>|[^\s)]+)`)
-	// what a flowchart loads besides HTML and Markdown images in its
-	// labels: an image shape (img: "address") or a style with url()
-	contributeMermaidImage = regexp.MustCompile(`(?i)\bimg["']?\s*:\s*["']?([^"'\s,}]+)|\burl\(\s*["']?([^"'\s)#][^"'\s)]*)`)
-)
-
-// readMermaid collects what the flowchart code loads and styles.
-func (r *contributeRefs) readMermaid(code string) {
-	r.readMermaidStyles(code)
-	code = decodeMermaid(code)
-	r.readMermaidImages(code)
-	r.readImages(code)
-	r.readTags(code)
+// editorAttr: whether the editor could read an attribute of this name. It
+// knows none like onclick, @click, :style or v-if, which only stand in
+// examples of code.
+func editorAttr(name string) bool {
+	return !strings.HasPrefix(name, "on") && !strings.HasPrefix(name, "v-") && !strings.ContainsAny(name, "@:#.")
 }
 
-func (r *contributeRefs) readMermaidImages(code string) {
-	for _, m := range contributeMermaidImage.FindAllStringSubmatch(code, -1) {
-		r.add(m[1] + m[2])
-	}
-}
+// contributeInlineImage: an inline image, "![alt](address", alt with at
+// most one level of brackets
+var contributeInlineImage = regexp.MustCompile(`^!\[(?:[^\[\]\\]|\\.|\[(?:[^\[\]\\]|\\.)*\])*\]\(\s*(<[^>\n]*>|[^\s)]+)`)
 
 // readMarkdown collects the images (as the CommonMark parser sees them, and
 // every "![" outside top-level code blocks whatever it is), the HTML tags
@@ -286,10 +285,19 @@ func (r *contributeRefs) readMarkdown(src string) {
 	r.readTags(body)
 	// a flowchart in a list, a quote or any other untrusted block
 	if mdMermaidOpen.MatchString(strings.ToLower(strings.ReplaceAll(body, `\`, ""))) {
-		r.readMermaidImages(decodeMermaid(body))
+		r.readMermaidImages(decodeMermaid(mermaidText(body)))
+		left := 2 * MCPMaxDocBytes // blocks that are not closed overlap
 		if !mdMermaidBlocks(body, starts, func(_ int, code, stripped string) {
-			r.readMermaidStyles(code)
-			r.readMermaidStyles(stripped)
+			if left -= len(code); left < 0 {
+				r.tooMany = true
+			}
+			if r.tooMany {
+				return
+			}
+			r.readMermaidSource(code)
+			if stripped != code {
+				r.readMermaidSource(stripped)
+			}
 		}) {
 			r.tooMany = true
 		}

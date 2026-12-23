@@ -90,6 +90,11 @@ func TestContributeRefsAllowOrdinaryChanges(t *testing.T) {
 		"md image in code block": {true, "", "示例：\n\n```\n![x](https://img.example.com/a.png)\n```\n"},
 		"md flowchart":           {true, "", "```mermaid\ngraph TD\nA-->B\n```\n"},
 		"md exclamation":         {true, "", "注意![^1]\n"},
+		"md code in a line":      {true, "", "用 `<button onclick=\"submit()\">` 和 `<a @click.prevent=\"go(1)\">` 提交\n"},
+		"md code in a list": {
+			true, "",
+			"- 按钮\n\n  ```html\n  <el-button :style=\"{color: c}\" v-if=\"a; b\" @click=\"remove(row)\">删除</el-button>\n  ```\n",
+		},
 	} {
 		if why := checkContributeRefs(c.md, c.base, c.body); why != "" {
 			t.Errorf("%s: refused: %s", name, why)
@@ -167,7 +172,7 @@ func TestContributeRefsAllowEditorOutput(t *testing.T) {
 		`<div data-type="flip-grid" class="flip-grid"><div data-type="flip-grid-column" data-width="50" style="width: 50%;"><p></p></div></div>`,
 		`<ul data-type="taskList"><li class="task-item" data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>abc</p></div></li></ul>`,
 		`<div data-type="flow" data-code="graph TD;` + "\n" + `A[&quot;x;y (z)&quot;]--&gt;B` + "\n" + `style A fill:#f9f,stroke:#333,stroke-width:4px,stroke-dasharray: 5\,5` + "\n" + `classDef hot fill:rgb(255,0,0),color:white;" data-width="100%" data-align="center" class="flow-wrapper"></div>`,
-		`<div data-type="flow" data-code="---` + "\n" + `title: 流程（第 2 版）` + "\n" + `---` + "\n" + `%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ff0000'}}}%%` + "\n" + `graph TD;A--&gt;B"></div>`,
+		`<div data-type="flow" data-code="---` + "\n" + `title: 流程（第 2 版）` + "\n" + `---` + "\n" + `%%{init: {'theme': 'base'}}%%` + "\n" + `graph TD;A--&gt;B"></div>`,
 		`<p><span data-latex="\frac{a}{b}" data-type="inline-math"></span><span data-name="smile" data-type="emoji">😄</span></p><div data-latex="x;\sum" data-type="block-math"></div>`,
 		`<p><a target="_blank" type="icon" title="a;b(c)" href="https://example.com/a?b=1;c=2">a;b(c)</a></p><p data-indent="2" style="text-align: right; margin-left: 64px;">x</p>`,
 	} {
@@ -208,9 +213,37 @@ func TestContributeRefsRefuseUnfinished(t *testing.T) {
 	}
 }
 
+// Code that is not certain to be shown as code is checked like the rest of
+// the text: the refusal says where examples go.
+func TestContributeRefsCodeHint(t *testing.T) {
+	for _, body := range []string{
+		"`<img src=\"a.png\">`", "`<img>`", "`<p style=\"position: fixed\">`",
+		"- a\n\n  ```mermaid\n  graph TD\n  style A position:fixed\n  ```\n",
+	} {
+		why := checkContributeRefs(true, "", body)
+		if !strings.Contains(why, "代码示例") || !strings.Contains(why, "``` 代码块") {
+			t.Errorf("%s: %q", body, why)
+		}
+		if strings.HasPrefix(body, "`") {
+			if why := checkContributeRefs(true, "", "例：\n\n```\n"+body+"\n```\n"); why != "" {
+				t.Errorf("%s in a code block: %q", body, why)
+			}
+		}
+	}
+	if why := checkContributeRefs(false, "", `<p style="position: fixed">x</p>`); why == "" || strings.Contains(why, "代码") {
+		t.Errorf("not Markdown: %q", why)
+	}
+}
+
 func TestContributeRefsBounds(t *testing.T) {
-	if why := checkContributeRefs(true, "", strings.Repeat("![", contributeMaxImages+1)); !strings.Contains(why, "太多") {
-		t.Fatalf("too many images: %q", why)
+	for name, body := range map[string]string{
+		"images": strings.Repeat("![", contributeMaxImages+1),
+		"styles": "```mermaid\ngraph TD\n" + strings.Repeat("style A fill:red\n", contributeMaxStatements+1) + "```\n",
+		"nodes":  "```mermaid\ngraph TD\n" + strings.Repeat("A@{ w: 1 }\n", contributeMaxStatements+1) + "```\n",
+	} {
+		if why := checkContributeRefs(true, "", body); !strings.Contains(why, "太多") {
+			t.Errorf("too many %s: %q", name, why)
+		}
 	}
 	// the refusal names a few addresses, shortened
 	var b strings.Builder
@@ -228,6 +261,7 @@ func TestContributeRefsPerformance(t *testing.T) {
 	for name, unit := range map[string]string{
 		"text": "普通文字 text ", "tags": "<b x>", "links": "[a](b) ", "percent": "%25", "entities": "&amp;", "files": "/static-file/a ",
 		"attributes": "<b x=1;>", "styles": "<b style=a:b;c:d>", "flowcharts": "- ```mermaid\n  style a b:c\n", "openers": "```mermaid\n",
+		"flowchart styles": "- ```mermaid\n  style\n  a,\n", "flowchart nodes": "```mermaid\n@{ a\n", "flowchart classes": "```mermaid\nclassDiagram`",
 		"directives": "%%{", "images": "![a", "fences": "```\na\n```\n\n",
 	} {
 		body := strings.Repeat(unit, MCPMaxDocBytes/len(unit))

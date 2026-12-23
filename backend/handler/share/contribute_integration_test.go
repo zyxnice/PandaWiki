@@ -291,6 +291,7 @@ func TestIntegrationContributeContent(t *testing.T) {
 		"javascript address": {image + `<a href="java&#10;script:alert(1)">x</a>`, "不允许"},
 		"new uploaded file":  {image + `<img src="/static-file/` + env.k0.ID + `/other.png">`, "暂不支持新增图片"},
 		"new external image": {image + `<img src="https://img.example.com/a.png">`, "暂不支持新增图片"},
+		"flowchart settings": {image + `<div data-type="flow" data-code="%%{init: {'look': 'classic'}}%%&#10;graph TD;A--&gt;B"></div>`, "流程图配置"},
 		"link to a file":     {image + `<a href="/static-file/` + env.k0.ID + `/other.pdf">x</a>`, "站内文件"},
 		"unchanged":          {image, "没有修改"},
 		"blank":              {" \n", "不能为空"},

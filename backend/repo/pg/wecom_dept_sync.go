@@ -100,8 +100,9 @@ func (r *WecomDeptSyncRepo) SetEnabled(ctx context.Context, kbID string, enabled
 		row := domain.WecomDeptSync{KBID: kbID, Enabled: enabled, UpdatedBy: by, CreatedAt: now, UpdatedAt: now}
 		update := []string{"enabled", "updated_by", "updated_at"}
 		if !enabled {
-			// the outcome of the last round no longer says anything
-			update = append(update, "run_id", "status", "reason", "pending")
+			// nobody is in a synced group any more: the last round no longer
+			// says anything, and the next one has nothing to compare with
+			update = append(update, "run_id", "status", "reason", "pending", "last_success_at", "departments", "members", "result")
 		}
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "kb_id"}}, DoUpdates: clause.AssignmentColumns(update)}).
 			Create(&row).Error; err != nil {

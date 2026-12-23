@@ -269,6 +269,37 @@ func TestIntegrationAccessNarrowingAppliesAtOnce(t *testing.T) {
 	}
 }
 
+// The document search looks among what may be asked about: a document
+// everyone may see and open is not found by those who may not ask about it
+// (the permission dialog of the admin console says so).
+func TestIntegrationAccessSearchFollowsAnswerable(t *testing.T) {
+	env := newAccessEnv(t)
+	env.login("yi", env.k1.ID, env.auth["yi"])
+	title := mk(env.tag, "D", "title")
+	env.assertHas("open", env.search(env.auth["yi"]), title)
+	perms := domain.NodePermissions{Visible: consts.NodeAccessPermOpen, Visitable: consts.NodeAccessPermOpen, Answerable: consts.NodeAccessPermPartial}
+	edit := func(groups []int) {
+		t.Helper()
+		if _, err := env.nodeUC.NodePermissionsEdit(env.ctx, v1.NodePermissionEditReq{KbId: env.k1.ID, IDs: []string{env.node["D"]}, Permissions: &perms, AnswerableGroups: &groups}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit([]int{int(env.group["dev"])}) // jia is in it, yi is not
+	env.assertHas("partial, in the group", env.search(env.auth["jia"]), title)
+	env.assertNone("partial, not in the group", env.search(env.auth["yi"]), "D")
+
+	perms.Answerable = consts.NodeAccessPermClosed
+	edit(nil)
+	for _, who := range []string{"jia", "yi"} {
+		env.assertNone("closed, "+who, env.search(env.auth[who]), "D")
+	}
+	// it is still in the navigation and can be opened
+	if body, nodes := env.listOf("yi"); nodes[env.node["D"]].ID == "" {
+		t.Errorf("D is not listed: %s", body)
+	}
+	env.assertHas("opened", env.do(http.MethodGet, "/share/v1/node/detail?id="+env.node["D"], env.k1.ID, "yi", "").Body.String(), mk(env.tag, "D", "content"))
+}
+
 // 41, 51: an inheriting document moved from an open place into a folder
 // restricted to dev is closed to yi in every exit at once; the result is
 // in the permission fields every reader (and an older image) uses.

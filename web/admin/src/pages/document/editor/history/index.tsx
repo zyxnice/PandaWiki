@@ -53,9 +53,14 @@ const CATALOG_WIDTH = 292;
 const formatTime = (value?: string | null) =>
   value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '未知时间';
 
-/** 列表、标题里的版本名称：发布名称，没有时用发布时间 */
+/**
+ * 文字里怎么称呼一个版本。版本号默认是打开发布窗口的时间，和实际发布的时间
+ * 差一点，两个都要写明是什么，免得都被当成发布时间
+ */
 const versionLabel = (item: NodeReleaseItem) =>
-  item.release_name || `${formatTime(item.updated_at)} 发布`;
+  item.release_name
+    ? `版本号 ${item.release_name}`
+    : `发布于 ${formatTime(item.updated_at)}`;
 
 const COMPARE_OPTIONS: { value: CompareMode; label: string }[] = [
   { value: 'none', label: '不对比' },
@@ -348,16 +353,16 @@ const History = () => {
           sx={{ mb: 2, fontSize: 12, color: 'text.tertiary' }}
         >
           <Box>
-            {formatTime(version.updated_at)} 由{' '}
-            {version.publisher_account || '未知用户'} 发布
+            由 {version.publisher_account || '未知用户'} 发布于{' '}
+            {formatTime(version.updated_at)}
           </Box>
           {version.editor_account && (
             <Box>最后编辑：{version.editor_account}</Box>
           )}
           <Box>
             {selected.release_name
-              ? `发布：${selected.release_name}`
-              : '未记录发布名称'}
+              ? `版本号：${selected.release_name}`
+              : '未记录版本号'}
             {selected.release_message && ` · ${selected.release_message}`}
           </Box>
         </Stack>
@@ -416,7 +421,9 @@ const History = () => {
                   .filter(item => item.id !== selectedId)
                   .map(item => (
                     <MenuItem key={item.id} value={item.id}>
-                      {versionLabel(item)}（{formatTime(item.updated_at)}）
+                      {versionLabel(item)}
+                      {item.release_name &&
+                        `（发布于 ${formatTime(item.updated_at)}）`}
                     </MenuItem>
                   ))}
               </Select>
@@ -634,7 +641,13 @@ const History = () => {
             >
               <Stack direction='row' alignItems='center' gap={1}>
                 <Ellipsis sx={{ color: 'text.primary', flex: 1, width: 0 }}>
-                  {versionLabel(item)}
+                  <Box
+                    component='span'
+                    sx={{ mr: 0.5, fontSize: 12, color: 'text.tertiary' }}
+                  >
+                    {item.release_name ? '版本号' : '未记录版本号'}
+                  </Box>
+                  {item.release_name}
                 </Ellipsis>
                 {item.id === latestId && (
                   <Box
@@ -680,7 +693,7 @@ const History = () => {
                   <IconFabu sx={{ fontSize: 14 }} />
                   {item.publisher_account || '未知用户'}
                 </Stack>
-                <Box>{formatTime(item.updated_at)}</Box>
+                <Box>发布于 {formatTime(item.updated_at)}</Box>
               </Stack>
             </Box>
             {idx !== list.length - 1 && <Divider sx={{ my: 0.5 }} />}

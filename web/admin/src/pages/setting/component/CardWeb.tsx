@@ -16,7 +16,6 @@ import CardProxy from './CardProxy';
 import CardStyle from './CardStyle';
 import CardWebCustomCode from './CardWebCustomCode';
 import CardWebSEO from './CardWebSEO';
-import CardQaCopyright from './CardQaCopyright';
 import CardWebStats from './CardWebStats';
 
 interface CardWebProps {
@@ -88,18 +87,6 @@ const CardWeb = ({ kb, refresh }: CardWebProps) => {
           <CardBasicInfo kb={kb} refresh={refresh} />
         </>
       )}
-      <CardQaCopyright
-        data={info}
-        refresh={value => {
-          setInfo({
-            ...info,
-            settings: {
-              ...info.settings,
-              conversation_setting: value,
-            },
-          });
-        }}
-      />
       <CardAuth kb={kb} refresh={refresh} />
       <CardCatalog
         id={info.id}

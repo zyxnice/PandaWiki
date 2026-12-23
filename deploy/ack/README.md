@@ -296,6 +296,9 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 ## 9. 已知限制和注意事项
 
 1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有其中的 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、API Token、贡献审核等）。下面这些同前缀的接口由本仓库自己实现，可以正常使用：企业微信登录（`/share/pro/v1/auth/wecom|info|logout` 和回调，见第 12 节）、评论审核（`/api/pro/v1/comment_moderate`）、文档反馈（`/share/pro/v1/document/feedback`、`/api/pro/v1/document/list|feedback`）、发布历史（`/api/pro/v1/node/release/*`）、访客用户组和部门同步（`/api/pro/v1/auth/group/*`）、敏感词和自定义提示词（`/api/pro/v1/block`、`/api/pro/v1/prompt`）；以 `backend/handler` 里注册的路由为准。官方前端调用没有实现的接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
+   - **后台不再有「专业版可用」「商业版可用」这类标记**：本仓库有完整代码的功能直接能用，包括 AI 问答免责声明（前台、网页挂件、企业微信机器人各有自己的）、企业微信机器人的问答返回类型、提示词、评价开关、微信客服机器人的转人工关键词、GitHub 登录；没有实现的（钉钉、飞书、OAuth、CAS、LDAP 登录等）不显示入口，以前存下的配置保留在数据库里。开关和理由见 `backend/domain/license.go` 的 `baseEditionLimitationDefault` 和 `web/admin/src/constant/version.ts` 的 `IMPLEMENTED_FEATURES`。
+   - **上游署名始终保留**：「本网站由 PandaWiki 提供技术支持」和页脚的 PandaWiki 信息没有设置入口，也不能通过接口隐藏或替换。
+   - **GitHub 登录**：任何 GitHub 用户都能登录，要限制就用访客用户组和文档权限。GitHub OAuth App 的回调地址填 `<知识库访问地址>/share/v1/openapi/github/callback`；api 要能访问 `github.com` 和 `api.github.com`（可以在后台填代理）。知识库要有固定的域名：监听方式里的域名只填了 `*`、也没填网址绝对路径前缀时，登录会被拒绝。知识库改成别的登录方式后，留着的 GitHub 配置不再放行任何人。
 2. **api 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy；后台登录和前台分享页的验证码题目存在进程内存里，多副本时大约一半的验证会失败。所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时后台和前台都会有短暂中断（admin nginx 也在这个 Pod 里）。
 3. **前台上报（Sentry）**：
    - 官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉：访客浏览器会把错误和会话回放（10% 的会话、出错时 100%）直接发到 `sentry.baizhi.cloud`，Next.js 服务端出错时也会上报。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，只挡得住服务端；浏览器端只能在网关层（或办公网 DNS）拦截。官方镜像的页脚还会加载一张看不见的 `release.baizhi.cloud/panda-wiki/icon.png`（宽高为 0），每次打开页面都会请求一次。
@@ -420,7 +423,7 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
     ```
     **一定要带上前缀**：共享 Redis 上 `session_*` 还有别的系统的会话。只清某一个知识库的会话：在后台改一下该知识库的访问设置并保存，只有这个知识库的访客要重新登录。
 - **头像和邮箱可能为空**：2022-06-20 之后新建的自建应用，企业微信接口不再返回头像和邮箱。所以成员列表里通常只有姓名，这不影响登录和白名单。
-- **授权数量**：开源版对「SSO 用户数」和「管理员数」的限制不作用于企业微信登录（走的是本仓库自己的代码）。知识库、文档数量的限制和本功能无关。
+- **没有数量限制**：本仓库的构建不限制登录用户、管理员、知识库和文档的数量。
 - **回调域名只有一个**：企业微信要求跳转地址的域名与应用的可信域名、授权回调域**完全一致**（含端口，不支持泛域名和子域名）。所以所有登录都先回到 `WECOM_CALLBACK_BASE_URL` 这个域名，管理后台登录完成后再跳回后台。
 
 ### 12.5 知识库用各自的域名

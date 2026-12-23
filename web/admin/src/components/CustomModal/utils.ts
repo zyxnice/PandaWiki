@@ -21,7 +21,8 @@ const handleFooterProps = (setting: any) => {
       ...(setting.footer_settings || {}),
       brand_logo: getBasePath(setting.footer_settings?.brand_logo || ''),
     },
-    showBrand: setting.web_app_custom_style?.show_brand_info || false,
+    // 上游署名始终显示，和前台一致（后端不采用 show_brand_info）
+    showBrand: true,
     customStyle: {
       ...(setting.web_app_custom_style || {}),
       social_media_accounts:

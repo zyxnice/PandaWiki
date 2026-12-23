@@ -19,7 +19,7 @@ declare module 'axios' {
   }
 }
 
-export const PRO_ONLY_MESSAGE = '该功能仅商业版提供';
+export const NOT_IMPLEMENTED_MESSAGE = '当前部署没有这项功能';
 export const DEFAULT_ERROR_MESSAGE = '网络异常';
 
 type ErrorResponse = {
@@ -53,17 +53,12 @@ export const isRouteNotFound = (response?: ErrorResponse): boolean =>
   response?.status === 404 && bodyMessage(response.data) === 'Not Found';
 
 /**
- * Endpoints served only by the commercial backend: everything under
- * /api/pro and /share/pro, plus the license endpoint. (The fork's own WeCom
- * login lives under /share/pro/v1/auth and is registered, so it never hits
- * the route-not-found branch.)
+ * Endpoints under /api/pro and /share/pro. This repository implements some of
+ * them (WeCom login, prompts, user groups, ...); the others are the ones a
+ * route-not-found can only mean "not part of this deployment" for.
  */
-export const isProOnlyPath = (url?: string): boolean => {
-  const path = (url || '').split('?')[0];
-  return (
-    /^\/(api|share)\/pro\//.test(path) || path === '/api/v1/license'
-  );
-};
+export const isProPath = (url?: string): boolean =>
+  /^\/(api|share)\/pro\//.test((url || '').split('?')[0]);
 
 /**
  * Text for a business error (HTTP 200, success=false); null means no toast
@@ -89,7 +84,7 @@ export const errorToastText = (error: RequestError): string | null => {
   const response = error.response;
   if (isRouteNotFound(response)) {
     if (error.config?.silentRouteNotFound) return null;
-    if (isProOnlyPath(error.config?.url)) return PRO_ONLY_MESSAGE;
+    if (isProPath(error.config?.url)) return NOT_IMPLEMENTED_MESSAGE;
   }
   // the backend explains itself in the body (e.g. 503 "企业微信暂时无法连接，
   // 请稍后再试"); the reason phrase is the fallback, and HTTP/2 has none

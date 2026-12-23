@@ -22,6 +22,7 @@ type BaseEditionLimitation struct {
 	AllowOpenAIBotSettings bool  `json:"allow_open_ai_bot_settings"` // 支持问答机器人
 	AllowMCPServer         bool  `json:"allow_mcp_server"`           // 支持创建MCP Server
 	AllowNodeStats         bool  `json:"allow_node_stats"`           // 支持文档统计
+	AllowCustomDisclaimer  bool  `json:"allow_custom_disclaimer"`    // 支持自定义 AI 问答的免责声明（不含版权信息）
 }
 
 // baseEditionLimitationDefault applies when no license limitation is injected
@@ -29,10 +30,10 @@ type BaseEditionLimitation struct {
 // pro module that injects ContextKeyEditionLimitation is not part of it).
 //
 // This fork drops the community-edition quantity caps (upstream: 1 knowledge
-// base, 300 documents per knowledge base, 1 admin): these features are fully
-// implemented in the open-source code. MaxSSOUser and the Allow* feature
-// switches keep their zero values; see the PR that introduced this change for
-// the per-switch reasoning.
+// base, 300 documents per knowledge base, 1 admin, no visitor of an
+// enterprise login): these features are fully implemented in the open-source
+// code. MaxSSOUser only concerns GitHub login, the one enterprise login of
+// this repository that counts its visitors (WeCom login does not).
 //
 // Allow* switches are turned on one by one, each once this repository
 // implements the feature itself (license.edition stays the open-source
@@ -49,6 +50,15 @@ type BaseEditionLimitation struct {
 //     turns moderation on; readers only see approved ones.
 //   - AllowNodeStats: the page views shown on a document in the web app, once
 //     turned on in the app settings (counted by this repository).
+//   - AllowCustomDisclaimer: the text under every AI answer of the web app
+//     and of the answer page the WeCom bots link to.
+//   - AllowAdvancedBot: the WeCom app bot (answers as a card or as text, its
+//     own prompt, rating of answers, disclaimer) and the keywords and card
+//     logo of the WeCom customer service bot.
+//
+// AllowCustomCopyright stays off on purpose: "本网站由 PandaWiki 提供技术支持"
+// and the other notices of the upstream project are always shown, and the
+// admin console has no setting for them.
 var baseEditionLimitationDefault = BaseEditionLimitation{
 	MaxKb:               math.MaxInt,
 	MaxAdmin:            math.MaxInt64,
@@ -58,6 +68,10 @@ var baseEditionLimitationDefault = BaseEditionLimitation{
 	AllowWatermark:      true,
 	AllowCopyProtection: true,
 	AllowNodeStats:      true,
+
+	MaxSSOUser:            math.MaxInt,
+	AllowCustomDisclaimer: true,
+	AllowAdvancedBot:      true,
 }
 
 func GetBaseEditionLimitation(c context.Context) BaseEditionLimitation {

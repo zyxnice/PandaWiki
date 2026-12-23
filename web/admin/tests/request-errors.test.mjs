@@ -75,8 +75,6 @@ before(async () => {
   });
   const load = p => vite.ssrLoadModule(p);
   api = {
-    ...(await load('/src/request/license.ts')),
-    ...(await load('/src/request/pro/License.ts')),
     ...(await load('/src/request/pro/Block.ts')),
     ...(await load('/src/request/Node.ts')),
   };
@@ -100,77 +98,11 @@ beforeEach(() => {
 
 const errors = () => toasts.filter(([t]) => t === 'error').map(([, m]) => m);
 
-// app startup: license -------------------------------------------------------
+// features that this backend does not have ------------------------------------
 
-test('startup: backend without the license endpoint shows nothing and keeps the free edition', async () => {
-  const license = await api.fetchLicense();
-  assert.equal(license, null); // App keeps the default (edition 0, 开源版)
-  assert.deepEqual(toasts, []);
-});
-
-test('startup: license endpoint 5xx is still shown', async () => {
-  routes['GET /api/v1/license'] = { status: 502 };
-  assert.equal(await api.fetchLicense(), null);
-  assert.deepEqual(errors(), ['网络异常']);
-});
-
-test('startup: license endpoint 5xx with a message shows the message', async () => {
-  routes['GET /api/v1/license'] = {
-    status: 500,
-    body: { success: false, message: '服务暂时不可用' },
-  };
-  assert.equal(await api.fetchLicense(), null);
-  assert.deepEqual(errors(), ['服务暂时不可用']);
-});
-
-test('startup: license endpoint 401 still shown and goes to login', async () => {
-  routes['GET /api/v1/license'] = {
-    status: 401,
-    body: { success: false, message: 'Unauthorized' },
-  };
-  assert.equal(await api.fetchLicense(), null);
-  assert.deepEqual(errors(), ['Unauthorized']);
-  assert.match(window.location.href, /\/login$/);
-});
-
-test('startup: license endpoint network failure is still shown', async () => {
-  routes['GET /api/v1/license'] = 'drop';
-  assert.equal(await api.fetchLicense(), null);
-  assert.deepEqual(errors(), ['网络异常']);
-});
-
-test('startup: a non-route 404 (other body) on the license endpoint is still shown', async () => {
-  routes['GET /api/v1/license'] = { status: 404, body: { message: 'gone' } };
-  assert.equal(await api.fetchLicense(), null);
-  assert.deepEqual(errors(), ['gone']);
-});
-
-test('startup: commercial backend license is returned', async () => {
-  routes['GET /api/v1/license'] = {
-    status: 200,
-    body: { success: true, data: { edition: 2, started_at: 1, expired_at: 2 } },
-  };
-  assert.deepEqual(await api.fetchLicense(), {
-    edition: 2,
-    started_at: 1,
-    expired_at: 2,
-  });
-  assert.deepEqual(toasts, []);
-});
-
-// commercial-only features clicked by the user -------------------------------
-
-test('click: activating a license on a backend without it says commercial only', async () => {
-  await assert.rejects(
-    api.postApiV1License({ license_type: 'code', license_code: 'x' }),
-  );
-  assert.deepEqual(errors(), ['该功能仅商业版提供']);
-  assert.equal(toasts.filter(([t]) => t === 'success').length, 0);
-});
-
-test('click: /api/pro endpoint missing says commercial only', async () => {
+test('click: a missing /api/pro endpoint says that the feature is not there', async () => {
   await assert.rejects(api.postApiProV1Block({ kb_id: 'kb', block_words: [] }));
-  assert.deepEqual(errors(), ['该功能仅商业版提供']);
+  assert.deepEqual(errors(), ['当前部署没有这项功能']);
 });
 
 test('click: /api/pro endpoint that exists but fails keeps its error', async () => {
@@ -193,7 +125,7 @@ test('click: /api/pro business error (HTTP 200, success=false) is unchanged', as
 
 // other endpoints ------------------------------------------------------------
 
-test('other: route-missing 404 on a community endpoint is still shown, not as commercial', async () => {
+test('other: route-missing 404 on a community endpoint is still shown as it is', async () => {
   await assert.rejects(api.getApiV1NodeDetail({ id: 'n', kb_id: 'kb' }));
   assert.deepEqual(errors(), ['Not Found']);
 });
@@ -202,6 +134,16 @@ test('other: 5xx on a community endpoint is still shown', async () => {
   routes['GET /api/v1/node/detail'] = { status: 503 };
   await assert.rejects(api.getApiV1NodeDetail({ id: 'n', kb_id: 'kb' }));
   assert.deepEqual(errors(), ['网络异常']);
+});
+
+test('other: a silenced request shows nothing for a missing route', async () => {
+  await assert.rejects(
+    api.getApiV1NodeDetail(
+      { id: 'n', kb_id: 'kb' },
+      { silentRouteNotFound: true },
+    ),
+  );
+  assert.deepEqual(toasts, []);
 });
 
 test('other: a silenced request still shows non-404 errors', async () => {

@@ -44,8 +44,6 @@ import { useEffect, useState } from 'react';
 import { useAppSelector } from '@/store';
 import { useFeatureValueSupported } from '@/hooks';
 import { useSubmitOnce } from '@/hooks/useSubmitOnce';
-import { VersionCanUse } from '@/components/VersionMask';
-import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
 
 interface AddRoleProps {
   open: boolean;
@@ -469,19 +467,13 @@ const AddRole = ({
             value={ConstsUserKBPermission.UserKBPermissionDocManage}
             disabled={!isPro}
           >
-            文档管理{' '}
-            {!isPro && (
-              <VersionCanUse permission={PROFESSION_VERSION_PERMISSION} />
-            )}
+            文档管理
           </MenuItem>
           <MenuItem
             value={ConstsUserKBPermission.UserKBPermissionDataOperate}
             disabled={!isPro}
           >
-            数据运营{' '}
-            {!isPro && (
-              <VersionCanUse permission={PROFESSION_VERSION_PERMISSION} />
-            )}
+            数据运营
           </MenuItem>
         </Select>
       </FormItem>

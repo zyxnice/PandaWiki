@@ -1,6 +1,14 @@
 // A server for test pages: requests that read are answered at once, requests
 // that change something wait until the test answers them. Below the real
 // request client, so its handling of answers is part of the test.
+import dayjs from 'dayjs';
+import duration from 'dayjs/plugin/duration';
+import relativeTime from 'dayjs/plugin/relativeTime';
+
+// as main.tsx does
+dayjs.extend(duration);
+dayjs.extend(relativeTime);
+
 export type Request = { method: string; path: string; body?: unknown };
 
 /** requests that change something, in the order they were sent */
@@ -69,10 +77,17 @@ class FakeXHR extends EventTarget {
   }
 }
 
-/** replaces what a blank page does not have, and the network */
-export const startBackend = () => {
+/**
+ * replaces what a blank page does not have, and the network
+ * @param stored what localStorage has, e.g. the login of the account
+ */
+export const startBackend = (stored: Record<string, string> = {}) => {
   Object.defineProperty(window, 'localStorage', {
-    value: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    value: {
+      getItem: (key: string) => stored[key] ?? null,
+      setItem: () => {},
+      removeItem: () => {},
+    },
   });
   window.XMLHttpRequest = FakeXHR as unknown as typeof XMLHttpRequest;
 };

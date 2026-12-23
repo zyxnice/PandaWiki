@@ -5,16 +5,13 @@ import { copyText, generatePassword } from '@/utils';
 import { CheckCircle } from '@mui/icons-material';
 import { Box, Button, MenuItem, Select, Stack, TextField } from '@mui/material';
 import { FormItem } from '@/components/Form';
-import { Modal, message } from '@ctzhian/ui';
+import { Modal } from '@ctzhian/ui';
 import { useState, useEffect } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useAppSelector } from '@/store';
 import { useFeatureValueSupported } from '@/hooks';
 import { useSubmitOnce } from '@/hooks/useSubmitOnce';
-import { PROFESSION_VERSION_PERMISSION } from '@/constant/version';
-import { VersionCanUse } from '@/components/VersionMask';
 import { ConstsUserKBPermission, V1KBUserInviteReq } from '@/request/types';
-import { ConstsLicenseEdition } from '@/request/pro/types';
 
 type Role = 'admin' | 'user';
 
@@ -24,30 +21,10 @@ const PERM_MAP = {
   [ConstsUserKBPermission.UserKBPermissionDataOperate]: '数据运营',
 };
 
-// 开源版不限管理员数量（本 fork 去掉了上游的 1 个管理员上限）
-const VERSION_MAP = {
-  [ConstsLicenseEdition.LicenseEditionProfession]: {
-    message: '专业版最多支持 20 个管理员',
-    max: 20,
-  },
-  [ConstsLicenseEdition.LicenseEditionBusiness]: {
-    message: '商业版最多支持 50 个管理员',
-    max: 50,
-  },
-};
-
-const MemberAdd = ({
-  refresh,
-  userLen,
-}: {
-  refresh: () => void;
-  userLen: number;
-}) => {
+const MemberAdd = ({ refresh }: { refresh: () => void }) => {
   const [addMember, setAddMember] = useState(false);
   const [password, setPassword] = useState('');
-  const { kbList, license, refreshAdminRequest } = useAppSelector(
-    state => state.config,
-  );
+  const { kbList, refreshAdminRequest } = useAppSelector(state => state.config);
 
   const {
     control,
@@ -124,15 +101,7 @@ const MemberAdd = ({
       <Button
         size='small'
         variant='outlined'
-        onClick={() => {
-          const versionLimit =
-            VERSION_MAP[license.edition as keyof typeof VERSION_MAP];
-          if (versionLimit && userLen >= versionLimit.max) {
-            message.error(versionLimit.message);
-            return;
-          }
-          setAddMember(true);
-        }}
+        onClick={() => setAddMember(true)}
       >
         添加新管理员
       </Button>
@@ -281,24 +250,14 @@ const MemberAdd = ({
                       value={ConstsUserKBPermission.UserKBPermissionDocManage}
                       disabled={!isPro}
                     >
-                      文档管理{' '}
-                      {!isPro && (
-                        <VersionCanUse
-                          permission={PROFESSION_VERSION_PERMISSION}
-                        />
-                      )}
+                      文档管理
                     </MenuItem>
 
                     <MenuItem
                       value={ConstsUserKBPermission.UserKBPermissionDataOperate}
                       disabled={!isPro}
                     >
-                      数据运营{' '}
-                      {!isPro && (
-                        <VersionCanUse
-                          permission={PROFESSION_VERSION_PERMISSION}
-                        />
-                      )}
+                      数据运营
                     </MenuItem>
                   </Select>
                 )}

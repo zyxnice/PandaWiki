@@ -187,21 +187,6 @@ export const ADMIN_SINKS = [
     NOTE.STATIC_IMG,
   ],
   ['components/Sidebar/AuthTypeModal.tsx', 'window.open(', NOTE.CONST_URL],
-  ['components/Sidebar/AuthTypeModal.tsx', 'src={Takeoff}', NOTE.STATIC_IMG],
-  ['components/Sidebar/AuthTypeModal.tsx', 'src={HelpCenter}', NOTE.STATIC_IMG],
-  [
-    'components/Sidebar/AuthTypeModal.tsx',
-    "window.open('https://baizhi.cloud/consult');",
-    NOTE.CONST_URL,
-  ],
-  ['components/Sidebar/AuthTypeModal.tsx', 'src={Takeoff}', NOTE.STATIC_IMG],
-  ['components/Sidebar/AuthTypeModal.tsx', 'src={error}', NOTE.STATIC_IMG],
-  ['components/Sidebar/AuthTypeModal.tsx', 'src={HelpCenter}', NOTE.STATIC_IMG],
-  [
-    'components/Sidebar/AuthTypeModal.tsx',
-    "window.open('https://baizhi.cloud/consult');",
-    NOTE.CONST_URL,
-  ],
   [
     'components/Sidebar/Version.tsx',
     '<img src={versionInfo.image} style={{ height: 13, marginTop: -1 }} />',
@@ -279,21 +264,6 @@ export const ADMIN_SINKS = [
     'components/UploadFile/index.tsx',
     'img.src = event.target?.result as string;',
     NOTE.IMGLOAD,
-  ],
-  [
-    'components/VersionMask/index.tsx',
-    'src={nextVersionInfo.image}',
-    NOTE.VERSION_IMG,
-  ],
-  [
-    'components/VersionMask/index.tsx',
-    'src={nextVersionInfo.image}',
-    NOTE.VERSION_IMG,
-  ],
-  [
-    'components/VersionMask/index.tsx',
-    'src={nextVersionInfo.image}',
-    NOTE.VERSION_IMG,
   ],
   ['hooks/useBindCaptcha.ts', "action: 'pow',", NOTE.TYPE],
   ['hooks/useBindCaptcha.ts', '(action: any, data: any) => {', NOTE.TYPE],

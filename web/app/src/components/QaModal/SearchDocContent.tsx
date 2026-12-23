@@ -87,6 +87,8 @@ const SearchDocContent: React.FC<SearchDocContentProps> = ({
   const [showFuzzySuggestions, setShowFuzzySuggestions] = useState(false);
   const [input, setInput] = useState('');
   const [hasSearch, setHasSearch] = useState(false);
+  // 上一次搜索没有成功：不能说成没有结果
+  const [searchFailed, setSearchFailed] = useState(false);
   // 搜索结果相关状态
   const [searchResults, setSearchResults] = useState<
     DomainNodeContentChunkSSE[]
@@ -147,12 +149,20 @@ const SearchDocContent: React.FC<SearchDocContentProps> = ({
       token = solution.token;
     } catch (error) {
       message.error('验证失败');
+      setSearchFailed(true);
+      setHasSearch(true);
       setIsSearching(false);
       return;
     }
     postShareV1ChatSearch({ message: input, captcha_token: token })
       .then(res => {
         setSearchResults(res.node_result || []);
+        setSearchFailed(false);
+        setHasSearch(true);
+      })
+      .catch(() => {
+        // 错误原因已由请求层提示，几秒后消失；这里留一句在页面上
+        setSearchFailed(true);
         setHasSearch(true);
       })
       .finally(() => {
@@ -416,7 +426,7 @@ const SearchDocContent: React.FC<SearchDocContentProps> = ({
         <Box sx={{ my: 5, textAlign: 'center' }}>
           <Image src={noDocImage} alt='暂无结果' width={250} />
           <Typography variant='body2' sx={{ color: 'text.tertiary' }}>
-            暂无相关结果
+            {searchFailed ? '搜索失败，请稍后重试' : '暂无相关结果'}
           </Typography>
         </Box>
       )}

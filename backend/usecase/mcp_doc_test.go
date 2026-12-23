@@ -71,6 +71,18 @@ func (f *fakeMCPNodes) ListNodeDraftSnapshots(context.Context, string, string) (
 	return []*domain.NodeDraftSnapshotListItem{{ID: 3, OperatorID: "u-other", OperatorAccount: "other"}}, nil
 }
 
+// GetNodeDraftConflict: "other" wrote the draft; not known without records.
+func (f *fakeMCPNodes) GetNodeDraftConflict(_ context.Context, kb, id string) (*domain.NodeDraftConflict, error) {
+	if id != f.node.ID || kb != f.node.KbID {
+		return nil, gorm.ErrRecordNotFound
+	}
+	c := &domain.NodeDraftConflict{CurrentVersion: domain.NodeDraftVersion(f.node.Name, f.node.Content, f.node.Meta.ContentType), UpdatedAt: f.node.UpdatedAt}
+	if !f.noSnaps {
+		c.EditorID, c.EditorAccount = "u-other", "other"
+	}
+	return c, nil
+}
+
 type fakeMCPAudit struct {
 	events    *[]string
 	rows      []domain.MCPAuditLog

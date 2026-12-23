@@ -228,7 +228,7 @@ func TestIntegrationNodeDraftSnapshotPolicy(t *testing.T) {
 	if res.SnapshotID != first.ID || first.Content != "c0" || first.Name != "t" || first.ContentType != "html" ||
 		first.ContentSize != 2 || first.Version != domain.NodeDraftVersion("t", "c0", "html") ||
 		first.Source != domain.NodeDraftSourceAdmin || first.OperatorID != f.userA || first.EditorID != "" ||
-		first.KBID != f.kb || first.EditedAt == nil || first.CreatedAt.IsZero() {
+		first.KBID != f.kb || first.EditedAt != nil || first.CreatedAt.IsZero() {
 		t.Fatalf("snapshot %+v (result %+v)", first, res)
 	}
 

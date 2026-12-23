@@ -35,6 +35,8 @@ type NodeDetailResp struct {
 	// Version: draft version of name, content and content type as stored
 	// (domain.NodeDraftVersion); send it back as base_version when saving
 	Version string `json:"version" gorm:"-"`
+	// EditTime: nodes.edit_time, internal (domain.NodeDraftEditedAt)
+	EditTime time.Time `json:"-"`
 }
 
 type NodePermissionReq struct {
@@ -140,6 +142,7 @@ type NodeListGroupNavResp struct {
 	NavID      string                    `json:"nav_id"`
 	Position   float64                   `json:"position"`
 	Count      int64                     `json:"count"`
-	IsReleased bool                      `json:"is_released"`
+	IsReleased bool                      `json:"is_released"` // on the site as it is now
+	InRelease  bool                      `json:"in_release"`  // on the site, maybe still with an earlier name or position
 	List       []domain.NodeListItemResp `json:"list"`
 }

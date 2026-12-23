@@ -1314,6 +1314,15 @@ definitions:
         type: string
       message:
         type: string
+      nav_ids:
+        description: |-
+          NavIDs: the unreleased navs (new, renamed or moved) to publish with this
+          release; a new nav that is not listed stays unreleased, any other one
+          keeps its published name and position. A new nav must be listed when
+          node_ids has nodes of it. Omitted or null = all navs.
+        items:
+          type: string
+        type: array
       node_ids:
         description: create release after these nodes published
         items:
@@ -2109,11 +2118,23 @@ definitions:
       content_size:
         description: bytes
         type: integer
+      content_source:
+        allOf:
+        - $ref: '#/definitions/domain.NodeDraftSource'
+        description: 'ContentSource: how EditorID wrote this content; "" when not
+          recorded'
       content_type:
         type: string
       created_at:
         type: string
       edited_at:
+        description: 'EditedAt: when this content was saved; null when not recorded'
+        type: string
+      edited_before:
+        description: |-
+          EditedBefore: a time this content was saved at the latest, in place of
+          edited_at in records of older versions (they kept the document's last
+          write of any kind, e.g. a publish); null otherwise
         type: string
       editor_account:
         description: '"" when the account no longer exists'
@@ -2132,7 +2153,11 @@ definitions:
       operator_id:
         type: string
       source:
-        $ref: '#/definitions/domain.NodeDraftSource'
+        allOf:
+        - $ref: '#/definitions/domain.NodeDraftSource'
+        description: |-
+          Source, OperatorID, OperatorAccount, CreatedAt: the write that
+          replaced this content: how, by whom and when
       version:
         type: string
     type: object
@@ -2141,11 +2166,23 @@ definitions:
       content_size:
         description: bytes
         type: integer
+      content_source:
+        allOf:
+        - $ref: '#/definitions/domain.NodeDraftSource'
+        description: 'ContentSource: how EditorID wrote this content; "" when not
+          recorded'
       content_type:
         type: string
       created_at:
         type: string
       edited_at:
+        description: 'EditedAt: when this content was saved; null when not recorded'
+        type: string
+      edited_before:
+        description: |-
+          EditedBefore: a time this content was saved at the latest, in place of
+          edited_at in records of older versions (they kept the document's last
+          write of any kind, e.g. a publish); null otherwise
         type: string
       editor_account:
         description: '"" when the account no longer exists'
@@ -2164,7 +2201,11 @@ definitions:
       operator_id:
         type: string
       source:
-        $ref: '#/definitions/domain.NodeDraftSource'
+        allOf:
+        - $ref: '#/definitions/domain.NodeDraftSource'
+        description: |-
+          Source, OperatorID, OperatorAccount, CreatedAt: the write that
+          replaced this content: how, by whom and when
       version:
         type: string
     type: object
@@ -2173,11 +2214,13 @@ definitions:
     - admin
     - mcp
     - restore
+    - import
     type: string
     x-enum-varnames:
     - NodeDraftSourceAdmin
     - NodeDraftSourceMCP
     - NodeDraftSourceRestore
+    - NodeDraftSourceImport
   domain.NodeListItemResp:
     properties:
       content_type:
@@ -3299,7 +3342,11 @@ definitions:
     properties:
       count:
         type: integer
+      in_release:
+        description: on the site, maybe still with an earlier name or position
+        type: boolean
       is_released:
+        description: on the site as it is now
         type: boolean
       list:
         items:

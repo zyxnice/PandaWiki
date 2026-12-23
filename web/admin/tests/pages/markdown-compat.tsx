@@ -183,6 +183,27 @@ export const MD_SAMPLES: Record<string, string> = {
   'ordered-one-space': '1. 一\n 后文 **粗**\n2. b\n',
   'ordered-tab': '1. 一\n\t后文 **粗**\n2. b\n',
   'ordered-hard-break': '1. 一  \n   二\n',
+  // inline code ending with a backslash, right before other content
+  'code-backslash': [
+    '`C:\\Program Files\\`  ',
+    '下一行',
+    '',
+    '`C:\\a\\`[说明](https://a.test/)',
+    '',
+    '`C:\\b\\`![图](/static-file/a.png)',
+    '',
+    '`C:\\c\\`$x$ 和 `C:\\d\\`:smile:',
+    '',
+    '`C:\\e\\` **粗** `C:\\f\\`',
+    '',
+    '| `C:\\h\\` | 尾 |',
+    '| - | - |',
+    '| `C:\\i\\`[说明](/x) | 尾 |',
+    '',
+  ].join('\n'),
+  // addresses that are not valid URLs
+  'link-bad-host':
+    '[一](http://a|b/x) [二](https://a_b:x/y) [三](ftp://a^b/x)\n',
   // indented numbers that marked itself does not read as a list: nothing
   // after the number on its line, or indented by full-width spaces
   'indented-number-only': '说明：\n\n  1. \n     内容\n',
@@ -296,6 +317,13 @@ export const HTML_SAMPLES: Record<string, string> = {
   // a backslash right before (or at the end of) formatted text
   'windows-path':
     '<p>路径 C:\\Users\\<strong>用户名</strong>\\Desktop D:\\<a href="https://a.test/">说明</a> E:\\<code>x\\</code> F:\\<img src="/static-file/a.png" alt="图"> <strong>G:\\</strong> <em>H:\\</em> <s>I:\\</s> 后\\</p><p>J:\\<br>K:\\文</p>',
+  'windows-path-more':
+    '<p>A:\\<span data-type="inline-math" data-latex="x"></span></p><p>B:\\<span data-type="emoji" data-name="smile"></span></p><p><strong>C:\\</strong><br>后</p><p><u><em>D:\\</em></u><br>后</p>',
+  // not ordinary text: code, and marks that end wherever their sign is
+  'code-backslash':
+    '<p>见 <code>C:\\Program Files\\</code><br>下一行</p><p><code>C:\\a\\</code><a href="https://a.test/">说明</a></p><p><code>C:\\b\\</code><img src="/static-file/a.png" alt="图"></p><p><code>C:\\c\\</code><span data-type="inline-math" data-latex="x"></span></p><p><code>C:\\d\\</code><span data-type="emoji" data-name="smile"></span></p><p><code>C:\\e\\</code><strong>粗</strong> <code>C:\\f\\</code></p>',
+  'marks-backslash':
+    '<p><mark>A:\\</mark><br>后</p><p><u>B:\\</u><br>后</p><p>x<sup>C:\\</sup><br>后</p><p>x<sub>D:\\</sub><br>后</p><p><span data-tooltip="说明">E:\\</span><br>后</p>',
   'ordered-br': '<ol><li><p>一<br>二</p></li></ol>',
   'list-quote-para':
     '<ul><li><blockquote><p>引</p></blockquote><p>后</p></li></ul>',

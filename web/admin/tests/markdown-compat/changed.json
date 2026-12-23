@@ -884,6 +884,27 @@
    "reopenedMarkdown": "路径 C:\\Users\\\\**用户名**\\Desktop D:\\\\[说明](https://a.test/) E:\\\\`x\\` F:\\\\![图](/static-file/a.png) **G:\\\\** *H:\\\\* ~~I:\\\\~~ 后\\\n\nJ:\\  \nK:\\文",
    "uncaught": []
   },
+  "windows-path-more": {
+   "doc": "doc(paragraph{\"indent\":0}(\"A:\\\\\" inlineMath{\"indent\":0,\"latex\":\"x\"}) paragraph{\"indent\":0}(\"B:\\\\\" emoji{\"name\":\"smile\"}) paragraph{\"indent\":0}(\"C:\\\\\"[bold] hardBreak \"后\") paragraph{\"indent\":0}(\"D:\\\\\"[italic,underline] hardBreak \"后\"))",
+   "valid": true,
+   "shown": {
+    "text": "A:\\x\n\n\nB:\\😄\n\n\nC:\\\n后\n\nD:\\\n后",
+    "tags": {
+     "img": 2,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "A:\\\\$x$\n\nB:\\\\:smile:\n\n**C:\\\\**  \n后\n\n++*D:\\\\*++  \n后",
+   "reopened": "doc(paragraph{\"indent\":0}(\"A:\" \"\\\\\"[markdownEscape] inlineMath{\"indent\":0,\"latex\":\"x\"}) paragraph{\"indent\":0}(\"B:\" \"\\\\\"[markdownEscape] emoji{\"name\":\"smile\"}) paragraph{\"indent\":0}(\"C:\"[bold] \"\\\\\"[bold,markdownEscape] hardBreak \"后\") paragraph{\"indent\":0}(\"D:\"[italic,underline] \"\\\\\"[italic,underline,markdownEscape] hardBreak \"后\"))",
+   "reopenedMarkdown": "A:\\\\$x$\n\nB:\\\\:smile:\n\n**C:\\\\**  \n后\n\n++*D:\\\\*++  \n后",
+   "uncaught": []
+  },
   "block-link": {
    "doc": "doc(blockLink{\"indent\":0,\"href\":\"https://a.test/block\",\"target\":\"_blank\",\"title\":\"块链接\",\"rel\":\"\",\"type\":\"block\"} paragraph{\"indent\":0})",
    "valid": true,

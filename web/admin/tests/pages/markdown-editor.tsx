@@ -155,6 +155,17 @@ export const SCRIPT_LINKS = [
   'java&NewLine;script&colon;x',
   '&amp;#106;avascript:x',
   '&Tab;DATA&colon;text/html,x',
+  // the same with a host no browser accepts: not a valid URL
+  'javascript://a|b/%0ahit()',
+  'javascript&#58;//a|b/%0ahit()',
+  '<javascript&colon;//a b/%0ahit()>',
+  'java&Tab;script&colon;//a^b/%0ahit()',
+  '<\u00a0java\u200bscript://a|b/%0ahit()>',
+  'java&#0;script&colon;//a|b/%0ahit()',
+  'VBScript://a|b/%0ahit()',
+  'vbscript&colon;//[/x',
+  'data://a|b/,x',
+  'data&#58;//a|b/,x',
 ].map(href => `[文字](${href})`);
 // the file button completes the addresses of the site and keeps the titles
 export const TITLED_LINKS = [

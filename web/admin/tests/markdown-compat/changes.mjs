@@ -23,6 +23,8 @@ const CELL_PIPE =
 const TILDE = 'main 不显示 ~~~ 围栏的代码块（整块丢失）；现在和 ``` 一样显示';
 const LONG_FENCE =
   'main 导出时代码里单独一行的 ``` 把代码块截断；现在外面的围栏加长，读回相同';
+const TEXT_BACKSLASH =
+  'main 导出时普通文字末尾的反斜杠把后面的格式符号转义掉，读回时粗体变斜体，链接、公式、表情变文字，图片变链接；现在这个反斜杠写成 \\\\，读回相同';
 const NUMBERS_KEPT =
   '显示和 main 一样；导出时起始编号不再变成 1（同 ordered-start-5、bullet-ordered-3）';
 
@@ -88,8 +90,8 @@ export const CHANGED = {
   'md/code-with-fence': LONG_FENCE,
   'html/code-with-fence': LONG_FENCE,
   'html/code-with-long-fence': LONG_FENCE,
-  'html/windows-path':
-    'main 导出时文字末尾的反斜杠把后面的格式符号转义掉，读回时粗体变斜体、链接变文字、图片变链接；现在这个反斜杠写成 \\\\，读回相同',
+  'html/windows-path': TEXT_BACKSLASH,
+  'html/windows-path-more': TEXT_BACKSLASH,
   'md/indented-numbers': NUMBERS_KEPT,
   'md/nbsp-numbers': NUMBERS_KEPT,
   'html/block-link':

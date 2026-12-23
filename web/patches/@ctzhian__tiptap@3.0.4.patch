@@ -978,7 +978,7 @@ index 0000000000000000000000000000000000000000..15220c736b02ac7871ae50bfe2c00c39
 +export declare const withSafeUrlAttr: <T extends Record<string, any>>(attrs: T, key: keyof T & string, isSafe: (value: unknown) => boolean) => T;
 diff --git a/dist/util/safeUrl.js b/dist/util/safeUrl.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a89f9be3ddca3a6bf6922dc7c09682676712cd1
+index 0000000000000000000000000000000000000000..8698037c257998a413298a020ed7c5d87c61d15c
 --- /dev/null
 +++ b/dist/util/safeUrl.js
 @@ -0,0 +1,219 @@
@@ -1136,20 +1136,20 @@ index 0000000000000000000000000000000000000000..9a89f9be3ddca3a6bf6922dc7c096826
 +};
 +
 +// 导出时不写成链接的地址：打开就会执行的协议。其余协议（ftp、file、vscode 等）只是在页面上不能点，导出同 main 仍是链接。
-+// 别的 Markdown 工具会还原实体、浏览器会忽略控制字符和空白，按还原后的样子再检查一遍
-+var SCRIPT_PROTOCOLS = ['javascript:', 'vbscript:', 'data:'];
++// 别的 Markdown 工具会还原实体、浏览器会忽略控制字符和空白，所以还原实体、去掉这些字符（包括零宽字符，和还原时代替空字符的
++// U+FFFD）后直接看开头的协议名。不靠解析地址：主机名不合法时（javascript://a|b/）解析不了，地址照样能写进链接
++var SCRIPT_PROTOCOL = /^(?:javascript|vbscript|data):/i;
++var IGNORED_IN_URL = /[\s\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufffd]/g;
 +var isSafeExportUrl = function isSafeExportUrl(href) {
 +  var s = String(href);
 +  for (var i = 0; i < 5; i++) {
 +    var next = decodeEntities(s);
 +    if (next === null) return false;
++    next = next.replace(IGNORED_IN_URL, '');
 +    if (next === s) break;
 +    s = next;
 +  }
-+  return [String(href), s, s.replace(/[\u0000-\u0020\u007f-\u009f]/g, '')].every(function (value) {
-+    var url = parseUrl(value);
-+    return !url || SCRIPT_PROTOCOLS.indexOf(url.protocol) === -1;
-+  });
++  return !SCRIPT_PROTOCOL.test(s);
 +};
 +
 +// 链接、图片地址：能原样读回就原样写（同 main）；有空白、反斜杠、尖括号、不成对的括号，或 & 会被当成实体时放进 <> 并转义，

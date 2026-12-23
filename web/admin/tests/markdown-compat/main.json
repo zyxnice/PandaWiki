@@ -2086,6 +2086,48 @@
    "reopenedMarkdown": "1. 一\n  二\n\n",
    "uncaught": []
   },
+  "code-backslash": {
+   "doc": "doc(paragraph{\"indent\":0}(\"C:\\\\Program Files\\\\\"[code] hardBreak \"下一行\") paragraph{\"indent\":0}(\"C:\\\\a\\\\\"[code] inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"说明\",\"type\":\"icon\"}(\"说明\")) paragraph{\"indent\":0}(\"C:\\\\b\\\\\"[code] image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"图\",\"title\":\"\",\"width\":400}) paragraph{\"indent\":0}(\"C:\\\\c\\\\\"[code] inlineMath{\"indent\":0,\"latex\":\"x\"} \" 和 \" \"C:\\\\d\\\\\"[code] emoji{\"name\":\"smile\"}) paragraph{\"indent\":0}(\"C:\\\\e\\\\\"[code] \" **粗** \" \"C:\\\\f\\\\\"[code]) table{\"indent\":0}(tableRow(tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"C:\\\\h\\\\\"[code])) tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"尾\"))) tableRow(tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"C:\\\\i\\\\\"[code] inlineLink{\"href\":\"/x\",\"target\":\"_blank\",\"title\":\"说明\",\"type\":\"icon\"}(\"说明\"))) tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"尾\")))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "C:\\Program Files\\\n下一行\n\nC:\\a\\\n说明\n\n\n\nC:\\b\\\n\n\n\nC:\\c\\x 和 C:\\d\\😄\n\n\nC:\\e\\ **粗** C:\\f\\\n\nC:\\h\\\n\n\t\n\n尾\n\n\n\n\nC:\\i\\\n说明\n\n\n\n\t\n\n尾\n\n\n",
+    "tags": {
+     "img": 5,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 1,
+     "pre": 0,
+     "a": 2
+    }
+   },
+   "markdown": "`C:\\Program Files\\`  \n下一行\n\n`C:\\a\\`[说明](https://a.test/)`\n\n`C:\\b\\`![图](/static-file/a.png)`\n\n`C:\\c\\`$x$` 和 ``C:\\d\\`:smile:`\n\n`C:\\e\\` **粗** `C:\\f\\`\n\n\n| `C:\\h\\`          | 尾   |\n| ---------------- | --- |\n| `C:\\i\\`[说明](/x)` | 尾   |\n\n\n",
+   "reopened": "doc(paragraph{\"indent\":0}(\"C:\\\\Program Files\\\\\"[code] hardBreak \"下一行\") paragraph{\"indent\":0}(\"C:\\\\a\\\\\"[code] inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"说明\",\"type\":\"icon\"}(\"说明\") \"`\") paragraph{\"indent\":0}(\"C:\\\\b\\\\\"[code] image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"图\",\"title\":\"\",\"width\":400} \"`\") paragraph{\"indent\":0}(\"C:\\\\c\\\\\"[code] inlineMath{\"indent\":0,\"latex\":\"x\"} \" 和 ``C:\\\\d\\\\\"[code] emoji{\"name\":\"smile\"} \"`\") paragraph{\"indent\":0}(\"C:\\\\e\\\\\"[code] \" **粗** \" \"C:\\\\f\\\\\"[code]) table{\"indent\":0}(tableRow(tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"C:\\\\h\\\\\"[code])) tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"尾\"))) tableRow(tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"C:\\\\i\\\\\"[code] inlineLink{\"href\":\"/x\",\"target\":\"_blank\",\"title\":\"说明\",\"type\":\"icon\"}(\"说明\") \"`\")) tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"尾\")))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "`C:\\Program Files\\`  \n下一行\n\n`C:\\a\\`[说明](https://a.test/)```\n\n`C:\\b\\`![图](/static-file/a.png)```\n\n`C:\\c\\`$x$` 和 ``C:\\d\\`:smile:```\n\n`C:\\e\\` **粗** `C:\\f\\`\n\n\n| `C:\\h\\`            | 尾   |\n| ------------------ | --- |\n| `C:\\i\\`[说明](/x)``` | 尾   |\n\n\n",
+   "uncaught": []
+  },
+  "link-bad-host": {
+   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"http://a|b/x\",\"target\":\"_blank\",\"title\":\"一\",\"type\":\"icon\"}(\"一\") \" \" inlineLink{\"href\":\"https://a_b:x/y\",\"target\":\"_blank\",\"title\":\"二\",\"type\":\"icon\"}(\"二\") \" \" inlineLink{\"href\":\"ftp://a^b/x\",\"target\":\"_blank\",\"title\":\"三\",\"type\":\"icon\"}(\"三\")))",
+   "valid": false,
+   "shown": {
+    "text": "添加“一”链接\n \n添加“二”链接\n \n添加“三”链接\n\n",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "[一](http://a|b/x) [二](https://a_b:x/y) [三](ftp://a^b/x)",
+   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"http://a|b/x\",\"target\":\"_blank\",\"title\":\"一\",\"type\":\"icon\"}(\"一\") \" \" inlineLink{\"href\":\"https://a_b:x/y\",\"target\":\"_blank\",\"title\":\"二\",\"type\":\"icon\"}(\"二\") \" \" inlineLink{\"href\":\"ftp://a^b/x\",\"target\":\"_blank\",\"title\":\"三\",\"type\":\"icon\"}(\"三\")))",
+   "reopenedMarkdown": "[一](http://a|b/x) [二](https://a_b:x/y) [三](ftp://a^b/x)",
+   "uncaught": []
+  },
   "indented-number-only": {
    "doc": "doc(paragraph{\"indent\":0}(\"说明：\") paragraph{\"indent\":0}(\" \\n \") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"内容\"))) paragraph{\"indent\":0})",
    "valid": true,
@@ -3037,6 +3079,69 @@
    "reopenedMarkdown": "路径 C:\\Users*用户名**\\Desktop D:说明](https://a.test/) E:x F:[图](/static-file/a.png) **G:* *H: ~~I:~ 后\\\n\nJ:\\  \nK:\\文",
    "uncaught": []
   },
+  "windows-path-more": {
+   "doc": "doc(paragraph{\"indent\":0}(\"A:\\\\\" inlineMath{\"indent\":0,\"latex\":\"x\"}) paragraph{\"indent\":0}(\"B:\\\\\" emoji{\"name\":\"smile\"}) paragraph{\"indent\":0}(\"C:\\\\\"[bold] hardBreak \"后\") paragraph{\"indent\":0}(\"D:\\\\\"[italic,underline] hardBreak \"后\"))",
+   "valid": true,
+   "shown": {
+    "text": "A:\\x\n\n\nB:\\😄\n\n\nC:\\\n后\n\nD:\\\n后",
+    "tags": {
+     "img": 2,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "A:\\$x$\n\nB:\\:smile:\n\n**C:\\**  \n后\n\n++*D:\\*++  \n后",
+   "reopened": "doc(paragraph{\"indent\":0}(\"A:\" \"x$\") paragraph{\"indent\":0}(\"B:\" \"smile:\") paragraph{\"indent\":0}(\"*\" \"C:\"[italic] hardBreak \"后\") paragraph{\"indent\":0}(\"*D:\"[underline] hardBreak \"后\"))",
+   "reopenedMarkdown": "A:x$\n\nB:smile:\n\n**C:*  \n后\n\n++*D:++  \n后",
+   "uncaught": []
+  },
+  "code-backslash": {
+   "doc": "doc(paragraph{\"indent\":0}(\"见 \" \"C:\\\\Program Files\\\\\"[code] hardBreak \"下一行\") paragraph{\"indent\":0}(\"C:\\\\a\\\\\"[code] inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"说明\",\"type\":\"icon\"}) paragraph{\"indent\":0}(\"C:\\\\b\\\\\"[code] image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"图\",\"title\":\"\",\"width\":400}) paragraph{\"indent\":0}(\"C:\\\\c\\\\\"[code] inlineMath{\"indent\":0,\"latex\":\"x\"}) paragraph{\"indent\":0}(\"C:\\\\d\\\\\"[code] emoji{\"name\":\"smile\"}) paragraph{\"indent\":0}(\"C:\\\\e\\\\\"[code] \"粗\"[bold] \" \" \"C:\\\\f\\\\\"[code]))",
+   "valid": true,
+   "shown": {
+    "text": "见 C:\\Program Files\\\n下一行\n\nC:\\a\\\n说明\n\n\n\nC:\\b\\\n\n\n\nC:\\c\\x\n\n\nC:\\d\\😄\n\n\nC:\\e\\粗 C:\\f\\",
+    "tags": {
+     "img": 5,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 1
+    }
+   },
+   "markdown": "见 `C:\\Program Files\\`  \n下一行\n\n`C:\\a\\`[说明](https://a.test/)`\n\n`C:\\b\\`![图](/static-file/a.png)`\n\n`C:\\c\\`$x$`\n\n`C:\\d\\`:smile:`\n\n`C:\\e\\`**粗** `C:\\f\\`",
+   "reopened": "doc(paragraph{\"indent\":0}(\"见 \" \"C:\\\\Program Files\\\\\"[code] hardBreak \"下一行\") paragraph{\"indent\":0}(\"C:\\\\a\\\\\"[code] inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"说明\",\"type\":\"icon\"}(\"说明\") \"`\") paragraph{\"indent\":0}(\"C:\\\\b\\\\\"[code] image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"图\",\"title\":\"\",\"width\":400} \"`\") paragraph{\"indent\":0}(\"C:\\\\c\\\\\"[code] inlineMath{\"indent\":0,\"latex\":\"x\"} \"`\") paragraph{\"indent\":0}(\"C:\\\\d\\\\\"[code] emoji{\"name\":\"smile\"} \"`\") paragraph{\"indent\":0}(\"C:\\\\e\\\\\"[code] \"**粗** \" \"C:\\\\f\\\\\"[code]))",
+   "reopenedMarkdown": "见 `C:\\Program Files\\`  \n下一行\n\n`C:\\a\\`[说明](https://a.test/)```\n\n`C:\\b\\`![图](/static-file/a.png)```\n\n`C:\\c\\`$x$```\n\n`C:\\d\\`:smile:```\n\n`C:\\e\\`**粗** `C:\\f\\`",
+   "uncaught": []
+  },
+  "marks-backslash": {
+   "doc": "doc(paragraph{\"indent\":0}(\"A:\\\\\"[highlight{\"color\":\"\"}] hardBreak \"后\") paragraph{\"indent\":0}(\"B:\\\\\"[underline] hardBreak \"后\") paragraph{\"indent\":0}(\"x\" \"C:\\\\\"[superscript] hardBreak \"后\") paragraph{\"indent\":0}(\"x\" \"D:\\\\\"[subscript] hardBreak \"后\") paragraph{\"indent\":0}(\"E:\\\\\"[tooltip{\"tooltip\":\"说明\"}] hardBreak \"后\"))",
+   "valid": true,
+   "shown": {
+    "text": "A:\\\n后\n\nB:\\\n后\n\nxC:\\\n后\n\nxD:\\\n后\n\nE:\\\n后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "==A:\\==  \n后\n\n++B:\\++  \n后\n\nx^C:\\^  \n后\n\nx~D:\\~  \n后\n\n<span data-tooltip=\"说明\">E:\\</span>  \n后",
+   "reopened": "doc(paragraph{\"indent\":0}(\"A:\\\\\"[highlight] hardBreak \"后\") paragraph{\"indent\":0}(\"B:\\\\\"[underline] hardBreak \"后\") paragraph{\"indent\":0}(\"x\" \"C:\\\\\"[superscript] hardBreak \"后\") paragraph{\"indent\":0}(\"x\" \"D:\\\\\"[subscript] hardBreak \"后\") paragraph{\"indent\":0}(\"E:\\\\\"[tooltip{\"tooltip\":\"说明\"}] hardBreak \"后\"))",
+   "reopenedMarkdown": "==A:\\==  \n后\n\n++B:\\++  \n后\n\nx^C:\\^  \n后\n\nx~D:\\~  \n后\n\n<span data-tooltip=\"说明\">E:\\</span>  \n后",
+   "uncaught": []
+  },
   "ordered-br": {
    "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一\" hardBreak \"二\"))) paragraph{\"indent\":0})",
    "valid": true,
@@ -3555,6 +3660,14 @@
   "ordered-hard-break": {
    "uncaught": [],
    "text": "一\n\n二\n\n\n"
+  },
+  "code-backslash": {
+   "uncaught": [],
+   "text": "C:\\Program Files\\\n下一行\n\nC:\\a\\\n说明\n\n\n\nC:\\b\\\n\n\n\nC:\\c\\x 和 C:\\d\\😄\n\n\nC:\\e\\ **粗** C:\\f\\\n\nC:\\h\\\n\n\t\n\n尾\n\n\n\n\nC:\\i\\\n说明\n\n\n\n\t\n\n尾\n\n\n"
+  },
+  "link-bad-host": {
+   "uncaught": [],
+   "text": "添加“一”链接\n \n添加“二”链接\n \n添加“三”链接\n\n"
   },
   "indented-number-only": {
    "uncaught": [],

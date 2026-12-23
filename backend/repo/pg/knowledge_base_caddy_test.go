@@ -106,38 +106,44 @@ func TestCaddyConfigOverwritesClientKBID(t *testing.T) {
 	}
 	routes := parsed["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)[":80"].(map[string]any)["routes"].([]any)
 	proxied := 0
-	for _, r := range routes {
-		sub := r.(map[string]any)["handle"].([]any)[0].(map[string]any)["routes"].([]any)
-		for _, s := range sub {
-			handles := s.(map[string]any)["handle"].([]any)
-			setKB := false
-			for _, h := range handles {
-				h := h.(map[string]any)
-				if h["handler"] == "headers" {
-					if req, ok := h["request"].(map[string]any); ok {
-						if set, ok := req["set"].(map[string]any); ok {
-							if v, ok := set["X-KB-ID"].([]any); ok && len(v) == 1 && v[0] == "kb1" {
-								setKB = true
-							}
+	// walk follows subroutes (the route of uploaded files has one)
+	var walk func(route map[string]any, setKB bool)
+	walk = func(route map[string]any, setKB bool) {
+		for _, h := range route["handle"].([]any) {
+			h := h.(map[string]any)
+			if h["handler"] == "headers" {
+				if req, ok := h["request"].(map[string]any); ok {
+					if set, ok := req["set"].(map[string]any); ok {
+						if v, ok := set["X-KB-ID"].([]any); ok && len(v) == 1 && v[0] == "kb1" {
+							setKB = true
 						}
 					}
 				}
-				if h["handler"] != "reverse_proxy" {
-					continue
+			}
+			if h["handler"] == "subroute" {
+				for _, s := range h["routes"].([]any) {
+					walk(s.(map[string]any), setKB)
 				}
-				b, _ := json.Marshal(h["upstreams"])
-				if !strings.Contains(string(b), "127.0.0.1:8000") && !strings.Contains(string(b), "panda-wiki-app:3010") {
-					continue
-				}
-				proxied++
-				if !setKB {
-					m, _ := json.Marshal(s)
-					t.Errorf("route to the api / app does not set X-KB-ID: %s", m)
-				}
+			}
+			if h["handler"] != "reverse_proxy" {
+				continue
+			}
+			b, _ := json.Marshal(h["upstreams"])
+			if !strings.Contains(string(b), "127.0.0.1:8000") && !strings.Contains(string(b), "panda-wiki-app:3010") {
+				continue
+			}
+			proxied++
+			if !setKB {
+				m, _ := json.Marshal(route)
+				t.Errorf("route to the api / app does not set X-KB-ID: %s", m)
 			}
 		}
 	}
-	if proxied == 0 {
-		t.Fatal("no route to the api or the app found")
+	for _, r := range routes {
+		walk(r.(map[string]any), false)
+	}
+	// chat, other api paths, uploaded files, app; for the host and by default
+	if proxied < 8 {
+		t.Fatalf("%d routes to the api or the app found, want at least 8", proxied)
 	}
 }

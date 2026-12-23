@@ -228,6 +228,16 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 									},
 								},
 								"handle": []map[string]any{
+									// whose site this is, for the attachment access check;
+									// replaces a value sent by the client
+									{
+										"handler": "headers",
+										"request": map[string]any{
+											"set": map[string][]any{
+												"X-KB-ID": {kb.ID},
+											},
+										},
+									},
 									{
 										"handler": "subroute",
 										"routes": []map[string]any{

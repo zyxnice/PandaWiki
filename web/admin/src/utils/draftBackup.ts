@@ -82,7 +82,8 @@ export const backupFailureOf = (err: unknown): BackupFailure => {
 export const BACKUP_FAILURE_TEXT: Record<BackupFailure, string> = {
   quota: '浏览器存储空间不足',
   unavailable: '浏览器不允许本地存储',
-  taken: '另一个标签页有这篇文档未保存的内容，没有覆盖它',
+  taken:
+    '另一个标签页有这篇文档未保存的内容，没有覆盖它；如果那个标签页已经关掉，刷新本页可以处理那份暂存',
   error: '写入出错',
 };
 

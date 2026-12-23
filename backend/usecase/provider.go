@@ -39,4 +39,5 @@ var ProviderSet = wire.NewSet(
 	NewWecomAuthUsecase,
 	NewShareAccessUsecase,
 	NewMCPTokenUsecase,
+	NewMCPDocUsecase,
 )

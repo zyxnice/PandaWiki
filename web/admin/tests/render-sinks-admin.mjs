@@ -420,6 +420,7 @@ export const ADMIN_SINKS = [
     '<img src={NoData} width={140} />',
     NOTE.STATIC_IMG,
   ],
+  ['pages/mcpKeys/index.tsx', 'window.location.origin,', NOTE.READLOC],
   [
     'pages/release/components/VersionDelete.tsx',
     "// updateNodeAction({ ids: data.map(item => item.id), kb_id, action: 'delete' }).then(() => {",

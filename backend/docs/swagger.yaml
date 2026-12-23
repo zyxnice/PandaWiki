@@ -1679,6 +1679,19 @@ definitions:
       sample_auth:
         $ref: '#/definitions/domain.SimpleAuth'
     type: object
+  domain.MCPServiceStatus:
+    properties:
+      enabled:
+        description: |-
+          Enabled: MCP_ENABLED (default true); when false POST /api/mcp answers
+          404 and the console hides "我的 MCP 密钥"
+        type: boolean
+      path:
+        description: |-
+          Path: where the endpoint is served on the admin console domain
+          ("/api/mcp")
+        type: string
+    type: object
   domain.MCPTokenCreateReq:
     properties:
       expires_in_days:
@@ -5437,6 +5450,27 @@ paths:
       security:
       - bearerAuth: []
       summary: Revoke my MCP token
+      tags:
+      - mcp_token
+  /api/v1/mcp_token/service:
+    get:
+      description: Whether the document MCP endpoint (POST /api/mcp on the admin console
+        domain) is enabled, and its path. Any signed-in admin-console account.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.MCPServiceStatus'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: MCP service status
       tags:
       - mcp_token
   /api/v1/model:

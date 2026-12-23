@@ -97,3 +97,18 @@ export const postRevokeKBMCPToken = (body: { kb_id: string; id: string }) =>
     type: ContentType.Json,
     format: 'json',
   });
+
+/** whether the document MCP endpoint is on (any signed-in account) */
+export type MCPServiceStatus = {
+  /** MCP_ENABLED; when false POST /api/mcp answers 404 */
+  enabled: boolean;
+  /** where the endpoint is served on the admin console domain ("/api/mcp") */
+  path: string;
+};
+
+export const getMCPServiceStatus = () =>
+  httpRequest<MCPServiceStatus>({
+    path: '/api/v1/mcp_token/service',
+    method: 'GET',
+    format: 'json',
+  });

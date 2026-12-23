@@ -264,6 +264,10 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | `TRUSTED_PROXY_CIDRS` | 空（只信任回环） | ALB 的 4 个地址，见第 5 节必做第 4 条 | 可信代理（地址或网段），逗号分隔；写错时启动失败；`DB_DRIVER=mysql` 时留空也启动失败（只有本机代理时填 `127.0.0.1/32`） |
 | `ADMIN_PASSWORD_LOGIN` | `true` | `true`（不要关：企业微信故障时靠本地管理员登录） | `false` 关闭后台账号密码登录；企业微信后台登录没配全时拒绝启动（第 6 节） |
 | `SHARE_CHAT_RATE_PER_MIN` | `120` | 同默认 | 前台问答和搜索每个客户端地址每分钟的请求数（IPv6 按 /64），`0` 关闭 |
+| `MCP_ENABLED` | `true` | 同默认 | 后台 `/api/mcp`（员工用 MCP 密钥从 Claude Code / Codex 维护草稿）的总开关，`false` 时返回 404 并隐藏「我的 MCP 密钥」入口；说明见 `docs/mcp-usage.md` |
+| `MCP_ALLOWED_HOSTS` | 空 | 空 | `/api/mcp` 额外允许的 Host，逗号分隔；`WECOM_ADMIN_CONSOLE_URL` 的域名和回环地址总是允许 |
+| `MCP_ALLOWED_ORIGINS` | 空 | 空 | `/api/mcp` 允许的浏览器 Origin（`https://host[:port]`），空时带 Origin 的请求一律 403；写错时启动失败 |
+| `MCP_MAX_CONCURRENCY` | `3`；mysql 为 `DB_MAX_OPEN_CONNS` 的 3/10（至少 1） | 同默认（`3`） | 每个 api 进程同时处理的 MCP 请求数，即 MCP 最多占用的数据库连接数；超出的等 2 秒后返回 503 |
 | `REDIS_ADDR` | `panda-wiki-redis:6379` | 外部 Redis 的 VPC 地址（`components/redis` 时为 `panda-wiki-redis:6379`） | 原来就支持 |
 | `REDIS_USERNAME` | 空 | 空 | Redis 6+ ACL 用户名。阿里云 5.0 自定义账号不要填这里，把 `账号:密码` 填进 `REDIS_PASSWORD` |
 | `REDIS_PASSWORD` | 空 | Secret | 原来就支持 |

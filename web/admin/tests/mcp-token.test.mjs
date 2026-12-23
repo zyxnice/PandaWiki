@@ -1,6 +1,7 @@
-// "我的 MCP 密钥": which permissions a token may get, name checks, and that
-// the sidebar entry stays hidden until 'mcpToken' is in IMPLEMENTED_FEATURES
-// while the page itself is not redirected away. Run: pnpm test.
+// "我的 MCP 密钥": which permissions a token may get, name checks, that the
+// sidebar entry follows IMPLEMENTED_FEATURES and the backend's MCP switch
+// while the page itself is not redirected away, and that the client
+// set-up never carries the token. Run: pnpm test.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -67,12 +68,62 @@ test('names are trimmed and 1 to 64 characters', () => {
   assert.equal(m.checkMCPTokenName('密'.repeat(65)).ok, false);
 });
 
-test('the sidebar entry is hidden until the MCP service ships', () => {
+test('the sidebar entry follows the MCP service switch', () => {
   const entry = menus.PERSONAL_PAGES.find(it => it.value === '/mcp-keys');
   assert.equal(entry.label, '我的 MCP 密钥');
   assert.equal(entry.feature, 'mcpToken');
-  assert.equal(version.isFeatureImplemented('mcpToken'), false);
-  assert.equal(version.IMPLEMENTED_FEATURES.includes('mcpToken'), false);
+  assert.equal(version.isFeatureImplemented('mcpToken'), true);
+  assert.ok(
+    menus.shownPersonalPages(true).some(it => it.value === '/mcp-keys'),
+  );
+  // MCP_ENABLED=false (or not known yet): hidden
+  assert.ok(
+    !menus.shownPersonalPages(false).some(it => it.value === '/mcp-keys'),
+  );
+});
+
+test("client set-up: this console's endpoint, the token only from the environment", () => {
+  const url = m.mcpEndpointURL('https://wiki.example.com/');
+  assert.equal(url, 'https://wiki.example.com/api/mcp');
+  assert.equal(
+    m.mcpEndpointURL('http://localhost:2443', '/api/mcp'),
+    'http://localhost:2443/api/mcp',
+  );
+  assert.equal(m.MCP_TOKEN_ENV, 'PANDAWIKI_MCP_TOKEN');
+
+  // the token is typed in without echo, never as an argument
+  assert.equal(
+    m.mcpTokenEnvCommand(),
+    'read -rs PANDAWIKI_MCP_TOKEN && export PANDAWIKI_MCP_TOKEN',
+  );
+
+  // Claude Code: the JSON is single-quoted so the shell keeps ${...}, which
+  // Claude Code expands when it connects
+  const cmd = m.claudeCodeCommand(url);
+  const quoted = cmd.match(
+    /^claude mcp add-json --scope user pandawiki '(.*)'$/,
+  );
+  assert.ok(quoted, cmd);
+  assert.ok(!quoted[1].includes("'"));
+  assert.deepEqual(JSON.parse(quoted[1]), {
+    type: 'http',
+    url,
+    headers: { Authorization: 'Bearer ${PANDAWIKI_MCP_TOKEN}' },
+  });
+  assert.deepEqual(JSON.parse(m.claudeCodeProjectFile(url)), {
+    mcpServers: { pandawiki: JSON.parse(quoted[1]) },
+  });
+
+  // Codex: the bearer token comes from the variable
+  assert.equal(
+    m.codexConfig(url),
+    '[mcp_servers.pandawiki]\n' +
+      'url = "https://wiki.example.com/api/mcp"\n' +
+      'bearer_token_env_var = "PANDAWIKI_MCP_TOKEN"',
+  );
+  for (const text of [cmd, m.claudeCodeProjectFile(url), m.codexConfig(url)]) {
+    assert.ok(!text.includes('pwmcp_'), text);
+  }
 });
 
 test('the page is not redirected away, whatever the permission', () => {

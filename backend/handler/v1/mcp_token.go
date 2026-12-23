@@ -41,7 +41,7 @@ func NewMCPTokenHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *
 }
 
 // mcpTokenErrors are refusals shown to the caller as they are.
-var mcpTokenErrors = []error{domain.ErrMCPTokenNotFound, domain.ErrMCPTokenLimit, domain.ErrMCPTokenPermission,
+var mcpTokenErrors = []error{domain.ErrMCPTokenNotFound, domain.ErrMCPTokenLimit, domain.ErrMCPTokenUserLimit, domain.ErrMCPTokenPermission,
 	domain.ErrMCPTokenKBNotFound, domain.ErrMCPTokenInvalidPerm, domain.ErrMCPTokenInvalidValid}
 
 func (h *MCPTokenHandler) fail(c echo.Context, msg string, err error) error {

@@ -2120,6 +2120,43 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/mcp_token/service": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Whether the document MCP endpoint (POST /api/mcp on the admin console domain) is enabled, and its path. Any signed-in admin-console account.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_token"
+                ],
+                "summary": "MCP service status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.MCPServiceStatus"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/model": {
             "put": {
                 "description": "update model",
@@ -7977,6 +8014,19 @@ const docTemplate = `{
                 },
                 "sample_auth": {
                     "$ref": "#/definitions/domain.SimpleAuth"
+                }
+            }
+        },
+        "domain.MCPServiceStatus": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "Enabled: MCP_ENABLED (default true); when false POST /api/mcp answers\n404 and the console hides \"我的 MCP 密钥\"",
+                    "type": "boolean"
+                },
+                "path": {
+                    "description": "Path: where the endpoint is served on the admin console domain\n(\"/api/mcp\")",
+                    "type": "string"
                 }
             }
         },

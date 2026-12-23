@@ -90,10 +90,16 @@ func createApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	mcpAuditRepo := pg2.NewMCPAuditRepo(db, logger)
+	mcpAuditCronHandler, err := mq3.NewMCPAuditCronHandler(logger, mcpAuditRepo)
+	if err != nil {
+		return nil, err
+	}
 	mqHandlers := &mq3.MQHandlers{
 		RAGMQHandler:        ragmqHandler,
 		RagDocUpdateHandler: ragDocUpdateHandler,
 		StatCronHandler:     cronHandler,
+		MCPAuditCron:        mcpAuditCronHandler,
 	}
 	app := &App{
 		MQConsumer:      mqConsumer,

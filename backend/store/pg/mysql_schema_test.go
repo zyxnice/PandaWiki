@@ -20,8 +20,8 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 		tables[c.table] = true
 		cols[c.table+"."+c.name] = c
 	}
-	if len(tables) != 35 {
-		t.Fatalf("%d tables parsed, want 35", len(tables))
+	if len(tables) != 36 {
+		t.Fatalf("%d tables parsed, want 36", len(tables))
 	}
 	primaries := 0
 	for _, idx := range s.indexes {
@@ -53,6 +53,15 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 	}
 	if c := cols["node_draft_snapshots.version"]; c.dataType != "varbinary" || c.length != 64 || c.nullable {
 		t.Fatalf("node_draft_snapshots.version: %+v", c)
+	}
+	if c := cols["mcp_audit_logs.id"]; c.dataType != "bigint" || c.nullable {
+		t.Fatalf("mcp_audit_logs.id: %+v", c)
+	}
+	if c := cols["mcp_audit_logs.user_agent"]; c.dataType != "varchar" || c.length != 255 || c.nullable {
+		t.Fatalf("mcp_audit_logs.user_agent: %+v", c)
+	}
+	if c := cols["mcp_audit_logs.created_at"]; c.dataType != "datetime" || c.precision != 6 || c.nullable {
+		t.Fatalf("mcp_audit_logs.created_at: %+v", c)
 	}
 	if c := cols["mcp_tokens.token_hash"]; c.dataType != "varbinary" || c.length != 64 || c.nullable {
 		t.Fatalf("mcp_tokens.token_hash: %+v", c)

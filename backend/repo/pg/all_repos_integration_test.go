@@ -865,7 +865,7 @@ func TestIntegrationAllRepos(t *testing.T) {
 	t.Run("comments", func(t *testing.T) {
 		c := &domain.Comment{ID: uuid.NewString(), KbID: kbID, NodeID: docA, Content: "评论", Info: domain.CommentInfo{UserName: "访客"}, PicUrls: pq.StringArray{"p.png"}, Status: domain.CommentStatusAccepted, CreatedAt: time.Now()}
 		must(t, comments.CreateComment(ctx, c))
-		c2 := &domain.Comment{ID: uuid.NewString(), KbID: kbID, NodeID: docA, Content: "无图", CreatedAt: time.Now()}
+		c2 := &domain.Comment{ID: uuid.NewString(), KbID: kbID, NodeID: docA, Content: "无图", Status: domain.CommentStatusAccepted, CreatedAt: time.Now()}
 		must(t, comments.CreateComment(ctx, c2))
 		l, n, err := comments.GetCommentList(ctx, kbID, docA)
 		must(t, err)

@@ -85,11 +85,22 @@ func TestIntegrationAppWatermarkAndCopySettings(t *testing.T) {
 		t.Fatalf("a refused member changed the settings: %+v", s)
 	}
 
+	// comment moderation and document feedback
+	on := true
+	if r := put(roleFull, func(s *domain.AppSettings) {
+		s.WebAppCommentSettings = domain.WebAppCommentSettings{IsEnable: true, ModerationEnable: true}
+		s.DocumentFeedBackIsEnabled = &on
+	}); !r.Success {
+		t.Fatalf("comment moderation and document feedback: %s", r.Body)
+	}
+	if s := stored(); !s.WebAppCommentSettings.ModerationEnable || s.DocumentFeedBackIsEnabled == nil || !*s.DocumentFeedBackIsEnabled {
+		t.Fatalf("comment moderation or document feedback not stored: %+v", s)
+	}
+
 	// the switches that stay off
 	for name, change := range map[string]func(*domain.AppSettings){
-		"comment moderation": func(s *domain.AppSettings) { s.WebAppCommentSettings.ModerationEnable = true },
-		"MCP server":         func(s *domain.AppSettings) { s.MCPServerSettings.IsEnabled = true },
-		"bot API":            func(s *domain.AppSettings) { s.OpenAIAPIBotSettings.IsEnabled = true },
+		"MCP server": func(s *domain.AppSettings) { s.MCPServerSettings.IsEnabled = true },
+		"bot API":    func(s *domain.AppSettings) { s.OpenAIAPIBotSettings.IsEnabled = true },
 	} {
 		r := put(roleFull, change)
 		if r.Success {

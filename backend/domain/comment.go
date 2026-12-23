@@ -93,6 +93,16 @@ type CommentDeleteReq struct {
 	IDS  []string `json:"ids" validate:"required"`
 }
 
+// CommentModerateListReq approves or rejects comments of one knowledge base,
+// all of them or (when any is not a comment of kb_id) none.
+type CommentModerateListReq struct {
+	KbID string `json:"kb_id" validate:"required"`
+	// IDs: at most 100 comments (one page of the admin list)
+	IDs []string `json:"ids" validate:"required,min=1,max=100,dive,required"`
+	// Status: 1 approve (shown to readers), -1 reject (hidden)
+	Status CommentStatus `json:"status" validate:"required,oneof=1 -1"`
+}
+
 type ShareCommentListItem struct {
 	ID        string         `json:"id" gorm:"primaryKey"`
 	KbID      string         `json:"kb_id"`

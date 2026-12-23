@@ -75,5 +75,13 @@ var (
 	ErrAuthGroupTooManyMembers = errors.New("too many auth group members")
 )
 
+// ErrCommentNotInKB: some comments of a batch are not comments of the
+// knowledge base (or were deleted); nothing was changed.
+var ErrCommentNotInKB = errors.New("comment not in the knowledge base")
+
+// ErrInvalidCommentParent: the comment replied to is not a comment readers
+// see on the same document.
+var ErrInvalidCommentParent = errors.New("invalid comment parent")
+
 // ErrInvalidAuthGroupName: a user group name that is empty after trimming.
 var ErrInvalidAuthGroupName = errors.New("invalid auth group name")

@@ -1,6 +1,7 @@
 // Page for tests/auth-group-sync.test.mjs: the login settings of a knowledge
 // base with the department sync below them, with a mock backend
-// (XMLHttpRequest) that offers the sync only once WeCom login is saved.
+// (XMLHttpRequest) that offers the sync only once WeCom login is saved, and
+// whose first round is interrupted.
 import CardAuth from '@/pages/setting/component/CardAuth';
 import { DomainKnowledgeBaseDetail } from '@/request/types';
 import store from '@/store';
@@ -25,6 +26,7 @@ let kb = {
     enterprise_auth: { enabled: false },
   },
 } as DomainKnowledgeBaseDetail;
+let enabled = false;
 
 const answer = (method: string, path: string, body?: string): unknown => {
   if (path === '/api/v1/user/login/wecom/config') return { enabled: true };
@@ -34,12 +36,25 @@ const answer = (method: string, path: string, body?: string): unknown => {
     kb = { ...kb, access_settings: JSON.parse(body!).access_settings };
     return null;
   }
+  if (path === '/api/pro/v1/auth/group/sync/setting') {
+    enabled = JSON.parse(body!).enabled;
+    return null;
+  }
   if (path === '/api/pro/v1/auth/group/sync/status') {
     const s = kb.access_settings;
     return {
       available: !!s?.enterprise_auth?.enabled && s.source_type === 'wecom',
-      enabled: false,
-      status: '',
+      enabled,
+      ...(enabled
+        ? {
+            status: 'failed',
+            reason: 'interrupted',
+            message: '同步中断（服务重启）',
+            trigger: 'manual',
+            started_at: new Date(2026, 0, 2, 3, 4, 5).toISOString(),
+            finished_at: null,
+          }
+        : { status: '' }),
     };
   }
   return {};
@@ -106,12 +121,13 @@ w.deptSync = (async () => {
     if (!found) throw new Error(`not found: ${text}`);
     return found;
   };
+  const toggle = () =>
+    [...el.querySelectorAll('label')]
+      .find(e => e.textContent?.includes('企业微信部门同步为用户组'))
+      ?.querySelector('input');
   const state = () => {
-    const label = [...el.querySelectorAll('label')].find(e =>
-      e.textContent?.includes('企业微信部门同步为用户组'),
-    );
     return {
-      disabled: label?.querySelector('input')?.disabled,
+      disabled: toggle()?.disabled,
       hint: el.innerText.includes('先保存并开启企业微信登录'),
     };
   };
@@ -126,5 +142,10 @@ w.deptSync = (async () => {
   const chosen = state();
   find('保存', 'button').click();
   await sleep(500);
-  return { error, chosen, saved: state() };
+  const saved = state();
+  toggle()?.click();
+  await sleep(400);
+  find('确认', '[role=dialog] button').click();
+  await sleep(500);
+  return { error, chosen, saved, interrupted: el.innerText };
 })();

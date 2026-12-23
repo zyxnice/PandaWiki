@@ -180,8 +180,9 @@ const DeptSync = ({ kb_id, onChanged }: DeptSyncProps) => {
             </Box>
             {status.status &&
               status.status !== 'queued' &&
+              // an interrupted round has no end
               `，${status.trigger === 'manual' ? '手动' : '自动'}，${time(
-                running ? status.started_at : status.finished_at,
+                (!running && status.finished_at) || status.started_at,
               )}`}
           </Box>
           {status.last_success_at && (

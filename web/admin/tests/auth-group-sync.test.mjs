@@ -184,5 +184,8 @@ test(
     assert.deepEqual(r.chosen, { disabled: true, hint: true });
     // saved: no reload of the page needed
     assert.deepEqual(r.saved, { disabled: false, hint: false });
+    // switched on; an interrupted round shows when it started
+    assert.match(r.interrupted, /最近一次：失败，手动，2026-01-02 03:04:05/);
+    assert.ok(r.interrupted.includes('同步中断（服务重启）'));
   },
 );

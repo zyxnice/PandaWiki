@@ -270,14 +270,15 @@ func (r *NodeRepository) RestoreNodeDraftFromRelease(ctx context.Context, req *d
 }
 
 // draftContent is a title and body to restore, with their content type
-// ("" when unknown: the current one stays), and the emoji and summary to
-// restore (nil: the current one stays; draft snapshots have none).
+// ("" when stored before content types were: HTML), and the emoji and
+// summary to restore (nil: the current one stays; draft snapshots have
+// none).
 type draftContent struct {
 	name, content, contentType string
 	emoji, summary             *string
 }
 
-// restoreDraft writes the title, body and (when set) content type, emoji
+// restoreDraft writes the title, body, content type and (when set) emoji
 // and summary loaded by load into the node's draft after checking
 // req.BaseVersion. The replaced title and body are always kept as a
 // snapshot (source restore) when they change. Nothing is published; nav,
@@ -300,11 +301,12 @@ func (r *NodeRepository) restoreDraft(ctx context.Context, req *domain.NodeDraft
 		if err != nil {
 			return err
 		}
-		contentType := cur.Meta.ContentType
-		if src.contentType != "" {
-			// body and content type go together, or Markdown would be
-			// read as HTML
-			contentType = src.contentType
+		// body and content type always go together, or one format would be
+		// read as the other. "" (stored before content types were) is HTML:
+		// it only stays "" on a draft that is "" too, which means the same.
+		contentType := src.contentType
+		if contentType == "" && cur.Meta.ContentType != "" {
+			contentType = domain.ContentTypeHTML
 		}
 		// meta keys to change, in a fixed order (one JSON set per key)
 		metaExpr, metaArgs := "meta", []any{}

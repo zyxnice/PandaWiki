@@ -96,6 +96,103 @@ test('a version is the draft only when everything a restore writes matches', () 
   }
 });
 
+test('a legacy version without a content type is html, as the restore writes it', () => {
+  const same = { name: '标题', content: '<p>正文</p>' };
+  // '' is html: restoring it into an html draft changes nothing
+  assert.equal(
+    history.sameAsDraft(
+      { ...same, meta: { content_type: '' } },
+      { ...same, meta: { content_type: 'html' } },
+    ),
+    true,
+  );
+  // into a Markdown draft it brings html back with the body
+  assert.equal(
+    history.sameContentAsDraft(
+      { ...same, meta: { content_type: '' } },
+      { ...same, meta: { content_type: 'md' } },
+    ),
+    false,
+  );
+  // a draft without one stays without one
+  assert.equal(
+    history.sameContentAsDraft(
+      { ...same, meta: {} },
+      { ...same, meta: { content_type: '' } },
+    ),
+    true,
+  );
+  // an html version still sets the type of a draft without one
+  assert.equal(
+    history.sameContentAsDraft(
+      { ...same, meta: { content_type: 'html' } },
+      { ...same, meta: {} },
+    ),
+    false,
+  );
+});
+
+test('title, icon and summary rows: only what differs, empty values named', () => {
+  const older = {
+    name: '旧标题',
+    meta: { emoji: '📄', summary: '旧摘要', content_type: 'html' },
+  };
+  assert.deepEqual(history.metaChanges(older, structuredClone(older)), []);
+  assert.deepEqual(
+    history.metaChanges(older, {
+      name: '新标题',
+      meta: { emoji: '📘', summary: '新摘要', content_type: 'md' },
+    }),
+    [
+      { label: '标题', from: '旧标题', to: '新标题' },
+      { label: '图标', from: '📄', to: '📘' },
+      { label: '摘要', from: '旧摘要', to: '新摘要' },
+    ],
+  );
+  assert.deepEqual(history.metaChanges(older, { name: '旧标题' }), [
+    { label: '图标', from: '📄', to: '（无）' },
+    { label: '摘要', from: '旧摘要', to: '（无）' },
+  ]);
+  assert.deepEqual(history.metaChanges({}, { name: '有了标题', meta: {} }), [
+    { label: '标题', from: '（无标题）', to: '有了标题' },
+  ]);
+});
+
+test('restore lists the icon and summary it overwrites (草稿记录 keeps neither)', () => {
+  const draft = {
+    name: '标题',
+    content: '<p>正文</p>',
+    meta: { emoji: '🔥', summary: '未发布的摘要', content_type: 'html' },
+  };
+  assert.deepEqual(
+    history.restoreLosses(
+      { ...draft, meta: { ...draft.meta, emoji: '📄', summary: '' } },
+      draft,
+    ),
+    [
+      { label: '图标', value: '🔥' },
+      { label: '摘要', value: '未发布的摘要' },
+    ],
+  );
+  // unchanged, or nothing there before: nothing lost
+  assert.deepEqual(history.restoreLosses(draft, draft), []);
+  assert.deepEqual(
+    history.restoreLosses(draft, { ...draft, meta: { content_type: 'html' } }),
+    [],
+  );
+});
+
+test('the restore message claims a draft record only when one was taken', () => {
+  const kept = history.restoreSuccessMessage(12);
+  assert.match(kept, /已存入“草稿记录”/);
+  assert.match(kept, /标题和正文/);
+  assert.match(kept, /50 份、30 天/);
+  assert.match(kept, /图标和摘要不保存/);
+  const none = history.restoreSuccessMessage(0);
+  assert.match(none, /^已还原到草稿/);
+  assert.doesNotMatch(none, /存入|草稿记录/);
+});
+
 test('versions of different content types are not compared', () => {
   assert.match(
     diff.diffUnavailableReason('# a', '<p>a</p>', 'md', 'html'),

@@ -17,7 +17,16 @@ import {
 } from '@/request/nodeRelease';
 import { DomainNodeStatus } from '@/request/types';
 import { useAppSelector } from '@/store';
-import { CompareMode, comparePair, sameAsDraft } from '@/utils/releaseHistory';
+import {
+  CompareMode,
+  comparePair,
+  DRAFT_RECORD_LIMITS,
+  metaChanges,
+  restoreLosses,
+  restoreSuccessMessage,
+  sameAsDraft,
+  sameContentAsDraft,
+} from '@/utils/releaseHistory';
 import { Ellipsis, message, Modal } from '@ctzhian/ui';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import {
@@ -34,14 +43,7 @@ import {
 } from '@mui/material';
 import { IconChahao, IconFabu, IconMuluzhankai } from '@panda-wiki/icons';
 import dayjs from 'dayjs';
-import {
-  Fragment,
-  ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { WrapContext } from '..';
 
@@ -188,16 +190,14 @@ const History = () => {
     if (!version || !draft?.version) return;
     setRestoring(true);
     try {
-      await restoreDraftFromRelease({
+      const res = await restoreDraftFromRelease({
         kb_id,
         node_id: id,
         release_id: version.id,
         base_version: draft.version,
       });
       setConfirmOpen(false);
-      message.success(
-        '已还原到草稿（尚未发布，线上仍是原来的版本），原草稿已存入“草稿记录”',
-      );
+      message.success(restoreSuccessMessage(res?.snapshot_id ?? 0));
       close();
     } catch (err) {
       if (isDraftConflict(err)) {
@@ -231,30 +231,8 @@ const History = () => {
   const renderMetaChanges = (
     older: { name?: string; meta?: NodeReleaseDetail['meta'] },
     newer: { name?: string; meta?: NodeReleaseDetail['meta'] },
-  ) => {
-    const rows: { label: string; from: ReactNode; to: ReactNode }[] = [];
-    if ((older.name || '') !== (newer.name || '')) {
-      rows.push({
-        label: '标题',
-        from: older.name || '（无标题）',
-        to: newer.name || '（无标题）',
-      });
-    }
-    if ((older.meta?.emoji || '') !== (newer.meta?.emoji || '')) {
-      rows.push({
-        label: '图标',
-        from: older.meta?.emoji || '（无）',
-        to: newer.meta?.emoji || '（无）',
-      });
-    }
-    if ((older.meta?.summary || '') !== (newer.meta?.summary || '')) {
-      rows.push({
-        label: '摘要',
-        from: older.meta?.summary || '（无）',
-        to: newer.meta?.summary || '（无）',
-      });
-    }
-    return rows.map(row => (
+  ) =>
+    metaChanges(older, newer).map(row => (
       <Box key={row.label} sx={{ mb: 1, fontSize: 14 }}>
         {row.label}：
         <Box
@@ -269,7 +247,6 @@ const History = () => {
         </Box>
       </Box>
     ));
-  };
 
   const renderBody = (version: NodeReleaseDetail) => {
     if (pair.kind === 'none') {
@@ -457,6 +434,53 @@ const History = () => {
           </Button>
         </Stack>
         {renderBody(version)}
+      </>
+    );
+  };
+
+  /**
+   * 确认框里说明被替换的草稿哪些能找回：草稿记录只保存标题和正文（有保留
+   * 期限），图标和摘要不保存，会被覆盖的旧值列出来方便先记下
+   */
+  const renderRestoreKeeps = () => {
+    const version = selectedDetail?.data;
+    if (!version || !draft) return null;
+    const losses = restoreLosses(version, draft);
+    return (
+      <>
+        <Box>
+          {sameContentAsDraft(version, draft)
+            ? '标题和正文与当前草稿相同，这次不会生成草稿记录。'
+            : `当前草稿的标题和正文会先存入“草稿记录”，需要时可以找回（${DRAFT_RECORD_LIMITS}）。`}
+          草稿记录不保存图标和摘要。
+        </Box>
+        {losses.length > 0 && (
+          <Box
+            sx={{
+              mt: 1,
+              p: 1.5,
+              borderRadius: 1,
+              bgcolor: alpha(theme.palette.warning.main, 0.05),
+            }}
+          >
+            <Box sx={{ color: 'warning.main' }}>
+              当前草稿的这些内容会被覆盖，还原后找不回，需要的话请先记下：
+            </Box>
+            {losses.map(loss => (
+              <Box
+                key={loss.label}
+                sx={{
+                  wordBreak: 'break-all',
+                  whiteSpace: 'pre-wrap',
+                  maxHeight: 120,
+                  overflow: 'auto',
+                }}
+              >
+                {loss.label}：{loss.value}
+              </Box>
+            ))}
+          </Box>
+        )}
       </>
     );
   };
@@ -698,7 +722,7 @@ const History = () => {
           <Box>
             只改草稿，线上仍是现在发布的版本，重新发布后才会生效；文档的位置、栏目和权限不变。
           </Box>
-          <Box>当前草稿会先存入“草稿记录”，需要时可以找回。</Box>
+          {renderRestoreKeeps()}
         </Box>
       </Modal>
     </Box>

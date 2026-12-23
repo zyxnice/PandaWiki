@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -185,6 +186,34 @@ func TestIntegrationNodeReleaseHistoryLimit(t *testing.T) {
 	}
 }
 
+// Versions published at the same instant are listed larger id first, the
+// order that decides the live version. The ids are inserted middle,
+// smallest, largest: neither the insertion order nor its reverse (what a
+// plan without the id tiebreak tends to return) is the id order.
+func TestIntegrationNodeReleaseHistorySameTime(t *testing.T) {
+	f := newDraftFixture(t)
+	ctx := context.Background()
+	d := f.doc(t, f.kb, "同时发布", "x", "html", f.userA, domain.NodeStatusPublished)
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	ids := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	sort.Strings(ids)
+	for _, id := range []string{ids[1], ids[0], ids[2]} {
+		must(t, f.db.Create(&domain.NodeRelease{ID: id, KBID: f.kb, NodeID: d, DocID: "doc-" + id, Type: domain.NodeTypeDocument,
+			Name: id, Content: "<p>x</p>", Meta: domain.NodeMeta{ContentType: "html"}, CreatedAt: at, UpdatedAt: at}).Error)
+	}
+	t.Cleanup(func() { f.db.Where("node_id = ?", d).Delete(&domain.NodeRelease{}) })
+
+	list, err := f.repo.ListNodeReleases(ctx, f.kb, d)
+	must(t, err)
+	got := make([]string, len(list))
+	for i, it := range list {
+		got[i] = it.ID
+	}
+	if want := []string{ids[2], ids[1], ids[0]}; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+}
+
 // Restoring a published version: the whole version (title, body, content
 // type, emoji, summary) goes into the draft; position, nav, parent and
 // permissions stay; the version itself, and which version is live, do not
@@ -326,5 +355,61 @@ func TestIntegrationNodeReleaseRestoreMetaOnly(t *testing.T) {
 	must(t, err)
 	if n := f.node(t, d); !n.UpdatedAt.Equal(updated) || n.EditorId != f.userB {
 		t.Fatalf("an identical restore wrote the node: %+v", n)
+	}
+}
+
+// A version or snapshot stored before content types were ("") is HTML: it
+// comes back as HTML even into a document that is Markdown now, so the body
+// is never read in the other format. A draft that is "" itself stays "".
+func TestIntegrationNodeReleaseRestoreLegacyType(t *testing.T) {
+	f := newDraftFixture(t)
+	ctx := context.Background()
+	at := time.Now().Add(-time.Minute).Truncate(time.Second)
+	legacy := domain.NodeMeta{Emoji: "📄", Summary: "摘要"}
+
+	// a published version without a type, into a Markdown document
+	md := f.doc(t, f.kb, "标题", "# now markdown", "md", f.userA, domain.NodeStatusPublished)
+	rel := f.release(t, f.kb, md, "标题", "<p>legacy <b>html</b></p>", legacy, f.userA, f.userA, at)
+	res, err := f.repo.RestoreNodeDraftFromRelease(ctx, &domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: md, ReleaseID: rel, UserID: f.userA,
+		BaseVersion: f.version(t, md)})
+	must(t, err)
+	if n := f.node(t, md); n.Content != "<p>legacy <b>html</b></p>" || n.Meta.ContentType != domain.ContentTypeHTML {
+		t.Fatalf("legacy version into a Markdown document: type %q body %q", n.Meta.ContentType, n.Content)
+	}
+	if s := f.snaps(t, md); len(s) != 1 || s[0].Content != "# now markdown" || s[0].ContentType != "md" || res.SnapshotID != s[0].ID {
+		t.Errorf("replaced Markdown draft not kept with its type: %+v, result %+v", s, res)
+	}
+
+	// a draft snapshot without a type, into a Markdown document
+	md2 := f.doc(t, f.kb, "标题", "# md", "md", f.userA, domain.NodeStatusPublished)
+	snap := &domain.NodeDraftSnapshot{KBID: f.kb, NodeID: md2, Name: "旧标题", Content: "<p>旧</p>", ContentSize: int64(len("<p>旧</p>")),
+		Version: domain.NodeDraftVersion("旧标题", "<p>旧</p>", ""), Source: domain.NodeDraftSourceAdmin, OperatorID: f.userA, CreatedAt: at}
+	must(t, f.db.Create(snap).Error)
+	_, err = f.repo.RestoreNodeDraftSnapshot(ctx, &domain.NodeDraftRestore{KBID: f.kb, NodeID: md2, SnapshotID: snap.ID, UserID: f.userA,
+		BaseVersion: f.version(t, md2)})
+	must(t, err)
+	if n := f.node(t, md2); n.Content != "<p>旧</p>" || n.Meta.ContentType != domain.ContentTypeHTML {
+		t.Fatalf("legacy snapshot into a Markdown document: type %q body %q", n.Meta.ContentType, n.Content)
+	}
+
+	// into a document without a type: it stays without one
+	old := f.doc(t, f.kb, "标题", "<p>a</p>", "", f.userA, domain.NodeStatusPublished)
+	rel = f.release(t, f.kb, old, "标题", "<p>b</p>", legacy, f.userA, f.userA, at)
+	_, err = f.repo.RestoreNodeDraftFromRelease(ctx, &domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: old, ReleaseID: rel, UserID: f.userA,
+		BaseVersion: f.version(t, old)})
+	must(t, err)
+	if n := f.node(t, old); n.Content != "<p>b</p>" || n.Meta.ContentType != "" {
+		t.Fatalf("legacy version into a legacy document: type %q body %q", n.Meta.ContentType, n.Content)
+	}
+
+	// into an HTML document with the same title and body: nothing to write
+	html := f.doc(t, f.kb, "标题", "<p>c</p>", "html", f.userA, domain.NodeStatusPublished)
+	rel = f.release(t, f.kb, html, "标题", "<p>c</p>", legacy, f.userA, f.userA, at)
+	before := f.node(t, html)
+	res, err = f.repo.RestoreNodeDraftFromRelease(ctx, &domain.NodeDraftReleaseRestore{KBID: f.kb, NodeID: html, ReleaseID: rel, UserID: f.userB,
+		BaseVersion: f.version(t, html)})
+	must(t, err)
+	if n := f.node(t, html); res.Changed || !n.UpdatedAt.Equal(before.UpdatedAt) || n.Meta.ContentType != "html" || n.Status != domain.NodeStatusPublished {
+		t.Fatalf("legacy version equal to an HTML draft wrote it: %+v, result %+v", n, res)
 	}
 }

@@ -1391,6 +1391,14 @@ func (r *NodeRepository) TraverseNodesByCursor(ctx context.Context, callback fun
 func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId string, nodeIDs []string) ([]string, error) {
 	releaseIDs := make([]string, 0)
 	if err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Take the tree lock first, like moves and permission changes. They
+		// update document rows in an order of their own (a moved node,
+		// then what inherits from it); a release locking its rows in id
+		// order without this lock could hold one of them and wait for
+		// another, a deadlock that fails one of the two.
+		if err := lockNodeTreeTx(tx, kbID); err != nil {
+			return err
+		}
 		// update node status to published and return node ids
 		var updatedNodes []*domain.Node
 		if err := tx.Model(&domain.Node{}).

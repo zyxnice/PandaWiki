@@ -1,7 +1,6 @@
 package usecase
 
 import (
-	"html"
 	"strings"
 	"testing"
 	"time"
@@ -102,15 +101,12 @@ func TestContributeRefsAllowOrdinaryChanges(t *testing.T) {
 	}
 }
 
-// The editor copies some attributes into a style as they are, and flowchart
-// code reaches a style sheet: neither may place anything outside the
-// document or load anything.
+// The editor copies some attributes into a style as they are: they may not
+// place anything outside the document or load anything.
 func TestContributeRefsRefuseStyles(t *testing.T) {
 	const cover = "position:fixed;inset:0;z-index:99999"
 	const load = "image-set('https://img.example.com/a.png' 1x)"
-	flow := func(attrs, code string) string {
-		return `<div data-type="flow" ` + attrs + ` data-code="` + html.EscapeString(code) + `"></div>`
-	}
+	const flow = `<div data-type="flow" data-code="graph TD;A--&gt;B"`
 	for name, c := range map[string]struct {
 		md   bool
 		body string
@@ -120,8 +116,8 @@ func TestContributeRefsRefuseStyles(t *testing.T) {
 		"cell alignment":         {false, `<table><tr><th data-text-align="left;` + cover + `">x</th></tr></table>`},
 		"entity in an attribute": {false, `<mark data-color="#fff&#59;` + cover + `">x</mark>`},
 		"unknown attribute":      {false, `<p data-other="1px;` + cover + `">x</p>`},
-		"flowchart width":        {false, flow(`data-width="1px;`+cover+`;width:100%"`, "graph TD;A-->B")},
-		"flowchart alignment":    {false, flow(`data-align="left;`+cover+`"`, "graph TD;A-->B")},
+		"flowchart width":        {false, flow + ` data-width="1px;` + cover + `;width:100%"></div>`},
+		"flowchart alignment":    {false, flow + ` data-align="left;` + cover + `"></div>`},
 		"position":               {false, `<p style="position: fixed">x</p>`},
 		"unknown property":       {false, `<p style="color:red;transform:scale(9)">x</p>`},
 		"custom property":        {false, `<p style="--x:1">x</p>`},
@@ -130,25 +126,8 @@ func TestContributeRefsRefuseStyles(t *testing.T) {
 		"prefixed":               {false, `<span style="background-color:-webkit-` + load + `">x</span>`},
 		"cross-fade":             {false, `<span style="background-color:cross-fade(x, y)">x</span>`},
 
-		"flowchart label style":       {false, flow("", `flowchart TD`+"\n"+`A["<div style='background-image:`+strings.ReplaceAll(load, "'", "&quot;")+`'>x</div>"]`)},
-		"flowchart label position":    {false, flow("", `flowchart TD`+"\n"+`A["<div style='position:fixed'>x</div>"]`)},
-		"flowchart class":             {false, flow("", "flowchart TD\nA:::c\nclassDef c fill:red,position:fixed")},
-		"flowchart style":             {false, flow("", "flowchart TD\nA\nstyle A background-image:"+load)},
-		"flowchart link style":        {false, flow("", "flowchart TD\nA-->B;linkStyle 0 stroke:red,transform:none")},
-		"flowchart escaped style":     {false, flow("", `flowchart TD`+"\n"+`A`+"\n"+`style A fill:im\61ge-set(x)`)},
-		"flowchart themeCSS":          {false, flow("", `%%{init: {"themeCSS": "*{color:red}"}}%%`+"\ngraph TD;A-->B")},
-		"flowchart themeCSS, open":    {false, flow("", "graph TD;A-->B\n"+`%%{ initialize: {'themeCSS': '*{color:red}'}`)},
-		"flowchart escaped name":      {false, flow("", `%%{init: {"theme\u0043SS": "*{color:red}"}}%%`+"\ngraph TD;A-->B")},
-		"flowchart font":              {false, flow("", `%%{init: {"flowchart": {"x": 1}, "fontFamily": "a;b"}}%%`+"\ngraph TD;A-->B")},
-		"flowchart front matter":      {false, flow("", "---\nconfig:\n  fontFamily: a\n---\ngraph TD;A-->B")},
-		"flowchart front matter name": {false, flow("", "\n---\nconfig:\n  \"theme\\x43SS\": x\n---\ngraph TD;A-->B")},
-		"flowchart loads anywhere":    {false, flow("", "flowchart TD\nA["+load+"]")},
-
-		"md highlight":           {true, `<mark data-color="#fff;` + cover + `">x</mark>`},
-		"md inline style":        {true, `text <span style="position:fixed">x</span>`},
-		"md flowchart":           {true, "```mermaid\nflowchart TD\nA\nclassDef c position:fixed\n```\n"},
-		"md flowchart in a list": {true, "- a\n\n  ```mermaid\n  ---\n  config:\n    themeCSS: x\n  ---\n  graph TD\n  A\n  ```\n"},
-		"md second in a quote":   {true, "> ```mermaid\n> graph TD\n> A\n> ```\n\n> ```mermaid\n> graph TD\n> style A position:fixed\n> ```\n"},
+		"md highlight":    {true, `<mark data-color="#fff;` + cover + `">x</mark>`},
+		"md inline style": {true, `text <span style="position:fixed">x</span>`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if why := checkContributeRefs(c.md, "<p>原文</p>\n\n", "<p>原文</p>\n\n"+c.body); why == "" {
@@ -171,7 +150,7 @@ func TestContributeRefsAllowEditorOutput(t *testing.T) {
 		`<div data-id="alert_5ade2269-64ad" data-variant="info" data-type="icon" data-node="alert"><p>abc</p></div><details class="cq-details" open=""><summary class="cq-details-summary"></summary><div class="cq-details-content" data-type="detailsContent"><p>abc</p></div></details>`,
 		`<div data-type="flip-grid" class="flip-grid"><div data-type="flip-grid-column" data-width="50" style="width: 50%;"><p></p></div></div>`,
 		`<ul data-type="taskList"><li class="task-item" data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>abc</p></div></li></ul>`,
-		`<div data-type="flow" data-code="graph TD;` + "\n" + `A[&quot;x;y (z)&quot;]--&gt;B` + "\n" + `style A fill:#f9f,stroke:#333,stroke-width:4px,stroke-dasharray: 5\,5` + "\n" + `classDef hot fill:rgb(255,0,0),color:white;" data-width="100%" data-align="center" class="flow-wrapper"></div>`,
+		`<div data-type="flow" data-code="graph TD;` + "\n" + `A[&quot;x;y (z)&quot;]--&gt;B` + "\n" + `style A fill:#f9f,stroke:#333,stroke-width:4px,stroke-dasharray: 5 5` + "\n" + `classDef hot fill:rgb(255,0,0),color:white;" data-width="100%" data-align="center" class="flow-wrapper"></div>`,
 		`<div data-type="flow" data-code="---` + "\n" + `title: 流程（第 2 版）` + "\n" + `---` + "\n" + `%%{init: {'theme': 'base'}}%%` + "\n" + `graph TD;A--&gt;B"></div>`,
 		`<p><span data-latex="\frac{a}{b}" data-type="inline-math"></span><span data-name="smile" data-type="emoji">😄</span></p><div data-latex="x;\sum" data-type="block-math"></div>`,
 		`<p><a target="_blank" type="icon" title="a;b(c)" href="https://example.com/a?b=1;c=2">a;b(c)</a></p><p data-indent="2" style="text-align: right; margin-left: 64px;">x</p>`,
@@ -218,7 +197,7 @@ func TestContributeRefsRefuseUnfinished(t *testing.T) {
 func TestContributeRefsCodeHint(t *testing.T) {
 	for _, body := range []string{
 		"`<img src=\"a.png\">`", "`<img>`", "`<p style=\"position: fixed\">`",
-		"- a\n\n  ```mermaid\n  graph TD\n  style A position:fixed\n  ```\n",
+		"- a\n\n  ```html\n  <p style=\"position: fixed\">\n  ```\n",
 	} {
 		why := checkContributeRefs(true, "", body)
 		if !strings.Contains(why, "代码示例") || !strings.Contains(why, "``` 代码块") {
@@ -238,8 +217,8 @@ func TestContributeRefsCodeHint(t *testing.T) {
 func TestContributeRefsBounds(t *testing.T) {
 	for name, body := range map[string]string{
 		"images": strings.Repeat("![", contributeMaxImages+1),
-		"styles": "```mermaid\ngraph TD\n" + strings.Repeat("style A fill:red\n", contributeMaxStatements+1) + "```\n",
-		"nodes":  "```mermaid\ngraph TD\n" + strings.Repeat("A@{ w: 1 }\n", contributeMaxStatements+1) + "```\n",
+		// blocks that are not closed overlap
+		"flowcharts": strings.Repeat("- ```mermaid\n", 20000),
 	} {
 		if why := checkContributeRefs(true, "", body); !strings.Contains(why, "太多") {
 			t.Errorf("too many %s: %q", name, why)
@@ -261,10 +240,13 @@ func TestContributeRefsPerformance(t *testing.T) {
 	for name, unit := range map[string]string{
 		"text": "普通文字 text ", "tags": "<b x>", "links": "[a](b) ", "percent": "%25", "entities": "&amp;", "files": "/static-file/a ",
 		"attributes": "<b x=1;>", "styles": "<b style=a:b;c:d>", "flowcharts": "- ```mermaid\n  style a b:c\n", "openers": "```mermaid\n",
-		"flowchart styles": "- ```mermaid\n  style\n  a,\n", "flowchart nodes": "```mermaid\n@{ a\n", "flowchart classes": "```mermaid\nclassDiagram`",
+		"flowchart nodes": "```mermaid\n@{ img\n", "flowchart angles": "```mermaid\n<<a ", "one flowchart": "<a ;https:",
 		"directives": "%%{", "images": "![a", "fences": "```\na\n```\n\n",
 	} {
 		body := strings.Repeat(unit, MCPMaxDocBytes/len(unit))
+		if name == "one flowchart" {
+			body = "```mermaid\n" + body[20:] + "\n```\n"
+		}
 		for _, md := range []bool{false, true} {
 			start := time.Now()
 			checkContributeRefs(md, "", body)

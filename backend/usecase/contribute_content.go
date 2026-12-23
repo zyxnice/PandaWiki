@@ -5,6 +5,7 @@ import (
 	"html"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,8 +28,9 @@ import (
 //     address, must be in the original;
 //   - uploaded files (/static-file/...) may not be named anywhere, not even
 //     in a link or in text, unless the original names them;
-//   - nor may a style or a flowchart load or cover anything
-//     (contribute_content_style.go, contribute_content_mermaid.go).
+//   - a style may not load or cover anything (contribute_content_style.go);
+//   - a flowchart may not name an address, load anything or bring its own
+//     styles and tags along (contribute_content_mermaid.go).
 //
 // An image or attachment without an address is one whose file was never
 // uploaded: it is refused too, so that nothing is lost silently.
@@ -51,15 +53,15 @@ type contributeRefs struct {
 	// split: how often an uploaded file is only named when tabs and line
 	// breaks are left out, as a browser does in an address
 	split int
-	// styles: what only the original may style (readStyle, readAttrValue,
-	// readMermaidCode), named for the visitor
+	// styles: what only the original may style (readStyle, readAttrValue),
+	// named for the visitor
 	styles map[string]string
-	// statements: style statements and @{...} of flowcharts looked at
-	statements int
+	// flows: the code of every flowchart
+	flows map[string]bool
 	// unfinished: images, attachments and embedded pages without an
 	// address: what it is -> how many
 	unfinished map[string]int
-	// tooMany: more images, tags or flowchart styles than can be checked
+	// tooMany: more images, tags or flowcharts than can be checked
 	tooMany bool
 }
 
@@ -74,7 +76,7 @@ func (r *contributeRefs) add(address string) {
 func checkContributeRefs(markdown bool, base, body string) string {
 	now := newContributeRefs(markdown, body)
 	if now.tooMany {
-		return "图片、标签或流程图样式太多，无法检查，请拆成多篇"
+		return "图片、标签或流程图太多，无法检查，请拆成多篇"
 	}
 	had := newContributeRefs(markdown, base)
 	// the editor may not show other code as code, so it is checked too
@@ -83,6 +85,17 @@ func checkContributeRefs(markdown bool, base, body string) string {
 		code = "（如果是代码示例，请放进顶格、前面空一行并且有结束标记的 ``` 代码块）"
 	}
 	var added []string
+	// first: some of a flowchart in a list or quote is also read as text below
+	for flow := range now.flows {
+		if !had.flows[flow] {
+			added = append(added, flowProblems(flow)...)
+		}
+	}
+	if len(added) > 0 {
+		slices.Sort(added)
+		added = slices.Compact(added)
+		return strings.Join(added[:min(len(added), 3)], "；")
+	}
 	for what, n := range now.unfinished {
 		if n > had.unfinished[what] {
 			added = append(added, what)
@@ -140,7 +153,7 @@ func listAddresses(list []string) string {
 }
 
 func newContributeRefs(markdown bool, body string) *contributeRefs {
-	r := &contributeRefs{resources: map[string]string{}, styles: map[string]string{}, unfinished: map[string]int{}}
+	r := &contributeRefs{resources: map[string]string{}, styles: map[string]string{}, flows: map[string]bool{}, unfinished: map[string]int{}}
 	r.files, r.split = staticFileKeys(body)
 	if markdown {
 		r.readMarkdown(mdNewlines.Replace(body))
@@ -215,7 +228,7 @@ func (r *contributeRefs) readTag(z *xhtml.Tokenizer) {
 		case k == "style":
 			r.readStyle(v)
 		case k == "data-code":
-			r.readMermaid(v)
+			r.addFlow(v)
 		case !contributeTextAttrs[k]:
 			if looksLikeAddress(v) {
 				r.add(v)
@@ -271,7 +284,7 @@ func (r *contributeRefs) readMarkdown(src string) {
 		})
 		for _, f := range mdTrustedFences(src, starts, fences) {
 			if from := strings.LastIndexByte(src[:max(f.from-1, 0)], '\n') + 1; strings.Contains(strings.ToLower(strings.ReplaceAll(src[from:f.from], `\`, "")), "mermaid") {
-				r.readMermaid(src[f.from:f.to])
+				r.addFlow(src[f.from:f.to])
 			}
 			for i := f.from; i < f.to; i++ {
 				if masked[i] != '\n' {
@@ -283,24 +296,18 @@ func (r *contributeRefs) readMarkdown(src string) {
 	body := string(masked)
 	r.readImages(body)
 	r.readTags(body)
-	// a flowchart in a list, a quote or any other untrusted block
-	if mdMermaidOpen.MatchString(strings.ToLower(strings.ReplaceAll(body, `\`, ""))) {
-		r.readMermaidImages(decodeMermaid(mermaidText(body)))
-		left := 2 * MCPMaxDocBytes // blocks that are not closed overlap
-		if !mdMermaidBlocks(body, starts, func(_ int, code, stripped string) {
-			if left -= len(code); left < 0 {
-				r.tooMany = true
-			}
-			if r.tooMany {
-				return
-			}
-			r.readMermaidSource(code)
-			if stripped != code {
-				r.readMermaidSource(stripped)
-			}
-		}) {
+	// flowcharts in a list, a quote or any other untrusted block, with and
+	// without the markers of the list or quote
+	left := 2 * MCPMaxDocBytes // blocks that are not closed overlap
+	if !mdMermaidBlocks(body, starts, func(_ int, code, stripped string) {
+		if left -= len(code); left < 0 {
 			r.tooMany = true
+			return
 		}
+		r.addFlow(code)
+		r.addFlow(stripped)
+	}) {
+		r.tooMany = true
 	}
 }
 

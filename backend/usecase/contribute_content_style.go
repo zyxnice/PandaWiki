@@ -8,16 +8,14 @@ import (
 // Styles in the body of a contribution.
 //
 // The editor writes only a few style properties, but it copies some
-// attributes (colours, alignment, sizes) into a style as they are, and a
-// flowchart can carry its own style sheet (contribute_content_mermaid.go).
-// A visitor could use either to place something over the page the reviewer
+// attributes (colours, alignment, sizes) into a style as they are. A
+// visitor could use them to place something over the page the reviewer
 // works on, or to load an address without an image tag. So only what the
 // editor itself writes is accepted: the properties below, values without
 // anything that ends the declaration, and functions that only compute a
 // colour or a size. Everything else must already be in the original.
 
-// contributeStyleProps: the properties the editor writes, and the ones
-// flowcharts style their shapes with.
+// contributeStyleProps: the properties the editor writes, and borders.
 var contributeStyleProps = map[string]bool{
 	"color": true, "background": true, "background-color": true,
 	"font-family": true, "font-size": true, "font-style": true, "font-weight": true, "line-height": true,
@@ -27,11 +25,6 @@ var contributeStyleProps = map[string]bool{
 	"--default-cell-min-width": true,
 
 	"border": true, "border-color": true, "border-radius": true, "border-style": true, "border-width": true,
-	"fill": true, "fill-opacity": true, "opacity": true, "radius": true, "rx": true, "ry": true,
-	"stroke": true, "stroke-dasharray": true, "stroke-dashoffset": true, "stroke-linecap": true,
-	"stroke-linejoin": true, "stroke-opacity": true, "stroke-width": true,
-	// a quadrant chart's name for stroke
-	"stroke-color": true,
 }
 
 // contributeStyleFuncs: functions that load nothing.

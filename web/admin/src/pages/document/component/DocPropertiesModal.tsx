@@ -51,6 +51,7 @@ import {
   botGroupsWarning,
   inheritSources,
   isRestricted,
+  NO_GROUP_TEXT,
   permissionEditKey,
   permissionSummaryText,
   summaryRestricted,
@@ -498,7 +499,9 @@ const DocPropertiesModal = ({
                 {...params}
                 placeholder={placeholder}
                 helperText={
-                  field.value.length === 0 ? '不选用户组表示谁都不能' : ''
+                  field.value.length === 0
+                    ? `不选用户组表示${NO_GROUP_TEXT[name]}`
+                    : ''
                 }
               />
             )}

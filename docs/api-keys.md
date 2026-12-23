@@ -59,4 +59,4 @@ curl "https://wiki-admin.example.com/api/v1/node/list?kb_id=$KB_ID" \
 - 旧版本留下的明文 Token 继续可用，列表里标「旧版」，建议创建新的代替后删除。
 - 新建的 Token 在旧版本程序上一律返回 401；回退后需要用 Token 的程序会暂时不可用，重新升级后恢复。
 - **回退前先在后台关闭问答机器人 API**（设置 → AI 机器人 → 问答机器人 API → 禁用）。旧版本仍认现有的问答机器人密钥，却没有上面每个知识库的次数、同时数和长度限制，后台也不能关闭它，还会把密钥返回给完全控制权限的 API Token。已经回退才发现没关的，换回新版本关闭后再回退。回退期间密钥可能被旧版本返回过，重新升级后建议先重置密钥再启用。
-- 升级只新建表 `api_token_uses`（记录最近使用时间），不改已有的表。MySQL 上回退可以直接换回旧镜像。PostgreSQL 上旧镜像启动时会因为不认识迁移版本 47 而退出（每次新增迁移都是如此），回退前先执行 `backend/store/pg/migration/000047_create_api_token_uses.down.sql`，再把 `schema_migrations` 的 `version` 改回旧镜像的最大编号。
+- 升级只新建表 `api_token_uses`（记录最近使用时间），不改已有的表。MySQL 上回退可以直接换回旧镜像。PostgreSQL 上旧镜像启动时会因为不认识新的迁移版本（这张表是 50）而退出，每次新增迁移都是如此；回退前先停掉新版本的 api 和 consumer，再把 `schema_migrations` 的 `version` 改成旧镜像的最大编号，不用删表，见 [deploy/ack/README.md](../deploy/ack/README.md) 第 11 节第 5 条。

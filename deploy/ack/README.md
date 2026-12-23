@@ -335,8 +335,8 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - 对查到的每个知识库二选一：把「文档评论」设为「禁用」（新旧版本都不再返回评论，评论保留）；或者删除这些评论（不能恢复）。处理完再换镜像。
    - 再次升级后，评论仍按原来的状态显示或隐藏，可以重新启用「文档评论」。如果回退期间「文档评论」「评论审核」都还开着，这期间的新评论在旧版本里直接显示，再次升级后变回待审核。
    - 文档反馈不受影响：旧版本不读 `document_feedbacks` 表，数据保留；这两个功能都没有新的数据库迁移。
-5. **`DB_DRIVER=postgres` 的环境换回旧镜像前，要先改迁移版本号**（本清单用 MySQL，不需要这一步，直接换镜像）：PostgreSQL 的迁移工具遇到旧镜像里没有的版本会拒绝启动，日志是 `migrate db failed: no migration found for version 48`。
-   - 先停掉新版本的 api 和 consumer（它们一启动又会升上去），再执行 `UPDATE schema_migrations SET version = 44;`，然后启动旧版本。`44` 是旧版本 `backend/store/pg/migration/` 里最大的编号，按实际要回退到的版本填。
+5. **`DB_DRIVER=postgres` 的环境换回旧镜像前，要先改迁移版本号**（本清单用 MySQL，不需要这一步，直接换镜像）：PostgreSQL 的迁移工具遇到旧镜像里没有的版本会拒绝启动，日志是 `migrate db failed: no migration found for version 50`。
+   - 先停掉新版本的 api 和 consumer（它们一启动又会升上去），再执行 `UPDATE schema_migrations SET version = 48;`，然后启动旧版本。填旧版本 `backend/store/pg/migration/` 里最大的编号：没有附件访问控制和问答机器人 API 改动、但有部门同步的版本是 48，更早的按实际填（例如 44）。
    - 只改版本号，不删表：44 之后的迁移只新建表，旧版本不读。再次升级时迁移会重跑一遍，已经建好的表和数据保留。
 6. **附件访问控制**（升级后默认关闭，行为不变）：
    - 需要 `S3_EXTERNAL=true`（附件由 api 转发，本目录的默认配置），并且 `UPSTREAM_STATIC_FILE` 和 `UPSTREAM_API` 相同。

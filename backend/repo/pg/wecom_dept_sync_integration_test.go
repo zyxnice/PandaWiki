@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -173,6 +174,39 @@ func TestIntegrationWecomDeptSyncSwitch(t *testing.T) {
 	if s.Departments != 3 || s.Members != 7 || s.Result.GroupsCreated != 3 || s.LastSuccessAt == nil {
 		t.Fatalf("failed round: %+v", s)
 	}
+
+	// what was confirmed stays through rounds that do not get to their end,
+	// until one is held back again or applied; only the running round
+	// stores it
+	confirmed := &domain.WecomDeptSyncPending{Token: "c", MembersAfter: 5, Confirmed: &domain.WecomDeptSyncConfirmed{Departments: []int64{3}, Members: []string{"a", "b"}}}
+	if err := f.sync.ConfirmRun(ctx, f.kb, "another", confirmed, now); !errors.Is(err, domain.ErrWecomDeptSyncStopped) {
+		t.Fatalf("confirmed by another round: %v", err)
+	}
+	stored := func(what string, want *domain.WecomDeptSyncPending) {
+		t.Helper()
+		s, err := f.sync.GetWecomDeptSync(ctx, f.kb)
+		must(t, err)
+		if !reflect.DeepEqual(s.Pending, want) {
+			t.Fatalf("%s: %+v, want %+v", what, s.Pending, want)
+		}
+	}
+	f.start(t)
+	must(t, f.sync.ConfirmRun(ctx, f.kb, f.run, confirmed, now))
+	stored("confirmed", confirmed)
+	for _, o := range []WecomDeptSyncOutcome{
+		{Status: domain.WecomDeptSyncStatusFailed, Reason: domain.WecomDeptSyncReasonWriteFailed},
+		{Status: domain.WecomDeptSyncStatusBlocked, Reason: domain.WecomDeptSyncReasonNoMembers},
+	} {
+		must(t, f.sync.FinishRun(ctx, f.kb, f.run, o, now))
+		stored(o.Reason, confirmed)
+		f.start(t)
+	}
+	must(t, f.sync.FinishRun(ctx, f.kb, f.run, WecomDeptSyncOutcome{Status: domain.WecomDeptSyncStatusBlocked, Reason: domain.WecomDeptSyncReasonDrop, Pending: pending}, now))
+	stored("held back again", &domain.WecomDeptSyncPending{Token: "t", MembersBefore: 9, RemovedMemberNames: []string{"甲", "乙"}})
+	f.start(t)
+	must(t, f.sync.ConfirmRun(ctx, f.kb, f.run, confirmed, now))
+	must(t, f.sync.FinishRun(ctx, f.kb, f.run, WecomDeptSyncOutcome{Status: domain.WecomDeptSyncStatusSuccess, Departments: 3, Members: 7}, now))
+	stored("applied", nil)
 
 	// a deleted knowledge base is not synchronized any more, and its rows go
 	gone, _, authCtx := (&itEnv{t: t, db: f.db, tag: uuid.NewString()[:8], ctx: ctx}).newKB(t, deptKBRepo(t, f), NewUserRepository(f.db, f.auths.logger), "gone")

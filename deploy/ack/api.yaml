@@ -21,7 +21,7 @@ spec:
       labels: {app: panda-wiki-api}
       annotations:
         # bump to roll the pod after editing nginx-configmap.yaml
-        panda-wiki/nginx-conf-rev: "2"
+        panda-wiki/nginx-conf-rev: "3"
     spec:
       initContainers:
         # Native sidecar (K8s >= 1.29): starts, and passes its startupProbe,

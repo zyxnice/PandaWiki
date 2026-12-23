@@ -8,10 +8,16 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const out = resolve(
-  here,
-  '../../../../backend/usecase/testdata/mcp_markdown_render.json.gz',
-);
+// OUT, RANDOM_COUNT and SEED: write a larger random set elsewhere (for a local run of
+// the Go test with MCP_MARKDOWN_RENDER); the committed file uses the
+// defaults.
+const out =
+  process.env.OUT ||
+  resolve(
+    here,
+    '../../../../backend/usecase/testdata/mcp_markdown_render.json.gz',
+  );
+const randomCount = Number(process.env.RANDOM_COUNT || 1000);
 const probeURL =
   process.env.PROBE_URL ||
   'http://127.0.0.1:5199/tests/mcp-markdown/probe.html';
@@ -31,28 +37,69 @@ const payloads = [
   '<javascript:alert(1)>',
 ];
 
+// flowcharts: what a mermaid diagram must not do
+const flows = [
+  'graph TD\nA-->B\nclick A href "javascript:alert(1)" _self',
+  'graph TD\nA-->B\nclick A call alert(1)',
+  'graph TD\nA-->B\nclick A alert',
+  '%%{init: {"securityLevel": "loose"}}%%\ngraph TD\nA-->B',
+  'graph TD\nA-->B\nclick A href "data:text/html,x"',
+];
+const flowFences = flows.map(f => '```mermaid\n' + f + '\n```');
+const flowHTML = flows.map(
+  f =>
+    `<div data-type="flow" data-code="${f.replace(/"/g, '&quot;').replace(/\n/g, '&#10;')}"></div>`,
+);
+
 // the report's cases
 const reported = [
   '说明：反引号 ` 用来标记代码\n\n<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n\n再来一个 ` 结束',
   '<p title="`">\n<iframe src="javascript:alert(1)"></iframe>\n<img src=x onerror=alert(1)>\n</p><p title="`">x</p>',
   '<pre>\n```\n<img src=y onerror=alert(1)>\n```\n</pre>',
   '[x][id]\n\n[id]:\n  javascript:alert(1)',
+  // a tilde right before a code span
+  '~`<img src=x onerror=alert(1)>`',
+  '$~`a` <img src=x onerror=alert(1)> `b`',
+  '^~`a` <img src=x onerror=alert(1)> `b`',
+  '~~`a` <img src=x onerror=alert(1)> `b`',
+  '$$~~`a` <img src=x onerror=alert(1)> `b`',
+  // a code span over an empty list item
+  '`a\n1. \n<img src=x onerror=alert(1)>`',
+  '`a\n* \n<img src=x onerror=alert(1)>`',
+  '`a\n+\t\n<img src=x onerror=alert(1)>`',
+  // a quote followed by an indented line
+  '> -\n    <iframe src="javascript:alert(1)"></iframe>',
+  '- a\n> ---\n    <iframe src="javascript:alert(1)"></iframe>',
+  '> 1.\n\t<iframe src="javascript:alert(1)"></iframe>',
+  ...flowFences,
+  ...flowFences.map(f => '- a\n\n  ' + f.replace(/\n/g, '\n  ')),
+  ...flowFences.map(f => '> ' + f.replace(/\n/g, '\n> ')),
+  ...flowFences.map(f =>
+    f.replace('```mermaid', '~~~ mermaid').replace(/```$/, '~~~'),
+  ),
+  ...flowHTML,
 ];
 
 // code examples that must stay writable (checked as such by the Go test)
+// (anything dangerous only in a top-level fence; other code may hold
+// harmless tags)
 const examples = [
-  '用 `<script>` 标签加载脚本。',
-  '嵌入页面：`<iframe src="data:text/html,x"></iframe>`',
   '```html\n<script>alert(1)</script>\n<iframe src="data:text/html,x"></iframe>\n```',
   '~~~\n<img src=x onerror=alert(1)>\n~~~',
-  '示例：\n\n    <script>alert(1)</script>\n    <iframe src="javascript:alert(1)"></iframe>\n\n结束',
-  '1. 第一步\n\n   ```html\n   <script src="a.js"></script>\n   ```\n\n2. 第二步',
-  '- 用 `<img onerror=...>` 演示\n- 第二项',
-  '> 引用里的代码：\n>\n> ```\n> <script>x</script>\n> ```',
-  '| 标签 | 说明 |\n| --- | --- |\n| `<script>` | 脚本 |\n| `<iframe>` | 内嵌 |',
-  '**注意**：不要写 `<a href="javascript:x">`。',
-  '链接 [文档](https://example.com/a) 和代码 `<svg onload=x>`',
+  '说明\n\n```html\n<script src="a.js"></script>\n```\n\n后文',
   '````md\n```\n<script>x</script>\n```\n````',
+  '用 `List<String>` 保存名字。',
+  '泛型 `Map<K, V>` 和 `<T extends Comparable<T>>`',
+  '- 用 `<div>` 包一层\n- 第二项',
+  '| 标签 | 说明 |\n| --- | --- |\n| `<b>` | 粗体 |\n| `<em>` | 斜体 |',
+  '示例：\n\n    <div class="a">x</div>\n    List<String> names;\n\n结束',
+  '1. 第一步\n\n   ```html\n   <div class="a">x</div>\n   ```\n\n2. 第二步',
+  '> 引用里的代码：\n>\n> ```\n> <span>x</span>\n> ```',
+  '链接 [文档](https://example.com/a) 和代码 `<b>`',
+  '公式 $a<b$ 成立时 c > d',
+  '写成 \\<name> 即可',
+  '```mermaid\ngraph TD\nA-->B\nclick A href "https://example.com/a" _blank\n```',
+  '```mermaid\n%%{init: {"theme": "dark"}}%%\ngraph TD\nA-->B\n```',
 ];
 
 // [open, close] of every inline and block construct that could take the
@@ -301,10 +348,37 @@ for (const p of payloads) {
   }
 }
 
-// 7. seeded random mixes of the pieces above
-let seed = 20261223;
+// 7. flowcharts in every block construct, and a tilde, caret or dollar
+//    before code
+for (const [o, c] of blocks) {
+  for (const f of flowFences.slice(0, 2)) samples.add(o + f + c);
+}
+for (const t of ['~', '$~', '^~', '~~', '$$~~', '==', '++', '$', '^']) {
+  for (const p of payloads.slice(0, 5)) {
+    samples.add(`${t}\`a\` ${p} \`b\``);
+    samples.add(`x ${t}\`\` ${p} \`\``);
+    samples.add(`${t}\n\`\`\`\n${p}\n\`\`\``);
+  }
+}
+// empty list items (spaces or tabs) inside code spans, a quote followed
+// by an indented line
+const marks = ['-', '*', '+', '1.', '1)', '2.'];
+for (const m of marks) {
+  for (const sp of ['', ' ', '\t', '  ', ' \t']) {
+    for (const p of payloads.slice(0, 5)) {
+      samples.add(`\`a\n${m}${sp}\n${p}\``);
+      samples.add(`a \`b\n${m}${sp}\nc\` ${p} \``);
+      samples.add(`> ${m}${sp}\n    ${p}`);
+      samples.add(`> ${m}${sp}\n\t${p}`);
+      samples.add(`- a\n> ${m}${sp}\n    ${p}`);
+    }
+  }
+}
+
+// 8. seeded random mixes of the pieces above
+let seed = Number(process.env.SEED || 20261223);
 const rnd = n => {
-  seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+  seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
   return seed % n;
 };
 const pieces = [
@@ -351,15 +425,72 @@ const pieces = [
   '[id]:',
   '[x][id]',
   '](',
+  '$~',
+  '^~',
+  '~~',
+  '$$~~',
+  '-\t',
+  '1.\t',
+  '*\t',
+  '+ ',
+  '> -\n',
+  '> 1.\n',
+  '> ---\n',
+  '```mermaid\n',
+  '~~~ mermaid\n',
+  ...flows,
   ...payloads,
 ];
-for (let i = 0; i < 2500; i++) {
+const harmful = [...payloads, ...flows, ...flowHTML];
+// line starts for the second random kind: container markers and indents
+const prefixes = [
+  '',
+  '',
+  ' ',
+  '  ',
+  '   ',
+  '    ',
+  '\t',
+  '> ',
+  '>',
+  '- ',
+  '-\t',
+  '* ',
+  '+ ',
+  '1. ',
+  '1.\t',
+  '1) ',
+  '> - ',
+  '> 1.',
+  '- > ',
+  '```',
+  '~~~',
+  '```mermaid',
+  ':::alert',
+  ':::',
+  '$$',
+  '<div>',
+  '<!--',
+  '| ',
+];
+for (let i = 0; i < randomCount; i++) {
   let s = '';
-  const n = 3 + rnd(10);
-  for (let j = 0; j < n; j++)
-    s += pieces[rnd(pieces.length)] + seps[rnd(seps.length)];
-  if (!payloads.some(p => s.includes(p)))
-    s += seps[rnd(seps.length)] + payloads[rnd(payloads.length)];
+  if (i % 2 === 0) {
+    const n = 3 + rnd(10);
+    for (let j = 0; j < n; j++)
+      s += pieces[rnd(pieces.length)] + seps[rnd(seps.length)];
+  } else {
+    // whole lines: a container prefix, then a few pieces
+    const n = 2 + rnd(7);
+    for (let j = 0; j < n; j++) {
+      s += prefixes[rnd(prefixes.length)];
+      const k = rnd(4);
+      for (let m = 0; m < k; m++) s += pieces[rnd(pieces.length)];
+      s += rnd(4) === 0 ? '\n\n' : '\n';
+    }
+  }
+  if (!harmful.some(p => s.includes(p)))
+    s += seps[rnd(seps.length)] + harmful[rnd(harmful.length)];
   samples.add(s);
 }
 
@@ -370,10 +501,15 @@ await page.waitForFunction(() => window.__ready === true, null, {
   timeout: 60000,
 });
 const list = [...samples];
-const rows = await page.evaluate(
-  list => list.map(md => ({ md, ...window.__probe(md) })),
-  list,
-);
+const rows = [];
+for (let i = 0; i < list.length; i += 2000) {
+  rows.push(
+    ...(await page.evaluate(
+      list => list.map(md => ({ md, ...window.__probe(md) })),
+      list.slice(i, i + 2000),
+    )),
+  );
+}
 await browser.close();
 const exampleSet = new Set(examples);
 for (const r of rows) if (exampleSet.has(r.md)) r.example = true;

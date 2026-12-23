@@ -28,6 +28,14 @@ const tokensToHTML = tokens => {
       case 'image':
         out += `<img src="${esc(t.href)}">`;
         break;
+      case 'code':
+        // a mermaid fence becomes a flowchart node (CodeBlockLowlight's
+        // parseMarkdown); its code is drawn by mermaid
+        out +=
+          t.lang === 'mermaid'
+            ? `<div data-type="flow" data-code="${esc(t.text)}"></div>`
+            : esc(t.text);
+        break;
       case 'list':
         for (const item of t.items || []) out += tokensToHTML(item.tokens);
         break;
@@ -55,14 +63,24 @@ const Probe = () => {
     if (!editor) return;
     const marked = editor.markdown.instance;
     const plain = { gfm: true, breaks: false, pedantic: false };
+    // (empty when marked throws on the text; the editor then shows nothing)
+    const safe = f => {
+      try {
+        return f();
+      } catch {
+        return '';
+      }
+    };
     window.__probe = md => ({
       // marked alone, the options the editor sets
-      marked: marked.Parser.parse(marked.Lexer.lex(md, { ...plain }), {
-        ...plain,
-      }),
+      marked: safe(() =>
+        marked.Parser.parse(marked.Lexer.lex(md, { ...plain }), {
+          ...plain,
+        }),
+      ),
       // marked with the editor's own tokenizers (math, sub/sup, highlight,
       // underline, tooltip, emoji, alert containers, lists)
-      editor: tokensToHTML(marked.lexer(md)),
+      editor: safe(() => tokensToHTML(marked.lexer(md))),
       // the editor document
       // (empty when the editor fails to load it)
       dom: (() => {

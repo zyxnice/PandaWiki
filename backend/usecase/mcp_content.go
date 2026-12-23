@@ -78,6 +78,19 @@ var mcpRawTextTags = map[string]bool{
 	"iframe": true, "noembed": true, "noframes": true, "noscript": true, "plaintext": true,
 }
 
+// mcpDangerTags: elements that run code, load other pages or change how the
+// page loads; refused even in Markdown code the editor might not show as
+// code (mcpAllowedTags allows iframe, in the editor's own form only).
+var mcpDangerTags = map[string]bool{
+	"script": true, "style": true, "iframe": true, "frame": true, "frameset": true,
+	"object": true, "embed": true, "applet": true, "base": true, "meta": true,
+	"link": true, "portal": true, "svg": true, "math": true,
+}
+
+// mcpMaxFindings: a body with more findings than this is refused without
+// comparing with the old body (and without keeping them all in memory).
+const mcpMaxFindings = 10000
+
 // MCPContentRules is the summary of the checks for tool descriptions.
 const MCPContentRules = "正文写入检查（发现不允许的内容时整次拒绝，不会删改任何内容）：" +
 	"只允许编辑器会生成的标签（p、h1-h6、ul/ol/li、table 系列、a、img、video、audio、iframe、pre/code、blockquote、div、span、details/summary、strong/em/u/s/mark/sub/sup 等）；" +
@@ -85,8 +98,9 @@ const MCPContentRules = "正文写入检查（发现不允许的内容时整次�
 	"链接和资源地址不能用 javascript:、vbscript:，data: 只允许 png/jpeg/gif/webp/bmp/avif 图片；" +
 	"style 属性只能是普通样式，不能含 url()、expression()、@import、反斜杠或注释；" +
 	"iframe 只能是编辑器生成的形式（src 为 http/https，属性限 width、height、class、data-type、data-align、align、frameborder、allowfullscreen、autoplay、loop）；" +
-	"input 只能是任务列表的 checkbox。Markdown 里的 HTML 和链接按同一套规则检查；代码块和行内代码里的内容不检查，" +
-	"但编辑器可能不按代码显示的写法除外（如 ::: 容器或 $$ 公式之后的代码、前面有未闭合 ~ ^ == ++ $ * _ [ < 标记的行内代码、没有结束标记的代码块），示例代码请放进前后空行隔开的 ``` 代码块。" +
+	"input 只能是任务列表的 checkbox；流程图（mermaid 代码块和 data-code）不能有 click 回调、javascript: 或危险的 data: 地址，不能改安全设置，链接只能是 http/https。" +
+	"Markdown 里的 HTML 和链接按同一套规则检查。只有顶格、前面空一行、有结束标记、不在列表或引用里的 ``` 或 ~~~ 代码块完全不检查；" +
+	"其他代码（行内代码、缩进代码、列表或引用里的代码块）里仍不能出现 script、iframe、object、embed 等标签、on 开头的事件属性和危险地址，示例代码请放进顶格的代码块。" +
 	"原文里已有、这次没有改动的内容不受影响。"
 
 // MCPContentFinding is one thing not allowed in a body.
@@ -103,7 +117,15 @@ type MCPContentFinding struct {
 	// always: reported even if the old body had it too (the body could
 	// not be checked at all)
 	always bool
+	// danger: runs code or loads another page (mcpDangerTags, event
+	// handlers, javascript: and data: addresses, flowchart callbacks);
+	// other findings are only not what the editor writes
+	danger bool
 }
+
+// mcpTooMany is the finding of a body with more than mcpMaxFindings.
+var mcpTooMany = MCPContentFinding{Line: 1, always: true, key: "too-many",
+	What: fmt.Sprintf("不允许的内容超过 %d 处，无法逐一列出；请先改正后再写入", mcpMaxFindings)}
 
 func (f MCPContentFinding) String() string { return fmt.Sprintf("第 %d 行：%s", f.Line, f.What) }
 
@@ -149,7 +171,7 @@ func scanMCPContent(markdown bool, body string) []MCPContentFinding {
 type lineIndex []int // byte offsets of the line breaks
 
 func newLineIndex(s string) lineIndex {
-	var idx lineIndex
+	idx := make(lineIndex, 0, strings.Count(s, "\n"))
 	for i := 0; i < len(s); i++ {
 		if s[i] == '\n' {
 			idx = append(idx, i)
@@ -186,8 +208,11 @@ func scanMCPHTML(body string) []MCPContentFinding {
 		if tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
 			continue
 		}
-		fs := checkTag(z, raw, lines.line(at))
+		fs := checkTag(z, raw, lines.line(at), false)
 		out = append(out, fs...)
+		if len(out) > mcpMaxFindings {
+			return []MCPContentFinding{mcpTooMany}
+		}
 		if len(fs) > 0 && fs[len(fs)-1].rawText {
 			rawFinding = len(out) - 1
 		}
@@ -195,8 +220,9 @@ func scanMCPHTML(body string) []MCPContentFinding {
 }
 
 // checkTag reports what is not allowed in the start tag z has just read
-// (raw: its source).
-func checkTag(z *xhtml.Tokenizer, raw string, line int) []MCPContentFinding {
+// (raw: its source). soft: only what is dangerous (MCPContentFinding.danger)
+// counts, for text the editor may or may not show as code.
+func checkTag(z *xhtml.Tokenizer, raw string, line int, soft bool) (out []MCPContentFinding) {
 	name, hasAttr := z.TagName()
 	tag := string(name)
 	var attrs [][2]string
@@ -205,30 +231,46 @@ func checkTag(z *xhtml.Tokenizer, raw string, line int) []MCPContentFinding {
 		k, v, hasAttr = z.TagAttr()
 		attrs = append(attrs, [2]string{string(k), string(v)})
 	}
-	var out []MCPContentFinding
-	add := func(what string) {
-		out = append(out, MCPContentFinding{Line: line, What: what, key: "tag:" + raw, rawText: mcpRawTextTags[tag]})
+	add := func(danger bool, what string) {
+		out = append(out, MCPContentFinding{Line: line, What: what, key: "tag:" + raw, rawText: mcpRawTextTags[tag], danger: danger})
+	}
+	if soft {
+		defer func() { out = dangerOnly(out) }()
 	}
 	if !mcpAllowedTags[tag] {
-		add(fmt.Sprintf("不允许 <%s> 标签", tag))
-		return out
+		add(mcpDangerTags[tag], fmt.Sprintf("不允许 <%s> 标签", tag))
+		if !soft {
+			return out
+		}
+		// in soft mode an unknown tag is let through: its attributes
+		// still count
+	} else if soft && mcpDangerTags[tag] {
+		// iframe: allowed in the editor's own form, but not where the
+		// editor might not show it as code
+		add(true, fmt.Sprintf("不允许 <%s> 标签", tag))
 	}
 	for _, a := range attrs {
 		k, v := a[0], a[1]
 		switch {
 		case strings.HasPrefix(k, "on"):
-			add(fmt.Sprintf("<%s> 不允许事件属性 %s", tag, k))
+			add(true, fmt.Sprintf("<%s> 不允许事件属性 %s", tag, k))
 		case k == "srcdoc":
-			add(fmt.Sprintf("<%s> 不允许 srcdoc 属性", tag))
+			add(true, fmt.Sprintf("<%s> 不允许 srcdoc 属性", tag))
 		case k == "style" && badStyle(v) != "":
-			add(fmt.Sprintf("<%s> 的 style 不允许%s", tag, badStyle(v)))
+			add(badStyle(v) != " <", fmt.Sprintf("<%s> 的 style 不允许%s", tag, badStyle(v)))
 		case tag == "iframe" && !mcpIframeAttrs[k]:
-			add(fmt.Sprintf("<iframe> 不允许 %s 属性（只允许编辑器生成的形式）", k))
+			add(false, fmt.Sprintf("<iframe> 不允许 %s 属性（只允许编辑器生成的形式）", k))
 		case tag == "input" && !mcpInputAttrs[k]:
-			add(fmt.Sprintf("<input> 不允许 %s 属性（只允许任务列表的勾选框）", k))
+			add(false, fmt.Sprintf("<input> 不允许 %s 属性（只允许任务列表的勾选框）", k))
 		default:
 			if why := badURL(v); why != "" {
-				add(fmt.Sprintf("<%s> 的 %s %s", tag, k, why))
+				add(true, fmt.Sprintf("<%s> 的 %s %s", tag, k, why))
+			}
+		}
+		if k == "data-code" {
+			// a flowchart (the editor's flow node draws it with mermaid)
+			for _, why := range mermaidProblems(v) {
+				add(true, fmt.Sprintf("<%s> 的 data-code（流程图）%s", tag, why))
 			}
 		}
 	}
@@ -236,11 +278,21 @@ func checkTag(z *xhtml.Tokenizer, raw string, line int) []MCPContentFinding {
 	case "iframe":
 		src, ok := attrValue(attrs, "src")
 		if !ok || !httpURL(src) {
-			add("<iframe> 的 src 必须是 http 或 https 地址")
+			add(false, "<iframe> 的 src 必须是 http 或 https 地址")
 		}
 	case "input":
 		if typ, _ := attrValue(attrs, "type"); !strings.EqualFold(strings.TrimSpace(typ), "checkbox") {
-			add("<input> 只允许任务列表的勾选框（type=\"checkbox\"）")
+			add(false, "<input> 只允许任务列表的勾选框（type=\"checkbox\"）")
+		}
+	}
+	return out
+}
+
+func dangerOnly(in []MCPContentFinding) []MCPContentFinding {
+	out := in[:0]
+	for _, f := range in {
+		if f.danger {
+			out = append(out, f)
 		}
 	}
 	return out

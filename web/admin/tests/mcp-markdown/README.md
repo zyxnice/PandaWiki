@@ -4,13 +4,13 @@
 
 这里的脚本用编辑器本身渲染一批样本，结果写入 `backend/usecase/testdata/mcp_markdown_render.json.gz`。后端测试 `TestMCPMarkdownMatchesEditor` 直接读取这个文件，并要求以下两点：
 
-- 只要编辑器的渲染结果里有不允许的内容，后端检查就必须拒绝这个样本。
+- 只要编辑器的渲染结果里有危险内容（脚本、内嵌页面、事件属性、脚本地址、流程图的回调和安全设置等），后端检查就必须拒绝这个样本。
 - 标记为代码示例的样本必须能通过检查。
 
 每个样本记录三种渲染结果：
 
 - `marked`：前端锁定版本的 marked，选项与编辑器相同（gfm，不开 breaks，不开 pedantic）。
-- `editor`：在 marked 上注册编辑器的全部扩展语法后，交给编辑器的原始 HTML、链接地址和图片地址。
+- `editor`：在 marked 上注册编辑器的全部扩展语法后，交给编辑器的原始 HTML、链接地址、图片地址和流程图（mermaid 代码块）的代码。
 - `dom`：编辑器载入这段 Markdown 后的文档（`getHTML()`）。
 
 ## 重新生成
@@ -25,6 +25,16 @@ PLAYWRIGHT_CORE=<playwright-core 的 index.mjs 路径> node tests/mcp-markdown/g
 
 `gen.mjs` 用本机 Chrome（`channel: 'chrome'`）打开 `probe.html`，逐条渲染样本。playwright-core 不是本仓库的依赖，需要用 `PLAYWRIGHT_CORE` 指定它的路径。
 
+仓库里的样本文件只含 1000 个随机样本。要在本地多跑随机样本，把结果写到别处，再让后端测试读它：
+
+```sh
+OUT=$PWD/../../backend/usecase/testdata/local-1.json.gz RANDOM_COUNT=100000 SEED=1 \
+  PLAYWRIGHT_CORE=<...> node tests/mcp-markdown/gen.mjs
+cd ../../backend
+MCP_MARKDOWN_RENDER=testdata/local-1.json.gz go test ./usecase -run TestMCPMarkdownMatchesEditor -v
+rm usecase/testdata/local-1.json.gz   # 不要提交
+```
+
 样本分以下几类：
 
 - 复审报告里的写法；
@@ -32,4 +42,6 @@ PLAYWRIGHT_CORE=<playwright-core 的 index.mjs 路径> node tests/mcp-markdown/g
 - 各种行内或块级结构在代码前面开始、在代码里结束的组合；
 - 列表、引用、表格、HTML 块和 `:::` 容器里的代码；
 - 跨行的引用式链接地址；
-- 用固定种子随机拼出的片段。
+- 流程图：各种块结构里的 mermaid 代码块和 HTML 流程图节点；
+- 行内代码前的 `~` `^` `$` 等标记、行内代码跨过空列表项（含制表符）、引用后接缩进行；
+- 用固定种子随机拼出的片段，以及按行随机加上引用、列表、缩进等前缀的片段。

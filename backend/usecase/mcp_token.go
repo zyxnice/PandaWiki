@@ -37,6 +37,10 @@ const (
 	// MCPTokenMaxActive tokens per account and knowledge base may be valid
 	// (neither revoked nor expired) at the same time.
 	MCPTokenMaxActive = 5
+	// MCPTokenMaxActivePerUser tokens per account, over all knowledge
+	// bases, may be valid at the same time (each request reading its body
+	// counts against its account, see handler/mcp).
+	MCPTokenMaxActivePerUser = 10
 	// mcpTokenListLimit: the newest tokens listed.
 	mcpTokenListLimit = 200
 	// mcpTokenTouchInterval: last_used_at / last_used_ip are written at most
@@ -72,7 +76,7 @@ func hashMCPToken(token string) string {
 }
 
 type mcpTokenStore interface {
-	Create(ctx context.Context, t *domain.MCPToken, maxActive int, now time.Time) error
+	Create(ctx context.Context, t *domain.MCPToken, maxPerKB, maxPerUser int, now time.Time) error
 	GetAuthRow(ctx context.Context, tokenHash string) (*domain.MCPTokenAuthRow, error)
 	ListByUser(ctx context.Context, userID string, limit int) ([]*domain.MCPTokenListItem, error)
 	ListByKB(ctx context.Context, kbID string, limit int) ([]*domain.MCPTokenListItem, error)
@@ -156,7 +160,7 @@ func (u *MCPTokenUsecase) Create(ctx context.Context, userID string, req *domain
 		ExpiresAt:   now.AddDate(0, 0, days),
 		CreatedAt:   now,
 	}
-	if err := u.store.Create(ctx, t, MCPTokenMaxActive, now); err != nil {
+	if err := u.store.Create(ctx, t, MCPTokenMaxActive, MCPTokenMaxActivePerUser, now); err != nil {
 		return nil, err
 	}
 	u.logger.Info("mcp token created", log.String("id", t.ID), log.String("user_id", userID),

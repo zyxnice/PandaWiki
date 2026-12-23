@@ -22,10 +22,11 @@ const editorHTML = `<h1 id="t">标题</h1>
 <pre><code class="language-go">if a &lt; b { fmt.Println("&lt;script&gt;") }</code></pre>
 <iframe src="https://player.bilibili.com/player.html?bvid=BV1" width="100%" height="400" data-type="bilibili" data-align="center" frameborder="0" allowfullscreen="true" autoplay="0" loop="0"></iframe>
 <video src="/static-file/v.mp4" controls="true" width="100%"></video><audio src="https://example.com/a.mp3" controls="true"></audio>
+<div data-type="flow" data-code="graph TD&#10;A[开始]--&gt;B&#10;click A href &quot;https://example.com&quot; _blank" data-width="100%"></div>
 <blockquote><p>引用</p></blockquote><hr><ol start="3"><li><p>三</p></li></ol>
 <!-- 注释 <script>alert(1)</script> -->`
 
-const editorMarkdown = "# 标题\n\n正文 **粗** *斜* `<script>alert(1)</script>` 和 [链接](https://example.com) ![图](/static-file/a.png)\n\n" +
+const editorMarkdown = "# 标题\n\n正文 **粗** *斜* `List<String>` 和 [链接](https://example.com) ![图](/static-file/a.png)\n\n" +
 	"```html\n<script>alert(1)</script>\n<iframe srcdoc=x></iframe>\n```\n\n" +
 	"~~~\n<object data=x>\n~~~\n\n" +
 	"<https://example.com/auto> <user@example.com>\n\n" +
@@ -48,6 +49,9 @@ func TestMCPContentAllowsEditorOutput(t *testing.T) {
 func TestMCPContentRefusesHTML(t *testing.T) {
 	for _, c := range []struct{ name, body, want string }{
 		{"script", `<p>a</p><script>alert(1)</script>`, "<script>"},
+		{"flowchart javascript link", `<div data-type="flow" data-code="graph TD&#10;A[x]&#10;click A href &quot;javascript:alert(1)&quot; _self"></div>`, "data-code（流程图）不能使用 javascript:"},
+		{"flowchart callback", `<div data-type="flow" data-code="graph TD&#10;click A call alert(1)"></div>`, "click 回调"},
+		{"flowchart security level", `<div data-type="flow" data-code="%%{init: {'securityLevel': 'loose'}}%%&#10;graph TD"></div>`, "安全设置"},
 		{"script upper case", `<SCRIPT SRC=//x.example/a.js></SCRIPT>`, "<script>"},
 		{"script mixed case", `<ScRiPt>alert(1)</sCrIpT>`, "<script>"},
 		{"script nested in its name", `<scr<script>ipt>alert(1)</script>`, "不允许"},
@@ -151,19 +155,53 @@ func TestMCPContentRefusesMarkdown(t *testing.T) {
 		{"backtick in attribute", "<p title=\"`\">\n<iframe src=\"javascript:alert(1)\"></iframe>\n<img src=x onerror=alert(1)>\n</p><p title=\"`\">x</p>", "onerror"},
 		{"fence in pre", "<pre>\n```\n<img src=y onerror=alert(1)>\n```\n</pre>", "onerror"},
 		{"reference on next line", "[x][id]\n\n[id]:\n  javascript:alert(1)", "javascript:"},
-		// code the editor does not show as code
-		{"sub over backtick", "~a`~ <iframe src=\"data:text/html,x\"></iframe> `", "同一段前面的 ~ 可能在这段代码里结束"},
-		{"later span after a broken one", "~a `b~ c` `<script>x</script>`", "同一段前面的行内代码"},
+		// code the editor might not show as code: only what is dangerous
+		// counts there, and it is refused
+		{"tilde before a code span", "用法示例 ~`<iframe src=\"data:text/html,x\"></iframe>`", "不允许 <iframe> 标签（在代码里"},
+		{"dollar tilde before a code span", "$~`<img src=x onerror=alert(1)>`", "onerror"},
+		{"code span over an empty list item", "示例代码 `a\n1. \nx <iframe src=\"data:text/html,x\"></iframe> b`", "<iframe>"},
+		{"code span over an empty bullet", "示例代码 `a\n* \nx <script>x</script> b`", "<script>"},
+		{"code span over a tabbed item", "1.  a ``\n \t1. \n  x <script>x</script>\n \tb``", "<script>"},
+		{"indented line after a quote", "> -\n    <iframe src=\"data:text/html,x\"></iframe>", "<iframe>"},
+		{"indented line after a quoted rule", "- a\n> ---\n    <script>x</script>", "<script>"},
+		{"tab line after a quoted item", "> 1.\n\t<img src=x onerror=alert(1)>", "onerror"},
+		{"later span after a broken one", "~a `b~ c` `<script>x</script>`", "<script>"},
 		{"tag before span", "<a_b title=\"`\"> <script>x</script> `", "<script>"},
 		{"pipe in table code", "| a |\n| - |\n| `x|<script>x</script>` |", "<script>"},
-		{"pipe in code of a table to marked", "a | b\n- | -\n`x | <script>x</script>`", "行内代码里有 |"},
-		{"code in image description", "![ `<script>x</script>` ](https://example.com/a.png)", "在图片说明里"},
-		{"alert container", ":::alert\n```\n<script>x</script>\n```\n:::", "::: 开头的行"},
-		{"math block around fence", "$$\n```\n$$\n<script>x</script>\n```", "$$ 公式标记"},
-		{"closer marked accepts", "```\nx\n```~\n<script>x</script>\n```", "像结束标记的行"},
-		{"unclosed fence", "```\n<script>x</script>", "没有结束标记"},
+		{"code in image description", "![ `<script>x</script>` ](https://example.com/a.png)", "<script>"},
+		{"link in code", "`[x](javascript:alert(1))`", "javascript:"},
+		{"iframe in code", "`<iframe src=\"https://example.com\"></iframe>`", "<iframe>"},
+		{"event handler on an unknown tag in code", "`<x onclick=alert(1)>`", "onclick"},
+		// fenced code not written the plainest way
+		{"alert container", ":::alert\n```\n<script>x</script>\n```\n:::", "<script>"},
+		{"fence in an open container", ":::alert\n\n```\n<script>x</script>\n```", "<script>"},
+		{"math block around fence", "$$\n\n```\n$$\n<script>x</script>\n```", "<script>"},
+		{"closer marked accepts", "```\nx\n```~\n<script>x</script>\n```", "<script>"},
+		{"unclosed fence", "```\n<script>x</script>", "<script>"},
+		{"fence without a blank line before", "text\n```\n<script>x</script>\n```", "<script>"},
+		{"indented fence", " ```\n<script>x</script>\n```", "<script>"},
+		{"fence in a list", "- a\n\n  ```\n  <script>x</script>\n  ```", "<script>"},
+		{"fence after a stray fence line", "> ```\n\n```\n<script>x</script>\n```", "<script>"},
+		{"fence after an open comment", "<!--\n\n```\n<script>x</script>\n```\n\n-->", "<script>"},
+		{"fence after an open pre", "<pre>\n\n```\n<script>x</script>\n```\n</pre>", "<script>"},
+		{"closer with a tab", "```\na\n```\t\n\n```\n<script>x</script>\n```", "<script>"},
 		{"indented code in list", "- a\n\n      <script>x</script>", "<script>"},
 		{"unclosed quote hides nothing", "<b title='\n\n<iframe src=\"data:text/html,x\"></iframe>", "data:"},
+		{"escaped tag with a handler", "\\<img src=x onerror=alert(1)>", "onerror"},
+		{"not a tag name, handler", "$a<b$ onclick=alert(1)>", "onclick"},
+		// flowcharts, in any tier
+		{"mermaid javascript link", "```mermaid\ngraph TD\nA[x]-->B\nclick A href \"javascript:alert(1)\" _self\n```", "javascript:"},
+		{"mermaid callback", "```mermaid\ngraph TD\nA-->B\nclick A call alert(1)\n```", "click 回调"},
+		{"mermaid bare callback", "```mermaid\ngraph TD\nA-->B\nclick A alert\n```", "click 回调"},
+		{"mermaid statement after ;", "```mermaid\ngraph TD; A-->B; click A call x()\n```", "click 回调"},
+		{"mermaid class callback", "```mermaid\nclassDiagram\nclass A\ncallback A \"f\"\n```", "click 回调"},
+		{"mermaid security level", "```mermaid\n%%{init: {\"securityLevel\": \"loose\"}}%%\ngraph TD\nA-->B\n```", "安全设置"},
+		{"mermaid front matter", "```mermaid\n---\nconfig:\n  securityLevel: loose\n---\ngraph TD\nA-->B\n```", "安全设置"},
+		{"mermaid data link", "```mermaid\ngraph TD\nA-->B\nclick A \"data:text/html,x\"\n```", "click"},
+		{"mermaid in a list", "- a\n\n  ```mermaid\n  graph TD\n  click A call x()\n  ```", "click 回调"},
+		{"mermaid in a quote", "> ```mermaid\n> graph TD\n> click A href \"javascript:x\"\n> ```", "javascript:"},
+		{"mermaid unclosed", "```mermaid\ngraph TD\nclick A call x()", "click 回调"},
+		{"mermaid with tilde fence", "~~~ mermaid\ngraph TD\nclick A call x()\n~~~", "click 回调"},
 	} {
 		f := CheckMCPContent(true, "", c.body)
 		if len(f) == 0 {
@@ -185,23 +223,53 @@ func TestMCPContentRefusesMarkdown(t *testing.T) {
 	}
 }
 
-// Code examples stay writable: code spans, fenced blocks (also in lists
-// and quotes), indented blocks at the top level, code in tables.
+// Code examples stay writable: anything in a plain top-level fenced block,
+// and in other code whatever is not dangerous (unknown tags, generics,
+// allowed tags); formulas and escaped "<" are not tags.
 func TestMCPContentAllowsMarkdownCode(t *testing.T) {
 	for _, body := range []string{
-		"用 `<script>` 和 `<iframe src=\"data:text/html,x\">` 演示。",
-		"**注意**：不要写 `<a href=\"javascript:x\">`。链接 [文档](https://example.com) 之后的 `<svg onload=x>`",
-		"**注意** `<script>` 和 ~~删除~~ 以及 **另一处**",
-		"示例：\n\n    <script>alert(1)</script>\n    <iframe src=\"javascript:alert(1)\"></iframe>\n\n结束",
-		"1. 第一步\n\n   ```html\n   <script src=\"a.js\"></script>\n   ```\n\n2. 第二步",
-		"> 引用：\n>\n> ```\n> <script>x</script>\n> ```",
-		"| 标签 | 说明 |\n| --- | --- |\n| `<script>` | 脚本 |",
+		"```html\n<script>alert(1)</script>\n<iframe src=\"data:text/html,x\"></iframe>\n```",
+		"说明\n\n```html\n<script>x</script>\n```\n\n后文 `x` 和\n\n~~~\n<img src=x onerror=alert(1)>\n~~~\n",
 		"````md\n```\n<script>x</script>\n```\n````",
+		"```\n<script>a</script>\n```\n\n```\n<script>b</script>\n```",
 		"$$E=mc^2$$\n\n```html\n<script>x</script>\n```\n\n$$a$$",
+		":::alert\n提示\n:::\n\n```html\n<script>x</script>\n```",
+		"<!-- 注释 -->\n\n```html\n<script>x</script>\n```",
+		"<pre>a</pre>\n\n```html\n<script>x</script>\n```",
+		"```js \n<script>x</script>\n```   \n",
+		"用 `List<String>` 和 `Map<K, V>` 表示，`<div class=\"x\">` 是容器。",
+		"示例：\n\n    List<String> a;\n    <b>粗</b>\n\n结束",
+		"1. 第一步\n\n   ```java\n   List<Integer> a = new ArrayList<>();\n   ```\n\n2. 第二步",
+		"> 引用：\n>\n> ```\n> <span>x</span>\n> ```",
+		"| 类型 | 说明 |\n| --- | --- |\n| `Optional<T>` | 可选 |",
+		"公式 $a<b$ 成立，所以 c > d。",
+		"用 \\<name> 表示占位，\\<x y=1> 也是。",
+		"```mermaid\ngraph TD\nA[开始]-->B{判断}\nclick A href \"https://example.com/a\" _blank\nclick B \"https://example.com/b\" \"提示\"\n```",
+		"```mermaid\n%%{init: {\"theme\": \"dark\"}}%%\nsequenceDiagram\nA->>B: hi\n```",
 	} {
 		if f := CheckMCPContent(true, "", body); len(f) > 0 {
 			t.Errorf("%q refused: %v", body, f)
 		}
+	}
+}
+
+// A tag that does not end within 64 KB is refused (the editor would read
+// everything after it as part of the tag), in code too; one that ends
+// just within is checked as any other.
+func TestMCPMarkdownLongTag(t *testing.T) {
+	long := func(n int) string { return `<b title="` + strings.Repeat("x", n) }
+	for _, body := range []string{long(mdLongTag) + "\n\n后文", "`" + long(mdLongTag) + "`"} {
+		f := CheckMCPContent(true, "", body)
+		if len(f) != 1 || !strings.Contains(f[0].What, "没有结束（超过 64KB）") {
+			t.Errorf("%d bytes: %v", len(body), f)
+		}
+	}
+	within := long(mdLongTag-20) + `">粗</b>`
+	if f := CheckMCPContent(true, "", within); len(f) > 0 {
+		t.Errorf("tag ending within 64 KB refused: %v", f)
+	}
+	if f := CheckMCPContent(true, "", long(mdLongTag-40)+`" onclick="x">粗</b>`); len(f) != 1 || !strings.Contains(f[0].What, "onclick") {
+		t.Errorf("long tag with a handler: %v", f)
 	}
 }
 

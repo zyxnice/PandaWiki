@@ -49,11 +49,11 @@ const (
 	// defaultSlotWait: how long a request waits for a concurrency slot
 	// before it is answered 503.
 	defaultSlotWait = 2 * time.Second
-	// bodyReadersPerSlot, bodyReadersPerToken: requests reading their
-	// bodies at once, in all and per token (each body up to MaxBodyBytes in
-	// memory); beyond, 503.
-	bodyReadersPerSlot  = 4
-	bodyReadersPerToken = 2
+	// bodyReadersPerSlot, bodyReadersPerUser: requests reading their
+	// bodies at once, in all and per account (whatever its tokens; each
+	// body up to MaxBodyBytes in memory); beyond, 503.
+	bodyReadersPerSlot = 4
+	bodyReadersPerUser = 2
 )
 
 // Handler serves the MCP endpoint.
@@ -69,10 +69,10 @@ type Handler struct {
 	slots    chan struct{}
 	slotWait time.Duration
 	// readers bounds the requests reading their bodies, in all and per
-	// token
+	// account (userReader: by user ID)
 	readers     chan struct{}
 	readersMu   sync.Mutex
-	tokenReader map[string]int
+	userReader  map[string]int
 	bodyTimeout time.Duration
 	// onSlot (tests only) runs once a request holds a slot to be handled
 	onSlot func()
@@ -95,7 +95,7 @@ func NewHandler(e *echo.Echo, cfg *config.Config, auth middleware.AuthMiddleware
 		docs:        docs,
 		slotWait:    defaultSlotWait,
 		bodyTimeout: defaultBodyTimeout,
-		tokenReader: map[string]int{},
+		userReader:  map[string]int{},
 	}
 	for _, host := range cfg.MCP.AllowedHosts {
 		h.hosts[host] = true
@@ -106,12 +106,7 @@ func NewHandler(e *echo.Echo, cfg *config.Config, auth middleware.AuthMiddleware
 	for _, o := range cfg.MCP.AllowedOrigins {
 		h.origins[o] = true
 	}
-	n := cfg.MCP.MaxConcurrent
-	if n <= 0 {
-		n = 3
-	}
-	h.slots = make(chan struct{}, n)
-	h.readers = make(chan struct{}, n*bodyReadersPerSlot)
+	h.setConcurrency(cfg.MCP.MaxConcurrent)
 	h.server = server.NewStreamableHTTPServer(newMCPServer(docs, h.logger, middleware.ReadOnlyMode()),
 		server.WithStateLess(true),
 		server.WithEndpointPath(Path),
@@ -125,6 +120,16 @@ func NewHandler(e *echo.Echo, cfg *config.Config, auth middleware.AuthMiddleware
 		h.logger.Warn("MCP endpoint only answers localhost: set MCP_ALLOWED_HOSTS or WECOM_ADMIN_CONSOLE_URL to the admin console domain")
 	}
 	return h
+}
+
+// setConcurrency sizes the concurrency slots (n, 3 if not positive) and
+// the body readers (bodyReadersPerSlot per slot).
+func (h *Handler) setConcurrency(n int) {
+	if n <= 0 {
+		n = 3
+	}
+	h.slots = make(chan struct{}, n)
+	h.readers = make(chan struct{}, n*bodyReadersPerSlot)
 }
 
 // SetTestHooks (tests only) sets how long a request waits for a slot and a
@@ -195,7 +200,34 @@ func (h *Handler) guard(next echo.HandlerFunc) echo.HandlerFunc {
 // chain: the endpoint's middlewares, in order, with authorizeMCP checking
 // the token (see NewHandler).
 func (h *Handler) chain(authorizeMCP echo.MiddlewareFunc) []echo.MiddlewareFunc {
-	return []echo.MiddlewareFunc{h.guard, h.authorize(authorizeMCP), h.readBody, h.acquire, h.admit}
+	return []echo.MiddlewareFunc{closeIfRefused(h.guard), closeIfRefused(h.authorize(authorizeMCP)), closeIfRefused(h.readBody), h.acquire, h.admit}
+}
+
+// closeIfRefused runs check, a middleware that may answer before the body
+// is read (or read to the end), so that its refusal closes the connection
+// right after the answer: "Connection: close" (net/http then answers
+// without reading the body first), and a read deadline already passed
+// (net/http would otherwise read up to 256 KB more of the body after the
+// answer, without a deadline). A request check lets through goes on with
+// neither.
+func closeIfRefused(check echo.MiddlewareFunc) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.Response().Header().Set(echo.HeaderConnection, "close")
+			passed := false
+			err := check(func(c echo.Context) error {
+				passed = true
+				c.Response().Header().Del(echo.HeaderConnection)
+				return next(c)
+			})(c)
+			if !passed {
+				// fails where the connection takes no deadline (HTTP/2):
+				// the server closes the body when the request ends
+				_ = http.NewResponseController(c.Response()).SetReadDeadline(time.Now())
+			}
+			return err
+		}
+	}
 }
 
 // takeSlot waits at most slotWait for a concurrency slot; false: the
@@ -243,11 +275,12 @@ func (h *Handler) authorize(mw echo.MiddlewareFunc) echo.MiddlewareFunc {
 // readBody reads the whole body (at most MaxBodyBytes) within
 // bodyTimeout, before the request takes a slot: a client that sends
 // slowly holds no slot, only its own connection, and not for longer than
-// that. The deadline is set on this request's connection only and removed
-// once the body is read (the response, and the next request on the
-// connection, have none, like every other endpoint). Few requests read
-// their bodies at once (bodyReadersPerSlot per slot, bodyReadersPerToken
-// per token): bodies are held in memory.
+// that (a refusal closes the connection, see closeIfRefused). The
+// deadline is set on this request's connection only; net/http removes it
+// once the body is read to the end (the response, and the next request on
+// the connection, have none, like every other endpoint). Few requests
+// read their bodies at once (bodyReadersPerSlot per slot,
+// bodyReadersPerUser per account): bodies are held in memory.
 func (h *Handler) readBody(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		r := c.Request()
@@ -255,12 +288,12 @@ func (h *Handler) readBody(next echo.HandlerFunc) echo.HandlerFunc {
 		if auth == nil {
 			return jsonRPCError(c, http.StatusUnauthorized, -32600, "需要 MCP 密钥")
 		}
-		if !h.startReading(auth.TokenID) {
+		if !h.startReading(auth.UserID) {
 			c.Response().Header().Set("Retry-After", "2")
 			return jsonRPCError(c, http.StatusServiceUnavailable, -32000, "MCP 服务繁忙（同时上传的请求太多），请 2 秒后再试")
 		}
 		body, err := h.readWithin(c, r)
-		h.doneReading(auth.TokenID)
+		h.doneReading(auth.UserID)
 		if err != nil {
 			var tooBig *http.MaxBytesError
 			switch {
@@ -268,7 +301,6 @@ func (h *Handler) readBody(next echo.HandlerFunc) echo.HandlerFunc {
 				return jsonRPCError(c, http.StatusRequestEntityTooLarge, -32600, fmt.Sprintf("请求体超过 %d MB 上限；单篇正文最多 1 MB", MaxBodyBytes>>20))
 			case errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, errBodyTimeout):
 				h.logger.Warn("mcp request body not sent in time", log.String("token_id", auth.TokenID), log.String("ip", c.RealIP()))
-				c.Response().Header().Set(echo.HeaderConnection, "close")
 				return jsonRPCError(c, http.StatusRequestTimeout, -32600, fmt.Sprintf("请求体没有在 %d 秒内发完", int(h.bodyTimeout/time.Second)))
 			}
 			return jsonRPCError(c, http.StatusBadRequest, -32700, "读取请求体失败")
@@ -289,13 +321,9 @@ func (h *Handler) readWithin(c echo.Context, r *http.Request) ([]byte, error) {
 	body := http.MaxBytesReader(c.Response(), r.Body, MaxBodyBytes)
 	rc := http.NewResponseController(c.Response())
 	if err := rc.SetReadDeadline(time.Now().Add(h.bodyTimeout)); err == nil {
-		b, err := io.ReadAll(body)
-		// net/http also clears it once the body is read to the end; on
-		// errors the connection is closed after the answer
-		if derr := rc.SetReadDeadline(time.Time{}); derr != nil {
-			h.logger.Warn("mcp read deadline not removed", log.Error(derr))
-		}
-		return b, err
+		// net/http clears the deadline once the body is read to the end;
+		// on errors the connection is closed after the answer
+		return io.ReadAll(body)
 	}
 	type result struct {
 		b   []byte
@@ -316,10 +344,10 @@ func (h *Handler) readWithin(c echo.Context, r *http.Request) ([]byte, error) {
 	}
 }
 
-func (h *Handler) startReading(tokenID string) bool {
+func (h *Handler) startReading(userID string) bool {
 	h.readersMu.Lock()
 	defer h.readersMu.Unlock()
-	if h.tokenReader[tokenID] >= bodyReadersPerToken {
+	if h.userReader[userID] >= bodyReadersPerUser {
 		return false
 	}
 	select {
@@ -327,16 +355,16 @@ func (h *Handler) startReading(tokenID string) bool {
 	default:
 		return false
 	}
-	h.tokenReader[tokenID]++
+	h.userReader[userID]++
 	return true
 }
 
-func (h *Handler) doneReading(tokenID string) {
+func (h *Handler) doneReading(userID string) {
 	h.readersMu.Lock()
 	defer h.readersMu.Unlock()
 	<-h.readers
-	if h.tokenReader[tokenID]--; h.tokenReader[tokenID] <= 0 {
-		delete(h.tokenReader, tokenID)
+	if h.userReader[userID]--; h.userReader[userID] <= 0 {
+		delete(h.userReader, userID)
 	}
 }
 

@@ -303,8 +303,18 @@ func TestMCPUpdateRefusals(t *testing.T) {
 	if te.RetryAfter != 12*time.Second {
 		t.Fatalf("retry after %s", te.RetryAfter)
 	}
+	wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp("new")}), domain.MCPAuditReasonRateLimited, "12 秒")
 	env.lim.d, env.lim.err = ratelimit.MCPDecision{}, ratelimit.ErrMCPLimiterUnavailable
 	wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp("new")}), domain.MCPAuditReasonLimiterDown, "拒绝")
+	wantToolError(t, upd(domain.MCPUpdateDocReq{Content: strp("new")}), domain.MCPAuditReasonLimiterDown, "拒绝")
+	// refusals by the write limits: one audit row a minute per reason
+	limited := map[string]int{}
+	for _, r := range env.audit.rows {
+		limited[r.Reason]++
+	}
+	if limited[domain.MCPAuditReasonRateLimited] != 1 || limited[domain.MCPAuditReasonLimiterDown] != 1 || limited[domain.MCPAuditReasonInvalid] != 3 {
+		t.Fatalf("audit rows by reason: %v", limited)
+	}
 	for _, e := range env.events {
 		if e == "write" || e == "audit:pending" {
 			t.Fatalf("refused write started: %v", env.events)

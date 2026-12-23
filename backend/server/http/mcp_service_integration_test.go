@@ -768,6 +768,8 @@ func TestIntegrationMCPServiceContentChecks(t *testing.T) {
 		"<img src=x onerror=alert(1)>",
 		"<details open ontoggle=alert(1)>x</details>",
 		"<svg/onload=alert(1)>",
+		"`<img src=x onerror=alert(1)>`",
+		"```mermaid\ngraph TD\nA-->B\nclick A call alert(1)\n```",
 	} {
 		before := env.version(mdDoc)
 		env.refused(tok, "update_doc", map[string]any{"doc_id": mdDoc, "base_version": before, "content": "text\n\n" + bad}, domain.MCPAuditReasonHTMLForbidden)
@@ -775,7 +777,7 @@ func TestIntegrationMCPServiceContentChecks(t *testing.T) {
 			t.Fatalf("%s: saved", bad)
 		}
 	}
-	md := "text\n\n```html\n<script>alert(1)</script>\n```\n\n`<img onerror=x>` [ok](https://example.com) ![i](/static-file/a.png)\n\n<span style=\"color: red\">红</span>"
+	md := "text\n\n```html\n<script>alert(1)</script>\n<img onerror=x>\n```\n\n`List<String>` [ok](https://example.com) ![i](/static-file/a.png)\n\n<span style=\"color: red\">红</span>"
 	env.ok(tok, "update_doc", map[string]any{"doc_id": mdDoc, "base_version": env.version(mdDoc), "content": md})
 	if env.stored(mdDoc).Content != md {
 		t.Fatal("markdown rewritten")
@@ -904,12 +906,11 @@ func TestIntegrationMCPServiceLimits(t *testing.T) {
 		t.Fatalf("61st list: %d", r.Code)
 	}
 	env.tool(tok.Token, "read_doc", map[string]any{"doc_id": doc})
-	// calls over the limit leave one row a minute (the write refused by
-	// its own limit has its row)
+	// refusals over the call and write limits leave one row a minute per
+	// token (the first, the write refused by its own limit)
 	var limited []domain.MCPAuditLog
 	env.must(env.db.Where("token_id = ? AND reason = ?", tok.ID, domain.MCPAuditReasonRateLimited).Order("id").Find(&limited).Error)
-	if len(limited) != 2 || limited[0].Tool != "update_doc" || limited[1].Tool != "read_doc" || limited[1].Result != domain.MCPAuditRefused ||
-		limited[1].UserID != env.users[roleDoc] || limited[1].NodeID != "" {
+	if len(limited) != 1 || limited[0].Tool != "update_doc" || limited[0].Result != domain.MCPAuditRefused || limited[0].UserID != env.users[roleDoc] {
 		t.Fatalf("rate limit audit rows: %+v", limited)
 	}
 	// another token has its own count
@@ -950,6 +951,11 @@ func TestIntegrationMCPServiceLimits(t *testing.T) {
 	}
 	if !mv.IsError || mv.str("reason") != domain.MCPAuditReasonLimiterDown {
 		t.Fatalf("move with Redis down: %s", mv.Text)
+	}
+	var down2 int64
+	env.must(env.db.Model(&domain.MCPAuditLog{}).Where("token_id = ? AND reason = ?", down.ID, domain.MCPAuditReasonLimiterDown).Count(&down2).Error)
+	if down2 != 1 {
+		t.Fatalf("%d audit rows of writes refused with Redis down", down2)
 	}
 }
 

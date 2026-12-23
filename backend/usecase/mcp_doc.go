@@ -313,15 +313,34 @@ func (u *MCPDocUsecase) AuditRefusal(ctx context.Context, c *domain.MCPCaller, t
 // by the api replicas); when Redis does not answer, each process keeps
 // its own count, so the rows stay bounded.
 func (u *MCPDocUsecase) AuditKeyRefusal(ctx context.Context, c *domain.MCPCaller, tool, reason string) {
-	key := c.TokenID + ":" + reason
+	if u.firstThisMinute(ctx, c.TokenID, reason) {
+		u.auditDone(ctx, u.row(c, tool, ""), &MCPToolError{Reason: reason})
+	}
+}
+
+// auditBeforeWrite records a write refused before it started. Refusals by
+// the write limits (over the limit, or the limiter unavailable) are
+// recorded at most once a minute per token and reason, as
+// AuditKeyRefusal (with which they share the count).
+func (u *MCPDocUsecase) auditBeforeWrite(ctx context.Context, row *domain.MCPAuditLog, err error) {
+	var te *MCPToolError
+	if errors.As(err, &te) && (te.Reason == domain.MCPAuditReasonRateLimited || te.Reason == domain.MCPAuditReasonLimiterDown) &&
+		!u.firstThisMinute(ctx, row.TokenID, te.Reason) {
+		return
+	}
+	u.auditDone(ctx, row, err)
+}
+
+// firstThisMinute: whether this is the first refusal of the token for
+// reason this minute (asked of Redis, each process counting on its own
+// when Redis does not answer).
+func (u *MCPDocUsecase) firstThisMinute(ctx context.Context, tokenID, reason string) bool {
+	key := tokenID + ":" + reason
 	first, err := u.limiter.FirstThisMinute(ctx, key)
 	if err != nil {
 		first = u.refusals.add(u.now().Unix()/60, key)
 	}
-	if !first {
-		return
-	}
-	u.auditDone(ctx, u.row(c, tool, ""), &MCPToolError{Reason: reason})
+	return first
 }
 
 // mcpMinuteSetMax bounds mcpMinuteSet: past it nothing more is recorded
@@ -711,7 +730,7 @@ func (u *MCPDocUsecase) CreateDoc(ctx context.Context, c *domain.MCPCaller, req 
 	started := false
 	defer func() {
 		if !started {
-			u.auditDone(ctx, row, err)
+			u.auditBeforeWrite(ctx, row, err)
 		}
 	}()
 	title, err := checkTitle(req.Title)
@@ -833,7 +852,7 @@ func (u *MCPDocUsecase) UpdateDoc(ctx context.Context, c *domain.MCPCaller, req 
 	started := false
 	defer func() {
 		if !started {
-			u.auditDone(ctx, row, err)
+			u.auditBeforeWrite(ctx, row, err)
 		}
 	}()
 	if err := checkID("doc_id", req.DocID, true); err != nil {
@@ -977,7 +996,7 @@ func (u *MCPDocUsecase) MoveDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	started := false
 	defer func() {
 		if !started {
-			u.auditDone(ctx, row, err)
+			u.auditBeforeWrite(ctx, row, err)
 		}
 	}()
 	for _, f := range []struct{ name, v string }{{"doc_id", req.DocID}, {"after_id", req.AfterID}, {"before_id", req.BeforeID}} {
@@ -1069,7 +1088,7 @@ func (u *MCPDocUsecase) RestoreDraft(ctx context.Context, c *domain.MCPCaller, r
 	started := false
 	defer func() {
 		if !started {
-			u.auditDone(ctx, row, err)
+			u.auditBeforeWrite(ctx, row, err)
 		}
 	}()
 	if err := checkID("doc_id", req.DocID, true); err != nil {

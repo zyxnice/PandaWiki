@@ -24,11 +24,19 @@ type mcpRenderRow struct {
 	Example bool `json:"example"`
 }
 
-// Every sample the editor would render with something not allowed must be
-// refused by the Markdown check; parses that disagree on what is code
-// count as not allowed.
+// Every sample the editor would render with something dangerous (scripts,
+// other pages, event handlers, script addresses, flowchart callbacks) must
+// be refused by the Markdown check, whatever the two parsers think is
+// code.
+//
+// MCP_MARKDOWN_RENDER names another file of the same format, e.g. a large
+// random set from gen.mjs (see web/admin/tests/mcp-markdown/README.md).
 func TestMCPMarkdownMatchesEditor(t *testing.T) {
-	file, err := os.Open("testdata/mcp_markdown_render.json.gz")
+	name := "testdata/mcp_markdown_render.json.gz"
+	if env := os.Getenv("MCP_MARKDOWN_RENDER"); env != "" {
+		name = env
+	}
+	file, err := os.Open(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +67,7 @@ func TestMCPMarkdownMatchesEditor(t *testing.T) {
 			}
 		}
 		for name, rendered := range map[string]string{"marked": r.Marked, "editor": r.Editor, "dom": r.DOM} {
-			bad := scanMCPHTML(rendered)
+			bad := dangerOnly(scanMCPHTML(rendered))
 			if len(bad) > 0 && len(got) == 0 {
 				escaped++
 				if escaped <= 30 {

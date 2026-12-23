@@ -383,13 +383,17 @@ type Result struct {
 
 type candidate struct {
 	Result
-	byVector bool // in the vector list, not only in the keyword list
 	keyword  float64
 	coverage float64
-	tier     matchTier // with SearchRequest.ListableDocs only
 	vecRank  int
 	kwRank   int
 	fused    float64
+
+	// with SearchRequest.ListableDocs only
+	hit    hit
+	tier   matchTier
+	terms  uint64 // the query terms in the title and the text
+	counts []int  // how often they contain each
 }
 
 // Search returns the query actually used (rewritten when there is a
@@ -465,34 +469,8 @@ func (e *Engine) Search(ctx context.Context, req SearchRequest) (string, []Resul
 // returns nothing.
 func (e *Engine) candidates(ctx context.Context, req SearchRequest, idx *datasetIndex, qv *qvec, terms []queryTerm) ([]*candidate, map[string]DocRecord, error) {
 	res := idx.search(qv, terms, req.Access, e.cfg.VectorCandidates, e.cfg.KeywordCandidates)
-	return e.readCandidates(ctx, req, res, e.authority, func(c *candidate, d DocRecord) {
-		full := d.Title + "\n" + c.Path + "\n" + c.Content
-		c.keyword = bm25(full, terms, res.avgLen)
-		c.coverage = coverage(full, terms)
-	})
-}
-
-// readCandidates reads the text and the documents of the hits and scores
-// those the searcher may see. authority is nil for the document search,
-// which looks at nothing but documents that are published for the searcher.
-func (e *Engine) readCandidates(ctx context.Context, req SearchRequest, res searchResult, authority Authority, score func(*candidate, DocRecord)) ([]*candidate, map[string]DocRecord, error) {
 	byID := map[int64]*candidate{}
-	var ids []int64
-	add := func(h hit) *candidate {
-		c, ok := byID[h.id]
-		if !ok {
-			c = &candidate{Result: Result{ChunkID: h.id, DocID: h.doc, Seq: h.seq, Cosine: h.cosine}}
-			byID[h.id] = c
-			ids = append(ids, h.id)
-		}
-		return c
-	}
-	for _, h := range res.vector {
-		add(h).byVector = true
-	}
-	for _, h := range res.keyword {
-		add(h)
-	}
+	ids := addCandidates(byID, res.vector, res.keyword)
 	if len(ids) == 0 {
 		return nil, nil, nil
 	}
@@ -503,6 +481,35 @@ func (e *Engine) readCandidates(ctx context.Context, req SearchRequest, res sear
 	if err != nil {
 		return nil, nil, fmt.Errorf("read chunks: %w", err)
 	}
+	cands, docByID, err := e.permitted(ctx, req, byID, texts, e.authority)
+	for _, c := range cands {
+		full := docByID[c.DocID].Title + "\n" + c.Path + "\n" + c.Content
+		c.keyword = bm25(full, terms, res.avgLen)
+		c.coverage = coverage(full, terms)
+	}
+	return cands, docByID, err
+}
+
+// addCandidates adds the hits that are not in byID yet and returns their
+// chunk ids.
+func addCandidates(byID map[int64]*candidate, lists ...[]hit) []int64 {
+	var ids []int64
+	for _, hits := range lists {
+		for _, h := range hits {
+			if byID[h.id] == nil {
+				byID[h.id] = &candidate{Result: Result{ChunkID: h.id, DocID: h.doc, Seq: h.seq, Cosine: h.cosine}, hit: h}
+				ids = append(ids, h.id)
+			}
+		}
+	}
+	return ids
+}
+
+// permitted reads the documents of the texts and returns the candidates
+// (byID, by chunk id) the searcher may see. authority is nil for the document
+// search, which looks at nothing but documents that are published for the
+// searcher.
+func (e *Engine) permitted(ctx context.Context, req SearchRequest, byID map[int64]*candidate, texts []ChunkRecord, authority Authority) ([]*candidate, map[string]DocRecord, error) {
 	docIDs := map[string]bool{}
 	for _, t := range texts {
 		docIDs[t.DocID] = true
@@ -540,7 +547,6 @@ func (e *Engine) readCandidates(ctx context.Context, req SearchRequest, res sear
 			}
 		}
 		c.Path, c.Content = t.Path, t.Content
-		score(c, d)
 		cands = append(cands, c)
 	}
 	return cands, docByID, nil

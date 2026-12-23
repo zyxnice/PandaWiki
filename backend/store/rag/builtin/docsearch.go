@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"math"
+	"math/bits"
 	"slices"
 	"strings"
 	"unicode"
@@ -44,6 +47,24 @@ const (
 	// maxDocQueryRunes: the words of a longer search text are ignored after
 	// this many characters (the embedding model gets all of it).
 	maxDocQueryRunes = 500
+	// usualMistakes is the share of the chunks whose filter passes a word
+	// that is not in them, maxMistakes the same for all but a few in a hundred
+	// words: the terms of a chunk do not set the bits of its filter evenly.
+	usualMistakes = 0.012
+	maxMistakes   = 0.06
+	// Only the text tells whether a filter is right. So when the most
+	// promising chunks turn out to be fewer than enoughDocs documents that
+	// really contain what their filters say, the texts of moreTexts others
+	// are read, with one more statement by primary key. That is about all
+	// that pass a word which is in few documents of 10,000 chunks: 120 by
+	// mistake, or 240 for a word in Latin letters, which is looked for in both
+	// widths. In a much larger knowledge base a rare word may be missed in a
+	// text (not in a title) unless the vector finds it.
+	enoughDocs = 30
+	moreTexts  = chunkTextsBatch
+	// maxPassing chunks are kept in memory to choose the others from, once
+	// the first ones have told how rare each word is.
+	maxPassing = 2000
 )
 
 // fillers carry no meaning in a question ("请问…怎么…", "how to …"): they do
@@ -91,15 +112,18 @@ type docQuery struct {
 	acrossSpaces bool
 
 	terms []queryTerm
+	latin uint64 // bit i: terms[i] is also looked for in full width
 	units []queryUnit
 	total float64 // of the units' weights
 }
 
 // queryUnit is one Chinese character or one word of the search text. A
-// character is found with any of the two-character terms it is part of, so
+// character is found with the two-character word it is part of (findWords), so
 // "年假流程" is all found in "年假申请流程" although "假流" is not.
 type queryUnit struct {
 	terms    uint64 // bit i: docQuery.terms[i] contains it
+	pair     uint64 // the one of them made of this character and the next, or 0
+	found    uint64 // the terms it is found with, set by weigh
 	size     float64
 	weight   float64 // set by weigh
 	function bool    // one of the functionChars
@@ -159,6 +183,7 @@ func newDocQuery(query string) *docQuery {
 		bit[t.text] = 1 << i
 		if wide := fullWidth(t.text); wide != t.text {
 			q.terms[i].wide = termHash(wide)
+			q.latin |= 1 << i
 		}
 		if r := []rune(t.text); len(r) == 2 && isCJK(r[0]) {
 			q.terms[i].parts = [2]uint64{termHash(string(r[0])), termHash(string(r[1]))}
@@ -261,7 +286,11 @@ func (q *docQuery) addPart(run []rune, from, end int, bit map[string]uint64) {
 		if m == 0 {
 			break // beyond the terms
 		}
-		q.units = append(q.units, queryUnit{terms: m, size: 1, function: strings.ContainsRune(functionChars, run[k])})
+		u := queryUnit{terms: m, size: 1, function: strings.ContainsRune(functionChars, run[k])}
+		if k+1 < end {
+			u.pair = bit[string(run[k:k+2])]
+		}
+		q.units = append(q.units, u)
 	}
 	for i := first; i < len(q.units); i++ {
 		if !q.units[i].function {
@@ -275,26 +304,54 @@ func (q *docQuery) addPart(run []rune, from, end int, bit map[string]uint64) {
 	}
 }
 
-// weigh sets the weights once the index has been scanned for the terms. A
-// character is as rare as the more common of its terms: the other one
-// usually spans two words and is in no document at all.
+// estimate returns in how many of the n chunks the terms are, given how
+// many filters pass them. A word that passes no more often than it may by
+// mistake counts as very rare: then the chunks that pass it are read first,
+// and docCandidates finds out how rare it really is. Taken for a common word
+// it would never be looked at. Two Chinese characters are tested one by one
+// as well, which leaves few mistakes.
+func (q *docQuery) estimate(passes []float64, n float64) []float64 {
+	atMost := maxMistakes * n
+	atMost += 3 * math.Sqrt(atMost) // standard deviations
+	df := slices.Clone(passes)
+	for t := range df {
+		switch {
+		case q.terms[t].parts[0] != 0:
+		case df[t] <= atMost:
+			df[t] = 0
+		case q.terms[t].wide != 0:
+			df[t] -= 2 * usualMistakes * n
+		default:
+			df[t] -= usualMistakes * n
+		}
+	}
+	return df
+}
+
+// weigh sets the weights from the number of chunks that contain the terms,
+// df of n.
 //
 // Neither of its terms being in any document is what happens to a function
 // word: "费和" and "和交" in "住宿费和交通费". Such a character does not count,
 // unless the one next to it is in no document either and they may be a word
 // together (请假 where no document is about it).
-func (q *docQuery) weigh(res searchResult) {
+func (q *docQuery) weigh(df []float64, n float64) {
+	for t := range q.terms {
+		q.terms[t].idf = idf(n, df[t])
+	}
+	q.findWords(df)
 	known := make([]bool, len(q.units)) // in some document
 	for i := range q.units {
 		u := &q.units[i]
 		u.weight = 0
 		for t := range q.terms {
-			if u.terms&(1<<t) == 0 {
+			if u.found&(1<<t) == 0 {
 				continue
 			}
-			known[i] = known[i] || res.df[t] >= 1
-			// in no chunk counts like in one
-			if w := idf(res.n, max(res.df[t], 1)) * u.size; u.weight == 0 || w < u.weight {
+			known[i] = known[i] || df[t] >= 1
+			// As rare as the more common of its terms: the other one usually
+			// spans two words. In no chunk counts like in one.
+			if w := idf(n, max(df[t], 1)) * u.size; u.weight == 0 || w < u.weight {
 				u.weight = w
 			}
 		}
@@ -309,6 +366,42 @@ func (q *docQuery) weigh(res searchResult) {
 	}
 }
 
+// findWords sets what the units are found with. The characters of "退货流程"
+// are two words, 退货 and 流程: 货 is not found with "货流", which is in "发货流程"
+// and says nothing about 退货. The words are the pairs of neighbours that
+// are in some document, as many as fit next to each other, of those the most
+// common ones. A character that is in none of them is found with either of
+// its terms (the third one of 打印机).
+func (q *docQuery) findWords(df []float64) {
+	type split struct {
+		words  int
+		common float64
+	}
+	better := func(a, b split) bool { return a.words > b.words || a.words == b.words && a.common > b.common }
+	best := make([]split, len(q.units)+2) // of the units from i on
+	isWord := make([]bool, len(q.units))
+	for i := len(q.units) - 1; i >= 0; i-- {
+		q.units[i].found = q.units[i].terms
+		best[i] = best[i+1]
+		if q.units[i].pair == 0 {
+			continue
+		}
+		n := df[bits.TrailingZeros64(q.units[i].pair)]
+		if n < 1 {
+			continue
+		}
+		if with := (split{best[i+2].words + 1, best[i+2].common + math.Log(n)}); !better(best[i], with) {
+			best[i], isWord[i] = with, true
+		}
+	}
+	for i := 0; i < len(q.units); i++ {
+		if isWord[i] {
+			q.units[i].found, q.units[i+1].found = q.units[i].pair, q.units[i].pair
+			i++
+		}
+	}
+}
+
 // coverage is the share of the search text (by weight) that a text with
 // the given terms contains.
 func (q *docQuery) coverage(terms uint64) float64 {
@@ -317,7 +410,7 @@ func (q *docQuery) coverage(terms uint64) float64 {
 	}
 	var have float64
 	for i := range q.units {
-		if q.units[i].terms&terms != 0 {
+		if q.units[i].found&terms != 0 {
 			have += q.units[i].weight
 		}
 	}
@@ -368,27 +461,58 @@ func (q *docQuery) titleTier(title string) matchTier {
 // hasWord reports whether text has word between word boundaries, or (when
 // prefix is set) a longer word starting with it.
 func hasWord(text, word string, prefix bool) bool {
+	return nextWord(text, word, prefix) >= 0
+}
+
+// nextWord returns the end of the first word in text that hasWord accepts,
+// or -1.
+func nextWord(text, word string, prefix bool) int {
 	for from := 0; ; {
 		i := strings.Index(text[from:], word)
 		if i < 0 {
-			return false
+			return -1
 		}
 		start := from + i
 		end := start + len(word)
 		before, _ := utf8.DecodeLastRuneInString(text[:start])
 		after, _ := utf8.DecodeRuneInString(text[end:])
 		if !isWordRune(before) && (prefix || !isWordRune(after)) {
-			return true
+			return end
 		}
 		from = end
 	}
 }
 
-// searchDocs is search for the document search: the best kVec documents by
-// vector and the best kKw by title and keywords, each with its best chunk,
-// among the documents in listable that acc may see. The keyword list starts
-// with the documents that (as far as titles and term filters tell) match
-// directly, tier by tier.
+// count returns how often a normalized text contains each of the terms, as
+// the index counts them, and which it contains.
+func (q *docQuery) count(text string) (counts []int, found uint64) {
+	counts = make([]int, len(q.terms))
+	for i := range q.terms {
+		t := q.terms[i].text
+		if first, _ := utf8.DecodeRuneInString(t); isCJK(first) {
+			counts[i] = strings.Count(text, t)
+		} else {
+			for from := 0; ; counts[i]++ {
+				n := nextWord(text[from:], t, false)
+				if n < 0 {
+					break
+				}
+				from += n
+			}
+		}
+		if counts[i] > 0 {
+			found |= 1 << i
+		}
+	}
+	return counts, found
+}
+
+// searchDocs is search for the document search, among the documents in
+// listable that acc may see. vector has the best kVec documents, each with
+// its best chunk. keyword has the best kKw chunks by title and keywords, as
+// far as titles and term filters tell: tier by tier, in each tier the best
+// chunk of every document, then the second best of every document and so on
+// (the filter may be wrong about the best one).
 func (x *datasetIndex) searchDocs(qv *qvec, q *docQuery, acc Access, listable map[string]bool, kVec, kKw int) searchResult {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
@@ -412,20 +536,25 @@ func (x *datasetIndex) searchDocs(qv *qvec, q *docQuery, acc Access, listable ma
 	}
 	masks, _, res := x.scan(qv, q.terms, acc, 0, &view)
 	cosines := view.cosines
-	q.weigh(res)
+	q.weigh(q.estimate(res.df, res.n), res.n)
 
 	at := func(slot int32, score float64) hit {
 		e := &x.chunks[slot]
-		h := hit{id: e.id, slot: slot, doc: e.doc.id, seq: int(e.seq), score: score}
+		h := hit{id: e.id, slot: slot, doc: e.doc.id, seq: int(e.seq), score: score, title: e.doc.title, terms: masks[slot], length: e.terms.terms}
 		if qv != nil {
 			h.cosine = float64(cosines[slot])
 		}
 		return h
 	}
 	var vec, kw hitHeap
+	type passing struct {
+		slot           int32
+		coverage, rank float64
+	}
+	var found []passing // chunks of a document
 	for _, d := range docs {
-		near, words := d.chunks[0], d.chunks[0] // best chunk by vector, by keywords
-		var covered, score float64
+		near := d.chunks[0] // best chunk by vector
+		found = found[:0]
 		for _, slot := range d.chunks {
 			if qv != nil && cosines[slot] > cosines[near] {
 				near = slot
@@ -433,30 +562,54 @@ func (x *datasetIndex) searchDocs(qv *qvec, q *docQuery, acc Access, listable ma
 			if masks[slot] == 0 {
 				continue
 			}
+			// By coverage (0 to 1), then by coverage in the width typed (what
+			// is found in the other width only is more often a mistake), then
+			// by keyword score.
+			e := &x.chunks[slot]
 			c := q.coverage(masks[slot])
-			s := keywordScore(masks[slot], q.terms, x.chunks[slot].terms.terms, res.avgLen)
-			if c > covered || c == covered && s > score {
-				words, covered, score = slot, c, s
+			typed := c
+			if in := q.asTyped(masks[slot], &e.terms); in != masks[slot] {
+				typed = q.coverage(in)
 			}
+			s := keywordScore(masks[slot], q.terms, e.terms.terms, res.avgLen)
+			found = append(found, passing{slot, c, c*1e6 + typed*1e3 + s/(1+s)})
 		}
 		if qv != nil {
-			vec.pushTop(at(near, float64(cosines[near])), kVec)
+			h := at(near, float64(cosines[near]))
+			h.byVector = true
+			vec.pushTop(h, kVec)
 		}
-		tier := q.titleTier(d.title)
-		if tier == tierRelated && enough(covered) {
-			tier = tierTextWords
-		}
-		if tier == tierRelated && score == 0 {
+		slices.SortFunc(found, func(a, b passing) int {
+			return cmp.Or(cmp.Compare(b.rank, a.rank), cmp.Compare(x.chunks[a.slot].seq, x.chunks[b.slot].seq))
+		})
+		if tier := q.titleTier(d.title); tier != tierRelated { // whatever is in the text
+			if len(found) == 0 {
+				found = append(found, passing{slot: near})
+			}
+			kw.pushTop(at(found[0].slot, float64(tierRelated-tier)*1e10+found[0].rank), kKw)
 			continue
 		}
-		if score == 0 { // the title alone
-			words = near
+		for i, f := range found {
+			tier := tierRelated
+			if enough(f.coverage) {
+				tier = tierTextWords
+			}
+			kw.pushTop(at(f.slot, float64(tierRelated-tier)*1e10-float64(min(i, 500))*1e7+f.rank), kKw)
 		}
-		// by tier, then by coverage (0 to 1), then by keyword score
-		kw.pushTop(at(words, float64(tierRelated-tier)*1e6+covered*1e3+score/(1+score)), kKw)
 	}
 	res.vector, res.keyword = vec.sorted(), kw.sorted()
 	return res
+}
+
+// asTyped returns those of the terms, all passed by the filter b, that it
+// passes in the width they were typed in.
+func (q *docQuery) asTyped(terms uint64, b *bloom) uint64 {
+	for in := terms & q.latin; in != 0; in &= in - 1 {
+		if i := bits.TrailingZeros64(in); !b.has(q.terms[i].hash) {
+			terms &^= 1 << i
+		}
+	}
+	return terms
 }
 
 // searchDocs is Search for the document search: at most TopK documents the
@@ -475,13 +628,8 @@ func (e *Engine) searchDocs(ctx context.Context, req SearchRequest, idx *dataset
 
 	kept := cands[:0]
 	for _, c := range cands {
-		if c.tier == tierRelated {
-			if !c.byVector && c.coverage == 0 {
-				continue // a false positive of the term filter: none of the words is in it
-			}
-			if qv != nil && c.Cosine < req.Threshold {
-				continue
-			}
+		if c.tier == tierRelated && qv != nil && c.Cosine < req.Threshold {
+			continue
 		}
 		kept = append(kept, c)
 	}
@@ -517,27 +665,98 @@ func (e *Engine) searchDocs(ctx context.Context, req SearchRequest, idx *dataset
 }
 
 // docCandidates is candidates for the document search. What the searcher may
-// open is read first, and the index only searched for that.
+// open is read first, and the index only searched for that. For each
+// document it returns at most the chunk closest to the search text and the
+// one that contains the most of it.
 func (e *Engine) docCandidates(ctx context.Context, req SearchRequest, idx *datasetIndex, q *docQuery, qv *qvec) ([]*candidate, map[string]DocRecord, error) {
 	listable, err := req.ListableDocs(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read listable documents: %w", err)
 	}
-	res := idx.searchDocs(qv, q, req.Access, listable, e.cfg.VectorCandidates, e.cfg.KeywordCandidates)
-	return e.readCandidates(ctx, req, res, nil, func(c *candidate, d DocRecord) {
-		title := normalizeText(d.Title)
-		tf := termCounts(normalizeText(d.Title + "\n" + c.Path + "\n" + c.Content))
-		found := q.titleTerms(title)
-		for i := range q.terms {
-			if tf[q.terms[i].text] > 0 {
-				found |= 1 << i
+	first := e.cfg.KeywordCandidates
+	res := idx.searchDocs(qv, q, req.Access, listable, e.cfg.VectorCandidates, first+maxPassing)
+
+	byID := map[int64]*candidate{}
+	texts := map[int64]ChunkRecord{}
+	readTexts := func(lists ...[]hit) error {
+		page, err := e.store.ChunkTexts(ctx, req.DatasetID, addCandidates(byID, lists...))
+		if err != nil {
+			return fmt.Errorf("read chunks: %w", err)
+		}
+		for _, t := range page {
+			c := byID[t.ID]
+			c.counts, c.terms = q.count(c.hit.title + " " + normalizeText(t.Path+"\n"+t.Content))
+			texts[t.ID] = t
+		}
+		// Now it is known better how rare the words are: counted in the chunks
+		// read, and about as many of the others. The estimate made before
+		// counts like ten chunks read.
+		df := q.estimate(res.df, res.n)
+		for t, passes := range res.df {
+			var passed, real float64 // chunks read whose filter passes the term, and which contain it
+			for id := range texts {
+				if c := byID[id]; c.hit.terms&(1<<t) != 0 {
+					passed++
+					if c.terms&(1<<t) != 0 {
+						real++
+					}
+				}
+			}
+			if passes > 0 {
+				df[t] = real + (passes-passed)*(real+10*df[t]/passes)/(passed+10)
 			}
 		}
-		c.keyword = bm25Counts(tf, q.terms, res.avgLen)
-		c.coverage = q.coverage(found)
-		c.tier = q.titleTier(title)
+		q.weigh(df, res.n)
+		return nil
+	}
+
+	more := res.keyword[min(first, len(res.keyword)):]
+	if err := readTexts(res.vector, res.keyword[:len(res.keyword)-len(more)]); err != nil {
+		return nil, nil, err
+	}
+	confirmed := map[string]bool{} // documents with a chunk whose filter was right
+	for id := range texts {
+		if c := byID[id]; c.terms != 0 && q.coverage(c.terms) > 0.9*q.coverage(c.hit.terms) {
+			confirmed[c.DocID] = true
+		}
+	}
+	if len(confirmed) < enoughDocs {
+		more = slices.DeleteFunc(more, func(h hit) bool { return !enough(q.coverage(h.terms)) }) // no direct match
+		if len(more) > 0 {
+			if err := readTexts(more[:min(moreTexts, len(more))]); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+
+	best := map[string]*candidate{} // by document: the chunk with the most of the search text
+	for id := range texts {
+		c := byID[id]
+		c.tier = q.titleTier(c.hit.title)
+		if c.terms == 0 && c.tier == tierRelated {
+			continue // passed by mistake: none of the words is in it
+		}
+		c.keyword = bm25Counts(c.counts, int(c.hit.length), q.terms, res.avgLen)
+		c.coverage = q.coverage(c.terms)
 		if c.tier == tierRelated && enough(c.coverage) {
 			c.tier = tierTextWords
 		}
-	})
+		if b := best[c.DocID]; b == nil || byWords(c, b) < 0 {
+			best[c.DocID] = c
+		}
+	}
+	words := slices.SortedFunc(maps.Values(best), byWords)
+	words = words[:min(first, len(words))]
+	kept := make([]ChunkRecord, 0, len(texts))
+	for id, t := range texts {
+		if c := byID[id]; c.hit.byVector || slices.Contains(words, c) {
+			kept = append(kept, t)
+		}
+	}
+	return e.permitted(ctx, req, byID, kept, nil)
+}
+
+// byWords orders candidates by how much of the search text they contain.
+func byWords(a, b *candidate) int {
+	return cmp.Or(cmp.Compare(a.tier, b.tier), cmp.Compare(b.coverage, a.coverage), cmp.Compare(b.keyword, a.keyword), cmp.Compare(a.ChunkID, b.ChunkID))
 }

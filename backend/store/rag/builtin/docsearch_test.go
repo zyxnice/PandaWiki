@@ -71,6 +71,9 @@ func docSearchOf(t testing.TB, e *Engine, ds, query string, acc Access, open fun
 		if r.Direct && i > 0 && !rs[i-1].Direct {
 			t.Errorf("%q: direct match %s after a similar one", query, r.DocID)
 		}
+		if !r.Direct && r.Cosine != 0 && r.Cosine < 0.2 { // 0: no vectors
+			t.Errorf("%q: %s listed with a similarity of %v", query, r.DocID, r.Cosine)
+		}
 	}
 	return rs
 }

@@ -198,28 +198,28 @@ func idf(n, df float64) float64 {
 
 // bm25 scores text exactly for the query terms (k1=1.2, b=0.75).
 func bm25(text string, terms []queryTerm, avgLen float64) float64 {
-	return bm25Counts(termCounts(text), terms, avgLen)
-}
-
-// termCounts counts the index terms of a text.
-func termCounts(text string) map[string]int {
 	tf := map[string]int{}
 	for _, t := range IndexTerms(text) {
 		tf[t]++
 	}
-	return tf
+	counts := make([]int, len(terms))
+	for i, qt := range terms {
+		counts[i] = tf[qt.text]
+	}
+	return bm25Counts(counts, len(tf), terms, avgLen)
 }
 
-// bm25Counts is bm25 of a text whose terms are counted already.
-func bm25Counts(tf map[string]int, terms []queryTerm, avgLen float64) float64 {
+// bm25Counts is bm25 of a text of length distinct terms that contains
+// terms[i] counts[i] times.
+func bm25Counts(counts []int, length int, terms []queryTerm, avgLen float64) float64 {
 	// length is counted in distinct terms, like the index's term filters
 	if avgLen <= 0 {
-		avgLen = float64(len(tf))
+		avgLen = float64(length)
 	}
-	norm := 1.2 * (0.25 + 0.75*float64(len(tf))/math.Max(avgLen, 1))
+	norm := 1.2 * (0.25 + 0.75*float64(length)/math.Max(avgLen, 1))
 	var s float64
-	for _, qt := range terms {
-		f := float64(tf[qt.text])
+	for i, qt := range terms {
+		f := float64(counts[i])
 		if f == 0 {
 			continue
 		}

@@ -437,6 +437,112 @@ func TestIntegrationDocSearchHiddenWordsDoNotShow(t *testing.T) {
 	}
 }
 
+// A word that is in one section of a long document only, and a word in Latin
+// letters next to a Chinese one: the keyword filters are often wrong about
+// them, the texts are not.
+func TestIntegrationDocSearchLongDocument(t *testing.T) {
+	env := newAccessEnv(t)
+	kb := env.k0
+	r := env.builtin(kb)
+	open := perms(pOpen, pOpen, pOpen)
+	add := func(title, content string) {
+		t.Helper()
+		env.index(r, kb, env.document(kb, title, content, open, false))
+	}
+	words := []string{"jenkins", "prometheus", "hikari", "rabbitmq", "sentinel", "1043", "9527", "nacos", "dubbo", "grafana", "kibana",
+		"tomcat", "nginx", "skywalking", "zookeeper", "elasticsearch", "E2077", "canal", "seata", "minio", "harbor", "k8s", "etcd", "舱", "钥"}
+	common := []rune("一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分对成会可主发年动同工也能下过子说产种面而方后多定行学法所民得经十三之进着等部度家电力里如水化高自二理起小物现实加量都两体制机当使点从业本去把性好应开它合还因由其些然前外天政四日那社义事平形相全表间样与关各重新线内数正心反你明看原又么利比或但质气第向道命此变条只没结解问意建月公无系军很情者最立代想已通并提直题党程展五果料象员革位入常文总次品式活设及管特件长求")
+	next := uint32(1)
+	filler := func() string {
+		var b strings.Builder
+		for range 400 {
+			next = next*1664525 + 1013904223
+			b.WriteRune(common[next>>8%uint32(len(common))])
+		}
+		return b.String()
+	}
+	manual := ""
+	for i := range 40 {
+		manual += fmt.Sprintf("## 第 %d 节\n\n%s", i+1, filler())
+		if i < len(words) {
+			manual += "。再检查 " + words[i] + " 的状态。"
+		}
+		manual += "\n\n"
+	}
+	add("平台运维大全", manual)
+	for title, content := range map[string]string{
+		"账号密码重置指南":   "忘记密码时，在登录页点忘记密码，按提示重新设置密码。",
+		"Redis 配置说明": "Redis 的地址和密码写在配置文件里，改完以后重启服务。",
+		"信息安全管理规范":   "密码至少八位，每季度更换一次，不要把密码写在纸上。",
+		"无线网络连接指南":   "选择办公网络，输入账号和密码。访客使用访客网络。",
+		"VPN 使用说明":   "安装 VPN 客户端，填写服务器地址，用账号和密码登录 VPN。",
+	} {
+		add(title, content+"\n\n## 附录\n\n"+filler())
+	}
+	uc := env.chatWith(r)
+	expect := map[string]string{"Redis 密码": "Redis 配置说明", "VPN 密码": "VPN 使用说明", "VPN 账号": "VPN 使用说明"}
+	for _, w := range words {
+		expect[w] = "平台运维大全"
+	}
+	for q, want := range expect {
+		var direct []string
+		for _, f := range env.searchWith(uc, kb, 0, q) {
+			if f.Match == domain.SearchMatchDirect {
+				direct = append(direct, f.Name)
+			}
+		}
+		if !slices.Equal(direct, []string{want}) {
+			t.Errorf("%s: want %s only, got direct matches %v", q, want, direct)
+		}
+	}
+}
+
+// Documents that may no longer be used for answers, while the index does not
+// know yet: they take no place in the results, and the words in them do not
+// count.
+func TestIntegrationDocSearchIndexBehind(t *testing.T) {
+	env := newAccessEnv(t)
+	kb := env.k0
+	r := env.builtin(kb)
+	open := perms(pOpen, pOpen, pOpen)
+	add := func(title, content string) string {
+		t.Helper()
+		id := env.document(kb, title, content, open, false)
+		env.index(r, kb, id)
+		return id
+	}
+	for i := range 5 {
+		add(fmt.Sprintf("值班记录 %d", i), "先检查服务状态，再执行网关回滚，最后通知负责人。")
+	}
+	add("班车时刻表", "早上七点半发车。")
+	uc := env.chatWith(r)
+	queries := []string{"网关回滚", "班车 薪酬"}
+	var want [][]string
+	for _, q := range queries {
+		want = append(want, names(env.searchWith(uc, kb, 0, q)))
+	}
+	if len(want[0]) < 5 {
+		t.Fatalf("网关回滚: %v", want[0])
+	}
+	var closed []string
+	for range 40 {
+		closed = append(closed, add("网关回滚", "网关回滚，薪酬调整方案。"))
+	}
+	// the api process, which loads its index from the database
+	api, err := rag.NewBuiltinRAG(&config.Config{}, env.logger, env.db)
+	env.must(err)
+	uc = env.chatWith(api)
+	if got := names(env.searchWith(uc, kb, 0, "网关回滚")); got[0] != "direct 网关回滚" {
+		t.Fatalf("the index does not have the new documents: %v", got)
+	}
+	env.must(env.db.Model(&domain.Node{}).Where("id IN ?", closed).Update("permissions", perms(pOpen, pOpen, pClosed)).Error)
+	for i, q := range queries {
+		if got := names(env.searchWith(uc, kb, 0, q)); !slices.Equal(got, want[i]) {
+			t.Errorf("%s: %v, %v before", q, got, want[i])
+		}
+	}
+}
+
 // Only the search page asks for a document search. Answers (web, widget,
 // question API) and the "documents only" endpoint keep the plain retrieval.
 func TestIntegrationDocSearchNotForAnswers(t *testing.T) {

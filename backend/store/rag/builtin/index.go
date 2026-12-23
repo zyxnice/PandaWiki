@@ -78,7 +78,6 @@ type chunkEntry struct {
 	id    int64
 	doc   *docEntry
 	seq   int32
-	fp    float32 // terms.falsePositiveRate, for the document search
 	vec   qvec
 	terms bloom
 }
@@ -113,8 +112,7 @@ func (x *datasetIndex) replaceDoc(id, title string, acl DocACL, chunks []Indexed
 		if len(c.Vec.q) != x.dim {
 			continue // never mix dimensions; the engine rejects these earlier
 		}
-		fp := c.Terms.falsePositiveRate()
-		e := chunkEntry{id: c.ID, doc: d, seq: int32(c.Seq), fp: float32(fp), vec: c.Vec, terms: c.Terms}
+		e := chunkEntry{id: c.ID, doc: d, seq: int32(c.Seq), vec: c.Vec, terms: c.Terms}
 		var slot int32
 		if n := len(x.free); n > 0 {
 			slot = x.free[n-1]
@@ -127,7 +125,7 @@ func (x *datasetIndex) replaceDoc(id, title string, acl DocACL, chunks []Indexed
 		d.chunks = append(d.chunks, slot)
 		x.live++
 		x.sumTerms += float64(c.Terms.terms)
-		x.sumFP += fp
+		x.sumFP += c.Terms.falsePositiveRate()
 	}
 	x.docs[id] = d
 }
@@ -189,6 +187,12 @@ type hit struct {
 	seq    int
 	score  float64 // cosine, or approximate keyword score
 	cosine float64
+
+	// for the document search only
+	title    string // of the document, normalized
+	terms    uint64 // the query terms its filter passes (bit i: terms[i])
+	length   uint16 // distinct terms in the chunk
+	byVector bool
 }
 
 type searchResult struct {
@@ -196,7 +200,9 @@ type searchResult struct {
 	keyword []hit // by approximate keyword score, best first
 	n       float64
 	avgLen  float64
-	df      []float64 // estimated document frequency per query term
+	// df is the estimated number of chunks with each query term; for the
+	// document search the number whose filter passes it (docQuery.estimate)
+	df []float64
 }
 
 // search scans every visible chunk once: it scores the vector, tests the
@@ -251,8 +257,8 @@ type docView struct {
 	cosines []float32 // by slot, filled in by scan
 }
 
-// scan tests every chunk for the terms and sets their idf. It returns, for
-// the chunks acc may see, the terms found (bit i: terms[i]) by slot and the
+// scan tests every chunk for the terms and, for answers, sets their idf. It
+// returns, for the chunks acc may see, the terms found (bit i: terms[i]) by slot and the
 // best kVec vector hits. The caller holds x.mu and has checked q.
 //
 // How rare a term is counts all chunks for answers. For the document search
@@ -267,8 +273,8 @@ func (x *datasetIndex) scan(q *qvec, terms []queryTerm, acc Access, kVec int, vi
 		vec hitHeap
 		df  []int
 
-		live            int // of the view, like the fields of datasetIndex
-		sumTerms, sumFP float64
+		live     int // of the view, like the fields of datasetIndex
+		sumTerms float64
 	}
 	masks := make([]uint64, n)
 	parts := make([]partial, workers)
@@ -288,7 +294,6 @@ func (x *datasetIndex) scan(q *qvec, terms []queryTerm, acc Access, kVec int, vi
 				if view != nil {
 					p.live++
 					p.sumTerms += float64(e.terms.terms)
-					p.sumFP += float64(e.fp)
 				}
 				var m uint64
 				for t := range terms {
@@ -313,20 +318,18 @@ func (x *datasetIndex) scan(q *qvec, terms []queryTerm, acc Access, kVec int, vi
 	}
 	wg.Wait()
 
-	live, sumTerms, sumFP := x.live, x.sumTerms, x.sumFP
+	live, sumTerms := x.live, x.sumTerms
 	if view != nil {
-		live, sumTerms, sumFP = 0, 0, 0
+		live, sumTerms = 0, 0
 		for _, p := range parts {
 			live += p.live
 			sumTerms += p.sumTerms
-			sumFP += p.sumFP
 		}
 	}
 	res := searchResult{n: float64(live)}
 	if live > 0 {
 		res.avgLen = sumTerms / float64(live)
 	}
-	// Bloom false positives inflate the observed counts by about sumFP.
 	res.df = make([]float64, len(terms))
 	var all hitHeap
 	for _, p := range parts {
@@ -337,11 +340,12 @@ func (x *datasetIndex) scan(q *qvec, terms []queryTerm, acc Access, kVec int, vi
 			all.pushTop(h, kVec)
 		}
 	}
+	if view != nil {
+		return masks, all, res
+	}
+	// Bloom false positives inflate the observed counts by about sumFP.
 	for t := range res.df {
-		if terms[t].parts[0] == 0 { // three filter tests in one hardly ever fail
-			res.df[t] -= sumFP
-		}
-		res.df[t] = math.Max(res.df[t], 0.5)
+		res.df[t] = math.Max(res.df[t]-x.sumFP, 0.5)
 		terms[t].idf = idf(res.n, res.df[t])
 	}
 	return masks, all, res

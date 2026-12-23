@@ -59,7 +59,19 @@ console.error = (...args: unknown[]) => {
       await new Promise(r => setTimeout(r, 300));
       root.render(<VersionDiff {...c.second} />);
       await new Promise(r => setTimeout(r, 300));
-      out[c.name] = { text: el.innerText, error, html: el.innerHTML };
+      // what the editors hold (a diff also shows removed text, as marks)
+      const docs = [...el.querySelectorAll('.ProseMirror')].map(
+        d =>
+          (
+            d as HTMLElement & { editor?: { getText(): string } }
+          ).editor?.getText() ?? '',
+      );
+      out[c.name] = {
+        text: el.innerText,
+        error,
+        html: el.innerHTML,
+        docs: docs.join('\n'),
+      };
     }
     return out;
   })();

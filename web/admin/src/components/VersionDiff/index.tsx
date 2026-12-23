@@ -4,6 +4,7 @@
 // the editor's own diff (EditorDiff).
 import { Editor, EditorDiff, useTiptap } from '@ctzhian/tiptap';
 import { Box } from '@mui/material';
+import { useCallback, useState } from 'react';
 import ReactDiffViewer from 'react-diff-viewer';
 import SourceFallback from '@/components/SourceFallback';
 import { diffUnavailableReason, isMarkdown } from '@/utils/versionDiff';
@@ -113,18 +114,56 @@ const VersionDiff = ({
     );
   }
   return (
-    // a new diff per pair of versions, as for VersionContent
+    // a new diff per pair of versions, as for VersionContent (a key that
+    // tells every pair apart)
     <SourceFallback
-      key={`${oldContent}\n${newContent}`}
+      key={JSON.stringify([oldContent, newContent])}
       source={newContent}
       notice={UNREADABLE_NOTICE}
     >
+      <HtmlDiff
+        oldContent={oldContent}
+        newContent={newContent}
+        newTitle={newTitle}
+      />
+    </SourceFallback>
+  );
+};
+
+/**
+ * The editor's diff of two HTML versions. When they cannot be compared (the
+ * older one cannot be read; the newer one shows, or SourceFallback takes
+ * over) it says so instead of looking like nothing changed.
+ */
+const HtmlDiff = ({
+  oldContent,
+  newContent,
+  newTitle,
+}: {
+  oldContent: string;
+  newContent: string;
+  newTitle?: string;
+}) => {
+  const [failed, setFailed] = useState(false);
+  const onError = useCallback((error: unknown) => {
+    console.error('versions could not be compared', error);
+    setFailed(true);
+  }, []);
+  return (
+    <>
+      {failed && (
+        <Box sx={noticeSx}>
+          旧的版本含有无法按格式显示的内容，没能对比，下面只显示
+          {newTitle || '这个版本'}
+        </Box>
+      )}
       <EditorDiff
         oldHtml={oldContent}
         newHtml={newContent}
         baseUrl={window.__BASENAME__ || ''}
+        onError={onError}
       />
-    </SourceFallback>
+    </>
   );
 };
 

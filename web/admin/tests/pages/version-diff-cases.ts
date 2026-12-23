@@ -102,6 +102,18 @@ export const CASES = [
     expect: 'RAWDIFF_END',
   },
   {
+    // the older side cannot be read: the newer one shows, with a notice
+    name: 'html-compare-old-unreadable',
+    props: {
+      oldContent: `<p>${FAIL_MARK} 旧</p>`,
+      oldContentType: 'html',
+      newContent: '<p>OLDFAIL_END</p>',
+      newContentType: 'html',
+      newTitle: '当前草稿',
+    },
+    expect: 'OLDFAIL_END',
+  },
+  {
     name: 'html',
     props: {
       newContent: '<ul><li><p>一 HTML_END</p></li></ul>',
@@ -147,6 +159,23 @@ export const SEQUENCES = [
       oldContent: '<p>旧</p>',
       oldContentType: 'html',
       newContent: '<p>SECOND_VERSION</p>',
+      newContentType: 'html',
+    },
+  },
+  {
+    // two pairs whose old and new texts joined with a line break are the
+    // same: still two different pairs
+    name: 'compare-pairs-alike',
+    first: {
+      oldContent: '<p>甲</p>',
+      oldContentType: 'html',
+      newContent: '<p>FIRST_VERSION</p>\n<p>丙</p>',
+      newContentType: 'html',
+    },
+    second: {
+      oldContent: '<p>甲</p>\n<p>FIRST_VERSION</p>',
+      oldContentType: 'html',
+      newContent: '<p>丙</p>',
       newContentType: 'html',
     },
   },

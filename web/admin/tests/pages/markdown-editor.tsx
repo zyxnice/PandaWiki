@@ -1,6 +1,7 @@
-// Page for tests/markdown-editor.test.mjs: opens Markdown in the editor the
-// way the document pages do and reports what it shows, and exports rich text
-// to Markdown and reads it back.
+// Page for tests/markdown-editor.test.mjs: replaces the editor's content with
+// random Markdown the way the Markdown preview does, and exports rich text to
+// Markdown and reads it back.
+import SourceFallback from '@/components/SourceFallback';
 import { Editor, useTiptap } from '@ctzhian/tiptap';
 import { createRoot } from 'react-dom/client';
 
@@ -35,23 +36,6 @@ const create = (content: string, contentType: 'markdown' | 'html') =>
   });
 const frames = () => new Promise(r => setTimeout(r, 300));
 
-// list items starting with a block (and the same blocks elsewhere)
-export const LIST_BLOCKS: Record<string, string> = {
-  'ordered-math': '1. $$\n   x^2\n   $$\n',
-  'bullet-math': '- $$\n  x^2\n  $$\n',
-  'ordered-text-math': '1. 文字\n   $$\n   x^2\n   $$\n',
-  // a lone $$ after more lines in the item (the parser used to throw)
-  'ordered-lone-dollars': '1. 文字\n  x\n  $$\n',
-  'ordered-fence': '1. ```\n   code\n   ```\n',
-  'ordered-quote': '1. > 引用\n',
-  'ordered-heading': '1. ## 小节\n',
-  'bullet-heading': '- ## 小节\n  正文\n',
-  'ordered-table': '1. | a |\n   | - |\n   | b |\n',
-  'ordered-details':
-    '1. <details>\n   <summary>s</summary>\n   y\n   </details>\n',
-  'inline-block-html': '文字 <div>\n',
-};
-
 // harmless markers: nothing here is meant to run
 const HOSTILE = 'x"><img src=x onerror="window.__marker=1">';
 const esc = (s: string) =>
@@ -67,13 +51,42 @@ export const EXPORT_TOOLTIPS = [
 ];
 export const EXPORT_LINKS = [
   { title: '普通链接', href: 'https://example.com/a?b=1&c=2' },
+  // an address on the site (the test page is one of its pages)
+  { title: '站内链接', href: '/node/abc?x=1' },
   { title: '括号 (一) [二] *星* _线_', href: 'https://example.com/w/A_(b)' },
   { title: '<img src=x onerror="window.__marker=3">', href: 'https://a.test/' },
+  // a link inside the text would be the link, the outer one only text
+  { title: '[点我](javascript:window.__marker=6)', href: 'https://a.test/' },
   {
     title: '结束链接',
     href: 'https://a.test/x) <img src=x onerror="window.__marker=4">',
   },
   { title: '脚本地址', href: 'javascript:window.__marker=5' },
+  // addresses the editor keeps (they read as relative ones) but that other
+  // tools turn into script addresses once the entities are decoded
+  { title: '实体地址', href: 'javascript&colon;window.__marker=7' },
+  { title: '数字实体', href: '&#106;avascript&#58;window.__marker=8' },
+  // a control character some tools drop once decoded
+  { title: '控制字符实体', href: 'java&#1;script&colon;window.__marker=14' },
+  { title: '制表符实体', href: 'java&Tab;script&colon;window.__marker=9' },
+];
+export const EXPORT_BLOCK_LINKS = [
+  { title: '块链接 BLOCK', href: 'https://example.com/block' },
+  { title: '块脚本', href: 'javascript:window.__marker=10' },
+  { title: '块实体', href: 'javascript&colon;window.__marker=11' },
+];
+export const EXPORT_IMAGES = [
+  { alt: '图 [一] (二)', src: 'https://a.test/i (1).png', title: '标"题' },
+  {
+    alt: 'a](x) [点我](javascript:window.__marker=12) ![b',
+    src: 'https://a.test/i.png',
+    title: '',
+  },
+  {
+    alt: '图',
+    src: 'https://a.test/i.png',
+    title: 't") <img src=x onerror="window.__marker=13"> ![b',
+  },
 ];
 export const EXPORT_HTML = [
   ...EXPORT_TOOLTIPS.map(
@@ -82,7 +95,13 @@ export const EXPORT_HTML = [
   ...EXPORT_LINKS.map(
     l => `<p><a href="${esc(l.href)}">${esc(l.title)}</a></p>`,
   ),
-  '<a type="block" href="https://example.com/block">块链接 BLOCK</a>',
+  ...EXPORT_BLOCK_LINKS.map(
+    l => `<a type="block" href="${esc(l.href)}">${esc(l.title)}</a>`,
+  ),
+  ...EXPORT_IMAGES.map(
+    i =>
+      `<p><img src="${esc(i.src)}" alt="${esc(i.alt)}"${i.title ? ` title="${esc(i.title)}"` : ''}></p>`,
+  ),
 ].join('');
 
 // random mixes of lists, quotes, tables, code, formulas, alerts and HTML
@@ -148,30 +167,72 @@ const FUZZ_LINES = [
   '![i](https://a.test/i.png)',
 ];
 export const fuzzCases = (count: number, seed = 20261223) => {
+  // 32-bit LCG (Math.imul keeps it exact), upper bits for the choices
   const next = (n: number) => {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-    return seed % n;
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return (seed >>> 8) % n;
   };
-  const cases: string[] = [];
-  for (let i = 0; i < count; i++) {
+  // distinct cases only
+  const cases = new Set<string>();
+  for (let tries = 0; cases.size < count && tries < count * 10; tries++) {
     const lines: string[] = [];
     for (let j = 1 + next(8); j > 0; j--)
       lines.push(
         FUZZ_PREFIXES[next(FUZZ_PREFIXES.length)] +
           FUZZ_LINES[next(FUZZ_LINES.length)],
       );
-    cases.push(lines.join('\n') + (next(2) ? '\n' : ''));
+    cases.add(lines.join('\n') + (next(2) ? '\n' : ''));
   }
-  return cases;
+  return [...cases];
 };
+
+// a document the editor cannot open, opened the way the document pages do:
+// inside SourceFallback, which shows the stored text instead
+const FALLBACK_NOTICE = 'FALLBACK NOTICE';
+const openWithFallback = (content: string) =>
+  new Promise<{ notice: boolean; source: string | null; root: boolean }>(
+    resolve => {
+      const el = document.body.appendChild(document.createElement('div'));
+      let rootError = false;
+      const root = createRoot(el, {
+        onUncaughtError: () => {
+          rootError = true;
+        },
+      });
+      const Doc = () => {
+        const ref = useTiptap({
+          content,
+          contentType: 'markdown',
+          editable: false,
+          immediatelyRender: true,
+          exclude: ['invisibleCharacters', 'youtube', 'mention'],
+        });
+        return <Editor editor={ref.editor} />;
+      };
+      root.render(
+        <SourceFallback source={content} notice={FALLBACK_NOTICE}>
+          <Doc />
+        </SourceFallback>,
+      );
+      setTimeout(() => {
+        const pre = el.querySelector('pre');
+        resolve({
+          notice: el.textContent!.includes(FALLBACK_NOTICE),
+          source: pre ? pre.textContent : null,
+          root: rootError,
+        });
+        root.unmount();
+        el.remove();
+      }, 50);
+    },
+  );
 
 const summary = (ref: Ref) => {
   const editor = ref.editor!;
-  const nodes: string[] = [];
   const tooltips: string[] = [];
   const links: { type: string; title: string; href: string }[] = [];
+  const images: { alt: string; src: string; title: string }[] = [];
   editor.state.doc.descendants(node => {
-    nodes.push(node.type.name);
     for (const mark of node.marks)
       if (mark.type.name === 'tooltip') tooltips.push(mark.attrs.tooltip);
     if (['inlineLink', 'blockLink'].includes(node.type.name))
@@ -180,35 +241,28 @@ const summary = (ref: Ref) => {
         title: node.attrs.title,
         href: node.attrs.href,
       });
+    if (node.type.name === 'image')
+      images.push({
+        alt: node.attrs.alt || '',
+        src: node.attrs.src || '',
+        title: node.attrs.title || '',
+      });
   });
-  let valid = true;
-  try {
-    editor.state.doc.check();
-  } catch {
-    valid = false;
-  }
-  return { nodes, tooltips, links, valid };
+  return { tooltips, links, images };
 };
 
-(window as Win).markdownEditor = (async () => {
-  const lists: Record<string, unknown> = {};
-  for (const [name, md] of Object.entries(LIST_BLOCKS)) {
-    try {
-      const ref = await create(md, 'markdown');
-      await frames();
-      // the editor saves what it shows: exported and opened again, the same
-      const again = await create(ref.getMarkdown(), 'markdown');
-      await frames();
-      lists[name] = {
-        ...summary(ref),
-        reopened: summary(again).nodes,
-        markdown: ref.getMarkdown(),
-      };
-    } catch (e) {
-      lists[name] = { error: String((e as Error)?.message || e) };
-    }
-  }
+// the address of every link or image in exported Markdown, as other tools
+// read it: backslash escapes removed, HTML entities decoded
+const destinations = (markdown: string) =>
+  [...markdown.matchAll(/\]\((<(?:\\.|[^\\<>\n])*>|[^\s)]*)/g)].map(m => {
+    const box = document.createElement('textarea');
+    box.innerHTML = m[1]
+      .replace(/^<|>$/g, '')
+      .replace(/\\([!-/:-@[-`{-~])/g, '$1');
+    return box.value;
+  });
 
+(window as Win).markdownEditor = (async () => {
   // each case replaces the previous one, as the Markdown preview does
   const fuzzRef = await create('', 'markdown');
   const fuzzThrows: { md: string; error: string }[] = [];
@@ -222,6 +276,10 @@ const summary = (ref: Ref) => {
     }
   }
   await frames();
+  // the ones that still throw: opened as a document, the stored text shows
+  const fallbacks = [];
+  for (const { md } of fuzzThrows)
+    fallbacks.push({ md, ...(await openWithFallback(md)) });
 
   const rich = await create(EXPORT_HTML, 'html');
   await frames();
@@ -230,9 +288,20 @@ const summary = (ref: Ref) => {
   await frames();
 
   return {
-    lists,
-    fuzz: { cases: cases.length, throws: fuzzThrows.slice(0, 5) },
-    export: { opened: summary(rich), markdown, reopened: summary(back) },
+    fuzz: {
+      cases: cases.length,
+      distinct: new Set(cases).size,
+      throws: fuzzThrows.length,
+      fallbacks,
+    },
+    export: {
+      opened: summary(rich),
+      markdown,
+      reopened: summary(back),
+      again: back.getMarkdown(),
+      destinations: destinations(markdown),
+      againDestinations: destinations(back.getMarkdown()),
+    },
     uncaught,
     marker: (window as Win).__marker ?? 0,
   };

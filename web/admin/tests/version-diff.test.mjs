@@ -32,11 +32,13 @@ test(
       'html-compare-unreadable': 'RAWDIFF_END',
       html: 'HTML_END',
       'html-compare': 'HTMLDIFF_END',
+      'html-compare-old-unreadable': 'OLDFAIL_END',
       // the same VersionDiff given a second version shows that one
       'md-then-md': 'SECOND_VERSION',
       'html-then-html': 'SECOND_VERSION',
       'html-compare-then-compare': 'SECOND_VERSION',
       'unreadable-then-html': 'SECOND_VERSION',
+      'compare-pairs-alike': '丙',
     };
     assert.deepEqual(Object.keys(results).sort(), Object.keys(expected).sort());
     for (const [name, mark] of Object.entries(expected)) {
@@ -59,6 +61,21 @@ test(
       assert.ok(!text.includes('TECHNICAL_DETAIL'), `${name}: no error text`);
       assert.ok(logged.includes('TECHNICAL_DETAIL'), `${name}: console`);
     }
+    // the older side could not be read: said so (not as if nothing changed),
+    // the error itself only in the console
+    {
+      const { text, logged } = results['html-compare-old-unreadable'];
+      assert.match(
+        text,
+        /旧的版本含有无法按格式显示的内容，没能对比，下面只显示当前草稿/,
+      );
+      assert.ok(!text.includes('TECHNICAL_DETAIL'));
+      assert.ok(logged.includes('TECHNICAL_DETAIL'));
+    }
+    assert.ok(!results['html-compare'].text.includes('没能对比'));
+    // pairs that join to the same text are still told apart: the editor
+    // holds the second pair's newer version only
+    assert.equal(results['compare-pairs-alike'].docs, '丙');
     // nothing of the first version is left (it was replaced, not kept)
     for (const name of [
       'md-then-md',

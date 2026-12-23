@@ -4,6 +4,7 @@
 // 原文只作为文本放进 <pre>，其中的任何内容都不会执行。
 import { Box, type SxProps, type Theme } from '@mui/material';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { COPY_PROTECTED_ATTR } from '@/utils/copyProtection';
 
 interface SourceFallbackProps {
   /** 原文，按纯文本显示 */
@@ -12,6 +13,8 @@ interface SourceFallbackProps {
   notice: ReactNode;
   /** 包住提示和原文的样式 */
   sx?: SxProps<Theme>;
+  /** 原文按正文处理，受知识库的复制设置约束（data-copy-protected，见 components/copyProtection） */
+  copyProtected?: boolean;
   children: ReactNode;
 }
 
@@ -50,6 +53,9 @@ class SourceFallback extends Component<
         </Box>
         <Box
           component='pre'
+          {...(this.props.copyProtected
+            ? { [COPY_PROTECTED_ATTR]: '' }
+            : undefined)}
           sx={{
             m: 0,
             fontSize: 14,

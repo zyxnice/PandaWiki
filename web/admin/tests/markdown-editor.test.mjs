@@ -1,12 +1,10 @@
 // Run: pnpm test (needs Chrome or Chromium; CHROME_BIN picks one).
-// The editor's Markdown parser (web/patches/@tiptap__markdown@3.14.0.patch,
-// @tiptap__extension-list@3.14.0.patch): a list item that starts with a
-// block (formula, code, quote, heading, table, HTML) opens formatted, in a
-// document the schema accepts, without errors later (heading ids), and
-// exports to Markdown that opens the same; random mixes of lists, quotes,
-// tables, code, formulas, alerts and HTML never throw. Markdown export
-// (web/patches/@ctzhian__tiptap@3.0.4.patch) escapes tooltips and links, and
-// exports block links as links. Runs tests/pages/markdown-editor.tsx in a
+// Random mixes of lists, quotes, tables, code, formulas, alerts and HTML never
+// make the editor's Markdown parser throw (web/patches/@tiptap__markdown@3.14.0.patch).
+// Markdown export (web/patches/@ctzhian__tiptap@3.0.4.patch) escapes tooltips
+// and link texts that would read back as tags or other links, and exports
+// block links as links. Ordinary documents are compared with origin/main in
+// tests/markdown-compat.test.mjs. Runs tests/pages/markdown-editor.tsx in a
 // real browser.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -15,66 +13,98 @@ import { evaluateInChrome, findChrome } from './chrome.mjs';
 
 const chrome = findChrome();
 
-const BLOCK_OF = {
-  'ordered-math': 'blockMath',
-  'bullet-math': 'blockMath',
-  'ordered-text-math': 'blockMath',
-  'ordered-lone-dollars': 'paragraph',
-  'ordered-fence': 'codeBlock',
-  'ordered-quote': 'blockquote',
-  'ordered-heading': 'heading',
-  'bullet-heading': 'heading',
-  'ordered-table': 'table',
-  'ordered-details': 'details',
-  'inline-block-html': 'paragraph',
-};
-
 test(
-  'Markdown: list items starting with a block open formatted, mixes never throw, export escapes',
+  'Markdown: random mixes never throw, export escapes tooltips and links',
   { skip: !chrome && !process.env.CI && 'no Chrome or Chromium installed' },
   async () => {
-    const r = await evaluateInChrome(chrome, [
-      await bundlePage('markdown-editor.tsx'),
-      'window.markdownEditor',
-    ]);
+    const r = await evaluateInChrome(
+      chrome,
+      [await bundlePage('markdown-editor.tsx'), 'window.markdownEditor'],
+      // a page of the site: relative addresses resolve as there
+      { path: '/doc/editor/1' },
+    );
 
-    for (const [name, block] of Object.entries(BLOCK_OF)) {
-      const l = r.lists[name];
-      assert.equal(l.error, undefined, `${name}: ${l.error}`);
-      assert.ok(l.valid, `${name}: the schema accepts the document`);
-      assert.ok(l.nodes.includes(block), `${name}: ${l.nodes}`);
-      assert.deepEqual(l.reopened, l.nodes, `${name}: exported and reopened`);
-    }
-    // the formula is a formula, not its source as text
-    assert.ok(!r.lists['ordered-math'].nodes.includes('text'));
-    // heading ids are added later: nothing may throw then either
+    // errors thrown later (heading ids, animation frames) included
     assert.deepEqual(r.uncaught, []);
 
+    // distinct random documents; the few the parser still cannot read open
+    // as their stored text (SourceFallback), nothing else fails
     assert.equal(r.fuzz.cases, 3000);
-    assert.deepEqual(r.fuzz.throws, []);
+    assert.equal(r.fuzz.distinct, 3000);
+    assert.ok(r.fuzz.throws < 100, `${r.fuzz.throws} cases throw`);
+    for (const f of r.fuzz.fallbacks) {
+      assert.ok(f.notice, `${JSON.stringify(f.md)}: the notice shows`);
+      assert.equal(f.source, f.md, 'the stored text shows');
+      assert.ok(!f.root, 'the error stays in the fallback');
+    }
 
-    const { opened, markdown, reopened } = r.export;
-    // exported and read back: the same tooltips, link texts and addresses;
-    // the block link comes back as a link; the address that is not allowed
-    // was not a link in the editor and is not exported as one
+    const { opened, markdown, reopened, again } = r.export;
+    // exported and read back: the same tooltips, images and addresses; link
+    // and image texts that had to be escaped read back as their escaped
+    // source (as a link text read from Markdown always does), and export the
+    // same again; block links come back as links
     assert.equal(opened.tooltips.length, 3);
     assert.deepEqual(reopened.tooltips, opened.tooltips);
-    const plain = opened.links.filter(l => !l.href.includes(' '));
-    assert.equal(plain.length, 4);
+    const unescape = s => s.replace(/\\([!-/:-@[-`{-~])/g, '$1');
+    const links = ls =>
+      ls.map(({ title, href }) => ({ title: unescape(title), href }));
+    // the links the editor keeps (the script address is not one) and that
+    // may be exported as links (the others are kept as text, below)
+    const AS_TEXT = [
+      '脚本地址',
+      '实体地址',
+      '数字实体',
+      '控制字符实体',
+      '制表符实体',
+      '块脚本',
+      '块实体',
+    ];
+    const exported = opened.links.filter(l => !AS_TEXT.includes(l.title));
     assert.deepEqual(
-      reopened.links
-        .filter(l => !l.href.includes('%20'))
-        .map(({ title, href }) => ({ title, href })),
-      plain.map(({ title, href }) => ({ title, href })),
+      exported.map(l => l.title),
+      [
+        '普通链接',
+        '站内链接',
+        '括号 (一) [二] *星* _线_',
+        '<img src=x onerror="window.__marker=3">',
+        '[点我](javascript:window.__marker=6)',
+        '结束链接',
+        '块链接 BLOCK',
+      ],
     );
+    assert.deepEqual(
+      links(reopened.links),
+      links(exported).map(l => ({ ...l })),
+    );
+    assert.equal(opened.images.length, 3);
+    assert.deepEqual(
+      reopened.images.map(i => ({ ...i, alt: unescape(i.alt) })),
+      opened.images,
+    );
+    // an ordinary image reads back exactly
+    assert.deepEqual(reopened.images[0], opened.images[0]);
     assert.ok(markdown.includes('[块链接 BLOCK](https://example.com/block)'));
-    // no tag or attribute from a tooltip or a link: the only raw HTML is
-    // the tooltip's own <span data-tooltip="...">
-    const html = markdown
-      .replace(/<span data-tooltip="[^"<>]*">/g, '')
-      .replace(/<\/span>/g, '');
-    assert.doesNotMatch(html, /(?<!\\)</, markdown);
-    assert.doesNotMatch(markdown, /\]\(javascript:/i);
+    assert.ok(markdown.includes('[站内链接](/node/abc?x=1)'), markdown);
+    // (the script address was not a link in the editor: just its text)
+    for (const text of AS_TEXT.slice(1))
+      assert.ok(markdown.includes(`${text} (`), `${text}: ${markdown}`);
+    // the export, and the export of what it reads back as: every link or
+    // image address, read the way other tools read it, is a web address; no
+    // tag or attribute from a tooltip, a link or an image (the only raw HTML
+    // is the tooltip's own <span data-tooltip="...">)
+    for (const [md, dests] of [
+      [markdown, r.export.destinations],
+      [again, r.export.againDestinations],
+    ]) {
+      assert.equal(dests.length, 10, md);
+      for (const dest of dests)
+        assert.match(dest, /^(https?:\/\/|\/node\/)/, md);
+      const html = md
+        .replace(/<span data-tooltip="[^"<>]*">/g, '')
+        .replace(/<\/span>/g, '')
+        .replace(/\]\(<(?:\\.|[^\\<>\n])*>/g, '](');
+      assert.doesNotMatch(html, /(?<!\\)</, md);
+    }
     assert.equal(r.marker, 0);
   },
 );

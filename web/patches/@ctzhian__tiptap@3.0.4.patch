@@ -1,3 +1,47 @@
+diff --git a/dist/EditorDiff/index.d.ts b/dist/EditorDiff/index.d.ts
+index dd44aa59b978114b721d6057702e0ea2236d00e2..33652a836f3234903e053abd48766647c344fb3d 100644
+--- a/dist/EditorDiff/index.d.ts
++++ b/dist/EditorDiff/index.d.ts
+@@ -6,6 +6,8 @@ interface EditorDiffProps {
+     newHtml: string;
+     baseUrl?: string;
+     diffOptions?: Partial<StructuredDiffOptions>;
++    /** the versions could not be compared (e.g. the older one could not be read); only newHtml shows */
++    onError?: (error: unknown) => void;
+ }
+-declare const EditorDiff: ({ oldHtml, newHtml, baseUrl, diffOptions }: EditorDiffProps) => React.JSX.Element;
++declare const EditorDiff: ({ oldHtml, newHtml, baseUrl, diffOptions, onError }: EditorDiffProps) => React.JSX.Element;
+ export default EditorDiff;
+diff --git a/dist/EditorDiff/index.js b/dist/EditorDiff/index.js
+index 154417d787dc71c65458d9b45903289828868e30..929eb8769a6571f787a402db22876c8f93ff97f0 100644
+--- a/dist/EditorDiff/index.js
++++ b/dist/EditorDiff/index.js
+@@ -10,7 +10,8 @@ var EditorDiff = function EditorDiff(_ref) {
+   var oldHtml = _ref.oldHtml,
+     newHtml = _ref.newHtml,
+     baseUrl = _ref.baseUrl,
+-    diffOptions = _ref.diffOptions;
++    diffOptions = _ref.diffOptions,
++    onError = _ref.onError;
+   var editorRef = useTiptap({
+     editable: false,
+     content: newHtml,
+@@ -18,6 +19,15 @@ var EditorDiff = function EditorDiff(_ref) {
+     structuredDiffOptions: diffOptions,
+     exclude: ['youtube', 'mention']
+   });
++  // PandaWiki 补丁：没能对比时调用 onError（在下面显示对比之前注册）
++  useEffect(function () {
++    var editor = editorRef.editor;
++    if (!editor || !onError) return;
++    editor.on('structuredDiffError', onError);
++    return function () {
++      editor.off('structuredDiffError', onError);
++    };
++  }, [editorRef.editor, onError]);
+   useEffect(function () {
+     if (!editorRef.editor) return;
+     editorRef.editor.commands.showStructuredDiff(oldHtml, newHtml);
 diff --git a/dist/component/ImageViewer/Toolbar.js b/dist/component/ImageViewer/Toolbar.js
 index 372e985cb1915ddb4f9c3ec132c488ef08dfa639..764d7ecc0ca60f62780aad6030fa9995c2b3fe90 100644
 --- a/dist/component/ImageViewer/Toolbar.js
@@ -369,6 +413,19 @@ index 31626227e3fcd46cfc835f2d600ce1fdaa182d75..e5dd64cd817bfd6f4c013d5b17244047
          var video = document.createElement('a');
          video.href = attrs.src;
          video.target = '_blank';
+diff --git a/dist/extension/extension/StructuredDiff.js b/dist/extension/extension/StructuredDiff.js
+index 0ae86d946c0c02f1d921050a847b063cc5cd9718..5bb78a41fc7db5ace9a55f3a9ea7ac93c95e0f10 100644
+--- a/dist/extension/extension/StructuredDiff.js
++++ b/dist/extension/extension/StructuredDiff.js
+@@ -109,6 +109,8 @@ export var StructuredDiffExtension = Extension.create({
+             return true;
+           } catch (error) {
+             console.error('显示结构化diff时出错:', error);
++            // PandaWiki 补丁：没能对比（比如旧版本解析失败）时告诉 EditorDiff 的 onError，返回 false 也可能只是没有差别
++            editor.emit('structuredDiffError', error);
+             return false;
+           }
+         };
 diff --git a/dist/extension/index.d.ts b/dist/extension/index.d.ts
 index af739e5a7ec10637d5a65b84565f563a4ac4eb2c..3071e300c5b371f0f785990f02c597bf24e00bc5 100644
 --- a/dist/extension/index.d.ts
@@ -570,6 +627,30 @@ index d879af221211095f1d67df6dcb4e67d1a12bca59..61b2b2058b6d97aa98137ee41beb9ef1
      },
      addCommands: function addCommands() {
        var _this = this;
+diff --git a/dist/extension/node/Image.js b/dist/extension/node/Image.js
+index 0a2f06131c1efcb6da3175fdd4f32b5d0aabc82b..bbbfafce39542c5991ff0ed28d5fe688dc604e2f 100644
+--- a/dist/extension/node/Image.js
++++ b/dist/extension/node/Image.js
+@@ -19,6 +19,7 @@ import { generateJSON } from "@tiptap/html";
+ import { Plugin, PluginKey } from "@tiptap/pm/state";
+ import { ReactNodeViewRenderer } from "@tiptap/react";
+ import ImageViewWrapper, { getImageDimensionsFromFile } from "../component/Image";
++import { markdownImage } from "../../util/safeUrl";
+ function downloadImageAsFile(_x, _x2) {
+   return _downloadImageAsFile.apply(this, arguments);
+ }
+@@ -158,6 +159,11 @@ function appendExtraImagesToDoc(doc, imageFiles, startIndex, tempIds) {
+ }
+ var customImage = function customImage(props) {
+   return Image.extend({
++    // 导出 Markdown 时转义说明、地址和标题（PandaWiki 补丁），见 util/safeUrl 的 markdownImage
++    renderMarkdown: function renderMarkdown(node) {
++      var attrs = node.attrs || {};
++      return markdownImage(attrs.alt, attrs.src, attrs.title);
++    },
+     addAttributes: function addAttributes() {
+       var _this$parent;
+       return _objectSpread(_objectSpread({}, (_this$parent = this.parent) === null || _this$parent === void 0 ? void 0 : _this$parent.call(this)), {}, {
 diff --git a/dist/extension/node/Link/helpers/clickHandler.js b/dist/extension/node/Link/helpers/clickHandler.js
 index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf9a5b198c 100644
 --- a/dist/extension/node/Link/helpers/clickHandler.js
@@ -591,14 +672,14 @@ index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf
            return true;
          }
 diff --git a/dist/extension/node/Link/index.js b/dist/extension/node/Link/index.js
-index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..b67ecb0d6b455ff4c63e82a68286a6a2e38fab85 100644
+index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..5fcb080f59dc389c3e262ea8e20124e9f50ba429 100644
 --- a/dist/extension/node/Link/index.js
 +++ b/dist/extension/node/Link/index.js
 @@ -14,6 +14,7 @@ import { autolink } from "./helpers/autolink";
  import { clickHandler } from "./helpers/clickHandler";
  import { pasteHandler } from "./helpers/pasteHandler";
  import { UNICODE_WHITESPACE_REGEX_GLOBAL } from "./helpers/whitespace";
-+import { isSafeLinkUrl, markdownLink, unescapeMarkdown } from "../../../util/safeUrl";
++import { isSafeLinkUrl, markdownLink } from "../../../util/safeUrl";
  
  // export const pasteRegex =
  //   /https?:\/\/(?:www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z]{2,}\b(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)/gi
@@ -611,17 +692,7 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..b67ecb0d6b455ff4c63e82a68286a6a2
                  var downloadLink = document.createElement('a');
                  downloadLink.href = href;
                  downloadLink.download = downloadAttr === '' ? href.split('/').pop() || 'download' : downloadAttr;
-@@ -381,7 +384,8 @@ export var InlineLinkExtension = Node.create({
-   },
-   markdownTokenName: 'link',
-   parseMarkdown: function parseMarkdown(token, helpers) {
--    var text = token.text || '';
-+    // 导出时转义过的文字读回原文（PandaWiki 补丁）
-+    var text = unescapeMarkdown(token.text || '');
-     return helpers.createNode('inlineLink', {
-       href: token.href || '',
-       title: text,
-@@ -393,7 +397,7 @@ export var InlineLinkExtension = Node.create({
+@@ -393,7 +396,7 @@ export var InlineLinkExtension = Node.create({
      var _node$attrs, _node$attrs2, _node$attrs3;
      var href = ((_node$attrs = node.attrs) === null || _node$attrs === void 0 ? void 0 : _node$attrs.href) || '';
      var text = ((_node$attrs2 = node.attrs) === null || _node$attrs2 === void 0 ? void 0 : _node$attrs2.title) || ((_node$attrs3 = node.attrs) === null || _node$attrs3 === void 0 ? void 0 : _node$attrs3.href) || '';
@@ -630,7 +701,7 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..b67ecb0d6b455ff4c63e82a68286a6a2
    },
    addNodeView: function addNodeView() {
      return ReactNodeViewRenderer(LinkViewWrapper);
-@@ -420,12 +424,19 @@ export var BlockLinkExtension = Node.create({
+@@ -420,12 +423,19 @@ export var BlockLinkExtension = Node.create({
        href: {
          default: null,
          parseHTML: function parseHTML(element) {
@@ -651,7 +722,7 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..b67ecb0d6b455ff4c63e82a68286a6a2
            return {
              href: attributes.href
            };
-@@ -538,6 +549,11 @@ export var BlockLinkExtension = Node.create({
+@@ -538,6 +548,11 @@ export var BlockLinkExtension = Node.create({
        }
      }];
    },
@@ -664,7 +735,7 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..b67ecb0d6b455ff4c63e82a68286a6a2
      var HTMLAttributes = _ref5.HTMLAttributes;
      var title = HTMLAttributes.title || HTMLAttributes.href && getLinkTitle(HTMLAttributes.href);
 diff --git a/dist/extension/node/TableOfContents/index.js b/dist/extension/node/TableOfContents/index.js
-index 5fe870faad4ef02227c42cdeba11a93a45a4ca61..7eb5ead56cc7d310190bba053e185cb73944ac42 100644
+index 5fe870faad4ef02227c42cdeba11a93a45a4ca61..b0b4244ae62ecba60a330faba3000a71e66aa568 100644
 --- a/dist/extension/node/TableOfContents/index.js
 +++ b/dist/extension/node/TableOfContents/index.js
 @@ -275,7 +275,6 @@ export var TableOfContentsExtension = Extension.create({
@@ -686,7 +757,7 @@ index 5fe870faad4ef02227c42cdeba11a93a45a4ca61..7eb5ead56cc7d310190bba053e185cb7
        _this3.editor.state.doc.descendants(function (node, pos) {
          var _this3$options$anchor;
          var nodeId = node.attrs.id;
-@@ -297,13 +300,17 @@ export var TableOfContentsExtension = Extension.create({
+@@ -297,13 +300,22 @@ export var TableOfContentsExtension = Extension.create({
            } else {
              id = uuidv4();
            }
@@ -704,10 +775,39 @@ index 5fe870faad4ef02227c42cdeba11a93a45a4ca61..7eb5ead56cc7d310190bba053e185cb7
          existingIds.push(nodeId);
        });
 -      _this3.editor.view.dispatch(tr);
-+      if (tr.docChanged) _this3.editor.view.dispatch(tr);
++      // 文档不合结构时，提交时别的插件（如末尾补空段落）也可能抛错：同样不打断目录初始化
++      try {
++        _this3.editor.view.dispatch(tr);
++      } catch (e) {
++        console.warn('[TableOfContents] heading ids not applied', e);
++      }
  
        // 延迟初始化 TOC 数据
        setTimeout(function () {
+diff --git a/dist/extension/node/TableOfContents/plugin.js b/dist/extension/node/TableOfContents/plugin.js
+index 98d94b92b6f7ec248507bf1c0fd48c4a9df0fcd7..8ab2a3f89ce6a5edae825ceee48ba84aff5c62f4 100644
+--- a/dist/extension/node/TableOfContents/plugin.js
++++ b/dist/extension/node/TableOfContents/plugin.js
+@@ -44,10 +44,15 @@ export var TableOfContentsPlugin = function TableOfContentsPlugin(_ref) {
+             } else {
+               id = uuidv4();
+             }
+-            tr.setNodeMarkup(pos, undefined, _objectSpread(_objectSpread({}, node.attrs), {}, {
+-              id: id
+-            }));
+-            modified = true;
++            // PandaWiki 补丁：同 onCreate，标题所在的块不合结构时跳过这个标题，不抛出未捕获的错误
++            try {
++              tr.setNodeMarkup(pos, undefined, _objectSpread(_objectSpread({}, node.attrs), {}, {
++                id: id
++              }));
++              modified = true;
++            } catch (e) {
++              console.warn('[TableOfContents] heading id skipped', e);
++            }
+           }
+           existingIds.push(nodeId);
+         });
 diff --git a/dist/extension/node/Video.js b/dist/extension/node/Video.js
 index 9fbbf35bc3c507207f518a650325d1fcb2cce477..51d27aedbee6595e8f3d952385d2ee535f5e4c34 100644
 --- a/dist/extension/node/Video.js
@@ -744,7 +844,7 @@ index 4a8612aceaf935e644a8ee1fc9c897ffdb48bd6d..50fcc2567332c2861c4e18ff41a7fd2a
      getStaticRenderToHTMLStringByJSON: (json: JSONContent) => string;
 diff --git a/dist/util/safeUrl.d.ts b/dist/util/safeUrl.d.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6aa1d22a7b7f002f77a1bb1f9ace2b57fbc1a820
+index 0000000000000000000000000000000000000000..d2acd95ece068159db145c705111e3a515efd5e0
 --- /dev/null
 +++ b/dist/util/safeUrl.d.ts
 @@ -0,0 +1,7 @@
@@ -753,14 +853,14 @@ index 0000000000000000000000000000000000000000..6aa1d22a7b7f002f77a1bb1f9ace2b57
 +export declare const escapeHtml: (value: unknown) => string;
 +export declare const unescapeHtml: (value: unknown) => string;
 +export declare const markdownLink: (text: unknown, href: unknown) => string;
-+export declare const unescapeMarkdown: (value: unknown) => string;
++export declare const markdownImage: (alt: unknown, src: unknown, title?: unknown) => string;
 +export declare const withSafeUrlAttr: <T extends Record<string, any>>(attrs: T, key: keyof T & string, isSafe: (value: unknown) => boolean) => T;
 diff --git a/dist/util/safeUrl.js b/dist/util/safeUrl.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..30a66bc58746220d634d3c283a10f79cd6b925cc
+index 0000000000000000000000000000000000000000..61cb44883252daec5005b1d8039a7072520bcbeb
 --- /dev/null
 +++ b/dist/util/safeUrl.js
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,175 @@
 +// 渲染层的地址白名单（PandaWiki 补丁）。
 +// 文档内容可能来自编辑器以外的写入（导入、采集、接口、直接改库），
 +// 显示时不能信任库里的地址：内嵌页面和附件只用 http/https，链接另外允许 mailto/tel。
@@ -808,22 +908,123 @@ index 0000000000000000000000000000000000000000..30a66bc58746220d634d3c283a10f79c
 +  });
 +};
 +
-+/**
-+ * 导出 Markdown 链接（PandaWiki 补丁）。文字里的 Markdown 和 HTML 符号用反斜杠转义，地址里会结束链接的
-+ * 括号、尖括号和空白也转义，导出的文件里不会多出标签或别的链接；不允许的地址只导出文字。
-+ */
-+export var markdownLink = function markdownLink(text, href) {
-+  var label = String(text || href || '').replace(/[\\`*_~[\]<>&|!]/g, '\\$&');
-+  if (!href || !isSafeLinkUrl(href)) return label;
-+  var dest = String(href).replace(/[\\()<>]/g, '\\$&').replace(/\s/g, encodeURIComponent);
-+  return "[".concat(label, "](").concat(dest, ")");
++// 导出 Markdown 时转义成普通文字：反斜杠转义 Markdown 和 HTML 符号，行首的 #、>、-、+、数字加点也转义，
++// 读回不会变成标签、链接、标题或列表。已经转义过的字符（从 Markdown 读进来的文字）保持原样，反复导出不会越转越多
++var escapeMarkdownText = function escapeMarkdownText(value) {
++  return String(value).replace(/\\[!-/:-@[-`{-~]|[\\`*_~[\]<>&|!#()]/g, function (m) {
++    return m.length === 2 ? m : '\\' + m;
++  }).replace(/^(\s*)([-+=])/, '$1\\$2').replace(/^(\s*\d+)([.)])/, '$1\\$2');
++};
++
++// 链接文字能否原样导出：放进 [] 后读回仍是这一个链接，且里面没有 HTML 标签或别的链接。Markdown 文档读进来
++// 的链接文字就是原文（**粗**、`码`、图片徽章等），原样导出才不改变原文；不确定时按普通文字转义。
++var isPlainLinkLabel = function isPlainLinkLabel(label) {
++  var opened = [];
++  var afterBang = false;
++  for (var i = 0; i < label.length; i++) {
++    var c = label[i];
++    if (c === '\\') {
++      // 结尾的反斜杠会转义后面的 ]
++      if (i === label.length - 1) return false;
++      i++;
++      afterBang = false;
++      continue;
++    }
++    if (c === '`') {
++      // 行内代码里的括号不算：找同样长度的结束反引号，找不到就是普通字符
++      var n = 1;
++      while (label[i + n] === '`') n++;
++      var end = -1;
++      for (var j = i + n; j < label.length; j++) {
++        if (label[j] !== '`') continue;
++        var m = 1;
++        while (label[j + m] === '`') m++;
++        if (m === n) {
++          end = j + m - 1;
++          break;
++        }
++        j += m - 1;
++      }
++      i = end === -1 ? i + n - 1 : end;
++      afterBang = false;
++      continue;
++    }
++    // HTML 标签、注释和 <地址> 形式的链接
++    if (c === '<' && /[A-Za-z\/!?]/.test(label[i + 1] || '')) return false;
++    if (c === '[') {
++      opened.push(afterBang);
++    } else if (c === ']') {
++      if (opened.length === 0) return false;
++      var image = opened.pop();
++      // 里面的 [文字](地址) 或 [文字][引用] 会变成另一个链接，外面这个就不是链接了；图片 ![...](...) 可以
++      if (!image && (label[i + 1] === '(' || label[i + 1] === '[')) return false;
++    }
++    afterBang = c === '!';
++  }
++  return opened.length === 0;
++};
++
++// 还原 HTML 实体（数字实体不带分号也算：浏览器在属性里会还原）。没有 DOM 又有命名实体时还原不了，返回 null
++var decodeEntities = function decodeEntities(value) {
++  var s = String(value).replace(/&#(x[0-9a-f]+|[0-9]+);?/gi, function (_, n) {
++    var code = n[0] === 'x' || n[0] === 'X' ? parseInt(n.slice(1), 16) : parseInt(n, 10);
++    try {
++      return String.fromCodePoint(code);
++    } catch (e) {
++      return '';
++    }
++  });
++  if (!/&[a-z][a-z0-9]*;?/i.test(s)) return s;
++  if (typeof document === 'undefined') return null;
++  // textarea 里的内容只当文字解析：只还原实体，不会生成标签
++  var box = document.createElement('textarea');
++  box.innerHTML = s;
++  return box.value;
++};
++
++// 导出成链接的地址：别的 Markdown 工具会还原实体、浏览器会忽略控制字符和空白，按还原后的样子再检查一遍协议
++var isSafeExportUrl = function isSafeExportUrl(href) {
++  if (!isSafeLinkUrl(href)) return false;
++  var s = String(href);
++  for (var i = 0; i < 5; i++) {
++    var next = decodeEntities(s);
++    if (next === null) return false;
++    if (next === s) break;
++    s = next;
++  }
++  return isSafeLinkUrl(s) && isSafeLinkUrl(s.replace(/[\u0000-\u0020\u007f-\u009f]/g, ''));
++};
++
++// 链接、图片地址：转义会结束地址的括号、尖括号和反斜杠，& 也转义（别的工具不会把它当实体还原）；含空白时
++// 放进 <>（读回地址不变），换行等控制字符编码
++var markdownDestination = function markdownDestination(href) {
++  var dest = String(href).replace(/[\\()<>&]/g, '\\$&').replace(/[\u0000-\u001f\u007f]/g, encodeURIComponent);
++  return /\s/.test(dest) ? "<".concat(dest, ">") : dest;
 +};
 +
 +/**
-+ * 读回 markdownLink 导出的文字：去掉反斜杠转义（CommonMark 规则，只对 ASCII 标点）。
++ * 导出 Markdown 链接（PandaWiki 补丁）。链接文字能原样读回时原样导出（见 isPlainLinkLabel），否则转义成
++ * 普通文字；地址见 markdownDestination。不允许的地址（还原实体后再判断）不导出成链接，文字后面用括号保留地址
++ * 原文，两者都转义，导出的文件里不会多出标签或别的链接。
 + */
-+export var unescapeMarkdown = function unescapeMarkdown(value) {
-+  return String(value === null || value === undefined ? '' : value).replace(/\\([!-/:-@[-`{-~])/g, '$1');
++export var markdownLink = function markdownLink(text, href) {
++  var raw = String(text || href || '');
++  if (!href || !isSafeExportUrl(href)) {
++    var label = escapeMarkdownText(raw);
++    return href && String(href) !== raw ? "".concat(label, " (").concat(escapeMarkdownText(href), ")") : label;
++  }
++  return "[".concat(isPlainLinkLabel(raw) ? raw : escapeMarkdownText(raw), "](").concat(markdownDestination(href), ")");
++};
++
++/**
++ * 导出 Markdown 图片（PandaWiki 补丁）。说明文字同链接文字，地址见 markdownDestination，标题里的引号、反斜杠、
++ * 尖括号和 & 转义；不会结束图片语法、多出链接或标签，正常图片读回不变。地址不做协议限制（图片地址不会被执行，base64 图片照常）。
++ */
++export var markdownImage = function markdownImage(alt, src, title) {
++  var text = String(alt || '');
++  var out = "![".concat(isPlainLinkLabel(text) ? text : escapeMarkdownText(text), "](").concat(markdownDestination(src || ''));
++  if (title) out += " \"".concat(String(title).replace(/[\\"<>&]/g, '\\$&'), "\"");
++  return out + ')';
 +};
 +
 +/**

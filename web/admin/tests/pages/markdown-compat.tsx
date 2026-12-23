@@ -1,0 +1,390 @@
+// Page for tests/markdown-compat.test.mjs: opens ordinary documents (Markdown
+// and rich text) in the editor and reports what it reads, what it shows, what
+// it exports to Markdown and what that export reads back as. The test compares
+// this with what origin/main gives for the same documents
+// (tests/markdown-compat/main.json).
+import { Editor, useTiptap } from '@ctzhian/tiptap';
+import { createRoot } from 'react-dom/client';
+
+type Ref = ReturnType<typeof useTiptap>;
+type Json = {
+  type?: string;
+  attrs?: Record<string, unknown>;
+  [k: string]: unknown;
+};
+type Win = typeof window & { markdownCompat: Promise<unknown> };
+
+const uncaught: string[] = [];
+window.addEventListener('error', e => uncaught.push(String(e.message)));
+window.addEventListener('unhandledrejection', e =>
+  uncaught.push(String(e.reason)),
+);
+
+const VIDEO = '<video src="/static-file/a.mp4" controls="true"></video>';
+const AUDIO = '<audio src="/static-file/a.mp3" controls="true"></audio>';
+const BLOCK_FILE =
+  '<a href="/static-file/a.pdf" data-view="1" data-height="300" type="block" target="_blank" download="a.pdf">a.pdf</a>';
+const IFRAME =
+  '<iframe src="https://a.test/embed" width="600" height="400"></iframe>';
+const DETAILS = (p: string) =>
+  [
+    ':::details',
+    '',
+    ':::detailsSummary',
+    '',
+    '标题',
+    '',
+    ':::',
+    '',
+    ':::detailsContent',
+    '',
+    '内容 **粗**',
+    '',
+    ':::',
+    '',
+    ':::',
+  ]
+    .map((l, i) => (i && l ? p + l : l))
+    .join('\n');
+
+// Markdown documents: everyday content, and each case from the review
+export const MD_SAMPLES: Record<string, string> = {
+  paragraphs:
+    '# 标题\n\n第一段 **粗** *斜* ~~删~~ `码` [链接](https://a.test/)\n\n第二段  \n换行\n',
+  lists: '- 甲\n- 乙\n  - 丙\n\n1. 一\n2. 二\n   1. 二一\n',
+  'task-list': '- [ ] 甲\n- [x] 乙 **粗**\n',
+  table: '| a | b |\n| - | :-: |\n| 1 | **2** `c` |\n',
+  'code-fence': '```js\nconst a = 1;\n```\n',
+  'code-tilde': '~~~js\nconst a = 1;\n~~~\n',
+  blockquote: '> 引用\n>\n> - 列表\n',
+  math: '行内 $E=mc^2$\n\n$$\nx^2\n$$\n',
+  image: '![图](/static-file/a.png)\n\n文字 ![图](/static-file/b.png) 文字\n',
+  hr: '上\n\n---\n\n下\n',
+  alert: ':::alert {variant="info"}\n\n提示 **粗**\n\n:::\n',
+  'alert-tight': ':::alert {variant="warning"}\n提示\n:::\n',
+  details: DETAILS('') + '\n',
+  'html-inline':
+    '按 <kbd>Ctrl</kbd> + <b>C</b>，<span style="color: red">红</span>\n',
+  'html-br': '一<br>二\n',
+  'html-block-div': '<div>块</div>\n\n后\n',
+  // media as the Markdown editors insert them, and as rich text exports them
+  'video-own-line': `下面是视频：\n\n${VIDEO}\n\n结束\n`,
+  'video-after-text': `文字 ${VIDEO}\n`,
+  'video-in-list': `- ${VIDEO}\n- 后\n`,
+  'video-in-table': `| a |\n| - |\n| ${VIDEO} |\n`,
+  'video-split-tags':
+    '<video src="/static-file/a.mp4" controls="true">\n</video>\n',
+  'video-export-form':
+    '<video src="/static-file/a.mp4" width="760" controls ></video>\n',
+  'audio-own-line': `${AUDIO}\n`,
+  'audio-after-text': `听 ${AUDIO}\n`,
+  'file-inline':
+    '附件 <a href="/static-file/a.zip" download="a.zip">a.zip</a>\n',
+  'file-block': `${BLOCK_FILE}\n`,
+  'file-block-after-text': `见 ${BLOCK_FILE}\n`,
+  'iframe-own-line': `${IFRAME}\n`,
+  'iframe-after-text': `见 ${IFRAME}\n`,
+  // lists inside lists, with their continuation lines
+  'nested-steps':
+    '- 第一步\n  1. 打开页面\n     ![图](/static-file/a.png)\n     点击 **保存**，见 [文档](https://a.test/)\n  2. 完成\n',
+  'nested-image-bold':
+    '- 一\n  - 二 ![图](/static-file/a.png) **粗**\n    1. 三 **粗** [链](https://a.test/)\n       续行 `码`\n',
+  'alert-in-bullet':
+    '- 文字\n  :::alert {variant="info"}\n  **注意** 内容\n  :::\n',
+  'details-in-bullet': '- 文字\n  ' + DETAILS('  ') + '\n',
+  'task-in-bullet': '- 步骤\n  - [ ] 甲\n    续行 **粗**\n',
+  'kbd-in-nested-ordered': '- 步骤\n  1. <kbd>Ctrl</kbd> + **C**\n',
+  'heading-in-alert-in-bullet':
+    '# 总\n\n- 文字\n  :::alert {variant="info"}\n  ## 小标题\n  正文\n  :::\n',
+  // block HTML where text is expected
+  'cell-html-ul':
+    '| mode | list |\n| - | - |\n| a | <ul><li>fast</li><li>slow</li></ul> |\n',
+  'cell-html-ol': '| a |\n| - |\n| <ol><li>1</li><li>2</li></ol> |\n',
+  'cell-html-details':
+    '| a |\n| - |\n| <details><summary>看</summary>内容</details> |\n',
+  'text-then-div': '文字 <div>块</div>\n',
+  'text-then-h3': '文字 <h3>小</h3>\n',
+  'text-then-pre': '文字 <pre><code>x</code></pre>\n',
+  'text-then-table': '文字 <table><tr><td>格</td></tr></table>\n',
+  // link texts with formatting
+  'link-bold': '[**粗**](https://a.test/)\n',
+  'link-badge': '[![b](https://a.test/b.svg)](https://a.test/)\n',
+  'link-code': '[`code`](https://a.test/)\n',
+  'link-escaped': '[a\\*b \\[c\\]](https://a.test/)\n',
+  'link-ftp': '[内网文件](ftp://10.0.0.1/a.zip)\n',
+  'link-query': '[查询](https://a.test/s?a=1&b=2#c)\n',
+  'dollar-link': '价格 $5，见 [$6 套餐](https://a.test/)\n',
+  // a list item that starts with a block
+  'ordered-math': '1. $$\n   x^2\n   $$\n',
+  'bullet-math': '- $$\n  x^2\n  $$\n',
+  'ordered-text-math': '1. 文字\n   $$\n   x^2\n   $$\n',
+  'ordered-lone-dollars': '1. 文字\n  x\n  $$\n',
+  'ordered-fence': '1. ```\n   code\n   ```\n',
+  'ordered-fence-3':
+    '1. ```python\n   def f():\n       return 1\n   ```\n2. b\n',
+  'ordered-fence-10-4': '10. ```\n    a\n\n    b\n    ```\n',
+  'ordered-text-fence-3': '1. 文字\n   ```\n   code\n   ```\n',
+  'ordered-tilde': '1. ~~~js\n   const a = 1;\n   ~~~\n2. b\n',
+  'bullet-tilde': '- ~~~js\n  const a = 1;\n  ~~~\n',
+  'ordered-quote': '1. > 引用\n',
+  'ordered-heading': '1. ## 小节\n',
+  'bullet-heading': '- ## 小节\n  正文\n',
+  'ordered-table': '1. | a |\n   | - |\n   | b |\n',
+  'ordered-details-html':
+    '1. <details>\n   <summary>s</summary>\n   y\n   </details>\n',
+  'ordered-alert-2': '1. :::alert {variant="info"}\n  提示内容\n  :::\n2. b\n',
+  'ordered-alert-3':
+    '1. :::alert {variant="info"}\n   提示内容\n   :::\n2. b\n',
+  'ordered-alert-4':
+    '1.  :::alert {variant="info"}\n    提示内容\n    :::\n2. b\n',
+  'ordered-alert-10-4':
+    '10. :::alert {variant="info"}\n    提示内容\n    :::\n11. b\n',
+  'ordered-text-alert-3':
+    '1. 文字\n   :::alert {variant="info"}\n   提示内容\n   :::\n',
+  'ordered-alert-blank-3':
+    '1. :::alert {variant="info"}\n\n   提示内容\n\n   :::\n2. b\n',
+  'ordered-details-3': '1. ' + DETAILS('   ') + '\n2. b\n',
+  'ordered-details-2': '1. ' + DETAILS('  ') + '\n2. b\n',
+  'bullet-alert-2': '- :::alert {variant="info"}\n  提示内容\n  :::\n',
+  'image-title':
+    '![图 [一] (二)](<https://a.test/i (1).png> "标\\"题")\n\n![图](/static-file/a.png "说明")\n',
+  'ordered-image-only': '1. ![图](/static-file/a.png)\n2. 见图\n',
+  'ordered-image-caption': '1. ![图](/static-file/a.png)\n   图下说明\n',
+  'ordered-image-text': '1. ![图](/static-file/a.png) 说明\n',
+  'bullet-image-only': '- ![图](/static-file/a.png)\n',
+  'ordered-bullet-first': '1. - 甲\n2. b\n',
+  'ordered-ordered-first': '1. 1. 甲\n2. b\n',
+  'ordered-task-first': '1. - [ ] 甲\n2. b\n',
+  'ordered-hr-first': '1. ---\n2. b\n',
+  'ordered-start-5': '5. 五\n6. 六\n',
+  'ordered-hard-break': '1. 一  \n   二\n',
+  'list-quote-para': '- > 引\n  后\n',
+  'code-with-fence': '````md\n```\nx\n```\n````\n\n后文\n',
+  'inline-block-html': '文字 <div>\n',
+  'alert-then-text-in-bullet':
+    '- 文字\n  :::alert {variant="info"}\n  内容\n  :::\n  后续 **粗**\n  更多\n- 下一项\n',
+  'ordered-then-text-in-bullet': '- 文字\n  1. 甲\n  2. 乙\n\n  后续 **粗**\n',
+  cheatsheet: [
+    '# 一级',
+    '## 二级',
+    '###### 六级',
+    '',
+    '*斜* _斜_ **粗** __粗__ ***粗斜*** ~~删~~ ^上^ ~下~ ++下划线++ ==高亮==',
+    '',
+    '- [ ] 甲',
+    '- [x] 乙',
+    '',
+    '1. 有序 A',
+    '2. 有序 B',
+    '  a. 有序 B1',
+    '',
+    '> 引用',
+    '',
+    '>> 多重引用',
+    '',
+    '[![图片](https://a.test/600x400)](https://a.test/)',
+    '',
+    '| 列1 | 列2 | 右对齐 |',
+    '|---|:---:|---:|',
+    '| 左 | 中 | 右 |',
+    '',
+    '`---`',
+    '',
+    '***',
+    '',
+    '行内 $ E = mc^2 $',
+    '',
+    ':::alert {variant="info" type="text"}',
+    '',
+    '不带图标',
+    '',
+    ':::',
+    '',
+    '脚注[^1]',
+    '',
+    '[^1]: 脚注内容',
+    '',
+    '<!-- 注释 -->',
+    '',
+    '一行  ',
+    '硬换行',
+    '',
+  ].join('\n'),
+  'escaped-text': 'a \\* b \\# c \\[d\\] \\<e\\> f\\_g\\_ \\(h\\)\n',
+  'entity-text': 'a &#35; b &lt;c&gt; &amp; &#42;d&#42;\n',
+  'line-start-escape': '\\# 不是标题\n\n1\\. 不是列表\n',
+};
+
+// rich-text documents: exported to Markdown and read back
+export const HTML_SAMPLES: Record<string, string> = {
+  basic:
+    '<h2>标题</h2><p>文字 <strong>粗</strong> <em>斜</em> <code>码</code> <a href="https://a.test/">链接</a></p><ul><li><p>甲</p><ul><li><p>乙</p></li></ul></li></ul><ol><li><p>一</p></li></ol><blockquote><p>引用</p></blockquote><pre><code class="language-js">const a = 1;</code></pre><table><tbody><tr><th><p>a</p></th></tr><tr><td><p>1</p></td></tr></tbody></table>',
+  video: `<p>前</p>${VIDEO}<p>后</p>`,
+  audio: `<p>前</p>${AUDIO}<p>后</p>`,
+  'file-block': `<p>前</p>${BLOCK_FILE}<p>后</p>`,
+  'file-inline':
+    '<p>附件 <a href="/static-file/a.zip" download="a.zip">a.zip</a></p>',
+  iframe: `<p>前</p>${IFRAME}<p>后</p>`,
+  image: '<p><img src="/static-file/a.png" alt="图"></p>',
+  'image-width': '<p><img src="/static-file/a.png" alt="图" width="300"></p>',
+  'image-paren': '<p><img src="/static-file/a (1).png" alt="截图 [1]"></p>',
+  'image-title':
+    '<p><img src="https://a.test/i (1).png" alt="图 [一] (二)" title=\'标"题\'></p>',
+  'link-ftp': '<p><a href="ftp://10.0.0.1/a.zip">内网文件</a></p>',
+  'link-query': '<p><a href="https://a.test/s?a=1&amp;b=2#c">查询</a></p>',
+  'link-ftp-hash': '<p><a href="ftp://a/b"># 注意</a></p>',
+  'link-bold': '<p><a href="https://a.test/"><strong>粗</strong> 体</a></p>',
+  'link-marks-text': '<p><a href="https://a.test/">a*b_c [d]</a></p>',
+  'dollar-link': '<p>价格 $5，见 <a href="https://a.test/">$6 套餐</a></p>',
+  tooltip: '<p><span data-tooltip="说明">词</span></p>',
+  'block-link': '<a type="block" href="https://a.test/block">块链接</a>',
+  'nested-empty-first':
+    '<ol><li><p></p><ol><li><p>甲</p></li><li><p>乙</p></li></ol></li><li><p>b</p></li></ol>',
+  'ordered-start-5': '<ol start="5"><li><p>五</p></li></ol>',
+  'code-with-fence': '<pre><code>```\nx\n```</code></pre><p>后文</p>',
+  'ordered-br': '<ol><li><p>一<br>二</p></li></ol>',
+  'list-quote-para':
+    '<ul><li><blockquote><p>引</p></blockquote><p>后</p></li></ul>',
+  'cell-list':
+    '<table><tbody><tr><th><p>a</p></th></tr><tr><td><ul><li><p>fast</p></li><li><p>slow</p></li></ul></td></tr></tbody></table>',
+  'list-image':
+    '<ol><li><p><img src="/static-file/a.png" alt="图"></p></li><li><p>见图</p></li></ol>',
+  'list-math':
+    '<ol><li><p></p><div data-type="block-math" data-latex="x^2"></div></li></ol>',
+};
+
+const create = (content: string, contentType: 'markdown' | 'html') =>
+  new Promise<{ ref: Ref; unmount: () => void }>((resolve, reject) => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el, { onUncaughtError: reject });
+    const unmount = () => {
+      root.unmount();
+      el.remove();
+    };
+    const Page = () => {
+      const ref = useTiptap({
+        content,
+        contentType,
+        editable: true,
+        immediatelyRender: true,
+        exclude: ['invisibleCharacters', 'youtube', 'mention'],
+      });
+      setTimeout(() => resolve({ ref, unmount }), 0);
+      return <Editor editor={ref.editor} />;
+    };
+    root.render(<Page />);
+  });
+const frame = () => new Promise(r => requestAnimationFrame(() => r(null)));
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+// let the editor settle before reading it: heading ids are added in the next
+// animation frame, images load (or fail) later and update the document
+const settle = async () => {
+  await frame();
+  await frame();
+  const images = [...document.images].filter(img => !img.complete);
+  await Promise.race([
+    Promise.all(
+      images.map(
+        img =>
+          new Promise(r => {
+            img.addEventListener('load', r, { once: true });
+            img.addEventListener('error', r, { once: true });
+          }),
+      ),
+    ),
+    wait(2000),
+  ]);
+  await frame();
+  await wait(50);
+};
+
+// the document as one line: type{attrs}(children), text as "text"[marks];
+// heading ids are random
+const sig = (node: Json): string => {
+  const attrs = Object.entries(node.attrs || {})
+    .filter(([, v]) => v !== null && v !== undefined)
+    .map(([k, v]) => [k, k === 'id' ? 'ID' : v]);
+  const marks = ((node.marks as Json[]) || []).map(sig).join(',');
+  if (node.type === 'text')
+    return JSON.stringify(node.text) + (marks ? `[${marks}]` : '');
+  return (
+    node.type +
+    (attrs.length ? JSON.stringify(Object.fromEntries(attrs)) : '') +
+    (marks ? `[${marks}]` : '') +
+    (Array.isArray(node.content)
+      ? `(${(node.content as Json[]).map(sig).join(' ')})`
+      : '')
+  );
+};
+const TAGS = ['img', 'video', 'audio', 'iframe', 'li', 'table', 'pre', 'a'];
+const shown = (ref: Ref) => {
+  const dom = ref.editor!.view.dom as HTMLElement;
+  return {
+    text: dom.innerText,
+    tags: Object.fromEntries(
+      TAGS.map(t => [t, dom.querySelectorAll(t).length]),
+    ),
+  };
+};
+const valid = (ref: Ref) => {
+  try {
+    ref.editor!.state.doc.check();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const open = async (content: string, contentType: 'markdown' | 'html') => {
+  const from = uncaught.length;
+  const result: Record<string, unknown> = {};
+  try {
+    const first = await create(content, contentType);
+    await settle();
+    result.doc = sig(first.ref.editor!.getJSON() as Json);
+    result.valid = valid(first.ref);
+    result.shown = shown(first.ref);
+    const markdown = first.ref.getMarkdown();
+    result.markdown = markdown;
+    first.unmount();
+    const again = await create(markdown, 'markdown');
+    await settle();
+    result.reopened = sig(again.ref.editor!.getJSON() as Json);
+    result.reopenedMarkdown = again.ref.getMarkdown();
+    again.unmount();
+  } catch (e) {
+    result.error = String((e as Error)?.message || e);
+  }
+  result.uncaught = uncaught.slice(from);
+  return result;
+};
+
+(window as Win).markdownCompat = (async () => {
+  const md: Record<string, unknown> = {};
+  for (const [name, content] of Object.entries(MD_SAMPLES))
+    md[name] = await open(content, 'markdown');
+  const html: Record<string, unknown> = {};
+  for (const [name, content] of Object.entries(HTML_SAMPLES))
+    html[name] = await open(content, 'html');
+
+  // the Markdown preview replaces the content of one editor as the text changes
+  const preview = await create('', 'markdown');
+  const setContent: Record<string, unknown> = {};
+  for (const [name, content] of Object.entries(MD_SAMPLES)) {
+    const from = uncaught.length;
+    let error: string | undefined;
+    try {
+      preview.ref.setContent(content, 'markdown');
+      await settle();
+    } catch (e) {
+      error = String((e as Error)?.message || e);
+    }
+    setContent[name] = {
+      error,
+      uncaught: uncaught.slice(from),
+      text: (preview.ref.editor!.view.dom as HTMLElement).innerText,
+    };
+  }
+  preview.unmount();
+  return { md, html, setContent };
+})();

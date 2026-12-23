@@ -6,14 +6,25 @@ import { DraftBackup } from '@/utils/draftBackup';
 import SourceFallback from '@/components/SourceFallback';
 import { Box } from '@mui/material';
 import { useEffect, useState } from 'react';
-import { useOutletContext, useParams } from 'react-router-dom';
+import { Link, useOutletContext, useParams } from 'react-router-dom';
 import { WrapContext } from '..';
 import DraftBackupDialog from '../component/DraftBackupDialog';
 import LoadingEditorWrap from './Loading';
 import EditorWrap from './Wrap';
 
-const OPEN_FAILED_NOTICE =
-  '这篇文档含有编辑器无法识别的内容，暂时不能在这里编辑。下面是原文，不会自动保存，原内容不会被改动。';
+// the editor never mounted: nothing is saved. Its history and draft links
+// are in the editor's header, so they are offered here
+const openFailedNotice = (id: string) => (
+  <>
+    这篇文档含有编辑器无法识别的内容，暂时不能在这里编辑。下面是原文，不会自动保存，原内容不会被改动。需要找回之前的内容时，可以在
+    <Link to={`/doc/editor/history/${id}`}>历史版本</Link>或
+    <Link to={`/doc/editor/drafts/${id}`}>草稿记录</Link>里查看。
+  </>
+);
+// the editor was open and failed later: leaving it saved what was changed,
+// as leaving the page does (utils/draftSession leave)
+const FAILED_LATER_NOTICE =
+  '编辑器出错，已停止编辑。出错前的修改会像离开页面时一样保存为草稿，保存不成功的留在本机，下次打开这篇文档时可以恢复。下面是打开时的原文，不含这次的修改，刷新页面后可以继续编辑。';
 
 const Edit = () => {
   const { id = '' } = useParams();
@@ -164,7 +175,8 @@ const Edit = () => {
           <SourceFallback
             key={loadKey}
             source={detail.content || ''}
-            notice={OPEN_FAILED_NOTICE}
+            notice={openFailedNotice(id)}
+            laterNotice={FAILED_LATER_NOTICE}
             sx={{ px: 10, py: 4 }}
           >
             <EditorWrap

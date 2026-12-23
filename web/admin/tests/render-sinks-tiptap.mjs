@@ -396,4 +396,6 @@ export const TIPTAP_SINKS = [
     "var base = typeof window !== 'undefined' && window.location ? window.location.href : 'http://localho",
     NOTE.SAFEURL,
   ],
+  // export: decodes the link address before checking its protocol
+  ['util/safeUrl.js', 'box.innerHTML = s;', NOTE.TEXTAREA],
 ];

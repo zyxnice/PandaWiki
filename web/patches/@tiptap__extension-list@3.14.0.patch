@@ -1,782 +1,366 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index b0d76d5abe268644e3b797bb0af5d9327d024d61..baae7ead8ded5bc9607650e146d1287448f62f60 100644
+index b0d76d5abe268644e3b797bb0af5d9327d024d61..5323bea322a085e5852d550eeb8d179efa568347 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -142,11 +142,27 @@ var ListItem = import_core2.Node.create({
-     if (token.type !== "list_item") {
-       return [];
-     }
-+    // PandaWiki patch: a text token next to other blocks (e.g. a line under a heading in a
-+    // tight list item) becomes a paragraph, not bare text the schema does not allow there
-+    const parseItemChildren = (tokens) => {
-+      const nodes = [];
-+      tokens.forEach((t) => {
-+        if (t.type === "text") {
-+          nodes.push({
-+            type: "paragraph",
-+            content: t.tokens && t.tokens.length > 0 ? helpers.parseInline(t.tokens) : t.text ? [{ type: "text", text: t.text }] : []
-+          });
-+        } else {
-+          nodes.push(...helpers.parseChildren([t]));
-+        }
-+      });
-+      return nodes;
-+    };
-     let content = [];
-     if (token.tokens && token.tokens.length > 0) {
-       const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
-       if (hasParagraphTokens) {
--        content = helpers.parseChildren(token.tokens);
-+        content = parseItemChildren(token.tokens);
-       } else {
-         const firstToken = token.tokens[0];
-         if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -159,14 +175,20 @@ var ListItem = import_core2.Node.create({
-           ];
-           if (token.tokens.length > 1) {
-             const remainingTokens = token.tokens.slice(1);
--            const additionalContent = helpers.parseChildren(remainingTokens);
-+            const additionalContent = parseItemChildren(remainingTokens);
-             content.push(...additionalContent);
-           }
-         } else {
--          content = helpers.parseChildren(token.tokens);
-+          content = parseItemChildren(token.tokens);
-         }
-       }
-     }
-+    // PandaWiki patch: the schema requires a list item to start with a paragraph; add an empty
-+    // one when the item starts with another block, the same way HTML input is fitted.
-+    // Otherwise later edits to that item (e.g. heading ids) fail with "Invalid content".
-+    if (content.length > 0 && content[0].type !== "paragraph") {
-+      content.unshift({ type: "paragraph", content: [] });
-+    }
-     if (content.length === 0) {
-       content = [
-         {
-@@ -181,20 +203,36 @@ var ListItem = import_core2.Node.create({
-     };
-   },
-   renderMarkdown: (node, h, ctx) => {
--    return (0, import_core2.renderNestedMarkdownContent)(
--      node,
--      h,
--      (context) => {
--        if (context.parentType === "bulletList") {
--          return "- ";
--        }
--        if (context.parentType === "orderedList") {
--          return `${context.index + 1}. `;
--        }
-+    const prefixOf = (context) => {
-+      if (context.parentType === "bulletList") {
-         return "- ";
--      },
--      ctx
--    );
-+      }
-+      if (context.parentType === "orderedList") {
-+        return `${context.index + 1}. `;
-+      }
-+      return "- ";
-+    };
-+    // PandaWiki patch: an item that starts with another block holds an empty paragraph first
-+    // (see parseMarkdown). Put that block on the marker line, its other lines indented, so the
-+    // exported Markdown reads back as the same list item ("- " alone on a line does not).
-+    const content = node.content || [];
-+    const first = content[0];
-+    if (content.length > 1 && first && first.type === "paragraph" && !(first.content && first.content.length)) {
-+      const prefix = prefixOf(ctx);
-+      const out = [];
-+      content.slice(1).forEach((child) => {
-+        const text = h.renderChildren([child]).replace(/^\n+/, "");
-+        if (!text) {
-+          return;
-+        }
-+        const lines = text.split("\n").map((line, i) => out.length === 0 && i === 0 ? prefix + line : line ? h.indent(line) : "");
-+        out.push(lines.join("\n"));
-+      });
-+      if (out.length > 0) {
-+        return out.join("\n");
-+      }
-+    }
-+    return (0, import_core2.renderNestedMarkdownContent)(node, h, prefixOf, ctx);
-   },
-   addKeyboardShortcuts() {
-     return {
-@@ -542,7 +580,10 @@ function buildNestedStructure(items, baseIndent, lexer) {
-   while (currentIndex < items.length) {
+@@ -543,7 +543,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
--      const contentLines = item.content.split("\n");
-+      // PandaWiki patch: when the item's first line already opens a block (code fence, block
-+      // formula, quote, heading, table, alert, HTML block), tokenize the whole item as blocks instead of
-+      // forcing that first line into a paragraph, so the block keeps its format.
-+      const contentLines = /^\s*(?:`{3,}|~{3,}|\$\$|>|#{1,6}(?:\s|$)|\||:::|<[a-zA-Z\/!])/.test(item.content) ? ["", ...item.content.split("\n")] : item.content.split("\n");
-       const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
+       const contentLines = item.content.split("\n");
+-      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
++      // PandaWiki patch: an item whose first line opens a block formula ("1. $$", the way a list
++      // item starting with a formula is exported) is read as blocks, so the formula stays a
++      // formula rather than a "$$" paragraph followed by its source
++      const formulaFirst = contentLines.length > 1 && /^\$\$$/.test(((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "");
++      const mainText = formulaFirst ? "" : ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
        const tokens = [];
        if (mainText) {
-@@ -610,6 +651,10 @@ function parseListItems(items, helpers) {
+         tokens.push({
+@@ -552,7 +556,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+           tokens: lexer.inlineTokens(mainText)
+         });
+       }
+-      const additionalContent = contentLines.slice(1).join("\n").trim();
++      const additionalContent = contentLines.slice(formulaFirst ? 0 : 1).join("\n").trim();
+       if (additionalContent) {
+         const blockTokens = lexer.blockTokens(additionalContent);
+         tokens.push(...blockTokens);
+@@ -577,7 +581,8 @@ function buildNestedStructure(items, baseIndent, lexer) {
+       result.push({
+         type: "list_item",
+         raw: item.raw,
+-        tokens
++        tokens,
++        formulaFirst
+       });
+       currentIndex = lookAheadIndex;
+     } else {
+@@ -610,6 +615,11 @@ function parseListItems(items, helpers) {
          }
        });
      }
-+    // PandaWiki patch: same as listItem.parseMarkdown, keep the item starting with a paragraph.
-+    if (content.length === 0 || content[0].type !== "paragraph") {
++    // PandaWiki patch: a list item starts with a paragraph (schema); as for HTML input, an empty
++    // one goes before the formula
++    if (item.formulaFirst && content.length > 0 && content[0].type !== "paragraph") {
 +      content.unshift({ type: "paragraph", content: [] });
 +    }
      return {
        type: "listItem",
        content
+@@ -683,6 +693,12 @@ var OrderedList = import_core9.Node.create({
+     if (!node.content) {
+       return "";
+     }
++    // PandaWiki patch: a list that starts at another number (e.g. 5.) is exported from that
++    // number; items are numbered from 1 otherwise
++    const start = node.attrs && node.attrs.start;
++    if (typeof start === "number" && start !== 1 && start >= 0) {
++      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++    }
+     return h.renderChildren(node.content, "\n");
+   },
+   markdownTokenizer: {
 diff --git a/dist/index.js b/dist/index.js
-index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1be1f81af4a5361f76d5b7ca008012f8a9fce677 100644
+index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..986dd8cbb671894f2441ca08c93681f9b973ace2 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -112,11 +112,27 @@ var ListItem = Node2.create({
-     if (token.type !== "list_item") {
-       return [];
-     }
-+    // PandaWiki patch: a text token next to other blocks (e.g. a line under a heading in a
-+    // tight list item) becomes a paragraph, not bare text the schema does not allow there
-+    const parseItemChildren = (tokens) => {
-+      const nodes = [];
-+      tokens.forEach((t) => {
-+        if (t.type === "text") {
-+          nodes.push({
-+            type: "paragraph",
-+            content: t.tokens && t.tokens.length > 0 ? helpers.parseInline(t.tokens) : t.text ? [{ type: "text", text: t.text }] : []
-+          });
-+        } else {
-+          nodes.push(...helpers.parseChildren([t]));
-+        }
-+      });
-+      return nodes;
-+    };
-     let content = [];
-     if (token.tokens && token.tokens.length > 0) {
-       const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
-       if (hasParagraphTokens) {
--        content = helpers.parseChildren(token.tokens);
-+        content = parseItemChildren(token.tokens);
-       } else {
-         const firstToken = token.tokens[0];
-         if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -129,14 +145,20 @@ var ListItem = Node2.create({
-           ];
-           if (token.tokens.length > 1) {
-             const remainingTokens = token.tokens.slice(1);
--            const additionalContent = helpers.parseChildren(remainingTokens);
-+            const additionalContent = parseItemChildren(remainingTokens);
-             content.push(...additionalContent);
-           }
-         } else {
--          content = helpers.parseChildren(token.tokens);
-+          content = parseItemChildren(token.tokens);
-         }
-       }
-     }
-+    // PandaWiki patch: the schema requires a list item to start with a paragraph; add an empty
-+    // one when the item starts with another block, the same way HTML input is fitted.
-+    // Otherwise later edits to that item (e.g. heading ids) fail with "Invalid content".
-+    if (content.length > 0 && content[0].type !== "paragraph") {
-+      content.unshift({ type: "paragraph", content: [] });
-+    }
-     if (content.length === 0) {
-       content = [
-         {
-@@ -151,20 +173,36 @@ var ListItem = Node2.create({
-     };
-   },
-   renderMarkdown: (node, h, ctx) => {
--    return renderNestedMarkdownContent(
--      node,
--      h,
--      (context) => {
--        if (context.parentType === "bulletList") {
--          return "- ";
--        }
--        if (context.parentType === "orderedList") {
--          return `${context.index + 1}. `;
--        }
-+    const prefixOf = (context) => {
-+      if (context.parentType === "bulletList") {
-         return "- ";
--      },
--      ctx
--    );
-+      }
-+      if (context.parentType === "orderedList") {
-+        return `${context.index + 1}. `;
-+      }
-+      return "- ";
-+    };
-+    // PandaWiki patch: an item that starts with another block holds an empty paragraph first
-+    // (see parseMarkdown). Put that block on the marker line, its other lines indented, so the
-+    // exported Markdown reads back as the same list item ("- " alone on a line does not).
-+    const content = node.content || [];
-+    const first = content[0];
-+    if (content.length > 1 && first && first.type === "paragraph" && !(first.content && first.content.length)) {
-+      const prefix = prefixOf(ctx);
-+      const out = [];
-+      content.slice(1).forEach((child) => {
-+        const text = h.renderChildren([child]).replace(/^\n+/, "");
-+        if (!text) {
-+          return;
-+        }
-+        const lines = text.split("\n").map((line, i) => out.length === 0 && i === 0 ? prefix + line : line ? h.indent(line) : "");
-+        out.push(lines.join("\n"));
-+      });
-+      if (out.length > 0) {
-+        return out.join("\n");
-+      }
-+    }
-+    return renderNestedMarkdownContent(node, h, prefixOf, ctx);
-   },
-   addKeyboardShortcuts() {
-     return {
-@@ -512,7 +550,10 @@ function buildNestedStructure(items, baseIndent, lexer) {
-   while (currentIndex < items.length) {
+@@ -513,7 +513,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
--      const contentLines = item.content.split("\n");
-+      // PandaWiki patch: when the item's first line already opens a block (code fence, block
-+      // formula, quote, heading, table, alert, HTML block), tokenize the whole item as blocks instead of
-+      // forcing that first line into a paragraph, so the block keeps its format.
-+      const contentLines = /^\s*(?:`{3,}|~{3,}|\$\$|>|#{1,6}(?:\s|$)|\||:::|<[a-zA-Z\/!])/.test(item.content) ? ["", ...item.content.split("\n")] : item.content.split("\n");
-       const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
+       const contentLines = item.content.split("\n");
+-      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
++      // PandaWiki patch: an item whose first line opens a block formula ("1. $$", the way a list
++      // item starting with a formula is exported) is read as blocks, so the formula stays a
++      // formula rather than a "$$" paragraph followed by its source
++      const formulaFirst = contentLines.length > 1 && /^\$\$$/.test(((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "");
++      const mainText = formulaFirst ? "" : ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
        const tokens = [];
        if (mainText) {
-@@ -580,6 +621,10 @@ function parseListItems(items, helpers) {
+         tokens.push({
+@@ -522,7 +526,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+           tokens: lexer.inlineTokens(mainText)
+         });
+       }
+-      const additionalContent = contentLines.slice(1).join("\n").trim();
++      const additionalContent = contentLines.slice(formulaFirst ? 0 : 1).join("\n").trim();
+       if (additionalContent) {
+         const blockTokens = lexer.blockTokens(additionalContent);
+         tokens.push(...blockTokens);
+@@ -547,7 +551,8 @@ function buildNestedStructure(items, baseIndent, lexer) {
+       result.push({
+         type: "list_item",
+         raw: item.raw,
+-        tokens
++        tokens,
++        formulaFirst
+       });
+       currentIndex = lookAheadIndex;
+     } else {
+@@ -580,6 +585,11 @@ function parseListItems(items, helpers) {
          }
        });
      }
-+    // PandaWiki patch: same as listItem.parseMarkdown, keep the item starting with a paragraph.
-+    if (content.length === 0 || content[0].type !== "paragraph") {
++    // PandaWiki patch: a list item starts with a paragraph (schema); as for HTML input, an empty
++    // one goes before the formula
++    if (item.formulaFirst && content.length > 0 && content[0].type !== "paragraph") {
 +      content.unshift({ type: "paragraph", content: [] });
 +    }
      return {
        type: "listItem",
        content
-diff --git a/dist/item/index.cjs b/dist/item/index.cjs
-index 82445d251a0b227f0067a6b5b07b2c67ad650829..0b84216ea6be946753bd1b9d8c33d95003607076 100644
---- a/dist/item/index.cjs
-+++ b/dist/item/index.cjs
-@@ -52,11 +52,27 @@ var ListItem = import_core.Node.create({
-     if (token.type !== "list_item") {
-       return [];
+@@ -653,6 +663,12 @@ var OrderedList = Node3.create({
+     if (!node.content) {
+       return "";
      }
-+    // PandaWiki patch: a text token next to other blocks (e.g. a line under a heading in a
-+    // tight list item) becomes a paragraph, not bare text the schema does not allow there
-+    const parseItemChildren = (tokens) => {
-+      const nodes = [];
-+      tokens.forEach((t) => {
-+        if (t.type === "text") {
-+          nodes.push({
-+            type: "paragraph",
-+            content: t.tokens && t.tokens.length > 0 ? helpers.parseInline(t.tokens) : t.text ? [{ type: "text", text: t.text }] : []
-+          });
-+        } else {
-+          nodes.push(...helpers.parseChildren([t]));
-+        }
-+      });
-+      return nodes;
-+    };
-     let content = [];
-     if (token.tokens && token.tokens.length > 0) {
-       const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
-       if (hasParagraphTokens) {
--        content = helpers.parseChildren(token.tokens);
-+        content = parseItemChildren(token.tokens);
-       } else {
-         const firstToken = token.tokens[0];
-         if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -69,14 +85,20 @@ var ListItem = import_core.Node.create({
-           ];
-           if (token.tokens.length > 1) {
-             const remainingTokens = token.tokens.slice(1);
--            const additionalContent = helpers.parseChildren(remainingTokens);
-+            const additionalContent = parseItemChildren(remainingTokens);
-             content.push(...additionalContent);
-           }
-         } else {
--          content = helpers.parseChildren(token.tokens);
-+          content = parseItemChildren(token.tokens);
-         }
-       }
-     }
-+    // PandaWiki patch: the schema requires a list item to start with a paragraph; add an empty
-+    // one when the item starts with another block, the same way HTML input is fitted.
-+    // Otherwise later edits to that item (e.g. heading ids) fail with "Invalid content".
-+    if (content.length > 0 && content[0].type !== "paragraph") {
-+      content.unshift({ type: "paragraph", content: [] });
++    // PandaWiki patch: a list that starts at another number (e.g. 5.) is exported from that
++    // number; items are numbered from 1 otherwise
++    const start = node.attrs && node.attrs.start;
++    if (typeof start === "number" && start !== 1 && start >= 0) {
++      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
 +    }
-     if (content.length === 0) {
-       content = [
-         {
-@@ -91,20 +113,36 @@ var ListItem = import_core.Node.create({
-     };
+     return h.renderChildren(node.content, "\n");
    },
-   renderMarkdown: (node, h, ctx) => {
--    return (0, import_core.renderNestedMarkdownContent)(
--      node,
--      h,
--      (context) => {
--        if (context.parentType === "bulletList") {
--          return "- ";
--        }
--        if (context.parentType === "orderedList") {
--          return `${context.index + 1}. `;
--        }
-+    const prefixOf = (context) => {
-+      if (context.parentType === "bulletList") {
-         return "- ";
--      },
--      ctx
--    );
-+      }
-+      if (context.parentType === "orderedList") {
-+        return `${context.index + 1}. `;
-+      }
-+      return "- ";
-+    };
-+    // PandaWiki patch: an item that starts with another block holds an empty paragraph first
-+    // (see parseMarkdown). Put that block on the marker line, its other lines indented, so the
-+    // exported Markdown reads back as the same list item ("- " alone on a line does not).
-+    const content = node.content || [];
-+    const first = content[0];
-+    if (content.length > 1 && first && first.type === "paragraph" && !(first.content && first.content.length)) {
-+      const prefix = prefixOf(ctx);
-+      const out = [];
-+      content.slice(1).forEach((child) => {
-+        const text = h.renderChildren([child]).replace(/^\n+/, "");
-+        if (!text) {
-+          return;
-+        }
-+        const lines = text.split("\n").map((line, i) => out.length === 0 && i === 0 ? prefix + line : line ? h.indent(line) : "");
-+        out.push(lines.join("\n"));
-+      });
-+      if (out.length > 0) {
-+        return out.join("\n");
-+      }
-+    }
-+    return (0, import_core.renderNestedMarkdownContent)(node, h, prefixOf, ctx);
-   },
-   addKeyboardShortcuts() {
-     return {
-diff --git a/dist/item/index.js b/dist/item/index.js
-index 5a871bc474a6e72f3df0afe945afc910dd005eb4..e2c875617b82c8aa8cc3a3cb73535aa25a45cb58 100644
---- a/dist/item/index.js
-+++ b/dist/item/index.js
-@@ -26,11 +26,27 @@ var ListItem = Node.create({
-     if (token.type !== "list_item") {
-       return [];
-     }
-+    // PandaWiki patch: a text token next to other blocks (e.g. a line under a heading in a
-+    // tight list item) becomes a paragraph, not bare text the schema does not allow there
-+    const parseItemChildren = (tokens) => {
-+      const nodes = [];
-+      tokens.forEach((t) => {
-+        if (t.type === "text") {
-+          nodes.push({
-+            type: "paragraph",
-+            content: t.tokens && t.tokens.length > 0 ? helpers.parseInline(t.tokens) : t.text ? [{ type: "text", text: t.text }] : []
-+          });
-+        } else {
-+          nodes.push(...helpers.parseChildren([t]));
-+        }
-+      });
-+      return nodes;
-+    };
-     let content = [];
-     if (token.tokens && token.tokens.length > 0) {
-       const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
-       if (hasParagraphTokens) {
--        content = helpers.parseChildren(token.tokens);
-+        content = parseItemChildren(token.tokens);
-       } else {
-         const firstToken = token.tokens[0];
-         if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -43,14 +59,20 @@ var ListItem = Node.create({
-           ];
-           if (token.tokens.length > 1) {
-             const remainingTokens = token.tokens.slice(1);
--            const additionalContent = helpers.parseChildren(remainingTokens);
-+            const additionalContent = parseItemChildren(remainingTokens);
-             content.push(...additionalContent);
-           }
-         } else {
--          content = helpers.parseChildren(token.tokens);
-+          content = parseItemChildren(token.tokens);
-         }
-       }
-     }
-+    // PandaWiki patch: the schema requires a list item to start with a paragraph; add an empty
-+    // one when the item starts with another block, the same way HTML input is fitted.
-+    // Otherwise later edits to that item (e.g. heading ids) fail with "Invalid content".
-+    if (content.length > 0 && content[0].type !== "paragraph") {
-+      content.unshift({ type: "paragraph", content: [] });
-+    }
-     if (content.length === 0) {
-       content = [
-         {
-@@ -65,20 +87,36 @@ var ListItem = Node.create({
-     };
-   },
-   renderMarkdown: (node, h, ctx) => {
--    return renderNestedMarkdownContent(
--      node,
--      h,
--      (context) => {
--        if (context.parentType === "bulletList") {
--          return "- ";
--        }
--        if (context.parentType === "orderedList") {
--          return `${context.index + 1}. `;
--        }
-+    const prefixOf = (context) => {
-+      if (context.parentType === "bulletList") {
-         return "- ";
--      },
--      ctx
--    );
-+      }
-+      if (context.parentType === "orderedList") {
-+        return `${context.index + 1}. `;
-+      }
-+      return "- ";
-+    };
-+    // PandaWiki patch: an item that starts with another block holds an empty paragraph first
-+    // (see parseMarkdown). Put that block on the marker line, its other lines indented, so the
-+    // exported Markdown reads back as the same list item ("- " alone on a line does not).
-+    const content = node.content || [];
-+    const first = content[0];
-+    if (content.length > 1 && first && first.type === "paragraph" && !(first.content && first.content.length)) {
-+      const prefix = prefixOf(ctx);
-+      const out = [];
-+      content.slice(1).forEach((child) => {
-+        const text = h.renderChildren([child]).replace(/^\n+/, "");
-+        if (!text) {
-+          return;
-+        }
-+        const lines = text.split("\n").map((line, i) => out.length === 0 && i === 0 ? prefix + line : line ? h.indent(line) : "");
-+        out.push(lines.join("\n"));
-+      });
-+      if (out.length > 0) {
-+        return out.join("\n");
-+      }
-+    }
-+    return renderNestedMarkdownContent(node, h, prefixOf, ctx);
-   },
-   addKeyboardShortcuts() {
-     return {
+   markdownTokenizer: {
 diff --git a/dist/kit/index.cjs b/dist/kit/index.cjs
-index c30e179813bd2af97e1d729a0db48a3c2f874b6f..60830c10e736a0862b7192045ba2a0fad55bb7fe 100644
+index c30e179813bd2af97e1d729a0db48a3c2f874b6f..d88c5e51b12c6fcd82884642c97486a747fa3bc5 100644
 --- a/dist/kit/index.cjs
 +++ b/dist/kit/index.cjs
-@@ -133,11 +133,27 @@ var ListItem = import_core2.Node.create({
-     if (token.type !== "list_item") {
-       return [];
-     }
-+    // PandaWiki patch: a text token next to other blocks (e.g. a line under a heading in a
-+    // tight list item) becomes a paragraph, not bare text the schema does not allow there
-+    const parseItemChildren = (tokens) => {
-+      const nodes = [];
-+      tokens.forEach((t) => {
-+        if (t.type === "text") {
-+          nodes.push({
-+            type: "paragraph",
-+            content: t.tokens && t.tokens.length > 0 ? helpers.parseInline(t.tokens) : t.text ? [{ type: "text", text: t.text }] : []
-+          });
-+        } else {
-+          nodes.push(...helpers.parseChildren([t]));
-+        }
-+      });
-+      return nodes;
-+    };
-     let content = [];
-     if (token.tokens && token.tokens.length > 0) {
-       const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
-       if (hasParagraphTokens) {
--        content = helpers.parseChildren(token.tokens);
-+        content = parseItemChildren(token.tokens);
-       } else {
-         const firstToken = token.tokens[0];
-         if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -150,14 +166,20 @@ var ListItem = import_core2.Node.create({
-           ];
-           if (token.tokens.length > 1) {
-             const remainingTokens = token.tokens.slice(1);
--            const additionalContent = helpers.parseChildren(remainingTokens);
-+            const additionalContent = parseItemChildren(remainingTokens);
-             content.push(...additionalContent);
-           }
-         } else {
--          content = helpers.parseChildren(token.tokens);
-+          content = parseItemChildren(token.tokens);
-         }
-       }
-     }
-+    // PandaWiki patch: the schema requires a list item to start with a paragraph; add an empty
-+    // one when the item starts with another block, the same way HTML input is fitted.
-+    // Otherwise later edits to that item (e.g. heading ids) fail with "Invalid content".
-+    if (content.length > 0 && content[0].type !== "paragraph") {
-+      content.unshift({ type: "paragraph", content: [] });
-+    }
-     if (content.length === 0) {
-       content = [
-         {
-@@ -172,20 +194,36 @@ var ListItem = import_core2.Node.create({
-     };
-   },
-   renderMarkdown: (node, h, ctx) => {
--    return (0, import_core2.renderNestedMarkdownContent)(
--      node,
--      h,
--      (context) => {
--        if (context.parentType === "bulletList") {
--          return "- ";
--        }
--        if (context.parentType === "orderedList") {
--          return `${context.index + 1}. `;
--        }
-+    const prefixOf = (context) => {
-+      if (context.parentType === "bulletList") {
-         return "- ";
--      },
--      ctx
--    );
-+      }
-+      if (context.parentType === "orderedList") {
-+        return `${context.index + 1}. `;
-+      }
-+      return "- ";
-+    };
-+    // PandaWiki patch: an item that starts with another block holds an empty paragraph first
-+    // (see parseMarkdown). Put that block on the marker line, its other lines indented, so the
-+    // exported Markdown reads back as the same list item ("- " alone on a line does not).
-+    const content = node.content || [];
-+    const first = content[0];
-+    if (content.length > 1 && first && first.type === "paragraph" && !(first.content && first.content.length)) {
-+      const prefix = prefixOf(ctx);
-+      const out = [];
-+      content.slice(1).forEach((child) => {
-+        const text = h.renderChildren([child]).replace(/^\n+/, "");
-+        if (!text) {
-+          return;
-+        }
-+        const lines = text.split("\n").map((line, i) => out.length === 0 && i === 0 ? prefix + line : line ? h.indent(line) : "");
-+        out.push(lines.join("\n"));
-+      });
-+      if (out.length > 0) {
-+        return out.join("\n");
-+      }
-+    }
-+    return (0, import_core2.renderNestedMarkdownContent)(node, h, prefixOf, ctx);
-   },
-   addKeyboardShortcuts() {
-     return {
-@@ -530,7 +568,10 @@ function buildNestedStructure(items, baseIndent, lexer) {
-   while (currentIndex < items.length) {
+@@ -531,7 +531,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
--      const contentLines = item.content.split("\n");
-+      // PandaWiki patch: when the item's first line already opens a block (code fence, block
-+      // formula, quote, heading, table, alert, HTML block), tokenize the whole item as blocks instead of
-+      // forcing that first line into a paragraph, so the block keeps its format.
-+      const contentLines = /^\s*(?:`{3,}|~{3,}|\$\$|>|#{1,6}(?:\s|$)|\||:::|<[a-zA-Z\/!])/.test(item.content) ? ["", ...item.content.split("\n")] : item.content.split("\n");
-       const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
+       const contentLines = item.content.split("\n");
+-      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
++      // PandaWiki patch: an item whose first line opens a block formula ("1. $$", the way a list
++      // item starting with a formula is exported) is read as blocks, so the formula stays a
++      // formula rather than a "$$" paragraph followed by its source
++      const formulaFirst = contentLines.length > 1 && /^\$\$$/.test(((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "");
++      const mainText = formulaFirst ? "" : ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
        const tokens = [];
        if (mainText) {
-@@ -598,6 +639,10 @@ function parseListItems(items, helpers) {
+         tokens.push({
+@@ -540,7 +544,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+           tokens: lexer.inlineTokens(mainText)
+         });
+       }
+-      const additionalContent = contentLines.slice(1).join("\n").trim();
++      const additionalContent = contentLines.slice(formulaFirst ? 0 : 1).join("\n").trim();
+       if (additionalContent) {
+         const blockTokens = lexer.blockTokens(additionalContent);
+         tokens.push(...blockTokens);
+@@ -565,7 +569,8 @@ function buildNestedStructure(items, baseIndent, lexer) {
+       result.push({
+         type: "list_item",
+         raw: item.raw,
+-        tokens
++        tokens,
++        formulaFirst
+       });
+       currentIndex = lookAheadIndex;
+     } else {
+@@ -598,6 +603,11 @@ function parseListItems(items, helpers) {
          }
        });
      }
-+    // PandaWiki patch: same as listItem.parseMarkdown, keep the item starting with a paragraph.
-+    if (content.length === 0 || content[0].type !== "paragraph") {
++    // PandaWiki patch: a list item starts with a paragraph (schema); as for HTML input, an empty
++    // one goes before the formula
++    if (item.formulaFirst && content.length > 0 && content[0].type !== "paragraph") {
 +      content.unshift({ type: "paragraph", content: [] });
 +    }
      return {
        type: "listItem",
        content
+@@ -671,6 +681,12 @@ var OrderedList = import_core9.Node.create({
+     if (!node.content) {
+       return "";
+     }
++    // PandaWiki patch: a list that starts at another number (e.g. 5.) is exported from that
++    // number; items are numbered from 1 otherwise
++    const start = node.attrs && node.attrs.start;
++    if (typeof start === "number" && start !== 1 && start >= 0) {
++      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++    }
+     return h.renderChildren(node.content, "\n");
+   },
+   markdownTokenizer: {
 diff --git a/dist/kit/index.js b/dist/kit/index.js
-index 092be39d0e1b724888476aced35f3a995934faff..18fc7b56b5c4c58aa037ca19cc81adbde6316003 100644
+index 092be39d0e1b724888476aced35f3a995934faff..5d4e85764823557229214428acfc3f6f95279a28 100644
 --- a/dist/kit/index.js
 +++ b/dist/kit/index.js
-@@ -115,11 +115,27 @@ var ListItem = Node2.create({
-     if (token.type !== "list_item") {
-       return [];
-     }
-+    // PandaWiki patch: a text token next to other blocks (e.g. a line under a heading in a
-+    // tight list item) becomes a paragraph, not bare text the schema does not allow there
-+    const parseItemChildren = (tokens) => {
-+      const nodes = [];
-+      tokens.forEach((t) => {
-+        if (t.type === "text") {
-+          nodes.push({
-+            type: "paragraph",
-+            content: t.tokens && t.tokens.length > 0 ? helpers.parseInline(t.tokens) : t.text ? [{ type: "text", text: t.text }] : []
-+          });
-+        } else {
-+          nodes.push(...helpers.parseChildren([t]));
-+        }
-+      });
-+      return nodes;
-+    };
-     let content = [];
-     if (token.tokens && token.tokens.length > 0) {
-       const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
-       if (hasParagraphTokens) {
--        content = helpers.parseChildren(token.tokens);
-+        content = parseItemChildren(token.tokens);
-       } else {
-         const firstToken = token.tokens[0];
-         if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -132,14 +148,20 @@ var ListItem = Node2.create({
-           ];
-           if (token.tokens.length > 1) {
-             const remainingTokens = token.tokens.slice(1);
--            const additionalContent = helpers.parseChildren(remainingTokens);
-+            const additionalContent = parseItemChildren(remainingTokens);
-             content.push(...additionalContent);
-           }
-         } else {
--          content = helpers.parseChildren(token.tokens);
-+          content = parseItemChildren(token.tokens);
-         }
-       }
-     }
-+    // PandaWiki patch: the schema requires a list item to start with a paragraph; add an empty
-+    // one when the item starts with another block, the same way HTML input is fitted.
-+    // Otherwise later edits to that item (e.g. heading ids) fail with "Invalid content".
-+    if (content.length > 0 && content[0].type !== "paragraph") {
-+      content.unshift({ type: "paragraph", content: [] });
-+    }
-     if (content.length === 0) {
-       content = [
-         {
-@@ -154,20 +176,36 @@ var ListItem = Node2.create({
-     };
-   },
-   renderMarkdown: (node, h, ctx) => {
--    return renderNestedMarkdownContent(
--      node,
--      h,
--      (context) => {
--        if (context.parentType === "bulletList") {
--          return "- ";
--        }
--        if (context.parentType === "orderedList") {
--          return `${context.index + 1}. `;
--        }
-+    const prefixOf = (context) => {
-+      if (context.parentType === "bulletList") {
-         return "- ";
--      },
--      ctx
--    );
-+      }
-+      if (context.parentType === "orderedList") {
-+        return `${context.index + 1}. `;
-+      }
-+      return "- ";
-+    };
-+    // PandaWiki patch: an item that starts with another block holds an empty paragraph first
-+    // (see parseMarkdown). Put that block on the marker line, its other lines indented, so the
-+    // exported Markdown reads back as the same list item ("- " alone on a line does not).
-+    const content = node.content || [];
-+    const first = content[0];
-+    if (content.length > 1 && first && first.type === "paragraph" && !(first.content && first.content.length)) {
-+      const prefix = prefixOf(ctx);
-+      const out = [];
-+      content.slice(1).forEach((child) => {
-+        const text = h.renderChildren([child]).replace(/^\n+/, "");
-+        if (!text) {
-+          return;
-+        }
-+        const lines = text.split("\n").map((line, i) => out.length === 0 && i === 0 ? prefix + line : line ? h.indent(line) : "");
-+        out.push(lines.join("\n"));
-+      });
-+      if (out.length > 0) {
-+        return out.join("\n");
-+      }
-+    }
-+    return renderNestedMarkdownContent(node, h, prefixOf, ctx);
-   },
-   addKeyboardShortcuts() {
-     return {
-@@ -512,7 +550,10 @@ function buildNestedStructure(items, baseIndent, lexer) {
-   while (currentIndex < items.length) {
+@@ -513,7 +513,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
--      const contentLines = item.content.split("\n");
-+      // PandaWiki patch: when the item's first line already opens a block (code fence, block
-+      // formula, quote, heading, table, alert, HTML block), tokenize the whole item as blocks instead of
-+      // forcing that first line into a paragraph, so the block keeps its format.
-+      const contentLines = /^\s*(?:`{3,}|~{3,}|\$\$|>|#{1,6}(?:\s|$)|\||:::|<[a-zA-Z\/!])/.test(item.content) ? ["", ...item.content.split("\n")] : item.content.split("\n");
-       const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
+       const contentLines = item.content.split("\n");
+-      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
++      // PandaWiki patch: an item whose first line opens a block formula ("1. $$", the way a list
++      // item starting with a formula is exported) is read as blocks, so the formula stays a
++      // formula rather than a "$$" paragraph followed by its source
++      const formulaFirst = contentLines.length > 1 && /^\$\$$/.test(((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "");
++      const mainText = formulaFirst ? "" : ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
        const tokens = [];
        if (mainText) {
-@@ -580,6 +621,10 @@ function parseListItems(items, helpers) {
+         tokens.push({
+@@ -522,7 +526,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+           tokens: lexer.inlineTokens(mainText)
+         });
+       }
+-      const additionalContent = contentLines.slice(1).join("\n").trim();
++      const additionalContent = contentLines.slice(formulaFirst ? 0 : 1).join("\n").trim();
+       if (additionalContent) {
+         const blockTokens = lexer.blockTokens(additionalContent);
+         tokens.push(...blockTokens);
+@@ -547,7 +551,8 @@ function buildNestedStructure(items, baseIndent, lexer) {
+       result.push({
+         type: "list_item",
+         raw: item.raw,
+-        tokens
++        tokens,
++        formulaFirst
+       });
+       currentIndex = lookAheadIndex;
+     } else {
+@@ -580,6 +585,11 @@ function parseListItems(items, helpers) {
          }
        });
      }
-+    // PandaWiki patch: same as listItem.parseMarkdown, keep the item starting with a paragraph.
-+    if (content.length === 0 || content[0].type !== "paragraph") {
++    // PandaWiki patch: a list item starts with a paragraph (schema); as for HTML input, an empty
++    // one goes before the formula
++    if (item.formulaFirst && content.length > 0 && content[0].type !== "paragraph") {
 +      content.unshift({ type: "paragraph", content: [] });
 +    }
      return {
        type: "listItem",
        content
+@@ -653,6 +663,12 @@ var OrderedList = Node3.create({
+     if (!node.content) {
+       return "";
+     }
++    // PandaWiki patch: a list that starts at another number (e.g. 5.) is exported from that
++    // number; items are numbered from 1 otherwise
++    const start = node.attrs && node.attrs.start;
++    if (typeof start === "number" && start !== 1 && start >= 0) {
++      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++    }
+     return h.renderChildren(node.content, "\n");
+   },
+   markdownTokenizer: {
 diff --git a/dist/ordered-list/index.cjs b/dist/ordered-list/index.cjs
-index c50ef941fda0a7678afedbed35a8a9afabace882..4cf311e9de8be7eea6ecb067a2aca23e8bec579e 100644
+index c50ef941fda0a7678afedbed35a8a9afabace882..8f18403c81d5337df7c27f7df8f68f65f58e2cf5 100644
 --- a/dist/ordered-list/index.cjs
 +++ b/dist/ordered-list/index.cjs
-@@ -83,7 +83,10 @@ function buildNestedStructure(items, baseIndent, lexer) {
-   while (currentIndex < items.length) {
+@@ -84,7 +84,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
--      const contentLines = item.content.split("\n");
-+      // PandaWiki patch: when the item's first line already opens a block (code fence, block
-+      // formula, quote, heading, table, alert, HTML block), tokenize the whole item as blocks instead of
-+      // forcing that first line into a paragraph, so the block keeps its format.
-+      const contentLines = /^\s*(?:`{3,}|~{3,}|\$\$|>|#{1,6}(?:\s|$)|\||:::|<[a-zA-Z\/!])/.test(item.content) ? ["", ...item.content.split("\n")] : item.content.split("\n");
-       const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
+       const contentLines = item.content.split("\n");
+-      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
++      // PandaWiki patch: an item whose first line opens a block formula ("1. $$", the way a list
++      // item starting with a formula is exported) is read as blocks, so the formula stays a
++      // formula rather than a "$$" paragraph followed by its source
++      const formulaFirst = contentLines.length > 1 && /^\$\$$/.test(((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "");
++      const mainText = formulaFirst ? "" : ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
        const tokens = [];
        if (mainText) {
-@@ -151,6 +154,10 @@ function parseListItems(items, helpers) {
+         tokens.push({
+@@ -93,7 +97,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+           tokens: lexer.inlineTokens(mainText)
+         });
+       }
+-      const additionalContent = contentLines.slice(1).join("\n").trim();
++      const additionalContent = contentLines.slice(formulaFirst ? 0 : 1).join("\n").trim();
+       if (additionalContent) {
+         const blockTokens = lexer.blockTokens(additionalContent);
+         tokens.push(...blockTokens);
+@@ -118,7 +122,8 @@ function buildNestedStructure(items, baseIndent, lexer) {
+       result.push({
+         type: "list_item",
+         raw: item.raw,
+-        tokens
++        tokens,
++        formulaFirst
+       });
+       currentIndex = lookAheadIndex;
+     } else {
+@@ -151,6 +156,11 @@ function parseListItems(items, helpers) {
          }
        });
      }
-+    // PandaWiki patch: same as listItem.parseMarkdown, keep the item starting with a paragraph.
-+    if (content.length === 0 || content[0].type !== "paragraph") {
++    // PandaWiki patch: a list item starts with a paragraph (schema); as for HTML input, an empty
++    // one goes before the formula
++    if (item.formulaFirst && content.length > 0 && content[0].type !== "paragraph") {
 +      content.unshift({ type: "paragraph", content: [] });
 +    }
      return {
        type: "listItem",
        content
+@@ -224,6 +234,12 @@ var OrderedList = import_core.Node.create({
+     if (!node.content) {
+       return "";
+     }
++    // PandaWiki patch: a list that starts at another number (e.g. 5.) is exported from that
++    // number; items are numbered from 1 otherwise
++    const start = node.attrs && node.attrs.start;
++    if (typeof start === "number" && start !== 1 && start >= 0) {
++      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++    }
+     return h.renderChildren(node.content, "\n");
+   },
+   markdownTokenizer: {
 diff --git a/dist/ordered-list/index.js b/dist/ordered-list/index.js
-index 7b710db1c4f2ede65596651ee62fa92462e87a50..2a2189daacd72346f2f3e6a366823ab95a1218cf 100644
+index 7b710db1c4f2ede65596651ee62fa92462e87a50..91e79b074f30fde8b8f6fa0c4b30038372f4ef75 100644
 --- a/dist/ordered-list/index.js
 +++ b/dist/ordered-list/index.js
-@@ -56,7 +56,10 @@ function buildNestedStructure(items, baseIndent, lexer) {
-   while (currentIndex < items.length) {
+@@ -57,7 +57,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
--      const contentLines = item.content.split("\n");
-+      // PandaWiki patch: when the item's first line already opens a block (code fence, block
-+      // formula, quote, heading, table, alert, HTML block), tokenize the whole item as blocks instead of
-+      // forcing that first line into a paragraph, so the block keeps its format.
-+      const contentLines = /^\s*(?:`{3,}|~{3,}|\$\$|>|#{1,6}(?:\s|$)|\||:::|<[a-zA-Z\/!])/.test(item.content) ? ["", ...item.content.split("\n")] : item.content.split("\n");
-       const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
+       const contentLines = item.content.split("\n");
+-      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
++      // PandaWiki patch: an item whose first line opens a block formula ("1. $$", the way a list
++      // item starting with a formula is exported) is read as blocks, so the formula stays a
++      // formula rather than a "$$" paragraph followed by its source
++      const formulaFirst = contentLines.length > 1 && /^\$\$$/.test(((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "");
++      const mainText = formulaFirst ? "" : ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
        const tokens = [];
        if (mainText) {
-@@ -124,6 +127,10 @@ function parseListItems(items, helpers) {
+         tokens.push({
+@@ -66,7 +70,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+           tokens: lexer.inlineTokens(mainText)
+         });
+       }
+-      const additionalContent = contentLines.slice(1).join("\n").trim();
++      const additionalContent = contentLines.slice(formulaFirst ? 0 : 1).join("\n").trim();
+       if (additionalContent) {
+         const blockTokens = lexer.blockTokens(additionalContent);
+         tokens.push(...blockTokens);
+@@ -91,7 +95,8 @@ function buildNestedStructure(items, baseIndent, lexer) {
+       result.push({
+         type: "list_item",
+         raw: item.raw,
+-        tokens
++        tokens,
++        formulaFirst
+       });
+       currentIndex = lookAheadIndex;
+     } else {
+@@ -124,6 +129,11 @@ function parseListItems(items, helpers) {
          }
        });
      }
-+    // PandaWiki patch: same as listItem.parseMarkdown, keep the item starting with a paragraph.
-+    if (content.length === 0 || content[0].type !== "paragraph") {
++    // PandaWiki patch: a list item starts with a paragraph (schema); as for HTML input, an empty
++    // one goes before the formula
++    if (item.formulaFirst && content.length > 0 && content[0].type !== "paragraph") {
 +      content.unshift({ type: "paragraph", content: [] });
 +    }
      return {
        type: "listItem",
        content
+@@ -197,6 +207,12 @@ var OrderedList = Node.create({
+     if (!node.content) {
+       return "";
+     }
++    // PandaWiki patch: a list that starts at another number (e.g. 5.) is exported from that
++    // number; items are numbered from 1 otherwise
++    const start = node.attrs && node.attrs.start;
++    if (typeof start === "number" && start !== 1 && start >= 0) {
++      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++    }
+     return h.renderChildren(node.content, "\n");
+   },
+   markdownTokenizer: {

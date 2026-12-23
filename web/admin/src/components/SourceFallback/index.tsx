@@ -2,7 +2,7 @@
 // (an error while rendering its children), instead of emptying the page.
 // Used by components/VersionDiff and the document editor.
 import { Box, type SxProps, type Theme } from '@mui/material';
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
 
 const noticeSx = {
   mb: 2,
@@ -19,21 +19,36 @@ interface SourceFallbackProps {
   source: string;
   /** one plain sentence for the user; the error itself goes to the console */
   notice: ReactNode;
+  /**
+   * shown instead of notice when the children had been shown and failed
+   * later (their effects ran: an editor may have saved on the way out)
+   */
+  laterNotice?: ReactNode;
   /** around the notice and the text */
   sx?: SxProps<Theme>;
   children: ReactNode;
 }
 
+// rendered after the children: its effect runs only once they were shown
+const Shown = ({ onShown }: { onShown: () => void }) => {
+  useEffect(onShown, [onShown]);
+  return null;
+};
+
 /**
  * Key it by what it shows: new content starts without the error. Children
  * that failed while being created never mounted, so their effects (saving,
- * leave checks) never ran.
+ * leave checks) never ran; children that failed later did (laterNotice).
  */
 class SourceFallback extends Component<
   SourceFallbackProps,
   { failed: boolean }
 > {
   state = { failed: false };
+  private shown = false;
+  private markShown = () => {
+    this.shown = true;
+  };
 
   static getDerivedStateFromError() {
     return { failed: true };
@@ -44,10 +59,19 @@ class SourceFallback extends Component<
   }
 
   render() {
-    if (!this.state.failed) return this.props.children;
+    if (!this.state.failed)
+      return (
+        <>
+          {this.props.children}
+          <Shown onShown={this.markShown} />
+        </>
+      );
+    const { notice, laterNotice } = this.props;
     return (
       <Box sx={this.props.sx}>
-        <Box sx={noticeSx}>{this.props.notice}</Box>
+        <Box sx={noticeSx}>
+          {this.shown && laterNotice !== undefined ? laterNotice : notice}
+        </Box>
         <Box
           component='pre'
           sx={{

@@ -134,6 +134,8 @@ const DocWithFallback = (props: Parameters<typeof Doc>[0]) => {
       key={`${props.node?.id}:${props.node?.content}`}
       source={props.node?.content || ''}
       notice={RENDER_FAILED_NOTICE}
+      // 和正文一样受复制设置约束
+      copyProtected
       sx={getDocContentSx({
         docWidth: kbDetail?.settings?.theme_and_style?.doc_width || 'full',
         mobile: mobile ?? false,

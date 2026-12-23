@@ -96,7 +96,43 @@ func TestContributeRefusesNewResources(t *testing.T) {
 		"md two marks on a line":  {true, "2. 1. a\n\n   - a\n        1) b\n\n        ~~~\n           <img src=\"https://img.example.com/a.png\">\n        ~~~"},
 		"md fence cut off":        {true, "1. a\n   1. b\n   ```\n   <img src=\"https://img.example.com/a.png\">\n   ```"},
 		"md fence cut in a list":  {true, "1. a\n\n ```\n <img src=\"https://img.example.com/a.png\">\n ```"},
-		"md fences turned over":   {true, "1. a\n\n        ```\n        x\n        ```\n\n   ```\n   <img src=\"https://img.example.com/a.png\">\n   ```"},
+		// an HTML block goes on over a line with only ">", which is no empty one
+		"md quote after a tag":  {true, "<br>\n> 示例：\n>\n> ```html\n> <iframe src=\"https://img.example.com/f\"></iframe>\n> ```"},
+		"md > after a tag":      {true, "<b>\n>\n`<img src=\"https://img.example.com/a.png\">`"},
+		"md > in an item":       {true, "- a\n>\n：\n> ```\n> <img src=\"https://img.example.com/a.png\">\n> ```"},
+		"md comment not closed": {true, "<!-- a\n\n`--><img src=\"https://img.example.com/a.png\">`"},
+		"md formula not closed": {true, "$$\na\n\n`$$<img src=\"https://img.example.com/a.png\">`"},
+		"md definition goes on": {true, "[a]: x \"\n\n```\"\n<img src=\"https://img.example.com/a.png\">\n```"},
+		// attributes moved to the start of a line, or over two
+		"md cut ideographic space": {true, "1. a\n   <img alt=\"\"\n\u3000xsrc=\"https://img.example.com/a.png\">"},
+		"md cut two spaces":        {true, "- [ ] a\n  <img alt=\"\"\n\u3000\u3000src=\"https://img.example.com/a.png\">"},
+		"md cut no-break space":    {true, "1. a\n   <img alt=\"\"\n\u00a0xsrc=\"https://img.example.com/a.png\">"},
+		"md cut form feed":         {true, "1. a\n   <img alt=\"\"\n\fxsrc=\"https://img.example.com/a.png\">"},
+		"md name and = apart":      {true, "1. a\n   <pre><img src\n x\n x=\"https://img.example.com/a.png\"></pre>"},
+		"md download after >":      {true, "> <a href=\"https://img.example.com/a.zip\"\n  >download>f</a>"},
+		// attributes of a container go on up to the next "}", also in code
+		"md container goes on":        {true, ":::alert {\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\"} :::"},
+		"md container, { apart":       {true, ":::alert\n\n{\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\"} :::"},
+		"md container over a fence":   {true, ":::alert {\n\n```js\n}\n<img src=\"https://img.example.com/a.png\">\n```\n:::"},
+		"md container over it, apart": {true, ":::alert\n\n{\n\n```js\n}\n<img src=\"https://img.example.com/a.png\">\n```\n:::"},
+		"md container, tildes":        {true, ":::alert\n~~~\n<img src=\"https://img.example.com/a.png\">\n~~~\n:::"},
+		"md summary, tildes":          {true, ":::detailsSummary\n\n~~~\n<img src=\"https://img.example.com/a.png\">\n~~~\n\n:::"},
+		"md summary, backticks":       {true, ":::detailsSummary\n\n```\na ``` b\n<img src=\"https://img.example.com/a.png\">\n```\n\n:::"},
+		// where the editor's lists start, what they cut, and what goes on in them
+		"md list after a character": {true, "图1. 架构\n\n `<img src=\"https://img.example.com/a.png\">`"},
+		"md tab in a list":          {true, "1. a\n\n\t`<img src=\"https://img.example.com/a.png\">`"},
+		"md list after #":           {true, "#10. a\n\n `<img src=\"https://img.example.com/a.png\">`"},
+		"md indented task":          {true, "    - [ ] a\n      <img src=\"https://img.example.com/a.png\">"},
+		"md tab in a quote":         {true, ">\t<img src=\"https://img.example.com/a.png\">"},
+		"md indented in a list":     {true, "1. a\n\n        <img src=\"https://img.example.com/a.png\">"},
+		"md table cuts code":        {true, "`a|b`，`![x](https://img.example.com/a.png)`c\n- |--|"},
+		"md item left of a list":    {true, "1. a\n   - b\n     1. c\n   - a`<img src=\"https://img.example.com/a.png\">`"},
+		"md line with a tab":        {true, "a ~b\n\t\n`~<img src=\"https://img.example.com/a.png\">`"},
+		"md code in an item":        {true, "- a\n  \tb==c\n\n   `==![x](https://img.example.com/a.png)`"},
+		"md item that is code":      {true, "a\n    1. b==c\n\n`==![x](https://img.example.com/a.png)`"},
+		"md marks over code":        {true, "==a `b==![x](https://img.example.com/a.png)`"},
+		"md < over code":            {true, "*a <中 `>* ![x](https://img.example.com/a.png)`"},
+		"md fences turned over":     {true, "1. a\n\n        ```\n        x\n        ```\n\n   ```\n   <img src=\"https://img.example.com/a.png\">\n   ```"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := base
@@ -127,14 +163,15 @@ func TestContributeAllowsOrdinaryChanges(t *testing.T) {
 		"the words alone":    {false, "", `<p>目录 static-file 用来放文件</p>`},
 		"new document":       {false, "", `<h1>标题</h1><table><tr><td>1</td></tr></table>`},
 
-		"md text and links":  {true, "", "# 标题\n\n[链接](https://example.com) <https://example.com>\n\n- a\n- b\n"},
-		"md image kept":      {true, "![图](" + contributeOldFile + ")", "改\n\n![新说明](" + contributeOldFile + " \"标题\")"},
-		"md exclamation":     {true, "", "注意![^1]\n"},
-		"md youtube kept":    {true, "a\n\n:::youtube {src=\"https://www.youtube.com/watch?v=x\"} :::\n", "改\n\n:::youtube {src=\"https://www.youtube.com/watch?v=x\"} :::\n"},
-		"md containers":      {true, "", ":::alert {variant=\"info\"}\n提示\n:::\n\n:::details\n\n:::detailsSummary\na\n:::\n\n:::detailsContent\nb\n:::\n\n:::\n"},
-		"md words in text":   {true, "", "用 iframe、img 和 @click 都可以，邮箱 a@example.com\n"},
-		"md less than":       {true, "", "当 a < b 且 c > d 时，x=1\n下一行\n"},
-		"html code examples": {false, "", `<p>用 <code>&lt;img src="https://a.example/x.png"&gt;</code></p><pre><code class="language-html">&lt;iframe src="https://a.example"&gt;` + "\n```mermaid\n" + `&lt;a @click="go"&gt;</code></pre>`},
+		"md text and links":   {true, "", "# 标题\n\n[链接](https://example.com) <https://example.com>\n\n- a\n- b\n"},
+		"md image kept":       {true, "![图](" + contributeOldFile + ")", "改\n\n![新说明](" + contributeOldFile + " \"标题\")"},
+		"md exclamation":      {true, "", "注意![^1]\n"},
+		"md youtube kept":     {true, "a\n\n:::youtube {src=\"https://www.youtube.com/watch?v=x\"} :::\n", "改\n\n:::youtube {src=\"https://www.youtube.com/watch?v=x\"} :::\n"},
+		"md containers":       {true, "", ":::alert {variant=\"info\"}\n提示\n:::\n\n:::details\n\n:::detailsSummary\na\n:::\n\n:::detailsContent\nb\n:::\n\n:::\n"},
+		"md code after a tag": {true, "<div class=\"a\"\n  id=\"b\">x</div>\n\na", "<div class=\"a\"\n  id=\"b\">x</div>\n\n用 `<img src=\"https://img.example.com/a.png\">`"},
+		"md words in text":    {true, "", "用 iframe、img 和 @click 都可以，邮箱 a@example.com\n"},
+		"md less than":        {true, "", "当 a < b 且 c > d 时，x=1\n下一行\n"},
+		"html code examples":  {false, "", `<p>用 <code>&lt;img src="https://a.example/x.png"&gt;</code></p><pre><code class="language-html">&lt;iframe src="https://a.example"&gt;` + "\n```mermaid\n" + `&lt;a @click="go"&gt;</code></pre>`},
 	} {
 		if why := contributeProblem(c.md, c.base, c.body); why != "" {
 			t.Errorf("%s: refused: %s", name, why)
@@ -157,6 +194,9 @@ func TestContributeAllowsCodeExamples(t *testing.T) {
 		"1. a\n\n    ```\n    %s\n    ```", "- a\n  - b\n\n    ```\n    %s\n    ```\n  - `%[1]s`", "- a\n  - b\n\n  ```\n  %s\n  ```", "1. a\n   - b\n\n     ```\n     %s\n     ```", "1. a\n\n   ```\n   b\n   ```\n\n   ~~~\n   %s\n   ~~~", "1. a\n   1. b\n      ```\n      %s\n      ```", "10. a\n    ```\n    %s\n    ```",
 		"> 例：\n>\n> ```html\n> %s\n> ```", "> ```\n> %s\n>\n> a\n> ```\n\nb", "> - a\n>\n>   ```\n>   %s\n>   ```\n> - `%[1]s`",
 		"参数 [可选]，写法是 `%s`", "a[0] 和 [文档](https://a.example/b) `%s`",
+		"<!-- 注 -->\n\n```html\n%s\n```", "<!--\n<b>旧</b>\n-->\n\n用 `%s`", "[^1]: 说明\n\n```html\n%s\n```", "见 [说明][1]\n\n[1]: https://a.example/b \"说明\"\n\n```html\n%s\n```",
+		"$$\na<b\n$$\n\n```html\n%s\n```", "a\n\n$$x$$\n\n用 `%s`", "见[文档](https://a.example/b)，写法是`%s`。", "- [图片](https://a.example)：`%s`",
+		"当 a < b 时，写成 `%s`", "价格 $5，写成 `%s`", "x<=5 时，写成 `%s`", "3~5 个 `%s`", "a<br>用 `%s`", "<b>注意</b>\n\n用 `%s`", "    a\n    b\n\n用 `%s`", "例：\n\n    %s\n    x\n\nb", "- a\n\nb\n\n    %s", "见 <https://a.example/b> 的 `%s`", "联系 <a@b.example>\n\n用 `%s`", "`a | b` 和 `%s`", "a：\n    b\n    c\n\n用 `%s`",
 	)
 	nested := []string{":::alert\n用 `%s`\n:::", "- a\n  > 用 `%s`"}
 	for _, code := range []string{
@@ -221,6 +261,8 @@ func TestContributeFlowcharts(t *testing.T) {
 		"lazy line deep in":      {true, "- a\n  - b\n\n    ```mermaid\n    x\n    ```\n- c", "- a\n  - b\n\n    ```mermaid\n    x\ny\n    ```\n- c", false},
 		"quote in a declaration": {true, "a\n\n> ```mermaid\n> x\n> ```\n", "<!x\n> ```mermaid\n> x\n> ```\n\ny", false},
 		"kept in a quote":        {true, "a\n\n> ```mermaid\n> x\n> ```\n", "改\n\n> ```mermaid\n> x\n> ```\n", true},
+		"task in another list":   {true, "- [ ] x\n    ```mermaid\n    graph TD\n    ```\n", "- a\n- [ ] x\n    ```mermaid\n    graph TD\n    ```\nC-->D\n", false},
+		"kept in a task":         {true, "- [ ] x\n    ```mermaid\n    graph TD\n    ```\n", "- [x] 改\n    ```mermaid\n    graph TD\n    ```\n", true},
 		"closing line cut off":   {true, list, strings.TrimSuffix(list, "   ```\n") + " ```\n   C-->D\n   ```\n", false},
 	} {
 		why := contributeProblem(c.md, c.base, c.body)
@@ -417,8 +459,8 @@ func TestContributeRefusesUnfinished(t *testing.T) {
 }
 
 func TestContributeBounds(t *testing.T) {
-	// blocks that are not closed overlap
-	if why := contributeProblem(true, "", strings.Repeat("- ```mermaid\n", 20000)); !strings.Contains(why, "太多") {
+	// each reads on to the end
+	if why := contributeProblem(false, "", "<p>a</p>"+strings.Repeat("<b class=mermaid>", 20000)); !strings.Contains(why, "太多") {
 		t.Errorf("too many flowcharts: %q", why)
 	}
 	// the refusal names a few addresses, shortened
@@ -440,6 +482,7 @@ func TestContributePerformance(t *testing.T) {
 		"images": "![a", "references": "![a][b]", "definitions": "[a]: b\n", "fences": "```\na\n```\n\n", "code": "a `b` c\n", "lists": "- a `b`\n",
 		"list fences": "- a\n  ```\n  b\n  ```\n", "ordered": "1. ", "backticks": "`", "open tags": "<b ", "open tags on lines": "<b\n", "names": "<b src\n", "values": "<b src=", "open values": "<b src=\"", "names of data": "<b data-", "classes": "<b class=mermaid ",
 		"downloads": "<b download href=a ", "deep flowcharts": "- a\n  - b\n\n    ```mermaid\n", "nested lists": "- a\n  1. b `c`\n\n     d\n", "quotes": "> a `b`\n", "containers": ":::a\n", "blank lines": "\n",
+		"container attributes": "::: a {", "container attributes on lines": ":::a\n{\n", "containers, no space": ":::a {x", "nested quotes": "> ", "deep lists": "- a\n  - b\n    - c\n      - d `e`\n", "less than": "a <b ", "comments": "<!-- ", "images on lines": "![a\n", "formulas": "$$a\n", "links in brackets": "[a](b", "definitions on lines": "[a]:\n",
 	} {
 		size := MCPMaxDocBytes
 		if raceSlowdown > 1 {

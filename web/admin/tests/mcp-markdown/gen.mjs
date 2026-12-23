@@ -635,6 +635,24 @@ for (const a of added.slice(0, 3)) {
   }
 }
 samples.add('<img src=https://new.example/x.png');
+// what a list cuts off a line of a tag is white space or any letter
+for (const b of [
+  '\n\u3000x',
+  '\n\u3000\u3000',
+  '\n\u00a0x',
+  '\n\ufeffx',
+  '\n\fx',
+]) {
+  for (const it of ['1. a\n   ', '- [ ] a\n  ']) {
+    samples.add(`${it}<img alt=""${b}src="https://new.example/x.png">`);
+    samples.add(`${it}<div${b}data-type="flow"${b}data-code="graph TD"></div>`);
+  }
+}
+samples.add(
+  '1. a\n   <pre><img src\n x\n x="https://new.example/x.png"></pre>',
+);
+samples.add('> <a href="https://new.example/a.zip"\n  >download>f</a>');
+for (const o of [':::alert {\n', ':::alert\n\n{\n']) samples.add(o + added[6]);
 samples.add('1. a\n   <img title=\n "x src=https://new.example/x.png" >');
 samples.add(
   '1. a\n   ![a\n ](https://ok.example/k.png) b](https://new.example/x.png)',
@@ -706,7 +724,19 @@ const tagParts = [
   ...['<img ', '<b ', '<p ', '<a ', 'title=', 'alt="', '"', "'", '>', '/>'],
   ...['</b>', ' src=https://new.example/x.png', ' src="https://new.example/x"'],
   ...['src=https://ok.example/k.png', 'x', ' ', '\n', '\n ', '\n  ', '\n   '],
-  ...['\n > ', '\n\n', '\n\n   ', '`', '<!--', '-->', '\\', '\t', '&quot;'],
+  ...[
+    '\n > ',
+    '\n  >',
+    '\n\u3000x',
+    '\n\n',
+    '\n\n   ',
+    '`',
+    '<!--',
+    '-->',
+    '\\',
+    '\t',
+    '&quot;',
+  ],
   ...['<iframe', '<div', '</iframe>', '</div>', 'src', '=', '/', '```', '\f'],
   ...[' data-type=flow', ' data-code="graph TD"', ' data-code=x', ' download'],
   ...[' href="https://new.example/a.zip"', '"https://new.example/x"', '\v'],
@@ -792,6 +822,32 @@ const shapes = [
   'a\n   10. b\n        ```\n        @@\n\n        ```',
   '1. a\n   1. b\n   ```\n   @@\n   ```',
   '1. a\n\n        ```\n        x\n        ```\n\n   ```\n   @@\n   ```',
+  // after tags, comments, definitions, formulas and in containers
+  '<br>\n> 示例：\n>\n> ```html\n> @@\n> ```',
+  '<b>\n>\n`@@`',
+  '- a\n>\n：\n> ```\n> @@\n> ```',
+  '<!-- 注 -->\n\n```html\n@@\n```\n\n用 `@@`',
+  '[^1]: 说明\n[1]: https://a.example\n\n```html\n@@\n```',
+  '$$\na<b\n$$\n\n```html\n@@\n```\n\n$$x$$\n\n`@@`',
+  ':::alert {\n\n```js\n}\n@@\n```\n:::',
+  ':::alert\n\n{\n\n```js\n}\n@@\n```\n:::',
+  ':::alert\n~~~\n@@\n~~~\n:::',
+  ':::detailsSummary\n\n~~~\n@@\n~~~\n\n:::',
+  ':::detailsSummary\n\n```\na ``` b\n@@\n```\n\n:::',
+  // text next to code: marks, links, a list after one character, tabs
+  '见[文档](https://a.example/b)，当 a < b 时写成`@@`。\n3~5 个，价格 $5，a<br>`@@`',
+  '- [图片](https://a.example)：`@@`',
+  '*a <中 `>* @@`',
+  '图1. 架构\n\n `@@`',
+  'a ~b\n\t\n`~@@`',
+  '- a\n  \tb==c\n\n   `==@@`',
+  'a\n    1. b==c\n\n`==@@`',
+  '例：\n\n    @@\n    x\n\n见 <https://a.example/b> 的 `@@`',
+  '    - [ ] a\n      @@',
+  '>\t@@',
+  '`a|b`，`@@`c\n- |--|',
+  '#10. a\n\n `@@`',
+  '- a\n- [ ] x\n    ```mermaid\n    A-->B\n    ```\n@@\n\n`@@`',
 ];
 for (const s of shapes)
   for (const a of added) samples.add(s.replaceAll('@@', a));

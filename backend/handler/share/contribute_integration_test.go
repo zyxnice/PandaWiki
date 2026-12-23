@@ -316,11 +316,22 @@ func TestIntegrationContributeContent(t *testing.T) {
 		return v1.SubmitContributeReq{Type: consts.ContributeTypeAdd, Name: "新文档", Content: body, ContentType: "md"}
 	}
 	for what, c := range map[string]struct{ body, want string }{
-		"page in a tag with a blank line":      {"<iframe\n\nsrc=\"https://img.example.com/f\"></iframe>", "请删除：https://img.example.com/f"},
+		"page in a tag with a blank line":      {"<iframe\n\nsrc=\"https://img.example.com/f\"></iframe>", "跨行的标签属性"},
 		"flowchart in a tag with a blank line": {"<div\n\ndata-type=\"flow\" data-code=\"graph TD;A--&gt;B\"></div>", "投稿暂不支持新增或修改流程图，请在正文里用文字说明"},
 		"image after a vertical tab":           {"![x](\vhttps://img.example.com/a.png)", "特殊写法的图片"},
+		"page in a quote after a tag":          {"<br>\n> 示例：\n>\n> ```html\n> <iframe src=\"https://img.example.com/f\"></iframe>\n> ```", "请删除：https://img.example.com/f"},
+		"flowchart in a quote after a tag":     {"</div>\n> 示例：\n>\n> ```html\n> <div data-type=\"flow\" data-code=\"graph TD;A--&gt;B\"></div>\n> ```", "投稿暂不支持新增或修改流程图，请在正文里用文字说明"},
+		"attribute moved by a list":            {"1. a\n   <img alt=\"\"\n\u3000xsrc=\"https://img.example.com/a.png\">", "跨行的标签属性"},
+		"video in a container that goes on":    {":::alert {\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\"} :::", "扩展块"},
 	} {
 		env.refused(what, env.send(env.k0.ID, "", doc(c.body)), c.want)
+	}
+	slow := doc(strings.Repeat("::: a {", (1<<20)/7))
+	slow.CaptchaToken = solveCaptcha(t, env.cap)
+	start := time.Now()
+	env.refused("many containers", env.send(env.k0.ID, "", slow), "扩展块")
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("many containers: %s", d)
 	}
 	if n := env.count(); n != 0 {
 		t.Fatalf("%d contributions stored by refused submissions", n)
@@ -328,6 +339,8 @@ func TestIntegrationContributeContent(t *testing.T) {
 	for what, body := range map[string]string{
 		"code in a numbered list": "1. 写：\n\n   ```html\n   <img src=\"https://img.example.com/a.png\">\n   ```\n2. 保存",
 		"code in a nested list":   "- 标签\n  - 图片写成 `<img src=\"https://img.example.com/a.png\">`",
+		"code after a comment":    "<!-- 注 -->\n\n```html\n<img src=\"https://img.example.com/a.png\">\n```",
+		"code after a link":       "- [图片](https://a.example)：当 a < b 时用`<img src=\"https://img.example.com/a.png\">`",
 		"code in a quote":         "> 例：\n>\n> ```html\n> <iframe src=\"https://img.example.com/f\"></iframe>\n> ```",
 	} {
 		env.accepted(what, env.send(env.k0.ID, "", doc(body)))

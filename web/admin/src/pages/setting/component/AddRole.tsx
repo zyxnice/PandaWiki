@@ -14,10 +14,20 @@ import { postApiV1KnowledgeBaseUserInvite } from '@/request/KnowledgeBase';
 import {
   getKBWecomMemberLookup,
   getWecomLoginConfig,
+  postKBWecomMemberBatchInvite,
   postKBWecomMemberInvite,
+  WecomDirectoryMember,
   WecomMember,
+  WecomMemberInviteResult,
 } from '@/request/wecom';
-import { wecomAddedText, wecomMemberShown } from '@/utils/wecomMember';
+import {
+  batchFailureText,
+  batchOutcome,
+  batchSummaryText,
+  wecomAddedText,
+  wecomMemberShown,
+} from '@/utils/wecomMember';
+import WecomMemberPicker from './WecomMemberPicker';
 import {
   ConstsUserKBPermission,
   ConstsUserRole,
@@ -40,15 +50,24 @@ interface AddRoleProps {
   open: boolean;
   onCancel: () => void;
   onOk: () => void;
+  /** some members were added but the dialog stays open (others failed) */
+  onChanged?: () => void;
   selectedIds: string[];
 }
 
-// "企业微信成员": the member's WeCom userid, which the login page shows to a
-// member who signed in before being added; "已有账号": the account list,
-// which only system administrators can read
-type AddMode = 'wecom' | 'account';
+// "企业微信成员": picked from the WeCom directory ("wecom"), or, when the
+// directory does not show someone, by the WeCom userid the login page shows
+// to a member who signed in before being added ("wecomId"); "已有账号": the
+// account list, which only system administrators can read
+type AddMode = 'wecom' | 'wecomId' | 'account';
 
-const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
+const AddRole = ({
+  open,
+  onCancel,
+  onOk,
+  onChanged,
+  selectedIds,
+}: AddRoleProps) => {
   const { kb_id, user } = useAppSelector(state => state.config);
   const isAdmin = user.role === ConstsUserRole.UserRoleAdmin;
   const [wecomEnabled, setWecomEnabled] = useState(false);
@@ -57,6 +76,14 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
   // the member as WeCom names them, looked up before adding: the userid may
   // come from a link anyone can forge, so whoever adds checks the name first
   const [wecomMember, setWecomMember] = useState<WecomMember | null>(null);
+  // members picked from the directory, and the results of the last batch
+  // when some were not added
+  const [picked, setPicked] = useState<WecomDirectoryMember[]>([]);
+  const [batchResults, setBatchResults] = useState<
+    WecomMemberInviteResult[] | null
+  >(null);
+  // bumped after a batch: the picker asks its list again
+  const [reloadKey, setReloadKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [list, setList] = useState<V1UserListItemResp[]>([]);
   const [loading, setLoading] = useState(false);
@@ -127,6 +154,40 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
 
   const onSubmit = () => {
     if (mode === 'wecom') {
+      if (picked.length === 0) {
+        message.error('请选择要添加的成员');
+        return;
+      }
+      setSubmitting(true);
+      postKBWecomMemberBatchInvite({
+        kb_id,
+        wecom_userids: picked.map(p => p.wecom_userid),
+        perm,
+      })
+        .then(({ results }) => {
+          const { added, failed } = batchOutcome(results);
+          if (failed.length === 0) {
+            onOk();
+            message.success(batchSummaryText(results));
+            return;
+          }
+          // the dialog stays open and says who was not added and why; those
+          // stay picked to try again
+          const failedIds = new Set(failed.map(r => r.wecom_userid));
+          setPicked(picked.filter(p => failedIds.has(p.wecom_userid)));
+          setBatchResults(results);
+          setReloadKey(k => k + 1);
+          if (added.length > 0) {
+            onChanged?.();
+            message.warning(batchSummaryText(results));
+          } else {
+            message.error(batchSummaryText(results));
+          }
+        })
+        .finally(() => setSubmitting(false));
+      return;
+    }
+    if (mode === 'wecomId') {
       const id = wecomUserId.trim();
       if (!id) {
         message.error('请填写企业微信账号');
@@ -179,6 +240,8 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
       setSelectedRowKeys('');
       setWecomUserId('');
       setWecomMember(null);
+      setPicked([]);
+      setBatchResults(null);
       setMode('account');
       setPerm(
         ConstsUserKBPermission.UserKBPermissionDocManage as V1KBUserInviteReq['perm'],
@@ -197,7 +260,15 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
       onCancel={onCancel}
       onOk={onSubmit}
       okText={
-        mode === 'wecom' ? (wecomMember ? '确认添加' : '查询姓名') : undefined
+        mode === 'wecom'
+          ? picked.length > 0
+            ? `添加 ${picked.length} 人`
+            : '添加'
+          : mode === 'wecomId'
+            ? wecomMember
+              ? '确认添加'
+              : '查询姓名'
+            : undefined
       }
       okButtonProps={{ loading: submitting }}
       width={800}
@@ -205,7 +276,7 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
       {isAdmin && wecomEnabled && (
         <RadioGroup
           row
-          value={mode}
+          value={mode === 'wecomId' ? 'wecom' : mode}
           onChange={e => setMode(e.target.value as AddMode)}
           sx={{ mb: 2 }}
         >
@@ -222,6 +293,39 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
         </RadioGroup>
       )}
       {mode === 'wecom' && (
+        <>
+          <WecomMemberPicker
+            kbId={kb_id}
+            picked={picked}
+            onChange={setPicked}
+            onUseUserId={() => setMode('wecomId')}
+            reloadKey={reloadKey}
+          />
+          {batchResults && batchOutcome(batchResults).failed.length > 0 && (
+            <Box
+              sx={{
+                mt: 1.5,
+                p: 1.5,
+                fontSize: 13,
+                lineHeight: '22px',
+                borderRadius: '8px',
+                bgcolor: 'background.paper3',
+              }}
+              data-testid='wecom-batch-result'
+            >
+              <Box sx={{ fontWeight: 'bold' }}>
+                {batchSummaryText(batchResults)}
+              </Box>
+              {batchOutcome(batchResults).failed.map(r => (
+                <Box key={r.wecom_userid} sx={{ color: 'error.main' }}>
+                  {batchFailureText(r)}
+                </Box>
+              ))}
+            </Box>
+          )}
+        </>
+      )}
+      {mode === 'wecomId' && (
         <FormItem label='企业微信账号'>
           <TextField
             fullWidth
@@ -250,7 +354,14 @@ const AddRole = ({ open, onCancel, onOk, selectedIds }: AddRoleProps) => {
               mt: wecomMember ? 2 : 1,
             }}
           >
-            即企业微信通讯录里的“账号”。对方用企业微信登录后台被拒时，页面上会显示这个账号，让对方发给你即可。添加后对方以普通用户身份登录，只能看到被添加的知识库。
+            即企业微信通讯录里的“账号”，用于通讯录里找不到的人。对方用企业微信登录后台被拒时，页面上会显示这个账号。添加后对方以普通用户身份登录，只能看到被添加的知识库。
+            <Box
+              component='span'
+              sx={{ color: 'primary.main', cursor: 'pointer', ml: 1 }}
+              onClick={() => setMode('wecom')}
+            >
+              从通讯录选人
+            </Box>
           </Box>
         </FormItem>
       )}

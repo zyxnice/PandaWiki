@@ -81,6 +81,15 @@ func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger
 			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
 		e.GET("/api/v1/knowledge_base/user/invite/wecom/lookup", h.LookupMember,
 			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+		// picking members from the WeCom directory (wecom_member_picker.go)
+		e.GET("/api/v1/knowledge_base/user/invite/wecom/directory", h.WecomDirectory,
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+		e.POST("/api/v1/knowledge_base/user/invite/wecom/directory/refresh", h.RefreshWecomDirectory,
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+		e.GET("/api/v1/knowledge_base/user/invite/wecom/directory/members", h.WecomDirectoryMembers,
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+		e.POST("/api/v1/knowledge_base/user/invite/wecom/batch", h.BatchInviteMembers,
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
 	}
 	return h
 }

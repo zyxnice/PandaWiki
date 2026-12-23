@@ -350,3 +350,22 @@ func randomPasswordHash() (string, error) {
 	}
 	return string(h), nil
 }
+
+// KBMemberWecomUserIDs returns those of wecomUserIDs whose linked account
+// is a member of the knowledge base, sorted.
+func (r *WecomAuthRepo) KBMemberWecomUserIDs(ctx context.Context, kbID string, wecomUserIDs []string) ([]string, error) {
+	ids := []string{}
+	if len(wecomUserIDs) == 0 {
+		return ids, nil
+	}
+	err := r.db.WithContext(ctx).Model(&domain.UserIdentity{}).
+		Distinct("user_identities.union_id").
+		Joins("JOIN kb_users ON kb_users.user_id = user_identities.user_id").
+		Where("user_identities.source_type = ? AND user_identities.union_id IN ? AND kb_users.kb_id = ?", consts.SourceTypeWeCom, wecomUserIDs, kbID).
+		Order("user_identities.union_id").
+		Pluck("user_identities.union_id", &ids).Error
+	if err != nil {
+		return nil, fmt.Errorf("list knowledge base members by wecom userid: %w", err)
+	}
+	return ids, nil
+}

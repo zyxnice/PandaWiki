@@ -694,6 +694,19 @@ func (f *fakeMembers) RemoveConsoleMemberships(_ context.Context, id string) (in
 	return n, nil
 }
 
+func (f *fakeMembers) KBMemberWecomUserIDs(_ context.Context, kbID string, ids []string) ([]string, error) {
+	out := []string{}
+	for _, id := range ids {
+		if u, ok := f.users[id]; ok {
+			if _, ok := f.kbs[u.ID+"|"+kbID]; ok {
+				out = append(out, id)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func adminLogin(t *testing.T, u *WecomAuthUsecase, code string) (string, error) {
 	t.Helper()
 	ctx := context.Background()

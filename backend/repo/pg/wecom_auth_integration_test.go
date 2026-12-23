@@ -284,6 +284,24 @@ func TestIntegrationConsoleMemberRepo(t *testing.T) {
 		t.Fatalf("list: %v %v", ids, err)
 	}
 
+	// which of a list of userids are already in a knowledge base (the
+	// picker marks them): only linked accounts with a membership there
+	for _, c := range []struct {
+		kb   string
+		ids  []string
+		want []string
+	}{
+		{"kb-cm-1", []string{"bob", "alice", "boss", "manual", "nobody"}, []string{"alice", "bob"}},
+		{"kb-cm-2", []string{"bob", "alice"}, []string{"alice"}},
+		{"kb-cm-9", []string{"alice"}, []string{}},
+		{"kb-cm-1", nil, []string{}},
+	} {
+		got, err := r.KBMemberWecomUserIDs(ctx, c.kb, c.ids)
+		if err != nil || got == nil || !reflect.DeepEqual(got, c.want) {
+			t.Fatalf("KBMemberWecomUserIDs(%s, %v) = %v %v, want %v", c.kb, c.ids, got, err, c.want)
+		}
+	}
+
 	// a member who left loses every membership and API token, keeps the account
 	if err := db.Create(&domain.APIToken{ID: "cm-token", Name: "t", UserID: alice.ID, Token: "cm-token-secret", KbId: "kb-cm-1", Permission: consts.UserKBPermissionDocManage}).Error; err != nil {
 		t.Fatal(err)

@@ -46,7 +46,10 @@ const boxSx = {
 interface UserGroupProps {
   enabled: string;
   memberList: GithubComChaitinPandaWikiProApiAuthV1AuthItem[];
+  /** the login chosen in the form, maybe not saved yet */
   sourceType: ConstsSourceType;
+  /** WeCom login is saved and on: what the department sync needs */
+  wecomSaved: boolean;
   getAuth: () => void;
 }
 
@@ -54,6 +57,7 @@ const UserGroup = ({
   enabled,
   memberList,
   sourceType,
+  wecomSaved,
   getAuth,
 }: UserGroupProps) => {
   const { kb_id } = useAppSelector(state => state.config);
@@ -184,7 +188,9 @@ const UserGroup = ({
         <SettingCardItem title='企业微信部门'>
           {canSync && (
             <DeptSync
-              key={kb_id}
+              // asks again once the login was saved, or the switch would
+              // stay off limits until the page is loaded again
+              key={`${kb_id}-${wecomSaved}`}
               kb_id={kb_id}
               onChanged={() => {
                 getUserGroup();

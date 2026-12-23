@@ -1,5 +1,7 @@
 // Texts and lists of the WeCom department sync (src/utils/authGroupSync.ts)
-// and the switch that shows it. Run: pnpm test.
+// and the switch that shows it; the sync card itself in a real browser
+// (tests/pages/dept-sync.tsx).
+// Run: pnpm test (the page needs Chrome or Chromium; CHROME_BIN picks one).
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn.js';
 import relativeTime from 'dayjs/plugin/relativeTime.js';
@@ -8,6 +10,8 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
+import { bundlePage } from './browser-page.mjs';
+import { evaluateInChrome, findChrome } from './chrome.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let vite;
@@ -162,3 +166,23 @@ test('a document left with disabled groups only says that nobody gets in', () =>
 test('the department sync is switched on by the feature list', () => {
   assert.ok(version.isFeatureImplemented('authGroupSync'));
 });
+
+const chrome = findChrome();
+
+test(
+  'the sync can be switched on as soon as WeCom login is saved',
+  { skip: !chrome && !process.env.CI && 'no Chrome or Chromium installed' },
+  async () => {
+    assert.ok(chrome, 'no Chrome or Chromium on this machine');
+    const r = await evaluateInChrome(chrome, [
+      `window.__BASENAME__ = 'http://backend';`,
+      await bundlePage('dept-sync.tsx'),
+      'window.deptSync',
+    ]);
+    assert.equal(r.error, '');
+    // chosen in the form, not saved
+    assert.deepEqual(r.chosen, { disabled: true, hint: true });
+    // saved: no reload of the page needed
+    assert.deepEqual(r.saved, { disabled: false, hint: false });
+  },
+);

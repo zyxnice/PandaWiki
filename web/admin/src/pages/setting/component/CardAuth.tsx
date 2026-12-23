@@ -1070,6 +1070,11 @@ const CardAuth = ({ kb, refresh }: CardAuthProps) => {
                 memberList={memberList}
                 enabled={enabled}
                 sourceType={source_type}
+                wecomSaved={
+                  !!kb.access_settings?.enterprise_auth?.enabled &&
+                  kb.access_settings.source_type ===
+                    ConstsSourceType.SourceTypeWeCom
+                }
                 getAuth={getAuth}
               />
             )}

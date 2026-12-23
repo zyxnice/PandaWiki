@@ -17,6 +17,11 @@ import (
 
 const mcpBriefColumns = "id, kb_id, nav_id, COALESCE(parent_id, '') AS parent_id, type, status, name, COALESCE(position, 0) AS position, permissions"
 
+// mcpEditedColumns are the columns of domain.MCPNodeEdited.
+func (r *NodeRepository) mcpEditedColumns() string {
+	return "edit_time, " + r.db.JSONText("meta", "draft_edited_at") + " AS draft_edited_at"
+}
+
 // GetNodeBriefs returns the nodes ids of kbID without their bodies, by id.
 // Ids of other knowledge bases (or of no node) are missing from the map.
 func (r *NodeRepository) GetNodeBriefs(ctx context.Context, kbID string, ids []string) (map[string]*domain.MCPNodeBrief, error) {
@@ -71,7 +76,7 @@ func (r *NodeRepository) GetNodeGroupedPerms(ctx context.Context, kbID string, i
 // their number of direct children.
 func (r *NodeRepository) ListNodeChildren(ctx context.Context, kbID, parentID, navID string, cursor *domain.MCPTreeCursor, limit int) ([]*domain.MCPTreeRow, error) {
 	q := r.db.WithContext(ctx).Model(&domain.Node{}).
-		Select(mcpBriefColumns+", edit_time").
+		Select(mcpBriefColumns+", "+r.mcpEditedColumns()).
 		Where("kb_id = ?", kbID)
 	q = whereParent(q, parentID)
 	if navID != "" {
@@ -146,7 +151,7 @@ func (r *NodeRepository) SearchNodeDrafts(ctx context.Context, kbID, text, after
 	}
 	pattern := "%" + escapeLike(text) + "%"
 	q := r.db.WithContext(ctx).Model(&domain.Node{}).
-		Select(mcpBriefColumns+", edit_time, "+snippet+" AS snippet", text).
+		Select(mcpBriefColumns+", "+r.mcpEditedColumns()+", "+snippet+" AS snippet", text).
 		Where("kb_id = ?", kbID).
 		Where("(name LIKE ? OR content LIKE ?)", pattern, pattern)
 	if afterID != "" {

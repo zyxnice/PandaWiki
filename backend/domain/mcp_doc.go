@@ -21,11 +21,20 @@ type MCPNodeBrief struct {
 	Permissions NodePermissions `gorm:"column:permissions"`
 }
 
+// MCPNodeEdited is when the title or body of a draft was last edited: the
+// columns NodeDraftEditedAt takes.
+type MCPNodeEdited struct {
+	EditTime time.Time `gorm:"column:edit_time"`
+	// DraftEditedAt: draft_edited_at of nodes.meta (NodeDraftStamp)
+	DraftEditedAt string `gorm:"column:draft_edited_at"`
+}
+
+func (e MCPNodeEdited) EditedAt() time.Time { return NodeDraftEditedAt(e.DraftEditedAt, e.EditTime) }
+
 // MCPTreeRow is a child of a folder (or of the root) as listed.
 type MCPTreeRow struct {
 	MCPNodeBrief
-	// EditTime: when the draft was last changed (nodes.edit_time)
-	EditTime time.Time `gorm:"column:edit_time"`
+	MCPNodeEdited
 	// ChildCount: direct children of a folder; 0 for documents
 	ChildCount int64 `gorm:"-"`
 }
@@ -41,7 +50,7 @@ type MCPTreeCursor struct {
 // the search text.
 type MCPSearchRow struct {
 	MCPNodeBrief
-	EditTime time.Time `gorm:"column:edit_time"`
+	MCPNodeEdited
 	// Snippet: up to 240 characters of the body around the first match
 	// (from the start when only the title matched), not cleaned
 	Snippet string `gorm:"column:snippet"`

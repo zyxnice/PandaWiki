@@ -35,6 +35,8 @@ type NodeDetailResp struct {
 	// Version: draft version of name, content and content type as stored
 	// (domain.NodeDraftVersion); send it back as base_version when saving
 	Version string `json:"version" gorm:"-"`
+	// EditTime: nodes.edit_time, internal (domain.NodeDraftEditedAt)
+	EditTime time.Time `json:"-"`
 }
 
 type NodePermissionReq struct {

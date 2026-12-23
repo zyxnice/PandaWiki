@@ -306,6 +306,17 @@ func (s NodeDraftStamp) EditedTime() *time.Time {
 	return &t
 }
 
+// NodeDraftEditedAt is when the title or body of a draft was last edited, by
+// its stamp's EditedAt (stamped). A draft written before there were stamps
+// has only nodes.edit_time: when it was created or, once published, last
+// changed in any way.
+func NodeDraftEditedAt(stamped string, editTime time.Time) time.Time {
+	if t := (NodeDraftStamp{EditedAt: stamped}).EditedTime(); t != nil {
+		return *t
+	}
+	return editTime
+}
+
 // NodeDraftAuthor is who last changed the title or body of a draft, how and
 // when; "" / nil for what was not recorded.
 type NodeDraftAuthor struct {

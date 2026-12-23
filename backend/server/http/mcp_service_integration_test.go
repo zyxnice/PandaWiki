@@ -278,6 +278,11 @@ func TestIntegrationMCPServiceProtocol(t *testing.T) {
 			t.Errorf("%s does not say bodies are untrusted", n)
 		}
 	}
+	for _, n := range []string{"search_docs", "list_tree", "read_doc"} {
+		if !strings.Contains(desc[n], "updated_at 是标题或正文最后一次被编辑的时间") {
+			t.Errorf("%s does not say what updated_at is", n)
+		}
+	}
 	for _, n := range []string{"create_doc", "update_doc"} {
 		if !strings.Contains(desc[n], usecase.MCPContentRules) {
 			t.Errorf("%s does not state the content rules", n)
@@ -741,6 +746,92 @@ func TestIntegrationMCPServiceEditing(t *testing.T) {
 	}
 	if !strings.Contains(env.ok(tok.Token, "list_tree", map[string]any{}).Text, `"child_count":2`) {
 		t.Error("folder child count")
+	}
+}
+
+// TestIntegrationMCPServiceUpdatedAt: read_doc, list_tree and search_docs
+// give the same updated_at, when the title or body was last edited, and
+// nothing else changes it.
+func TestIntegrationMCPServiceUpdatedAt(t *testing.T) {
+	env := newSvcEnv(t)
+	A := env.kbA
+	tok := env.mustCreate(roleDoc, A, consts.UserKBPermissionDocManage).Token
+	folder := env.node(A, env.navA, "", domain.NodeTypeFolder, "folder", "", "", 1)
+	updatedAt := func(what, id string) time.Time {
+		t.Helper()
+		read := env.ok(tok, "read_doc", map[string]any{"doc_id": id}).str("updated_at")
+		at, err := time.Parse(time.RFC3339Nano, read)
+		env.must(err)
+		for tool, args := range map[string]map[string]any{"list_tree": {"parent_id": folder}, "search_docs": {"query": "alpha"}} {
+			found := false
+			for _, it := range env.ok(tok, tool, args).JSON["items"].([]any) {
+				if it := it.(map[string]any); it["id"] == id {
+					found = true
+					if it["updated_at"] != read {
+						t.Fatalf("%s: %s says %v, read_doc %s", what, tool, it["updated_at"], read)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("%s: not in %s", what, tool)
+			}
+		}
+		return at
+	}
+	between := func(what string, at, from, to time.Time) {
+		t.Helper()
+		if at.Before(from.Add(-time.Millisecond)) || at.After(to.Add(time.Millisecond)) {
+			t.Fatalf("%s: updated_at %v, want between %v and %v", what, at, from, to)
+		}
+	}
+
+	from := time.Now()
+	created := env.ok(tok, "create_doc", map[string]any{"title": "doc", "parent_id": folder, "content": "alpha 1"})
+	id := created.str("id")
+	between("created", updatedAt("created", id), from, time.Now())
+
+	// never published: the time of the edit, not of the creation
+	time.Sleep(20 * time.Millisecond)
+	from = time.Now()
+	env.ok(tok, "update_doc", map[string]any{"doc_id": id, "base_version": created.str("version"), "content": "alpha 2"})
+	edited := updatedAt("edited", id)
+	between("edited", edited, from, time.Now())
+
+	// published, summary and icon, moved, permissions: not edits
+	ctx := context.Background()
+	time.Sleep(20 * time.Millisecond)
+	version := env.version(id)
+	_, err := env.nodes.CreateNodeReleases(ctx, A, env.users[roleFull], []string{id})
+	env.must(err)
+	t.Cleanup(func() { env.db.Where("node_id = ?", id).Delete(&domain.NodeRelease{}) })
+	_, err = env.nodes.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: id, KBID: A, Summary: ptrTo("改过的摘要"), Emoji: ptrTo("x")}, env.users[roleFull])
+	env.must(err)
+	env.node(A, env.navA, folder, domain.NodeTypeDocument, "other", "", domain.ContentTypeMD, 1)
+	env.ok(tok, "move_doc", map[string]any{"doc_id": id, "parent_id": folder})
+	env.must(env.db.Model(&domain.Node{}).Where("id = ?", id).Updates(map[string]any{
+		"permissions": domain.NodePermissions{Answerable: consts.NodeAccessPermClosed, Visitable: consts.NodeAccessPermClosed, Visible: consts.NodeAccessPermOpen}}).Error)
+	if n := env.stored(id); !n.UpdatedAt.After(edited) || !n.EditTime.After(edited) {
+		t.Fatalf("premise: the row was written later (%v, %v)", n.UpdatedAt, n.EditTime)
+	}
+	if at := updatedAt("not edited", id); !at.Equal(edited) {
+		t.Fatalf("updated_at %v, want the last edit %v", at, edited)
+	}
+	if env.version(id) != version {
+		t.Fatal("version changed")
+	}
+
+	// a title change is one; the version check still works on the version
+	from = time.Now()
+	env.ok(tok, "update_doc", map[string]any{"doc_id": id, "base_version": version, "title": "doc 2"})
+	between("renamed", updatedAt("renamed", id), from, time.Now())
+	env.refused(tok, "update_doc", map[string]any{"doc_id": id, "base_version": version, "title": "doc 3"}, domain.MCPAuditReasonConflict)
+
+	// written before the time was recorded: the same time in all three
+	old := env.node(A, env.navA, folder, domain.NodeTypeDocument, "old", "alpha old", domain.ContentTypeMD, 5)
+	env.must(env.db.Model(&domain.Node{}).Where("id = ?", old).Update("edit_time", time.Now().Add(-time.Hour)).Error)
+	// as read back: the column has no time zone on PostgreSQL
+	if got, at := updatedAt("old", old), env.stored(old).EditTime; !got.Equal(at) {
+		t.Fatalf("old document: %v, want %v", got, at)
 	}
 }
 

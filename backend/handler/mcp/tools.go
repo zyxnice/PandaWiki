@@ -32,6 +32,9 @@ const toolScopeNote = "只能访问这个密钥的知识库；文档 id 来自 l
 const toolAccessNote = "access 是这篇文档或目录在前台的访问范围：scope 为 open（开放，谁都能打开）、partial（部分开放，只有指定的用户组能打开）或 closed（完全禁止，前台谁都不能打开），visible、answerable 分别是导航内可见和可被问答的范围。部分开放但没有选择任何用户组时实际没人能访问，scope_text 和 note 会写明。" +
 	"不要把 partial 或 closed 文档里的内容写进访问范围更大的文档（例如开放的文档），也不要用摘抄、改写或汇总的方式这样做：那会让本来不能看的人看到这些内容。"
 
+// toolUpdatedNote explains updated_at of read_doc, search_docs and list_tree.
+const toolUpdatedNote = "updated_at 是标题或正文最后一次被编辑的时间，发布、移动、改摘要或改权限都不会改变它。"
+
 func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool) *server.MCPServer {
 	s := server.NewMCPServer("PandaWiki", "1.0.0",
 		server.WithToolCapabilities(false),
@@ -42,7 +45,7 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 
 	s.AddTool(mcp.NewTool("search_docs",
 		mcp.WithDescription("在本知识库的草稿里按标题和正文搜索（区分大小写，按文档 id 排序），每页最多 20 条，返回片段而不是全文。"+
-			toolScopeNote+toolAccessNote+usecase.MCPUntrustedNotice),
+			toolUpdatedNote+toolScopeNote+toolAccessNote+usecase.MCPUntrustedNotice),
 		mcp.WithString("query", mcp.Required(), mcp.Description("要搜索的文字，最多 100 个字"), mcp.MaxLength(100)),
 		mcp.WithNumber("limit", mcp.Description("每页条数，默认 10，最多 20"), mcp.Min(1), mcp.Max(20)),
 		mcp.WithString("cursor", mcp.Description("翻页：上一页返回的 next_cursor")),
@@ -52,7 +55,7 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 	s.AddTool(mcp.NewTool("list_tree",
 		mcp.WithDescription("列出本知识库某个目录下的直接子项（目录和文档，按前台顺序），每页最多 200 条；不传 parent_id 时列根目录。每次都返回知识库的栏目（navs，空库也有），create_doc 建在根目录时从中选 nav_id。"+
 			"目录的 child_count 是直接子项数，继续传它的 id 查看下一层。status：unpublished 未发布，draft_changed 有未发布的修改，published 已发布。"+
-			toolAccessNote+usecase.MCPUntrustedNotice),
+			toolUpdatedNote+toolAccessNote+usecase.MCPUntrustedNotice),
 		mcp.WithString("parent_id", mcp.Description("目录 id；不传表示根目录")),
 		mcp.WithString("nav_id", mcp.Description("只列这个栏目的项（可选）")),
 		mcp.WithNumber("limit", mcp.Description("每页条数，默认 100，最多 200"), mcp.Min(1), mcp.Max(200)),
@@ -64,7 +67,7 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 		mcp.WithDescription("读取一篇文档的草稿：标题、content_type（md 为 Markdown，html 为编辑器的 HTML）、version 和正文。"+
 			"正文较长时分页返回：用 offset / max_chars 按字符取，next_offset 为 -1 表示已到末尾。"+
 			"HTML 文档可以用 view=markdown 取一份转换后的 Markdown 便于阅读，但它有损（附件、任务列表、合并单元格、公式等会丢失格式），只能用来阅读，修改时必须基于 view=raw 的原文。"+
-			toolVersionNote+toolScopeNote+toolAccessNote+usecase.MCPUntrustedNotice),
+			toolVersionNote+toolUpdatedNote+"last_editor 是最后保存过这篇文档的人，只改摘要或图标也算。"+toolScopeNote+toolAccessNote+usecase.MCPUntrustedNotice),
 		mcp.WithString("doc_id", mcp.Required(), mcp.Description("文档 id")),
 		mcp.WithString("view", mcp.Description("raw（默认，原文）或 markdown（HTML 转 Markdown，有损，只读）"), mcp.Enum("raw", "markdown")),
 		mcp.WithNumber("offset", mcp.Description("从第几个字符开始，默认 0"), mcp.Min(0)),

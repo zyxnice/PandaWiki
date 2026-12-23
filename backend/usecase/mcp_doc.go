@@ -273,6 +273,9 @@ func (u *MCPDocUsecase) groupedPerms(ctx context.Context, kbID string, perms map
 	return grouped, nil
 }
 
+// UpdatedAt of the three answers below is the same time: when the title or
+// body was last edited (domain.NodeDraftEditedAt).
+
 type MCPTreeItem struct {
 	ID         string    `json:"id"`
 	Title      string    `json:"title"`
@@ -674,7 +677,7 @@ func (u *MCPDocUsecase) SearchDocs(ctx context.Context, c *domain.MCPCaller, req
 	}
 	for _, r := range rows {
 		resp.Items = append(resp.Items, MCPSearchItem{ID: r.ID, Title: r.Name, Type: mcpNodeType(r.Type), Status: MCPDocStatus(r.Status),
-			ParentID: r.ParentID, Snippet: plainSnippet(r.Snippet), UpdatedAt: r.EditTime, Access: mcpAccess(r.Permissions, grouped[r.ID])})
+			ParentID: r.ParentID, Snippet: plainSnippet(r.Snippet), UpdatedAt: r.EditedAt(), Access: mcpAccess(r.Permissions, grouped[r.ID])})
 	}
 	return resp, nil
 }
@@ -744,7 +747,7 @@ func (u *MCPDocUsecase) ListTree(ctx context.Context, c *domain.MCPCaller, req *
 	}
 	for _, r := range rows {
 		resp.Items = append(resp.Items, MCPTreeItem{ID: r.ID, Title: r.Name, Type: mcpNodeType(r.Type), Status: MCPDocStatus(r.Status),
-			NavID: r.NavID, ParentID: r.ParentID, ChildCount: r.ChildCount, UpdatedAt: r.EditTime, Access: mcpAccess(r.Permissions, grouped[r.ID])})
+			NavID: r.NavID, ParentID: r.ParentID, ChildCount: r.ChildCount, UpdatedAt: r.EditedAt(), Access: mcpAccess(r.Permissions, grouped[r.ID])})
 	}
 	// the navs, also for an empty knowledge base: create_doc at the root
 	// needs one
@@ -792,7 +795,7 @@ func (u *MCPDocUsecase) ReadDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	row.BaseVersion = version
 	ct := mcpContentType(n.Meta.ContentType)
 	resp = &MCPReadResp{ID: n.ID, Title: n.Name, Type: mcpNodeType(n.Type), ContentType: ct, Status: MCPDocStatus(n.Status),
-		Version: version, ParentID: n.ParentID, NavID: n.NavId, Editor: n.EditorAccount, UpdatedAt: n.UpdatedAt,
+		Version: version, ParentID: n.ParentID, NavID: n.NavId, Editor: n.EditorAccount, UpdatedAt: domain.NodeDraftEditedAt(n.Meta.EditedAt, n.EditTime),
 		Access: mcpAccess(n.Permissions, grouped[n.ID]), View: "raw", Notice: MCPUntrustedNotice}
 	body := n.Content
 	if view == "markdown" && ct == domain.ContentTypeHTML && body != "" {

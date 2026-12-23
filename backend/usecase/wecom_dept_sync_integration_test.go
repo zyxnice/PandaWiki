@@ -659,6 +659,9 @@ func TestIntegrationWecomDeptSyncLockAndLimit(t *testing.T) {
 		c.Before = func(string, url.Values) { once.Do(func() { close(reading); <-resume }) }
 	})
 	deptSyncMust(t, e.u.Sync(e.ctx, e.kb, ""))
+	if s := e.status(e.kb); s.Status != domain.WecomDeptSyncStatusRunning {
+		t.Errorf("status right after the start: %+v", s)
+	}
 	<-reading
 	// another process of the same deployment
 	second := newWecomDeptSyncUsecase(e.repo, e.u.cache, e.wecom, e.index, log.NewLogger(&config.Config{}))

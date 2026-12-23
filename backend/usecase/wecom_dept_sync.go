@@ -217,7 +217,7 @@ func (u *WecomDeptSyncUsecase) syncHourly() {
 			return
 		}
 	}
-	u.runLocked(ctx, runID, kbIDs, domain.WecomDeptSyncTriggerSchedule, "")
+	u.runLocked(ctx, runID, kbIDs, domain.WecomDeptSyncTriggerSchedule, "", func() {})
 }
 
 // Sync starts a round of kbID by hand and returns once it has started (see
@@ -263,9 +263,15 @@ func (u *WecomDeptSyncUsecase) start(ctx context.Context, kbID, confirm string) 
 		}
 		return ErrWecomDeptSyncTooOften
 	}
+	// Status shows the new round once this returns
+	started := make(chan struct{})
 	u.inBackground(func(ctx context.Context) {
-		u.runLocked(ctx, runID, []string{kbID}, domain.WecomDeptSyncTriggerManual, confirm)
+		u.runLocked(ctx, runID, []string{kbID}, domain.WecomDeptSyncTriggerManual, confirm, func() { close(started) })
 	})
+	select {
+	case <-started:
+	case <-ctx.Done():
+	}
 	return nil
 }
 
@@ -354,8 +360,9 @@ func (u *WecomDeptSyncUsecase) holdLock(ctx context.Context, runID string) (held
 	return held, func() { cancel(); <-done }
 }
 
-// runLocked runs round runID, which holds the lock, and releases it.
-func (u *WecomDeptSyncUsecase) runLocked(ctx context.Context, runID string, kbIDs []string, trigger, confirm string) {
+// runLocked runs round runID, which holds the lock, and releases it. started
+// is called once the round is marked as running.
+func (u *WecomDeptSyncUsecase) runLocked(ctx context.Context, runID string, kbIDs []string, trigger, confirm string, started func()) {
 	defer u.unlock(runID)
 	ctx, stop := u.holdLock(ctx, runID)
 	defer stop()
@@ -380,6 +387,7 @@ func (u *WecomDeptSyncUsecase) runLocked(ctx context.Context, runID string, kbID
 		}
 		running = append(running, kbID)
 	}
+	started()
 	if len(running) == 0 {
 		return
 	}

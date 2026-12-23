@@ -55,3 +55,16 @@ func (u *NodeUsecase) RestoreDraftFromRelease(ctx context.Context, req *v1.NodeD
 	}
 	return &v1.NodeDraftSnapshotRestoreResp{Version: res.Version, SnapshotID: res.SnapshotID}, nil
 }
+
+// ListNodeReleases lists the published versions of node nodeID of kbID,
+// newest first (at most domain.NodeReleaseListLimit), without bodies. The
+// handler checks the document-management permission on kbID.
+func (u *NodeUsecase) ListNodeReleases(ctx context.Context, kbID, nodeID string) ([]*domain.NodeReleaseListItem, error) {
+	return u.nodeRepo.ListNodeReleases(ctx, kbID, nodeID)
+}
+
+// GetNodeRelease returns one published version of node nodeID of kbID with
+// its body.
+func (u *NodeUsecase) GetNodeRelease(ctx context.Context, kbID, nodeID, id string) (*domain.NodeReleaseDetail, error) {
+	return u.nodeRepo.GetNodeRelease(ctx, kbID, nodeID, id)
+}

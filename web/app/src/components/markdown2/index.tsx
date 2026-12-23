@@ -1,7 +1,7 @@
 'use client';
 
 import { useSmartScroll } from '@/hooks';
-import { copyText } from '@/utils';
+import { useCopyProtection } from '@/hooks/useCopyProtection';
 import { getImagePath } from '@/utils/getImagePath';
 import { Box, Dialog, useTheme } from '@mui/material';
 import mk from '@vscode/markdown-it-katex';
@@ -88,6 +88,13 @@ const MarkDown2: React.FC<MarkDown2Props> = ({
   const mermaidSuccessIdRef = useRef<Map<number, string>>(new Map());
   const imageRenderCacheRef = useRef<Map<number, string>>(new Map()); // 图片渲染缓存（HTML）
   const imageBlobCacheRef = useRef<Map<string, string>>(new Map()); // 图片 blob URL 缓存
+
+  // 点击代码复制遵守知识库的复制设置（禁止复制时不复制，追加来源时带上页面地址）
+  const { copy } = useCopyProtection();
+  const copyRef = useRef(copy);
+  useEffect(() => {
+    copyRef.current = copy;
+  }, [copy]);
 
   // 使用智能滚动 hook
   const { scrollToBottom } = useSmartScroll({
@@ -462,7 +469,7 @@ const MarkDown2: React.FC<MarkDown2Props> = ({
         const codeElement = preElement.querySelector('code');
         if (codeElement) {
           const code = codeElement.textContent || '';
-          copyText(code.replace(/\n$/, ''));
+          copyRef.current(code.replace(/\n$/, ''));
         }
         return;
       }
@@ -470,7 +477,7 @@ const MarkDown2: React.FC<MarkDown2Props> = ({
       // 检查是否点击了行内代码
       if (target.tagName === 'CODE' && !target.closest('pre')) {
         const code = target.textContent || '';
-        copyText(code);
+        copyRef.current(code);
       }
     };
 
@@ -576,7 +583,8 @@ const MarkDown2: React.FC<MarkDown2Props> = ({
         className={`markdown-body ${themeMode === 'dark' ? 'md-dark' : ''}`}
         sx={componentStyles}
       >
-        <div ref={containerRef} />
+        {/* AI 回答正文：受知识库“限制复制”设置保护 */}
+        <div ref={containerRef} data-copy-protected='' />
       </Box>
     </>
   );

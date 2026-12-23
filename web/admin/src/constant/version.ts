@@ -291,6 +291,11 @@ export const FEATURE_STATUS_LABELS: Record<FeatureStatus, string> = {
 export const IMPLEMENTED_FEATURES: ReadonlyArray<
   keyof VersionInfo['features'] | ForkFeature
 > = [
+  // 文档历史版本：已发布版本的列表、查看、对比和还原到草稿
+  'docVersionHistory',
+  // 前台页面水印、限制复制（只作用于正文和 AI 回答）
+  'pageWatermark',
+  'contentNoCopy',
   // 知识库成员的三档权限：完全控制、文档管理、数据运营
   'adminPermissionControl',
   // 我的 MCP 密钥（后端总开关 MCP_ENABLED 关闭时入口仍会隐藏）

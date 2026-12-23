@@ -132,11 +132,12 @@ func (h *NodeHandler) RestoreDraftSnapshot(c echo.Context) error {
 // RestoreDraftFromRelease
 //
 //	@Summary		Restore a published version into the draft
-//	@Description	Copies the title, body and content type of a published version of the
-//	@Description	document (node release) into its draft, like a draft snapshot restore:
-//	@Description	nothing is published, the current draft is kept as a snapshot first, and
-//	@Description	the restore is refused with code 40009 (data=v1.NodeDraftConflictResp)
-//	@Description	when the draft is no longer base_version.
+//	@Description	Copies the title, body, content type, emoji and summary of a published
+//	@Description	version of the document (node release) into its draft, like a draft
+//	@Description	snapshot restore: nothing is published, position, nav and permissions
+//	@Description	stay, the current draft is kept as a snapshot first, and the restore is
+//	@Description	refused with code 40009 (data=v1.NodeDraftConflictResp) when the draft is
+//	@Description	no longer base_version.
 //	@Tags			node
 //	@Accept			json
 //	@Produce		json

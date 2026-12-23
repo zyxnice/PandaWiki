@@ -1,4 +1,6 @@
+import CopyProtection from '@/components/copyProtection';
 import ErrorComponent from '@/components/error';
+import WaterMarkProvider from '@/components/watermark/WaterMarkProvider';
 import StoreProvider from '@/provider';
 import { ThemeStoreProvider } from '@/provider/themeStore';
 import { getShareV1AppWebInfo } from '@/request/ShareApp';
@@ -11,6 +13,7 @@ import localFont from 'next/font/local';
 import { headers, cookies } from 'next/headers';
 import { getSelectorsByUserAgent } from 'react-device-detect';
 import { getBasePath, getImagePath } from '@/utils';
+import { basePathScript } from '@/utils/basePathScript';
 import { resolveSourceCodeUrl } from '@/utils/sourceCodeUrl';
 import './globals.css';
 
@@ -102,7 +105,7 @@ const Layout = async ({
       <Script
         id='base-path'
         dangerouslySetInnerHTML={{
-          __html: `window._BASE_PATH_ = '${basePath}';`,
+          __html: basePathScript(basePath),
         }}
       />
       <body
@@ -126,6 +129,8 @@ const Layout = async ({
               >
                 {error ? <ErrorComponent error={error} /> : children}
               </Box>
+              <WaterMarkProvider />
+              <CopyProtection />
             </StoreProvider>
           </ThemeStoreProvider>
         </AppRouterCacheProvider>

@@ -66,6 +66,13 @@ func NewNodeHandler(
 	group.GET("/permission", h.NodePermission)
 	group.PATCH("/permission/edit", h.NodePermissionEdit)
 
+	// release history: the paths the admin console's request client already
+	// uses (implemented here, not by the closed-source pro module); restoring
+	// a version is POST /api/v1/node/draft/release/restore
+	release := echo.Group("/api/pro/v1/node/release", h.auth.Authorize, h.auth.ValidateKBUserPerm(consts.UserKBPermissionDocManage))
+	release.GET("/list", h.ListNodeReleases)
+	release.GET("/detail", h.GetNodeRelease)
+
 	return h
 }
 

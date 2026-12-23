@@ -15,6 +15,119 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/api/pro/v1/node/release/detail": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "One published version of a document with its body. The version must\nbelong to node_id in kb_id.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "node"
+                ],
+                "summary": "Get a published version of a document",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ID: the version (an id of the list)",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "NodeID: the document the version must belong to",
+                        "name": "node_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.NodeReleaseDetail"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/node/release/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "Published versions of a document, newest first (at most 200), without\nbodies, with the knowledge base release that first contained each. Only\nfor document managers of the knowledge base; never shown to visitors.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "node"
+                ],
+                "summary": "List the published versions of a document",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "node_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/domain.NodeReleaseListItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/app": {
             "put": {
                 "security": [
@@ -2577,7 +2690,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "Copies the title, body and content type of a published version of the\ndocument (node release) into its draft, like a draft snapshot restore:\nnothing is published, the current draft is kept as a snapshot first, and\nthe restore is refused with code 40009 (data=v1.NodeDraftConflictResp)\nwhen the draft is no longer base_version.",
+                "description": "Copies the title, body, content type, emoji and summary of a published\nversion of the document (node release) into its draft, like a draft\nsnapshot restore: nothing is published, position, nav and permissions\nstay, the current draft is kept as a snapshot first, and the restore is\nrefused with code 40009 (data=v1.NodeDraftConflictResp) when the draft is\nno longer base_version.",
                 "consumes": [
                     "application/json"
                 ],
@@ -8338,6 +8451,117 @@ const docTemplate = `{
                             "$ref": "#/definitions/consts.NodeAccessPerm"
                         }
                     ]
+                }
+            }
+        },
+        "domain.NodeReleaseDetail": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "creator_account": {
+                    "type": "string"
+                },
+                "creator_id": {
+                    "description": "CreatorID, CreatorAccount: who created the document (\"\" as above)",
+                    "type": "string"
+                },
+                "editor_account": {
+                    "type": "string"
+                },
+                "editor_id": {
+                    "description": "EditorID, EditorAccount: last editor of the draft that was published;\nthe account is \"\" when unknown or the account no longer exists",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID: the version (node_releases.id); pass it to the detail and restore",
+                    "type": "string"
+                },
+                "meta": {
+                    "$ref": "#/definitions/domain.NodeMeta"
+                },
+                "name": {
+                    "description": "Name, Meta: title, and emoji / summary / content type, as published",
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "publisher_account": {
+                    "type": "string"
+                },
+                "publisher_id": {
+                    "description": "PublisherID, PublisherAccount: who published it (\"\" as above)",
+                    "type": "string"
+                },
+                "release_id": {
+                    "description": "ReleaseID, ReleaseName, ReleaseMessage: the knowledge base release\nthat first contained this version (kb_releases id, tag, message); all\n\"\" when no release recorded it",
+                    "type": "string"
+                },
+                "release_message": {
+                    "type": "string"
+                },
+                "release_name": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt: when this version was published (node_releases.updated_at,\nwhich also orders the versions; it is never changed afterwards)",
+                    "type": "string"
+                }
+            }
+        },
+        "domain.NodeReleaseListItem": {
+            "type": "object",
+            "properties": {
+                "creator_account": {
+                    "type": "string"
+                },
+                "creator_id": {
+                    "description": "CreatorID, CreatorAccount: who created the document (\"\" as above)",
+                    "type": "string"
+                },
+                "editor_account": {
+                    "type": "string"
+                },
+                "editor_id": {
+                    "description": "EditorID, EditorAccount: last editor of the draft that was published;\nthe account is \"\" when unknown or the account no longer exists",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID: the version (node_releases.id); pass it to the detail and restore",
+                    "type": "string"
+                },
+                "meta": {
+                    "$ref": "#/definitions/domain.NodeMeta"
+                },
+                "name": {
+                    "description": "Name, Meta: title, and emoji / summary / content type, as published",
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "publisher_account": {
+                    "type": "string"
+                },
+                "publisher_id": {
+                    "description": "PublisherID, PublisherAccount: who published it (\"\" as above)",
+                    "type": "string"
+                },
+                "release_id": {
+                    "description": "ReleaseID, ReleaseName, ReleaseMessage: the knowledge base release\nthat first contained this version (kb_releases id, tag, message); all\n\"\" when no release recorded it",
+                    "type": "string"
+                },
+                "release_message": {
+                    "type": "string"
+                },
+                "release_name": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt: when this version was published (node_releases.updated_at,\nwhich also orders the versions; it is never changed afterwards)",
+                    "type": "string"
                 }
             }
         },

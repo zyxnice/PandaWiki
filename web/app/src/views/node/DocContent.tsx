@@ -6,14 +6,15 @@ import CommentInput, {
 } from '@/components/commentInput';
 import { DocWidth } from '@/constant';
 import { useBasePath } from '@/hooks';
+import { useCopyProtection } from '@/hooks/useCopyProtection';
 import { getDocContentSx } from '@/utils/getDocContentSx';
 import { useStore } from '@/provider';
 import {
   getShareV1CommentList,
   postShareV1Comment,
 } from '@/request/ShareComment';
-import { ConstsCopySetting, V1ShareNodeDetailResp } from '@/request/types';
-import { copyText, findAdjacentDocuments } from '@/utils';
+import { V1ShareNodeDetailResp } from '@/request/types';
+import { findAdjacentDocuments } from '@/utils';
 import { Editor, UseTiptapReturn } from '@ctzhian/tiptap';
 import { message } from '@ctzhian/ui';
 import { Box, alpha } from '@mui/material';
@@ -45,6 +46,8 @@ const DocContent = ({
   characterCount?: number;
 }) => {
   const { mobile = false, authInfo, kbDetail, catalogWidth, tree } = useStore();
+  // “复制 MarkDown”按钮遵守复制设置（追加来源时带页面地址）
+  const copyProtection = useCopyProtection();
   const basePath = useBasePath();
   const params = useParams() || {};
   const [commentLoading, setCommentLoading] = useState(false);
@@ -135,13 +138,7 @@ const DocContent = ({
   if (!editorRef || !info) return null;
 
   const onCopyDocMd = () => {
-    let context = editorRef.getMarkdown() || '';
-    if (
-      kbDetail?.settings?.copy_setting === ConstsCopySetting.CopySettingAppend
-    ) {
-      context += `\n\n-----------------------------------------\n内容来自 ${typeof window !== 'undefined' ? window.location.href : ''}`;
-    }
-    copyText(context);
+    copyProtection.copy(editorRef.getMarkdown() || '');
   };
 
   return (
@@ -171,6 +168,7 @@ const DocContent = ({
 
       {info?.meta?.summary && (
         <Box
+          data-copy-protected=''
           sx={{
             mb: 6,
             border: '1px solid',
@@ -192,6 +190,7 @@ const DocContent = ({
 
       <Box
         className='editor-container'
+        data-copy-protected=''
         sx={{
           mt: 6,
           '.tiptap.ProseMirror': {

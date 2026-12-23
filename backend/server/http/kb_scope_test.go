@@ -107,6 +107,8 @@ var kbRoutes = map[string]kbRoute{
 	"GET /api/v1/node/draft/snapshot/detail":     {req: func() any { return &nodev1.NodeDraftSnapshotDetailReq{} }},
 	"POST /api/v1/node/draft/snapshot/restore":   {req: func() any { return &nodev1.NodeDraftSnapshotRestoreReq{} }},
 	"POST /api/v1/node/draft/release/restore":    {req: func() any { return &nodev1.NodeDraftReleaseRestoreReq{} }},
+	"GET /api/pro/v1/node/release/list":          {req: func() any { return &nodev1.NodeReleaseListReq{} }},
+	"GET /api/pro/v1/node/release/detail":        {req: func() any { return &nodev1.NodeReleaseDetailReq{} }},
 	"POST /api/v1/node/summary":                  {req: func() any { return &domain.NodeSummaryReq{} }},
 	"POST /api/v1/node/summary/stream":           {req: func() any { return &domain.NodeSummaryReq{} }},
 	"POST /api/v1/node/action":                   {req: func() any { return &domain.NodeActionReq{} }},
@@ -240,7 +242,9 @@ func TestKBRouteTable(t *testing.T) {
 	registerV1(e, recordingAuth{})
 	checked := map[string]string{}
 	for _, rt := range e.Routes() {
-		if !strings.HasPrefix(rt.Path, "/api/v1/") || rt.Method == echo.RouteNotFound {
+		// /api/pro/v1: paths of the admin console's pro client implemented here
+		console := strings.HasPrefix(rt.Path, "/api/v1/") || strings.HasPrefix(rt.Path, "/api/pro/v1/")
+		if !console || rt.Method == echo.RouteNotFound {
 			continue
 		}
 		rec := httptest.NewRecorder()

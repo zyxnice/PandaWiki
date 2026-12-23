@@ -129,6 +129,14 @@ func (u *AppUsecase) validateAppSettings(ctx context.Context, current *domain.Ap
 	// the app handed to UpdateApp
 	app := *current
 	limitation := domain.GetBaseEditionLimitation(ctx)
+	// only known values may be stored (a value already stored is accepted
+	// back unchanged, so other settings can still be saved)
+	if req.Settings.WatermarkSetting != app.Settings.WatermarkSetting && !req.Settings.WatermarkSetting.Valid() {
+		return fmt.Errorf("%w: watermark_setting %q", domain.ErrInvalidAppSetting, req.Settings.WatermarkSetting)
+	}
+	if req.Settings.CopySetting != app.Settings.CopySetting && !req.Settings.CopySetting.Valid() {
+		return fmt.Errorf("%w: copy_setting %q", domain.ErrInvalidAppSetting, req.Settings.CopySetting)
+	}
 	if !limitation.AllowCopyProtection && app.Settings.CopySetting != req.Settings.CopySetting {
 		return domain.ErrPermissionDenied
 	}

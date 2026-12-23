@@ -1,10 +1,6 @@
 'use client';
 import Emoji from '@/components/emoji';
 import { useBasePath } from '@/hooks/useBasePath';
-import {
-  postShareV1CommonFileUpload,
-  postShareV1CommonFileUploadUrl,
-} from '@/request';
 import { V1NodeDetailResp } from '@/request/types';
 import {
   Editor,
@@ -63,57 +59,6 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
     });
   };
 
-  const handleUpload = async (
-    file: File,
-    onProgress?: (progress: { progress: number }) => void,
-    _abortSignal?: AbortSignal,
-  ) => {
-    let token = '';
-    try {
-      const Cap = (await import('@cap.js/widget')).default;
-      const cap = new Cap({
-        apiEndpoint: `${baseUrl}/share/v1/captcha/`,
-      });
-      const solution = await cap.solve();
-      token = solution.token;
-      onProgress?.({ progress: 0 });
-      const { key } = await postShareV1CommonFileUpload({
-        file,
-        captcha_token: token,
-      });
-      onProgress?.({ progress: 1 });
-      return Promise.resolve('/static-file/' + key);
-    } catch (error) {
-      message.error('验证失败');
-      return Promise.reject(error);
-    }
-  };
-
-  const handleUploadByImgUrl = async (
-    url: string,
-    abortSignal?: AbortSignal,
-  ) => {
-    let token = '';
-    try {
-      const Cap = (await import('@cap.js/widget')).default;
-      const cap = new Cap({
-        apiEndpoint: `${baseUrl}/share/v1/captcha/`,
-      });
-      const solution = await cap.solve();
-      token = solution.token;
-      const { key } = await postShareV1CommonFileUploadUrl(
-        { url, captcha_token: token },
-        {
-          signal: abortSignal,
-        },
-      );
-      return Promise.resolve('/static-file/' + key);
-    } catch (error) {
-      message.error('验证失败');
-      return Promise.reject(error);
-    }
-  };
-
   const handleTocUpdate = (toc: TocList) => {
     setHeadings(toc);
   };
@@ -142,8 +87,6 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
       );
     },
     onError: handleError,
-    onUpload: handleUpload,
-    onUploadImgUrl: handleUploadByImgUrl,
     onUpdate: handleUpdate,
     onTocUpdate: handleTocUpdate,
   });
@@ -348,6 +291,9 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
               浏览量 {nodeDetail?.pv}
             </Stack>
           </Stack>
+          <Box sx={{ mb: 2, fontSize: 12, color: 'text.tertiary' }}>
+            暂不支持新增图片、附件、音视频和内嵌页面，只能保留原文里已有的。
+          </Box>
           {editorRef.editor && (
             <Box sx={{ ...(fixedToc && { display: 'flex' }) }}>
               {isMarkdown ? (
@@ -355,7 +301,6 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
                   ref={markdownEditorRef}
                   editor={editorRef.editor}
                   value={nodeDetail?.content || defaultDetail?.content || ''}
-                  onUpload={handleUpload}
                   placeholder='请输入文档内容'
                   onAceChange={value => {
                     updateDetail({
@@ -407,8 +352,9 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
 
       <ConfirmModal
         open={confirmModalOpen}
+        isNew={!id}
         onCancel={() => setConfirmModalOpen(false)}
-        onOk={async (reason: string, token: string) => {
+        onOk={async (reason, token, parentId) => {
           if (editorRef) {
             let value = nodeDetail?.content || '';
             if (!isMarkdown) {
@@ -417,7 +363,13 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
                 content: value,
               });
             }
-            await onSave(value, reason, token, isMarkdown ? 'md' : 'html');
+            await onSave(
+              value,
+              reason,
+              token,
+              isMarkdown ? 'md' : 'html',
+              parentId,
+            );
             setConfirmModalOpen(false);
           }
         }}

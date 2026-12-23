@@ -1,14 +1,31 @@
 'use effect';
 import { useBasePath } from '@/hooks';
+import { getShareV1NodeList } from '@/request/ShareNode';
+import {
+  CONTRIBUTE_REASON_MAX,
+  contributeFolders,
+  type ContributeFolder,
+} from '@/utils/contribute';
+import { parseNodeListResponse } from '@/utils/tree';
 import { Modal, message } from '@ctzhian/ui';
-import { Box, FormLabel, TextField, Typography, styled } from '@mui/material';
+import {
+  Autocomplete,
+  Box,
+  FormLabel,
+  TextField,
+  Typography,
+  styled,
+} from '@mui/material';
 import { IconCorrection } from '@panda-wiki/icons';
 import { useEffect, useState } from 'react';
 
 interface ConfirmModalProps {
   open: boolean;
+  /** 新增文档，可以选目录 */
+  isNew: boolean;
   onCancel: () => void;
-  onOk: (reason: string, token: string) => Promise<void>;
+  /** 失败时 reject，弹窗保持打开 */
+  onOk: (reason: string, token: string, parentId?: string) => Promise<void>;
 }
 
 const StyledInfoBox = styled(Box)(({ theme }) => ({
@@ -60,21 +77,32 @@ export const StyledFormLabel = styled(FormLabel)(({ theme }) => ({
   },
 }));
 
-const ConfirmModal = ({ open, onCancel, onOk }: ConfirmModalProps) => {
+const ConfirmModal = ({ open, isNew, onCancel, onOk }: ConfirmModalProps) => {
   const basePath = useBasePath();
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [folders, setFolders] = useState<ContributeFolder[]>([]);
+  const [foldersFailed, setFoldersFailed] = useState(false);
+  const [folder, setFolder] = useState<ContributeFolder | null>(null);
 
   useEffect(() => {
     setReason('');
     setReasonError(false);
   }, [open]);
 
-  const handleOk = async () => {
-    if (!reason) {
-      setReasonError(true);
-      return;
-    }
+  useEffect(() => {
+    if (!open || !isNew) return;
+    getShareV1NodeList({ isAlert: false })
+      .then(res => {
+        const { navList, navDataMap } = parseNodeListResponse(res);
+        setFolders(contributeFolders(navList, navDataMap));
+        setFoldersFailed(false);
+      })
+      .catch(() => setFoldersFailed(true));
+  }, [open, isNew]);
+
+  const submit = async () => {
     let token = '';
     const Cap = (await import(`@cap.js/widget`)).default;
     const cap = new Cap({
@@ -87,7 +115,24 @@ const ConfirmModal = ({ open, onCancel, onOk }: ConfirmModalProps) => {
       message.error('验证失败');
       return;
     }
-    return onOk(reason, token);
+    try {
+      await onOk(reason.trim(), token, folder?.id);
+    } catch {
+      // 请求封装已提示原因；弹窗不关，内容和说明都保留
+    }
+  };
+
+  const handleOk = async () => {
+    if (!reason.trim()) {
+      setReasonError(true);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await submit();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -96,6 +141,7 @@ const ConfirmModal = ({ open, onCancel, onOk }: ConfirmModalProps) => {
       onCancel={onCancel}
       title='确认提交'
       okText='提交'
+      okButtonProps={{ loading: submitting }}
       onOk={handleOk}
     >
       <StyledInfoBox>
@@ -105,10 +151,34 @@ const ConfirmModal = ({ open, onCancel, onOk }: ConfirmModalProps) => {
         <StyledContentBox>
           <Typography className='title'>文档贡献流程</Typography>
           <Typography className='description'>
-            文档提交后将进入审核流程，你提交的内容在审核通过后会立即在前台展示，感谢你的贡献。
+            提交后进入审核，审核通过并由管理员发布后才会在前台展示，感谢你的贡献。
           </Typography>
         </StyledContentBox>
       </StyledInfoBox>
+
+      {isNew && (
+        <Box sx={{ mb: 2 }}>
+          <StyledFormLabel>所在目录</StyledFormLabel>
+          <Autocomplete
+            size='small'
+            options={folders}
+            value={folder}
+            onChange={(_, value) => setFolder(value)}
+            getOptionKey={option => option.id}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+            noOptionsText='没有可选的目录'
+            renderInput={params => (
+              <TextField
+                {...params}
+                placeholder='不选则由审核人决定'
+                helperText={
+                  foldersFailed ? '目录加载失败，可以不选，由审核人决定' : ''
+                }
+              />
+            )}
+          />
+        </Box>
+      )}
 
       <StyledFormLabel required>更新说明</StyledFormLabel>
       <TextField
@@ -120,6 +190,7 @@ const ConfirmModal = ({ open, onCancel, onOk }: ConfirmModalProps) => {
         helperText={reasonError ? '请输入更新说明' : ''}
         error={reasonError}
         onChange={e => setReason(e.target.value)}
+        slotProps={{ htmlInput: { maxLength: CONTRIBUTE_REASON_MAX } }}
         sx={{
           '& .MuiOutlinedInput-root': {
             borderRadius: 2,

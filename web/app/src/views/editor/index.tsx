@@ -1,8 +1,9 @@
 'use client';
-import { postShareProV1ContributeSubmit } from '@/request/pro/ShareContribute';
+import { useStore } from '@/provider';
+import { postContributeSubmit } from '@/request/contribute';
 import { V1NodeDetailResp } from '@/request/types';
 import { message } from '@ctzhian/ui';
-import { Box, Stack, useMediaQuery } from '@mui/material';
+import { Box, Stack, Typography, useMediaQuery } from '@mui/material';
 import { useParams } from 'next/navigation';
 import { createContext, useContext, useEffect, useState } from 'react';
 import Edit from './edit';
@@ -12,12 +13,14 @@ export interface WrapContext {
   setCatalogOpen: (open: boolean) => void;
   nodeDetail: V1NodeDetailResp | null;
   setNodeDetail: (detail: V1NodeDetailResp) => void;
+  /** 提交审核；失败时 reject，编辑内容保留 */
   onSave: (
     content: string,
     reason: string,
     token: string,
     contentType?: 'html' | 'md',
-  ) => void;
+    parentId?: string,
+  ) => Promise<void>;
   saveLoading: boolean;
 }
 
@@ -33,6 +36,7 @@ export const useWrapContext = () => {
 
 const DocEditor = () => {
   const { id } = useParams();
+  const { kbDetail } = useStore();
   const isWideScreen = useMediaQuery('(min-width:1400px)');
   const [saveLoading, setSaveLoading] = useState(false);
   const [nodeDetail, setNodeDetail] = useState<V1NodeDetailResp | null>(
@@ -50,10 +54,14 @@ const DocEditor = () => {
     reason: string,
     token: string,
     contentType?: 'html' | 'md',
+    parentId?: string,
   ) => {
     setSaveLoading(true);
-    return postShareProV1ContributeSubmit({
+    const submitted = postContributeSubmit({
       node_id: id ? id[0] : undefined,
+      // 详情返回的 id 是所读版本的 id，审核时用它判断原文是否改过
+      base_release_id: id ? nodeDetail?.id : undefined,
+      parent_id: id ? undefined : parentId,
       name: nodeDetail!.name,
       content,
       type: id ? 'edit' : 'add',
@@ -61,8 +69,10 @@ const DocEditor = () => {
       emoji: nodeDetail?.meta?.emoji,
       captcha_token: token,
       content_type: contentType || 'html',
-    }).then(() => {
-      message.success('保存成功, 即将关闭页面');
+    });
+    submitted.catch(() => setSaveLoading(false));
+    return submitted.then(() => {
+      message.success('提交成功，等待审核，即将关闭页面');
       setTimeout(() => {
         setSaveLoading(false);
         try {
@@ -95,6 +105,20 @@ const DocEditor = () => {
   useEffect(() => {
     setCatalogOpen(isWideScreen);
   }, [isWideScreen]);
+
+  if (!kbDetail?.settings?.contribute_settings?.is_enable) {
+    return (
+      <Stack
+        alignItems='center'
+        justifyContent='center'
+        sx={{ height: '100vh', bgcolor: 'background.default' }}
+      >
+        <Typography sx={{ color: 'text.secondary' }}>
+          没有开启文档贡献
+        </Typography>
+      </Stack>
+    );
+  }
 
   return (
     <Stack

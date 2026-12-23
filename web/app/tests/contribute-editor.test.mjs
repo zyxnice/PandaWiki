@@ -1,8 +1,9 @@
 // Run with: node --test tests/contribute-editor.test.mjs (needs Chrome or
 // Chromium; CHROME_BIN picks one).
 // The contribution editor in a real browser (tests/pages/contribute-editor.tsx):
-// it offers nothing that needs an upload or a foreign page, a login that ran
-// out never costs the reader the text, and folders cannot be edited.
+// it offers nothing that needs an upload or a foreign page, Markdown is
+// submitted as it was written, a login that ran out never costs the reader
+// the text, and folders cannot be edited.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -58,6 +59,23 @@ test(
       assert.doesNotMatch(insert, UNSUPPORTED);
       assert.match(tools, /加粗[^]*链接/);
       assert.doesNotMatch(tools, UNSUPPORTED);
+    });
+
+    await t.test('Markdown is submitted as written, by button and keys', () => {
+      const w = seen.written;
+      assert.equal(w.keys.sent, w.text);
+      assert.equal(w.button.sent, w.text);
+      assert.equal(w.untouched.sent, w.original);
+      for (const it of [w.keys, w.button]) assert.equal(it.kept, w.text);
+      // also what the preview cannot show
+      assert.notEqual(w.unreadableKeys.preview, '', 'the preview failed');
+      assert.equal(w.unreadableKeys.sent, w.unreadable);
+      assert.equal(w.unreadableKeys.kept, w.unreadable);
+      // cleared means empty, not the original again
+      assert.equal(w.cleared.asked, false);
+      assert.equal(w.cleared.kept, '');
+      assert.match(w.cleared.page, /请先输入文档内容/);
+      assert.match(w.html.sent, /^<p[^>]*>(?:改过原文|原文改过)<\/p>$/);
     });
 
     await t.test('a login that ran out keeps the text', () => {

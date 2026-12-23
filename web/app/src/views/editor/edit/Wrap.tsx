@@ -139,23 +139,23 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
     [nodeDetail],
   );
 
-  const handleGlobalSave = useCallback(
-    (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key === 's') {
-        event.preventDefault();
-        if (editorRef && editorRef.editor) {
-          const value = editorRef.getContent();
-          updateDetail({
-            content: value,
-          });
-          if (checkRequiredFields(value)) {
-            setConfirmModalOpen(true);
-          }
-        }
-      }
-    },
-    [editorRef, checkRequiredFields],
-  );
+  // 要提交的正文。Markdown 用输入框里的原文：从预览重新导出会改掉原来的
+  // 写法，预览解析失败时导出的还是上一次能解析的内容
+  const currentContent = () =>
+    isMarkdown ? nodeDetail?.content || '' : editorRef.getContent();
+
+  // “保存”按钮和 Ctrl/⌘+S 共用
+  const handleSave = () => {
+    const content = currentContent();
+    if (!isMarkdown) {
+      updateDetail({
+        content,
+      });
+    }
+    if (checkRequiredFields(content)) {
+      setConfirmModalOpen(true);
+    }
+  };
 
   // 编辑器自带的快捷键 Ctrl/⌘+2～5 插入图片、视频、音频、附件的上传框，这里不能用
   const refuseUploadKeys = (event: ReactKeyboardEvent) => {
@@ -172,11 +172,17 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
   };
 
   useEffect(() => {
+    const handleGlobalSave = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 's') {
+        event.preventDefault();
+        if (isMarkdown || editorRef.editor) handleSave();
+      }
+    };
     document.addEventListener('keydown', handleGlobalSave);
     return () => {
       document.removeEventListener('keydown', handleGlobalSave);
     };
-  }, [handleGlobalSave]);
+  });
 
   useEffect(() => {
     return () => {
@@ -197,21 +203,7 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
           transition: 'left 0.3s ease-in-out',
         }}
       >
-        <Header
-          detail={nodeDetail!}
-          handleSave={async () => {
-            let content = nodeDetail?.content || '';
-            if (!isMarkdown) {
-              content = editorRef.getContent();
-              updateDetail({
-                content: content,
-              });
-            }
-            if (checkRequiredFields(content)) {
-              setConfirmModalOpen(true);
-            }
-          }}
-        />
+        <Header detail={nodeDetail!} handleSave={handleSave} />
         {!isMarkdown && <Toolbar editorRef={editorRef} />}
       </Box>
       <Box
@@ -332,7 +324,8 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
                 <EditorMarkdown
                   ref={markdownEditorRef}
                   editor={editorRef.editor}
-                  value={nodeDetail?.content || defaultDetail?.content || ''}
+                  // 清空后就是空的，不能又显示原文
+                  value={nodeDetail?.content ?? defaultDetail?.content ?? ''}
                   placeholder='请输入文档内容'
                   onAceChange={value => {
                     updateDetail({
@@ -398,9 +391,8 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
         onCancel={() => setConfirmModalOpen(false)}
         onOk={async (reason, token, parentId) => {
           if (editorRef) {
-            let value = nodeDetail?.content || '';
+            const value = currentContent();
             if (!isMarkdown) {
-              value = editorRef.getContent();
               updateDetail({
                 content: value,
               });

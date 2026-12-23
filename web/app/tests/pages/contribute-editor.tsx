@@ -34,9 +34,11 @@ const until = async (what: string, done: () => unknown) => {
 type Reply = { status?: number; body: unknown };
 let replies: Record<string, Reply> = {};
 let requests: string[] = [];
-window.fetch = async input => {
+let submitted: { content?: string; content_type?: string } = {};
+window.fetch = async (input, init) => {
   const url = String(input);
   requests.push(url);
+  if (url.includes('submit')) submitted = JSON.parse(String(init?.body));
   const reply = Object.entries(replies).find(([path]) => url.includes(path));
   if (!reply) throw new Error(`no reply for ${url}`);
   const { status = 200, body } = reply[1];
@@ -81,6 +83,20 @@ const type = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
   el.dispatchEvent(new Event('input', { bubbles: true }));
 };
+const typeReason = () =>
+  type(
+    document.querySelector<HTMLTextAreaElement>(
+      'textarea[placeholder^="请输入更新说明"]',
+    )!,
+    '说明',
+  );
+/** the text box Markdown is written in */
+const ace = () =>
+  document.querySelector<
+    HTMLElement & {
+      env: { editor: { getValue(): string; setValue(v: string): void } };
+    }
+  >('.ace_editor')?.env.editor;
 const typeInEditor = (text: string) => {
   const el = editorText()!;
   el.focus();
@@ -221,12 +237,7 @@ const submit = async (reply: Reply) => {
   if (reply.status === 401) replies['/share/v1/node/list'] = reply;
   click(labelled('保存').find(el => el.tagName === 'BUTTON')!);
   await until('dialog', dialog);
-  type(
-    document.querySelector<HTMLTextAreaElement>(
-      'textarea[placeholder^="请输入更新说明"]',
-    )!,
-    '说明',
-  );
+  typeReason();
   await wait(200);
   replies['/share/pro/v1/contribute/submit'] = reply;
   click(labelled('提交').find(el => el.tagName === 'BUTTON')!);
@@ -236,6 +247,83 @@ const submit = async (reply: Reply) => {
     page: document.body.innerText,
     content: editorText()?.innerText,
     dialog: !!dialog(),
+  };
+  await stop();
+  return report;
+};
+
+/**
+ * changes an existing document, saves it with the button or with the keys
+ * and submits it; reports what the reader saw and what was sent
+ */
+const change = async (
+  type: 'md' | 'html',
+  original: string,
+  edit: () => void,
+  save: 'button' | 'keys',
+) => {
+  const stop = await start(
+    {
+      '/share/v1/node/detail': {
+        body: {
+          code: 0,
+          success: true,
+          data: {
+            id: 'r1',
+            name: '文档',
+            type: 2,
+            content: original,
+            meta: { content_type: type },
+          },
+        },
+      },
+      '/share/pro/v1/contribute/submit': {
+        body: { code: -1, message: '先不关闭页面' },
+      },
+    },
+    'n1',
+  );
+  submitted = {};
+  let preview = '';
+  const failed = (e: ErrorEvent) => {
+    preview = e.message;
+    e.preventDefault();
+  };
+  window.addEventListener('error', failed);
+  await until('editor', () =>
+    type === 'md' ? ace() : editorText()?.isContentEditable,
+  );
+  await wait(300);
+  edit();
+  await wait(300);
+  if (save === 'button') {
+    click(labelled('保存').find(el => el.tagName === 'BUTTON')!);
+  } else {
+    (document.activeElement || document.body).dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 's',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
+  await wait(300);
+  const asked = !!dialog();
+  if (asked) {
+    typeReason();
+    await wait(200);
+    click(labelled('提交').find(el => el.tagName === 'BUTTON')!);
+    await until('request', () => requests.some(r => r.includes('submit')));
+    await wait(300);
+  }
+  window.removeEventListener('error', failed);
+  const report = {
+    preview,
+    asked,
+    sent: submitted.content,
+    kept: type === 'md' ? ace()?.getValue() : editorText()?.innerText,
+    page: document.body.innerText,
   };
   await stop();
   return report;
@@ -270,7 +358,30 @@ const buttons = async (nodeType: number) => {
   return edit;
 };
 
+// written in ways an export from the preview would change
+const ORIGINAL = '标题\n===\n\n* 甲\n* 乙\n';
+const WRITTEN = ORIGINAL + '\n__粗__ 和 *斜*  \n\n\n+ 丙\n';
+// the preview cannot read this at all (a formula right after a list marker)
+const UNREADABLE = WRITTEN + '\n1. $$\n   x\n   $$\n';
+const write = (text: string) => () => ace()!.setValue(text);
+
 (window as unknown as { result: unknown }).result = (async () => ({
+  written: {
+    original: ORIGINAL,
+    text: WRITTEN,
+    unreadable: UNREADABLE,
+    keys: await change('md', ORIGINAL, write(WRITTEN), 'keys'),
+    button: await change('md', ORIGINAL, write(WRITTEN), 'button'),
+    unreadableKeys: await change('md', ORIGINAL, write(UNREADABLE), 'keys'),
+    untouched: await change('md', ORIGINAL, () => {}, 'keys'),
+    cleared: await change('md', ORIGINAL, write(''), 'keys'),
+    html: await change(
+      'html',
+      '<p>原文</p>',
+      () => typeInEditor('改过'),
+      'keys',
+    ),
+  },
   menus: await menus(),
   markdown: await markdown(),
   expired: await submit({

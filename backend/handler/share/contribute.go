@@ -51,7 +51,7 @@ func NewShareContributeHandler(e *echo.Echo, baseHandler *handler.BaseHandler, l
 //	@Description	知识库需开启“文档贡献”；每次提交都要验证码，每人每分钟最多 10 次。
 //	@Description	修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。
 //	@Description	新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。
-//	@Description	图片、附件、音视频、内嵌页面和站内文件只能使用原文里已有的。
+//	@Description	图片、附件、音视频、内嵌页面和站内文件只能使用原文里已有的；样式只支持颜色、字体、字号、对齐、缩进和宽度。
 //	@Description	每人每篇文档最多 3 条待审修改，最多 10 篇待审新文档，合计最多 20 条。
 //	@Tags			ShareContribute
 //	@Accept			json

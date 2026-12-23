@@ -88,8 +88,9 @@ type ContributeDetailResp struct {
 	// BaseContent: the published body the change was written against, null
 	// when unknown
 	BaseContent *string `json:"base_content"`
-	// Conflict: the document's body is no longer the one the change was
-	// written against; approving needs overwrite
+	// Conflict: the current draft is not the published body the change was
+	// written against (changed since, or there was an unpublished draft
+	// already); approving needs overwrite
 	Conflict bool `json:"conflict"`
 	// Parent: the folder the submitter chose for a new document; null for
 	// the top level and for a change

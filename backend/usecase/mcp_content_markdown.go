@@ -777,10 +777,27 @@ var mdMermaidOpen = regexp.MustCompile("(`{3,}|~{3,})[^`~\n]*mermaid")
 
 // mdScanMermaid checks every ```mermaid block, wherever it is (a list, a
 // quote, inside other code, after other text on its line): the editor
-// draws it as a flowchart. A block runs to a closing fence at the start
-// of a line, or to the end.
+// draws it as a flowchart.
 func mdScanMermaid(src string, starts []int, lines lineIndex) []MCPContentFinding {
 	var out []MCPContentFinding
+	last := 0
+	if !mdMermaidBlocks(src, starts, func(at int, code, stripped string) {
+		last = at
+		for _, why := range mermaidProblems(code + "\n" + stripped) {
+			out = append(out, MCPContentFinding{Line: lines.line(at), What: "流程图（mermaid）" + why, key: "mermaid:" + why + code})
+		}
+	}) {
+		return append(out, MCPContentFinding{Line: lines.line(last), What: "流程图太多或太长，无法检查", key: "md:mermaid-budget", always: true})
+	}
+	return out
+}
+
+// mdMermaidBlocks calls each for every ```mermaid block of src: where its
+// opening line starts, its code, and the code without quote and list
+// markers (as a fence in a quote or list item holds it). A block runs to a
+// closing fence at the start of a line, or to the end. It returns false
+// when the blocks are too many or too long to look at.
+func mdMermaidBlocks(src string, starts []int, each func(at int, code, stripped string)) bool {
 	// blocks may overlap (an opener inside another block whose own fence
 	// the closer does not end), so each opener is followed on its own,
 	// within a bound on the total work
@@ -795,8 +812,6 @@ func mdScanMermaid(src string, starts []int, lines lineIndex) []MCPContentFindin
 		if k+1 < len(starts) {
 			from = starts[k+1]
 		}
-		// stripped: the lines without quote and list markers, as a fence in
-		// a quote or list item holds them
 		var stripped strings.Builder
 		j := k + 1
 		for ; j < len(starts); j++ {
@@ -810,14 +825,12 @@ func mdScanMermaid(src string, starts []int, lines lineIndex) []MCPContentFindin
 			}
 			stripped.WriteString(mdStripContainers(raw) + "\n")
 		}
-		for _, why := range mermaidProblems(src[from:to] + "\n" + stripped.String()) {
-			out = append(out, MCPContentFinding{Line: lines.line(starts[k]), What: "流程图（mermaid）" + why, key: "mermaid:" + why + src[from:to]})
-		}
+		each(starts[k], src[from:to], stripped.String())
 		if budget -= 2*(to-from) + 1; budget < 0 {
-			return append(out, MCPContentFinding{Line: lines.line(starts[k]), What: "流程图太多或太长，无法检查", key: "md:mermaid-budget", always: true})
+			return false
 		}
 	}
-	return out
+	return true
 }
 
 var (

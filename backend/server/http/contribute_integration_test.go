@@ -435,6 +435,27 @@ func TestIntegrationContributeReviewConflict(t *testing.T) {
 	}
 }
 
+// An unpublished draft that was there before the submission also needs a
+// confirmation, and nothing claims that somebody changed it afterwards.
+func TestIntegrationContributeReviewEarlierDraft(t *testing.T) {
+	env := newContributeEnv(t)
+	doc, rel := env.document(env.kbA, "甲", "<p>已发布</p>")
+	env.must(env.db.Model(&domain.Node{}).Where("id = ?", doc).Updates(map[string]any{"content": "<p>未发布的草稿</p>"}).Error)
+	id := env.submit(env.kbA, submission{node: doc, release: rel, name: "甲", body: "<p>读者的修改</p>", base: "<p>已发布</p>"})
+	d := env.detail(id)
+	if !d.Conflict || d.OriginalNode.Content != "<p>未发布的草稿</p>" || *d.BaseContent != "<p>已发布</p>" {
+		t.Fatalf("detail: %+v", d)
+	}
+	r, _ := env.audit(roleDoc, contributev1.ContributeAuditReq{ID: id, Status: consts.ContributeStatusApproved, BaseVersion: d.OriginalNode.Version})
+	env.refused("draft not confirmed", r, "和提交时依据的发布版本不同")
+	if strings.Contains(string(r.Body), "提交后") {
+		t.Fatalf("claims a change after the submission: %s", r.Body)
+	}
+	if n := env.node(doc); n.Content != "<p>未发布的草稿</p>" {
+		t.Fatalf("written although refused: %+v", n)
+	}
+}
+
 // An approved new document is an unpublished draft with the permissions of
 // the folder the reviewer chose.
 func TestIntegrationContributeReviewNew(t *testing.T) {

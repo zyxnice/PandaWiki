@@ -26,7 +26,12 @@ import (
 //   - images, audio, video, embedded pages and attachments, from any
 //     address, must be in the original;
 //   - uploaded files (/static-file/...) may not be named anywhere, not even
-//     in a link or in text, unless the original names them.
+//     in a link or in text, unless the original names them;
+//   - nor may a style or a flowchart load or cover anything
+//     (contribute_content_style.go).
+//
+// An image or attachment without an address is one whose file was never
+// uploaded: it is refused too, so that nothing is lost silently.
 //
 // Ordinary links to other sites are allowed. Where the editor and this
 // check could read a body differently, the check assumes the reading that
@@ -46,6 +51,12 @@ type contributeRefs struct {
 	// split: how often an uploaded file is only named when tabs and line
 	// breaks are left out, as a browser does in an address
 	split int
+	// styles: what only the original may style (readStyle, readAttrValue,
+	// readMermaidStyles), named for the visitor
+	styles map[string]string
+	// unfinished: images, attachments and embedded pages without an
+	// address: what it is -> how many
+	unfinished map[string]int
 	// tooMany: more images or tags than can be checked
 	tooMany bool
 }
@@ -65,6 +76,14 @@ func checkContributeRefs(markdown bool, base, body string) string {
 	}
 	had := newContributeRefs(markdown, base)
 	var added []string
+	for what, n := range now.unfinished {
+		if n > had.unfinished[what] {
+			added = append(added, what)
+		}
+	}
+	if len(added) > 0 {
+		return "暂不支持上传图片、附件、音视频和绘图，以下内容没有文件，请删除后再提交：" + listAddresses(added)
+	}
 	for key, address := range now.resources {
 		if _, ok := had.resources[key]; !ok {
 			added = append(added, address)
@@ -83,6 +102,14 @@ func checkContributeRefs(markdown bool, base, body string) string {
 	}
 	if now.split > had.split {
 		return "站内文件的地址不能换行或含有制表符"
+	}
+	for key, what := range now.styles {
+		if _, ok := had.styles[key]; !ok {
+			added = append(added, what)
+		}
+	}
+	if len(added) > 0 {
+		return "样式只支持颜色、字体、字号、对齐、缩进和宽度，请删除：" + listAddresses(added)
 	}
 	return ""
 }
@@ -106,7 +133,7 @@ func listAddresses(list []string) string {
 }
 
 func newContributeRefs(markdown bool, body string) *contributeRefs {
-	r := &contributeRefs{resources: map[string]string{}}
+	r := &contributeRefs{resources: map[string]string{}, styles: map[string]string{}, unfinished: map[string]int{}}
 	r.files, r.split = staticFileKeys(body)
 	if markdown {
 		r.readMarkdown(mdNewlines.Replace(body))
@@ -122,9 +149,10 @@ func newContributeRefs(markdown bool, body string) *contributeRefs {
 }
 
 // contributeTextAttrs: attributes that hold text or code, which may look
-// like an address without being one.
+// like an address or a style without being one.
 var contributeTextAttrs = map[string]bool{
 	"href": true, "cite": true, "title": true, "alt": true, "class": true, "style": true, "id": true,
+	"aria-label": true, "download": true,
 	"data-title": true, "data-tooltip": true, "data-code": true, "data-latex": true,
 }
 
@@ -135,9 +163,14 @@ var contributeLoadAttrs = map[string]bool{
 	"data-src": true, "data-url": true, "data-unsupported-src": true,
 }
 
-// readTag collects what the start tag z has just read loads.
+// contributeMediaTags: tags that show a file or another page, as named to
+// the visitor.
+var contributeMediaTags = map[string]string{"img": "图片", "video": "视频", "audio": "音频", "iframe": "内嵌页面"}
+
+// readTag collects what the start tag z has just read loads and styles.
 func (r *contributeRefs) readTag(z *xhtml.Tokenizer) {
-	_, more := z.TagName()
+	name, more := z.TagName()
+	media := contributeMediaTags[string(name)]
 	var attrs [][2]string
 	for more {
 		var k, v []byte
@@ -150,16 +183,38 @@ func (r *contributeRefs) readTag(z *xhtml.Tokenizer) {
 	if tag, _ := attrValue(attrs, "data-tag"); tag == "attachment" {
 		download = true
 	}
+	if download {
+		media = "附件"
+		for _, k := range []string{"data-title", "title", "download"} {
+			if title, _ := attrValue(attrs, k); title != "" {
+				media += " " + title
+				break
+			}
+		}
+	}
+	if typ, _ := attrValue(attrs, "data-type"); typ == "excalidraw" {
+		media = "绘图"
+	}
+	address := false
 	for _, a := range attrs {
 		k, v := a[0], a[1]
 		switch {
 		case contributeLoadAttrs[k], k == "href" && download:
 			r.add(v)
+			address = address || resourceKey(v) != ""
+		case k == "style":
+			r.readStyle(v)
 		case k == "data-code":
 			r.readMermaid(v)
-		case !contributeTextAttrs[k] && looksLikeAddress(v):
-			r.add(v)
+		case !contributeTextAttrs[k]:
+			if looksLikeAddress(v) {
+				r.add(v)
+			}
+			r.readAttrValue(k, v)
 		}
+	}
+	if media != "" && !address {
+		r.unfinished[media]++
 	}
 }
 
@@ -172,8 +227,9 @@ var (
 	contributeMermaidImage = regexp.MustCompile(`(?i)\bimg["']?\s*:\s*["']?([^"'\s,}]+)|\burl\(\s*["']?([^"'\s)#][^"'\s)]*)`)
 )
 
-// readMermaid collects what the flowchart code loads.
+// readMermaid collects what the flowchart code loads and styles.
 func (r *contributeRefs) readMermaid(code string) {
+	r.readMermaidStyles(code)
 	code = decodeMermaid(code)
 	r.readMermaidImages(code)
 	r.readImages(code)
@@ -203,6 +259,9 @@ func (r *contributeRefs) readMarkdown(src string) {
 			}
 			switch v := n.(type) {
 			case *ast.Image:
+				if len(v.Destination) == 0 {
+					r.unfinished[contributeMediaTags["img"]]++
+				}
 				r.add(mdAddress(string(v.Destination)))
 			case *ast.FencedCodeBlock:
 				if l := v.Lines(); l.Len() > 0 && v.Parent().Kind() == ast.KindDocument {
@@ -228,6 +287,12 @@ func (r *contributeRefs) readMarkdown(src string) {
 	// a flowchart in a list, a quote or any other untrusted block
 	if mdMermaidOpen.MatchString(strings.ToLower(strings.ReplaceAll(body, `\`, ""))) {
 		r.readMermaidImages(decodeMermaid(body))
+		if !mdMermaidBlocks(body, starts, func(_ int, code, stripped string) {
+			r.readMermaidStyles(code)
+			r.readMermaidStyles(stripped)
+		}) {
+			r.tooMany = true
+		}
 	}
 }
 
@@ -240,8 +305,10 @@ func (r *contributeRefs) readTags(body string) {
 			continue
 		}
 		s := body[i:min(len(body), i+mdLongTag)]
-		if end := strings.IndexByte(s, '>'); end > 1 && end <= 16 && mdPlainTagName(strings.ToLower(s[1:end])) {
-			continue // no attributes
+		if end := strings.IndexByte(s, '>'); end > 1 && end <= 16 {
+			if name := strings.ToLower(s[1:end]); mdPlainTagName(name) && contributeMediaTags[name] == "" {
+				continue // no attributes
+			}
 		}
 		z := xhtml.NewTokenizer(strings.NewReader(s))
 		tt := z.Next()

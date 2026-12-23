@@ -60,9 +60,10 @@ var (
 	// ErrContributeNodeDeleted: the document was deleted after the change
 	// was submitted; the change can only be refused
 	ErrContributeNodeDeleted = errors.New("document of the contribution was deleted")
-	// ErrContributeOverwrite: the draft's body is no longer the one the
-	// change was written against; approving it needs an explicit overwrite
-	ErrContributeOverwrite = errors.New("document changed since the contribution was submitted")
+	// ErrContributeOverwrite: the draft is not the published body the change
+	// was written against (changed since, or there was an unpublished draft
+	// already); approving it needs an explicit overwrite
+	ErrContributeOverwrite = errors.New("draft differs from the version the contribution was written against")
 )
 
 // ContributeReview is the review side of a contribution (table

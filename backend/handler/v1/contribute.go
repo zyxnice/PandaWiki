@@ -53,7 +53,7 @@ func (h *ContributeHandler) contributeError(c echo.Context, msg string, err erro
 	case errors.Is(err, domain.ErrContributeNodeDeleted):
 		return h.NewResponseWithError(c, "原文已被删除，只能拒绝这条贡献", nil)
 	case errors.Is(err, domain.ErrContributeOverwrite):
-		return h.NewResponseWithError(c, "原文在提交后修改过，请对比后确认是否覆盖", nil)
+		return h.NewResponseWithError(c, "当前草稿和提交时依据的发布版本不同，请对比后确认是否覆盖", nil)
 	case errors.Is(err, domain.ErrNodeDraftFolder):
 		return h.NewResponseWithError(c, "文件夹没有草稿", nil)
 	case errors.Is(err, domain.ErrMaxNodeLimitReached):
@@ -94,7 +94,7 @@ func (h *ContributeHandler) List(c echo.Context) error {
 // Detail
 //
 //	@Summary		获取贡献详情
-//	@Description	一条贡献的正文；修改类同时返回原文当前的草稿、提交时依据的发布版本，以及原文在提交后是否改过（conflict）。需要知识库文档管理权限。
+//	@Description	一条贡献的正文；修改类同时返回原文当前的草稿、提交时依据的发布版本，以及两者是否不同（conflict：提交后改过，或提交前就有未发布的草稿）。需要知识库文档管理权限。
 //	@Tags			Contribute
 //	@Produce		json
 //	@Security		bearerAuth
@@ -122,7 +122,7 @@ func (h *ContributeHandler) Detail(c echo.Context) error {
 //	@Description	通过或拒绝一条待审核的贡献，只生效一次。通过只写草稿，不发布：
 //	@Description	新增类在 parent_id 文件夹（或 nav_id 栏目的顶层）创建草稿文档，权限按目录继承；
 //	@Description	修改类替换原文草稿的正文，被替换的草稿存入草稿记录。base_version 是审核人看到的草稿版本，
-//	@Description	草稿已不是这个版本时返回 40009（data=domain.NodeDraftConflict）；原文在提交后改过时需要
+//	@Description	草稿已不是这个版本时返回 40009（data=domain.NodeDraftConflict）；草稿和提交时依据的发布版本不同时需要
 //	@Description	overwrite=true 才会覆盖。拒绝可以带理由。需要知识库文档管理权限。
 //	@Tags			Contribute
 //	@Accept			json

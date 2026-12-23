@@ -3,6 +3,7 @@ package share
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -27,6 +28,7 @@ type ShareChatHandler struct {
 	authUsecase         *usecase.AuthUsecase
 	conversationUsecase *usecase.ConversationUsecase
 	modelUsecase        *usecase.ModelUsecase
+	files               *usecase.FileAccessUsecase
 }
 
 func NewShareChatHandler(
@@ -40,6 +42,7 @@ func NewShareChatHandler(
 	modelUsecase *usecase.ModelUsecase,
 	cache *cache.Cache,
 	config *config.Config,
+	files *usecase.FileAccessUsecase,
 ) *ShareChatHandler {
 	h := &ShareChatHandler{
 		BaseHandler:         baseHandler,
@@ -49,6 +52,7 @@ func NewShareChatHandler(
 		authUsecase:         authUsecase,
 		conversationUsecase: conversationUsecase,
 		modelUsecase:        modelUsecase,
+		files:               files,
 	}
 
 	share := e.Group("share/v1/chat",
@@ -115,6 +119,10 @@ func (h *ShareChatHandler) ChatMessage(c echo.Context) error {
 	// validate captcha token
 	if !h.Captcha.ValidateToken(ctx, req.CaptchaToken) {
 		return h.sendErrMsg(c, "failed to validate captcha")
+	}
+
+	if msg := h.checkQuestionFiles(c, &req); msg != "" {
+		return h.sendErrMsg(c, msg)
 	}
 
 	req.RemoteIP = c.RealIP()
@@ -192,6 +200,10 @@ func (h *ShareChatHandler) ChatWidget(c echo.Context) error {
 		return h.sendErrMsg(c, "widget is not open")
 	}
 
+	if msg := h.checkQuestionFiles(c, &req); msg != "" {
+		return h.sendErrMsg(c, msg)
+	}
+
 	req.RemoteIP = c.RealIP()
 
 	c.Response().Header().Set("Content-Type", "text/event-stream")
@@ -213,6 +225,21 @@ func (h *ShareChatHandler) ChatWidget(c echo.Context) error {
 		}
 	}
 	return nil
+}
+
+// checkQuestionFiles returns why the pictures of a question are refused, ""
+// when they are not: the paths come from the visitor and may name somebody
+// else's file.
+func (h *ShareChatHandler) checkQuestionFiles(c echo.Context, req *domain.ChatRequest) string {
+	err := h.files.CheckQuestionFiles(c.Request().Context(), req.KBID, handler.VisitorUploader(c, domain.GetAuthID(c)), req.ImagePaths)
+	if errors.Is(err, usecase.ErrFileNotUsable) {
+		return "图片无效，请重新上传"
+	}
+	if err != nil {
+		h.logger.Error("check question pictures failed", log.Error(err))
+		return "check question pictures failed"
+	}
+	return ""
 }
 
 func (h *ShareChatHandler) sendErrMsg(c echo.Context, errMsg string) error {

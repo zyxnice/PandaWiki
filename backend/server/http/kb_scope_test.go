@@ -1,6 +1,7 @@
 package http_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -121,6 +122,8 @@ var kbRoutes = map[string]kbRoute{
 	"PATCH /api/v1/node/permission/edit":         {req: func() any { return &nodev1.NodePermissionEditReq{} }},
 	"POST /api/v1/file/upload":                   {form: true, scope: middleware.KBScope{Multipart: true, Optional: true}},
 	"POST /api/v1/file/upload/url":               {req: func() any { return &domain.UploadByUrlReq{} }, scope: middleware.KBScope{Optional: true}},
+	"GET /api/v1/file/access":                    {req: func() any { return &domain.FileAccessReq{} }},
+	"PUT /api/v1/file/access":                    {req: func() any { return &domain.UpdateFileAccessReq{} }},
 	"POST /api/v1/crawler/parse":                 {req: func() any { return &crawlerv1.CrawlerParseReq{} }},
 	"POST /api/v1/crawler/export":                {req: func() any { return &crawlerv1.CrawlerExportReq{} }},
 	"POST /api/v1/mcp_token":                     {req: func() any { return &domain.MCPTokenCreateReq{} }},
@@ -165,7 +168,8 @@ func (recordingAuth) RequireAnyKBPerm(consts.UserKBPermission) echo.MiddlewareFu
 func (recordingAuth) ValidateLicenseEdition(...consts.LicenseEdition) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc { return next }
 }
-func (recordingAuth) MustGetUserID(echo.Context) (string, bool) { return "", false }
+func (recordingAuth) MustGetUserID(echo.Context) (string, bool)  { return "", false }
+func (recordingAuth) AccountActive(context.Context, string) bool { return false }
 
 // registerV1 registers the real routes of the handlers that use knowledge
 // base checks (usecases are nil: only the routing is exercised).
@@ -180,7 +184,8 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewAppHandler(e, base, logger, auth, nil, nil, nil, nil)
 	v1.NewStatHandler(base, e, nil, logger, auth)
 	v1.NewNodeHandler(base, e, nil, auth, logger)
-	v1.NewFileHandler(e, base, logger, auth, nil, &config.Config{}, nil)
+	v1.NewFileHandler(e, base, logger, auth, nil, &config.Config{}, nil, nil)
+	v1.NewFileAccessHandler(e, base, logger, auth, nil)
 	v1.NewCrawlerHandler(e, base, auth, logger, &config.Config{}, nil, nil)
 	v1.NewMCPTokenHandler(e, base, logger, auth, nil)
 	v1.NewAuthGroupHandler(e, base, logger, auth, nil)

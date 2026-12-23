@@ -21,6 +21,7 @@ type ShareCommonHandler struct {
 	logger      *log.Logger
 	fileUsecase *usecase.FileUsecase
 	appUsecase  *usecase.AppUsecase
+	fileAccess  *usecase.FileAccessUsecase
 }
 
 func NewShareCommonHandler(
@@ -29,12 +30,14 @@ func NewShareCommonHandler(
 	logger *log.Logger,
 	fileUsecase *usecase.FileUsecase,
 	appUsecase *usecase.AppUsecase,
+	fileAccess *usecase.FileAccessUsecase,
 ) *ShareCommonHandler {
 	h := &ShareCommonHandler{
 		BaseHandler: baseHandler,
 		logger:      logger,
 		fileUsecase: fileUsecase,
 		appUsecase:  appUsecase,
+		fileAccess:  fileAccess,
 	}
 
 	share := e.Group("share/v1/common",
@@ -116,10 +119,23 @@ func (h *ShareCommonHandler) FileUpload(c echo.Context) error {
 	if err != nil {
 		return h.NewResponseWithError(c, "upload failed", err)
 	}
+	if err := h.registerUpload(c, req.KbId, key); err != nil {
+		return h.NewResponseWithError(c, "upload failed", err)
+	}
 
 	return h.NewResponseWithData(c, v1.FileUploadResp{
 		Key: key,
 	})
+}
+
+// registerUpload records which visitor uploaded the file: only they can use
+// it in a comment, and see it before others may.
+func (h *ShareCommonHandler) registerUpload(c echo.Context, kbID, key string) error {
+	uploader, err := handler.EnsureVisitorUploader(c, domain.GetAuthID(c))
+	if err != nil {
+		return err
+	}
+	return h.fileAccess.RegisterUpload(c.Request().Context(), key, kbID, domain.FileOwnerVisitor, uploader)
 }
 
 // FileUploadByUrl 通过url上传文件
@@ -167,6 +183,9 @@ func (h *ShareCommonHandler) FileUploadByUrl(c echo.Context) error {
 
 	key, err := h.fileUsecase.UploadFileByUrl(ctx, req.KbId, req.Url)
 	if err != nil {
+		return h.NewResponseWithError(c, "upload failed", err)
+	}
+	if err := h.registerUpload(c, req.KbId, key); err != nil {
 		return h.NewResponseWithError(c, "upload failed", err)
 	}
 

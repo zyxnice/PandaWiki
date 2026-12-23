@@ -1045,7 +1045,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewConversationHandler(e, base, env.logger, env.auth, nil)
 	v1.NewCrawlerHandler(e, base, env.auth, env.logger, env.cfg, nil, nil)
 	v1.NewCreationHandler(e, base, env.logger, nil)
-	v1.NewFileHandler(e, base, env.logger, env.auth, nil, env.cfg, nil)
+	v1.NewFileHandler(e, base, env.logger, env.auth, nil, env.cfg, nil, nil)
 	v1.NewKnowledgeBaseHandler(base, e, nil, nil, env.auth, env.logger)
 	v1.NewModelHandler(e, base, env.logger, env.auth, nil, nil)
 	v1.NewNavHandler(base, e, nil, env.auth, env.logger)

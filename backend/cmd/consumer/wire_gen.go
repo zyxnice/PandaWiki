@@ -95,11 +95,14 @@ func createApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	fileAccessRepository := pg2.NewFileAccessRepository(db, logger)
+	fileBackfillHandler := mq3.NewFileBackfillHandler(logger, fileAccessRepository)
 	mqHandlers := &mq3.MQHandlers{
 		RAGMQHandler:        ragmqHandler,
 		RagDocUpdateHandler: ragDocUpdateHandler,
 		StatCronHandler:     cronHandler,
 		MCPAuditCron:        mcpAuditCronHandler,
+		FileBackfill:        fileBackfillHandler,
 	}
 	app := &App{
 		MQConsumer:      mqConsumer,

@@ -89,6 +89,9 @@ func (h *CrawlerHandler) CrawlerParse(c echo.Context) error {
 	}
 
 	resp, err := h.usecase.ParseUrl(c.Request().Context(), &req)
+	if errors.Is(err, usecase.ErrFileNotUsable) {
+		return h.NewResponseWithError(c, "文件不存在或没有权限，请重新上传", nil)
+	}
 	if err != nil {
 		h.logger.Error("scrape url failed", log.Error(err))
 		return h.NewResponseWithError(c, "scrape url failed", err)

@@ -83,6 +83,16 @@ func (m *JWTMiddleware) checkAccount(ctx context.Context, userID string) error {
 	return nil
 }
 
+// AccountActive reports whether userID passes checkAccount. An account that
+// cannot be checked right now does not.
+func (m *JWTMiddleware) AccountActive(ctx context.Context, userID string) bool {
+	err := m.checkAccount(ctx, userID)
+	if err != nil {
+		m.logger.Warn("account of an attachment session refused", log.String("user_id", userID), log.Error(err))
+	}
+	return err == nil
+}
+
 // refuseInactive answers a request whose account failed checkAccount.
 func (m *JWTMiddleware) refuseInactive(c echo.Context, userID string, err error) error {
 	if errors.Is(err, errAccountInactive) {

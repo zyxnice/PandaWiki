@@ -105,7 +105,7 @@ func uploadAndServe(t *testing.T, cfg *config.Config) (*s3.MinioClient, string) 
 	if err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	h := &FileHandler{logger: logger, config: cfg, fileUsecase: fu}
+	h := &FileHandler{logger: logger, config: cfg, fileUsecase: fu, fileAccess: &stubFileAccess{decision: usecase.FileDecision{Allowed: true}}}
 	e := echo.New()
 	e.GET("/static-file/*", h.StaticFile)
 	rec := httptest.NewRecorder()

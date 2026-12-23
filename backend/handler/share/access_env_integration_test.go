@@ -560,13 +560,14 @@ func (env *accessEnv) wire() {
 	shareAuth := middleware.NewShareAuthMiddleware(logger, kbUC, nil)
 	env.cap = captcha.NewCaptcha()
 	base := handler.NewBaseHandler(e, logger, cfg, nil, shareAuth, env.cap)
+	files := usecase.NewFileAccessUsecase(pgrepo.NewFileAccessRepository(db, logger), nodeRepo, kbRepo, access, rdb, cfg, logger)
 	NewShareAppHandler(e, base, logger, env.appUC)
 	NewShareSitemapHandler(e, base, usecase.NewSitemapUsecase(nodeRepo, kbRepo, access, logger), env.appUC, logger)
 	NewShareNodeHandler(base, e, nodeUC, logger)
 	NewShareNavHandler(base, e, usecase.NewNavUsecase(navRepo, nodeRepo, nil, kbRepo, env.rag, logger), logger)
-	NewShareCommentHandler(e, base, logger, usecase.NewCommentUsecase(pgrepo.NewCommentRepository(db, logger), logger, nodeRepo, ipRepo, authRepo, access), env.appUC)
+	NewShareCommentHandler(e, base, logger, usecase.NewCommentUsecase(pgrepo.NewCommentRepository(db, logger), logger, nodeRepo, ipRepo, authRepo, access), env.appUC, files)
 	NewShareConversationHandler(base, e, env.convUC, logger)
-	NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg)
+	NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg, files)
 	NewShareWechatHandler(e, base, logger, env.appUC, env.convUC, nil, nil, nil)
 	env.e = e
 }

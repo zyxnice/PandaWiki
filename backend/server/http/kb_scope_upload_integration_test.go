@@ -146,13 +146,14 @@ func TestIntegrationKBScopeUploadAndCrawler(t *testing.T) {
 	minioClient, err := s3.NewMinioClient(cfg)
 	must(err)
 	fileUsecase := usecase.NewFileUsecase(logger, minioClient, cfg, pgrepo.NewSystemSettingRepo(db, logger), nil)
-	crawlerUsecase, err := usecase.NewCrawlerUsecase(logger, nil, rdb, cfg)
+	fileAccess := usecase.NewFileAccessUsecase(pgrepo.NewFileAccessRepository(db, logger), nil, nil, nil, rdb, cfg, logger)
+	crawlerUsecase, err := usecase.NewCrawlerUsecase(logger, nil, rdb, cfg, fileAccess)
 	must(err)
 	e := echo.New()
 	e.Binder = &pwhttp.MyBinder{}
 	e.Validator = testValidator{validator.New()}
 	base := handler.NewBaseHandler(e, logger, cfg, auth, nil, nil)
-	v1.NewFileHandler(e, base, logger, auth, minioClient, cfg, fileUsecase)
+	v1.NewFileHandler(e, base, logger, auth, minioClient, cfg, fileUsecase, fileAccess)
 	v1.NewCrawlerHandler(e, base, auth, logger, cfg, crawlerUsecase, fileUsecase)
 
 	jwtFor := func(id string) string {

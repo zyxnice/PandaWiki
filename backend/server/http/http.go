@@ -134,6 +134,7 @@ func NewEcho(
 	}))
 
 	e.Use(refuseFrontEndOnly) // logged above, before anything else happens
+	e.Use(PWMiddleware.AdvertiseIdempotency)
 	e.Use(pwMiddleware.ReadOnly)
 	e.Use(sessionMiddleware.Session())
 

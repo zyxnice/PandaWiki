@@ -124,6 +124,9 @@ const homeProxy = async (
   return NextResponse.next();
 };
 
+// 正式环境也走这里：Caddy 只把 /share/v1/chat/message 等几个地址直接转给 api，
+// 其余 /share/*（包括评论、文档反馈）都先到前台。请求头和响应头要原样转发，
+// 少了 Idempotency-Key 或 Idempotency-Supported，访客提交就没有防重复保护
 const proxyShare = async (request: NextRequest, pathname?: string) => {
   // 转发到 process.env.TARGET
   const kb_id = request.headers.get('x-kb-id') || process.env.DEV_KB_ID || '';

@@ -5104,6 +5104,12 @@ paths:
       - application/json
       description: 创建手工用户组。需要知识库完全控制权限；上级必须是本知识库的手工用户组，成员必须是本知识库的访客身份。
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: group
         in: body
         name: body
@@ -5662,6 +5668,12 @@ paths:
       description: 创建供程序调用后台接口的 API Token，只对这一个知识库有效。完整内容只在这次响应里返回，之后不能再查看。权限不能超过创建人的当前权限；创建人被降级后
         Token 随之降级，被移出知识库或账号删除后 Token 被删除。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: token
         in: body
         name: body
@@ -6527,6 +6539,12 @@ paths:
       - application/json
       description: CreateKnowledgeBase
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: CreateKnowledgeBase Request
         in: body
         name: body
@@ -6640,6 +6658,12 @@ paths:
       - application/json
       description: CreateKBRelease
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: CreateKBRelease Request
         in: body
         name: body
@@ -6715,6 +6739,12 @@ paths:
       - application/json
       description: Invite user to knowledge base
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: Invite User Request
         in: body
         name: param
@@ -6741,6 +6771,12 @@ paths:
         of the knowledge base; WeCom login to the admin console configured). The account
         is created as a normal user on the first addition.
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: knowledge base, WeCom userid and permission
         in: body
         name: param
@@ -6773,6 +6809,12 @@ paths:
         One result per member; one failing does not stop the others. At most 100 members
         per caller and minute.
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: knowledge base, WeCom userids and permission
         in: body
         name: param
@@ -7004,6 +7046,12 @@ paths:
         days, default 30). The token is in the response only and cannot be shown again.
         Admin-console sessions only (no API token).
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: token
         in: body
         name: body
@@ -7157,6 +7205,12 @@ paths:
       - application/json
       description: create model
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: create model request
         in: body
         name: model
@@ -7321,6 +7375,12 @@ paths:
       - application/json
       description: Add Nav
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: Params
         in: body
         name: body
@@ -7452,6 +7512,18 @@ paths:
         (domain.NodeACLImpact) and creates nothing; send it again with confirm_widen
         set to the impact's token to create it.
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
+      - description: '1: another try of the submission with that key, not a new one.
+          What it created is the answer as long as it is there, even if it has been
+          changed since'
+        in: header
+        name: Idempotency-Retry
+        type: string
       - description: Node
         in: body
         name: body
@@ -8461,6 +8533,12 @@ paths:
       - application/json
       description: CreateUser
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: CreateUser Request
         in: body
         name: body
@@ -8642,6 +8720,11 @@ paths:
         in: header
         name: X-KB-ID
         required: true
+        type: string
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once'
+        in: header
+        name: Idempotency-Key
         type: string
       - description: feedback
         in: body
@@ -9087,6 +9170,11 @@ paths:
       - application/json
       description: CreateComment
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: Comment
         in: body
         name: comment

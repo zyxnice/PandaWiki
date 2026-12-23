@@ -13,12 +13,17 @@ export type Request = { method: string; path: string; body?: unknown };
 
 /** requests that change something, in the order they were sent */
 export let changes: Request[] = [];
+/** the Idempotency-Key of each of the changes */
+export let keys: (string | undefined)[] = [];
 let waiting: ((status: number, reply: unknown) => void)[] = [];
 let read: (path: string, query: URLSearchParams) => unknown = () => [];
 
 /** what reading requests get, by path */
 export const answerReads = (f: typeof read) => (read = f);
-export const forget = () => (changes = []);
+export const forget = () => {
+  changes = [];
+  keys = [];
+};
 
 export const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -33,6 +38,11 @@ export const succeed = (data: unknown = {}) =>
   answer(200, { success: true, data });
 export const fail = () =>
   answer(500, { success: false, message: 'server error' });
+/** the connection is lost before the last change on its way is answered */
+export const lose = async () => {
+  waiting.pop()?.(0, null);
+  await sleep(300);
+};
 
 // just enough of XMLHttpRequest for axios
 class FakeXHR extends EventTarget {
@@ -44,19 +54,24 @@ class FakeXHR extends EventTarget {
   responseText = '';
   upload = new EventTarget();
   onloadend: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  private key?: string;
   private method = '';
   private url = new URL('http://backend');
   open(method: string, url: string) {
     this.method = method.toUpperCase();
     this.url = new URL(url, 'http://backend');
   }
-  setRequestHeader() {}
+  setRequestHeader(name: string, value: string) {
+    if (name.toLowerCase() === 'idempotency-key') this.key = value;
+  }
   getAllResponseHeaders() {
-    return 'content-type: application/json';
+    return 'content-type: application/json\r\nidempotency-supported: 1';
   }
   abort() {}
   send(body?: string) {
     const reply = (status: number, answer: unknown) => {
+      if (!status) return this.onerror?.();
       this.response = this.responseText = JSON.stringify(answer);
       this.status = status;
       this.readyState = 4;
@@ -73,6 +88,7 @@ class FakeXHR extends EventTarget {
       path: pathname,
       body: body && JSON.parse(body),
     });
+    keys = [...keys, this.key];
     waiting.push(reply);
   }
 }

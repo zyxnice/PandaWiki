@@ -685,6 +685,7 @@ func TestIntegrationClientIPChain(t *testing.T) {
 		c.want("/share, "+name, c.share(chainVisitor, own), chainVisitor)
 		c.want("page view, "+name, c.page(chainVisitor, own), chainVisitor)
 	}
+	c.repeatedWrites()
 	c.basePaths()
 	c.otherSpellings()
 	c.attachments()
@@ -994,6 +995,53 @@ func TestIntegrationClientIPChainNoMarkByDefault(t *testing.T) {
 		c.browse("/feedback", chainVisitor, own)
 		return len(c.sentOutside(chainVisitor)) > 0
 	})
+}
+
+// repeatedWrites checks what keeps a reader from submitting something twice
+// (docs/adr/ADR-0001-idempotency-key.md): the key and the cookie that tells
+// browsers apart reach the api, and the headers of its answer the browser.
+// Comments are closed on this site; that answer is repeated like any other.
+func (c *chain) repeatedWrites() {
+	c.t.Helper()
+	comment := func(session, key string) (header http.Header, body string) {
+		c.t.Helper()
+		req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+c.port+"/share/v1/comment",
+			strings.NewReader(`{"node_id":"chain","content":"chain","user_name":"","parent_id":"","root_id":"","pic_urls":[],"captcha_token":"`+uuid.NewString()+`"}`))
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		req.Host = chainHost
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", chainVisitor)
+		req.Header.Set("Cookie", "x-pw-session-id="+session)
+		req.Header.Set("Idempotency-Key", key)
+		r, err := c.client.Do(req)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		defer r.Body.Close()
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		fmt.Fprintf(&c.seen, "\n=== POST /share/v1/comment: %s\n%s", r.Status, b)
+		_ = r.Header.Write(&c.seen)
+		return r.Header, string(b)
+	}
+	session, key := uuid.NewString(), uuid.NewString()
+	for _, try := range []struct {
+		what, session, replayed string
+	}{
+		{"first try", session, ""},
+		{"second try", session, "true"},
+		{"another browser with the same key", uuid.NewString(), ""},
+	} {
+		header, body := comment(try.session, key)
+		if !strings.Contains(body, "comment is open") || header.Get("Idempotency-Supported") != "1" || header.Get("Idempotency-Replayed") != try.replayed {
+			c.t.Errorf("comment, %s: Idempotency-Supported %q, Idempotency-Replayed %q (want %q): %s", try.what,
+				header.Get("Idempotency-Supported"), header.Get("Idempotency-Replayed"), try.replayed, body)
+		}
+	}
 }
 
 // attachments opens files of the site while it checks who may (attachment

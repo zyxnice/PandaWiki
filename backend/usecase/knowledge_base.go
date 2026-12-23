@@ -271,6 +271,12 @@ func (u *KnowledgeBaseUsecase) CreateKBRelease(ctx context.Context, req *domain.
 	return release.ID, nil
 }
 
+// ChangedSinceRelease tells whether the release req asks for would publish
+// something that release releaseID, made for the same req, did not.
+func (u *KnowledgeBaseUsecase) ChangedSinceRelease(ctx context.Context, releaseID string, req *domain.CreateKBReleaseReq) (bool, error) {
+	return u.repo.ChangedSinceRelease(ctx, req.KBID, releaseID, req.NodeIDs, req.NavIDs)
+}
+
 func (u *KnowledgeBaseUsecase) GetKBReleaseList(ctx context.Context, req *domain.GetKBReleaseListReq) (*domain.GetKBReleaseListResp, error) {
 	total, releases, err := u.repo.GetKBReleaseList(ctx, req.KBID, req.Offset(), req.Limit())
 	if err != nil {

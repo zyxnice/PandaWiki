@@ -321,3 +321,95 @@ func TestIntegrationShareDocumentFeedbackLimits(t *testing.T) {
 		t.Fatalf("yi: %s", rec.Body.String())
 	}
 }
+
+// A reader whose answer was lost clicks again, with a new captcha: stored
+// once. Someone else with the same key stores their own.
+func TestIntegrationShareWritesOnce(t *testing.T) {
+	env := newAccessEnv(t)
+	on := true
+	env.setWeb(env.k1.ID, func(s *domain.AppSettings) { s.DocumentFeedBackIsEnabled = &on })
+	env.setWeb(env.k0.ID, func(s *domain.AppSettings) { s.DocumentFeedBackIsEnabled = &on })
+	env.login("yi", env.k1.ID, env.auth["yi"])
+	env.login("jia", env.k1.ID, env.auth["jia"])
+	key := uuid.NewString()
+	// who: a login, or the browser id of a visitor of the open knowledge base
+	post := func(target, who, browser, body, captcha string) *httptest.ResponseRecorder {
+		t.Helper()
+		kbID := env.k1.ID
+		if who == "" {
+			kbID = env.k0.ID
+		}
+		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(fmt.Sprintf(`{%s,"captcha_token":%q}`, body, captcha)))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-KB-ID", kbID)
+		r.Header.Set("Idempotency-Key", key)
+		for _, c := range env.cookies[who] {
+			r.AddCookie(c)
+		}
+		if browser != "" {
+			r.AddCookie(&http.Cookie{Name: "x-pw-session-id", Value: browser})
+		}
+		rec := httptest.NewRecorder()
+		env.e.ServeHTTP(rec, r)
+		return rec
+	}
+	stored := func(m any, content string) (n int64) {
+		t.Helper()
+		env.must(env.db.Model(m).Where("content = ?", content).Count(&n).Error)
+		return n
+	}
+
+	for name, tc := range map[string]struct {
+		target, field string
+		model         any
+	}{
+		"comment":  {"/share/v1/comment", `"node_id":%q,"content":%q,"pic_urls":[]`, &domain.Comment{}},
+		"feedback": {"/share/pro/v1/document/feedback", `"node_id":%q,"content":%q`, &domain.DocumentFeedback{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := "once-" + uuid.NewString()
+			body := fmt.Sprintf(tc.field, env.node["D"], content)
+			// a captcha that is not accepted decides nothing
+			if r := decode(t, post(tc.target, "jia", "", body, "wrong").Body.String()); r.Success {
+				t.Fatalf("wrong captcha: %+v", r)
+			}
+			first := post(tc.target, "jia", "", body, solveCaptcha(t, env.cap))
+			again := post(tc.target, "jia", "", body, solveCaptcha(t, env.cap))
+			if !decode(t, first.Body.String()).Success || again.Body.String() != first.Body.String() {
+				t.Fatalf("first %s, again %s", first.Body, again.Body)
+			}
+			if n := stored(tc.model, content); n != 1 {
+				t.Fatalf("stored %d times, want 1", n)
+			}
+			post(tc.target, "yi", "", body, solveCaptcha(t, env.cap))
+			if n := stored(tc.model, content); n != 2 {
+				t.Fatalf("stored %d times after another reader, want 2", n)
+			}
+
+			// visitors without a login: by browser
+			body = fmt.Sprintf(tc.field, env.node["D0"], content)
+			a, b := uuid.NewString(), uuid.NewString()
+			for _, browser := range []string{a, a, b} {
+				if r := decode(t, post(tc.target, "", browser, body, solveCaptcha(t, env.cap)).Body.String()); !r.Success {
+					t.Fatalf("visitor: %+v", r)
+				}
+			}
+			if n := stored(tc.model, content); n != 4 {
+				t.Fatalf("stored %d times after two visitors, want 4", n)
+			}
+			// a visitor who cannot be told from others is not protected
+			for range 2 {
+				post(tc.target, "", "", body, solveCaptcha(t, env.cap))
+			}
+			if n := stored(tc.model, content); n != 6 {
+				t.Fatalf("stored %d times after a visitor without an id, want 6", n)
+			}
+			env.db.Where("content = ?", content).Delete(tc.model)
+		})
+	}
+
+	// signed out: no earlier answer
+	if rec := post("/share/v1/comment", "nobody", "", `"node_id":"x","content":"y","pic_urls":[]`, "z"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("without a login: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -53,6 +53,10 @@ const BatchActionBar = (props: BatchActionBarProps) => {
   const uploadedUuidsRef = useRef<Set<string>>(new Set());
   // 正在导入的条目：data 要到下一次渲染才更新，连点两次会把同一条导入两遍
   const importingUuidsRef = useRef<Set<string>>(new Set());
+  // 重试时要和上一次提交的内容完全一样，才不会重复创建（见 request/writeGuard.ts）：
+  // 已建目录的平台 ID、新 ID 都对应到新 ID；已导出、还没建成的文档正文按 UUID 保存
+  const folderIdsRef = useRef<Map<string, string>>(new Map());
+  const exportedRef = useRef<Map<string, string>>(new Map());
 
   const {
     parseErrorCount,
@@ -189,7 +193,7 @@ const BatchActionBar = (props: BatchActionBarProps) => {
       ),
     );
 
-    const idMapping = new Map<string, string>();
+    const idMapping = folderIdsRef.current;
 
     for (const item of itemsToImport) {
       await queue.enqueue(async () => {
@@ -199,6 +203,8 @@ const BatchActionBar = (props: BatchActionBarProps) => {
             const mappedParentId = idMapping.get(item.parent_id);
             if (mappedParentId) {
               actualParentId = mappedParentId;
+            } else if (importingFolderIds.has(item.parent_id)) {
+              throw new Error('上级目录没有建成，请重新导入');
             } else {
               actualParentId = parent_id || undefined;
             }
@@ -221,6 +227,7 @@ const BatchActionBar = (props: BatchActionBarProps) => {
 
             // 更新映射表
             idMapping.set(oldId, newId);
+            idMapping.set(newId, newId);
 
             setData(prev =>
               prev.map(prevItem => {
@@ -233,31 +240,54 @@ const BatchActionBar = (props: BatchActionBarProps) => {
               }),
             );
           } else {
-            const exportResp = await postApiV1CrawlerExport({
-              id: item.platform_id!,
-              doc_id: item.id!,
-              kb_id,
-              space_id: item.space_id,
-              file_type: item.file_type,
-            });
+            let content = exportedRef.current.get(item.uuid);
+            if (content === undefined) {
+              const exportResp = await postApiV1CrawlerExport({
+                id: item.platform_id!,
+                doc_id: item.id!,
+                kb_id,
+                space_id: item.space_id,
+                file_type: item.file_type,
+              });
 
-            setData(prev =>
-              prev.map(prevItem =>
-                prevItem.uuid === item.uuid
-                  ? { ...prevItem, task_id: exportResp.task_id }
-                  : prevItem,
-              ),
-            );
-
-            const pollResult = await pollCrawlerResults(exportResp.task_id!);
-
-            if (
-              pollResult.status === ConstsCrawlerStatus.CrawlerStatusCompleted
-            ) {
               setData(prev =>
                 prev.map(prevItem =>
                   prevItem.uuid === item.uuid
-                    ? { ...prevItem, summary: pollResult.content || '' }
+                    ? { ...prevItem, task_id: exportResp.task_id }
+                    : prevItem,
+                ),
+              );
+
+              const pollResult = await pollCrawlerResults(exportResp.task_id!);
+
+              if (
+                pollResult.status === ConstsCrawlerStatus.CrawlerStatusCompleted
+              ) {
+                content = pollResult.content || '';
+                exportedRef.current.set(item.uuid, content);
+              } else if (
+                pollResult.status === ConstsCrawlerStatus.CrawlerStatusFailed
+              ) {
+                setData(prev =>
+                  prev.map(prevItem =>
+                    prevItem.uuid === item.uuid
+                      ? {
+                          ...prevItem,
+                          status: 'import-error',
+                          summary: '爬取失败',
+                        }
+                      : prevItem,
+                  ),
+                );
+              }
+            }
+
+            if (content !== undefined) {
+              const summary = content;
+              setData(prev =>
+                prev.map(prevItem =>
+                  prevItem.uuid === item.uuid
+                    ? { ...prevItem, summary }
                     : prevItem,
                 ),
               );
@@ -265,32 +295,19 @@ const BatchActionBar = (props: BatchActionBarProps) => {
               // 3. 创建文档节点
               const nodeResp = await postApiV1Node({
                 name: item.title!,
-                content: pollResult.content || '',
+                content,
                 content_type: item.file_type === 'md' ? 'md' : undefined,
                 parent_id: actualParentId,
                 type: 2, // 文件类型
                 kb_id,
                 nav_id: nav_id || '',
               });
+              exportedRef.current.delete(item.uuid);
 
               setData(prev =>
                 prev.map(prevItem =>
                   prevItem.uuid === item.uuid
                     ? { ...prevItem, status: 'imported', id: nodeResp.id }
-                    : prevItem,
-                ),
-              );
-            } else if (
-              pollResult.status === ConstsCrawlerStatus.CrawlerStatusFailed
-            ) {
-              setData(prev =>
-                prev.map(prevItem =>
-                  prevItem.uuid === item.uuid
-                    ? {
-                        ...prevItem,
-                        status: 'import-error',
-                        summary: '爬取失败',
-                      }
                     : prevItem,
                 ),
               );
@@ -457,10 +474,12 @@ const BatchActionBar = (props: BatchActionBarProps) => {
     return checked.length > 0 && checked.length < data.length;
   }, [data.length, checked.length]);
 
-  // 当数据清空时，重置已上传记录
+  // 当数据清空时，重置已上传记录和重试用的记录
   useEffect(() => {
     if (data.length === 0) {
       uploadedUuidsRef.current.clear();
+      folderIdsRef.current.clear();
+      exportedRef.current.clear();
     }
   }, [data.length]);
 

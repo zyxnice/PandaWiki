@@ -1,68 +1,19 @@
-import axios, {
-  AxiosError,
-  AxiosInstance,
-  AxiosRequestConfig,
-  AxiosResponse,
-} from 'axios';
-import { message } from '@ctzhian/ui';
+import type { AxiosRequestConfig } from 'axios';
 
-import { errorToastText } from '@/request/httpError';
-import { redirectToLogin } from '@/utils/authRedirect';
+import httpRequest from '@/request/httpClient';
 
-type BasicResponse<T> = {
-  data: T;
-  success: boolean;
-  message: string;
-};
-
-type ErrorResponse = {
-  data: unknown;
-  success: boolean;
-  message: string;
-};
-
-type Response<T> = BasicResponse<T> | ErrorResponse;
-
-const request = <T>(options: AxiosRequestConfig): Promise<T> => {
-  const token = localStorage.getItem('panda_wiki_token') || '';
-  const config = {
-    baseURL: window.__BASENAME__ || '/',
-    timeout: 0,
-    withCredentials: true,
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  };
-  const service: AxiosInstance = axios.create(config);
-  service.interceptors.response.use(
-    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-    // @ts-ignore
-    (response: AxiosResponse<Response<T>>) => {
-      if (response.status === 200) {
-        const res = response.data;
-        if (res.success) {
-          return res.data;
-        }
-        message.error(res.message || '网络异常');
-        return Promise.reject(res);
-      }
-      message.error(response.statusText);
-      return Promise.reject(response);
-    },
-    (error: AxiosError) => {
-      if (error.response?.status === 401) {
-        // once, after the editor kept what is not saved (utils/authRedirect)
-        redirectToLogin();
-      }
-      const text = errorToastText(error);
-      if (text) {
-        message.error(text);
-      }
-      return Promise.reject(error.response);
-    },
-  );
-
-  return service(options);
-};
+/** The calls of src/api in axios' terms, sent by the generated client. */
+const request = <T>({
+  url = '',
+  params,
+  data,
+  ...options
+}: Omit<AxiosRequestConfig, 'responseType'>): Promise<T> =>
+  httpRequest<{ data?: T }>({
+    ...options,
+    path: `/${url.replace(/^\//, '')}`,
+    query: params,
+    body: data,
+  }) as Promise<T>;
 
 export default request;

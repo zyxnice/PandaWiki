@@ -1,7 +1,9 @@
 package pg
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/samber/lo"
@@ -90,6 +92,62 @@ func checkReleaseNavsTx(tx *gorm.DB, kbID string, ticked, nodeIDs []string) erro
 		}
 	}
 	return &domain.ReleaseNavError{Msg: fmt.Sprintf("要发布的文档在还没有发布的栏目%s里，栏目必须一起发布，请勾选后重试", strings.Join(required, "、"))}
+}
+
+// ChangedSinceRelease tells whether release releaseID of kbID, made once more
+// for the same nodeIDs and ticked navs (nil means all, as in PlanNavRelease),
+// would publish something that is not on the site: a document edited or moved
+// since, or a nav that is new, renamed, moved or deleted. Navs that are not
+// ticked do not count.
+//
+// The navs are compared with those of the live release, which is also how the
+// console tells the unreleased ones, and not by time: renaming a nav does not
+// wait for a release, which reads the navs some time after it was given its
+// created_at (PublishRelease; that may also come from another clock). What
+// others have published since is on the site as well.
+func (r *KnowledgeBaseRepository) ChangedSinceRelease(ctx context.Context, kbID, releaseID string, nodeIDs, ticked []string) (bool, error) {
+	db := r.db.WithContext(ctx)
+	for _, chunk := range lo.Chunk(lo.Uniq(nodeIDs), mysqlBatchSize) {
+		var n int64
+		if err := db.Model(&domain.Node{}).
+			Where("kb_id = ? AND id IN ?", kbID, chunk).
+			Where("status <> ?", domain.NodeStatusPublished).
+			Count(&n).Error; err != nil || n > 0 {
+			return n > 0, err
+		}
+	}
+	var n int64
+	if err := db.Model(&domain.KBRelease{}).Where("id = ? AND kb_id = ?", releaseID, kbID).Count(&n).Error; err != nil || n == 0 {
+		return n == 0, err
+	}
+	_, live, err := latestReleaseTx(db, kbID)
+	if err != nil {
+		return false, err
+	}
+	if len(live) == 0 {
+		// a release has no navs as long as no document was ever published
+		if err := db.Model(&domain.NodeRelease{}).Where("kb_id = ?", kbID).Limit(1).Count(&n).Error; err != nil || n == 0 {
+			return false, err
+		}
+	}
+	navs, err := kbNavsTx(db, kbID)
+	if err != nil {
+		return false, err
+	}
+	onSite := lo.KeyBy(live, func(nav *domain.NavRelease) string { return nav.NavID })
+	for _, nav := range navs {
+		if ticked != nil && !slices.Contains(ticked, nav.ID) {
+			continue
+		}
+		if old := onSite[nav.ID]; old == nil || old.Name != nav.Name || old.Position != nav.Position {
+			return true, nil
+		}
+		delete(onSite, nav.ID)
+	}
+	// what is left was deleted, or is not ticked
+	return lo.SomeBy(lo.Keys(onSite), func(id string) bool {
+		return ticked == nil || slices.Contains(ticked, id)
+	}), nil
 }
 
 // keepReleasedNavs puts the nodes whose nav stays out of the new release

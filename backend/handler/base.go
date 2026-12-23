@@ -24,6 +24,9 @@ type BaseHandler struct {
 	ShareAuthMiddleware *middleware.ShareAuthMiddleware
 	V1Auth              middleware.AuthMiddleware
 	Captcha             *captcha.Captcha
+	// Idem.Once is for routes that create something: it carries out a request
+	// that is sent again with the same Idempotency-Key only once.
+	Idem *middleware.Idempotency
 }
 
 func NewBaseHandler(echo *echo.Echo, logger *log.Logger, config *config.Config, v1Auth middleware.AuthMiddleware, shareAuthMiddleware *middleware.ShareAuthMiddleware, cap *captcha.Captcha) *BaseHandler {
@@ -34,6 +37,7 @@ func NewBaseHandler(echo *echo.Echo, logger *log.Logger, config *config.Config, 
 		ShareAuthMiddleware: shareAuthMiddleware,
 		V1Auth:              v1Auth,
 		Captcha:             cap,
+		Idem:                middleware.NewIdempotency(logger),
 	}
 }
 
@@ -48,7 +52,13 @@ func (h *BaseHandler) NewResponseWithErrCode(c echo.Context, resp domain.PWRespo
 	return c.JSON(http.StatusOK, resp)
 }
 
+// NewResponseWithError answers a failure with HTTP 200 and success=false. err
+// is nil for a definite refusal (a business rule); an error means that trying
+// again may succeed, so Idem does not remember the answer.
 func (h *BaseHandler) NewResponseWithError(c echo.Context, msg string, err error) error {
+	if err != nil {
+		c.Set(middleware.CtxKeyUnexpectedError, true)
+	}
 	traceID := ""
 	if h.config.GetBool("apm.enabled") {
 		span := trace.SpanFromContext(c.Request().Context())

@@ -19,6 +19,7 @@ import type {
 } from "axios";
 import axios from "axios";
 import { businessErrorToastText, errorToastText } from "@/request/httpError";
+import { guardWrite, noteResponse } from "@/request/writeGuard";
 import { redirectToLogin as redirectToLoginOnce } from "@/utils/authRedirect";
 
 export type QueryParamsType = Record<string | number, any>;
@@ -96,7 +97,12 @@ export class HttpClient<SecurityDataType = unknown> {
       (response) => {
         if (response.status === 200) {
           const res = response.data;
+          const note = noteResponse(
+            (name) => response.headers[name],
+            response.config.alreadyDoneText,
+          );
           if (res.success) {
+            if (note) message.info(note);
             return res.data;
           }
           const text = businessErrorToastText(res, response.config);
@@ -174,7 +180,19 @@ export class HttpClient<SecurityDataType = unknown> {
     }, new FormData());
   }
 
-  public request = async <T = any, _E = any>({
+  // writes are not sent twice, see writeGuard.ts
+  public request = <T = any, _E = any>(
+    params: FullRequestParams,
+  ): Promise<ExtractDataProp<T>> =>
+    guardWrite(params, (extra) =>
+      this.send<T>({
+        ...params,
+        ...extra,
+        headers: { ...params.headers, ...extra.headers },
+      }),
+    );
+
+  private send = async <T = any>({
     secure,
     path,
     type,

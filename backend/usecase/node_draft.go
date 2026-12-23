@@ -68,3 +68,8 @@ func (u *NodeUsecase) ListNodeReleases(ctx context.Context, kbID, nodeID string)
 func (u *NodeUsecase) GetNodeRelease(ctx context.Context, kbID, nodeID, id string) (*domain.NodeReleaseDetail, error) {
 	return u.nodeRepo.GetNodeRelease(ctx, kbID, nodeID, id)
 }
+
+// WroteEarlierDraft: see NodeRepository.WroteEarlierDraft.
+func (u *NodeUsecase) WroteEarlierDraft(ctx context.Context, kbID, nodeID, userID, created string) (bool, error) {
+	return u.nodeRepo.WroteEarlierDraft(ctx, kbID, nodeID, userID, created)
+}

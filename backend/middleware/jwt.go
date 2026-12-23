@@ -252,6 +252,7 @@ func (m *JWTMiddleware) validateAPIToken(c echo.Context, token string, next echo
 		Permission: perm,
 		UserId:     apiToken.UserID,
 		KBId:       apiToken.KbId,
+		TokenID:    apiToken.ID,
 	})
 
 	req := c.Request().WithContext(ctx)

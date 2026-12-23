@@ -297,7 +297,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 ## 9. 已知限制和注意事项
 
-1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有其中的 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、API Token、贡献审核等）。下面这些同前缀的接口由本仓库自己实现，可以正常使用：企业微信登录（`/share/pro/v1/auth/wecom|info|logout` 和回调，见第 12 节）、评论审核（`/api/pro/v1/comment_moderate`）、文档反馈（`/share/pro/v1/document/feedback`、`/api/pro/v1/document/list|feedback`）、发布历史（`/api/pro/v1/node/release/*`）、访客用户组和部门同步（`/api/pro/v1/auth/group/*`）、敏感词和自定义提示词（`/api/pro/v1/block`、`/api/pro/v1/prompt`）；以 `backend/handler` 里注册的路由为准。官方前端调用没有实现的接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
+1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有其中的 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、贡献审核等）。下面这些同前缀的接口由本仓库自己实现，可以正常使用：企业微信登录（`/share/pro/v1/auth/wecom|info|logout` 和回调，见第 12 节）、评论审核（`/api/pro/v1/comment_moderate`）、文档反馈（`/share/pro/v1/document/feedback`、`/api/pro/v1/document/list|feedback`）、发布历史（`/api/pro/v1/node/release/*`）、访客用户组和部门同步（`/api/pro/v1/auth/group/*`）、敏感词和自定义提示词（`/api/pro/v1/block`、`/api/pro/v1/prompt`）、API Token（`/api/pro/v1/token/*`）；以 `backend/handler` 里注册的路由为准。官方前端调用没有实现的接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
 2. **api 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy；后台登录和前台分享页的验证码题目存在进程内存里，多副本时大约一半的验证会失败。所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时后台和前台都会有短暂中断（admin nginx 也在这个 Pod 里）。
 3. **前台上报（Sentry）**：
    - 官方 app 镜像里写死了 `sentry.baizhi.cloud` 的 DSN，没法用环境变量关掉：访客浏览器会把错误和会话回放（10% 的会话、出错时 100%）直接发到 `sentry.baizhi.cloud`，Next.js 服务端出错时也会上报。集群网络是 Flannel，NetworkPolicy 不生效，所以 `app.yaml` 给 app Pod 加了 `hostAliases`，把 `sentry.baizhi.cloud` 解析到 `127.0.0.1`，只挡得住服务端；浏览器端只能在网关层（或办公网 DNS）拦截。官方镜像的页脚还会加载一张看不见的 `release.baizhi.cloud/panda-wiki/icon.png`（宽高为 0），每次打开页面都会请求一次。
@@ -345,7 +345,17 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - 建议先切到「观察」运行几天，看设置页里“本来会被拦截”的次数和原因，处理完页面列出的文档再切「强制」。切换立即生效，随时可以切回。
    - **删除知识库不会删除对象存储里的附件**。删除时是「强制」的：它的附件继续打不开（404），只有系统管理员在后台能打开；同时属于其他知识库的，那边有权限的读者照常能看；不影响其他知识库的附件。为此会留下它在 `file_access_settings` 和 `file_owners` 里的行。删除时是「关闭」或「观察」的，它的附件之后按没有登记的文件处理：没有别的知识库是「强制」时，有链接就能打开。所以想让附件继续能打开，删除前先切到「关闭」；已经删除的，由运维执行 `DELETE FROM file_access_settings WHERE kb_id = '<已删除的知识库 ID>'`，10 秒内生效，归属行由 consumer 每小时清理。
    - 强制时后台图片要用 `Secure` cookie，所以后台必须走 HTTPS（或 localhost）。
-   - 回退：换旧镜像就行。**旧镜像不做检查，附件恢复成有链接就能打开**，它启动时会重新下发自己的 Caddy 配置；新建的 4 张表留着不影响旧镜像。再次升级后原来的模式继续生效（回退期间删除的知识库，原来是「强制」的，附件同样继续打不开），回退期间保存的文档、发布的版本和站点设置由后台任务补上登记（consumer 启动时开始，之后每小时一次）。**回退期间访客在评论和提问里发的图片不补登记**：路径是访客自己提交的，旧镜像没有记录是谁上传的，补登记等于允许拿别人的文件路径给自己授权。强制模式下这些图片读者打不开，后台有文档管理权限的人能打开；需要给读者看的，请访客重新上传。
+   - 回退：换旧镜像就行。**旧镜像不做检查，附件恢复成有链接就能打开**，它启动时会重新下发自己的 Caddy 配置；新建的 4 张表留着不影响旧镜像。再次升级后原来的模式继续生效，回退期间保存的文档、发布的版本和站点设置由后台任务补上登记（consumer 启动时开始，之后每小时一次）。
+   - **回退期间访客在评论和提问里发的图片不补登记**：路径是访客自己提交的，旧镜像没有记录是谁上传的，补登记等于允许拿别人的文件路径给自己授权。强制模式下这些图片读者打不开，后台有文档管理权限的人能打开；需要给读者看的，请访客重新上传。
+   - **回退期间不要删除「强制」的知识库**，等重新升级、补登记跑完（consumer 日志 `files of existing content registered`）再删。回退前已经登记的附件不受影响，知识库在回退期间删除后同样继续打不开。但回退期间在后台编辑器和设置页新上传的附件没有登记，路径里也不带知识库 ID；知识库这时删除，它的内容随之消失，重新升级后没有东西可以补登记，这些附件按没有登记的文件处理：**没有别的知识库是「强制」时，拿到链接就能打开**。已经这样删了的，只能由运维从对象存储里删掉这些文件。
+7. **附件访问控制、问答机器人 API、API Token 一起上线时**（两项功能对每个知识库默认都是关闭）：
+   - 配置：没有新增或改变的环境变量、ConfigMap 和 Secret 项。
+   - 路由：Caddy 的 `/static-file/*` 转发时多带站点所属的知识库（`X-KB-ID`，覆盖客户端自带的），api 启动时自动下发。后台 nginx 的 `/static-file/` 清掉 `X-KB-ID`（`nginx-configmap.yaml`；`api.yaml` 的 `panda-wiki/nginx-conf-rev` 已改成 3，`kubectl apply -k` 会带着重建 Pod）。`/share/v1/chat/completions` 和 `/api/pro/v1/token/*` 走原有的转发规则，域名、端口、ALB 都不用改。自己另外维护 nginx 的，要照样加上 `/static-file/` 的 `proxy_set_header X-KB-ID "";`。
+   - 数据库：只新建表。MySQL 执行 `000009`、`000011`；PostgreSQL 执行 `000049`、`000050`。
+   - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k deploy/ack`；app（前台）没有改动，可以不换。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度。
+   - 默认关闭时：附件照常凭链接打开，响应头不变，api 每 2 秒最多查一次各知识库的模式，不按附件查库；保存、发布文档和上传文件时，在原来的事务里顺带登记附件归属；consumer 在后台分批登记历史内容，见第 6 条。
+   - 已经在用的问答机器人 API（以前就启用的知识库）：密钥不变，继续可用，但开始执行每个知识库每分钟 60 次、同时 5 个等限制，出错时返回对应的状态码而不再一律是 400，答案里不再有思考内容。旧的 API Token 继续可用，但不能再用来管理成员、用户组和 Token。见 [docs/api-keys.md](../../docs/api-keys.md)。
+   - 回退：先在后台关闭问答机器人 API（见第 4 节第 5 条 `000009` 的说明），并按第 4 条处理未通过的评论（回退到没有评论审核的版本时），再把 api、consumer、admin 一起换回旧镜像，`nginx-configmap.yaml` 也换回旧版本（不换也能用）。表不用删。`DB_DRIVER=postgres` 时先做第 5 条。附件访问控制按第 6 条。
 
 ## 12. 企业微信单点登录（可选）
 

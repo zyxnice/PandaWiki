@@ -25,11 +25,14 @@ type MCPNodeBrief struct {
 // columns NodeDraftEditedAt takes.
 type MCPNodeEdited struct {
 	EditTime time.Time `gorm:"column:edit_time"`
-	// DraftEditedAt: draft_edited_at of nodes.meta (NodeDraftStamp)
+	// DraftEditedAt, DraftRowTime: from the NodeDraftStamp in nodes.meta
 	DraftEditedAt string `gorm:"column:draft_edited_at"`
+	DraftRowTime  string `gorm:"column:draft_row_time"`
 }
 
-func (e MCPNodeEdited) EditedAt() time.Time { return NodeDraftEditedAt(e.DraftEditedAt, e.EditTime) }
+func (e MCPNodeEdited) EditedAt() time.Time {
+	return NodeDraftEditedAt(NodeDraftStamp{EditedAt: e.DraftEditedAt, RowTime: e.DraftRowTime}, e.EditTime)
+}
 
 // MCPTreeRow is a child of a folder (or of the root) as listed.
 type MCPTreeRow struct {

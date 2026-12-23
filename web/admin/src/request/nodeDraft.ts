@@ -133,14 +133,15 @@ export type DraftSnapshotItem = {
   /** body size in bytes */
   content_size: number;
   version: string;
-  /**
-   * who wrote the kept draft, when and how ('' / null when not recorded).
-   * Without an editor_id, edited_at (records of older versions) is when the
-   * document was last written in any way.
-   */
+  /** who wrote the kept draft, when and how ('' / null when not recorded) */
   editor_id: string;
   editor_account: string;
   edited_at: string | null;
+  /**
+   * records of older versions, in place of edited_at: a time it was written
+   * at the latest (they kept the document's last write of any kind)
+   */
+  edited_before?: string | null;
   /** missing in answers of an older backend */
   content_source?: DraftContentSource;
   /** the write that replaced it: where from, by whom, when */

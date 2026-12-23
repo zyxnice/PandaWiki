@@ -41,10 +41,6 @@ test('a recorded editor is named, a missing one is said to be missing', () => {
     '张三 编辑于 2026-12-01 10:00',
   );
   assert.equal(
-    d.draftEditedText('', '', '2026-12-01 10:00'),
-    '没有记录编辑人，最后修改于 2026-12-01 10:00',
-  );
-  assert.equal(
     d.draftEditedText('u1', '', '2026-12-01 10:00'),
     '已删除的用户 编辑于 2026-12-01 10:00',
   );
@@ -54,19 +50,33 @@ test('a recorded editor is named, a missing one is said to be missing', () => {
   );
   assert.equal(d.draftEditedText('', '', ''), '没有记录编辑人和保存时间');
   assert.equal(d.draftEditedText('', '', null), '没有记录编辑人和保存时间');
+  assert.equal(
+    d.draftEditedText('', '', '2026-12-01 10:00'),
+    '没有记录编辑人，保存于 2026-12-01 10:00',
+  );
+  // records of older versions: the time may be that of a publish, whoever
+  // the editor is
+  assert.equal(
+    d.draftEditedText('u1', '张三', '', '2026-12-01 10:00'),
+    '张三 编辑，没有记录保存时间（不晚于 2026-12-01 10:00）',
+  );
+  assert.equal(
+    d.draftEditedText('', '', null, '2026-12-01 10:00'),
+    '没有记录编辑人和保存时间（不晚于 2026-12-01 10:00）',
+  );
   for (const f of [d.draftPersonName, d.draftEditedText, d.draftReplacedText]) {
     assert.doesNotMatch(String(f('', '', 't', 'MCP')), /未知用户|早期内容/);
   }
 });
 
 test('the list shows when the content was saved, or that it was not recorded', () => {
-  assert.equal(d.draftTimeText('u1', '2026-12-01 10:00'), '2026-12-01 10:00');
-  assert.equal(d.draftTimeText('u1', ''), '没有记录保存时间');
-  assert.equal(d.draftTimeText('', null), '没有记录保存时间');
-  // records of older versions: the document's last change of any kind
+  assert.equal(d.draftTimeText('2026-12-01 10:00', ''), '2026-12-01 10:00');
+  assert.equal(d.draftTimeText('', ''), '没有记录保存时间');
+  assert.equal(d.draftTimeText(null, undefined), '没有记录保存时间');
+  // records of older versions: not the time of the save
   assert.equal(
     d.draftTimeText('', '2026-12-01 10:00'),
-    '最后修改于 2026-12-01 10:00',
+    '没有记录保存时间（不晚于 2026-12-01 10:00）',
   );
 });
 

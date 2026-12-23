@@ -135,6 +135,62 @@ func TestNodeDraftContentSource(t *testing.T) {
 	}
 }
 
+func TestNodeDraftTimedSnapshots(t *testing.T) {
+	timed := func(s NodeDraftStamp) string {
+		var ids []int64
+		for id := int64(1); id <= 9; id++ {
+			if s.Timed(id) {
+				ids = append(ids, id)
+			}
+		}
+		return fmt.Sprint(ids)
+	}
+	last := func(id int64) *NodeDraftSnapshot { return &NodeDraftSnapshot{ID: id} }
+	none := NodeDraftStamp{}
+	first := none.SnapshotTaken(3, none, last(2)) // 2: of a version without stamps
+	next := none.SnapshotTaken(4, first, last(3))
+	for _, c := range []struct {
+		what  string
+		stamp NodeDraftStamp
+		want  string
+	}{
+		{"old data", none, "[]"},
+		{"the first one", first, "[3]"},
+		{"in a row", next, "[3 4]"},
+		{"a version without stamps took 5", none.SnapshotTaken(6, next, last(5)), "[6]"},
+		{"the ones before expired", none.SnapshotTaken(6, next, nil), "[6]"},
+		{"unusable", NodeDraftStamp{TimedFrom: "x", TimedTo: "9"}, "[]"},
+	} {
+		if got := timed(c.stamp); got != c.want {
+			t.Errorf("%s: timed %s, want %s", c.what, got, c.want)
+		}
+	}
+}
+
+func TestNodeDraftEditedAt(t *testing.T) {
+	edited := time.Date(2026, 1, 2, 3, 4, 5, 678901234, time.UTC)
+	row := time.Date(2026, 1, 2, 11, 4, 5, 678903000, time.FixedZone("", 8*3600))
+	stamp := NodeDraftStamp{EditedAt: edited.Format(time.RFC3339Nano), RowTime: NodeDraftRowTime(row)}
+	later := row.Add(time.Microsecond)
+	for _, c := range []struct {
+		what     string
+		stamp    NodeDraftStamp
+		editTime time.Time
+		want     time.Time
+	}{
+		{"recorded", stamp, row, edited},
+		{"read in another zone", stamp, row.UTC(), edited},
+		{"read from a column without a zone", stamp, time.Date(2026, 1, 2, 11, 4, 5, 678903000, time.UTC), edited},
+		{"written later without a stamp", stamp, later, later},
+		{"no stamp", NodeDraftStamp{}, row, row},
+		{"no row time", NodeDraftStamp{EditedAt: stamp.EditedAt}, row, row},
+	} {
+		if got := NodeDraftEditedAt(c.stamp, c.editTime); !got.Equal(c.want) {
+			t.Errorf("%s: %v, want %v", c.what, got, c.want)
+		}
+	}
+}
+
 // The stamp is stored in nodes.meta and never part of an API answer.
 func TestNodeMetaDraftStamp(t *testing.T) {
 	m := NodeMeta{Summary: "s", ContentType: ContentTypeMD, NodeDraftStamp: NewNodeDraftStamp("v1", "u1", NodeDraftSourceMCP, time.Now())}

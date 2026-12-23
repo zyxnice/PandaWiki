@@ -225,6 +225,7 @@ const Drafts = () => {
               snapshot.editor_id,
               snapshot.editor_account,
               formatTime(snapshot.edited_at),
+              formatTime(snapshot.edited_before),
             )}
           </Stack>
           <Box>
@@ -446,7 +447,10 @@ const Drafts = () => {
                 {item.name || '（无标题）'}
               </Ellipsis>
               <Box sx={{ fontSize: 13, color: 'text.tertiary' }}>
-                {draftTimeText(item.editor_id, formatTime(item.edited_at))}
+                {draftTimeText(
+                  formatTime(item.edited_at),
+                  formatTime(item.edited_before),
+                )}
               </Box>
               <Stack
                 direction='row'

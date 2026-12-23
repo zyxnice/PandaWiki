@@ -19,7 +19,8 @@ const mcpBriefColumns = "id, kb_id, nav_id, COALESCE(parent_id, '') AS parent_id
 
 // mcpEditedColumns are the columns of domain.MCPNodeEdited.
 func (r *NodeRepository) mcpEditedColumns() string {
-	return "edit_time, " + r.db.JSONText("meta", "draft_edited_at") + " AS draft_edited_at"
+	return "edit_time, " + r.db.JSONText("meta", "draft_edited_at") + " AS draft_edited_at, " +
+		r.db.JSONText("meta", "draft_row_time") + " AS draft_row_time"
 }
 
 // GetNodeBriefs returns the nodes ids of kbID without their bodies, by id.

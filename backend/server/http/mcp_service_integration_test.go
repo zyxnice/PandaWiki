@@ -826,6 +826,26 @@ func TestIntegrationMCPServiceUpdatedAt(t *testing.T) {
 	between("renamed", updatedAt("renamed", id), from, time.Now())
 	env.refused(tok, "update_doc", map[string]any{"doc_id": id, "base_version": version, "title": "doc 3"}, domain.MCPAuditReasonConflict)
 
+	// edited by a version that does not record the time (a rollback, another
+	// replica during an upgrade): not the time of the edit before
+	time.Sleep(20 * time.Millisecond)
+	_, err = env.nodes.CreateNodeReleases(ctx, A, env.users[roleFull], []string{id})
+	env.must(err)
+	env.must(env.db.Model(&domain.Node{}).Where("id = ?", id).Updates(map[string]any{
+		"content": "alpha old version", "status": domain.NodeStatusDraft, "edit_time": time.Now()}).Error)
+	if got, at := updatedAt("old version", id), env.stored(id).EditTime; !got.Equal(at) {
+		t.Fatalf("edited by the old version: %v, want %v", got, at)
+	}
+	// ... a summary does not make the time before that right again
+	_, err = env.nodes.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: id, KBID: A, Summary: ptrTo("又改的摘要")}, env.users[roleFull])
+	env.must(err)
+	if got, at := updatedAt("old version, summary", id), env.stored(id).EditTime; !got.Equal(at) {
+		t.Fatalf("edited by the old version: %v, want %v", got, at)
+	}
+	from = time.Now()
+	env.ok(tok, "update_doc", map[string]any{"doc_id": id, "base_version": env.version(id), "content": "alpha 3"})
+	between("edited again", updatedAt("edited again", id), from, time.Now())
+
 	// written before the time was recorded: the same time in all three
 	old := env.node(A, env.navA, folder, domain.NodeTypeDocument, "old", "alpha old", domain.ContentTypeMD, 5)
 	env.must(env.db.Model(&domain.Node{}).Where("id = ?", old).Update("edit_time", time.Now().Add(-time.Hour)).Error)

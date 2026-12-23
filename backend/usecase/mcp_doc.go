@@ -795,7 +795,7 @@ func (u *MCPDocUsecase) ReadDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	row.BaseVersion = version
 	ct := mcpContentType(n.Meta.ContentType)
 	resp = &MCPReadResp{ID: n.ID, Title: n.Name, Type: mcpNodeType(n.Type), ContentType: ct, Status: MCPDocStatus(n.Status),
-		Version: version, ParentID: n.ParentID, NavID: n.NavId, Editor: n.EditorAccount, UpdatedAt: domain.NodeDraftEditedAt(n.Meta.EditedAt, n.EditTime),
+		Version: version, ParentID: n.ParentID, NavID: n.NavId, Editor: n.EditorAccount, UpdatedAt: domain.NodeDraftEditedAt(n.Meta.NodeDraftStamp, n.EditTime),
 		Access: mcpAccess(n.Permissions, grouped[n.ID]), View: "raw", Notice: MCPUntrustedNotice}
 	body := n.Content
 	if view == "markdown" && ct == domain.ContentTypeHTML && body != "" {

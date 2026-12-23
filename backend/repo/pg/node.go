@@ -144,7 +144,7 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 			nodeACLReadHook()
 		}
 
-		now := time.Now()
+		now := time.Now().Truncate(time.Microsecond) // as precise as the columns
 		meta := domain.NodeMeta{Emoji: req.Emoji}
 		if req.Summary != nil {
 			meta.Summary = *req.Summary
@@ -154,6 +154,7 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		}
 		// the first draft is this user's too
 		meta.NodeDraftStamp = domain.NewNodeDraftStamp(domain.NodeDraftVersion(req.Name, req.Content, meta.ContentType), userId, req.Source, now)
+		meta.RowTime = domain.NodeDraftRowTime(now)
 
 		node := &domain.Node{
 			ID:        nodeIDStr,
@@ -377,15 +378,17 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 			return err
 		}
 		draftRes = &dw.NodeDraftWriteResult
-		metaExpr, metaArgs = r.setDraftStamp(metaExpr, metaArgs, dw.stamp)
-		if len(metaArgs) > 0 {
-			updateMap["meta"] = gorm.Expr(metaExpr, metaArgs...)
-		}
 
 		// If any field is updated and node released, set status to draft
+		editTime := currentNode.EditTime
 		if updateStatus && currentNode.Status != domain.NodeStatusUnreleased {
+			editTime = time.Now().Truncate(time.Microsecond) // as precise as the column
 			updateMap["status"] = domain.NodeStatusDraft
-			updateMap["edit_time"] = time.Now()
+			updateMap["edit_time"] = editTime
+		}
+		metaExpr, metaArgs = r.setDraftStamp(metaExpr, metaArgs, &currentNode, dw, editTime)
+		if len(metaArgs) > 0 {
+			updateMap["meta"] = gorm.Expr(metaExpr, metaArgs...)
 		}
 
 		// Perform update if there are changes

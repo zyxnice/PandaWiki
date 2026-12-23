@@ -8833,6 +8833,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "edited_at": {
+                    "description": "EditedAt: when this content was saved; null when not recorded",
+                    "type": "string"
+                },
+                "edited_before": {
+                    "description": "EditedBefore: a time this content was saved at the latest, in place of\nedited_at in records of older versions (they kept the document's last\nwrite of any kind, e.g. a publish); null otherwise",
                     "type": "string"
                 },
                 "editor_account": {
@@ -8893,6 +8898,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "edited_at": {
+                    "description": "EditedAt: when this content was saved; null when not recorded",
+                    "type": "string"
+                },
+                "edited_before": {
+                    "description": "EditedBefore: a time this content was saved at the latest, in place of\nedited_at in records of older versions (they kept the document's last\nwrite of any kind, e.g. a publish); null otherwise",
                     "type": "string"
                 },
                 "editor_account": {

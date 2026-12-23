@@ -2045,6 +2045,13 @@ definitions:
       created_at:
         type: string
       edited_at:
+        description: 'EditedAt: when this content was saved; null when not recorded'
+        type: string
+      edited_before:
+        description: |-
+          EditedBefore: a time this content was saved at the latest, in place of
+          edited_at in records of older versions (they kept the document's last
+          write of any kind, e.g. a publish); null otherwise
         type: string
       editor_account:
         description: '"" when the account no longer exists'
@@ -2086,6 +2093,13 @@ definitions:
       created_at:
         type: string
       edited_at:
+        description: 'EditedAt: when this content was saved; null when not recorded'
+        type: string
+      edited_before:
+        description: |-
+          EditedBefore: a time this content was saved at the latest, in place of
+          edited_at in records of older versions (they kept the document's last
+          write of any kind, e.g. a publish); null otherwise
         type: string
       editor_account:
         description: '"" when the account no longer exists'

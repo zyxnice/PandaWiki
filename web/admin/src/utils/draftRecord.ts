@@ -22,28 +22,36 @@ export function draftPersonName(id?: string | null, account?: string | null) {
 }
 
 /**
- * When the content of a record was saved. Without a recorded editor the time
- * is only the document's last change of any kind (records of older versions),
- * so it is not called the time of the save.
+ * When the content of a record was saved. Records of older versions only have
+ * a time it was saved at the latest (before): that is said as such, never as
+ * the time of the save.
  */
 export function draftTimeText(
-  id: string | null | undefined,
   time: string | null | undefined,
+  before: string | null | undefined,
 ) {
-  if (!time) return NO_TIME_TEXT;
-  return id ? time : `最后修改于 ${time}`;
+  return time || NO_TIME_TEXT + atTheLatest(before);
 }
+
+const atTheLatest = (before?: string | null) =>
+  before ? `（不晚于 ${before}）` : '';
 
 /** "张三 编辑于 2026-…", or what of it was not recorded */
 export function draftEditedText(
   id: string | null | undefined,
   account: string | null | undefined,
   time: string | null | undefined,
+  before: string | null | undefined,
 ) {
-  if (!id && !time) return '没有记录编辑人和保存时间';
-  if (id && time) return `${draftPersonName(id, account)} 编辑于 ${time}`;
-  const who = id ? `${draftPersonName(id, account)} 编辑` : NO_EDITOR_TEXT;
-  return `${who}，${draftTimeText(id, time)}`;
+  if (id) {
+    const name = draftPersonName(id, account);
+    return time
+      ? `${name} 编辑于 ${time}`
+      : `${name} 编辑，${draftTimeText(time, before)}`;
+  }
+  return time
+    ? `${NO_EDITOR_TEXT}，保存于 ${time}`
+    : `没有记录编辑人和保存时间${atTheLatest(before)}`;
 }
 
 /** a label inside a Chinese sentence: spaces around Latin text only */

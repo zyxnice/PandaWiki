@@ -201,3 +201,66 @@ func TestIntegrationNodeDraftRecordOldData(t *testing.T) {
 		t.Fatalf("meta %+v", f.node(t, n).Meta)
 	}
 }
+
+// oldRecord is a record as left by a version without stamps: its editor is
+// the operator of the record before it, its time that of the document's last
+// write of any kind.
+func (f *draftFixture) oldRecord(t *testing.T, id, editor, operator, content string, at time.Time) {
+	t.Helper()
+	must(t, f.db.Create(&domain.NodeDraftSnapshot{KBID: f.kb, NodeID: id, Name: "d", Content: content, Version: domain.NodeDraftVersion("d", content, "md"),
+		EditorID: editor, EditedAt: &at, Source: domain.NodeDraftSourceAdmin, OperatorID: operator, CreatedAt: at.Add(time.Second)}).Error)
+}
+
+// The time in a record of a version without stamps may be that of a publish
+// or a summary: it is never given as the time the content was saved.
+func TestIntegrationNodeDraftRecordOldTime(t *testing.T) {
+	f := newDraftFixture(t)
+	d := f.doc(t, f.kb, "d", "v3", "md", f.userB, domain.NodeStatusDraft)
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	f.oldRecord(t, d, "", f.userA, "v1", at)
+	f.oldRecord(t, d, f.userA, f.userB, "v2", at.Add(time.Minute))
+	wantOld := func(what string, s *domain.NodeDraftSnapshotListItem, editor string, before time.Time) {
+		t.Helper()
+		if s.EditorID != editor || s.EditedAt != nil {
+			t.Fatalf("%s: editor %s, saved at %v, want %s and no time", what, s.EditorID, s.EditedAt, editor)
+		}
+		// the column has no time zone on PostgreSQL
+		if s.EditedBefore == nil || s.EditedBefore.Format(time.TimeOnly) != before.In(s.EditedBefore.Location()).Format(time.TimeOnly) {
+			t.Fatalf("%s: saved before %v, want %v", what, s.EditedBefore, before)
+		}
+	}
+	list := f.records(t, d, 2)
+	wantOld("first", list[1], "", at)
+	wantOld("second", list[0], f.userA, at.Add(time.Minute))
+
+	// records of this version have exact times; the old ones stay as they are
+	save := func(content, user string) (from, to time.Time) {
+		t.Helper()
+		from = time.Now()
+		_, err := f.save(t, d, content, user, nil)
+		must(t, err)
+		return from, time.Now()
+	}
+	from, to := save("v4", f.userA)
+	save("v5", f.userB)
+	list = f.records(t, d, 4)
+	wantAuthor(t, "v4", list[0], f.accountA, domain.NodeDraftSourceAdmin, from, to)
+	if s := list[1]; s.EditorID != f.userB || s.EditedAt != nil || s.EditedBefore != nil {
+		t.Fatalf("v3, written by the old version: %+v", s)
+	}
+	wantOld("second, later", list[2], f.userA, at.Add(time.Minute))
+
+	// rolled back: records of the old version among ours
+	at = time.Now().Add(time.Second).Truncate(time.Millisecond)
+	f.oldRecord(t, d, f.userB, f.userA, "v5", at)
+	must(t, f.db.Model(&domain.Node{}).Where("id = ?", d).Update("content", "v6").Error)
+	list = f.records(t, d, 5)
+	wantOld("rolled back", list[0], f.userB, at)
+	wantAuthor(t, "v4 after the roll back", list[1], f.accountA, domain.NodeDraftSourceAdmin, from, to)
+	save("v7", f.userB)
+	from, to = save("v8", f.userA)
+	save("v9", f.userB)
+	list = f.records(t, d, 8)
+	wantAuthor(t, "v8", list[0], f.accountA, domain.NodeDraftSourceAdmin, from, to)
+	wantOld("rolled back, later", list[3], f.userB, at)
+}

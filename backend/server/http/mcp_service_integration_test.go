@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	mcphandler "github.com/chaitin/panda-wiki/handler/mcp"
+	mqrepo "github.com/chaitin/panda-wiki/repo/mq"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
 	"github.com/chaitin/panda-wiki/usecase"
 )
@@ -31,6 +33,39 @@ type svcEnv struct {
 	h          *mcphandler.Handler
 	nodes      *pgrepo.NodeRepository
 	navA, navB string
+	// vectors: the retrieval index updates sent (message queue)
+	vectors *vectorRecorder
+}
+
+// vectorRecorder is the message queue of the retrieval index: it keeps
+// the requests sent.
+type vectorRecorder struct {
+	mu   sync.Mutex
+	reqs []domain.NodeReleaseVectorRequest
+}
+
+func (v *vectorRecorder) Produce(_ context.Context, topic, _ string, value []byte) error {
+	var r domain.NodeReleaseVectorRequest
+	if err := json.Unmarshal(value, &r); err != nil {
+		return fmt.Errorf("%s: %w", topic, err)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.reqs = append(v.reqs, r)
+	return nil
+}
+
+// sent returns the requests sent for nodeID with action.
+func (v *vectorRecorder) sent(nodeID, action string) int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	n := 0
+	for _, r := range v.reqs {
+		if r.NodeID == nodeID && r.Action == action {
+			n++
+		}
+	}
+	return n
 }
 
 const svcHost = "wiki.it.example"
@@ -42,7 +77,12 @@ func newSvcEnv(t *testing.T, opts ...func(*config.MCPConfig)) *svcEnv {
 		o(&env.cfg.MCP)
 	}
 	env.nodes = pgrepo.NewNodeRepository(env.db, env.logger)
-	docs := usecase.NewMCPDocUsecase(env.nodes, pgrepo.NewNavRepository(env.db, env.logger), pgrepo.NewMCPAuditRepo(env.db, env.logger), env.rdb, env.logger)
+	navs := pgrepo.NewNavRepository(env.db, env.logger)
+	env.vectors = &vectorRecorder{}
+	// moves go through the console's move: permissions recomputed, the
+	// retrieval index told (only what a move uses is set)
+	nodeUC := usecase.NewNodeUsecase(env.nodes, navs, nil, mqrepo.NewRAGRepository(env.vectors), nil, nil, nil, nil, env.logger, nil, nil, nil, nil, nil)
+	docs := usecase.NewMCPDocUsecase(env.nodes, nodeUC, navs, pgrepo.NewMCPAuditRepo(env.db, env.logger), env.rdb, env.logger)
 	env.h = mcphandler.NewHandler(env.e, env.cfg, env.auth, docs, env.rdb, env.logger)
 	env.navA, env.navB = uuid.NewString(), uuid.NewString()
 	env.must(env.db.Create(&domain.Nav{ID: env.navA, KbID: env.kbA, Name: "nav A"}).Error)
@@ -1253,5 +1293,135 @@ func TestIntegrationMCPServiceWithReleaseHistory(t *testing.T) {
 	}
 	if o := env.ok(tok.Token, "search_docs", map[string]any{"query": "第二版"}); !strings.Contains(o.Text, id) {
 		t.Fatalf("search with watermark and copy protection: %s", o.Text)
+	}
+}
+
+// Document permissions through MCP: a new document follows its folder, a
+// move recomputes what inherits and tells the retrieval index, a move that
+// would widen access is refused (MCP cannot confirm one, also not with a
+// console token), and the reads show each document's public access.
+func TestIntegrationMCPServiceAccess(t *testing.T) {
+	env := newSvcEnv(t)
+	tok := env.mustCreate(roleFull, env.kbA, consts.UserKBPermissionFullControl).Token
+	A := env.kbA
+	closed := domain.NodeACL{Permissions: domain.NodePermissions{Visible: consts.NodeAccessPermClosed,
+		Visitable: consts.NodeAccessPermClosed, Answerable: consts.NodeAccessPermClosed}}
+	open := domain.NodePermissions{Visible: consts.NodeAccessPermOpen, Visitable: consts.NodeAccessPermOpen, Answerable: consts.NodeAccessPermOpen}
+	restricted := env.node(A, env.navA, "", domain.NodeTypeFolder, "restricted", "", "", 1)
+	if _, err := env.nodes.EditNodeACL(context.Background(), pgrepo.NodeACLEdit{KBID: A, IDs: []string{restricted}, ACL: closed}); err != nil {
+		t.Fatal(err)
+	}
+	inherits := func(id string) bool {
+		var rows []struct{ Inherit bool }
+		env.must(env.db.Table("node_acl_inherits").Select("inherit").Where("node_id = ?", id).Find(&rows).Error)
+		return len(rows) == 1 && rows[0].Inherit
+	}
+
+	// create: inside the folder it takes the folder's permissions and
+	// follows them; at the root it is open
+	inside := env.ok(tok, "create_doc", map[string]any{"title": "受限的笔记", "parent_id": restricted, "content": "机密 abc"}).str("id")
+	if p := env.stored(inside).Permissions; p != closed.Permissions || !inherits(inside) {
+		t.Fatalf("created in a closed folder: %+v inherit=%v", p, inherits(inside))
+	}
+	root := env.ok(tok, "create_doc", map[string]any{"title": "公开的笔记", "nav_id": env.navA, "content": "公开 abc"}).str("id")
+	if p := env.stored(root).Permissions; p != open || !inherits(root) {
+		t.Fatalf("created at the root: %+v", p)
+	}
+
+	// reads show the access
+	scope := func(o toolOut, id string) string {
+		var items []map[string]any
+		if raw, ok := o.JSON["items"].([]any); ok {
+			for _, it := range raw {
+				items = append(items, it.(map[string]any))
+			}
+		} else {
+			items = []map[string]any{o.JSON}
+		}
+		for _, it := range items {
+			if it["id"] == id {
+				a, _ := it["access"].(map[string]any)
+				return fmt.Sprint(a["scope"], "/", a["scope_text"], "/", a["visible"], "/", a["answerable"])
+			}
+		}
+		return "missing"
+	}
+	if got := scope(env.ok(tok, "read_doc", map[string]any{"doc_id": inside}), inside); got != "closed/完全禁止/closed/closed" {
+		t.Errorf("read_doc access: %s", got)
+	}
+	if got := scope(env.ok(tok, "read_doc", map[string]any{"doc_id": root}), root); got != "open/开放/open/open" {
+		t.Errorf("read_doc access at the root: %s", got)
+	}
+	if got := scope(env.ok(tok, "list_tree", map[string]any{"parent_id": restricted}), inside); got != "closed/完全禁止/closed/closed" {
+		t.Errorf("list_tree access: %s", got)
+	}
+	tree := env.ok(tok, "list_tree", map[string]any{})
+	if got := scope(tree, restricted); got != "closed/完全禁止/closed/closed" {
+		t.Errorf("list_tree access of the folder: %s", got)
+	}
+	search := env.ok(tok, "search_docs", map[string]any{"query": "abc"})
+	if a, b := scope(search, inside), scope(search, root); a != "closed/完全禁止/closed/closed" || b != "open/开放/open/open" {
+		t.Errorf("search_docs access: %s, %s", a, b)
+	}
+	descs := map[string]string{}
+	var listed struct {
+		Tools []struct{ Name, Description string } `json:"tools"`
+	}
+	env.must(json.Unmarshal(env.rpc(tok, "tools/list", map[string]any{}).Result, &listed))
+	for _, tl := range listed.Tools {
+		descs[tl.Name] = tl.Description
+	}
+	for _, name := range []string{"read_doc", "search_docs", "list_tree"} {
+		if !strings.Contains(descs[name], "不要把 partial 或 closed 文档里的内容写进访问范围更大的文档") {
+			t.Errorf("%s does not warn about restricted content", name)
+		}
+	}
+	if !strings.Contains(descs["restore_draft"], "不做 create_doc / update_doc 的写入检查") {
+		t.Error("restore_draft does not say restored content is not checked")
+	}
+
+	// a published document moved into the closed folder: closed at once,
+	// and the retrieval index is told
+	now := time.Now()
+	env.must(env.db.Create(&domain.NodeRelease{ID: uuid.NewString(), KBID: A, NodeID: root, DocID: "doc-" + root, Type: domain.NodeTypeDocument,
+		Name: "公开的笔记", CreatedAt: now, UpdatedAt: now}).Error)
+	t.Cleanup(func() { env.db.Where("kb_id = ?", A).Delete(&domain.NodeRelease{}) })
+	moved := env.ok(tok, "move_doc", map[string]any{"doc_id": root, "parent_id": restricted})
+	if !strings.Contains(moved.str("message"), "已移动") {
+		t.Errorf("move message: %s", moved.Text)
+	}
+	if p := env.stored(root).Permissions; p != closed.Permissions || env.stored(root).ParentID != restricted {
+		t.Fatalf("moved into the closed folder: %+v parent %s", p, env.stored(root).ParentID)
+	}
+	if n := env.vectors.sent(root, "update_group_ids"); n != 1 {
+		t.Errorf("retrieval index updates for the moved document: %d, want 1", n)
+	}
+
+	// moving it out would open it: refused, nothing moves, also when a
+	// confirmation from the console's refusal is added to the arguments
+	_, err := env.nodes.MoveNodeBetweenACL(context.Background(), root, "", "", "", A, "")
+	var widen *domain.NodeACLWidenError
+	if !errors.As(err, &widen) || widen.Impact.Token == "" {
+		t.Fatalf("console move out: %v", err)
+	}
+	for _, args := range []map[string]any{
+		{"doc_id": root, "parent_id": ""},
+		{"doc_id": root, "parent_id": "", "confirm_widen": widen.Impact.Token},
+	} {
+		o := env.refused(tok, "move_doc", args, domain.MCPAuditReasonAccessWiden)
+		if !strings.HasPrefix(o.str("error"), "访问范围会变大，请到后台操作") {
+			t.Errorf("refusal text: %s", o.Text)
+		}
+		if n := env.stored(root); n.ParentID != restricted || n.Permissions != closed.Permissions {
+			t.Fatalf("refused move changed the document: parent %s %+v", n.ParentID, n.Permissions)
+		}
+	}
+	if n := env.vectors.sent(root, "update_group_ids"); n != 1 {
+		t.Errorf("refused moves told the index: %d updates", n)
+	}
+	var reasons []string
+	env.must(env.db.Model(&domain.MCPAuditLog{}).Where("kb_id = ? AND tool = ?", A, "move_doc").Order("id").Pluck("reason", &reasons).Error)
+	if len(reasons) != 3 || reasons[1] != domain.MCPAuditReasonAccessWiden || reasons[2] != domain.MCPAuditReasonAccessWiden {
+		t.Errorf("move audit reasons: %v", reasons)
 	}
 }

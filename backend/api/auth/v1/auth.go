@@ -7,8 +7,10 @@ import (
 )
 
 type AuthGetReq struct {
-	KBID       string            `json:"kb_id,omitempty"  query:"kb_id"`
-	SourceType consts.SourceType `query:"source_type"  json:"source_type" validate:"required,oneof=github"`
+	KBID string `json:"kb_id,omitempty"  query:"kb_id"`
+	// SourceType: github (settings and members) or wecom (members; the
+	// WeCom settings come from the environment)
+	SourceType consts.SourceType `query:"source_type"  json:"source_type" validate:"required,oneof=github wecom"`
 }
 
 type AuthGetResp struct {

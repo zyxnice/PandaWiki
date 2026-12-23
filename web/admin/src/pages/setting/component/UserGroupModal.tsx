@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useState, KeyboardEvent, useRef } from 'react';
+import { postApiProV1AuthGroupCreate } from '@/request/pro/AuthGroup';
+import { updateAuthGroup } from '@/request/authGroup';
 import {
-  postApiProV1AuthGroupCreate,
-  patchApiProV1AuthGroupUpdate,
-} from '@/request/pro/AuthGroup';
+  BOT_MEMBER_WARNING,
+  BOT_SOURCE_TYPES,
+  memberChange,
+  splitMembers,
+} from '@/utils/authGroup';
 import {
+  Alert,
   TextField,
   Box,
   Stack,
@@ -77,14 +82,19 @@ const UserGroupModal = ({
     }
   };
 
+  // bots are listed apart: whoever can use a bot gets what its groups may
+  // ask about
+  const { people, bots } = useMemo(() => splitMembers(userList), [userList]);
   const filteredUserList = useMemo(() => {
-    if (!usernameFilter) return userList;
-    return userList.filter(user =>
+    if (!usernameFilter) return people;
+    return people.filter(user =>
       (user.username || '')
         .toLowerCase()
         .includes(usernameFilter.toLowerCase()),
     );
-  }, [userList, usernameFilter]);
+  }, [people, usernameFilter]);
+  const botIds = useMemo(() => new Set(bots.map(b => b.id!)), [bots]);
+  const selectedBots = selectedRowKeys.filter(id => botIds.has(id));
   const columns: ColumnType<GithubComChaitinPandaWikiProApiAuthV1AuthItem>[] = [
     {
       title: (
@@ -182,6 +192,19 @@ const UserGroupModal = ({
     },
   ];
 
+  const botColumns: ColumnType<GithubComChaitinPandaWikiProApiAuthV1AuthItem>[] =
+    [
+      {
+        title: '机器人',
+        dataIndex: 'username',
+        render: (text: string, record) => (
+          <Stack direction={'row'} alignItems={'center'} gap={1}>
+            {BOT_SOURCE_TYPES[record.source_type || ''] || text}
+          </Stack>
+        ),
+      },
+    ];
+
   const {
     control,
     handleSubmit,
@@ -195,12 +218,14 @@ const UserGroupModal = ({
   });
   const onSubmit = handleSubmit(values => {
     if (type === 'edit' && data) {
-      patchApiProV1AuthGroupUpdate({
+      // only what changed in this dialog: members another administrator
+      // added or removed meanwhile are kept
+      updateAuthGroup({
         name: values.name,
-        auth_ids: selectedRowKeys,
         kb_id,
         id: data.id!,
-      }).then(res => {
+        ...memberChange(data.auth_ids || [], selectedRowKeys),
+      }).then(() => {
         message.success('编辑成功');
         onOk();
       });
@@ -211,7 +236,7 @@ const UserGroupModal = ({
         kb_id,
         parent_id:
           (data?.id as 'root' | number) === 'root' ? undefined : data?.id,
-      }).then(res => {
+      }).then(() => {
         message.success('添加成功');
         onOk();
       });
@@ -281,10 +306,15 @@ const UserGroupModal = ({
         pagination={false}
         rowSelection={{
           hideSelectAll: true,
-          selectedRowKeys: selectedRowKeys,
+          selectedRowKeys: selectedRowKeys.filter(id => !botIds.has(id)),
           // @ts-expect-error 类型错误
-          onChange: (selectedRowKeys: number[]) => {
-            setSelectedRowKeys(selectedRowKeys);
+          onChange: (keys: number[]) => {
+            // the people of the current filter; bots and people hidden by
+            // the filter keep their selection
+            const shown = new Set(filteredUserList.map(u => u.id!));
+            setSelectedRowKeys(prev => [
+              ...new Set([...prev.filter(id => !shown.has(id)), ...keys]),
+            ]);
           },
         }}
         renderEmpty={
@@ -302,6 +332,40 @@ const UserGroupModal = ({
           </Stack>
         }
       />
+      {bots.length > 0 && (
+        <Box sx={{ mt: 2 }}>
+          <Box sx={{ fontSize: 14, fontWeight: 'bold', mb: 1 }}>机器人</Box>
+          <Alert severity={selectedBots.length ? 'warning' : 'info'}>
+            {BOT_MEMBER_WARNING}
+          </Alert>
+          <Table
+            columns={botColumns}
+            dataSource={bots}
+            rowKey='id'
+            size='small'
+            showHeader={false}
+            updateScrollTop={false}
+            pagination={false}
+            sx={{
+              mt: 1,
+              '& .MuiTableCell-root': {
+                height: 40,
+                '&:first-of-type': { pl: 2 },
+              },
+            }}
+            rowSelection={{
+              hideSelectAll: true,
+              selectedRowKeys: selectedBots,
+              // @ts-expect-error 类型错误
+              onChange: (keys: number[]) => {
+                setSelectedRowKeys(prev => [
+                  ...new Set([...prev.filter(id => !botIds.has(id)), ...keys]),
+                ]);
+              },
+            }}
+          />
+        </Box>
+      )}
     </Modal>
   );
 };

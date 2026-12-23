@@ -298,8 +298,11 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'contentNoCopy',
   // 知识库成员的三档权限：完全控制、文档管理、数据运营
   'adminPermissionControl',
+  // 访客用户组（手工组的增删改、层级、成员）和文档、目录的访问权限
+  'visitorPermissionControl',
   // 我的 MCP 密钥（后端总开关 MCP_ENABLED 关闭时入口仍会隐藏）
   'mcpToken',
+  // 'authGroupSync'：企业微信部门同步上线时再加入
 ];
 
 /**
@@ -307,8 +310,9 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
  * - mcpToken：侧边栏个人区域的“我的 MCP 密钥”。入口另外跟随后端总开关
  *   （GET /api/v1/mcp_token/service 的 enabled）：关闭时隐藏；页面 /mcp-keys
  *   本身一直可以打开。
+ * - authGroupSync：用户组页的“同步组织架构”。部门同步实现前隐藏。
  */
-export type ForkFeature = 'mcpToken';
+export type ForkFeature = 'mcpToken' | 'authGroupSync';
 
 export const isFeatureImplemented = (
   key: keyof VersionInfo['features'] | ForkFeature,

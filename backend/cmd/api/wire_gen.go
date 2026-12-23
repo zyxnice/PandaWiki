@@ -151,8 +151,10 @@ func createApp() (*App, error) {
 	navHandler := v1.NewNavHandler(baseHandler, echo, navUsecase, authMiddleware, logger)
 	wecomLoginHandler := v1.NewWecomLoginHandler(echo, baseHandler, logger, wecomAuthUsecase, cacheCache)
 	mcpTokenHandler := v1.NewMCPTokenHandler(echo, baseHandler, logger, authMiddleware, mcpTokenUsecase)
+	authGroupUsecase := usecase.NewAuthGroupUsecase(authRepo, nodeUsecase, logger)
+	authGroupHandler := v1.NewAuthGroupHandler(echo, baseHandler, logger, authMiddleware, authGroupUsecase)
 	mcpAuditRepo := pg2.NewMCPAuditRepo(db, logger)
-	mcpDocUsecase := usecase.NewMCPDocUsecase(nodeRepository, navRepository, mcpAuditRepo, cacheCache, logger)
+	mcpDocUsecase := usecase.NewMCPDocUsecase(nodeRepository, nodeUsecase, navRepository, mcpAuditRepo, cacheCache, logger)
 	mcpHandler := mcp.NewHandler(echo, configConfig, authMiddleware, mcpDocUsecase, cacheCache, logger)
 	apiHandlers := &v1.APIHandlers{
 		UserHandler:          userHandler,
@@ -170,6 +172,7 @@ func createApp() (*App, error) {
 		NavHandler:           navHandler,
 		WecomLoginHandler:    wecomLoginHandler,
 		MCPTokenHandler:      mcpTokenHandler,
+		AuthGroupHandler:     authGroupHandler,
 		MCPHandler:           mcpHandler,
 	}
 	shareNodeHandler := share.NewShareNodeHandler(baseHandler, echo, nodeUsecase, logger)

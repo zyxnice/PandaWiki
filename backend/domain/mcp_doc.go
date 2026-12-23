@@ -17,6 +17,8 @@ type MCPNodeBrief struct {
 	Status   NodeStatus `gorm:"column:status"`
 	Name     string     `gorm:"column:name"`
 	Position float64    `gorm:"column:position"`
+	// Permissions: the live permissions (nodes.permissions)
+	Permissions NodePermissions `gorm:"column:permissions"`
 }
 
 // MCPTreeRow is a child of a folder (or of the root) as listed.

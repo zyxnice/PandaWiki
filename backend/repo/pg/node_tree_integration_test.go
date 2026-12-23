@@ -86,15 +86,15 @@ func TestIntegrationNodeParentValidation(t *testing.T) {
 	wantInvalidParent(t, "move under another knowledge base", f.repo.MoveNodeBetween(ctx, f2, otherFolder, "", "", f.kb))
 	wantInvalidParent(t, "move under a missing node", f.repo.MoveNodeBetween(ctx, f2, uuid.NewString(), "", "", f.kb))
 	// batch: the parent is inside the subtree of one of several moved nodes
-	wantInvalidParent(t, "batch move under a moved node's descendant", f.repo.BatchMove(ctx, &domain.BatchMoveReq{KBID: f.kb, IDs: []string{f2, f1}, ParentID: f1grandchild}))
-	wantInvalidParent(t, "batch move under a moved node", f.repo.BatchMove(ctx, &domain.BatchMoveReq{KBID: f.kb, IDs: []string{f2, d}, ParentID: f2}))
-	wantInvalidParent(t, "batch move under a document", f.repo.BatchMove(ctx, &domain.BatchMoveReq{KBID: f.kb, IDs: []string{f2}, ParentID: d}))
+	wantInvalidParent(t, "batch move under a moved node's descendant", aclErr(f.repo.BatchMove(ctx, &domain.BatchMoveReq{KBID: f.kb, IDs: []string{f2, f1}, ParentID: f1grandchild})))
+	wantInvalidParent(t, "batch move under a moved node", aclErr(f.repo.BatchMove(ctx, &domain.BatchMoveReq{KBID: f.kb, IDs: []string{f2, d}, ParentID: f2})))
+	wantInvalidParent(t, "batch move under a document", aclErr(f.repo.BatchMove(ctx, &domain.BatchMoveReq{KBID: f.kb, IDs: []string{f2}, ParentID: d})))
 	if got := f.parentOf(t, f1); got != "" {
 		t.Fatalf("refused moves changed f1's parent to %q", got)
 	}
 	// valid moves still work
 	must(t, f.repo.MoveNodeBetween(ctx, f2, f1grandchild, "", "", f.kb))
-	must(t, f.repo.BatchMove(ctx, &domain.BatchMoveReq{KBID: f.kb, IDs: []string{d}, ParentID: f2}))
+	must(t, aclErr(f.repo.BatchMove(ctx, &domain.BatchMoveReq{KBID: f.kb, IDs: []string{d}, ParentID: f2})))
 	must(t, f.repo.MoveNodeBetween(ctx, f2, "", "", "", f.kb))
 
 	create := func(parent string, typ domain.NodeType) error {
@@ -134,7 +134,7 @@ func TestIntegrationNodeConcurrentMovesNoCycle(t *testing.T) {
 	moves := map[string]func(x, y string) error{
 		"MoveNodeBetween": func(x, y string) error { return f.repo.MoveNodeBetween(ctx, x, y, "", "", f.kb) },
 		"BatchMove": func(x, y string) error {
-			return f.repo.BatchMove(ctx, &domain.BatchMoveReq{KBID: f.kb, IDs: []string{x}, ParentID: y})
+			return aclErr(f.repo.BatchMove(ctx, &domain.BatchMoveReq{KBID: f.kb, IDs: []string{x}, ParentID: y}))
 		},
 	}
 	for name, move := range moves {

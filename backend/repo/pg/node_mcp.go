@@ -14,7 +14,7 @@ import (
 // limited to one knowledge base and returns a bounded number of rows; none
 // reads document bodies except the search snippet.
 
-const mcpBriefColumns = "id, kb_id, nav_id, COALESCE(parent_id, '') AS parent_id, type, status, name, COALESCE(position, 0) AS position"
+const mcpBriefColumns = "id, kb_id, nav_id, COALESCE(parent_id, '') AS parent_id, type, status, name, COALESCE(position, 0) AS position, permissions"
 
 // GetNodeBriefs returns the nodes ids of kbID without their bodies, by id.
 // Ids of other knowledge bases (or of no node) are missing from the map.

@@ -17,6 +17,7 @@ import (
 
 	navv1 "github.com/chaitin/panda-wiki/api/nav/v1"
 	v1 "github.com/chaitin/panda-wiki/api/node/v1"
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/pkg/ratelimit"
@@ -39,6 +40,7 @@ import (
 // pending (logged; its new_version tells whether the write landed).
 type MCPDocUsecase struct {
 	nodes   mcpNodeStore
+	mover   mcpNodeMover
 	navs    mcpNavStore
 	audit   mcpAuditStore
 	limiter mcpWriteLimiter
@@ -57,10 +59,18 @@ type mcpNodeStore interface {
 	SearchNodeDrafts(ctx context.Context, kbID, text, afterID string, limit int) ([]*domain.MCPSearchRow, error)
 	GetNodeSiblingNeighbor(ctx context.Context, kbID, parentID, anchorID, excludeID string, before bool) (string, error)
 	Create(ctx context.Context, req *domain.CreateNodeReq, userID string) (string, error)
-	MoveNodeBetween(ctx context.Context, id, parentID, prevID, nextID, kbID string) error
 	UpdateNodeDraft(ctx context.Context, w *domain.NodeDraftWrite) (*domain.NodeDraftWriteResult, error)
 	ListNodeDraftSnapshots(ctx context.Context, kbID, nodeID string) ([]*domain.NodeDraftSnapshotListItem, error)
 	RestoreNodeDraftSnapshot(ctx context.Context, req *domain.NodeDraftRestore) (*domain.NodeDraftWriteResult, error)
+}
+
+// mcpNodeMover moves a node through the console's path (NodeUsecase.MoveNode):
+// the permissions of what inherits are recomputed in the move's
+// transaction and the retrieval index follows. MCP never sends a
+// confirmation (req.ConfirmWiden stays empty), so a move that would let
+// more people see, open or ask about documents is always refused.
+type mcpNodeMover interface {
+	MoveNode(ctx context.Context, req *domain.MoveNodeReq) error
 }
 
 type mcpNavStore interface {
@@ -117,16 +127,20 @@ func refuse(reason, format string, args ...any) *MCPToolError {
 	return &MCPToolError{Reason: reason, Msg: fmt.Sprintf(format, args...)}
 }
 
+// MCPAccessWidenMsg starts the refusal of a move that would widen access:
+// only the console can confirm such a change.
+const MCPAccessWidenMsg = "访问范围会变大，请到后台操作"
+
 var errMCPNotFound = &MCPToolError{Reason: domain.MCPAuditReasonNotFound, Msg: "文档不存在，或不属于这个密钥的知识库"}
 
-func NewMCPDocUsecase(nodes *pg.NodeRepository, navs *pg.NavRepository, audit *pg.MCPAuditRepo, c *cache.Cache, logger *log.Logger) *MCPDocUsecase {
-	return newMCPDocUsecase(nodes, navs, audit, ratelimit.NewMCPLimiter(c, ratelimit.DefaultMCPLimits, logger), logger)
+func NewMCPDocUsecase(nodes *pg.NodeRepository, mover *NodeUsecase, navs *pg.NavRepository, audit *pg.MCPAuditRepo, c *cache.Cache, logger *log.Logger) *MCPDocUsecase {
+	return newMCPDocUsecase(nodes, mover, navs, audit, ratelimit.NewMCPLimiter(c, ratelimit.DefaultMCPLimits, logger), logger)
 }
 
-func newMCPDocUsecase(nodes mcpNodeStore, navs mcpNavStore, audit mcpAuditStore, limiter mcpWriteLimiter, logger *log.Logger) *MCPDocUsecase {
+func newMCPDocUsecase(nodes mcpNodeStore, mover mcpNodeMover, navs mcpNavStore, audit mcpAuditStore, limiter mcpWriteLimiter, logger *log.Logger) *MCPDocUsecase {
 	conv := rag.NewHTML2MDConverter()
 	return &MCPDocUsecase{
-		nodes: nodes, navs: navs, audit: audit, limiter: limiter,
+		nodes: nodes, mover: mover, navs: navs, audit: audit, limiter: limiter,
 		md:     func(h string) (string, error) { return conv.ConvertString(h) },
 		logger: logger.WithModule("usecase.mcp_doc"),
 		now:    time.Now,
@@ -165,6 +179,36 @@ func mcpContentType(ct string) string {
 	return domain.ContentTypeHTML
 }
 
+// MCPAccess is who may open a document or folder on the public site (its
+// live permissions; documents that inherit show their folder's result).
+type MCPAccess struct {
+	// Scope: open (开放: anyone), partial (部分开放: only the chosen user
+	// groups) or closed (完全禁止: nobody), of opening it (visitable)
+	Scope string `json:"scope"`
+	// ScopeText: Scope in Chinese
+	ScopeText string `json:"scope_text"`
+	// Visible: of showing it in the navigation; Answerable: of the AI
+	// answering from it (same values as Scope)
+	Visible    string `json:"visible"`
+	Answerable string `json:"answerable"`
+}
+
+var mcpScopeText = map[string]string{"open": "开放", "partial": "部分开放", "closed": "完全禁止"}
+
+// mcpLevel is a permission level for clients; an unset or unknown one is
+// closed (the public site lets nobody in on it).
+func mcpLevel(p consts.NodeAccessPerm) string {
+	if _, ok := mcpScopeText[string(p)]; ok {
+		return string(p)
+	}
+	return "closed"
+}
+
+func mcpAccess(p domain.NodePermissions) MCPAccess {
+	scope := mcpLevel(p.Visitable)
+	return MCPAccess{Scope: scope, ScopeText: mcpScopeText[scope], Visible: mcpLevel(p.Visible), Answerable: mcpLevel(p.Answerable)}
+}
+
 type MCPTreeItem struct {
 	ID         string    `json:"id"`
 	Title      string    `json:"title"`
@@ -174,6 +218,7 @@ type MCPTreeItem struct {
 	ParentID   string    `json:"parent_id"`
 	ChildCount int64     `json:"child_count,omitempty"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	Access     MCPAccess `json:"access"`
 }
 
 type MCPNav struct {
@@ -199,6 +244,7 @@ type MCPSearchItem struct {
 	ParentID  string    `json:"parent_id"`
 	Snippet   string    `json:"snippet"`
 	UpdatedAt time.Time `json:"updated_at"`
+	Access    MCPAccess `json:"access"`
 }
 
 type MCPSearchResp struct {
@@ -218,6 +264,7 @@ type MCPReadResp struct {
 	NavID       string    `json:"nav_id"`
 	Editor      string    `json:"last_editor"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	Access      MCPAccess `json:"access"`
 	// View: raw (the stored body) or markdown (converted from HTML, lossy:
 	// only for reading, never send it back as the body)
 	View  string `json:"view"`
@@ -551,7 +598,7 @@ func (u *MCPDocUsecase) SearchDocs(ctx context.Context, c *domain.MCPCaller, req
 	}
 	for _, r := range rows {
 		resp.Items = append(resp.Items, MCPSearchItem{ID: r.ID, Title: r.Name, Type: mcpNodeType(r.Type), Status: MCPDocStatus(r.Status),
-			ParentID: r.ParentID, Snippet: plainSnippet(r.Snippet), UpdatedAt: r.EditTime})
+			ParentID: r.ParentID, Snippet: plainSnippet(r.Snippet), UpdatedAt: r.EditTime, Access: mcpAccess(r.Permissions)})
 	}
 	return resp, nil
 }
@@ -613,7 +660,7 @@ func (u *MCPDocUsecase) ListTree(ctx context.Context, c *domain.MCPCaller, req *
 	}
 	for _, r := range rows {
 		resp.Items = append(resp.Items, MCPTreeItem{ID: r.ID, Title: r.Name, Type: mcpNodeType(r.Type), Status: MCPDocStatus(r.Status),
-			NavID: r.NavID, ParentID: r.ParentID, ChildCount: r.ChildCount, UpdatedAt: r.EditTime})
+			NavID: r.NavID, ParentID: r.ParentID, ChildCount: r.ChildCount, UpdatedAt: r.EditTime, Access: mcpAccess(r.Permissions)})
 	}
 	// the navs, also for an empty knowledge base: create_doc at the root
 	// needs one
@@ -658,7 +705,7 @@ func (u *MCPDocUsecase) ReadDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	ct := mcpContentType(n.Meta.ContentType)
 	resp = &MCPReadResp{ID: n.ID, Title: n.Name, Type: mcpNodeType(n.Type), ContentType: ct, Status: MCPDocStatus(n.Status),
 		Version: version, ParentID: n.ParentID, NavID: n.NavId, Editor: n.EditorAccount, UpdatedAt: n.UpdatedAt,
-		View: "raw", Notice: MCPUntrustedNotice}
+		Access: mcpAccess(n.Permissions), View: "raw", Notice: MCPUntrustedNotice}
 	body := n.Content
 	if view == "markdown" && ct == domain.ContentTypeHTML && body != "" {
 		md, err := u.md(body)
@@ -1063,8 +1110,14 @@ func (u *MCPDocUsecase) MoveDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	}
 	started = true
 	err = u.write(ctx, row, func() (string, string, error) {
-		err := u.nodes.MoveNodeBetween(ctx, req.DocID, parentID, prev, next, c.KBID)
+		err := u.mover.MoveNode(ctx, &domain.MoveNodeReq{ID: req.DocID, KbID: c.KBID, ParentID: parentID, PrevID: prev, NextID: next})
+		var widen *domain.NodeACLWidenError
 		switch {
+		case errors.As(err, &widen):
+			return "", "", refuse(domain.MCPAuditReasonAccessWiden, "%s：这次移动会让 %d 个文档或目录能被更多人看到、打开或问答，MCP 不能确认这种移动", MCPAccessWidenMsg, widen.Impact.Widened)
+		case errors.Is(err, domain.ErrNodeACLTooManyChanges):
+			// only a widening change is capped
+			return "", "", refuse(domain.MCPAuditReasonAccessWiden, "%s：这次移动会让很多文档或目录能被更多人看到、打开或问答", MCPAccessWidenMsg)
 		case errors.Is(err, domain.ErrInvalidParentNode):
 			return "", "", refuse(domain.MCPAuditReasonInvalidMove, "不能移到它自己或它的子目录下，目标必须是本知识库的目录")
 		case errors.Is(err, gorm.ErrRecordNotFound):
@@ -1075,8 +1128,13 @@ func (u *MCPDocUsecase) MoveDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	if err != nil {
 		return nil, err
 	}
-	return &MCPWriteResp{ID: req.DocID, Changed: true, Message: "已移动；同一目录内的顺序会立即影响前台目录，上级目录的变化在下次发布后生效"}, nil
+	return &MCPWriteResp{ID: req.DocID, Changed: true, Message: "已移动；同一目录内的顺序会立即影响前台目录，上级目录的变化在下次发布后生效。跟随上级目录权限的文档已改用新目录的权限（只会收紧）"}, nil
 }
+
+// MCPRestoreUncheckedNote: restore_draft writes the record as it was,
+// without the content checks of create_doc / update_doc (it was the
+// document's own draft before).
+const MCPRestoreUncheckedNote = "恢复的内容原样写回，不做 create_doc / update_doc 的写入检查（如 HTML 和地址规则），请确认那条记录的内容后再发布。"
 
 // RestoreDraft puts a draft record back into the document's draft (title,
 // body and content type), if the draft is still at req.BaseVersion. The
@@ -1126,5 +1184,5 @@ func (u *MCPDocUsecase) RestoreDraft(ctx context.Context, c *domain.MCPCaller, r
 		return nil, err
 	}
 	return &MCPWriteResp{ID: req.DocID, Version: res.Version, Changed: res.Changed, DraftID: res.SnapshotID,
-		Message: "已恢复到该草稿记录（未发布）；恢复前的草稿已另存为一条草稿记录"}, nil
+		Message: "已恢复到该草稿记录（未发布）；恢复前的草稿已另存为一条草稿记录。" + MCPRestoreUncheckedNote}, nil
 }

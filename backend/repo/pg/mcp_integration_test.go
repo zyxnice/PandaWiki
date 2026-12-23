@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
 )
@@ -51,6 +52,9 @@ func TestIntegrationMCPNodeReads(t *testing.T) {
 	foreignChild := f.mcpNode(t, other, "", folder, domain.NodeTypeDocument, "y", "", 0)
 	// a root node stored with an empty (not NULL) parent
 	must(t, f.db.Exec("UPDATE nodes SET parent_id = NULL WHERE id = ?", docA).Error)
+	// the live permissions are read with every brief
+	limited := domain.NodePermissions{Answerable: consts.NodeAccessPermClosed, Visitable: consts.NodeAccessPermPartial, Visible: consts.NodeAccessPermOpen}
+	must(t, f.db.Model(&domain.Node{}).Where("id = ?", child1).UpdateColumn("permissions", limited).Error)
 
 	t.Run("GetNodeBriefs", func(t *testing.T) {
 		b, err := f.repo.GetNodeBriefs(ctx, f.kb, []string{folder, docA, child1, foreign, "missing"})
@@ -62,6 +66,9 @@ func TestIntegrationMCPNodeReads(t *testing.T) {
 		}
 		if c := b[child1]; c.ParentID != folder || c.KBID != f.kb || c.NavID != f.nav || c.Type != domain.NodeTypeDocument || c.Position != 5 || c.Name != "c1" {
 			t.Fatalf("child: %+v", c)
+		}
+		if c := b[child1]; c.Permissions != limited {
+			t.Fatalf("permissions: %+v", c.Permissions)
 		}
 		if b[docA].ParentID != "" || b[folder].Type != domain.NodeTypeFolder {
 			t.Fatalf("root/folder: %+v %+v", b[docA], b[folder])
@@ -102,7 +109,7 @@ func TestIntegrationMCPNodeReads(t *testing.T) {
 		if rows, _ := f.repo.ListNodeChildren(ctx, f.kb, "", nav2, nil, 10); strings.Join(treeIDs(rows), ",") != docB {
 			t.Fatalf("nav: %v", treeIDs(rows))
 		}
-		if rows, _ := f.repo.ListNodeChildren(ctx, f.kb, folder, "", nil, 10); strings.Join(treeIDs(rows), ",") != child2+","+child1 {
+		if rows, _ := f.repo.ListNodeChildren(ctx, f.kb, folder, "", nil, 10); strings.Join(treeIDs(rows), ",") != child2+","+child1 || rows[1].Permissions != limited {
 			t.Fatalf("folder: %v", treeIDs(rows))
 		}
 		// another knowledge base's node under this folder id is not listed
@@ -158,6 +165,8 @@ func TestIntegrationMCPSearchNodeDrafts(t *testing.T) {
 	f.mcpNode(t, f.kb, f.nav, "", domain.NodeTypeDocument, "无关", "没有", 3)
 	f.mcpNode(t, other, "", "", domain.NodeTypeDocument, "目标词", "目标词", 1)
 	pct := f.mcpNode(t, f.kb, f.nav, "", domain.NodeTypeDocument, "百分比", "100% 完成 a_b", 4)
+	closed := domain.NodePermissions{Answerable: consts.NodeAccessPermClosed, Visitable: consts.NodeAccessPermClosed, Visible: consts.NodeAccessPermClosed}
+	must(t, f.db.Model(&domain.Node{}).Where("id = ?", byName).UpdateColumn("permissions", closed).Error)
 
 	rows, err := f.repo.SearchNodeDrafts(ctx, f.kb, "目标词", "", 10)
 	if err != nil {
@@ -184,8 +193,8 @@ func TestIntegrationMCPSearchNodeDrafts(t *testing.T) {
 				t.Fatalf("snippet (%d chars): %q", utf8.RuneCountInString(r.Snippet), r.Snippet)
 			}
 		}
-		if r.ID == byName && r.Snippet != "<p>别的</p>" {
-			t.Fatalf("title match snippet: %q", r.Snippet)
+		if r.ID == byName && (r.Snippet != "<p>别的</p>" || r.Permissions != closed) {
+			t.Fatalf("title match: %q %+v", r.Snippet, r.Permissions)
 		}
 	}
 	// pages: by id after the cursor

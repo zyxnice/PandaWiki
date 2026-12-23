@@ -65,8 +65,11 @@ const (
 	MCPAuditReasonConflict      = "conflict"
 	MCPAuditReasonFolder        = "folder"
 	MCPAuditReasonInvalidMove   = "invalid_parent"
-	MCPAuditReasonNodeLimit     = "node_limit"
-	MCPAuditReasonServerError   = "server_error"
+	// a move that would let more people see, open or ask about documents
+	// (only the console can confirm it)
+	MCPAuditReasonAccessWiden = "access_widen"
+	MCPAuditReasonNodeLimit   = "node_limit"
+	MCPAuditReasonServerError = "server_error"
 	// a token refused before its request was read (Tool
 	// MCPAuditToolRequest): revoked, expired, its creator no longer has
 	// the token's permission in the knowledge base (removed, demoted),

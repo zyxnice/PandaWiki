@@ -126,6 +126,13 @@ var kbRoutes = map[string]kbRoute{
 	"POST /api/v1/mcp_token":                     {req: func() any { return &domain.MCPTokenCreateReq{} }},
 	"GET /api/v1/mcp_token/kb/list":              {req: func() any { return &domain.MCPTokenKBListReq{} }},
 	"POST /api/v1/mcp_token/kb/revoke":           {req: func() any { return &domain.MCPTokenKBRevokeReq{} }},
+	"POST /api/pro/v1/auth/group/create":         {req: func() any { return &authv1.AuthGroupCreateReq{} }},
+	"PATCH /api/pro/v1/auth/group/update":        {req: func() any { return &authv1.AuthGroupUpdateReq{} }},
+	"PATCH /api/pro/v1/auth/group/move":          {req: func() any { return &authv1.AuthGroupMoveReq{} }},
+	"DELETE /api/pro/v1/auth/group/delete":       {req: func() any { return &authv1.AuthGroupDeleteReq{} }},
+	"GET /api/pro/v1/auth/group/list":            {req: func() any { return &authv1.AuthGroupListReq{} }},
+	"GET /api/pro/v1/auth/group/tree":            {req: func() any { return &authv1.AuthGroupTreeReq{} }},
+	"GET /api/pro/v1/auth/group/detail":          {req: func() any { return &authv1.AuthGroupDetailReq{} }},
 }
 
 // recordingAuth stands in for the auth middleware: the knowledge base check
@@ -176,6 +183,7 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewFileHandler(e, base, logger, auth, nil, &config.Config{}, nil)
 	v1.NewCrawlerHandler(e, base, auth, logger, &config.Config{}, nil, nil)
 	v1.NewMCPTokenHandler(e, base, logger, auth, nil)
+	v1.NewAuthGroupHandler(e, base, logger, auth, nil)
 }
 
 // kbField is the name the handler reads the knowledge base id under, from
@@ -418,6 +426,19 @@ func newKBRequest(method, path string, kc kbCase) *http.Request {
 	return req
 }
 
+// numericID: the request struct's ID field is a number.
+func numericID(req any) bool {
+	f, ok := reflect.TypeOf(req).Elem().FieldByName("ID")
+	if !ok {
+		return false
+	}
+	switch f.Type.Kind() {
+	case reflect.Int, reflect.Int64, reflect.Uint, reflect.Uint64, reflect.Int32, reflect.Uint32:
+		return true
+	}
+	return false
+}
+
 // TestKBIDMatchesHandlerBinding: for every checked route and every request
 // shape, the knowledge base id the check reads is the one the handler's
 // binding reads, or the request is rejected.
@@ -426,6 +447,12 @@ func TestKBIDMatchesHandlerBinding(t *testing.T) {
 		method, path, _ := strings.Cut(key, " ")
 		scope := r.scopeOf(method)
 		cases := kbCases(method, scope.Field)
+		if r.req != nil && numericID(r.req()) {
+			// the resource id of the route is a number (user groups)
+			for i := range cases {
+				cases[i].body = strings.Replace(cases[i].body, `"id":"7"`, `"id":7`, 1)
+			}
+		}
 		if scope.Multipart {
 			cases = multipartCases()
 		}

@@ -189,6 +189,7 @@ const TreeItem = React.forwardRef<
                 )}
                 {sync &&
                   item.isRoot &&
+                  onSync &&
                   (sourceType === ConstsSourceType.SourceTypeDingTalk ||
                     sourceType === ConstsSourceType.SourceTypeWeCom) && (
                     <Box

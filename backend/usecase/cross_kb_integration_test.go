@@ -33,7 +33,14 @@ func TestIntegrationCrossKBUsecaseChecks(t *testing.T) {
 		db.Where("kb_id IN ?", []string{kbA, kbB}).Delete(&domain.Node{})
 		db.Where("kb_id IN ?", []string{kbA, kbB}).Delete(&domain.Nav{})
 		db.Where("kb_id IN ?", []string{kbA, kbB}).Delete(&domain.Comment{})
+		db.Where("id IN ?", []string{kbA, kbB}).Delete(&domain.KnowledgeBase{})
 	})
+	// the knowledge base rows (permission edits lock them)
+	for _, kb := range []string{kbA, kbB} {
+		if err := db.WithContext(ctx).Create(&domain.KnowledgeBase{ID: kb, Name: kb, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, n := range []*domain.Node{
 		{ID: nodeA, KBID: kbA, Name: "a", Type: domain.NodeTypeDocument, EditTime: time.Now()},
 		{ID: nodeB, KBID: kbB, Name: "b", Type: domain.NodeTypeDocument, EditTime: time.Now()},
@@ -79,8 +86,9 @@ func TestIntegrationCrossKBUsecaseChecks(t *testing.T) {
 		db.Where("node_id IN ?", []string{nodeA, nodeB}).Delete(&domain.NodeAuthGroup{})
 	})
 	gB := []int{int(groupB.ID)}
-	err := nu.NodePermissionsEdit(ctx, v1.NodePermissionEditReq{KbId: kbA, IDs: []string{nodeA},
-		Permissions: &domain.NodePermissions{Answerable: consts.NodeAccessPermPartial}, AnswerableGroups: &gB})
+	_, err := nu.NodePermissionsEdit(ctx, v1.NodePermissionEditReq{KbId: kbA, IDs: []string{nodeA},
+		Permissions:      &domain.NodePermissions{Visible: consts.NodeAccessPermOpen, Visitable: consts.NodeAccessPermOpen, Answerable: consts.NodeAccessPermPartial},
+		AnswerableGroups: &gB})
 	if !errors.Is(err, domain.ErrInvalidAuthGroup) {
 		t.Fatalf("permission edit with B's group: %v, want ErrInvalidAuthGroup", err)
 	}

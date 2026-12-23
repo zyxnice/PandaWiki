@@ -877,6 +877,9 @@ definitions:
     type: object
   domain.BatchMoveReq:
     properties:
+      confirm_widen:
+        description: 'ConfirmWiden: see MoveNodeReq.ConfirmWiden'
+        type: string
       ids:
         items:
           type: string
@@ -1344,9 +1347,22 @@ definitions:
     type: object
   domain.CreateNodeReq:
     properties:
+      confirm_widen:
+        description: |-
+          ConfirmWiden: a copy whose permissions (its parent folder's) let more
+          people in than the original's answers code 40010 with the impact and
+          creates nothing; see MoveNodeReq.ConfirmWiden
+        type: string
       content:
         type: string
       content_type:
+        type: string
+      copy_from:
+        description: |-
+          CopyFrom: id of the node this one is a copy of (same knowledge base).
+          A copy of a node that keeps its own permissions gets the same ones;
+          otherwise (and without CopyFrom) the new node takes its parent
+          folder's permissions (open at the top level) and follows them.
         type: string
       emoji:
         type: string
@@ -1940,6 +1956,14 @@ definitions:
     - ModelTypeAnalysisVL
   domain.MoveNodeReq:
     properties:
+      confirm_widen:
+        description: |-
+          ConfirmWiden: a move that lets more people see, open or ask about
+          documents answers code 40010 with the impact (NodeACLImpact) and
+          writes nothing; send it again with the impact's token here to apply
+          it. If the widening differs by then, it is refused again with the
+          new impact.
+        type: string
       id:
         type: string
       kb_id:
@@ -3339,6 +3363,248 @@ definitions:
       total:
         type: integer
     type: object
+  v1.AuthGroupCreateReq:
+    properties:
+      ids:
+        description: |-
+          IDs: the direct members, visitor identities (auths.id) of the
+          knowledge base, at most domain.MaxAuthGroupMembers
+        items:
+          type: integer
+        type: array
+      kb_id:
+        type: string
+      name:
+        description: 'Name: 1 to 100 characters'
+        maxLength: 100
+        minLength: 1
+        type: string
+      parent_id:
+        description: |-
+          ParentID: a manual (not synced) group of the knowledge base; empty or 0
+          for a top-level group
+        type: integer
+    required:
+    - kb_id
+    - name
+    type: object
+  v1.AuthGroupCreateResp:
+    properties:
+      id:
+        type: integer
+    type: object
+  v1.AuthGroupDeleteResp:
+    properties:
+      node_count:
+        description: |-
+          NodeCount: documents and folders that had a grant to the group (the
+          grants are deleted with it)
+        type: integer
+    type: object
+  v1.AuthGroupDetailResp:
+    properties:
+      auth_ids:
+        description: |-
+          AuthIDs: the direct members; only for callers with full control of
+          the knowledge base (others get null)
+        items:
+          type: integer
+        type: array
+      auths:
+        description: |-
+          Auths: the direct members; only for callers with full control of the
+          knowledge base (others get the count only)
+        items:
+          $ref: '#/definitions/github_com_chaitin_panda-wiki_api_auth_v1.AuthItem'
+        type: array
+      bots:
+        description: |-
+          Bots: the bot, widget and API identities (their source types) among
+          the members of the group and of its sub-groups. Whoever can use one of
+          them gets what the group may read or ask about.
+        items:
+          $ref: '#/definitions/consts.SourceType'
+        type: array
+      children:
+        items:
+          $ref: '#/definitions/v1.AuthGroupListItem'
+        type: array
+      count:
+        description: 'Count: number of direct members'
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
+      node_count:
+        description: 'NodeCount: documents and folders with a grant to this group'
+        type: integer
+      parent:
+        $ref: '#/definitions/v1.AuthGroupListItem'
+      parent_id:
+        type: integer
+      path:
+        description: 'Path: names from the top-level group down to this one, joined
+          by "/"'
+        type: string
+      position:
+        type: number
+      source_type:
+        $ref: '#/definitions/consts.SourceType'
+      sync_id:
+        description: 'SyncID: id in the synced organization; empty for a manual group'
+        type: string
+    type: object
+  v1.AuthGroupListItem:
+    properties:
+      auth_ids:
+        description: |-
+          AuthIDs: the direct members; only for callers with full control of
+          the knowledge base (others get null)
+        items:
+          type: integer
+        type: array
+      bots:
+        description: |-
+          Bots: the bot, widget and API identities (their source types) among
+          the members of the group and of its sub-groups. Whoever can use one of
+          them gets what the group may read or ask about.
+        items:
+          $ref: '#/definitions/consts.SourceType'
+        type: array
+      count:
+        description: 'Count: number of direct members'
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
+      parent_id:
+        type: integer
+      path:
+        description: 'Path: names from the top-level group down to this one, joined
+          by "/"'
+        type: string
+      position:
+        type: number
+      source_type:
+        $ref: '#/definitions/consts.SourceType'
+      sync_id:
+        description: 'SyncID: id in the synced organization; empty for a manual group'
+        type: string
+    type: object
+  v1.AuthGroupListResp:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/v1.AuthGroupListItem'
+        type: array
+      total:
+        type: integer
+    type: object
+  v1.AuthGroupMoveReq:
+    properties:
+      id:
+        type: integer
+      kb_id:
+        type: string
+      next_id:
+        type: integer
+      parent_id:
+        type: integer
+      prev_id:
+        type: integer
+    required:
+    - id
+    - kb_id
+    type: object
+  v1.AuthGroupTreeItem:
+    properties:
+      auth_ids:
+        description: |-
+          AuthIDs: the direct members; only for callers with full control of
+          the knowledge base (others get null)
+        items:
+          type: integer
+        type: array
+      bots:
+        description: |-
+          Bots: the bot, widget and API identities (their source types) among
+          the members of the group and of its sub-groups. Whoever can use one of
+          them gets what the group may read or ask about.
+        items:
+          $ref: '#/definitions/consts.SourceType'
+        type: array
+      children:
+        items:
+          $ref: '#/definitions/v1.AuthGroupTreeItem'
+        type: array
+      count:
+        description: 'Count: number of direct members'
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: integer
+      level:
+        description: 'Level: depth, 0 for a top-level group'
+        type: integer
+      name:
+        type: string
+      parent_id:
+        type: integer
+      path:
+        description: 'Path: names from the top-level group down to this one, joined
+          by "/"'
+        type: string
+      position:
+        type: number
+      source_type:
+        $ref: '#/definitions/consts.SourceType'
+      sync_id:
+        description: 'SyncID: id in the synced organization; empty for a manual group'
+        type: string
+    type: object
+  v1.AuthGroupTreeResp:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/v1.AuthGroupTreeItem'
+        type: array
+    type: object
+  v1.AuthGroupUpdateReq:
+    properties:
+      add_auth_ids:
+        description: 'AddAuthIDs: members to add (already members are skipped)'
+        items:
+          type: integer
+        type: array
+      auth_ids:
+        description: 'AuthIDs: the new full member list; null keeps the members'
+        items:
+          type: integer
+        type: array
+      id:
+        type: integer
+      kb_id:
+        type: string
+      name:
+        description: 'Name: unchanged when empty'
+        maxLength: 100
+        type: string
+      remove_auth_ids:
+        description: 'RemoveAuthIDs: members to remove (non-members are skipped)'
+        items:
+          type: integer
+        type: array
+    required:
+    - id
+    - kb_id
+    type: object
   v1.AuthLoginSimpleReq:
     properties:
       password:
@@ -3697,6 +3963,11 @@ definitions:
     type: object
   v1.NodeMoveNavReq:
     properties:
+      confirm_widen:
+        description: |-
+          ConfirmWiden: see domain.MoveNodeReq.ConfirmWiden (a moved node whose
+          parent stays behind goes to the top level)
+        type: string
       ids:
         items:
           type: string
@@ -3714,18 +3985,44 @@ definitions:
   v1.NodePermissionEditReq:
     properties:
       answerable_groups:
-        description: 可被问答
+        description: |-
+          groups granted for the partial levels (only groups of the knowledge
+          base; none or omitted = nobody); ignored for open and closed
         items:
           type: integer
         type: array
+      apply_to_children:
+        description: |-
+          ApplyToChildren: every document and folder below the given folders is
+          set to inherit (also the ones that had their own permissions)
+        type: boolean
+      confirm_widen:
+        description: |-
+          ConfirmWiden: an edit that lets more people see, open or ask about
+          some documents answers code 40010 with the impact
+          (domain.NodeACLImpact) and writes nothing; send it again with the
+          impact's token here to apply it. If the widening differs by then
+          (e.g. documents were added to the folder), it is refused again with
+          the new impact.
+        type: string
       ids:
         items:
           type: string
+        minItems: 1
         type: array
+      inherit:
+        description: |-
+          Inherit: take the parent folder's permissions (open at the top
+          level) and follow them; Permissions and the groups are then ignored
+        type: boolean
       kb_id:
         type: string
       permissions:
-        $ref: '#/definitions/domain.NodePermissions'
+        allOf:
+        - $ref: '#/definitions/domain.NodePermissions'
+        description: |-
+          Permissions: the nodes' own levels, each open, partial or closed
+          (required unless Inherit)
       visible_groups:
         description: 导航内可见
         items:
@@ -3741,6 +4038,10 @@ definitions:
     - kb_id
     type: object
   v1.NodePermissionEditResp:
+    properties:
+      changed:
+        description: 'Changed: documents and folders whose permissions changed'
+        type: integer
     type: object
   v1.NodePermissionResp:
     properties:
@@ -3750,6 +4051,25 @@ definitions:
           $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail'
         type: array
       id:
+        type: string
+      inherit:
+        description: |-
+          Inherit: the node takes its parent folder's permissions (the values
+          above are the result); false: it keeps its own
+        type: boolean
+      inherit_from:
+        allOf:
+        - $ref: '#/definitions/v1.NodePermissionSource'
+        description: |-
+          InheritFrom: the folder the permissions come from when Inherit; nil
+          when they come from the top level (open)
+      name:
+        description: |-
+          Name of the document or folder; the permission dialog shows it as the
+          folder a child inheriting from it follows
+        type: string
+      parent_id:
+        description: ParentID is its folder, "" = the top level
         type: string
       permissions:
         $ref: '#/definitions/domain.NodePermissions'
@@ -3763,6 +4083,13 @@ definitions:
         items:
           $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail'
         type: array
+    type: object
+  v1.NodePermissionSource:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
     type: object
   v1.NodeRestudyReq:
     properties:
@@ -4136,6 +4463,200 @@ info:
   title: panda-wiki API
   version: "1.0"
 paths:
+  /api/pro/v1/auth/group/create:
+    post:
+      consumes:
+      - application/json
+      description: 创建手工用户组。需要知识库完全控制权限；上级必须是本知识库的手工用户组，成员必须是本知识库的访客身份。
+      parameters:
+      - description: group
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.AuthGroupCreateReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupCreateResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 创建用户组
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/delete:
+    delete:
+      description: 删除没有子用户组的手工用户组，同时删除它的文档授权；返回原来授权给它的文档数。需要知识库完全控制权限。
+      parameters:
+      - in: query
+        name: id
+        required: true
+        type: integer
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupDeleteResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 删除用户组
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/detail:
+    get:
+      description: 用户组、上级、子用户组和授权给它的文档数。需要文档管理权限；只有完全控制权限才返回成员详情，其他人只看到数量。
+      parameters:
+      - in: query
+        name: id
+        required: true
+        type: integer
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupDetailResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 用户组详情
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/list:
+    get:
+      description: 本知识库的用户组，按树的顺序；path 为从顶层到该组的名称。需要文档管理权限；只有完全控制权限才返回成员 ID。
+      parameters:
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      - in: query
+        minimum: 1
+        name: page
+        type: integer
+      - in: query
+        minimum: 1
+        name: per_page
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupListResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 用户组列表
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/move:
+    patch:
+      consumes:
+      - application/json
+      description: 把手工用户组移到 parent_id 下（0 为顶层），放在 prev_id 之后或 next_id 之前。成员会获得新上级组的全部授权。不能移到自己或子用户组下，不能移到同步来的用户组下。需要知识库完全控制权限。
+      parameters:
+      - description: move
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.AuthGroupMoveReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 移动用户组
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/tree:
+    get:
+      description: 本知识库的用户组树。需要文档管理权限；只有完全控制权限才返回成员 ID。
+      parameters:
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.AuthGroupTreeResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 用户组树
+      tags:
+      - AuthGroup
+  /api/pro/v1/auth/group/update:
+    patch:
+      consumes:
+      - application/json
+      description: 修改手工用户组的名称和成员。成员用 add_auth_ids / remove_auth_ids 增减（并发修改不会丢成员），或用
+        auth_ids 整体替换。同步来的用户组只读。需要知识库完全控制权限。
+      parameters:
+      - description: group
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.AuthGroupUpdateReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 更新用户组
+      tags:
+      - AuthGroup
   /api/pro/v1/node/release/detail:
     get:
       description: |-
@@ -4329,7 +4850,10 @@ paths:
       - in: query
         name: kb_id
         type: string
-      - enum:
+      - description: |-
+          SourceType: github (settings and members) or wecom (members; the
+          WeCom settings come from the environment)
+        enum:
         - dingtalk
         - feishu
         - wecom
@@ -5768,7 +6292,11 @@ paths:
     post:
       consumes:
       - application/json
-      description: Create Node
+      description: |-
+        Create Node. A copy (copy_from) that would let more people see, open or
+        ask about it than the original answers code 40010 with the impact
+        (domain.NodeACLImpact) and creates nothing; send it again with confirm_widen
+        set to the impact's token to create it.
       parameters:
       - description: Node
         in: body
@@ -5830,7 +6358,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Batch Move Node
+      description: |-
+        Batch Move Node. Permissions follow like /api/v1/node/move; a move that
+        widens access answers code 40010 with the impact unless confirm_widen is
+        the impact's token.
       parameters:
       - description: Batch Move Node
         in: body
@@ -6140,7 +6671,13 @@ paths:
     post:
       consumes:
       - application/json
-      description: Move Node
+      description: |-
+        Move Node. When the parent changes, the node (if it inherits) and the
+        nodes below it that inherit take the new parent's permissions. A move that
+        lets more people see, open or ask about documents answers code 40010 with
+        the impact (domain.NodeACLImpact) and changes nothing; send it again with
+        confirm_widen set to the impact's token to apply it (refused again with the
+        new impact if the widening is no longer the same).
       parameters:
       - description: Move Node
         in: body
@@ -6164,7 +6701,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Move node (and all its descendants if folder) to a different nav
+      description: |-
+        Move node (and all its descendants if folder) to a different nav. A moved
+        node whose parent stays behind goes to the top level (open, if it inherits).
+        A move that widens access answers code 40010 like /api/v1/node/move.
       parameters:
       - description: Move Node Nav
         in: body
@@ -6188,7 +6728,7 @@ paths:
     get:
       consumes:
       - application/json
-      description: 文档授权信息获取
+      description: 文档授权信息获取：当前生效的档位和用户组，以及是否继承、继承自哪个文件夹
       operationId: v1-NodePermission
       parameters:
       - in: query
@@ -6220,7 +6760,12 @@ paths:
     patch:
       consumes:
       - application/json
-      description: 文档授权信息更新
+      description: |-
+        设置文档和文件夹的权限（继承上级或自定义）。三项档位和用户组在一个事务里写入，
+        继承它们的下级同时更新。档位只能是 open、partial、closed；partial 不选用户组表示谁都不能。
+        访问范围会变大时返回 code 40010 和影响（domain.NodeACLImpact），不做修改；把影响里的 token
+        放进 confirm_widen 重发才执行。放大的范围和确认时不一致（例如期间文件夹里新增了文档）会再次返回 40010。
+        只缩小范围的修改不受单次 2000 个的上限限制。
       operationId: v1-NodePermissionEdit
       parameters:
       - description: para

@@ -132,7 +132,7 @@ const DocAddByCustomText = ({
     }
   };
 
-  const [submitting, onOk] = useSubmitOnce(handleSubmit(submit));
+  const [submitting, onOk] = useSubmitOnce(handleSubmit(submit), open);
 
   useEffect(() => {
     if (!open) return;

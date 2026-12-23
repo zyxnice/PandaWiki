@@ -24,13 +24,17 @@ export async function bundlePage(name) {
     platform: 'browser',
     jsx: 'automatic',
     alias: { '@': path.join(root, 'src'), marked },
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: {
+      'process.env.NODE_ENV': '"production"',
+      'import.meta.env': '{}',
+    },
     plugins: [
       {
         // styles are not needed to read the text
         name: 'no-css',
         setup(build) {
-          build.onResolve({ filter: /\.css$/ }, () => ({
+          // also packages that export a style as "swiper/css"
+          build.onResolve({ filter: /\.css$|^swiper\/css/ }, () => ({
             path: 'css',
             namespace: 'no-css',
           }));
@@ -40,17 +44,17 @@ export async function bundlePage(name) {
         },
       },
       {
-        // this package is CommonJS with exports.default: read it the way
-        // Vite does (esbuild follows Node here, as the admin package is an
-        // ES module package)
+        // these packages are CommonJS with exports.default: read them the
+        // way Vite does (esbuild follows Node here, as the admin package is
+        // an ES module package)
         name: 'cjs-default',
         setup(build) {
-          build.onResolve({ filter: /^react-diff-viewer$/ }, () => ({
-            path: 'react-diff-viewer',
-            namespace: 'cjs-default',
-          }));
-          build.onLoad({ filter: /.*/, namespace: 'cjs-default' }, () => ({
-            contents: `import m from ${JSON.stringify(require.resolve('react-diff-viewer'))}; export default m.default || m;`,
+          build.onResolve(
+            { filter: /^(react-diff-viewer|lottie-react)$/ },
+            ({ path }) => ({ path, namespace: 'cjs-default' }),
+          );
+          build.onLoad({ filter: /.*/, namespace: 'cjs-default' }, args => ({
+            contents: `import m from ${JSON.stringify(require.resolve(args.path))}; export default m.default || m;`,
             resolveDir: root,
           }));
         },

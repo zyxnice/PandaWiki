@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	shareV1 "github.com/chaitin/panda-wiki/api/share/v1"
@@ -10,6 +11,26 @@ import (
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/pkg/oauth"
 )
+
+// ErrGitHubNotEnabledForKB: the knowledge base is not protected by GitHub
+// login (anymore).
+var ErrGitHubNotEnabledForKB = errors.New("github login is not enabled for this knowledge base")
+
+// checkKBUsesGitHub: the GitHub settings of a knowledge base stay stored when
+// it changes to another login. Without this check any GitHub user could still
+// get a session with them, and a knowledge base with a password lets every
+// session of its own in.
+func (u *AuthUsecase) checkKBUsesGitHub(ctx context.Context, kbID string) error {
+	kb, err := u.kbRepo.GetKnowledgeBaseByID(ctx, kbID)
+	if err != nil {
+		return fmt.Errorf("get knowledge base: %w", err)
+	}
+	s := kb.AccessSettings
+	if s.IsForbidden || !s.EnterpriseAuth.Enabled || s.SourceType != consts.SourceTypeGitHub {
+		return ErrGitHubNotEnabledForKB
+	}
+	return nil
+}
 
 func (u *AuthUsecase) getGitHubClient(ctx context.Context, kbId, redirectURI string) (*oauth.Client, error) {
 	authConfig, err := u.AuthRepo.GetAuthConfig(ctx, kbId, consts.SourceTypeGitHub)
@@ -23,6 +44,9 @@ func (u *AuthUsecase) getGitHubClient(ctx context.Context, kbId, redirectURI str
 }
 
 func (u *AuthUsecase) GenerateGitHubAuthUrl(ctx context.Context, req shareV1.AuthGitHubReq) (string, error) {
+	if err := u.checkKBUsesGitHub(ctx, req.KbID); err != nil {
+		return "", err
+	}
 	state, err := u.genState(ctx, StateInfo{
 		KbId:        req.KbID,
 		RedirectUrl: req.RedirectUrl,
@@ -46,6 +70,10 @@ func (u *AuthUsecase) GitHubCallback(ctx context.Context, req shareV1.GitHubCall
 	if err != nil {
 		return nil, "", err
 	}
+	// once more: the login may have been changed since it was started
+	if err := u.checkKBUsesGitHub(ctx, statInfo.KbId); err != nil {
+		return nil, "", err
+	}
 
 	githubClient, err := u.getGitHubClient(ctx, statInfo.KbId, statInfo.RedirectUrl)
 	if err != nil {
@@ -55,6 +83,12 @@ func (u *AuthUsecase) GitHubCallback(ctx context.Context, req shareV1.GitHubCall
 	userInfo, err := githubClient.GetUserInfo(req.Code)
 	if err != nil {
 		return nil, "", err
+	}
+
+	if userInfo.ID == "" {
+		// GitHub answered with an error (a used code, a rate limit): without
+		// an id all these visitors would share one account
+		return nil, "", errors.New("github did not return the user")
 	}
 
 	auth := &domain.Auth{

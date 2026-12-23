@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"strings"
 
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/log"
@@ -53,6 +54,13 @@ func (u *WechatAppUsecase) Wechat(ctx context.Context, msg *wechat.ReceivedMessa
 
 	useTextResponse := domain.GetBaseEditionLimitation(ctx).AllowAdvancedBot && (weChatAppAdvancedSetting != nil && weChatAppAdvancedSetting.TextResponseEnable)
 	disclaimerContent := u.AppUsecase.GetWebAppCopyright(ctx, KbId)
+	// a card links to the answer page, which shows the disclaimer of this
+	// bot; a text answer has to bring it along
+	if useTextResponse {
+		if own := strings.TrimSpace(weChatAppAdvancedSetting.DisclaimerContent); own != "" {
+			disclaimerContent = strings.TrimSpace(own + "\n" + disclaimerContent)
+		}
+	}
 
 	// 发送消息给用户
 	err = wc.Wechat(*msg, getQA, userinfo, useTextResponse, disclaimerContent)

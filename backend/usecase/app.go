@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -170,6 +171,10 @@ func (u *AppUsecase) validateAppSettings(ctx context.Context, current *domain.Ap
 		}
 	}
 
+	if err := validateBotPrompt(app.Settings.WeChatAppAdvancedSetting.Prompt, req.Settings.WeChatAppAdvancedSetting.Prompt); err != nil {
+		return err
+	}
+
 	if !limitation.AllowCommentAudit && app.Settings.WebAppCommentSettings.ModerationEnable != req.Settings.WebAppCommentSettings.ModerationEnable {
 		return domain.ErrPermissionDenied
 	}
@@ -184,12 +189,13 @@ func (u *AppUsecase) validateAppSettings(ctx context.Context, current *domain.Ap
 		if app.Settings.WidgetBotSettings.CopyrightHideEnabled != req.Settings.WidgetBotSettings.CopyrightHideEnabled || app.Settings.WidgetBotSettings.CopyrightInfo != req.Settings.WidgetBotSettings.CopyrightInfo {
 			return domain.ErrPermissionDenied
 		}
-		if app.Settings.ConversationSetting.CopyrightHideEnabled != req.Settings.ConversationSetting.CopyrightHideEnabled {
+		if req.Settings.ConversationSetting.CopyrightHideEnabled && !app.Settings.ConversationSetting.CopyrightHideEnabled {
 			return domain.ErrPermissionDenied
 		}
-		if req.Settings.ConversationSetting.CopyrightInfo != domain.SettingCopyrightInfo && app.Settings.ConversationSetting.CopyrightInfo != req.Settings.ConversationSetting.CopyrightInfo {
-			req.Settings.ConversationSetting.CopyrightInfo = domain.SettingCopyrightInfo
-		}
+		// GetAppDetailByKBIDAndAppType gives out the notice of the upstream
+		// project instead of what is stored, and every save of another
+		// setting sends that back: the stored values are kept as they are
+		req.Settings.ConversationSetting = app.Settings.ConversationSetting
 	}
 
 	if !limitation.AllowMCPServer {
@@ -199,6 +205,20 @@ func (u *AppUsecase) validateAppSettings(ctx context.Context, current *domain.Ap
 	}
 
 	return nil
+}
+
+// validateBotPrompt checks a prompt that is about to be stored for a bot the
+// way the prompt of a knowledge base is checked: one that does not render
+// would silently be replaced by the default for every question. The error is
+// a *domain.QASettingError with a text for the user.
+func validateBotPrompt(stored, prompt string) error {
+	if prompt == stored || strings.TrimSpace(prompt) == "" {
+		return nil
+	}
+	if _, err := customPrompt("智能问答", prompt, domain.SystemDefaultPrompt, domain.MaxSystemPromptLength); err != nil {
+		return err
+	}
+	return domain.CheckSystemPrompt(prompt)
 }
 
 // UpdateApp applies appRequest to current, the app returned by
@@ -801,16 +821,22 @@ func (u *AppUsecase) ShareGetWebAppInfo(ctx context.Context, kbID string, visito
 	showBrand := true
 	defaultDisclaimer := defaultWebAppCopyright
 
-	if !domain.GetBaseEditionLimitation(ctx).AllowCustomCopyright {
+	limitation := domain.GetBaseEditionLimitation(ctx)
+	disclaimer := appInfo.Settings.DisclaimerSettings.Content
+	if !limitation.AllowCustomCopyright {
 		appInfo.Settings.WebAppCustomSettings.ShowBrandInfo = &showBrand
-		appInfo.Settings.DisclaimerSettings.Content = &defaultDisclaimer
 		appInfo.Settings.ConversationSetting.CopyrightHideEnabled = false
 		appInfo.Settings.ConversationSetting.CopyrightInfo = domain.SettingCopyrightInfo
-	} else {
-		if appInfo.Settings.DisclaimerSettings.Content == nil {
-			appInfo.Settings.DisclaimerSettings.Content = &defaultDisclaimer
+		// an empty text is the default one: the admin console stored "" with
+		// the settings next to it while the disclaimer could not be changed
+		if !limitation.AllowCustomDisclaimer || (disclaimer != nil && strings.TrimSpace(*disclaimer) == "") {
+			disclaimer = nil
 		}
 	}
+	if disclaimer == nil {
+		disclaimer = &defaultDisclaimer
+	}
+	appInfo.Settings.DisclaimerSettings.Content = disclaimer
 
 	return appInfo, nil
 }

@@ -1,0 +1,203 @@
+//go:build integration
+
+package pg
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chaitin/panda-wiki/domain"
+)
+
+// Who wrote the content of a draft record, when and how (domain.NodeDraftStamp),
+// as opposed to the write that replaced it. PostgreSQL and MySQL.
+
+// create makes a document through the repository, as the callers do.
+func (f *draftFixture) create(t *testing.T, name, content, user string, source domain.NodeDraftSource) string {
+	t.Helper()
+	id, err := f.repo.Create(context.Background(), &domain.CreateNodeReq{KBID: f.kb, NavId: f.nav, Type: domain.NodeTypeDocument,
+		Name: name, Content: content, Source: source, MaxNode: 1 << 20}, user)
+	must(t, err)
+	return id
+}
+
+// records lists the draft records of id, newest first, and checks that the
+// detail of each says the same.
+func (f *draftFixture) records(t *testing.T, id string, want int) []*domain.NodeDraftSnapshotListItem {
+	t.Helper()
+	list, err := f.repo.ListNodeDraftSnapshots(context.Background(), f.kb, id)
+	must(t, err)
+	if len(list) != want {
+		t.Fatalf("%d draft records, want %d", len(list), want)
+	}
+	for _, s := range list {
+		d, err := f.repo.GetNodeDraftSnapshot(context.Background(), f.kb, id, s.ID)
+		must(t, err)
+		if d.EditorID != s.EditorID || d.EditorAccount != s.EditorAccount || d.ContentSource != s.ContentSource || d.Source != s.Source ||
+			(d.EditedAt == nil) != (s.EditedAt == nil) || (d.EditedAt != nil && !d.EditedAt.Equal(*s.EditedAt)) {
+			t.Fatalf("detail %+v, list %+v", d.NodeDraftSnapshotListItem, s)
+		}
+	}
+	return list
+}
+
+// wantAuthor checks who wrote s, how, and that it was between from and to.
+func wantAuthor(t *testing.T, what string, s *domain.NodeDraftSnapshotListItem, account string, source domain.NodeDraftSource, from, to time.Time) {
+	t.Helper()
+	if s.EditorAccount != account || s.ContentSource != source {
+		t.Fatalf("%s: written by %q through %q, want %q through %q", what, s.EditorAccount, s.ContentSource, account, source)
+	}
+	// the columns keep microseconds
+	if s.EditedAt == nil || s.EditedAt.Before(from.Add(-time.Millisecond)) || s.EditedAt.After(to.Add(time.Millisecond)) {
+		t.Fatalf("%s: written at %v, want between %v and %v", what, s.EditedAt, from, to)
+	}
+}
+
+func TestIntegrationNodeDraftRecordAuthor(t *testing.T) {
+	f := newDraftFixture(t)
+	ctx := context.Background()
+	gap := func() { time.Sleep(20 * time.Millisecond) }
+
+	// new empty document, a save, then another: the record holds the first
+	// save, by its writer at its time, whatever was written in between
+	d := f.create(t, "d", "", f.userA, domain.NodeDraftSourceAdmin)
+	gap()
+	t0 := time.Now()
+	_, err := f.save(t, d, "一句", f.userA, nil)
+	must(t, err)
+	t1 := time.Now()
+	gap()
+	_, err = f.repo.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: d, KBID: f.kb, Summary: ptr("B 的摘要"), Emoji: ptr("x")}, f.userB)
+	must(t, err)
+	_, err = f.repo.CreateNodeReleases(ctx, f.kb, f.userB, []string{d})
+	must(t, err)
+	gap()
+	t2 := time.Now()
+	_, err = f.save(t, d, "一句 二句", f.userB, nil)
+	must(t, err)
+	t3 := time.Now()
+	s := f.records(t, d, 1)[0]
+	wantAuthor(t, "first record", s, f.accountA, domain.NodeDraftSourceAdmin, t0, t1)
+	if s.OperatorAccount != f.accountB || s.Source != domain.NodeDraftSourceAdmin || s.CreatedAt.Before(t2.Add(-time.Millisecond)) {
+		t.Fatalf("replaced by: %+v", s)
+	}
+	// a published copy does not carry it
+	var releases []domain.NodeRelease
+	must(t, f.db.Where("node_id = ?", d).Find(&releases).Error)
+	if len(releases) != 1 || releases[0].Meta.NodeDraftStamp != (domain.NodeDraftStamp{}) || releases[0].Meta.Summary != "B 的摘要" {
+		t.Fatalf("release %+v", releases)
+	}
+
+	// a restore replaces B's draft: B's record is still "admin"; the next
+	// one, whose content came from the restore, says so
+	gap()
+	t4 := time.Now()
+	_, err = f.repo.RestoreNodeDraftSnapshot(ctx, &domain.NodeDraftRestore{KBID: f.kb, NodeID: d, SnapshotID: s.ID, UserID: f.userA, BaseVersion: f.version(t, d)})
+	must(t, err)
+	t5 := time.Now()
+	list := f.records(t, d, 2)
+	wantAuthor(t, "replaced by the restore", list[0], f.accountB, domain.NodeDraftSourceAdmin, t2, t3)
+	if list[0].Source != domain.NodeDraftSourceRestore || list[0].OperatorAccount != f.accountA {
+		t.Fatalf("replaced by the restore: %+v", list[0])
+	}
+	_, err = f.repo.UpdateNodeDraft(ctx, &domain.NodeDraftWrite{KBID: f.kb, NodeID: d, UserID: f.userB, Source: domain.NodeDraftSourceMCP, BaseVersion: f.version(t, d), Content: ptr("mcp")})
+	must(t, err)
+	list = f.records(t, d, 3)
+	wantAuthor(t, "restored content", list[0], f.accountA, domain.NodeDraftSourceRestore, t4, t5)
+	wantAuthor(t, "first record later", list[2], f.accountA, domain.NodeDraftSourceAdmin, t0, t1)
+	_, err = f.save(t, d, "admin after mcp", f.userA, nil)
+	must(t, err)
+	list = f.records(t, d, 4)
+	wantAuthor(t, "mcp content", list[0], f.accountB, domain.NodeDraftSourceMCP, t5, time.Now())
+
+	// merged saves (same person): the record has the time of the last one
+	_, err = f.save(t, d, "still A", f.userA, nil)
+	must(t, err)
+	gap()
+	t6 := time.Now()
+	_, err = f.save(t, d, "still A, later", f.userA, nil)
+	must(t, err)
+	t7 := time.Now()
+	_, err = f.save(t, d, "B", f.userB, nil)
+	must(t, err)
+	wantAuthor(t, "merged saves", f.records(t, d, 5)[0], f.accountA, domain.NodeDraftSourceAdmin, t6, t7)
+
+	// all records expired: the author of the draft is still known, its source
+	// too; a conflict names the same person and time
+	must(t, f.db.Where("node_id = ?", d).Delete(&domain.NodeDraftSnapshot{}).Error)
+	_, err = f.repo.UpdateNodeContent(ctx, &domain.UpdateNodeReq{ID: d, KBID: f.kb, Summary: ptr("A 的摘要")}, f.userA)
+	must(t, err)
+	stale := "stale"
+	_, err = f.save(t, d, "x", f.userA, &stale)
+	c := conflictOf(t, "stale save", err).Conflict
+	if c.EditorAccount != f.accountB || c.UpdatedAt.Before(t7.Add(-time.Millisecond)) || !c.UpdatedAt.Before(f.node(t, d).UpdatedAt) {
+		t.Fatalf("conflict %+v", c)
+	}
+	if c2, err := f.repo.GetNodeDraftConflict(ctx, f.kb, d); err != nil || c2.EditorID != c.EditorID || c2.EditorAccount != c.EditorAccount ||
+		c2.CurrentVersion != c.CurrentVersion || !c2.UpdatedAt.Equal(c.UpdatedAt) {
+		t.Fatalf("GetNodeDraftConflict %+v (%v), want %+v", c2, err, c)
+	}
+	_, err = f.save(t, d, "after expiry", f.userA, nil)
+	must(t, err)
+	wantAuthor(t, "after expiry", f.records(t, d, 1)[0], f.accountB, domain.NodeDraftSourceAdmin, t7, time.Now())
+
+	// created with a body: by MCP, by an import, and by a caller that does
+	// not say how (then the source is not shown)
+	for _, source := range []domain.NodeDraftSource{domain.NodeDraftSourceMCP, domain.NodeDraftSourceImport, ""} {
+		from := time.Now()
+		id := f.create(t, "n", "body", f.userB, source)
+		to := time.Now()
+		_, err = f.save(t, id, "body 2", f.userA, nil)
+		must(t, err)
+		wantAuthor(t, "created: "+string(source), f.records(t, id, 1)[0], f.accountB, source, from, to)
+	}
+}
+
+// Drafts written before there was a stamp, or by a version without it (a
+// rollback, replicas during an upgrade): what is not recorded is not
+// guessed from the document's last write of any kind.
+func TestIntegrationNodeDraftRecordOldData(t *testing.T) {
+	f := newDraftFixture(t)
+	ctx := context.Background()
+
+	// no record, no stamp
+	d := f.doc(t, f.kb, "d", "old", "html", f.userA, domain.NodeStatusUnreleased)
+	_, err := f.save(t, d, "new", f.userB, nil)
+	must(t, err)
+	s := f.records(t, d, 1)[0]
+	if s.EditorID != "" || s.EditorAccount != "" || s.EditedAt != nil || s.ContentSource != "" || s.OperatorAccount != f.accountB {
+		t.Fatalf("old data: %+v", s)
+	}
+	// ... from here on it is recorded
+	_, err = f.save(t, d, "newer", f.userA, nil)
+	must(t, err)
+	wantAuthor(t, "next record", f.records(t, d, 2)[0], f.accountB, domain.NodeDraftSourceAdmin, s.CreatedAt, time.Now())
+
+	// a version without stamps replaced the draft: it left a record of who,
+	// and the old stamp stays in meta but is about another draft
+	must(t, f.db.Create(&domain.NodeDraftSnapshot{KBID: f.kb, NodeID: d, Name: "d", Content: "newer", Version: f.version(t, d), EditorID: f.userA,
+		Source: domain.NodeDraftSourceMCP, OperatorID: f.userB, CreatedAt: time.Now()}).Error)
+	must(t, f.db.Model(&domain.Node{}).Where("id = ?", d).Update("content", "by the old version").Error)
+	if f.node(t, d).Meta.EditorID != f.userA {
+		t.Fatal("premise: the stamp still names A")
+	}
+	_, err = f.save(t, d, "newest", f.userA, nil)
+	must(t, err)
+	if s := f.records(t, d, 4)[0]; s.EditorAccount != f.accountB || s.ContentSource != domain.NodeDraftSourceMCP || s.EditedAt != nil {
+		t.Fatalf("after the old version: %+v", s)
+	}
+
+	// a document without meta at all gets a stamp too
+	n := f.doc(t, f.kb, "n", "old", "", f.userA, domain.NodeStatusUnreleased)
+	must(t, f.db.Exec("UPDATE nodes SET meta = NULL WHERE id = ?", n).Error)
+	_, err = f.save(t, n, "a", f.userA, nil)
+	must(t, err)
+	_, err = f.repo.UpdateNodeDraft(ctx, &domain.NodeDraftWrite{KBID: f.kb, NodeID: n, UserID: f.userB, Source: domain.NodeDraftSourceMCP, BaseVersion: f.version(t, n), Content: ptr("b")})
+	must(t, err)
+	wantAuthor(t, "no meta", f.records(t, n, 2)[0], f.accountA, domain.NodeDraftSourceAdmin, s.CreatedAt, time.Now())
+	if !strings.HasPrefix(f.node(t, n).Meta.EditedAt, time.Now().UTC().Format("2006-")) {
+		t.Fatalf("meta %+v", f.node(t, n).Meta)
+	}
+}

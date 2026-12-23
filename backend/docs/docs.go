@@ -8811,6 +8811,14 @@ const docTemplate = `{
                     "description": "bytes",
                     "type": "integer"
                 },
+                "content_source": {
+                    "description": "ContentSource: how EditorID wrote this content; \"\" when not recorded",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
+                },
                 "content_type": {
                     "type": "string"
                 },
@@ -8844,7 +8852,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "source": {
-                    "$ref": "#/definitions/domain.NodeDraftSource"
+                    "description": "Source, OperatorID, OperatorAccount, CreatedAt: the write that\nreplaced this content: how, by whom and when",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
                 },
                 "version": {
                     "type": "string"
@@ -8858,6 +8871,14 @@ const docTemplate = `{
                     "description": "bytes",
                     "type": "integer"
                 },
+                "content_source": {
+                    "description": "ContentSource: how EditorID wrote this content; \"\" when not recorded",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
+                },
                 "content_type": {
                     "type": "string"
                 },
@@ -8891,7 +8912,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "source": {
-                    "$ref": "#/definitions/domain.NodeDraftSource"
+                    "description": "Source, OperatorID, OperatorAccount, CreatedAt: the write that\nreplaced this content: how, by whom and when",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodeDraftSource"
+                        }
+                    ]
                 },
                 "version": {
                     "type": "string"
@@ -8903,12 +8929,14 @@ const docTemplate = `{
             "enum": [
                 "admin",
                 "mcp",
-                "restore"
+                "restore",
+                "import"
             ],
             "x-enum-varnames": [
                 "NodeDraftSourceAdmin",
                 "NodeDraftSourceMCP",
-                "NodeDraftSourceRestore"
+                "NodeDraftSourceRestore",
+                "NodeDraftSourceImport"
             ]
         },
         "domain.NodeListItemResp": {

@@ -2026,6 +2026,11 @@ definitions:
       content_size:
         description: bytes
         type: integer
+      content_source:
+        allOf:
+        - $ref: '#/definitions/domain.NodeDraftSource'
+        description: 'ContentSource: how EditorID wrote this content; "" when not
+          recorded'
       content_type:
         type: string
       created_at:
@@ -2049,7 +2054,11 @@ definitions:
       operator_id:
         type: string
       source:
-        $ref: '#/definitions/domain.NodeDraftSource'
+        allOf:
+        - $ref: '#/definitions/domain.NodeDraftSource'
+        description: |-
+          Source, OperatorID, OperatorAccount, CreatedAt: the write that
+          replaced this content: how, by whom and when
       version:
         type: string
     type: object
@@ -2058,6 +2067,11 @@ definitions:
       content_size:
         description: bytes
         type: integer
+      content_source:
+        allOf:
+        - $ref: '#/definitions/domain.NodeDraftSource'
+        description: 'ContentSource: how EditorID wrote this content; "" when not
+          recorded'
       content_type:
         type: string
       created_at:
@@ -2081,7 +2095,11 @@ definitions:
       operator_id:
         type: string
       source:
-        $ref: '#/definitions/domain.NodeDraftSource'
+        allOf:
+        - $ref: '#/definitions/domain.NodeDraftSource'
+        description: |-
+          Source, OperatorID, OperatorAccount, CreatedAt: the write that
+          replaced this content: how, by whom and when
       version:
         type: string
     type: object
@@ -2090,11 +2108,13 @@ definitions:
     - admin
     - mcp
     - restore
+    - import
     type: string
     x-enum-varnames:
     - NodeDraftSourceAdmin
     - NodeDraftSourceMCP
     - NodeDraftSourceRestore
+    - NodeDraftSourceImport
   domain.NodeListItemResp:
     properties:
       content_type:

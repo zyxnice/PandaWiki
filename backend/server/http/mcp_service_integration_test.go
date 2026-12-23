@@ -680,6 +680,16 @@ func TestIntegrationMCPServiceEditing(t *testing.T) {
 	if len(items) != 2 || int64(items[1].(map[string]any)["draft_id"].(float64)) != snap.ID || strings.Contains(drafts.Text, "ALPHA") {
 		t.Fatalf("drafts: %s", drafts.Text)
 	}
+	// the first record is the body create_doc wrote, the newest one what
+	// update_doc made of it before the console replaced that
+	var docAccount string
+	env.must(env.db.Raw("SELECT account FROM users WHERE id = ?", env.users[roleDoc]).Scan(&docAccount).Error)
+	for i, replaced := range []struct{ by, source string }{{fullAccount, "admin"}, {docAccount, "mcp"}} {
+		it := items[i].(map[string]any)
+		if it["editor"] != docAccount || it["content_source"] != "mcp" || it["edited_at"] == nil || it["replaced_by"] != replaced.by || it["source"] != replaced.source {
+			t.Fatalf("draft %d: %v", i, it)
+		}
+	}
 	page := env.ok(tok.Token, "list_drafts", map[string]any{"doc_id": id, "limit": 1})
 	if page.str("next_cursor") == "" || len(env.ok(tok.Token, "list_drafts", map[string]any{"doc_id": id, "limit": 1, "cursor": page.str("next_cursor")}).JSON["items"].([]any)) != 1 {
 		t.Fatalf("drafts paging: %s", page.Text)

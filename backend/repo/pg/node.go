@@ -152,6 +152,8 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		if req.ContentType != nil {
 			meta.ContentType = *req.ContentType
 		}
+		// the first draft is this user's too
+		meta.NodeDraftStamp = domain.NewNodeDraftStamp(domain.NodeDraftVersion(req.Name, req.Content, meta.ContentType), userId, req.Source, now)
 
 		node := &domain.Node{
 			ID:        nodeIDStr,
@@ -326,22 +328,22 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		}
 
 		// Handle multiple meta field updates
+		metaExpr := r.db.JSONOrEmpty("meta")
+		var metaArgs []any
 		if req.Emoji != nil || req.Summary != nil || req.ContentType != nil {
-			metaExpr := "meta"
-			var args []any
 			metaUpdated := false
 
 			// Compare and update Emoji
 			if req.Emoji != nil && *req.Emoji != currentNode.Meta.Emoji {
 				metaExpr = r.db.JSONSetText(metaExpr, "emoji")
-				args = append(args, *req.Emoji) // First parameter for emoji
+				metaArgs = append(metaArgs, *req.Emoji) // First parameter for emoji
 				metaUpdated = true
 			}
 
 			// Compare and update Summary
 			if req.Summary != nil && *req.Summary != currentNode.Meta.Summary {
 				metaExpr = r.db.JSONSetText(metaExpr, "summary")
-				args = append(args, *req.Summary) // Second parameter for summary
+				metaArgs = append(metaArgs, *req.Summary) // Second parameter for summary
 				metaUpdated = true
 			}
 
@@ -349,13 +351,12 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 			if currentNode.Meta.ContentType == "" { // can only modify content_type if it was empty before
 				if req.ContentType != nil && *req.ContentType != currentNode.Meta.ContentType {
 					metaExpr = r.db.JSONSetText(metaExpr, "content_type")
-					args = append(args, *req.ContentType) // Second parameter for content_type
+					metaArgs = append(metaArgs, *req.ContentType) // Second parameter for content_type
 					metaUpdated = true
 				}
 			}
 
 			if metaUpdated {
-				updateMap["meta"] = gorm.Expr(metaExpr, args...)
 				updateStatus = true
 			}
 		}
@@ -365,7 +366,7 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		if finalContentType == "" && req.ContentType != nil {
 			finalContentType = *req.ContentType
 		}
-		draftRes, err = r.prepareDraftWriteTx(tx, &currentNode, draftChange{
+		dw, err := r.prepareDraftWriteTx(tx, &currentNode, draftChange{
 			name:        lo.FromPtrOr(req.Name, currentNode.Name),
 			content:     lo.FromPtrOr(req.Content, currentNode.Content),
 			contentType: finalContentType,
@@ -374,6 +375,11 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		})
 		if err != nil {
 			return err
+		}
+		draftRes = &dw.NodeDraftWriteResult
+		metaExpr, metaArgs = r.setDraftStamp(metaExpr, metaArgs, dw.stamp)
+		if len(metaArgs) > 0 {
+			updateMap["meta"] = gorm.Expr(metaExpr, metaArgs...)
 		}
 
 		// If any field is updated and node released, set status to draft
@@ -1416,6 +1422,9 @@ func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId st
 		}
 		nodeReleases := make([]*domain.NodeRelease, len(updatedNodes))
 		for i, updatedNode := range updatedNodes {
+			// who wrote the draft is about the draft, not its published copy
+			meta := updatedNode.Meta
+			meta.NodeDraftStamp = domain.NodeDraftStamp{}
 			// create node release
 			nodeRelease := &domain.NodeRelease{
 				ID:          uuid.New().String(),
@@ -1425,7 +1434,7 @@ func (r *NodeRepository) CreateNodeReleases(ctx context.Context, kbID, userId st
 				NodeID:      updatedNode.ID,
 				Type:        updatedNode.Type,
 				Name:        updatedNode.Name,
-				Meta:        updatedNode.Meta,
+				Meta:        meta,
 				Content:     updatedNode.Content,
 				ParentID:    updatedNode.ParentID,
 				Position:    updatedNode.Position,

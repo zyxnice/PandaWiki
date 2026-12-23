@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -74,12 +76,85 @@ func TestNodeDraftSnapshotPolicy(t *testing.T) {
 	}
 }
 
-func TestNodeDraftContentEditor(t *testing.T) {
-	if got := NodeDraftContentEditor(nil); got != "" {
-		t.Fatalf("no snapshot: %q, want unknown", got)
+func TestNodeDraftAuthorOf(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 678901000, time.UTC)
+	stamp := NewNodeDraftStamp("v1", "a", NodeDraftSourceMCP, at)
+	last := func(user string, source NodeDraftSource) *NodeDraftSnapshot {
+		return &NodeDraftSnapshot{OperatorID: user, Source: source}
 	}
-	if got := NodeDraftContentEditor(&NodeDraftSnapshot{OperatorID: "a"}); got != "a" {
-		t.Fatalf("snapshot: %q", got)
+	for _, c := range []struct {
+		what    string
+		stamp   NodeDraftStamp
+		version string
+		last    *NodeDraftSnapshot
+		want    NodeDraftAuthor
+	}{
+		{"new document", stamp, "v1", nil, NodeDraftAuthor{"a", NodeDraftSourceMCP, &at}},
+		{"same writer as the newest snapshot", stamp, "v1", last("a", NodeDraftSourceMCP), NodeDraftAuthor{"a", NodeDraftSourceMCP, &at}},
+		// written by a version without stamps: the snapshot knows who, not when
+		{"stale stamp", stamp, "v2", last("b", NodeDraftSourceAdmin), NodeDraftAuthor{"b", NodeDraftSourceAdmin, nil}},
+		{"stale stamp, no snapshot", stamp, "v2", nil, NodeDraftAuthor{}},
+		// ... also when it wrote the stamped content again
+		{"stamp older than the newest snapshot", stamp, "v1", last("b", NodeDraftSourceRestore), NodeDraftAuthor{"b", NodeDraftSourceRestore, nil}},
+		{"old data", NodeDraftStamp{}, "v1", nil, NodeDraftAuthor{}},
+		{"old data with a snapshot", NodeDraftStamp{}, "v1", last("b", NodeDraftSourceAdmin), NodeDraftAuthor{"b", NodeDraftSourceAdmin, nil}},
+	} {
+		got := NodeDraftAuthorOf(c.stamp, c.version, c.last)
+		if got.EditorID != c.want.EditorID || got.Source != c.want.Source || (got.EditedAt == nil) != (c.want.EditedAt == nil) ||
+			(got.EditedAt != nil && !got.EditedAt.Equal(*c.want.EditedAt)) {
+			t.Errorf("%s: %+v, want %+v", c.what, got, c.want)
+		}
+	}
+}
+
+func TestNodeDraftContentSource(t *testing.T) {
+	stamp := NodeDraftStamp{FirstSnapshotID: "7", FirstSnapshotSource: NodeDraftSourceImport}
+	item := func(id int64, editor, operator string, source NodeDraftSource) *NodeDraftSnapshotListItem {
+		return &NodeDraftSnapshotListItem{ID: id, EditorID: editor, OperatorID: operator, Source: source}
+	}
+	restored := item(8, "a", "b", NodeDraftSourceRestore)
+	for _, c := range []struct {
+		what    string
+		s, prev *NodeDraftSnapshotListItem
+		want    NodeDraftSource
+	}{
+		{"the first one", item(7, "a", "a", NodeDraftSourceAdmin), nil, NodeDraftSourceImport},
+		// its own source, not that of the restore that replaced it
+		{"replaced by a restore", restored, item(7, "", "a", NodeDraftSourceMCP), NodeDraftSourceMCP},
+		{"after the restore", item(9, "b", "b", NodeDraftSourceAdmin), restored, NodeDraftSourceRestore},
+		{"the one before is gone", restored, nil, ""},
+		{"the one before is of someone else", item(9, "c", "c", NodeDraftSourceAdmin), restored, ""},
+		{"nobody recorded", item(9, "", "c", NodeDraftSourceAdmin), item(8, "", "", NodeDraftSourceAdmin), ""},
+	} {
+		if got := NodeDraftContentSource(c.s, c.prev, stamp); got != c.want {
+			t.Errorf("%s: %q, want %q", c.what, got, c.want)
+		}
+	}
+	if got := NodeDraftContentSource(item(7, "", "a", NodeDraftSourceAdmin), nil, NodeDraftStamp{}); got != "" {
+		t.Errorf("old data: %q", got)
+	}
+}
+
+// The stamp is stored in nodes.meta and never part of an API answer.
+func TestNodeMetaDraftStamp(t *testing.T) {
+	m := NodeMeta{Summary: "s", ContentType: ContentTypeMD, NodeDraftStamp: NewNodeDraftStamp("v1", "u1", NodeDraftSourceMCP, time.Now())}
+	stored, err := m.Value()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back NodeMeta
+	if err := back.Scan(stored); err != nil || back != m {
+		t.Fatalf("stored %s, read %+v (%v), want %+v", stored, back, err, m)
+	}
+	if !strings.Contains(string(stored.([]byte)), `"draft_editor_id":"u1"`) {
+		t.Errorf("stored %s", stored)
+	}
+	api, err := json.Marshal(m)
+	if err != nil || string(api) != `{"summary":"s","emoji":"","content_type":"md"}` {
+		t.Errorf("api %s (%v)", api, err)
+	}
+	if stored, _ = (NodeMeta{Summary: "s"}).Value(); string(stored.([]byte)) != `{"summary":"s","emoji":"","content_type":""}` {
+		t.Errorf("without a stamp: %s", stored)
 	}
 }
 

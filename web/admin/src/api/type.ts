@@ -4,6 +4,7 @@ import {
   DomainCreateNodeReq,
   DomainNodePermissions,
 } from '@/request/types';
+import type { Submission } from '@/request/writeGuard';
 
 export type Paging = {
   page?: number;
@@ -217,8 +218,8 @@ export interface ITreeItem {
     state: 'sending' | 'refused' | 'unknown';
     /** sent again as it is by "再试一次": only then the backend knows it */
     request: DomainCreateNodeReq;
-    /** until when that does not create a second one (repeatableUntil) */
-    repeatable: number;
+    /** by which "再试一次" creates no second one (writeGuard, isRepeatable) */
+    submission: Submission;
     /** the next list that is loaded replaces the row (checkSentRows) */
     checking?: boolean;
   };

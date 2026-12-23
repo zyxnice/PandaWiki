@@ -7518,6 +7518,12 @@ paths:
         in: header
         name: Idempotency-Key
         type: string
+      - description: '1: another try of the submission with that key, not a new one.
+          What it created is the answer as long as it is there, even if it has been
+          changed since'
+        in: header
+        name: Idempotency-Retry
+        type: string
       - description: Node
         in: body
         name: body

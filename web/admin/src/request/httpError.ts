@@ -2,6 +2,7 @@
 // (src/request/httpClient.ts and src/request/pro/httpClient.ts, both rendered
 // from api-templates/http-client.ejs). Kept free of UI imports so it can be
 // unit tested in Node.
+import type { Submission } from './writeGuard';
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -27,6 +28,8 @@ declare module 'axios' {
      * out to have been carried out. '' for none.
      */
     alreadyDoneText?: string;
+    /** Of a page that offers "再试一次" itself, see writeGuard. */
+    submission?: Submission;
   }
 }
 

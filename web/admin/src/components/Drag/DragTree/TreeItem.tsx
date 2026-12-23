@@ -10,7 +10,7 @@ import { isSubmitKey, useSubmitOnce } from '@/hooks/useSubmitOnce';
 import { isUnanswered } from '@/request/httpError';
 import { postApiV1Node, putApiV1NodeDetail } from '@/request/Node';
 import { ConstsNodeAccessPerm } from '@/request/types';
-import { isRepeatable, repeatableUntil } from '@/request/writeGuard';
+import { isRepeatable, type Submission } from '@/request/writeGuard';
 import { useAppSelector } from '@/store';
 import { AppContext, updateTree } from '@/utils/drag';
 import { withIdleTimeout } from '@/utils/idleTimeout';
@@ -258,10 +258,10 @@ const TreeItem = React.forwardRef<
     // this row may be a new drawing of the one that was sent
     if (creating?.state === 'sending') return;
     const retry = creating?.state === 'unknown';
-    if (retry && !isRepeatable(creating.repeatable)) {
+    if (retry && !isRepeatable(creating.submission)) {
       // not any more: the row offers only the list now
-      if (creating.repeatable)
-        patchSentRow(item, { creating: { ...creating, repeatable: 0 } });
+      if (creating.submission.key)
+        patchSentRow(item, { creating: { ...creating, submission: {} } });
       return;
     }
     if (item.name) {
@@ -303,11 +303,9 @@ const TreeItem = React.forwardRef<
             emoji,
             content_type: item.content_type,
           };
-      const repeatable = retry
-        ? creating.repeatable
-        : repeatableUntil('/api/v1/node');
+      const submission: Submission = retry ? creating.submission : {};
       const set = (state: 'sending' | 'refused' | 'unknown') =>
-        patchSentRow(item, { creating: { state, request, repeatable } });
+        patchSentRow(item, { creating: { state, request, submission } });
       set('sending');
       let res;
       try {
@@ -315,6 +313,7 @@ const TreeItem = React.forwardRef<
           hooks =>
             postApiV1Node(request, {
               ...hooks,
+              submission,
               // said here, once and with the name
               unknownOutcomeText: '',
               alreadyDoneText: '',
@@ -330,14 +329,16 @@ const TreeItem = React.forwardRef<
           // server itself said was shown by the request client
           if (isUnanswered(error as Parameters<typeof isUnanswered>[0]))
             message.error(
-              unknownText(request.name, isRepeatable(repeatable)),
+              unknownText(request.name, isRepeatable(submission)),
               10,
             );
         }
         return;
       }
       const newId = res.id;
-      message.success('创建成功');
+      message.success(
+        retry ? `“${request.name}”已经建成，没有重复创建` : '创建成功',
+      );
       patchSentRow(item, {
         id: newId,
         name: request.name,
@@ -355,7 +356,7 @@ const TreeItem = React.forwardRef<
   });
   const saving = submitting || creating?.state === 'sending';
   const unknown = creating?.state === 'unknown';
-  const repeatable = unknown && isRepeatable(creating.repeatable);
+  const repeatable = unknown && isRepeatable(creating.submission);
 
   // not on [item]: it is a new object each time the tree is drawn, which
   // would empty the input

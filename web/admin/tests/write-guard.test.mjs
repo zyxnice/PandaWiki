@@ -20,7 +20,12 @@ let headers = {};
 const backend = http.createServer(async (req, res) => {
   let body = '';
   for await (const chunk of req) body += chunk;
-  hits.push({ url: req.url, key: req.headers['idempotency-key'], body });
+  hits.push({
+    url: req.url,
+    key: req.headers['idempotency-key'],
+    retry: req.headers['idempotency-retry'],
+    body,
+  });
   const { status, body: data, html } = await answer(hits.length);
   if (status === 'drop') return req.socket.destroy();
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
@@ -224,24 +229,80 @@ test('turned away on the way there: the first try may still have been carried ou
   }
 });
 
+const create = (submission, name = 'd') =>
+  api.postApiV1Node({ name, kb_id: 'k', content: '', type: 2 }, { submission });
+
+test('another try of a page: the same submission, whatever else was sent', async () => {
+  const submission = {};
+  answer = n => ([1, 4].includes(n) ? DROP : OK);
+  await lost(create(submission));
+  // the same content is submitted somewhere else: it may be the same one, and
+  // is done then; after that the same again is meant
+  await create({});
+  await create({});
+  assert.ok(guard.isRepeatable(submission));
+  await lost(create(submission));
+  await create(submission);
+  const [first, , another] = hits.map(h => h.key);
+  assert.ok(first && another && first !== another);
+  assert.deepEqual(
+    hits.map(h => h.key),
+    [first, first, another, first, first],
+  );
+  assert.deepEqual(
+    hits.map(h => h.retry),
+    [undefined, undefined, undefined, '1', '1'],
+    'only another try says that it is one',
+  );
+  assert.equal(new Set(hits.map(h => h.body)).size, 1);
+});
+
+test('another try of a page does not take the key of another submission', async () => {
+  const [one, two] = [{}, {}];
+  answer = n => ([1, 3].includes(n) ? DROP : OK);
+  await lost(create(one));
+  await create({}); // the key of the first is forgotten here
+  await lost(create(two));
+  await create(one);
+  await create({}); // may be the one that was lost last
+  const keys = hits.map(h => h.key);
+  assert.equal(keys[3], keys[0]);
+  assert.notEqual(keys[2], keys[0]);
+  assert.equal(keys[4], keys[2]);
+});
+
 test('whether a page may offer another try', async t => {
-  const { isRepeatable, repeatableUntil } = guard;
+  const { isRepeatable } = guard;
   const load = () => api.getApiV1AppDetail({ kb_id: 'k', type: '1' });
-  const until = repeatableUntil('/api/v1/node');
-  assert.ok(isRepeatable(until));
-  assert.equal(repeatableUntil('/api/v1/node/action'), 0, 'not a new thing');
+  const send = async (send, submission = {}) => {
+    answer = () => DROP;
+    await lost(send(submission));
+    answer = () => OK;
+    return submission;
+  };
+  const submission = await send(create);
+  assert.ok(isRepeatable(submission));
+  assert.ok(!isRepeatable({}), 'not sent yet');
+  const action = submission =>
+    request({ path: '/api/v1/node/action', method: 'POST', submission });
+  assert.ok(!isRepeatable(await send(action)), 'not a new thing');
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  t.mock.timers.tick(51 * 60 * 1000);
-  assert.ok(!isRepeatable(until), 'the key is not kept that long');
+  t.mock.timers.tick(40 * 60 * 1000);
+  // the same submission as before, so its key is as old
+  const same = await send(create);
+  assert.ok(isRepeatable(submission) && isRepeatable(same));
+  t.mock.timers.tick(11 * 60 * 1000);
+  assert.ok(!isRepeatable(submission), 'the key is not kept that long');
+  assert.ok(!isRepeatable(same), 'the backend knows it since the first try');
   t.mock.timers.reset();
   // an older backend
   headers = {};
   await load();
-  assert.ok(!isRepeatable(until));
-  const never = repeatableUntil('/api/v1/node');
+  assert.ok(!isRepeatable(submission));
+  const never = await send(s => create(s, 'never'));
   headers = { 'Idempotency-Supported': '1' };
   await load();
-  assert.ok(isRepeatable(until));
+  assert.ok(isRepeatable(submission));
   assert.ok(!isRepeatable(never), 'that one was sent to the older backend');
 });
 

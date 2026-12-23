@@ -10,6 +10,8 @@
 //   docs/adr/ADR-0001-idempotency-key.md). Whether what was created has been
 //   edited or removed meanwhile, so that the same again is meant, is for the
 //   backend to find out: that may have happened in another tab.
+// - A page that offers "再试一次" itself says that it means the submission it
+//   made before, not the same again (Submission).
 // - Once a write was answered, the same one again is meant and is sent.
 //
 // The admin console and the web app have the same copy of this file
@@ -59,6 +61,7 @@ type Params = {
   /** of a page that says this itself: its own text, '' for no toast */
   unknownOutcomeText?: string;
   alreadyDoneText?: string;
+  submission?: Submission;
 };
 
 /** what the client adds to the request */
@@ -77,6 +80,21 @@ let last = ''; // the write that was sent last
 type Key = { key: string; at: number };
 const keys = new Map<string, Key>(); // on their way, or outcome unknown
 let supported = false;
+
+/**
+ * One submission of a page that offers "再试一次" itself. The page passes {}
+ * with the request, keeps the object and passes it again, with the same
+ * content, for another try. That one has the same key, also when the same
+ * content was submitted somewhere else meanwhile, and says that it is another
+ * try: the backend then answers with what the first one created as long as
+ * that exists, even if it was edited or moved since.
+ */
+export type Submission = {
+  /** filled in when it is sent first */
+  key?: Key;
+  /** whether the backend recognised keys then */
+  recognised?: boolean;
+};
 
 /**
  * Tells what a successful response says about repeating.
@@ -100,6 +118,7 @@ const contentOf = (params: Params): string | null => {
     cancelToken: undefined,
     unknownOutcomeText: undefined,
     alreadyDoneText: undefined,
+    submission: undefined,
   };
   let comparable = true;
   try {
@@ -130,16 +149,11 @@ export const isOutcomeUnknown = (error: unknown): boolean =>
   Number((error as { status?: unknown }).status) >= 500;
 
 /**
- * For a page that offers "再试一次" itself: until when a POST that is sent
- * first now can be sent again, with the same content, without being carried
- * out twice. 0 when the backend does not recognise it (an older one).
+ * Whether another try of it creates nothing a second time. Ask again before
+ * it is sent: the backend may have been set back to an older one meanwhile.
  */
-export const repeatableUntil = (path: string): number =>
-  supported && ONCE_ROUTES.has(path) ? Date.now() + KEEP_KEY_MS : 0;
-
-/** Whether that still holds: the backend may have been set back meanwhile. */
-export const isRepeatable = (until: number): boolean =>
-  supported && Date.now() < until;
+export const isRepeatable = ({ key, recognised }: Submission): boolean =>
+  supported && !!recognised && !!key && Date.now() - key.at < KEEP_KEY_MS;
 
 const keyFor = (content: string): Key => {
   const now = Date.now();
@@ -175,8 +189,10 @@ export const guardWrite = <T>(
     ONCE_ROUTES.has(path) &&
     content.length <=
       (path.startsWith('/share/') ? MAX_READER_CHARS : MAX_CHARS);
-  // what one caller can cancel is not shared with another one
-  const cancellable = !!(params.signal || params.cancelToken);
+  const { submission } = params;
+  // what one caller can cancel is not shared with another one, and another
+  // try has a key of its own
+  const cancellable = !!(params.signal || params.cancelToken || submission);
   if (!cancellable) {
     const same = inflight.get(content);
     // on, off, on: the last one is not the first one. Only what creates
@@ -185,10 +201,19 @@ export const guardWrite = <T>(
   }
 
   const extra: WriteExtra = {};
-  const retry = once && keys.has(content);
+  const anotherTry = once && !!submission?.key;
+  const retry = anotherTry || (once && keys.has(content));
   if (retry) extra.alreadyDoneText = params.alreadyDoneText ?? ALREADY_DONE;
-  const key = once ? keyFor(content) : undefined;
-  if (key) extra.headers = { 'Idempotency-Key': key.key };
+  const key = once ? (submission?.key ?? keyFor(content)) : undefined;
+  if (key)
+    extra.headers = {
+      'Idempotency-Key': key.key,
+      ...(anotherTry && { 'Idempotency-Retry': '1' }),
+    };
+  if (submission && !anotherTry) {
+    submission.key = key;
+    submission.recognised = supported;
+  }
   if (once || !cancellable)
     extra.unknownOutcomeText =
       params.unknownOutcomeText ??
@@ -197,11 +222,15 @@ export const guardWrite = <T>(
   const done = () => {
     if (inflight.get(content) === run) inflight.delete(content);
   };
+  // not the one of another submission of the same
+  const forgetKey = () => {
+    if (keys.get(content)?.key === key?.key) keys.delete(content);
+  };
   // forgotten before the callers go on: what they send then is meant
   const run: Promise<T> = send(extra).then(
     value => {
       done();
-      keys.delete(content);
+      forgetKey();
       return value;
     },
     error => {
@@ -211,7 +240,7 @@ export const guardWrite = <T>(
       const open =
         isOutcomeUnknown(error) ||
         (retry && Number((error as { status?: unknown }).status) >= 400);
-      if (!open) keys.delete(content);
+      if (!open) forgetKey();
       else if (key) keys.set(content, key);
       throw error;
     },

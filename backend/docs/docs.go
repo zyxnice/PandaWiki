@@ -3904,6 +3904,12 @@ const docTemplate = `{
                         "in": "header"
                     },
                     {
+                        "type": "string",
+                        "description": "1: another try of the submission with that key, not a new one. What it created is the answer as long as it is there, even if it has been changed since",
+                        "name": "Idempotency-Retry",
+                        "in": "header"
+                    },
+                    {
                         "description": "Node",
                         "name": "body",
                         "in": "body",

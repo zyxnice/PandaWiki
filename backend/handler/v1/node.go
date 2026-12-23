@@ -90,9 +90,10 @@ func NewNodeHandler(
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			Idempotency-Key	header		string					false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
-//	@Param			body			body		domain.CreateNodeReq	true	"Node"
-//	@Success		200				{object}	domain.PWResponse{data=map[string]string}
+//	@Param			Idempotency-Key		header		string					false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
+//	@Param			Idempotency-Retry	header		string					false	"1: another try of the submission with that key, not a new one. What it created is the answer as long as it is there, even if it has been changed since"
+//	@Param			body				body		domain.CreateNodeReq	true	"Node"
+//	@Success		200					{object}	domain.PWResponse{data=map[string]string}
 //	@Router			/api/v1/node [post]
 func (h *NodeHandler) CreateNode(c echo.Context) error {
 	ctx := c.Request().Context()
@@ -149,6 +150,8 @@ func (h *NodeHandler) CreateNode(c echo.Context) error {
 // For an API token its creator is such a colleague. What the token itself
 // wrote is recorded under the creator as well, so nobody's writing counts
 // then; a program picks a new key when it means a new document.
+// For "再试一次" of the row in the document tree (middleware.IsRetry) it is
+// enough that it is there, whatever the caller has done with it.
 // See middleware.Unchanged.
 func (h *NodeHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
 	req := &domain.CreateNodeReq{}
@@ -161,6 +164,9 @@ func (h *NodeHandler) createdUnchanged(c echo.Context, id string) (bool, error) 
 	}
 	if err != nil {
 		return false, err
+	}
+	if middleware.IsRetry(c) {
+		return true, nil
 	}
 	if node.Name != req.Name || node.ParentID != req.ParentID || node.NavId != req.NavId {
 		return false, nil

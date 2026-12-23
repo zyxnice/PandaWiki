@@ -109,6 +109,8 @@ const repeatable = (value, requests = 1) => ({
   hint: `没有收到服务器的回应，不确定“${value}”是否已经建成。可以再试一次，不会重复创建；也可以刷新列表看一下。`,
   requests,
 });
+// after another try: true whether that one created it or the first
+const exists = name => `“${name}”已经建成，没有重复创建`;
 const refused = value => ({
   value,
   readOnly: false,
@@ -213,7 +215,7 @@ test(
       assert.deepEqual(r.sending, { ...sending(name), requests: 2 }, how);
       assert.deepEqual(r.twice, repeatable(name, 2), how);
       assert.deepEqual(r.toldTwice, [repeatable(name).hint], how);
-      assert.deepEqual(r.done, ['创建成功'], how);
+      assert.deepEqual(r.done, [exists(name)], how);
       assert.equal(r.requests, 3, how);
       assert.ok(r.same, `${how}: the backend can tell that it is the same`);
       assert.deepEqual(r.saved, [['again-id', name, false]], how);
@@ -264,5 +266,25 @@ test(
     assert.deepEqual(asking, [1, repeatable('刷新列表看的目录')]);
     assert.equal(loaded, null, 'the list that was asked for replaces the row');
     assert.equal(requests, 1);
+  },
+);
+
+// The row promises that another try creates no second one. The request client
+// forgets the key of a submission once the same content was answered, here for
+// another row; this one has to keep its own.
+test(
+  'row in the tree: another try is still the same after a second row with that name was saved',
+  { skip },
+  async () => {
+    const { twoRows } = await run();
+    const name = '同名的两行';
+    assert.deepEqual(twoRows, {
+      oldRow: repeatable(name, 2),
+      requests: 3,
+      keys: [true, true],
+      retry: [null, null, '1'],
+      told: [exists(name)],
+      left: null,
+    });
   },
 );

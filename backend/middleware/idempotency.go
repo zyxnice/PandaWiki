@@ -27,6 +27,9 @@ const (
 	// not learn the outcome (connection lost, gateway timeout) sends the same
 	// request with the same key again.
 	HeaderIdempotencyKey = "Idempotency-Key"
+	// HeaderIdempotencyRetry: "1" says that this is another try of the
+	// submission with that key, not the same once more, see IsRetry.
+	HeaderIdempotencyRetry = "Idempotency-Retry"
 	// HeaderIdempotencyReplayed marks an answer that was given before.
 	HeaderIdempotencyReplayed = "Idempotency-Replayed"
 	// HeaderIdempotencySupported is on every response to someone who can be
@@ -136,6 +139,13 @@ type Unchanged func(c echo.Context, created string) (bool, error)
 // SetCreated is called by the handler of a protected route once it has
 // created something: created is what Unchanged finds it by, e.g. its id.
 func SetCreated(c echo.Context, created string) { c.Set(ctxKeyCreated, created) }
+
+// IsRetry tells whether the caller says that c is another try of what was
+// submitted before: a button "try again" for just that one, with a key of its
+// own. An Unchanged of a route that knows it then only looks whether what was
+// created is still there: the user was promised that there will be no second
+// one, whatever they or others have done with the first since.
+func IsRetry(c echo.Context) bool { return c.Request().Header.Get(HeaderIdempotencyRetry) == "1" }
 
 // Once protects a route that creates something. It must be the LAST
 // middleware of the route, i.e. run after the login and permission checks: an

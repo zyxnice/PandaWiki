@@ -41,6 +41,8 @@ type Request = {
   url: string;
   name?: string;
   key?: string;
+  /** says that it is another try, not a new submission */
+  retry?: string;
   body?: string;
 };
 let requests: Request[] = [];
@@ -78,6 +80,7 @@ class MockXHR extends EventTarget {
   }
   setRequestHeader(name: string, value: string) {
     if (name === 'Idempotency-Key') this.request.key = value;
+    if (name === 'Idempotency-Retry') this.request.retry = value;
   }
   getAllResponseHeaders() {
     return `content-type: application/json${replyHeaders}`;
@@ -229,10 +232,12 @@ const Tree = ({ row }: { row: Partial<ITreeItem> }) => {
   );
 };
 
-const rowInput = () =>
-  document.querySelector<HTMLInputElement>(
+const rowInputs = () => [
+  ...document.querySelectorAll<HTMLInputElement>(
     'input[placeholder="请输入文档名称"]',
-  );
+  ),
+];
+const rowInput = () => rowInputs()[0] ?? null;
 /** what the new row shows */
 const lookRow = () => {
   const input = rowInput();
@@ -598,7 +603,10 @@ w.docCreate = (async () => {
   const allSame = () =>
     !!requests[0].key &&
     requests.every(
-      r => r.key === requests[0].key && r.body === requests[0].body,
+      (r, i) =>
+        r.key === requests[0].key &&
+        r.body === requests[0].body &&
+        r.retry === (i ? '1' : undefined),
     );
   await hello(SUPPORTED);
   const again: Record<string, unknown> = {};
@@ -710,6 +718,36 @@ w.docCreate = (async () => {
     asking,
     loaded: (await reload()).value ?? null,
     requests: requests.length,
+  };
+  close();
+
+  // the same name is saved in a second row, which ends the first submission
+  // for that row, but not for the one that still offers another try
+  close = await draw(<Page />);
+  await sendNew('同名的两行');
+  await lost();
+  const firstTry = requests[0];
+  await press(
+    [...document.querySelector('li')!.querySelectorAll('button')].at(-1),
+  );
+  await press(menuItem('创建文件夹'));
+  await type(rowInputs().at(-1)!, '同名的两行');
+  button('body', '保存')?.click();
+  await sleep(100);
+  await created('same-id');
+  const secondRow = requests.at(-1)!;
+  const oldRow = lookRow();
+  newToasts();
+  await tryAgain('再试一次');
+  const lastTry = requests.at(-1)!;
+  await created('same-id');
+  out.twoRows = {
+    oldRow,
+    requests: requests.length,
+    keys: [secondRow, lastTry].map(r => r.key === firstTry.key),
+    retry: [firstTry, secondRow, lastTry].map(r => r.retry ?? null),
+    told: newToasts(),
+    left: lookRow().value ?? null,
   };
   close();
 

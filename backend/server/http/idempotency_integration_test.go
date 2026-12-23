@@ -28,19 +28,22 @@ import (
 	"github.com/chaitin/panda-wiki/usecase"
 )
 
-// keyed is do with an Idempotency-Key.
-func (env *deptEnv) keyed(role, key, target, body string) *httptest.ResponseRecorder {
+// keyed is do with an Idempotency-Key, and more headers (name, value...).
+func (env *deptEnv) keyed(role, key, target, body string, headers ...string) *httptest.ResponseRecorder {
 	env.t.Helper()
-	return env.keyedBearer(env.jwt(role), key, target, body)
+	return env.keyedBearer(env.jwt(role), key, target, body, headers...)
 }
 
-func (env *deptEnv) keyedBearer(bearer, key, target, body string) *httptest.ResponseRecorder {
+func (env *deptEnv) keyedBearer(bearer, key, target, body string, headers ...string) *httptest.ResponseRecorder {
 	env.t.Helper()
 	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	req.Header.Set(echo.HeaderAuthorization, "Bearer "+bearer)
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
 	}
 	rec := httptest.NewRecorder()
 	env.e.ServeHTTP(rec, req)
@@ -491,6 +494,59 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 		}
 		if again, earlier := send(); !earlier || again != anew {
 			t.Errorf("%s: the new one was carried out twice: %s", name, again)
+		}
+	}
+
+	// "再试一次" of a page is not a new submission, whatever was done with the
+	// document since: the page says that it creates no second one. Only when
+	// there is none any more, one is created.
+	for name, tc := range map[string]struct {
+		kind   int
+		change func(id string)
+	}{
+		"not changed": {2, func(string) {}},
+		"written":     {2, func(id string) { edit(roleDoc, id, `"content":"<p>mine</p>"`) }},
+		"written, then by a colleague": {2, func(id string) {
+			edit(roleDoc, id, `"content":"<p>mine</p>"`)
+			edit(roleFull, id, `"content":"<p>mine!</p>"`)
+		}},
+		"renamed":        {2, func(id string) { edit(roleDoc, id, `"name":"another name"`) }},
+		"folder renamed": {1, func(id string) { edit(roleDoc, id, `"name":"another folder"`) }},
+		"moved": {2, func(id string) {
+			ok(env.do(roleDoc, http.MethodPost, "/api/v1/node/move", fmt.Sprintf(`{"id":%q,"kb_id":%q,"parent_id":%q}`, id, kb, folder)))
+		}},
+		"moved to another nav": {2, func(id string) {
+			ok(env.do(roleDoc, http.MethodPost, "/api/v1/node/move/nav", fmt.Sprintf(`{"ids":[%q],"kb_id":%q,"nav_id":%q}`, id, kb, otherNav)))
+		}},
+	} {
+		nodes := func() (n int64) {
+			t.Helper()
+			env.must(env.db.Model(&domain.Node{}).Where("kb_id = ?", kb).Count(&n).Error)
+			return n
+		}
+		key, body := uuid.NewString(), node(tc.kind, "again, "+name, "")
+		again := func() (string, bool) {
+			t.Helper()
+			rec := env.keyed(roleDoc, key, "/api/v1/node", body, "Idempotency-Retry", "1")
+			return rec.Body.String(), rec.Header().Get("Idempotency-Replayed") != ""
+		}
+		before := nodes()
+		first := env.keyed(roleDoc, key, "/api/v1/node", body).Body.String()
+		var r deptResp
+		env.must(json.Unmarshal([]byte(first), &r))
+		id := idOf(r.Data)
+		tc.change(id)
+		if answer, earlier := again(); !earlier || answer != first || nodes() != before+1 {
+			t.Errorf("tried again, %s: %d created, want 1; answered from memory: %v, %s", name, nodes()-before, earlier, answer)
+		}
+		remove(id)
+		left := nodes()
+		anew, earlier := again()
+		if earlier || !strings.Contains(anew, `"success":true`) || nodes() != left+1 {
+			t.Errorf("tried again, %s and removed: %d created, want 1; answered from memory: %v, %s", name, nodes()-left, earlier, anew)
+		}
+		if answer, earlier := again(); !earlier || answer != anew || nodes() != left+1 {
+			t.Errorf("tried again after that, %s: %d created, want 1; answered from memory: %v, %s", name, nodes()-left, earlier, answer)
 		}
 	}
 

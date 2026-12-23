@@ -216,6 +216,8 @@ export interface ITreeItem {
     state: 'sending' | 'refused' | 'unknown';
     name: string;
     emoji?: string;
+    /** the next list that is loaded replaces the row (checkSentRows) */
+    checking?: boolean;
   };
 }
 

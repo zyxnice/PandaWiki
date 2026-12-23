@@ -32,9 +32,22 @@ export const onSentRowPatch = (
 
 export const getSentRows = () => [...rows.values()];
 
-/** Only those the server has not answered yet: a fresh list has the others. */
-export const forgetAnsweredRows = () => {
+/**
+ * The next list that is loaded says what became of these rows: "刷新列表" was
+ * pressed, or they were deleted. Only of those: the list is also loaded
+ * without asking, as on coming back to the browser tab, and then nobody may
+ * have seen yet that a row failed. To be followed by loading the list.
+ */
+export const checkSentRows = (ids: string[]) =>
+  ids.forEach(id => {
+    const row = rows.get(id);
+    if (!row?.creating || row.creating.state === 'sending') return;
+    rows.set(id, { ...row, creating: { ...row.creating, checking: true } });
+  });
+
+/** Called with a list that was just loaded. */
+export const forgetCheckedRows = () => {
   rows.forEach((row, id) => {
-    if (row.creating?.state !== 'sending') rows.delete(id);
+    if (row.creating?.checking) rows.delete(id);
   });
 };

@@ -1,7 +1,7 @@
 import { ITreeItem } from '@/api';
 import { type DragTreeHandle } from '@/components/Drag/DragTree';
 import {
-  forgetAnsweredRows,
+  forgetCheckedRows,
   getSentRows,
   onSentRowPatch,
 } from '@/components/Drag/DragTree/sentRows';
@@ -173,8 +173,8 @@ const DocPageListContainer = ({
     const next = openIds.size
       ? reopenFolders(collapsedAll, openIds)
       : collapsedAll;
-    // 列表是刚加载的，已经有结果的新建行以列表为准；只是切换目录时列表还是旧的
-    if (shownGroupsRef.current !== groups) forgetAnsweredRows();
+    // 列表是刚加载的，点过“刷新列表”或删除的新建行以列表为准；只是切换目录时列表还是旧的
+    if (shownGroupsRef.current !== groups) forgetCheckedRows();
     shownGroupsRef.current = groups;
     setData(putSentRows(next, getSentRows()));
     // 切换目录时清空全选数据

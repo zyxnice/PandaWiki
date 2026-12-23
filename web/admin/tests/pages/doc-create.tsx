@@ -322,9 +322,17 @@ w.docCreate = (async () => {
     const after = lookRow();
     const told = toasts().includes('“没有回应的文档”可能已经建成');
     await tryAgain();
+    const cancel = !!button('body', '取消');
     refreshed = 0;
     button('body', '刷新列表')?.click();
-    noAnswer[how] = { sending, after, told, again: requests.length, refreshed };
+    noAnswer[how] = {
+      sending,
+      after,
+      told,
+      again: requests.length,
+      cancel,
+      refreshed,
+    };
     close();
     waiting = [];
   }
@@ -350,7 +358,8 @@ w.docCreate = (async () => {
   close();
 
   // the list is loaded again meanwhile (coming back to the browser tab does
-  // that): the row stays until the server answered
+  // that): the row stays until it was created, cancelled or, without an
+  // answer, until the list that was asked for with its button is there
   let load: (names: string[]) => void = () => {};
   let go: (nav: string) => void = () => {};
   const node = (id: string, name: string, type: 1 | 2) =>
@@ -425,10 +434,40 @@ w.docCreate = (async () => {
     text: document.body.innerText.includes('别人刚建的文档'),
   };
   await lost();
-  const reloadedAfter = lookRow();
-  load(['已有的文档']);
-  await sleep(300);
-  out.reloadedAfter = [reloadedAfter.refresh, lookRow().value ?? null];
+  const reload = async () => {
+    load(['已有的文档']);
+    await sleep(300);
+    return lookRow();
+  };
+  const unasked = await reload();
+  button('body', '刷新列表')?.click();
+  await sleep(100);
+  const asked = lookRow(); // the list is not there yet
+  out.reloadedAfter = {
+    unasked,
+    asked,
+    loaded: (await reload()).value ?? null,
+  };
+  await sendNew('不能用的名字');
+  await refused();
+  await type(rowInput()!, '正在改的名字');
+  out.reloadedRefused = await reload();
+  button('body', '取消')?.click();
+  await sleep(100);
+  out.reloadedCancelled = (await reload()).value ?? null;
+  // "删除" in the menu of the row
+  await sendNew('不要的目录');
+  await refused();
+  await press(
+    [...rowInput()!.closest('li')!.querySelectorAll('button')].at(-1),
+  );
+  await press(menuItem('删除'));
+  await press(button('[role=dialog]', '删除'));
+  await answer(200, { success: true });
+  out.reloadedDeleted = [
+    requests.at(-1)!.url.split('/').at(-1),
+    (await reload()).value ?? null,
+  ];
   close();
 
   // another 栏目 is opened and then the first one again, from the list that is
@@ -452,7 +491,12 @@ w.docCreate = (async () => {
     await visit('nav');
     await tryAgain();
     const unknown = lookRow();
-    // the list that is loaded now says whether it exists
+    // the list that is loaded now says whether it exists; when that failed, or
+    // is not there yet, the row is still needed
+    button('body', '刷新列表')?.click();
+    await visit(away);
+    await visit('nav');
+    const notLoaded = lookRow();
     await visit(away);
     load(['已有的文档', '报销流程']);
     await sleep(300);
@@ -479,6 +523,7 @@ w.docCreate = (async () => {
       back,
       told,
       unknown,
+      notLoaded,
       fresh,
       no,
       cancelled,
@@ -505,6 +550,13 @@ w.docCreate = (async () => {
   refreshed = 0;
   await created('created-id');
   out.returnedCreated = refreshed;
+  // the connection is lost while another page is open
+  await visit('nav');
+  await sendNew('离开后断开的目录');
+  close();
+  await lost();
+  close = await draw(<Page />);
+  out.returnedUnknown = lookRow();
   close();
 
   out.opened = opened;

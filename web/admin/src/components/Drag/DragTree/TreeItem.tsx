@@ -40,7 +40,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { patchSentRow } from './sentRows';
+import { checkSentRows, patchSentRow } from './sentRows';
 import TreeMenu from './TreeMenu';
 
 const StyledTag = styled('div')<{ color: keyof Theme['palette'] }>(
@@ -493,6 +493,7 @@ const TreeItem = React.forwardRef<
                       size='small'
                       onClick={e => {
                         e.stopPropagation();
+                        checkSentRows([item.id]); // goes when it is loaded
                         refresh?.();
                       }}
                     >
@@ -511,27 +512,31 @@ const TreeItem = React.forwardRef<
                       保存
                     </Button>
                   )}
-                  <Button
-                    variant='outlined'
-                    size='small'
-                    disabled={saving}
-                    onClick={e => {
-                      e.stopPropagation();
-                      if (!item.name) {
-                        patchSentRow(item, { creating: undefined });
-                        removeItem(item.id);
-                      } else {
-                        const temp = [...data];
-                        updateTree(temp, item.id, {
-                          ...item,
-                          isEditting: false,
-                        });
-                        updateData?.(temp);
-                      }
-                    }}
-                  >
-                    取消
-                  </Button>
+                  {/* not when it may exist: without the row, a list from
+                      before it was created would look as if it does not */}
+                  {!unknown && (
+                    <Button
+                      variant='outlined'
+                      size='small'
+                      disabled={saving}
+                      onClick={e => {
+                        e.stopPropagation();
+                        if (!item.name) {
+                          patchSentRow(item, { creating: undefined });
+                          removeItem(item.id);
+                        } else {
+                          const temp = [...data];
+                          updateTree(temp, item.id, {
+                            ...item,
+                            isEditting: false,
+                          });
+                          updateData?.(temp);
+                        }
+                      }}
+                    >
+                      取消
+                    </Button>
+                  )}
                 </Stack>
               ) : (
                 <Stack

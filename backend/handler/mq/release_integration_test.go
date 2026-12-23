@@ -365,3 +365,81 @@ func TestIntegrationUnsentVersionsAreSentLater(t *testing.T) {
 	later(11 * time.Minute)
 	requeue("not released", 0)
 }
+
+// TestIntegrationDeletedKnowledgeBaseDoesNotHoldUpTheQueue: a knowledge base
+// can be deleted while its documents still wait in the queue. Such a message
+// is done at once. It must not come back: until it has been given up, five
+// minutes later, no document of any other knowledge base is learned. A
+// database error is no proof that anything was deleted, so that one does.
+func TestIntegrationDeletedKnowledgeBaseDoesNotHoldUpTheQueue(t *testing.T) {
+	env := newReleaseEnv(t)
+	learned := env.doc("差旅报销制度", "员工出差回来后七天内提交报销单")
+	env.must(env.release(learned))
+	var version domain.NodeRelease
+	env.must(env.db.Where("node_id = ?", learned).First(&version).Error)
+	if version.DocID == "" {
+		t.Fatal("the released document has not been indexed")
+	}
+	waiting := env.doc("还没学的文档", "内容")
+	_, err := env.kbUC.CreateKBRelease(env.ctx, &domain.CreateKBReleaseReq{KBID: env.kb, Tag: "v", Message: "m", NodeIDs: []string{waiting}}, "u")
+	env.must(err)
+	if len(env.queue.messages) != 1 {
+		t.Fatalf("%d messages, want the one of the released document", len(env.queue.messages))
+	}
+	message := func(r domain.NodeReleaseVectorRequest) []byte {
+		r.KBID = env.kb
+		m, err := json.Marshal(r)
+		env.must(err)
+		return m
+	}
+	messages := []struct {
+		name string
+		data []byte
+		// the lookups that can tell that it was deleted
+		tables []string
+	}{
+		{"learn", env.queue.messages[0], []string{"node_releases", "knowledge_bases", "nodes"}},
+		{"group update", message(domain.NodeReleaseVectorRequest{Action: "update_group_ids", NodeID: learned, DocID: version.DocID}), []string{"nodes", "knowledge_bases"}},
+		{"group update of an older build", message(domain.NodeReleaseVectorRequest{Action: "update_group_ids", DocID: version.DocID}), []string{"nodes", "knowledge_bases"}},
+		{"delete", message(domain.NodeReleaseVectorRequest{Action: "delete", DocID: version.DocID}), []string{"knowledge_bases"}},
+		{"summary", message(domain.NodeReleaseVectorRequest{Action: "summary", NodeID: waiting}), []string{"nodes"}},
+	}
+
+	// nothing may be written to or removed from the index any more
+	index := &recordingRAG{onUpsert: func() { t.Error("a document was indexed") }}
+	env.handler.rag = index
+
+	const hook = "it:broken_lookup"
+	broken := errors.New("the database is gone")
+	for _, m := range messages {
+		for _, table := range m.tables {
+			env.must(env.db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+				if tx.Statement.Table == table {
+					_ = tx.AddError(broken)
+				}
+			}))
+			err := env.handler.HandleNodeContentVectorRequest(env.ctx, testMessage(m.data))
+			env.must(env.db.Callback().Query().Remove(hook))
+			if !errors.Is(err, broken) {
+				t.Errorf("%s while %s cannot be read: %v, want an error to try again", m.name, table, err)
+			}
+		}
+	}
+
+	// the document is deleted, the knowledge base is still there
+	env.must(env.handler.HandleNodeContentVectorRequest(env.ctx, testMessage(message(domain.NodeReleaseVectorRequest{Action: "upsert", NodeReleaseID: uuid.NewString()}))))
+	env.must(env.handler.HandleNodeContentVectorRequest(env.ctx, testMessage(message(domain.NodeReleaseVectorRequest{Action: "summary", NodeID: uuid.NewString()}))))
+
+	// like KnowledgeBaseRepository.DeleteKnowledgeBase, which keeps the versions
+	env.must(env.db.Where("kb_id = ?", env.kb).Delete(&domain.Node{}).Error)
+	env.must(env.handler.HandleNodeContentVectorRequest(env.ctx, testMessage(messages[0].data)))
+	env.must(env.db.Where("id = ?", env.kb).Delete(&domain.KnowledgeBase{}).Error)
+	for _, m := range messages {
+		if err := env.handler.HandleNodeContentVectorRequest(env.ctx, testMessage(m.data)); err != nil {
+			t.Errorf("%s of a deleted knowledge base comes back: %v", m.name, err)
+		}
+	}
+	if len(index.deleted) > 0 {
+		t.Errorf("documents removed from the index: %v", index.deleted)
+	}
+}

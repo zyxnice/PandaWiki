@@ -146,6 +146,9 @@ func (h *NodeHandler) CreateNode(c echo.Context) error {
 // the place asked for, and the caller has not written in it since, no matter
 // who else did afterwards. What only colleagues wrote does not count: the
 // caller may not know that it was created at all, and would get a second one.
+// For an API token its creator is such a colleague. What the token itself
+// wrote is recorded under the creator as well, so nobody's writing counts
+// then; a program picks a new key when it means a new document.
 // See middleware.Unchanged.
 func (h *NodeHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
 	req := &domain.CreateNodeReq{}
@@ -161,6 +164,9 @@ func (h *NodeHandler) createdUnchanged(c echo.Context, id string) (bool, error) 
 	}
 	if node.Name != req.Name || node.ParentID != req.ParentID || node.NavId != req.NavId {
 		return false, nil
+	}
+	if a := domain.GetAuthInfoFromCtx(c.Request().Context()); a != nil && a.IsToken {
+		return true, nil
 	}
 	caller, created := callerID(c), domain.NodeDraftVersion(req.Name, req.Content, lo.FromPtr(req.ContentType))
 	// EditorId: who changed anything last; EditorID: who wrote the draft

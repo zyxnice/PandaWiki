@@ -24,6 +24,7 @@ import { v4 as uuidv4 } from 'uuid'; // crypto.randomUUID needs https
  */
 export const ONCE_ROUTES = new Set([
   '/api/pro/v1/auth/group/create',
+  '/api/pro/v1/token/create',
   '/api/v1/knowledge_base',
   '/api/v1/knowledge_base/release',
   '/api/v1/knowledge_base/user/invite',

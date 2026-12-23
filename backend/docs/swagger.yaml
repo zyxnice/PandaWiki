@@ -5668,6 +5668,12 @@ paths:
       description: 创建供程序调用后台接口的 API Token，只对这一个知识库有效。完整内容只在这次响应里返回，之后不能再查看。权限不能超过创建人的当前权限；创建人被降级后
         Token 随之降级，被移出知识库或账号删除后 Token 被删除。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。
       parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
       - description: token
         in: body
         name: body

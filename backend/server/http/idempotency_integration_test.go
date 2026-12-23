@@ -31,9 +31,14 @@ import (
 // keyed is do with an Idempotency-Key.
 func (env *deptEnv) keyed(role, key, target, body string) *httptest.ResponseRecorder {
 	env.t.Helper()
+	return env.keyedBearer(env.jwt(role), key, target, body)
+}
+
+func (env *deptEnv) keyedBearer(bearer, key, target, body string) *httptest.ResponseRecorder {
+	env.t.Helper()
 	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-	req.Header.Set(echo.HeaderAuthorization, "Bearer "+env.jwt(role))
+	req.Header.Set(echo.HeaderAuthorization, "Bearer "+bearer)
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}
@@ -138,6 +143,96 @@ func TestIntegrationIdempotentCreate(t *testing.T) {
 	}
 }
 
+// A program with an API token is a caller of its own: not its creator, who may
+// be logged in at the same time, and not another token of theirs. Each gets
+// what it created itself, also when all send the same key and content.
+func TestIntegrationIdempotentAPIToken(t *testing.T) {
+	env := newDeptEnv(t)
+	nodeRepo, navRepo := pgrepo.NewNodeRepository(env.db, env.logger), pgrepo.NewNavRepository(env.db, env.logger)
+	v1.NewNodeHandler(env.base, env.e, usecase.NewNodeUsecase(nodeRepo, navRepo, nil, nil, nil, nil, nil, nil, env.logger, nil, nil, nil, nil, nil), env.auth, env.logger)
+	nav := uuid.NewString()
+	env.must(env.db.Create(&domain.Nav{ID: nav, KbID: env.kbA, Name: "nav"}).Error)
+	t.Cleanup(func() {
+		for _, m := range []any{&domain.NodeDraftSnapshot{}, &domain.Node{}, &domain.Nav{}} {
+			env.db.Where("kb_id = ?", env.kbA).Delete(m)
+		}
+	})
+
+	// created twice with one key: one token, and its text is in both answers
+	key, body := uuid.NewString(), fmt.Sprintf(`{"kb_id":%q,"name":"script","permission":"doc_manage"}`, env.kbA)
+	first, again := env.keyed(roleFull, key, "/api/pro/v1/token/create", body), env.keyed(roleFull, key, "/api/pro/v1/token/create", body)
+	var created struct {
+		Data struct {
+			ID, Token string
+		}
+	}
+	env.must(json.Unmarshal(again.Body.Bytes(), &created))
+	if created.Data.Token == "" || first.Body.String() != again.Body.String() || again.Header().Get("Idempotency-Replayed") == "" {
+		t.Fatalf("first %s, again %s", first.Body, again.Body)
+	}
+	if n := len(env.listTokens(roleFull, env.kbA)); n != 1 {
+		t.Fatalf("%d tokens, want 1", n)
+	}
+	// somebody else with the same key and content has another one
+	if other := env.keyed(roleFull2, key, "/api/pro/v1/token/create", body); other.Header().Get("Idempotency-Replayed") != "" || strings.Contains(other.Body.String(), created.Data.Token) {
+		t.Fatalf("another account got %s", other.Body)
+	}
+
+	_, second := env.createToken(roleFull, env.kbA, "another script", permDoc)
+	key = uuid.NewString()
+	doc := fmt.Sprintf(`{"kb_id":%q,"nav_id":%q,"type":2,"name":"by a script","content":"<p>one</p>"}`, env.kbA, nav)
+	send := func(bearer string) (id string, replayed bool) {
+		t.Helper()
+		rec := env.keyedBearer(bearer, key, "/api/v1/node", doc)
+		var r deptResp
+		env.must(json.Unmarshal(rec.Body.Bytes(), &r))
+		if id = idOf(r.Data); id == "" {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return id, rec.Header().Get("Idempotency-Replayed") != ""
+	}
+	callers := map[string]string{"the creator": env.jwt(roleFull), "a token": created.Data.Token, "another token of the creator": second}
+	ids := map[string]string{}
+	for name, bearer := range callers {
+		id, replayed := send(bearer)
+		if replayed {
+			t.Errorf("%s got the answer to somebody else", name)
+		}
+		ids[name] = id
+	}
+	for name, bearer := range callers {
+		if id, replayed := send(bearer); !replayed || id != ids[name] {
+			t.Errorf("%s: sent twice: %s (replayed %v), want %s", name, id, replayed, ids[name])
+		}
+	}
+
+	// the creator, logged in, writes in the document of the script, which is
+	// recorded like what the script writes: the script does not know of it,
+	// and must not create a second one
+	edit := func(id, fields string) {
+		t.Helper()
+		if r := env.do(roleFull, http.MethodPut, "/api/v1/node/detail", fmt.Sprintf(`{"id":%q,"kb_id":%q,%s}`, id, env.kbA, fields)); !r.Success {
+			t.Fatalf("edit: %s", r.Body)
+		}
+	}
+	edit(ids["a token"], `"content":"<p>by hand</p>"`)
+	if id, replayed := send(created.Data.Token); !replayed || id != ids["a token"] {
+		t.Errorf("after the creator wrote in it: created again as %s", id)
+	}
+	edit(ids["a token"], `"name":"another title"`)
+	if id, replayed := send(created.Data.Token); replayed || id == ids["a token"] {
+		t.Error("renamed, but said to be there as asked for")
+	}
+
+	// a deleted token gets nothing, not even an answer it was given before
+	if r := env.do(roleFull, http.MethodDelete, "/api/pro/v1/token/delete?kb_id="+env.kbA+"&id="+created.Data.ID, ""); !r.Success {
+		t.Fatalf("delete the token: %s", r.Body)
+	}
+	if rec := env.keyedBearer(created.Data.Token, key, "/api/v1/node", doc); rec.Code != http.StatusUnauthorized || rec.Header().Get("Idempotency-Replayed") != "" {
+		t.Errorf("a deleted token: %d %s", rec.Code, rec.Body)
+	}
+}
+
 // noRAG stands in for the vector store of a new knowledge base.
 type noRAG struct{ rag.RAGService }
 
@@ -170,12 +265,14 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 	v1.NewUserHandler(env.e, env.base, env.logger, userUsecase, env.auth, env.cfg, env.rdb)
 	v1.NewMCPTokenHandler(env.e, env.base, env.logger, env.auth, env.mcp)
 	v1.NewModelHandler(env.e, env.base, env.logger, env.auth, models, nil)
+	v1.NewAPITokenHandler(env.e, env.base, env.logger, env.auth, usecase.NewAPITokenUsecase(pgrepo.NewAPITokenRepo(env.db, env.logger, env.rdb), env.logger))
 	v1.NewAuthGroupHandler(env.e, env.base, env.logger, env.auth, usecase.NewAuthGroupUsecase(pgrepo.NewAuthRepo(env.db, env.logger, env.rdb), nodes, env.logger))
 
 	kb, tag := env.kbA, uuid.NewString()[:8]
-	nav, otherNav := uuid.NewString(), uuid.NewString()
+	nav, otherNav, thirdNav := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	env.must(env.db.Create(&domain.Nav{ID: nav, KbID: kb, Name: "nav", Position: 1}).Error)
 	env.must(env.db.Create(&domain.Nav{ID: otherNav, KbID: kb, Name: "other nav", Position: 2}).Error)
+	env.must(env.db.Create(&domain.Nav{ID: thirdNav, KbID: kb, Name: "nav 3", Position: 3}).Error)
 	t.Cleanup(func() {
 		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}, &domain.NodeDraftSnapshot{}, &domain.Node{}, &domain.Nav{}, &domain.AuthGroup{}} {
 			env.db.Where("kb_id IN ?", []string{env.kbA, env.kbB}).Delete(m)
@@ -228,6 +325,9 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 	post(roleDoc, "/api/v1/knowledge_base/release", release("v0", ""))
 	member := env.users[roleNoKB]
 	invite := fmt.Sprintf(`{"kb_id":%q,"user_id":%q,"perm":"doc_manage"}`, kb, member)
+	apiToken := func(name string) string {
+		return fmt.Sprintf(`{"kb_id":%q,"name":%q,"permission":"doc_manage"}`, kb, name)
+	}
 
 	for name, tc := range map[string]struct {
 		role, target, body string
@@ -294,6 +394,15 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 			change: func(string) {
 				ok(env.do(roleDoc, http.MethodPatch, "/api/v1/nav/update", fmt.Sprintf(`{"kb_id":%q,"id":%q,"name":"renamed"}`, kb, nav)))
 			}},
+		"release of every nav, nav deleted": {target: "/api/v1/knowledge_base/release", body: release("v2b", ""),
+			other: func(string) { // not a change once it is undone
+				for _, name := range []string{"to and fro", "nav 3"} {
+					ok(env.do(roleDoc, http.MethodPatch, "/api/v1/nav/update", fmt.Sprintf(`{"kb_id":%q,"id":%q,"name":%q}`, kb, thirdNav, name)))
+				}
+			},
+			change: func(string) {
+				ok(env.do(roleDoc, http.MethodDelete, "/api/v1/nav/delete?kb_id="+kb+"&id="+thirdNav, ""))
+			}},
 		"release of every nav, new nav": {target: "/api/v1/knowledge_base/release", body: release("v3", ""),
 			change: func(string) {
 				post(roleDoc, "/api/v1/nav/add", fmt.Sprintf(`{"kb_id":%q,"name":"new"}`, kb))
@@ -301,6 +410,19 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 		"MCP token, revoked": {target: "/api/v1/mcp_token", body: fmt.Sprintf(`{"kb_id":%q,"name":"it","permission":"doc_manage"}`, kb),
 			change: func(id string) {
 				ok(env.do(roleDoc, http.MethodPost, "/api/v1/mcp_token/revoke", fmt.Sprintf(`{"id":%q}`, id)))
+			}},
+		"API token, deleted": {role: roleFull, target: "/api/pro/v1/token/create", body: apiToken("T1"),
+			other: func(string) { env.createToken(roleFull, kb, "T0", permDoc) },
+			change: func(id string) {
+				ok(env.do(roleFull, http.MethodDelete, "/api/pro/v1/token/delete?kb_id="+kb+"&id="+id, ""))
+			}},
+		"API token, renamed": {role: roleFull, target: "/api/pro/v1/token/create", body: apiToken(" T2 "),
+			change: func(id string) {
+				ok(env.do(roleFull2, http.MethodPatch, "/api/pro/v1/token/update", fmt.Sprintf(`{"kb_id":%q,"id":%q,"name":"T3"}`, kb, id)))
+			}},
+		"API token, with another permission": {role: roleFull, target: "/api/pro/v1/token/create", body: apiToken("T4"),
+			change: func(id string) {
+				ok(env.do(roleFull, http.MethodPatch, "/api/pro/v1/token/update", fmt.Sprintf(`{"kb_id":%q,"id":%q,"permission":"data_operate"}`, kb, id)))
 			}},
 		"user group, removed": {role: roleFull, target: "/api/pro/v1/auth/group/create", body: fmt.Sprintf(`{"kb_id":%q,"name":"G1"}`, kb),
 			change: func(id string) {
@@ -414,8 +536,9 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 	}
 }
 
-// A release is made in two steps: the documents, then the site. The user edits
-// and saves a document in between and publishes again just like before, as the
+// A release is on the site once its transaction is committed, but answered
+// only when its documents were given to the message queue. The user edits and
+// saves a document in between and publishes again just like before, as the
 // answer to the first try was lost: the edit must be published, not only said
 // to be.
 func TestIntegrationIdempotentReleaseEditedMeanwhile(t *testing.T) {
@@ -451,8 +574,16 @@ func TestIntegrationIdempotentReleaseEditedMeanwhile(t *testing.T) {
 		go func() { answer <- env.keyed(roleDoc, key, "/api/v1/knowledge_base/release", body) }()
 		return answer
 	}
+	releases := func() (n int64) {
+		t.Helper()
+		env.must(env.db.Model(&domain.KBRelease{}).Where("kb_id = ?", kb).Count(&n).Error)
+		return n
+	}
 	first := publish()
 	<-between.reached
+	if n := releases(); n != 1 {
+		t.Fatalf("%d releases before the message queue, want 1", n)
+	}
 	if r := env.do(roleDoc, http.MethodPut, "/api/v1/node/detail", fmt.Sprintf(`{"id":%q,"kb_id":%q,"content":"<p>two</p>"}`, doc, kb)); !r.Success {
 		t.Fatalf("edit: %s", r.Body)
 	}
@@ -477,10 +608,13 @@ func TestIntegrationIdempotentReleaseEditedMeanwhile(t *testing.T) {
 	if c := <-publish(); c.Body.String() != b.Body.String() || c.Header().Get("Idempotency-Replayed") == "" {
 		t.Errorf("nothing changed, but it was carried out again: %s", c.Body)
 	}
+	if n := releases(); n != 2 {
+		t.Errorf("%d releases, want the first and the edit", n)
+	}
 }
 
-// betweenSteps is the message queue of a release, which gets the published
-// documents before the site is released. The first message waits for goOn.
+// betweenSteps is the message queue of a release, which gets the documents
+// after the release and before the answer. The first message waits for goOn.
 type betweenSteps struct {
 	once          sync.Once
 	reached, goOn chan struct{}

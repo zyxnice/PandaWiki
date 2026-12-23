@@ -53,6 +53,11 @@ const BYPASSES = [
     'export default new HttpClient({ baseUrl: process.env.TARGET }).request;',
     CLIENT_INSTANCE,
   ],
+  [
+    'admin/src/utils/fileSession.ts',
+    "fetch(`${window.__BASENAME__ || ''}/api/v1/file/session`, {",
+    'the cookie that files are read with, given, renewed and dropped without anybody clicking (useFileSession, a timer, logging out): it has to outlive the page (keepalive), and failing must not show a message or lead to the login page. The same again gives the same cookie, nothing is created',
+  ],
   ['admin/src/utils/fetch.ts', 'fetch(url, {', SSE_CLIENT],
   ['app/src/utils/fetch.ts', 'fetch(url, {', SSE_CLIENT],
   [

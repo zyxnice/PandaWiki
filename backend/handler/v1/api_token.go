@@ -2,6 +2,8 @@ package v1
 
 import (
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 
@@ -28,7 +30,7 @@ type APITokenHandler struct {
 func NewAPITokenHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, auth middleware.AuthMiddleware, uc *usecase.APITokenUsecase) *APITokenHandler {
 	h := &APITokenHandler{BaseHandler: baseHandler, logger: logger.WithModule("handler.v1.api_token"), usecase: uc}
 	g := e.Group("/api/pro/v1/token", auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
-	g.POST("/create", h.Create)
+	g.POST("/create", h.Create, h.Idem.Once(h.createdUnchanged))
 	g.GET("/list", h.List)
 	g.PATCH("/update", h.Update)
 	g.DELETE("/delete", h.Delete)
@@ -56,8 +58,9 @@ func (h *APITokenHandler) fail(c echo.Context, msg string, err error) error {
 //	@Accept			json
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			body	body		v1.APITokenCreateReq	true	"token"
-//	@Success		200		{object}	domain.PWResponse{data=v1.APITokenCreateResp}
+//	@Param			Idempotency-Key	header		string					false	"one per submission (16 to 64 letters, digits, - or _): sent again with the same key and content, it is carried out only once, unless what it created has been changed or removed since"
+//	@Param			body			body		v1.APITokenCreateReq	true	"token"
+//	@Success		200				{object}	domain.PWResponse{data=v1.APITokenCreateResp}
 //	@Router			/api/pro/v1/token/create [post]
 func (h *APITokenHandler) Create(c echo.Context) error {
 	var req v1.APITokenCreateReq
@@ -71,7 +74,21 @@ func (h *APITokenHandler) Create(c echo.Context) error {
 	if err != nil {
 		return h.fail(c, "create api token failed", err)
 	}
+	middleware.SetCreated(c, resp.ID)
 	return h.NewResponseWithData(c, resp)
+}
+
+// createdUnchanged: the token is there under the name and with the permission
+// asked for (see middleware.Unchanged).
+func (h *APITokenHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
+	var req v1.APITokenCreateReq
+	if err := c.Bind(&req); err != nil {
+		return false, err
+	}
+	items, err := h.usecase.List(c.Request().Context(), req.KBID)
+	return slices.ContainsFunc(items, func(t *v1.APITokenListItem) bool {
+		return t.ID == id && t.Name == strings.TrimSpace(req.Name) && t.EffectivePermission == req.Permission
+	}), err
 }
 
 // List

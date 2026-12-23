@@ -81,8 +81,9 @@ func newIdemEnv(t *testing.T, change func(*idempotencyLimits)) *idemEnv {
 			}
 			if user := r.Header.Get("X-User"); user != "" {
 				info := &domain.CtxAuthInfo{UserId: user}
-				if kb := r.Header.Get("X-Token-KB"); kb != "" {
-					info.IsToken, info.KBId, info.Permission = true, kb, consts.UserKBPermissionDocManage
+				if token := r.Header.Get("X-Token"); token != "" {
+					info.IsToken, info.KBId, info.Permission = true, "kb1", consts.UserKBPermissionDocManage
+					info.TokenID = strings.TrimPrefix(token, "-")
 				}
 				c.SetRequest(r.WithContext(context.WithValue(r.Context(), domain.CtxAuthInfoKey, info)))
 			}
@@ -222,8 +223,9 @@ func TestIdempotencyKeepsRequestsApart(t *testing.T) {
 	for name, q := range map[string]idemReq{
 		"account":             {key: idemKey},
 		"other account":       {key: idemKey, header: map[string]string{"X-User": "u2"}},
-		"API token of u1":     {key: idemKey, header: map[string]string{"X-User": "u1", "X-Token-KB": "kb1"}},
-		"token for other KB":  {key: idemKey, header: map[string]string{"X-User": "u1", "X-Token-KB": "kb2"}},
+		"API token of u1":     {key: idemKey, header: map[string]string{"X-User": "u1", "X-Token": "t1"}},
+		"other token of u1":   {key: idemKey, header: map[string]string{"X-User": "u1", "X-Token": "t2"}},
+		"token named like u1": {key: idemKey, header: map[string]string{"X-User": "u2", "X-Token": "u1"}},
 		"other key":           {key: idemKey2},
 		"other content":       {key: idemKey, body: `{"name":"b"}`},
 		"other route":         {key: idemKey, path: "/other"},
@@ -256,6 +258,11 @@ func TestIdempotencyUnknownVisitorIsNotProtected(t *testing.T) {
 	q.guest = "short"
 	env.send(q)
 	env.wantRuns(3, "visitors that cannot be told apart")
+	// nor a token without its id from other tokens of the account
+	q = idemReq{key: idemKey, header: map[string]string{"X-User": "u1", "X-Token": "-"}}
+	env.send(q)
+	env.send(q)
+	env.wantRuns(5, "a token that cannot be told apart")
 }
 
 func TestIdempotencyChecksPermissionFirst(t *testing.T) {
@@ -427,6 +434,21 @@ func TestIdempotencyLimits(t *testing.T) {
 	env.send(admin)
 	env.send(last)
 	env.wantRuns(before, "the administrator and the latest visitor")
+
+	// so do the tokens of an account, never the account itself
+	env = newIdemEnv(t, func(l *idempotencyLimits) { l.perAccount = 3 })
+	env.send(admin)
+	for i := range 20 {
+		last = idemReq{key: fmt.Sprintf("0123456789abcdef-%d", i), header: map[string]string{"X-User": "u1", "X-Token": fmt.Sprintf("t%d", i)}}
+		env.send(last)
+	}
+	if n, answered, quotas, _ := state(env); n != 4 || answered != 4 || quotas != 2 {
+		t.Fatalf("tokens: %d records, %d answered, %d quotas", n, answered, quotas)
+	}
+	before = env.runs.Load()
+	env.send(admin)
+	env.send(last)
+	env.wantRuns(before, "the account and its latest token")
 
 	// number and size altogether
 	env = newIdemEnv(t, func(l *idempotencyLimits) { l.total = 5 })

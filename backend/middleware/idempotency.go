@@ -64,8 +64,9 @@ type idempotencyLimits struct {
 	// anyone may send one to the web app, whose protected routes take short
 	// texts only.
 	body, readerBody int64
-	// answers remembered per console account, for all readers of a knowledge
-	// base who have no account, and altogether; bytes: their total size
+	// answers remembered per console account (and as many for all of its API
+	// tokens), for all readers of a knowledge base who have no account, and
+	// altogether; bytes: their total size
 	perAccount, perGuests, total, bytes int
 }
 
@@ -362,13 +363,15 @@ const guestsQuota = "guests:"
 // cannot be told from others; such requests are not protected.
 func idempotencyCaller(c echo.Context) (who, quota string) {
 	if a := domain.GetAuthInfoFromCtx(c.Request().Context()); a != nil {
-		if a.UserId == "" {
+		if a.UserId == "" || a.IsToken && a.TokenID == "" {
 			return "", ""
 		}
-		who = "user:" + a.UserId // not the session: signing in again keeps it
 		if a.IsToken {
-			who = fmt.Sprintf("token:%s:%s:%s", a.UserId, a.KBId, a.Permission)
+			// each token is a program of its own, apart from its creator and
+			// from their other tokens; those share the quota
+			return "token:" + a.TokenID, "tokens:" + a.UserId
 		}
+		who = "user:" + a.UserId // not the session: signing in again keeps it
 		return who, who
 	}
 	kbID := c.Request().Header.Get("X-KB-ID")

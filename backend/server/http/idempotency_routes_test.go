@@ -24,6 +24,8 @@ import (
 const (
 	setsAState  = "sets a state: again gives the same, and an old answer would hide what was changed since"
 	removes     = "removes: again finds nothing, and an old answer would hide that it was added again"
+	replacesKey = "replaces the one key of the knowledge base, which full control can always read: again replaces it once more, and an old answer could be a key that is refused by now"
+	renews      = "renews the cookie of this login, called by a timer: again gives the same one, and an answer from memory would set none"
 	runsAgain   = "only starts the same work again, adds nothing"
 	onlyReads   = "only reads (or polls: an old answer would be outdated)"
 	streams     = "answered as a stream or by the model; nothing to repeat from memory"
@@ -40,8 +42,10 @@ const (
 var notOnce = map[string]string{
 	"DELETE /api/pro/v1/auth/group/delete":                            removes,
 	"DELETE /api/pro/v1/document/feedback":                            removes,
+	"DELETE /api/pro/v1/token/delete":                                 removes,
 	"DELETE /api/v1/app":                                              removes,
 	"DELETE /api/v1/auth/delete":                                      removes,
+	"DELETE /api/v1/file/session":                                     removes,
 	"DELETE /api/v1/knowledge_base/detail":                            removes,
 	"DELETE /api/v1/knowledge_base/user/delete":                       removes,
 	"DELETE /api/v1/nav/delete":                                       removes,
@@ -53,11 +57,13 @@ var notOnce = map[string]string{
 	"PATCH /api/pro/v1/auth/group/move":                               setsAState,
 	"PATCH /api/pro/v1/auth/group/sync/setting":                       setsAState,
 	"PATCH /api/pro/v1/auth/group/update":                             setsAState,
+	"PATCH /api/pro/v1/token/update":                                  setsAState,
 	"PATCH /api/v1/knowledge_base/user/update":                        setsAState,
 	"PATCH /api/v1/nav/update":                                        setsAState,
 	"PATCH /api/v1/node/permission/edit":                              setsAState,
 	"PUT /api/pro/v1/prompt":                                          setsAState,
 	"PUT /api/v1/app":                                                 setsAState,
+	"PUT /api/v1/file/access":                                         setsAState,
 	"PUT /api/v1/knowledge_base/detail":                               setsAState,
 	"PUT /api/v1/model":                                               setsAState,
 	"PUT /api/v1/node/detail":                                         setsAState, // saving the same draft again is no conflict (node_draft_integration_test.go)
@@ -73,6 +79,8 @@ var notOnce = map[string]string{
 	"POST /api/v1/node/move":                                          setsAState,
 	"POST /api/v1/node/move/nav":                                      setsAState,
 	"POST /share/v1/chat/feedback":                                    setsAState,
+	"POST /api/v1/app/openai_api/reset_secret":                        replacesKey,
+	"POST /api/v1/file/session":                                       renews,
 	"POST /api/pro/v1/auth/group/sync":                                runsAgain,
 	"POST /api/v1/crawler/export":                                     runsAgain,
 	"POST /api/v1/crawler/parse":                                      runsAgain,

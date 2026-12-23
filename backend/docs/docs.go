@@ -7619,6 +7619,13 @@ const docTemplate = `{
                 "node_type": {
                     "type": "integer"
                 },
+                "pic_urls": {
+                    "description": "PicUrls: uploaded pictures (/static-file/...), for the moderator",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "root_id": {
                     "type": "string"
                 },

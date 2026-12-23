@@ -86,6 +86,8 @@ type CommentListItem struct {
 	Status    CommentStatus `json:"status"`              // status : -1 reject 0 pending 1 accept
 	IPAddress *IPAddress    `json:"ip_address" gorm:"-"` // ip地址
 	CreatedAt time.Time     `json:"created_at"`
+	// PicUrls: uploaded pictures (/static-file/...), for the moderator
+	PicUrls pq.StringArray `json:"pic_urls" gorm:"type:text[]"`
 }
 
 type CommentDeleteReq struct {

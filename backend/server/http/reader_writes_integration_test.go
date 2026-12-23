@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 
 	"github.com/chaitin/panda-wiki/domain"
 	v1 "github.com/chaitin/panda-wiki/handler/v1"
@@ -55,7 +56,7 @@ func TestIntegrationCommentModerateAPI(t *testing.T) {
 	const target = "/api/pro/v1/comment_moderate"
 	add := func(kb string) string {
 		id := uuid.NewString()
-		env.must(env.db.Create(&domain.Comment{ID: id, KbID: kb, NodeID: "n", Content: "评论", CreatedAt: time.Now()}).Error)
+		env.must(env.db.Create(&domain.Comment{ID: id, KbID: kb, NodeID: "n", Content: "评论", PicUrls: pq.StringArray{"/static-file/a/b.png"}, CreatedAt: time.Now()}).Error)
 		return id
 	}
 	a1, a2, b := add(env.kbA), add(env.kbA), add(env.kbB)
@@ -119,7 +120,7 @@ func TestIntegrationCommentModerateAPI(t *testing.T) {
 	list := func(status string) string {
 		return env.do(roleData, http.MethodGet, "/api/v1/comment?page=1&per_page=20&kb_id="+env.kbA+"&status="+status, "").Body
 	}
-	if l := list("1"); !strings.Contains(l, a1) || strings.Contains(l, a2) {
+	if l := list("1"); !strings.Contains(l, a1) || strings.Contains(l, a2) || !strings.Contains(l, `"pic_urls":["/static-file/a/b.png"]`) {
 		t.Errorf("approved: %s", l)
 	}
 	if l := list("-1"); strings.Contains(l, a1) || !strings.Contains(l, a2) {

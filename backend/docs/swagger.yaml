@@ -1085,6 +1085,11 @@ definitions:
         type: string
       node_type:
         type: integer
+      pic_urls:
+        description: 'PicUrls: uploaded pictures (/static-file/...), for the moderator'
+        items:
+          type: string
+        type: array
       root_id:
         type: string
       status:

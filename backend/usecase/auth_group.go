@@ -32,6 +32,8 @@ type groupTree struct {
 	children map[uint][]*domain.AuthGroup // parent id (0: top level) -> children in order
 	// bots: bot identity id -> source type (consts.BotSourceTypes)
 	bots map[uint]consts.SourceType
+	// disabled: synced groups whose department is gone
+	disabled map[uint]bool
 }
 
 func newGroupTree(groups []domain.AuthGroup) *groupTree {
@@ -91,6 +93,7 @@ func (t *groupTree) item(g *domain.AuthGroup, withMembers bool) v1.AuthGroupList
 		SyncID:     g.SyncId,
 		SourceType: g.SourceType,
 		CreatedAt:  g.CreatedAt,
+		Disabled:   t.disabled[g.ID],
 	}
 	if p := t.parentOf(g); p != 0 {
 		it.ParentID = &p
@@ -161,6 +164,9 @@ func (u *AuthGroupUsecase) loadTree(ctx context.Context, kbID string) (*groupTre
 	}
 	t := newGroupTree(groups)
 	if t.bots, err = u.authRepo.GetKBBotAuthTypes(ctx, kbID); err != nil {
+		return nil, err
+	}
+	if t.disabled, err = u.authRepo.DisabledGroupIDs(ctx, kbID); err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -247,16 +253,12 @@ func (u *AuthGroupUsecase) Detail(ctx context.Context, kbID string, id uint, wit
 	if err != nil {
 		return nil, err
 	}
+	inSync, err := syncedMembers(ctx, u.authRepo, kbID)
+	if err != nil {
+		return nil, err
+	}
 	for _, a := range auths {
-		resp.Auths = append(resp.Auths, v1.AuthItem{
-			ID:            a.ID,
-			Username:      a.UserInfo.Username,
-			AvatarUrl:     a.UserInfo.AvatarUrl,
-			IP:            a.IP,
-			SourceType:    a.SourceType,
-			LastLoginTime: a.LastLoginTime,
-			CreatedAt:     a.CreatedAt,
-		})
+		resp.Auths = append(resp.Auths, authItem(a, inSync))
 	}
 	return resp, nil
 }

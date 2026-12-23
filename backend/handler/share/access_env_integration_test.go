@@ -38,6 +38,8 @@ import (
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/middleware"
 	"github.com/chaitin/panda-wiki/pkg/captcha"
+	"github.com/chaitin/panda-wiki/pkg/wecomauth"
+	"github.com/chaitin/panda-wiki/pkg/wecomauth/wecomtest"
 	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
 	ipdbrepo "github.com/chaitin/panda-wiki/repo/ipdb"
 	mqrepo "github.com/chaitin/panda-wiki/repo/mq"
@@ -100,6 +102,10 @@ type accessEnv struct {
 	convUC  *usecase.ConversationUsecase
 	cookies map[string][]*http.Cookie // login label -> session cookies
 	cap     *captcha.Captcha
+	// corp and wecom: WeCom login for tests that switch a knowledge base to
+	// it (K1 to K2 use another login)
+	corp  *wecomtest.Corp
+	wecom *usecase.WecomAuthUsecase
 }
 
 func newAccessDB(t *testing.T) *pg.DB {
@@ -585,10 +591,19 @@ func (env *accessEnv) wire() {
 			_, _ = fmt.Sscan(uid, &id)
 			sess.Values["user_id"] = id
 		}
+		if wecom := c.QueryParam("wecom"); wecom != "" {
+			sess.Values["source_type"] = string(consts.SourceTypeWeCom)
+			sess.Values[domain.SessionWecomUserIDKey] = wecom
+		}
 		_ = sess.Save(c.Request(), c.Response())
 		return c.NoContent(http.StatusOK)
 	})
-	shareAuth := middleware.NewShareAuthMiddleware(logger, kbUC, nil)
+	env.corp = wecomtest.New()
+	corpSrv := httptest.NewServer(env.corp)
+	env.t.Cleanup(corpSrv.Close)
+	env.wecom = usecase.NewWecomAuthUsecaseWith(config.WecomConfig{CorpID: "ww1", AgentID: "1", Secret: "s", CallbackBaseURL: "https://wiki.example.com"},
+		wecomauth.New("ww1", "1", "s", corpSrv.URL, corpSrv.Client()), pgrepo.NewWecomAuthRepo(db, logger), nil, kbRepo, nil, logger)
+	shareAuth := middleware.NewShareAuthMiddleware(logger, kbUC, env.wecom)
 	env.cap = captcha.NewCaptcha()
 	base := handler.NewBaseHandler(e, logger, cfg, nil, shareAuth, env.cap)
 	NewShareAppHandler(e, base, logger, env.appUC)
@@ -615,7 +630,12 @@ func (v itValidator) Validate(i any) error {
 // login returns the label used with get/post for a session of kbID
 // (uid 0: password login, no personal identity).
 func (env *accessEnv) login(label, kbID string, uid uint) string {
-	q := url.Values{"kb": {kbID}}
+	return env.loginWecom(label, kbID, uid, "")
+}
+
+// loginWecom is login for a WeCom login of userID ("" = another login).
+func (env *accessEnv) loginWecom(label, kbID string, uid uint, userID string) string {
+	q := url.Values{"kb": {kbID}, "wecom": {userID}}
 	if uid != 0 {
 		q.Set("uid", fmt.Sprint(uid))
 	}

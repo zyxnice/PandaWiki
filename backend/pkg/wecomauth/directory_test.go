@@ -128,6 +128,28 @@ func testDirectorySource() *fakeSource {
 	}
 }
 
+// Only the status is read from a member's profile, and a refusal is an
+// APIError.
+func TestMemberStatus(t *testing.T) {
+	f := &fakeWecom{tokens: []string{"tok"}, handlers: map[string]func(http.ResponseWriter, url.Values){
+		"/cgi-bin/user/get": func(w http.ResponseWriter, q url.Values) {
+			if q.Get("userid") != "zhangsan" {
+				writeJSON(w, map[string]any{"errcode": 60111, "errmsg": "userid not found"})
+				return
+			}
+			writeJSON(w, map[string]any{"errcode": 0, "userid": "ZhangSan", "status": 2, "mobile": "x"})
+		},
+	}}
+	c := newTestClient(t, f)
+	if status, err := c.MemberStatus(context.Background(), "zhangsan"); err != nil || status != 2 {
+		t.Errorf("status %d, %v", status, err)
+	}
+	var apiErr *APIError
+	if _, err := c.MemberStatus(context.Background(), "lisi"); !errors.As(err, &apiErr) || apiErr.Code != 60111 {
+		t.Errorf("unknown member: %v", err)
+	}
+}
+
 func TestFetchDirectory(t *testing.T) {
 	src := testDirectorySource()
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)

@@ -155,6 +155,9 @@ func createApp() (*App, error) {
 	authGroupHandler := v1.NewAuthGroupHandler(echo, baseHandler, logger, authMiddleware, authGroupUsecase)
 	qaSettingUsecase := usecase.NewQASettingUsecase(knowledgeBaseRepository, blockWordRepo, promptRepo, logger)
 	qaSettingHandler := v1.NewQASettingHandler(echo, baseHandler, logger, authMiddleware, qaSettingUsecase)
+	wecomDeptSyncRepo := pg2.NewWecomDeptSyncRepo(db, logger)
+	wecomDeptSyncUsecase := usecase.NewWecomDeptSyncUsecase(wecomDeptSyncRepo, cacheCache, wecomAuthUsecase, nodeUsecase, logger)
+	authGroupSyncHandler := v1.NewAuthGroupSyncHandler(echo, baseHandler, logger, authMiddleware, wecomDeptSyncUsecase)
 	mcpAuditRepo := pg2.NewMCPAuditRepo(db, logger)
 	mcpDocUsecase := usecase.NewMCPDocUsecase(nodeRepository, nodeUsecase, navRepository, mcpAuditRepo, cacheCache, logger)
 	mcpHandler := mcp.NewHandler(echo, configConfig, authMiddleware, mcpDocUsecase, cacheCache, logger)
@@ -179,6 +182,7 @@ func createApp() (*App, error) {
 		MCPTokenHandler:      mcpTokenHandler,
 		AuthGroupHandler:     authGroupHandler,
 		QASettingHandler:     qaSettingHandler,
+		AuthGroupSyncHandler: authGroupSyncHandler,
 		MCPHandler:           mcpHandler,
 		DocFeedbackHandler:   docFeedbackHandler,
 	}

@@ -257,6 +257,138 @@
                 }
             }
         },
+        "/api/pro/v1/auth/group/sync": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "按企业微信部门更新本知识库的同步用户组，后台执行，结果用 status 接口查询。需要知识库完全控制权限，并已开启同步。每个知识库两分钟一次（超出返回 429）；正在同步时拒绝。上次的部门或成员有 30% 以上这次不见了时不写入，差异见 status 的 pending，确认后带上 pending.token 作为 confirm 再调用一次；confirm 和 pending.token 不一致时拒绝，不会同步。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "手动同步企业微信部门",
+                "parameters": [
+                    {
+                        "description": "sync",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.AuthGroupSyncReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "synchronized a moment ago",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/auth/group/sync/setting": {
+            "patch": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "默认关闭。开启后马上同步一次（有其他知识库正在同步时排队，status 为 queued，轮到后自动开始），之后每小时一次；已经开启时再开启不会触发同步。关闭会清空所有同步用户组的成员并标记停用，文档授权保留；再次开启后按部门恢复。需要知识库完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "开关企业微信部门同步",
+                "parameters": [
+                    {
+                        "description": "setting",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.AuthGroupSyncSettingReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/auth/group/sync/status": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "本知识库的部门同步开关、最近一次同步的结果和增减数量（或正在排队、同步中）、没有执行的原因，以及等待确认的差异。需要知识库完全控制权限。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "AuthGroup"
+                ],
+                "summary": "企业微信部门同步状态",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.AuthGroupSyncStatusResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/pro/v1/auth/group/tree": {
             "get": {
                 "security": [
@@ -11063,6 +11195,10 @@
         "github_com_chaitin_panda-wiki_api_auth_v1.AuthItem": {
             "type": "object",
             "properties": {
+                "account": {
+                    "description": "Account: the WeCom userid; \"\" for other login sources",
+                    "type": "string"
+                },
                 "avatar_url": {
                     "type": "string"
                 },
@@ -11077,6 +11213,14 @@
                 },
                 "last_login_time": {
                     "type": "string"
+                },
+                "never_logged_in": {
+                    "description": "NeverLoggedIn: created by the WeCom department sync, its owner has not\nsigned in yet; LastLoginTime then says nothing",
+                    "type": "boolean"
+                },
+                "out_of_sync": {
+                    "description": "OutOfSync: in none of the synced departments (left the corp, disabled,\nor outside the visible range of the app); always false while the\nWeCom department sync is off",
+                    "type": "boolean"
                 },
                 "source_type": {
                     "$ref": "#/definitions/consts.SourceType"
@@ -11557,6 +11701,10 @@
                 "created_at": {
                     "type": "string"
                 },
+                "disabled": {
+                    "description": "Disabled: a synced group whose department is gone, or whose\nsynchronization is off: it has no members, its grants let nobody in",
+                    "type": "boolean"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -11612,6 +11760,10 @@
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "disabled": {
+                    "description": "Disabled: a synced group whose department is gone, or whose\nsynchronization is off: it has no members, its grants let nobody in",
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "integer"
@@ -11676,6 +11828,177 @@
                 }
             }
         },
+        "v1.AuthGroupSyncPending": {
+            "type": "object",
+            "properties": {
+                "departments_after": {
+                    "type": "integer"
+                },
+                "departments_before": {
+                    "type": "integer"
+                },
+                "granted_nodes": {
+                    "description": "GrantedNodes: documents and folders granted to those departments",
+                    "type": "integer"
+                },
+                "members_after": {
+                    "type": "integer"
+                },
+                "members_before": {
+                    "type": "integer"
+                },
+                "removed_department_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "removed_departments": {
+                    "description": "RemovedDepartments / RemovedMembers: how many; the names of the first\n50 of each",
+                    "type": "integer"
+                },
+                "removed_member_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "removed_members": {
+                    "type": "integer"
+                },
+                "token": {
+                    "description": "Token: send it back as confirm to apply exactly these changes",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.AuthGroupSyncReq": {
+            "type": "object",
+            "required": [
+                "kb_id",
+                "source_type"
+            ],
+            "properties": {
+                "confirm": {
+                    "description": "Confirm: the token of the pending changes (AuthGroupSyncPending) to\napply them although much disappears; refused when it is not the\npending one. If they are not the same any more once WeCom was read\nagain, nothing is written and the new ones are pending",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "source_type": {
+                    "description": "SourceType: only wecom",
+                    "type": "string",
+                    "enum": [
+                        "wecom"
+                    ]
+                }
+            }
+        },
+        "v1.AuthGroupSyncResult": {
+            "type": "object",
+            "properties": {
+                "groups_created": {
+                    "type": "integer"
+                },
+                "groups_disabled": {
+                    "type": "integer"
+                },
+                "groups_moved": {
+                    "type": "integer"
+                },
+                "groups_renamed": {
+                    "type": "integer"
+                },
+                "groups_restored": {
+                    "type": "integer"
+                },
+                "members_joined": {
+                    "description": "MembersJoined / MembersLeft: people who got into a synced group for\nthe first time / are in none any more",
+                    "type": "integer"
+                },
+                "members_left": {
+                    "type": "integer"
+                },
+                "members_moved": {
+                    "description": "MembersMoved: people in other departments than before",
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.AuthGroupSyncSettingReq": {
+            "type": "object",
+            "required": [
+                "enabled",
+                "kb_id"
+            ],
+            "properties": {
+                "enabled": {
+                    "description": "Enabled: true starts a round at once, or as soon as no other one is\nrunning (nothing when it was on already); false removes the members of\nevery synced group and marks the groups disabled (document grants stay)",
+                    "type": "boolean"
+                },
+                "kb_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.AuthGroupSyncStatusResp": {
+            "type": "object",
+            "properties": {
+                "available": {
+                    "description": "Available: WeCom login is configured and on for this knowledge base",
+                    "type": "boolean"
+                },
+                "departments": {
+                    "description": "Departments, Members, Result: of the last round that was applied",
+                    "type": "integer"
+                },
+                "enabled": {
+                    "description": "Enabled: off by default",
+                    "type": "boolean"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "last_success_at": {
+                    "description": "LastSuccessAt: end of the last round that was applied, null: none yet",
+                    "type": "string"
+                },
+                "members": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "pending": {
+                    "description": "Pending: set while Reason is drop",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.AuthGroupSyncPending"
+                        }
+                    ]
+                },
+                "reason": {
+                    "description": "Reason code of a blocked or failed round, \"\" otherwise; Message is the\ntext to show, also set while queued",
+                    "type": "string"
+                },
+                "result": {
+                    "$ref": "#/definitions/v1.AuthGroupSyncResult"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status of the last round: \"\" before the first, queued (just switched\non, waits for the round of another knowledge base), running, success,\nblocked (stopped by a protection, nothing written), failed",
+                    "type": "string"
+                },
+                "trigger": {
+                    "description": "Trigger of the last round: schedule or manual",
+                    "type": "string"
+                }
+            }
+        },
         "v1.AuthGroupTreeItem": {
             "type": "object",
             "properties": {
@@ -11705,6 +12028,10 @@
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "disabled": {
+                    "description": "Disabled: a synced group whose department is gone, or whose\nsynchronization is off: it has no members, its grants let nobody in",
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "integer"

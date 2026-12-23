@@ -98,16 +98,12 @@ func (u *AuthUsecase) GetAuth(ctx context.Context, kbID string, sourceType const
 	}
 	as := make([]v1.AuthItem, 0, len(auths))
 
+	inSync, err := syncedMembers(ctx, u.AuthRepo, kbID)
+	if err != nil {
+		return nil, err
+	}
 	for _, auth := range auths {
-		as = append(as, v1.AuthItem{
-			ID:            auth.ID,
-			Username:      auth.UserInfo.Username,
-			IP:            auth.IP,
-			AvatarUrl:     auth.UserInfo.AvatarUrl,
-			SourceType:    auth.SourceType,
-			LastLoginTime: auth.LastLoginTime,
-			CreatedAt:     auth.CreatedAt,
-		})
+		as = append(as, authItem(auth, inSync))
 	}
 
 	resp := &v1.AuthGetResp{
@@ -119,6 +115,34 @@ func (u *AuthUsecase) GetAuth(ctx context.Context, kbID string, sourceType const
 	}
 	return resp, nil
 
+}
+
+// syncedMembers returns whether an identity of kbID is in a synced
+// department, or nil when departments are not synchronized.
+func syncedMembers(ctx context.Context, repo *pg.AuthRepo, kbID string) (func(id uint) bool, error) {
+	ids, ok, err := repo.SyncedMemberIDs(ctx, kbID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return func(id uint) bool { return ids[id] }, nil
+}
+
+func authItem(a domain.Auth, inSync func(id uint) bool) v1.AuthItem {
+	it := v1.AuthItem{
+		ID:            a.ID,
+		Username:      a.UserInfo.Username,
+		IP:            a.IP,
+		AvatarUrl:     a.UserInfo.AvatarUrl,
+		SourceType:    a.SourceType,
+		LastLoginTime: a.LastLoginTime,
+		CreatedAt:     a.CreatedAt,
+		NeverLoggedIn: !a.HasLoggedIn(),
+	}
+	if a.SourceType == consts.SourceTypeWeCom {
+		it.Account = a.UnionID
+		it.OutOfSync = inSync != nil && !inSync(a.ID)
+	}
+	return it
 }
 
 func (u *AuthUsecase) ValidateRedirectUrl(ctx context.Context, kbId, redirectUrl string) (bool, error) {

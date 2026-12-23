@@ -5,6 +5,7 @@ import {
   BOT_MEMBER_WARNING,
   BOT_SOURCE_TYPES,
   memberChange,
+  memberTableHeight,
   splitMembers,
 } from '@/utils/authGroup';
 import {
@@ -17,14 +18,15 @@ import {
   Button,
   ClickAwayListener,
 } from '@mui/material';
-import dayjs from 'dayjs';
 import { Modal, Table, message } from '@ctzhian/ui';
 import NoData from '@/assets/images/nodata.png';
 import { useForm, Controller } from 'react-hook-form';
 import { FormItem } from './Common';
+import { MemberName, MemberTime } from './MemberCells';
 import { useAppSelector } from '@/store';
 import { ColumnType } from '@ctzhian/ui/dist/Table';
 import SearchIcon from '@mui/icons-material/Search';
+import type { SyncedMember } from '@/utils/authGroupSync';
 import {
   GithubComChaitinPandaWikiProApiAuthV1AuthGroupListItem,
   GithubComChaitinPandaWikiProApiAuthV1AuthItem,
@@ -87,10 +89,11 @@ const UserGroupModal = ({
   const { people, bots } = useMemo(() => splitMembers(userList), [userList]);
   const filteredUserList = useMemo(() => {
     if (!usernameFilter) return people;
+    const text = usernameFilter.toLowerCase();
     return people.filter(user =>
-      (user.username || '')
-        .toLowerCase()
-        .includes(usernameFilter.toLowerCase()),
+      [user.username, (user as SyncedMember).account].some(v =>
+        (v || '').toLowerCase().includes(text),
+      ),
     );
   }, [people, usernameFilter]);
   const botIds = useMemo(() => new Set(bots.map(b => b.id!)), [bots]);
@@ -114,7 +117,7 @@ const UserGroupModal = ({
                     value={usernameInput}
                     onChange={e => setUsernameInput(e.target.value)}
                     onKeyDown={handleUsernameInputEnter}
-                    placeholder='输入用户名筛选'
+                    placeholder='输入用户名或账号筛选'
                     sx={{ minWidth: 200 }}
                   />
                   <Stack
@@ -170,10 +173,10 @@ const UserGroupModal = ({
         </Stack>
       ),
       dataIndex: 'username',
-      render: (text: string) => {
+      render: (text: string, record) => {
         return (
           <Stack direction={'row'} alignItems={'center'} gap={1}>
-            {text}
+            <MemberName name={text} member={record} />
           </Stack>
         );
       },
@@ -181,14 +184,7 @@ const UserGroupModal = ({
     {
       title: '时间',
       dataIndex: 'created_at',
-      render: (text: string, record) => {
-        return (
-          <Box sx={{ color: 'text.secondary' }}>
-            {dayjs(text).fromNow()}加入，
-            {dayjs(record.last_login_time).fromNow()}活跃
-          </Box>
-        );
-      },
+      render: (_: string, record) => <MemberTime member={record} />,
     },
   ];
 
@@ -289,6 +285,7 @@ const UserGroupModal = ({
         dataSource={filteredUserList}
         rowKey='id'
         size='small'
+        height={memberTableHeight(filteredUserList.length, '400px')}
         updateScrollTop={false}
         sx={{
           mt: 2,

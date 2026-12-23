@@ -27,6 +27,7 @@ var ProviderSet = wire.NewSet(
 	NewMCPRepository,
 	NewNavRepository,
 	NewWecomAuthRepo,
+	NewWecomDeptSyncRepo,
 	NewMCPTokenRepo,
 	NewMCPAuditRepo,
 	NewDocumentFeedbackRepository,

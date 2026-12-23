@@ -94,6 +94,9 @@ type AuthGroupListItem struct {
 	SyncID     string            `json:"sync_id"`
 	SourceType consts.SourceType `json:"source_type"`
 	CreatedAt  time.Time         `json:"created_at"`
+	// Disabled: a synced group whose department is gone, or whose
+	// synchronization is off: it has no members, its grants let nobody in
+	Disabled bool `json:"disabled"`
 }
 
 type AuthGroupListResp struct {

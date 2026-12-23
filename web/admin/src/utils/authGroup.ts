@@ -27,6 +27,13 @@ export const BOT_MEMBER_WARNING =
 export const isBotMember = (m: { source_type?: string }) =>
   !!m.source_type && m.source_type in BOT_SOURCE_TYPES;
 
+/**
+ * height of a member table: a fixed one lets the Table render only the rows
+ * in view, which it does from 100 rows on
+ */
+export const memberTableHeight = (rows: number, height: string) =>
+  rows > 100 ? height : undefined;
+
 /** people and bots, each in the order given */
 export function splitMembers<T extends { source_type?: string }>(list: T[]) {
   const people: T[] = [];

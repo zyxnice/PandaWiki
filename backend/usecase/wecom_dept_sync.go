@@ -125,6 +125,7 @@ type WecomDeptSyncUsecase struct {
 	now         func() time.Time
 	sleep       func(ctx context.Context, d time.Duration) error
 	statusEvery time.Duration
+	lockRenew   time.Duration
 	// background: rounds and index updates started by a request (tests wait
 	// for them)
 	background sync.WaitGroup
@@ -155,6 +156,7 @@ func newWecomDeptSyncUsecase(repo *pg.WecomDeptSyncRepo, cache *cache.Cache, wec
 		now:         time.Now,
 		sleep:       sleepCtx,
 		statusEvery: deptSyncStatusEvery,
+		lockRenew:   deptSyncLockRenew,
 		logins:      map[string]deptSyncLogin{},
 	}
 	wecom.onKBLogin = u.onLogin
@@ -338,12 +340,12 @@ func (u *WecomDeptSyncUsecase) holdLock(ctx context.Context, runID string) (held
 	go func() {
 		defer close(done)
 		renewed := time.Now()
-		for sleepCtx(held, deptSyncLockRenew) == nil {
+		for sleepCtx(held, u.lockRenew) == nil {
 			ok, err := u.cache.RunScript(held, deptSyncRenewLock, deptSyncLockKey, runID, deptSyncLockTTL.Milliseconds()).Bool()
 			switch {
 			case err == nil && ok:
 				renewed = time.Now()
-			case err == nil || time.Since(renewed) > deptSyncLockTTL-deptSyncLockRenew:
+			case err == nil || time.Since(renewed) > deptSyncLockTTL-u.lockRenew:
 				u.logger.Error("wecom department sync lost its lock", log.Error(err))
 				cancel()
 			}

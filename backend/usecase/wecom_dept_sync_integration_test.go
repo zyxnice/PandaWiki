@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -742,6 +743,115 @@ func TestIntegrationWecomDeptSyncInterrupted(t *testing.T) {
 	})
 	e.wantStatus("on again", e.enable(e.kb), domain.WecomDeptSyncStatusSuccess, "")
 	e.wantOutline("on again", "1<0:示例公司[boss] 2<1:研发[dev1 dev2] 3<2:后端[]! 4<1:市场[dev0 mkt0 mkt1 mkt2]")
+}
+
+// A round that stops between any two transactions never leaves somebody in a
+// department (or below one) they neither were in nor are to be in, and the
+// next round completes it.
+func TestIntegrationWecomDeptSyncStopsBetweenWrites(t *testing.T) {
+	e := newDeptSyncEnv(t)
+	m := meterSQL(t, e.db.DB)
+	e.enable(e.kb)
+	// the departments of everybody, with those above
+	in := func() map[string]map[int64]bool {
+		groups := e.groups(e.kb)
+		byID := lo.MapEntries(groups, func(_ int64, g pgrepo.WecomSyncedGroup) (uint, pgrepo.WecomSyncedGroup) { return g.ID, g })
+		out := map[string]map[int64]bool{}
+		for u, i := range e.identities(e.kb) {
+			out[u] = map[int64]bool{}
+			for _, g := range groups {
+				if !slices.Contains(g.AuthIDs, int64(i.ID)) {
+					continue
+				}
+				for ok := true; ok; g, ok = byID[g.ParentID] {
+					out[u][g.DepartmentID] = true
+				}
+			}
+		}
+		return out
+	}
+	// 后端 moves from 研发 to 市场; at the same time one leaves it for 研发
+	// and one joins it from 市场
+	reorganize := func(back bool) {
+		e.corp.Update(func(c *wecomtest.Corp) {
+			c.Departments[3] = wecomtest.Department{Name: "后端", Parent: lo.Ternary[int64](back, 2, 4), Order: 10}
+			c.Members["be1"].Departments = []int64{lo.Ternary[int64](back, 3, 2)}
+			c.Members["mkt1"].Departments = []int64{lo.Ternary[int64](back, 4, 3)}
+			c.Members["dev1"].Departments = []int64{lo.Ternary[int64](back, 2, 4)}
+		})
+	}
+	before := in()
+	reorganize(false)
+	e.sync("")
+	after := in()
+	reorganize(true)
+	e.sync("")
+	stopped := 0
+	for n := 1; ; n++ {
+		reorganize(false)
+		m.take()
+		m.mu.Lock()
+		m.refuseAfter = n
+		m.mu.Unlock()
+		e.tick()
+		deptSyncMust(t, e.u.start(e.ctx, e.kb, ""))
+		e.u.background.Wait()
+		m.mu.Lock()
+		m.refuseAfter = 0
+		m.mu.Unlock()
+		for u, departments := range in() {
+			for d := range departments {
+				if !before[u][d] && !after[u][d] {
+					t.Errorf("stopped after %d transactions: %s has department %d", n, u, d)
+				}
+			}
+		}
+		s := e.status(e.kb)
+		if s.Status == domain.WecomDeptSyncStatusSuccess {
+			break
+		}
+		if s.Status != domain.WecomDeptSyncStatusFailed || s.Message == "" {
+			t.Errorf("stopped after %d transactions: %+v", n, s)
+		}
+		stopped++
+		e.sync("")
+		if got := in(); !reflect.DeepEqual(got, after) {
+			t.Fatalf("stopped after %d transactions, the next round: %v\nwant %v", n, got, after)
+		}
+		reorganize(true)
+		e.sync("")
+	}
+	if stopped < 2 {
+		t.Errorf("stopped %d times only", stopped)
+	}
+}
+
+// A process that lost the lock (Redis restarted, the process was paused)
+// gives its round up.
+func TestIntegrationWecomDeptSyncLosesLock(t *testing.T) {
+	e := newDeptSyncEnv(t)
+	e.enable(e.kb)
+	e.u.lockRenew = 5 * time.Millisecond
+	e.corp.Update(func(c *wecomtest.Corp) {
+		c.Members["dev0"].Departments = []int64{4}
+		var once sync.Once
+		c.Before = func(path string, _ url.Values) {
+			if path == "/cgi-bin/user/get" {
+				once.Do(func() {
+					_ = e.mr.Set("pandawiki:"+deptSyncLockKey, "another")
+					time.Sleep(200 * time.Millisecond)
+				})
+			}
+		}
+	})
+	s := e.sync("")
+	if s.Status != domain.WecomDeptSyncStatusFailed {
+		t.Errorf("%+v", s)
+	}
+	e.wantOutline("lock lost", deptSyncStart)
+	if v, _ := e.mr.Get("pandawiki:" + deptSyncLockKey); v != "another" {
+		t.Errorf("the lock of the other process is gone: %q", v)
+	}
 }
 
 // Grants stay when a department goes, and the retrieval index is updated in

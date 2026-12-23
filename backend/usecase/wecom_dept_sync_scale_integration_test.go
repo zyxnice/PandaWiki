@@ -5,6 +5,7 @@ package usecase
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,8 @@ type sqlCounts struct {
 	mu         sync.Mutex
 	txs        int
 	longest    time.Duration
+	// refuseAfter: no transaction starts after this many (0: no limit)
+	refuseAfter int
 }
 
 func meterSQL(t *testing.T, db *gorm.DB) *sqlCounts {
@@ -75,6 +78,12 @@ type meteredDB struct {
 func (p *meteredDB) GetDBConn() (*sql.DB, error) { return p.db, nil }
 
 func (p *meteredDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+	p.m.mu.Lock()
+	refuse := p.m.refuseAfter > 0 && p.m.txs >= p.m.refuseAfter
+	p.m.mu.Unlock()
+	if refuse {
+		return nil, errors.New("database gone")
+	}
 	start := time.Now()
 	tx, err := p.db.BeginTx(ctx, opts)
 	if err != nil {

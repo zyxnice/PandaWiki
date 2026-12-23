@@ -108,7 +108,7 @@ func (c *deptSyncCorp) wanted(logins map[string]deptSyncLogin) map[int64][]strin
 	}
 	for _, m := range c.dir.Members {
 		l, signedIn := logins[m.UserID]
-		if since, inactive := c.inactive[m.UserID]; inactive && !(signedIn && l.at.After(since)) {
+		if since, inactive := c.inactive[m.UserID]; inactive && (!signedIn || !l.at.After(since)) {
 			continue
 		}
 		if signedIn && l.at.After(c.dir.FetchedAt) {

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/utils"
 )
 
 // The page views of a document are shown on its page once they are turned
@@ -26,6 +27,10 @@ func TestIntegrationNodePageViews(t *testing.T) {
 	for _, kb := range []string{env.k0.ID, env.k0.ID, env.k1.ID} {
 		env.must(env.db.Create(&domain.StatPage{KBID: kb, NodeID: doc, SessionID: uuid.NewString(), Scene: domain.StatPageSceneNodeDetail, CreatedAt: time.Now()}).Error)
 	}
+	// yesterday's visits are already in node_stats
+	now := utils.Now()
+	yesterday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Add(-time.Minute)
+	env.must(env.db.Create(&domain.StatPage{KBID: env.k0.ID, NodeID: doc, SessionID: uuid.NewString(), Scene: domain.StatPageSceneNodeDetail, CreatedAt: yesterday}).Error)
 	views := func() int64 {
 		t.Helper()
 		rec := env.do(http.MethodGet, "/share/v1/node/detail?id="+doc, env.k0.ID, "", "")

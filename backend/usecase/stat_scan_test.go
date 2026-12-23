@@ -60,7 +60,7 @@ func TestStatShareSlots(t *testing.T) {
 	old := statScanWait
 	t.Cleanup(func() { statScanWait = old })
 	var share statShare[int]
-	slots := make(chan struct{}, 2)
+	slots := newStatScans().slots // 2: the pool has 10 connections for everything
 	var running, most atomic.Int32
 	scan := func(context.Context) (int, error) {
 		n := running.Add(1)

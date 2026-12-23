@@ -59,6 +59,7 @@ export async function bundlePage(name) {
     loader: {
       '.svg': 'dataurl',
       '.png': 'dataurl',
+      '.otf': 'dataurl',
       '.woff': 'empty',
       '.woff2': 'empty',
       '.ttf': 'empty',

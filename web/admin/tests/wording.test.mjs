@@ -28,10 +28,10 @@ test(
     const text = history.replace(/\s+/g, ' ');
     // the selected version, then the list
     assert.match(text, /由 甲 发布于 2026-01-02 10:09:30/);
-    assert.match(text, /版本号：2026-01-02 10:05:00 · 改了天数/);
+    assert.match(text, /版本号：2026-01-02 10:05:00 · 版本描述：改了天数/);
     assert.match(
       text,
-      /版本号 ?2026-01-02 10:05:00 最新发布 改了天数 甲 发布于 2026-01-02 10:09:30/,
+      /版本号 ?2026-01-02 10:05:00 最新 版本描述 ?改了天数 甲 发布于 2026-01-02 10:09:30/,
     );
     // one without a version number does not show its time as one
     assert.match(text, /未记录版本号 甲 发布于 2026-01-02 10:01:00/);
@@ -39,6 +39,44 @@ test(
     for (const [, before] of text.matchAll(/(.{4})2026-01-02 10:/g)) {
       assert.match(before, /版本号|发布于/);
     }
+  },
+);
+
+test(
+  'release history: published with what the window fills in, one publish time is left',
+  { skip },
+  async () => {
+    const { published } = await run();
+    const { tag, message } = published;
+    // the description says "published" with the time the window was opened
+    assert.match(tag, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+    assert.match(message, /^\d{4} 年 .* 秒发布$/);
+    const text = published.text.replace(/\s+/g, ' ');
+    assert.ok(!text.includes(message), text);
+    assert.ok(!text.includes('秒发布'), text);
+    // the version, then the list; the other versions keep their description
+    const time = '(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)';
+    const [, at] = text.match(
+      new RegExp(`由 甲 发布于 ${time} 版本号：${tag} 不对比`),
+    );
+    assert.notEqual(at, tag);
+    assert.match(
+      text,
+      new RegExp(`版本号 ?${tag} 最新 甲 发布于 ${at} 版本号 ?2026-01-02`),
+    );
+    assert.match(text, /版本描述 ?改了天数/);
+  },
+);
+
+test(
+  'release history: a default version number is not cut off in the list',
+  { skip },
+  async () => {
+    const { room } = await run();
+    assert.match(room[0][0], /2026-04-04 04:04:04/);
+    assert.equal(room.length, 3);
+    // a scroll bar takes 17 pixels on Windows once there are many versions
+    for (const [text, left] of room) assert.ok(left >= 17, `${text}: ${left}`);
   },
 );
 
@@ -70,6 +108,8 @@ test(
   async () => {
     const { permission } = await run();
     const note = '前台搜索只在可被问答的内容里找';
+    // backend ChatUsecase.Search leaves out what they may not open
+    const also = '并且他们还要能访问这篇文档';
     for (const [id, shown] of Object.entries({
       open: false,
       closed: true,
@@ -81,6 +121,7 @@ test(
         `${id}: permissions shown`,
       );
       assert.equal(permission[id].includes(note), shown, id);
+      assert.equal(permission[id].includes(also), shown, id);
     }
   },
 );

@@ -1,7 +1,9 @@
 // Page for tests/wording.test.mjs: parts of the console that explain
 // themselves, drawn with the answers of a mock backend (XMLHttpRequest).
+import gilroy from '@/assets/fonts/gilroy-regular.otf';
 import DocPropertiesModal from '@/pages/document/component/DocPropertiesModal';
 import History from '@/pages/document/editor/history';
+import VersionPublish from '@/pages/release/components/VersionPublish';
 import CardAI from '@/pages/setting/component/CardAI';
 import { DomainNodeListItemResp } from '@/request/types';
 import store from '@/store';
@@ -44,6 +46,8 @@ const releases = [
   release('v2', '2026-01-02 10:05:00', '改了天数', local(9, 30)),
   release('v1', '', '', local(1, 0)),
 ];
+/** what the publish window sent */
+let published: { tag: string; message: string } | undefined;
 
 // permissions of the documents and folders by id
 const perms = (answerable: string) => ({
@@ -75,6 +79,14 @@ const answer = (path: string, query: URLSearchParams): unknown => {
         id: query.get('id'),
         ...(permissions[query.get('id')!] as object),
       };
+    case '/api/v1/node/list/group/nav':
+      return [
+        {
+          nav_id: 'nav',
+          nav_name: '制度',
+          list: [{ id: 'doc', name: '请假流程', type: 2, status: 1 }],
+        },
+      ];
     case '/api/pro/v1/prompt':
       return {
         content: '你是助手',
@@ -104,7 +116,10 @@ class MockXHR extends EventTarget {
     return 'content-type: application/json';
   }
   abort() {}
-  send() {
+  send(body?: string) {
+    if (this.url.pathname === '/api/v1/knowledge_base/release') {
+      published = JSON.parse(body!);
+    }
     const data = answer(this.url.pathname, this.url.searchParams);
     this.response = this.responseText = JSON.stringify({ success: true, data });
     this.status = 200;
@@ -115,7 +130,7 @@ class MockXHR extends EventTarget {
 w.XMLHttpRequest = MockXHR;
 
 /** draws page, returns the text of the whole document, and removes it */
-const textOf = async (page: ReactNode, use?: () => Promise<unknown>) => {
+const textOf = async (page: ReactNode, use?: () => unknown) => {
   const el = document.body.appendChild(document.createElement('div'));
   const root = createRoot(el);
   root.render(
@@ -165,8 +180,47 @@ w.wording = (async () => {
     permission[id] = await textOf(properties(id));
   }
   permission.inherits = await textOf(properties('inherits', 'folder'));
+  const historyText = await textOf(history);
+
+  // published with what the window fills in, a while after it was opened
+  await textOf(
+    <VersionPublish open onClose={() => {}} refresh={() => {}} />,
+    async () => {
+      await sleep(1000);
+      [...document.querySelectorAll<HTMLElement>('[role=dialog] button')]
+        .at(-1)!
+        .click();
+      await sleep(300);
+    },
+  );
+  releases.unshift(
+    release('v3', published!.tag, published!.message, new Date().toISOString()),
+  );
+  const publishedText = await textOf(history);
+
+  // how much room is left next to the version numbers of the list, in the font
+  // of the console; a time with its widest digits
+  document.fonts.add(await new FontFace('G', `url(${gilroy})`).load());
+  document.body.style.fontFamily = 'G, sans-serif';
+  releases.unshift(release('v4', '2026-04-04 04:04:04', '', local(1, 0)));
+  const room: [string, number][] = [];
+  await textOf(history, () => {
+    for (const e of document.querySelectorAll<HTMLElement>('*')) {
+      if (getComputedStyle(e).textOverflow !== 'ellipsis') continue;
+      if (!e.innerText.startsWith('版本号')) continue;
+      const text = document.createRange();
+      text.selectNodeContents(e);
+      room.push([
+        e.innerText,
+        e.clientWidth - text.getBoundingClientRect().width,
+      ]);
+    }
+  });
+
   return {
-    history: await textOf(history),
+    history: historyText,
+    published: { ...published, text: publishedText },
+    room,
     prompt: await textOf(<CardAI kb={{ id: 'kb' }} />),
     permission,
   };

@@ -95,7 +95,7 @@ export const ATTACHMENT_WARNING =
 
 /** shown when the answerable setting is not open (backend ChatUsecase.Search) */
 export const SEARCH_NOTE =
-  '前台搜索只在可被问答的内容里找：可被问答是“完全禁止”时谁都搜不到，是“部分开放”时只有选中的用户组能搜到。';
+  '前台搜索只在可被问答的内容里找：可被问答是“完全禁止”时谁都搜不到；是“部分开放”时只有选中的用户组能搜到，并且他们还要能访问这篇文档。';
 
 export const ANSWER_WIDER_WARNING =
   '内容可能出现在答案里：可被问答的范围比可被访问的大，不能访问这篇文档的人提问时，AI 仍可能用它的内容回答（不显示出处）。';

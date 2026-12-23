@@ -26,6 +26,7 @@ import {
   restoreSuccessMessage,
   sameAsDraft,
   sameContentAsDraft,
+  shownReleaseMessage,
 } from '@/utils/releaseHistory';
 import { Ellipsis, message, Modal } from '@ctzhian/ui';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
@@ -363,7 +364,8 @@ const History = () => {
             {selected.release_name
               ? `版本号：${selected.release_name}`
               : '未记录版本号'}
-            {selected.release_message && ` · ${selected.release_message}`}
+            {shownReleaseMessage(selected) &&
+              ` · 版本描述：${shownReleaseMessage(selected)}`}
           </Box>
         </Stack>
         {(version.meta?.summary?.length ?? 0) > 0 && (
@@ -640,7 +642,14 @@ const History = () => {
               onClick={() => setSelectedId(item.id)}
             >
               <Stack direction='row' alignItems='center' gap={1}>
-                <Ellipsis sx={{ color: 'text.primary', flex: 1, width: 0 }}>
+                <Ellipsis
+                  sx={{
+                    color: 'text.primary',
+                    fontSize: 14,
+                    flex: 1,
+                    width: 0,
+                  }}
+                >
                   <Box
                     component='span'
                     sx={{ mr: 0.5, fontSize: 12, color: 'text.tertiary' }}
@@ -662,13 +671,16 @@ const History = () => {
                       lineHeight: '18px',
                     }}
                   >
-                    最新发布
+                    最新
                   </Box>
                 )}
               </Stack>
-              {item.release_message && (
+              {shownReleaseMessage(item) && (
                 <Ellipsis sx={{ fontSize: 13, color: 'text.tertiary' }}>
-                  {item.release_message}
+                  <Box component='span' sx={{ mr: 0.5, fontSize: 12 }}>
+                    版本描述
+                  </Box>
+                  {shownReleaseMessage(item)}
                 </Ellipsis>
               )}
               <Stack

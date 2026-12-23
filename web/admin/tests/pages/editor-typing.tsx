@@ -1,0 +1,507 @@
+// Page for tests/editor-typing.test.mjs: the document editor (layout and edit
+// page, as routed in src/router.tsx) with the server replaced
+// (editor-fallback-setup.ts). Real keys are pressed (tests/chrome.mjs) while
+// the preview of a long document is worked out and while saves are on their
+// way.
+import { docs, requests, server } from './editor-fallback-setup';
+import DocEditor, { WrapContext } from '@/pages/document/editor';
+import Edit from '@/pages/document/editor/edit';
+import store from '@/store';
+import { setKbId, setUser } from '@/store/slices/config';
+import { theme } from '@/themes';
+import { ThemeProvider } from '@ctzhian/ui';
+import { createRoot } from 'react-dom/client';
+import { Provider } from 'react-redux';
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useNavigate,
+  useOutletContext,
+} from 'react-router-dom';
+
+const win = window as unknown as typeof window & {
+  toChrome: (payload: string) => void;
+  fromChrome?: () => void;
+  switchTo: (id: string) => void;
+  editorTyping: Promise<unknown>;
+  cases: string;
+};
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const until = async <T,>(what: string, find: () => T): Promise<T> => {
+  for (const end = Date.now() + 15000; Date.now() < end; await sleep(20)) {
+    const found = find();
+    if (found) return found;
+  }
+  throw new Error(`waited for ${what}`);
+};
+
+store.dispatch(setUser({ id: 'u1', account: 'tester' } as never));
+store.dispatch(setKbId('kb1'));
+
+// the preview of one this long takes much longer than the next key
+const LONG = Array.from(
+  { length: 200 },
+  (_, i) =>
+    `## 第 ${i} 节\n\n一段 **说明** 文字，见 [链接](/n/${i}) 和 \`代码 ${i}\`。\n\n- 第一点\n- 第二点 *强调*\n\n| 列 | 值 |\n| --- | --- |\n| ${i} | 内容 |\n`,
+).join('\n');
+const SUMMARY = '原来的摘要';
+const add = (id: string, content: string, content_type: 'md' | 'html') => {
+  docs[id] = {
+    id,
+    name: `name ${id}`,
+    content,
+    meta: { content_type, emoji: '📄', summary: SUMMARY } as never,
+  };
+};
+add('long', LONG, 'md');
+add('md', '# md\n', 'md');
+add('html', '<p>rich</p>', 'html');
+add('other', '# other\n', 'md');
+
+// switches documents the way the catalog does: through the leave check
+const Switcher = () => {
+  const { requestLeave } = useOutletContext<WrapContext>();
+  const navigate = useNavigate();
+  win.switchTo = id => requestLeave(() => navigate(`/doc/editor/${id}`));
+  return null;
+};
+
+/** opens a document, runs what is to be done with it, and closes the page */
+const open = async <T,>(id: string, run: () => Promise<T>) => {
+  const el = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(el);
+  root.render(
+    <Provider store={store}>
+      <ThemeProvider theme={theme} defaultMode='light' storageManager={null}>
+        <MemoryRouter initialEntries={[`/doc/editor/${id}`]}>
+          <Routes>
+            <Route path='/doc/editor' element={<DocEditor />}>
+              <Route
+                path=':id'
+                element={
+                  <>
+                    <Switcher />
+                    <Edit />
+                  </>
+                }
+              />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
+    </Provider>,
+  );
+  try {
+    await until('the editor', () => document.querySelector('.ProseMirror'));
+    await sleep(500);
+    requests.length = 0;
+    return await run();
+  } finally {
+    server.latency = () => 5;
+    server.answer = () => undefined;
+    root.unmount();
+    el.remove();
+    await sleep(100);
+  }
+};
+
+type Ace = {
+  getValue(): string;
+  focus(): void;
+  navigateFileEnd(): void;
+  gotoLine(row: number, column: number): void;
+  getCursorPosition(): { row: number; column: number };
+};
+const ace = () =>
+  document.querySelector<HTMLElement & { env: { editor: Ace } }>('.ace_editor')
+    ?.env.editor;
+const rich = () =>
+  document.querySelector<
+    HTMLElement & {
+      editor: { commands: { focus: (at: 'end') => void } };
+    }
+  >('.ProseMirror')!;
+const body = () => ace()?.getValue() ?? rich()?.innerText;
+/** goes on at the end of the text */
+const toEnd = async () => {
+  ace()?.focus();
+  ace()?.navigateFileEnd();
+  if (!ace()) rich().editor.commands.focus('end');
+  await sleep(50);
+};
+const title = () =>
+  document.querySelector<HTMLInputElement>('.MuiTextField-root input')!;
+const summary = () =>
+  document.querySelector<HTMLTextAreaElement>(
+    'textarea[placeholder="暂无摘要，可在此处输入摘要"]',
+  )!;
+const focusEnd = (field: HTMLInputElement | HTMLTextAreaElement) => {
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
+};
+const byText = (selector: string, text: string) =>
+  [...document.querySelectorAll<HTMLElement>(selector)].find(
+    e => e.textContent?.trim() === text,
+  );
+const press = async (what: string, find: () => HTMLElement | undefined) => {
+  (await until(what, find))!.click();
+  await sleep(300);
+};
+/** an entry of one of the menus in the header */
+const menu = async (button: '更多' | '保存', text: string) => {
+  await press(button, () =>
+    button === '更多'
+      ? (byText('button', '导出')?.previousElementSibling as HTMLElement)
+      : byText('button', button),
+  );
+  await press(text, () => byText('.cascader-item', text));
+};
+const saves = () =>
+  requests.filter(
+    r => r.method === 'PUT' && r.url === '/api/v1/node/detail' && r.body,
+  );
+const contents = () => saves().flatMap(r => r.body!.content ?? []);
+
+type Command = [method: string, params: Record<string, unknown>];
+/** sends the commands however busy the page is, one every so many ms */
+const chrome = (send: Command[], every = 40) =>
+  new Promise<void>(done => {
+    win.fromChrome = done;
+    win.toChrome(JSON.stringify({ every, send }));
+  });
+const MOD = /Mac/.test(navigator.platform) ? 4 : 2; // command or control
+const key = (key: string, modifiers = 0): Command[] => {
+  const event = {
+    key,
+    modifiers,
+    windowsVirtualKeyCode:
+      key === 'Backspace' ? 8 : key.toUpperCase().charCodeAt(0),
+  };
+  const text = key.length === 1 && !modifiers ? key : undefined;
+  return [
+    ['Input.dispatchKeyEvent', { type: 'keyDown', text, ...event }],
+    ['Input.dispatchKeyEvent', { type: 'keyUp', ...event }],
+  ];
+};
+/** about 12 characters a second */
+const type = (text: string) => chrome([...text].flatMap(c => key(c)));
+/** as an input method does: the letters first, then the characters */
+const compose = (letters: string, text: string): Command[] => [
+  ...[...letters].map((_, i): Command => {
+    const text = letters.slice(0, i + 1);
+    return [
+      'Input.imeSetComposition',
+      { text, selectionStart: text.length, selectionEnd: text.length },
+    ];
+  }),
+  ['Input.insertText', { text }],
+];
+const setHidden = (hidden: boolean) => {
+  Object.defineProperty(document, 'hidden', {
+    configurable: true,
+    get: () => hidden,
+  });
+  document.dispatchEvent(new Event('visibilitychange'));
+};
+
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz'.repeat(2);
+const SLOW = 700;
+const slowSaves = () => (server.latency = r => (r.method === 'PUT' ? SLOW : 5));
+const pickIcon = async () => {
+  await press('the icon', () => byText('button', '📄'));
+  const icon = await until('the icons', () =>
+    document
+      .querySelector('em-emoji-picker')
+      ?.shadowRoot?.querySelector<HTMLElement>('.category button'),
+  );
+  icon!.click();
+  await sleep(50);
+};
+
+/** what the fields show after more was typed while a save was running */
+const typeDuring = (id: string, save: () => Promise<unknown>) =>
+  open(id, async () => {
+    await toEnd();
+    await type('one');
+    await sleep(400); // the preview
+    slowSaves();
+    await save();
+    const running = saves().length > 0;
+    await toEnd();
+    await type('two');
+    focusEnd(title());
+    await type('T');
+    await sleep(SLOW * 2 + 700);
+    return {
+      running,
+      body: body().trim(),
+      title: title().value,
+      summary: summary().value,
+      header: !!byText('span', title().value),
+    };
+  });
+
+/** the ways a save starts */
+const SAVES: Record<string, (id: string) => Promise<unknown>> = {
+  icon: pickIcon,
+  summary: async () => {
+    focusEnd(summary());
+    await type('sum');
+    await until('the save', () => saves().length);
+    await type('marytypedon');
+  },
+  title: async () => {
+    focusEnd(title());
+    await type('t');
+    await until('the save', () => saves().length);
+    await type('u');
+  },
+  button: () => chrome(key('s', MOD)),
+  leavingTheTab: async () => {
+    setHidden(true);
+    setHidden(false);
+  },
+  publish: async id => {
+    server.answer = r =>
+      r.url === '/api/v1/node/list/group/nav'
+        ? {
+            success: true,
+            data: [{ nav_id: 'n', list: [{ id, name: id, type: 2 }] }],
+          }
+        : undefined;
+    await menu('保存', '保存并发布');
+    await type('mid'); // while it is saved first
+    await until('the list', () =>
+      document.querySelector('[role=dialog] input[type=checkbox]'),
+    );
+    await press('确认', () => byText('[role=dialog] button', '确认'));
+    await until('published', () =>
+      requests.some(r => r.url.endsWith('/release')),
+    );
+    await until('closed', () => !document.querySelector('[role=dialog]'));
+  },
+};
+
+const cases: Record<string, () => Promise<unknown>> = {
+  typing: () =>
+    open('long', async () => {
+      await toEnd();
+      const before = rich().innerText;
+      let previewed = 0;
+      const watch = new MutationObserver(() => {
+        if (rich().innerText !== before) previewed++;
+      });
+      watch.observe(rich(), {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+      await type(LETTERS);
+      const whileTyping = previewed;
+      await chrome(key('s', MOD));
+      await until('the save', () => contents().length);
+      await until('the preview', () =>
+        rich().innerText.trim().endsWith(body().slice(-9)),
+      );
+      watch.disconnect();
+      return {
+        added: body().slice(LONG.length),
+        saved: contents().map(c => String(c).slice(LONG.length)),
+        whileTyping,
+        counted: /(\d+) 字/.exec(document.body.innerText)?.[1],
+      };
+    }),
+  // words written with an input method in the middle of a long document
+  composing: () =>
+    open('long', async () => {
+      ace()!.focus();
+      ace()!.gotoLine(1, 3);
+      const words: [string, string][] = [
+        ['nihao', '你好'],
+        ['shijie', '世界'],
+        ['yigezi', '一个字'],
+        ['dou', '都'],
+        ['buneng', '不能'],
+        ['diu', '丢'],
+      ];
+      // without a break, and with one after which the preview is worked out
+      // while the next word is composed
+      for (const pause of [0, 6])
+        await chrome(
+          words.flatMap(([letters, text], i) => [
+            ...compose(letters, text),
+            ...(i % 2 ? key('x') : []),
+            ...Array<Command>(pause).fill([
+              'Runtime.evaluate',
+              { expression: '0' },
+            ]),
+          ]),
+          60,
+        );
+      const typed = body().split('\n')[0];
+      // given up: the letters are not kept
+      await chrome([
+        ...compose('zi', '').slice(0, 2),
+        [
+          'Input.imeSetComposition',
+          { text: '', selectionStart: 0, selectionEnd: 0 },
+        ],
+        ...key('y'),
+      ]);
+      await sleep(3000);
+      return {
+        typed,
+        line: body().split('\n')[0],
+        rest:
+          body().split('\n').slice(1).join('\n') ===
+          LONG.split('\n').slice(1).join('\n'),
+        cursor: ace()!.getCursorPosition(),
+      };
+    }),
+  undo: () =>
+    open('long', async () => {
+      const row = 100;
+      ace()!.focus();
+      ace()!.gotoLine(row + 1, 0);
+      const column = ace()!.getCursorPosition().column;
+      await type('one two three');
+      const typed = body();
+      const cursor = ace()!.getCursorPosition();
+      const again = async (letter: string, modifiers: number, to: string) => {
+        for (let i = 0; i < 20 && body() !== to; i++)
+          await chrome(key(letter, modifiers));
+        return body() === to;
+      };
+      const undone = await again('z', MOD, LONG);
+      const redone = await again('z', MOD | 8, typed);
+      const back = ace()!.getCursorPosition();
+      await sleep(3000);
+      const kept = body() === typed;
+      // everything replaced: nothing of the old text comes back
+      await chrome([...key('a', MOD), ...key('Backspace')]);
+      const empty = body();
+      await type('new');
+      await sleep(1500);
+      return {
+        moved: cursor.column - column,
+        stays: [cursor.row === row, back.column === cursor.column],
+        undone,
+        redone,
+        kept,
+        empty,
+        replaced: body(),
+      };
+    }),
+  ...Object.fromEntries(
+    ['md', 'html'].flatMap(id =>
+      Object.entries(SAVES).map(([how, save]) => [
+        `${how} ${id}`,
+        () => typeDuring(id, () => save(id)),
+      ]),
+    ),
+  ),
+  // a save comes back while a dialog is filled in
+  dialogs: () =>
+    open('md', async () => {
+      const start = async () => {
+        await toEnd();
+        await type('x');
+        slowSaves();
+        await chrome(key('s', MOD));
+      };
+      const field = () =>
+        document.querySelector<HTMLInputElement>(
+          '[role=dialog] input[name=name], [role=dialog] textarea:not([readonly])',
+        )!;
+      await start();
+      await menu('更多', '重命名');
+      focusEnd(await until('the name', field));
+      await type('new');
+      await sleep(SLOW);
+      const name = field().value;
+      await press('取消', () => byText('[role=dialog] button', '取消'));
+      await start();
+      await press('文档摘要', () => byText('.MuiStack-root', '文档摘要'));
+      focusEnd(await until('the summary', field));
+      await type('new');
+      await sleep(SLOW);
+      return { name, summary: field().value };
+    }),
+  // another document is opened while the icon is being saved
+  switching: () =>
+    open('md', async () => {
+      slowSaves();
+      await pickIcon();
+      win.switchTo('other');
+      await until('the other one', () => body()?.startsWith('# other'));
+      await toEnd();
+      await type('mine');
+      await sleep(SLOW * 2);
+      await chrome(key('s', MOD));
+      return {
+        body: body(),
+        title: title().value,
+        saved: saves().map(r => [r.body!.id, r.body!.name, r.body!.content]),
+      };
+    }),
+  // written by somebody else meanwhile
+  elsewhere: () =>
+    open('md', async () => {
+      const old = docs.md.content;
+      await toEnd();
+      await type('mine');
+      docs.md.content = '# theirs\n';
+      const told = () =>
+        document.body.innerText.includes('这篇文档已在其他地方更新');
+      server.latency = r => (r.method === 'PUT' ? 5 : 100);
+      // not saved yet: their text does not replace it
+      server.answer = r =>
+        r.method === 'PUT'
+          ? {
+              success: false,
+              code: 40009,
+              data: {
+                current_version: 'theirs',
+                editor_id: 'u2',
+                editor_account: 'somebody',
+                updated_at: '',
+              },
+            }
+          : undefined;
+      setHidden(true);
+      await sleep(200);
+      setHidden(false);
+      await sleep(500);
+      const refused = {
+        body: body(),
+        told: told(),
+        asked: document.body.innerText.includes('你的修改尚未保存'),
+      };
+      server.answer = () => undefined;
+      await press('用我的内容覆盖', () =>
+        byText('[role=dialog] button', '用我的内容覆盖'),
+      );
+      await sleep(300);
+      const saved = contents().at(-1);
+      // nothing unsaved: their text is shown, and said so
+      setHidden(true);
+      setHidden(false);
+      await until('the latest', () => body()?.startsWith('# theirs'));
+      const latest = { body: body(), told: told() };
+      await toEnd();
+      await type('more');
+      await sleep(500);
+      docs.md.content = old;
+      return { refused, saved, latest, goesOn: body() };
+    }),
+};
+
+win.editorTyping = (async () => {
+  const errors: string[] = [];
+  window.addEventListener('error', e => errors.push(e.message));
+  const out: Record<string, unknown> = {};
+  for (const [name, run] of Object.entries(cases))
+    if (new RegExp(win.cases).test(name)) out[name] = await run();
+  return { ...out, errors };
+})();

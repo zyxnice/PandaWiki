@@ -145,8 +145,10 @@ const DocAddByCustomText = ({
     } else {
       setValue('content_type', type === 1 ? '' : 'html');
     }
+    // not on every change of data: in the editor that is a save coming back,
+    // which must not undo what was typed here
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, type, open]);
+  }, [data?.id, type, open]);
 
   return (
     <Modal

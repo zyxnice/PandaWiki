@@ -25,6 +25,10 @@ type Authority interface {
 	// dataset that is still published; documents missing from the map are
 	// not (deleted, superseded, or never published) and must not be shown.
 	DocACLs(ctx context.Context, datasetID string, docIDs []string) (map[string]DocACL, error)
+	// ListableDocs returns which of the documents the document search may
+	// list for a member of groups: in the knowledge base's current release,
+	// and both answerable and visitable (their page can be opened).
+	ListableDocs(ctx context.Context, datasetID string, docIDs []string, groups []int) (map[string]bool, error)
 }
 
 // DatasetRecord is one knowledge base's index. Model and Dim are fixed by the

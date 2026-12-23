@@ -233,7 +233,17 @@ type NodeContentChunk struct {
 	Seq     uint   `json:"seq"`
 	Name    string `json:"name"`
 	Content string `json:"content"`
+
+	// Match: SearchMatchDirect or SearchMatchRelated, set by the document
+	// search when the retrieval service can tell
+	Match string `json:"-"`
 }
+
+// How a document found by the document search matches the search text.
+const (
+	SearchMatchDirect  = "direct"  // its title or text contains (most of) it
+	SearchMatchRelated = "related" // it is only similar
+)
 
 type RankedNodeChunks struct {
 	NodeID        string
@@ -249,6 +259,8 @@ type RankedNodeChunks struct {
 	// document, so its id, title and link stay out of the prompt and it is
 	// not cited.
 	HideSource bool
+	// Match: see NodeContentChunk.Match (that of the document's first chunk)
+	Match string
 }
 
 func (n *RankedNodeChunks) GetURL(baseURL string) string {
@@ -268,6 +280,10 @@ type NodeContentChunkSSE struct {
 	Summary       string   `json:"summary"`
 	Emoji         string   `json:"emoji"`
 	NodePathNames []string `json:"node_path_names"`
+	// Match, in the results of the document search: "direct" = the title or
+	// the text contains (most of) the search text, "related" = only similar.
+	// Left out when the retrieval service (RAG_PROVIDER=ct) cannot tell.
+	Match string `json:"match,omitempty" enums:"direct,related"`
 }
 
 type RecommendNodeListResp struct {

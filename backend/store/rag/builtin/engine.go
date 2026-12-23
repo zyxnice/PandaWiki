@@ -361,6 +361,10 @@ type SearchRequest struct {
 	Threshold float64
 	// MaxPerDoc limits chunks per document; 0 means no limit.
 	MaxPerDoc int
+	// DocSearch is the document search of the front end: documents the
+	// searcher may open, each once, direct matches first (docsearch.go).
+	// Off for answers.
+	DocSearch bool
 }
 
 type Result struct {
@@ -371,12 +375,17 @@ type Result struct {
 	Content string
 	Cosine  float64
 	Score   float64
+	// Direct: the title or the text matches the search text, not only the
+	// vector. Set with SearchRequest.DocSearch only.
+	Direct bool
 }
 
 type candidate struct {
 	Result
+	byVector bool // in the vector list, not only in the keyword list
 	keyword  float64
 	coverage float64
+	tier     matchTier // with SearchRequest.DocSearch only
 	vecRank  int
 	kwRank   int
 	fused    float64
@@ -392,12 +401,22 @@ func (e *Engine) Search(ctx context.Context, req SearchRequest) (string, []Resul
 	if query == "" {
 		return query, nil, nil
 	}
+	var docs *docQuery
+	if req.DocSearch {
+		if docs = newDocQuery(query); docs == nil {
+			return query, nil, nil
+		}
+	}
 	idx, err := e.index(ctx, req.DatasetID)
 	if err != nil {
 		return query, nil, err
 	}
 
 	qv := e.queryVector(ctx, idx, query)
+	if docs != nil {
+		out, err := e.searchDocs(ctx, req, idx, query, docs, qv)
+		return query, out, err
+	}
 	terms := queryTerms(query)
 
 	// Only the part that scans memory and reads the database holds a slot;
@@ -445,7 +464,16 @@ func (e *Engine) Search(ctx context.Context, req SearchRequest) (string, []Resul
 // returns nothing.
 func (e *Engine) candidates(ctx context.Context, req SearchRequest, idx *datasetIndex, qv *qvec, terms []queryTerm) ([]*candidate, map[string]DocRecord, error) {
 	res := idx.search(qv, terms, req.Access, e.cfg.VectorCandidates, e.cfg.KeywordCandidates)
+	return e.readCandidates(ctx, req, res, e.authority, func(c *candidate, d DocRecord) {
+		full := d.Title + "\n" + c.Path + "\n" + c.Content
+		c.keyword = bm25(full, terms, res.avgLen)
+		c.coverage = coverage(full, terms)
+	})
+}
 
+// readCandidates reads the text and the documents of the hits and scores
+// those the searcher may see. authority is nil when it was asked before.
+func (e *Engine) readCandidates(ctx context.Context, req SearchRequest, res searchResult, authority Authority, score func(*candidate, DocRecord)) ([]*candidate, map[string]DocRecord, error) {
 	byID := map[int64]*candidate{}
 	var ids []int64
 	add := func(h hit) *candidate {
@@ -458,7 +486,7 @@ func (e *Engine) candidates(ctx context.Context, req SearchRequest, idx *dataset
 		return c
 	}
 	for _, h := range res.vector {
-		add(h)
+		add(h).byVector = true
 	}
 	for _, h := range res.keyword {
 		add(h)
@@ -485,8 +513,8 @@ func (e *Engine) candidates(ctx context.Context, req SearchRequest, idx *dataset
 		return nil, nil, fmt.Errorf("read document permissions: %w", err)
 	}
 	var auth map[string]DocACL
-	if e.authority != nil {
-		auth, err = e.authority.DocACLs(ctx, req.DatasetID, keys(docIDs))
+	if authority != nil {
+		auth, err = authority.DocACLs(ctx, req.DatasetID, keys(docIDs))
 		if err != nil {
 			return nil, nil, fmt.Errorf("check documents against the knowledge base: %w", err)
 		}
@@ -502,7 +530,7 @@ func (e *Engine) candidates(ctx context.Context, req SearchRequest, idx *dataset
 		if c == nil || !ok || t.DocID != c.DocID || t.Gen != d.Gen || !d.ACL.visibleTo(req.Access) {
 			continue
 		}
-		if e.authority != nil {
+		if authority != nil {
 			a, live := auth[t.DocID]
 			// the authority knows groups only; tags were checked above
 			if !live || !a.answerableBy(req.Access) {
@@ -510,9 +538,7 @@ func (e *Engine) candidates(ctx context.Context, req SearchRequest, idx *dataset
 			}
 		}
 		c.Path, c.Content = t.Path, t.Content
-		full := d.Title + "\n" + t.Path + "\n" + t.Content
-		c.keyword = bm25(full, terms, res.avgLen)
-		c.coverage = coverage(full, terms)
+		score(c, d)
 		cands = append(cands, c)
 	}
 	return cands, docByID, nil
@@ -672,7 +698,7 @@ func (e *Engine) applyLocal(doc *DocRecord, records []ChunkRecord) {
 		e.dropIndex(doc.DatasetID) // first vectors of the dataset: reload with its dimension
 		return
 	}
-	idx.replaceDoc(doc.ID, doc.ACL, toIndexed(records))
+	idx.replaceDoc(doc.ID, doc.Title, doc.ACL, toIndexed(records))
 }
 
 func toIndexed(records []ChunkRecord) []IndexedChunk {
@@ -840,7 +866,7 @@ func (e *Engine) load(ctx context.Context, id string) (*datasetIndex, int64, err
 		e.pause(ctx)
 	}
 	for docID, chunks := range perDoc {
-		idx.replaceDoc(docID, docs[docID].ACL, chunks)
+		idx.replaceDoc(docID, docs[docID].Title, docs[docID].ACL, chunks)
 		delete(perDoc, docID)
 	}
 	// A document re-published while it was read has documents and chunks
@@ -1070,7 +1096,7 @@ func (e *Engine) applyTo(ctx context.Context, dsID string, idx *datasetIndex, id
 					"dataset_id", dsID, "doc_id", d.ID, "max_chunks", e.cfg.MaxChunks)
 				continue
 			}
-			idx.replaceDoc(d.ID, d.ACL, per[d.ID])
+			idx.replaceDoc(d.ID, d.Title, d.ACL, per[d.ID])
 		}
 		for _, id := range batch {
 			if !present[id] {

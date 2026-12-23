@@ -21,6 +21,11 @@ type QueryRecordsRequest struct {
 	SimilarityThreshold float64
 	HistoryMsgs         []*schema.Message
 	MaxChunksPerDoc     int
+	// DocSearch: for the document search page, not for answers: at most 10
+	// documents the searcher may open, one chunk each, direct matches first
+	// and marked (domain.NodeContentChunk.Match). Providers that cannot
+	// tell ignore it and leave Match empty.
+	DocSearch bool
 }
 
 type UpsertRecordsRequest struct {

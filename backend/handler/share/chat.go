@@ -291,7 +291,7 @@ func (h *ShareChatHandler) FeedBack(c echo.Context) error {
 // ChatSearch searches chat messages in shared knowledge base
 //
 //	@Summary		ChatSearch
-//	@Description	ChatSearch
+//	@Description	Documents matching the text that the visitor may open: at most 10, each once, direct matches first (match), then the similar ones.
 //	@Tags			share_chat_search
 //	@Accept			json
 //	@Produce		json
@@ -335,7 +335,7 @@ func (h *ShareChatHandler) ChatSearch(c echo.Context) error {
 // WidgetSearch
 //
 //	@Summary		WidgetSearch
-//	@Description	WidgetSearch
+//	@Description	ChatSearch for the widget, as the widget's identity.
 //	@Tags			Widget
 //	@Accept			json
 //	@Produce		json

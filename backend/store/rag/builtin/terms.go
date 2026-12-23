@@ -152,6 +152,9 @@ func termSet(texts ...string) map[uint64]struct{} {
 type queryTerm struct {
 	text string
 	hash uint64
+	// wide: the hash of the same word in full-width letters, which count as
+	// a different word in the index (document search only; 0: not looked for)
+	wide uint64
 	idf  float64
 }
 
@@ -180,11 +183,20 @@ func idf(n, df float64) float64 {
 
 // bm25 scores text exactly for the query terms (k1=1.2, b=0.75).
 func bm25(text string, terms []queryTerm, avgLen float64) float64 {
+	return bm25Counts(termCounts(text), terms, avgLen)
+}
+
+// termCounts counts the index terms of a text.
+func termCounts(text string) map[string]int {
 	tf := map[string]int{}
-	all := IndexTerms(text)
-	for _, t := range all {
+	for _, t := range IndexTerms(text) {
 		tf[t]++
 	}
+	return tf
+}
+
+// bm25Counts is bm25 of a text whose terms are counted already.
+func bm25Counts(tf map[string]int, terms []queryTerm, avgLen float64) float64 {
 	// length is counted in distinct terms, like the index's term filters
 	if avgLen <= 0 {
 		avgLen = float64(len(tf))

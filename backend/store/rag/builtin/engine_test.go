@@ -424,6 +424,14 @@ func (a staticAuthority) DocACLs(_ context.Context, _ string, ids []string) (map
 	return out, nil
 }
 
+func (a staticAuthority) ListableDocs(_ context.Context, _ string, ids []string, groups []int) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, id := range ids {
+		out[id] = a.acl.answerableBy(Access{Groups: groups})
+	}
+	return out, nil
+}
+
 // L-f: the authority knows groups but not tags; a tag filter in the request
 // must not hide every document.
 func TestTagsFilterWithAuthority(t *testing.T) {

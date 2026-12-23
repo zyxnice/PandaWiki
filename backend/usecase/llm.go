@@ -624,6 +624,7 @@ type GetRankNodesRequest struct {
 	SimilarityThreshold float64
 	HistoryMessages     []*schema.Message
 	MaxChunksPerDoc     int
+	DocSearch           bool // see rag.QueryRecordsRequest; never for answers
 }
 
 func (u *LLMUsecase) GetRankNodes(ctx context.Context, req GetRankNodesRequest) (string, []*domain.RankedNodeChunks, error) {
@@ -636,6 +637,7 @@ func (u *LLMUsecase) GetRankNodes(ctx context.Context, req GetRankNodesRequest) 
 		SimilarityThreshold: req.SimilarityThreshold,
 		HistoryMsgs:         req.HistoryMessages,
 		MaxChunksPerDoc:     req.MaxChunksPerDoc,
+		DocSearch:           req.DocSearch,
 	})
 	if err != nil {
 		return "", nil, fmt.Errorf("get records from raglite failed: %w", err)
@@ -664,6 +666,7 @@ func (u *LLMUsecase) GetRankNodes(ctx context.Context, req GetRankNodesRequest) 
 						NodePathNames: docNode.PathNames,
 						NodePathIDs:   docNode.PathIDs,
 						Chunks:        []*domain.NodeContentChunk{record},
+						Match:         record.Match,
 					}
 					rankedNodes = append(rankedNodes, rankNodeChunk)
 					rankedNodesMap[record.DocID] = rankNodeChunk

@@ -72,8 +72,70 @@ test(
   async () => {
     const { row, rowSaved, rename, cancelled } = await run();
     checkOnce(row, 'POST', '目录里的文档');
+    assert.equal(row.hint, '没有建成，可以修改后再保存');
     assert.deepEqual(rowSaved, [['new-id', '目录里的文档', false]]);
     checkOnce(rename, 'PUT', '新名字');
     assert.ok(cancelled, 'a cancelled name is not kept');
+  },
+);
+
+test(
+  'row in the tree: without an answer it is not saved again, but said that it may exist',
+  { skip },
+  async () => {
+    const { noAnswer } = await run();
+    const name = '没有回应的文档';
+    for (const [how, r] of Object.entries(noAnswer)) {
+      assert.deepEqual(
+        r.sending,
+        {
+          value: name,
+          readOnly: true,
+          save: false,
+          refresh: false,
+          hint: '',
+          requests: 1,
+        },
+        how,
+      );
+      assert.deepEqual(
+        r.after,
+        {
+          value: name,
+          readOnly: true,
+          save: null,
+          refresh: true,
+          hint: `没有收到服务器的回应，“${name}”可能已经建成。请先刷新列表看一下，确实没有再重新创建。`,
+          requests: 1,
+        },
+        how,
+      );
+      assert.ok(r.told, `${how}: also a message`);
+      assert.equal(r.again, 1, `${how}: not sent again`);
+      assert.equal(r.refreshed, 1, `${how}: the list can be loaded again`);
+    }
+    assert.deepEqual(Object.keys(noAnswer), ['lost', 'gateway', 'timeout']);
+  },
+);
+
+test(
+  'row in the tree: closing the folder or loading the list again does not free the button',
+  { skip },
+  async () => {
+    const { reopened, reloaded, reloadedAfter } = await run();
+    const sending = name => ({
+      value: name,
+      readOnly: true,
+      save: false,
+      refresh: false,
+      hint: '',
+      requests: 1,
+    });
+    assert.equal(reopened.closed, undefined, 'the row was gone');
+    assert.deepEqual(reopened.reopened, sending('慢慢建的文档'));
+    assert.deepEqual(reopened.saved, [['slow-id', '慢慢建的文档', false]]);
+    assert.deepEqual(reloaded, { row: sending('没有回应的目录'), text: true });
+    // once there is no answer, a fresh list replaces the row
+    assert.deepEqual(reloadedAfter, [true, null]);
   },
 );

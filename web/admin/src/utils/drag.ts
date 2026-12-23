@@ -41,6 +41,8 @@ export interface AppContextType {
   data: ITreeItem[];
   scrollToItem?: (itemId: string) => void;
   updateData?: (data: TreeItems<ITreeItem>) => void;
+  /** changes one row of the tree as it is by then (nothing when it is gone) */
+  patchItem?: (id: string, patch: Partial<ITreeItem>) => void;
 }
 
 // 使用正确的类型创建上下文
@@ -71,7 +73,7 @@ export const checkValidateTree = (
 export const updateTree = (
   tree: TreeItems<ITreeItem>,
   id: string,
-  updateData: ITreeItem,
+  updateData: Partial<ITreeItem>,
 ) => {
   // 创建一个 Map 来存储所有节点的引用
   const nodeMap = new Map<string, ITreeItem>();

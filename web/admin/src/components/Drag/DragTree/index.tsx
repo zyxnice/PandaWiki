@@ -8,8 +8,13 @@ import { ItemChangedReason } from '@/components/TreeDragSortable/types';
 import { moveNode } from '@/request/nodeAcl';
 import { runWithWidenConfirm } from '@/utils/widenConfirm';
 import { useAppSelector } from '@/store';
-import { AppContext, DragTreeProps, getSiblingItemIds } from '@/utils/drag';
-import { forwardRef, useImperativeHandle, useRef } from 'react';
+import {
+  AppContext,
+  DragTreeProps,
+  getSiblingItemIds,
+  updateTree,
+} from '@/utils/drag';
+import { forwardRef, useCallback, useImperativeHandle, useRef } from 'react';
 import TreeItem from './TreeItem';
 
 export type DragTreeHandle = {
@@ -40,6 +45,18 @@ const DragTree = forwardRef<DragTreeHandle, DragTreeProps>(
     const { kb_id } = useAppSelector(state => state.config);
     const sortableTreeRef = useRef<SortableTreeHandle>(null);
 
+    // the tree now, for an answer that comes after it was drawn again
+    const dataRef = useRef(data);
+    dataRef.current = data;
+    const patchItem = useCallback(
+      (id: string, patch: Partial<ITreeItem>) => {
+        const temp = [...dataRef.current];
+        updateTree(temp, id, patch);
+        updateData?.(temp);
+      },
+      [updateData],
+    );
+
     // 暴露滚动方法
     useImperativeHandle(ref, () => ({
       scrollToItem: (itemId: string) => {
@@ -54,6 +71,7 @@ const DragTree = forwardRef<DragTreeHandle, DragTreeProps>(
           menu,
           data,
           updateData,
+          patchItem,
           refresh,
           readOnly,
           selected,

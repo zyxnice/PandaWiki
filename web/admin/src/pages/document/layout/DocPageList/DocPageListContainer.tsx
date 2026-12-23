@@ -16,6 +16,7 @@ import { useDocTreeMenu } from './useDocTreeMenu';
 import {
   collectOpenFolderIds,
   findItemInTree,
+  keepSendingRows,
   removeDeep,
   reopenFolders,
 } from './utils';
@@ -156,7 +157,7 @@ const DocPageListContainer = ({
     const next = openIds.size
       ? reopenFolders(collapsedAll, openIds)
       : collapsedAll;
-    setData(next);
+    setData(keepSendingRows(data, next));
     // 切换目录时清空全选数据
     setSelected([]);
     setOpraData([]);

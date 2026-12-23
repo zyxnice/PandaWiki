@@ -8,6 +8,7 @@ import (
 	"encoding/gob"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -149,6 +150,8 @@ func newDeptEnv(t *testing.T) *deptEnv {
 		db.Where("id IN ?", kbs).Delete(&domain.KnowledgeBase{})
 		db.Where("kb_id IN ?", kbs).Delete(&domain.App{})
 		db.Where("user_id IN ?", ids).Delete(&domain.MCPToken{})
+		db.Where("token_id IN (?)", db.Model(&domain.APIToken{}).Select("id").Where("user_id IN ?", ids)).Delete(&domain.APITokenUse{})
+		db.Where("user_id IN ?", ids).Delete(&domain.APIToken{})
 	})
 	must := env.must
 	for r, id := range env.users {
@@ -206,6 +209,7 @@ func newDeptEnv(t *testing.T) *deptEnv {
 	userUsecase, err := usecase.NewUserUsecase(userRepo, logger, cfg)
 	must(err)
 	v1.NewUserHandler(e, env.base, logger, userUsecase, env.auth, cfg, rdb)
+	v1.NewAPITokenHandler(e, env.base, logger, env.auth, usecase.NewAPITokenUsecase(pgrepo.NewAPITokenRepo(db, logger, rdb), logger))
 	return env
 }
 
@@ -221,6 +225,19 @@ func (env *deptEnv) jwt(role string) string {
 	s, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"id": env.users[role], "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(env.cfg.Auth.JWT.Secret))
 	env.must(err)
 	return s
+}
+
+// apiToken stores an API token of kb created by role and returns it; legacy:
+// as an older build did, unhashed.
+func (env *deptEnv) apiToken(role, kb string, perm consts.UserKBPermission, legacy bool) string {
+	env.t.Helper()
+	token := strings.ReplaceAll(uuid.NewString(), "-", "")
+	if !legacy {
+		token = domain.APITokenPrefix + token
+	}
+	env.must(env.db.Create(&domain.APIToken{ID: uuid.NewString(), Name: "it", UserID: env.users[role], Token: domain.StoredAPIToken(token), KbId: kb,
+		Permission: perm, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+	return token
 }
 
 type deptResp struct {
@@ -367,27 +384,32 @@ func TestIntegrationDeptKBMembers(t *testing.T) {
 	if r := update(roleFullB, roleDoc, consts.UserKBPermissionFullControl); r.Code != http.StatusForbidden {
 		t.Errorf("B's owner updating A's member: status %d", r.Code)
 	}
-	// an API token follows the same rule, also one created by the system
-	// administrator: a token is never an administrator
+	// an API token manages no members at all, also one created by the system
+	// administrator
 	token := "it" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	env.must(env.db.Create(&domain.APIToken{ID: uuid.NewString(), Name: "it", UserID: env.users[roleAdmin], Token: token, KbId: A,
 		Permission: consts.UserKBPermissionFullControl, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
 	t.Cleanup(func() { env.db.Where("token = ?", token).Delete(&domain.APIToken{}) })
-	for _, target := range []string{roleFull, roleFull2} {
+	for target, perm := range map[string]consts.UserKBPermission{roleFull: consts.UserKBPermissionFullControl,
+		roleFull2: consts.UserKBPermissionFullControl, roleData: consts.UserKBPermissionDataOperate} {
 		if r := env.doBearer(token, "PATCH", "/api/v1/knowledge_base/user/update",
-			`{"kb_id":"`+A+`","user_id":"`+env.users[target]+`","perm":"data_operate"}`); r.Success {
-			t.Errorf("API token changed full-control member %s", target)
+			`{"kb_id":"`+A+`","user_id":"`+env.users[target]+`","perm":"doc_manage"}`); r.Code != http.StatusForbidden {
+			t.Errorf("API token changing member %s: status %d (%s)", target, r.Code, r.Body)
 		}
-		if r := env.doBearer(token, "DELETE", "/api/v1/knowledge_base/user/delete?kb_id="+A+"&user_id="+env.users[target], ""); r.Success {
-			t.Errorf("API token removed full-control member %s", target)
+		if r := env.doBearer(token, "DELETE", "/api/v1/knowledge_base/user/delete?kb_id="+A+"&user_id="+env.users[target], ""); r.Code != http.StatusForbidden {
+			t.Errorf("API token removing member %s: status %d (%s)", target, r.Code, r.Body)
 		}
-		if p := env.perm(A, target); p != consts.UserKBPermissionFullControl {
+		if p := env.perm(A, target); p != perm {
 			t.Errorf("%s now has %q after API token calls", target, p)
 		}
 	}
-	if r := env.doBearer(token, "PATCH", "/api/v1/knowledge_base/user/update",
-		`{"kb_id":"`+A+`","user_id":"`+env.users[roleData]+`","perm":"doc_manage"}`); !r.Success {
-		t.Fatalf("API token changing a data operator: %s", r.Body)
+	for _, r := range []deptResp{
+		env.doBearer(token, "POST", "/api/v1/knowledge_base/user/invite", `{"kb_id":"`+A+`","user_id":"`+env.users[roleNoKB]+`","perm":"doc_manage"}`),
+		env.doBearer(token, "GET", "/api/v1/knowledge_base/user/list?kb_id="+A, ""),
+	} {
+		if r.Code != http.StatusForbidden || strings.Contains(r.Body, env.users[roleFull]) {
+			t.Errorf("API token adding or listing members: status %d (%s)", r.Code, r.Body)
+		}
 	}
 	// the system administrator can change full-control members
 	if r := remove(roleAdmin, roleFull); !r.Success {
@@ -1054,6 +1076,8 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewUserHandler(e, base, env.logger, nil, env.auth, env.cfg, env.rdb)
 	v1.NewWecomLoginHandler(e, base, env.logger, nil, nil)
 	v1.NewMCPTokenHandler(e, base, env.logger, env.auth, nil)
+	v1.NewAuthGroupHandler(e, base, env.logger, env.auth, nil)
+	v1.NewAPITokenHandler(e, base, env.logger, env.auth, nil)
 
 	kbBody := `{"kb_id":"` + A + `"}`
 	q := "?kb_id=" + A
@@ -1063,7 +1087,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"DELETE", "/api/v1/app" + q + "&id=x", "", needFull},
 		{"GET", "/api/v1/auth/get" + q, "", needFull},
 		{"POST", "/api/v1/auth/set", kbBody, needFull},
-		{"DELETE", "/api/v1/auth/delete" + q, "", needFull},
+		{"DELETE", "/api/v1/auth/delete" + q, "", needFull + needSession},
 		{"GET", "/api/v1/comment" + q, "", needData},
 		{"POST", "/api/v1/comment/delete", kbBody, needData},
 		{"GET", "/api/v1/conversation" + q, "", needData},
@@ -1083,16 +1107,16 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"GET", "/api/v1/knowledge_base/detail?id=" + A, "", needMember},
 		{"PUT", "/api/v1/knowledge_base/detail", `{"id":"` + A + `"}`, needFull},
 		{"DELETE", "/api/v1/knowledge_base/detail?id=" + A, "", needAdmin},
-		{"GET", "/api/v1/knowledge_base/user/list" + q, "", needFull},
-		{"POST", "/api/v1/knowledge_base/user/invite", kbBody, needFull},
-		{"PATCH", "/api/v1/knowledge_base/user/update", kbBody, needFull},
-		{"DELETE", "/api/v1/knowledge_base/user/delete" + q, "", needFull},
-		{"POST", "/api/v1/knowledge_base/user/invite/wecom", kbBody, needFull},
-		{"GET", "/api/v1/knowledge_base/user/invite/wecom/lookup" + q + "&wecom_userid=x", "", needFull},
-		{"GET", "/api/v1/knowledge_base/user/invite/wecom/directory" + q, "", needFull},
-		{"POST", "/api/v1/knowledge_base/user/invite/wecom/directory/refresh", kbBody, needFull},
-		{"GET", "/api/v1/knowledge_base/user/invite/wecom/directory/members" + q + "&keyword=x", "", needFull},
-		{"POST", "/api/v1/knowledge_base/user/invite/wecom/batch", kbBody, needFull},
+		{"GET", "/api/v1/knowledge_base/user/list" + q, "", needFull + needSession},
+		{"POST", "/api/v1/knowledge_base/user/invite", kbBody, needFull + needSession},
+		{"PATCH", "/api/v1/knowledge_base/user/update", kbBody, needFull + needSession},
+		{"DELETE", "/api/v1/knowledge_base/user/delete" + q, "", needFull + needSession},
+		{"POST", "/api/v1/knowledge_base/user/invite/wecom", kbBody, needFull + needSession},
+		{"GET", "/api/v1/knowledge_base/user/invite/wecom/lookup" + q + "&wecom_userid=x", "", needFull + needSession},
+		{"GET", "/api/v1/knowledge_base/user/invite/wecom/directory" + q, "", needFull + needSession},
+		{"POST", "/api/v1/knowledge_base/user/invite/wecom/directory/refresh", kbBody, needFull + needSession},
+		{"GET", "/api/v1/knowledge_base/user/invite/wecom/directory/members" + q + "&keyword=x", "", needFull + needSession},
+		{"POST", "/api/v1/knowledge_base/user/invite/wecom/batch", kbBody, needFull + needSession},
 		{"POST", "/api/v1/knowledge_base/release", kbBody, needDoc},
 		{"GET", "/api/v1/knowledge_base/release/list" + q, "", needDoc},
 		{"GET", "/api/v1/model/list", "", needAdmin},
@@ -1123,6 +1147,12 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"POST", "/api/v1/node/restudy", kbBody, needDoc},
 		{"GET", "/api/v1/node/permission" + q + "&id=x", "", needDoc},
 		{"PATCH", "/api/v1/node/permission/edit", kbBody, needDoc},
+		{"GET", "/api/v1/node/draft/snapshot/list" + q + "&node_id=x", "", needDoc},
+		{"GET", "/api/v1/node/draft/snapshot/detail" + q + "&id=x", "", needDoc},
+		{"POST", "/api/v1/node/draft/snapshot/restore", kbBody, needDoc},
+		{"POST", "/api/v1/node/draft/release/restore", kbBody, needDoc},
+		{"GET", "/api/pro/v1/node/release/list" + q + "&node_id=x", "", needDoc},
+		{"GET", "/api/pro/v1/node/release/detail" + q + "&id=x", "", needDoc},
 		{"GET", "/api/v1/stat/instant_count" + q, "", needData},
 		{"GET", "/api/v1/stat/instant_pages" + q, "", needData},
 		{"GET", "/api/v1/stat/count" + q, "", needData},
@@ -1141,6 +1171,38 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"POST", "/api/v1/mcp_token/revoke", `{"id":"x"}`, needLogin + needSession},
 		{"GET", "/api/v1/mcp_token/kb/list" + q, "", needFull + needSession},
 		{"POST", "/api/v1/mcp_token/kb/revoke", `{"kb_id":"` + A + `","id":"x"}`, needFull + needSession},
+		{"POST", "/api/pro/v1/token/create", kbBody, needFull + needSession},
+		{"GET", "/api/pro/v1/token/list" + q, "", needFull + needSession},
+		{"PATCH", "/api/pro/v1/token/update", kbBody, needFull + needSession},
+		{"DELETE", "/api/pro/v1/token/delete" + q + "&id=x", "", needFull + needSession},
+		{"POST", "/api/pro/v1/auth/group/create", kbBody, needFull + needSession},
+		{"PATCH", "/api/pro/v1/auth/group/update", kbBody, needFull + needSession},
+		{"PATCH", "/api/pro/v1/auth/group/move", kbBody, needFull + needSession},
+		{"DELETE", "/api/pro/v1/auth/group/delete" + q + "&id=1", "", needFull + needSession},
+		{"GET", "/api/pro/v1/auth/group/list" + q, "", needDoc},
+		{"GET", "/api/pro/v1/auth/group/tree" + q, "", needDoc},
+		{"GET", "/api/pro/v1/auth/group/detail" + q + "&id=1", "", needDoc},
+	}
+	// every registered admin route is listed above, or checked elsewhere
+	listed := map[string]bool{
+		// checked against the knowledge base of the task, see above
+		"GET /api/v1/crawler/result": true, "POST /api/v1/crawler/results": true,
+		// multipart, below
+		"POST /api/v1/file/upload": true,
+		// the crawler service's own token (file_test.go)
+		"POST /api/v1/file/upload/anydoc": true,
+		// signing in
+		"POST /api/v1/user/login": true, "POST /api/v1/user/login/captcha/challenge": true, "POST /api/v1/user/login/captcha/redeem": true,
+		"POST /api/v1/user/login/wecom": true, "GET /api/v1/user/login/wecom/config": true, "POST /api/v1/user/login/wecom/exchange": true,
+	}
+	for _, r := range routes {
+		path, _, _ := strings.Cut(r.path, "?")
+		listed[r.method+" "+path] = true
+	}
+	for _, r := range e.Routes() {
+		if strings.HasPrefix(r.Path, "/api/") && r.Method != echo.RouteNotFound && !listed[r.Method+" "+r.Path] {
+			t.Errorf("%s %s is not in the route matrix", r.Method, r.Path)
+		}
 	}
 	// callers: the accounts, and API tokens of A (created by a member with
 	// full control) that may do what a member with their permission may
@@ -1152,13 +1214,27 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	for _, role := range []string{roleAdmin, roleFull, roleDoc, roleData, roleFullB, roleNoKB} {
 		callers = append(callers, caller{name: role, bearer: env.jwt(role), as: role})
 	}
-	for as, perm := range map[string]consts.UserKBPermission{roleFull: consts.UserKBPermissionFullControl,
-		roleDoc: consts.UserKBPermissionDocManage, roleData: consts.UserKBPermissionDataOperate} {
-		token := "it" + strings.ReplaceAll(uuid.NewString(), "-", "")
-		env.must(env.db.Create(&domain.APIToken{ID: uuid.NewString(), Name: "it", UserID: env.users[roleFull], Token: token, KbId: A,
-			Permission: perm, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
-		t.Cleanup(func() { env.db.Where("token = ?", token).Delete(&domain.APIToken{}) })
-		callers = append(callers, caller{name: "token(" + string(perm) + ")", bearer: token, as: as, token: true})
+	const full, doc, data = consts.UserKBPermissionFullControl, consts.UserKBPermissionDocManage, consts.UserKBPermissionDataOperate
+	for _, c := range []struct {
+		creator, kb string
+		perm        consts.UserKBPermission
+		legacy      bool
+		as          string
+	}{
+		{roleFull, A, full, false, roleFull}, {roleFull, A, doc, false, roleDoc}, {roleFull, A, data, false, roleData},
+		{roleFull, A, full, true, roleFull}, // made by an older build
+		// of an administrator: never more than its own permission
+		{roleAdmin, A, full, false, roleFull}, {roleAdmin, A, data, false, roleData},
+		// the creator was demoted since: the lower of the two
+		{roleDoc, A, full, false, roleDoc}, {roleData, A, full, false, roleData},
+		{roleData, A, doc, false, asNobody}, {roleDoc, A, data, false, asNobody},
+		// the creator is not a member (any more)
+		{roleNoKB, A, full, false, asNobody}, {roleFullB, A, full, false, asNobody},
+		// of knowledge base B
+		{roleFullB, env.kbB, full, false, roleFullB}, {roleAdmin, env.kbB, full, false, roleFullB},
+	} {
+		callers = append(callers, caller{name: fmt.Sprintf("token(%s of %s, legacy %v, own %v)", c.perm, c.creator, c.legacy, c.kb == A),
+			bearer: env.apiToken(c.creator, c.kb, c.perm, c.legacy), as: c.as, token: true})
 	}
 	// an MCP token (full control of A, created by a full-control member):
 	// refused by every admin route

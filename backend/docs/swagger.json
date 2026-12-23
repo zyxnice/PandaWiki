@@ -454,6 +454,186 @@
                 }
             }
         },
+        "/api/pro/v1/token/create": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "创建供程序调用后台接口的 API Token，只对这一个知识库有效。完整内容只在这次响应里返回，之后不能再查看。权限不能超过创建人的当前权限；创建人被降级后 Token 随之降级，被移出知识库或账号删除后 Token 被删除。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ApiToken"
+                ],
+                "summary": "创建 API Token",
+                "parameters": [
+                    {
+                        "description": "token",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.APITokenCreateReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.APITokenCreateResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/token/delete": {
+            "delete": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "删除后下一次请求就失效，不能恢复。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ApiToken"
+                ],
+                "summary": "删除 API Token",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "token id",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "knowledge base id",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/token/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "本知识库全部 API Token（最新的在前，最多 200 个），只有名称、末 4 位、权限、当前生效的权限、创建人和最近使用时间，不返回 Token 本身。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ApiToken"
+                ],
+                "summary": "API Token 列表",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "knowledge base id",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/v1.APITokenListItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/token/update": {
+            "patch": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "修改名称或权限，下一次请求就生效。权限不能超过创建人的当前权限。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ApiToken"
+                ],
+                "summary": "修改 API Token",
+                "parameters": [
+                    {
+                        "description": "token",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.APITokenUpdateReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/app": {
             "put": {
                 "security": [
@@ -1742,7 +1922,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "Remove user from knowledge base; the member's MCP tokens of it are revoked",
+                "description": "Remove user from knowledge base; the member's MCP tokens of it are revoked and their API tokens of it are deleted",
                 "consumes": [
                     "application/json"
                 ],
@@ -2197,7 +2377,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "Update user permission in knowledge base; the member's MCP tokens of it that the new permission does not cover are revoked",
+                "description": "Update user permission in knowledge base; the member's MCP tokens of it that the new permission does not cover are revoked; their API tokens of it do no more than the new permission",
                 "consumes": [
                     "application/json"
                 ],
@@ -10784,6 +10964,140 @@
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "v1.APITokenCreateReq": {
+            "type": "object",
+            "required": [
+                "kb_id",
+                "name",
+                "permission"
+            ],
+            "properties": {
+                "kb_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: 1 to 64 characters, what the token is for",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "permission": {
+                    "description": "Permission: full_control, doc_manage or data_operate",
+                    "enum": [
+                        "full_control",
+                        "doc_manage",
+                        "data_operate"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                }
+            }
+        },
+        "v1.APITokenCreateResp": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "token": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.APITokenListItem": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "effective_permission": {
+                    "description": "EffectivePermission: what it may do now, at most the creator's current\npermission; \"\" when it is refused because the creator has none left",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "description": "LastUsedAt: accurate to a minute; null when never used",
+                    "type": "string"
+                },
+                "last_used_ip": {
+                    "type": "string"
+                },
+                "legacy": {
+                    "description": "Legacy: made by an older build and stored unhashed; it still works, a\nnew one should replace it",
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "permission": {
+                    "description": "Permission: what the token was given",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
+                },
+                "token_tail": {
+                    "description": "TokenTail: the last 4 characters of the token (\"\" for a short token\nmade by an older build)",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_account": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "description": "UserID / UserAccount / UserName: the creator; the account is \"\" once\nit was deleted, the name is the WeCom name (\"\" for local accounts)",
+                    "type": "string"
+                },
+                "user_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.APITokenUpdateReq": {
+            "type": "object",
+            "required": [
+                "id",
+                "kb_id"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: 1 to 64 characters; unchanged when absent",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "permission": {
+                    "description": "Permission: at most the creator's current permission; unchanged when\nabsent",
+                    "enum": [
+                        "full_control",
+                        "doc_manage",
+                        "data_operate"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.UserKBPermission"
+                        }
+                    ]
                 }
             }
         },

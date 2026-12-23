@@ -22,6 +22,7 @@ import (
 	navv1 "github.com/chaitin/panda-wiki/api/nav/v1"
 	nodev1 "github.com/chaitin/panda-wiki/api/node/v1"
 	statv1 "github.com/chaitin/panda-wiki/api/stat/v1"
+	tokenv1 "github.com/chaitin/panda-wiki/api/token/v1"
 	"github.com/chaitin/panda-wiki/config"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -133,6 +134,10 @@ var kbRoutes = map[string]kbRoute{
 	"GET /api/pro/v1/auth/group/list":            {req: func() any { return &authv1.AuthGroupListReq{} }},
 	"GET /api/pro/v1/auth/group/tree":            {req: func() any { return &authv1.AuthGroupTreeReq{} }},
 	"GET /api/pro/v1/auth/group/detail":          {req: func() any { return &authv1.AuthGroupDetailReq{} }},
+	"POST /api/pro/v1/token/create":              {req: func() any { return &tokenv1.APITokenCreateReq{} }},
+	"GET /api/pro/v1/token/list":                 {req: func() any { return &tokenv1.APITokenListReq{} }},
+	"PATCH /api/pro/v1/token/update":             {req: func() any { return &tokenv1.APITokenUpdateReq{} }},
+	"DELETE /api/pro/v1/token/delete":            {req: func() any { return &tokenv1.APITokenDeleteReq{} }},
 }
 
 // recordingAuth stands in for the auth middleware: the knowledge base check
@@ -184,6 +189,7 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewCrawlerHandler(e, base, auth, logger, &config.Config{}, nil, nil)
 	v1.NewMCPTokenHandler(e, base, logger, auth, nil)
 	v1.NewAuthGroupHandler(e, base, logger, auth, nil)
+	v1.NewAPITokenHandler(e, base, logger, auth, nil)
 }
 
 // kbField is the name the handler reads the knowledge base id under, from

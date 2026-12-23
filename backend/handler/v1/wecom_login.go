@@ -11,6 +11,7 @@ import (
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/middleware"
 	"github.com/chaitin/panda-wiki/pkg/ratelimit"
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/usecase"
@@ -80,22 +81,23 @@ func NewWecomLoginHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger
 	g.POST("/exchange", h.Exchange)
 
 	// adding a WeCom member to a knowledge base: system administrators and
-	// members with full control of that knowledge base
+	// members with full control of that knowledge base, signed in (no API
+	// token)
 	// (tests of the login flow build the handler without them)
 	if auth := baseHandler.V1Auth; auth != nil {
 		e.POST("/api/v1/knowledge_base/user/invite/wecom", h.InviteMember,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 		e.GET("/api/v1/knowledge_base/user/invite/wecom/lookup", h.LookupMember,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 		// picking members from the WeCom directory (wecom_member_picker.go)
 		e.GET("/api/v1/knowledge_base/user/invite/wecom/directory", h.WecomDirectory,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 		e.POST("/api/v1/knowledge_base/user/invite/wecom/directory/refresh", h.RefreshWecomDirectory,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 		e.GET("/api/v1/knowledge_base/user/invite/wecom/directory/members", h.WecomDirectoryMembers,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 		e.POST("/api/v1/knowledge_base/user/invite/wecom/batch", h.BatchInviteMembers,
-			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl))
+			auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 	}
 	return h
 }

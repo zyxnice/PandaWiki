@@ -93,9 +93,18 @@ var deptSyncReasons = map[string]string{
 	domain.WecomDeptSyncReasonTooLarge:       "部门或成员太多，超过了可以同步的上限，本次没有改动",
 	domain.WecomDeptSyncReasonDrop:           "上次同步的部门或成员有 30% 以上这次不见了，本次没有改动，请看过差异后决定是否执行",
 	domain.WecomDeptSyncReasonLoginOff:       "这个知识库没有开启企业微信登录，本次没有同步",
-	domain.WecomDeptSyncReasonWriteFailed:    "写入时出错，可能只完成了一部分，下个整点后会自动补齐",
-	domain.WecomDeptSyncReasonInterrupted:    "同步中断（服务重启），下个整点后会自动补齐",
+	domain.WecomDeptSyncReasonWriteFailed:    "写入时出错，可能只完成了一部分，下个整点后会自动补齐，也可以点“立即同步”",
+	domain.WecomDeptSyncReasonInterrupted:    "同步中断（服务重启），下个整点后会自动补齐，也可以点“立即同步”",
 }
+
+// deptSyncConfirmedMessage follows the reason while a confirmed reduction is
+// not completely written.
+const deptSyncConfirmedMessage = "。上次确认的调整还没有写完，部门组里可能缺人，下一次同步会接着写完，不用再确认"
+
+// deptSyncUnconfirmedMessage replaces the reason of an interrupted round
+// while a reduction waits for confirmation: that one was not begun, and no
+// round does it by itself.
+const deptSyncUnconfirmedMessage = "同步中断（服务重启），等待确认的调整还没有执行，请重新查看差异后再确认"
 
 // deptSyncQueuedMessage: the text shown with WecomDeptSyncStatusQueued.
 const deptSyncQueuedMessage = "即将开始同步。有其他知识库正在同步时会等它结束，轮到后自动开始"
@@ -628,13 +637,23 @@ func (u *WecomDeptSyncUsecase) apply(ctx context.Context, runID, kbID string, co
 	}
 	want := corp.wanted(u.recentLogins())
 	diff := deptSyncCompare(corp, groups, identities, want)
-	if deptSyncDropped(last.Departments, len(corp.dir.Departments), len(diff.removedGroups)) ||
-		deptSyncDropped(last.Members, corp.memberCount(), len(diff.removedMembers)) {
+	if diff.heldBack(last, len(corp.dir.Departments), corp.memberCount()) {
+		pending, err := u.pending(ctx, kbID, corp, last, diff)
+		if err != nil {
+			return none, err
+		}
 		if confirm == "" || confirm != diff.token() {
-			pending, err := u.pending(ctx, kbID, corp, last, diff)
-			if err != nil {
-				return none, err
-			}
+			return pg.WecomDeptSyncOutcome{Status: domain.WecomDeptSyncStatusBlocked, Reason: domain.WecomDeptSyncReasonDrop, Pending: pending}, nil
+		}
+		// before the first write: people are taken out of the groups first,
+		// so if this round is interrupted the next one has to go on by itself
+		pending.Confirmed = diff.confirmed()
+		if err := u.repo.ConfirmRun(ctx, kbID, runID, pending, u.now()); errors.Is(err, domain.ErrWecomDeptSyncStopped) {
+			return none, err
+		} else if err != nil {
+			// nothing is written yet: it waits for confirmation as before
+			u.logger.Error("store a confirmed wecom department sync failed", log.String("kb_id", kbID), log.Error(err))
+			pending.Confirmed = nil
 			return pg.WecomDeptSyncOutcome{Status: domain.WecomDeptSyncStatusBlocked, Reason: domain.WecomDeptSyncReasonDrop, Pending: pending}, nil
 		}
 		u.logger.Warn("wecom department sync: large reduction confirmed", log.String("kb_id", kbID),
@@ -835,9 +854,16 @@ func (u *WecomDeptSyncUsecase) Status(ctx context.Context, kbID string) (*v1.Aut
 	resp.StartedAt, resp.FinishedAt, resp.LastSuccessAt = s.StartedAt, s.FinishedAt, s.LastSuccessAt
 	resp.Departments, resp.Members = s.Departments, s.Members
 	resp.Result = v1.AuthGroupSyncResult(s.Result)
-	if s.Pending != nil {
-		p := v1.AuthGroupSyncPending(*s.Pending)
-		resp.Pending = &p
+	confirmed := s.Pending != nil && s.Pending.Confirmed != nil
+	if p := s.Pending; p != nil && !confirmed {
+		resp.Pending = &v1.AuthGroupSyncPending{
+			Token:             p.Token,
+			DepartmentsBefore: p.DepartmentsBefore, DepartmentsAfter: p.DepartmentsAfter,
+			MembersBefore: p.MembersBefore, MembersAfter: p.MembersAfter,
+			RemovedDepartments: p.RemovedDepartments, RemovedDepartmentNames: p.RemovedDepartmentNames,
+			RemovedMembers: p.RemovedMembers, RemovedMemberNames: p.RemovedMemberNames,
+			GrantedNodes: p.GrantedNodes,
+		}
 	}
 	if s.Status == domain.WecomDeptSyncStatusRunning {
 		holder, err := u.cache.Get(ctx, deptSyncLockKey).Result()
@@ -850,6 +876,13 @@ func (u *WecomDeptSyncUsecase) Status(ctx context.Context, kbID string) (*v1.Aut
 		}
 	}
 	resp.Message = deptSyncReasons[resp.Reason]
+	switch {
+	case resp.Message == "":
+	case confirmed:
+		resp.Message += deptSyncConfirmedMessage
+	case resp.Reason == domain.WecomDeptSyncReasonInterrupted && resp.Pending != nil:
+		resp.Message = deptSyncUnconfirmedMessage
+	}
 	if s.Enabled && u.queued(kbID) != 0 {
 		resp.Status, resp.Reason, resp.Message = domain.WecomDeptSyncStatusQueued, "", deptSyncQueuedMessage
 	}

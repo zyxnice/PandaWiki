@@ -3821,7 +3821,11 @@ definitions:
       pending:
         allOf:
         - $ref: '#/definitions/v1.AuthGroupSyncPending'
-        description: 'Pending: set while Reason is drop'
+        description: |-
+          Pending: set while Reason is drop, or when the round that was to apply
+          it was interrupted before it wrote anything. A confirmed one that is
+          not completely written is not in it: the next round goes on with it,
+          and Message says so
       reason:
         description: |-
           Reason code of a blocked or failed round, "" otherwise; Message is the

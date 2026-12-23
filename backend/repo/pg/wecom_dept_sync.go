@@ -144,6 +144,21 @@ func (r *WecomDeptSyncRepo) StartRun(ctx context.Context, kbID, runID, trigger s
 	return res.RowsAffected > 0, nil
 }
 
+// ConfirmRun stores what an administrator confirmed (p.Confirmed), before
+// round runID writes it; domain.ErrWecomDeptSyncStopped when the round may
+// not write any more.
+func (r *WecomDeptSyncRepo) ConfirmRun(ctx context.Context, kbID, runID string, p *domain.WecomDeptSyncPending, now time.Time) error {
+	res := r.db.WithContext(ctx).Model(&domain.WecomDeptSync{}).Where("kb_id = ? AND run_id = ?", kbID, runID).
+		Updates(map[string]any{"pending": p, "updated_at": now})
+	if res.Error != nil {
+		return fmt.Errorf("confirm wecom dept sync: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return domain.ErrWecomDeptSyncStopped
+	}
+	return nil
+}
+
 // WecomDeptSyncOutcome ends a round.
 type WecomDeptSyncOutcome struct {
 	Status string
@@ -157,11 +172,21 @@ type WecomDeptSyncOutcome struct {
 }
 
 // FinishRun stores the outcome of round runID; nothing when another round
-// took over or the synchronization was switched off.
+// took over or the synchronization was switched off. What was confirmed
+// (ConfirmRun) stays until a round is applied or held back again.
 func (r *WecomDeptSyncRepo) FinishRun(ctx context.Context, kbID, runID string, o WecomDeptSyncOutcome, now time.Time) error {
-	updates := map[string]any{"run_id": "", "status": o.Status, "reason": o.Reason, "pending": o.Pending, "finished_at": now, "updated_at": now}
-	if o.Pending == nil {
-		updates["pending"] = nil
+	updates := map[string]any{"run_id": "", "status": o.Status, "reason": o.Reason, "pending": nil, "finished_at": now, "updated_at": now}
+	if o.Pending != nil {
+		updates["pending"] = o.Pending
+	} else if o.Status != domain.WecomDeptSyncStatusSuccess {
+		// only this round writes the row meanwhile
+		s, err := r.GetWecomDeptSync(ctx, kbID)
+		if err != nil {
+			return err
+		}
+		if s != nil && s.Pending != nil && s.Pending.Confirmed != nil {
+			delete(updates, "pending")
+		}
 	}
 	if o.Status == domain.WecomDeptSyncStatusSuccess {
 		updates["last_success_at"] = now

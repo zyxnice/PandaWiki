@@ -206,6 +206,32 @@ func (d deptSyncDiff) token() string {
 		lo.Map(d.removedMembers, func(i pg.WecomIdentity, _ int) string { return i.UserID }))
 }
 
+// confirmed lists what the diff removes, for the rounds after one that is
+// interrupted.
+func (d deptSyncDiff) confirmed() *domain.WecomDeptSyncConfirmed {
+	return &domain.WecomDeptSyncConfirmed{
+		Departments: lo.Map(d.removedGroups, func(g pg.WecomSyncedGroup, _ int) int64 { return g.DepartmentID }),
+		Members:     lo.Map(d.removedMembers, func(i pg.WecomIdentity, _ int) string { return i.UserID }),
+	}
+}
+
+// heldBack reports whether so much would disappear that an administrator
+// has to confirm it; departments and members are the numbers now. After a
+// confirmed round that was interrupted, what was confirmed does not count
+// again: the comparison is with the corp as it was then, and only others
+// who would be removed are too many.
+func (d deptSyncDiff) heldBack(last *domain.WecomDeptSync, departments, members int) bool {
+	lastDepartments, lastMembers := last.Departments, last.Members
+	goneDepartments, goneMembers := len(d.removedGroups), len(d.removedMembers)
+	if p := last.Pending; p != nil && p.Confirmed != nil {
+		lastDepartments, lastMembers = p.DepartmentsAfter, p.MembersAfter
+		groups, users := lo.Keyify(p.Confirmed.Departments), lo.Keyify(p.Confirmed.Members)
+		goneDepartments = lo.CountBy(d.removedGroups, func(g pg.WecomSyncedGroup) bool { return !lo.HasKey(groups, g.DepartmentID) })
+		goneMembers = lo.CountBy(d.removedMembers, func(i pg.WecomIdentity) bool { return !lo.HasKey(users, i.UserID) })
+	}
+	return deptSyncDropped(lastDepartments, departments, goneDepartments) || deptSyncDropped(lastMembers, members, goneMembers)
+}
+
 // deptSyncDropped reports whether WecomDeptSyncMaxDropPercent or more of the
 // last departments or members are missing: now is that much fewer, or gone
 // (those who would be removed) is that many although others came instead.

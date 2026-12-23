@@ -995,6 +995,152 @@ func TestIntegrationWecomDeptSyncStopsBetweenWrites(t *testing.T) {
 	}
 }
 
+// A confirmed reduction that is interrupted between any two transactions is
+// completed by the next hourly round without another confirmation, and the
+// page says so meanwhile. Only what was confirmed: a further reduction waits
+// for its own.
+func TestIntegrationWecomDeptSyncConfirmedInterrupted(t *testing.T) {
+	e := newDeptSyncEnv(t)
+	m := meterSQL(t, e.db.DB)
+	refuseAfter := func(n int) {
+		m.take()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.refuseAfter = n
+	}
+	e.enable(e.kb)
+	// 后端 goes with its people, one of them and one of 市场 change to 研发
+	reorganize := func(back bool) {
+		e.corp.Update(func(c *wecomtest.Corp) {
+			if back {
+				c.Departments[3] = wecomtest.Department{Name: "后端", Parent: 2, Order: 10}
+			} else {
+				delete(c.Departments, 3)
+			}
+			for i := range 3 {
+				c.Members[fmt.Sprintf("be%d", i)] = &wecomtest.Member{Name: fmt.Sprintf("后端%d", i), Status: lo.Ternary(back || i == 0, 1, 2),
+					Departments: []int64{lo.Ternary[int64](back, 3, 2)}}
+			}
+			c.Members["mkt0"].Departments = []int64{lo.Ternary[int64](back, 4, 2)}
+			c.Members["mkt1"].Status = lo.Ternary(back, 1, 2)
+		})
+	}
+	const want = "1<0:示例公司[boss] 2<1:研发[be0 dev0 dev1 dev2 mkt0] 3<2:后端[]! 4<1:市场[mkt2]"
+	hourly := func() *v1.AuthGroupSyncStatusResp {
+		e.tick()
+		e.offset.Add(int64(time.Hour))
+		e.mr.FastForward(time.Hour)
+		e.u.syncHourly()
+		return e.status(e.kb)
+	}
+	hold := func(what string) *v1.AuthGroupSyncPending {
+		t.Helper()
+		s := e.sync("")
+		e.wantStatus(what, s, domain.WecomDeptSyncStatusBlocked, domain.WecomDeptSyncReasonDrop)
+		if s.Pending == nil {
+			t.Fatalf("%s: nothing to confirm", what)
+		}
+		return s.Pending
+	}
+	// its process is gone while it reads WeCom: nothing was written, and it
+	// has to be confirmed again
+	reorganize(false)
+	p := hold("before it is confirmed")
+	reading, release := e.holdRound()
+	e.tick()
+	deptSyncMust(t, e.u.Sync(e.ctx, e.kb, p.Token))
+	<-reading
+	_, err := e.repo.StartRun(e.ctx, e.kb, "gone", domain.WecomDeptSyncTriggerManual, time.Now())
+	deptSyncMust(t, err)
+	release()
+	e.u.background.Wait()
+	if s := e.status(e.kb); s.Status != domain.WecomDeptSyncStatusFailed || s.Message != deptSyncUnconfirmedMessage || s.Pending == nil || s.Pending.Token != p.Token {
+		t.Fatalf("not begun: %+v", s)
+	}
+	e.wantOutline("not begun", deptSyncStart)
+	e.wantStatus("not begun, next round", hourly(), domain.WecomDeptSyncStatusBlocked, domain.WecomDeptSyncReasonDrop)
+	e.wantOutline("not begun, next round", deptSyncStart)
+	reorganize(true)
+	e.sync("")
+
+	interrupted, partly := 0, 0
+	for n := 1; ; n++ {
+		reorganize(false)
+		p := hold(fmt.Sprintf("round %d", n))
+		refuseAfter(n)
+		s := e.sync(p.Token)
+		refuseAfter(0)
+		if s.Status == domain.WecomDeptSyncStatusSuccess {
+			e.wantOutline("not interrupted", want)
+			break
+		}
+		if e.outline(e.kb) != deptSyncStart {
+			partly++
+		}
+		if s.Message == deptSyncUnconfirmedMessage {
+			// PostgreSQL counts single statements as transactions too: the
+			// confirmation itself was not stored
+			e.wantOutline("not begun", deptSyncStart)
+		} else {
+			interrupted++
+			// its process is gone (database gone: the outcome is not stored)
+			if s.Status != domain.WecomDeptSyncStatusFailed || !strings.Contains(s.Message, deptSyncConfirmedMessage) || s.Pending != nil {
+				t.Fatalf("interrupted after %d transactions: %+v", n, s)
+			}
+			// a round that cannot read WeCom in between changes nothing
+			e.corp.Update(func(c *wecomtest.Corp) {
+				c.Fail = func(path string, _ url.Values) int { return lo.Ternary(path == "/cgi-bin/department/list", 60020, 0) }
+			})
+			before := e.outline(e.kb)
+			if s := e.sync(""); s.Status == domain.WecomDeptSyncStatusSuccess || !strings.Contains(s.Message, deptSyncConfirmedMessage) {
+				t.Fatalf("WeCom refused: %+v", s)
+			}
+			e.wantOutline("WeCom refused", before)
+			e.corp.Update(func(c *wecomtest.Corp) { c.Fail = nil })
+			s = hourly()
+			e.wantStatus(fmt.Sprintf("the round after one interrupted after %d transactions", n), s, domain.WecomDeptSyncStatusSuccess, "")
+			if s.Pending != nil || s.Message != "" || s.Departments != 3 || s.Members != 7 || s.Trigger != domain.WecomDeptSyncTriggerSchedule {
+				t.Fatalf("completed: %+v", s)
+			}
+			e.wantOutline("completed", want)
+		}
+		reorganize(true)
+		if s := e.sync(""); s.Status != domain.WecomDeptSyncStatusSuccess {
+			t.Fatalf("back: %+v", s)
+		}
+		e.wantOutline("back", deptSyncStart)
+	}
+	if interrupted < 2 || partly < 2 {
+		t.Errorf("interrupted %d times, %d of them with something written", interrupted, partly)
+	}
+
+	// more people are gone when the next round comes: they were not confirmed
+	reorganize(true)
+	e.sync("")
+	reorganize(false)
+	p = hold("again")
+	refuseAfter(3)
+	e.sync(p.Token)
+	refuseAfter(0)
+	e.corp.Update(func(c *wecomtest.Corp) {
+		for _, u := range []string{"dev0", "dev1", "dev2"} {
+			c.Members[u].Status = 2
+		}
+	})
+	before := e.outline(e.kb)
+	s := hourly()
+	e.wantStatus("a further reduction", s, domain.WecomDeptSyncStatusBlocked, domain.WecomDeptSyncReasonDrop)
+	if s.Pending == nil || strings.Contains(s.Message, deptSyncConfirmedMessage) {
+		t.Fatalf("a further reduction: %+v", s)
+	}
+	e.wantOutline("a further reduction", before)
+	e.wantStatus("confirmed too", e.sync(s.Pending.Token), domain.WecomDeptSyncStatusSuccess, "")
+	e.wantOutline("confirmed too", "1<0:示例公司[boss] 2<1:研发[be0 mkt0] 3<2:后端[]! 4<1:市场[mkt2]")
+	// done: the next reduction needs a confirmation again
+	e.corp.Update(func(c *wecomtest.Corp) { c.Members["be0"].Status = 2; c.Members["mkt0"].Status = 2 })
+	hold("after it was completed")
+}
+
 // A process that lost the lock (Redis restarted, the process was paused)
 // gives its round up.
 func TestIntegrationWecomDeptSyncLosesLock(t *testing.T) {

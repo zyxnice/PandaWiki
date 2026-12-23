@@ -11972,7 +11972,7 @@
                     "type": "string"
                 },
                 "pending": {
-                    "description": "Pending: set while Reason is drop",
+                    "description": "Pending: set while Reason is drop, or when the round that was to apply\nit was interrupted before it wrote anything. A confirmed one that is\nnot completely written is not in it: the next round goes on with it,\nand Message says so",
                     "allOf": [
                         {
                             "$ref": "#/definitions/v1.AuthGroupSyncPending"

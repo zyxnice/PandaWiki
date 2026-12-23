@@ -43,7 +43,8 @@ type WecomDeptSync struct {
 	// Result: what the last applied round changed
 	Result WecomDeptSyncResult `gorm:"column:result;type:jsonb"`
 	// Pending: the changes of a round not applied because too much would
-	// disappear, until confirmed or replaced by the next round
+	// disappear, until replaced by the next round; confirmed ones until they
+	// are written completely (WecomDeptSyncPending.Confirmed)
 	Pending *WecomDeptSyncPending `gorm:"column:pending;type:jsonb"`
 	// UpdatedBy: users.id of who last changed the switch
 	UpdatedBy string    `gorm:"column:updated_by"`
@@ -152,6 +153,16 @@ type WecomDeptSyncPending struct {
 	RemovedMemberNames     []string `json:"removed_member_names"`
 	// GrantedNodes: documents and folders granted to those departments
 	GrantedNodes int64 `json:"granted_nodes"`
+	// Confirmed: set when an administrator confirmed it, before the first
+	// write. A round that is interrupted leaves it here, and the next one
+	// goes on without asking again. nil while it waits for confirmation
+	Confirmed *WecomDeptSyncConfirmed `json:"confirmed,omitempty"`
+}
+
+// WecomDeptSyncConfirmed is all that a confirmed round removes.
+type WecomDeptSyncConfirmed struct {
+	Departments []int64  `json:"departments"`
+	Members     []string `json:"members"` // userids
 }
 
 // WecomDeptSyncToken digests what would be removed (department ids and

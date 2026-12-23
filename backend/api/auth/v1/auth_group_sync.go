@@ -53,7 +53,10 @@ type AuthGroupSyncStatusResp struct {
 	Departments int                 `json:"departments"`
 	Members     int                 `json:"members"`
 	Result      AuthGroupSyncResult `json:"result"`
-	// Pending: set while Reason is drop
+	// Pending: set while Reason is drop, or when the round that was to apply
+	// it was interrupted before it wrote anything. A confirmed one that is
+	// not completely written is not in it: the next round goes on with it,
+	// and Message says so
 	Pending *AuthGroupSyncPending `json:"pending"`
 }
 

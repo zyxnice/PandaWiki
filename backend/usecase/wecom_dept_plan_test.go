@@ -133,6 +133,45 @@ func TestDeptSyncDropped(t *testing.T) {
 	}
 }
 
+// After a confirmed round that was interrupted only what was not confirmed
+// counts, compared with the corp as it was confirmed.
+func TestDeptSyncHeldBackAfterConfirmed(t *testing.T) {
+	diff := func(departments []int64, members ...string) deptSyncDiff {
+		return deptSyncDiff{
+			removedGroups:  lo.Map(departments, func(d int64, _ int) pg.WecomSyncedGroup { return pg.WecomSyncedGroup{DepartmentID: d} }),
+			removedMembers: lo.Map(members, func(u string, _ int) pg.WecomIdentity { return pg.WecomIdentity{UserID: u} }),
+		}
+	}
+	all := diff([]int64{3, 4}, "a", "b", "c", "d")
+	last := &domain.WecomDeptSync{Departments: 4, Members: 10}
+	if !all.heldBack(last, 2, 6) {
+		t.Fatal("not held back without a confirmation")
+	}
+	last.Pending = &domain.WecomDeptSyncPending{DepartmentsAfter: 2, MembersAfter: 6}
+	if !all.heldBack(last, 2, 6) {
+		t.Fatal("not held back while it waits for confirmation")
+	}
+	last.Pending.Confirmed = all.confirmed()
+	for _, tc := range []struct {
+		what                 string
+		diff                 deptSyncDiff
+		departments, members int
+		want                 bool
+	}{
+		{"nothing written yet", all, 2, 6, false},
+		{"partly written", diff([]int64{3}, "d"), 2, 6, false},
+		{"all removals written", diff(nil), 2, 6, false},
+		{"one more left", diff([]int64{3, 4}, "a", "b", "c", "d", "e"), 2, 5, false},
+		{"two more left", diff([]int64{3, 4}, "a", "b", "c", "d", "e", "f"), 2, 4, true},
+		{"two others left, two came", diff([]int64{3, 4}, "a", "b", "c", "d", "e", "f"), 2, 6, true},
+		{"another department is gone", diff([]int64{2, 3, 4}), 1, 6, true},
+	} {
+		if got := tc.diff.heldBack(last, tc.departments, tc.members); got != tc.want {
+			t.Errorf("%s: held back %v", tc.what, got)
+		}
+	}
+}
+
 // A login newer than the directory decides where its member is, an older one
 // does not; so does it for somebody who was not active when WeCom was asked.
 func TestDeptSyncWantedAfterLogin(t *testing.T) {

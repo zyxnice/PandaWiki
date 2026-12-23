@@ -302,6 +302,8 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'visitorPermissionControl',
   // 我的 MCP 密钥（后端总开关 MCP_ENABLED 关闭时入口仍会隐藏）
   'mcpToken',
+  // 附件访问控制：受限文档里的图片和附件不能凭链接打开
+  'fileAccess',
   // 'authGroupSync'：企业微信部门同步上线时再加入
 ];
 
@@ -311,8 +313,9 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
  *   （GET /api/v1/mcp_token/service 的 enabled）：关闭时隐藏；页面 /mcp-keys
  *   本身一直可以打开。
  * - authGroupSync：用户组页的“同步组织架构”。部门同步实现前隐藏。
+ * - fileAccess：安全设置里的“附件访问控制”。默认关闭，按知识库开启。
  */
-export type ForkFeature = 'mcpToken' | 'authGroupSync';
+export type ForkFeature = 'mcpToken' | 'authGroupSync' | 'fileAccess';
 
 export const isFeatureImplemented = (
   key: keyof VersionInfo['features'] | ForkFeature,

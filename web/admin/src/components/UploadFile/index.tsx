@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import CustomImage from '../CustomImage';
 import { IconShangchuan, IconIcon_tool_close } from '@panda-wiki/icons';
 import { getBasePath } from '@/utils/getBasePath';
+import { useAppSelector } from '@/store';
 
 interface UploadFileProps {
   type: 'url' | 'base64';
@@ -31,6 +32,7 @@ const UploadFile = ({
   disabled = false,
   label = '点击上传',
 }: UploadFileProps) => {
+  const { kb_id } = useAppSelector(state => state.config);
   const [preview, setPreview] = useState<string>(value);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [isUploading, setIsUploading] = useState<boolean>(false);
@@ -93,6 +95,7 @@ const UploadFile = ({
       try {
         const formData = new FormData();
         formData.append('file', file);
+        if (kb_id) formData.append('kb_id', kb_id);
         const res = await uploadFile(formData, {
           onUploadProgress: event => {
             setUploadProgress(event.progress);

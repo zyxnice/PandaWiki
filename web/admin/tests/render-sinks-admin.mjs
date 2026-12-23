@@ -579,6 +579,11 @@ export const ADMIN_SINKS = [
     NOTE.KBURL,
   ],
   [
+    'pages/setting/component/FileAccessForm.tsx',
+    "window.open(`/doc/editor/${node.node_id}`, '_blank')",
+    NOTE.SITE_PATH,
+  ],
+  [
     'pages/setting/component/UserGroup/GroupTree.tsx',
     'src={record.avatar_url}',
     NOTE.IMG,

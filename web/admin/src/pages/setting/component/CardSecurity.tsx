@@ -8,7 +8,10 @@ import {
 } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { message } from '@ctzhian/ui';
-import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
+import {
+  BUSINESS_VERSION_PERMISSION,
+  isFeatureImplemented,
+} from '@/constant/version';
 import { useFeatureValueSupported } from '@/hooks';
 import {
   Autocomplete,
@@ -22,6 +25,7 @@ import {
 import { useEffect, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { FormItem, SettingCardItem } from './Common';
+import FileAccessForm from './FileAccessForm';
 
 const StyledRadioLabel = styled('div')(({ theme }) => ({
   width: 100,
@@ -368,6 +372,7 @@ const CardSecurity = ({
     >
       <WatermarkForm data={data} refresh={refresh} />
       <CopyForm data={data} refresh={refresh} />
+      {isFeatureImplemented('fileAccess') && <FileAccessForm />}
       <KeywordsForm kb={kb} />
     </Box>
   );

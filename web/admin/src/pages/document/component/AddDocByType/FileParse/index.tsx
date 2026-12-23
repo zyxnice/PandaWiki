@@ -49,7 +49,7 @@ const FileParse = ({ type, parent_id, setData }: FileParseProps) => {
         setFileList(uploadFiles);
         setLoading(true);
         const resp = await postApiV1FileUpload(
-          { file: uploadFiles[0] },
+          { file: uploadFiles[0], kb_id },
           {
             onUploadProgress: progressEvent => {
               const percentCompleted = progressEvent.total
@@ -70,7 +70,7 @@ const FileParse = ({ type, parent_id, setData }: FileParseProps) => {
         setData(prev => [...prev, ...flattenedData]);
       }
     },
-    [type, parent_id],
+    [type, parent_id, kb_id],
   );
 
   return (

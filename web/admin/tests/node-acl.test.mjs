@@ -218,10 +218,19 @@ test('answer scope wider than the visit scope is flagged', () => {
   assert.equal(w({ level: 'open' }, { level: 'open' }), false);
 });
 
+test('the attachment note follows the attachment access mode', () => {
+  const text = a.attachmentWarning;
+  // not known yet, or not loaded: as when it is off
+  assert.equal(text(undefined), text('off'));
+  assert.match(text('off'), /附件链接仍可直接打开/);
+  assert.match(text('observe'), /附件链接仍可直接打开.*只统计、不拦截/);
+  assert.doesNotMatch(text('enforce'), /仍可直接打开/);
+  assert.match(text('enforce'), /拿到链接也打不开/);
+});
+
 test('restricted settings and groups with bots are warned about', () => {
   assert.equal(a.isRestricted(['open', 'open', 'open']), false);
   assert.equal(a.isRestricted(['open', 'partial', 'open']), true);
-  assert.match(a.ATTACHMENT_WARNING, /附件链接仍可直接打开/);
   assert.match(a.ANSWER_WIDER_WARNING, /内容可能出现在答案里/);
   assert.equal(a.botGroupsWarning([{ name: 'x', bots: [] }]), '');
   const text = a.botGroupsWarning([

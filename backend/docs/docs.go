@@ -782,6 +782,57 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/app/openai_api/reset_secret": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "生成或更换本知识库问答机器人 API（POST /share/v1/chat/completions）的密钥，旧密钥从下一次请求起失效；不改变是否启用。需要登录后台并有知识库完全控制权限，不能使用 API Token 调用。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "app"
+                ],
+                "summary": "重置问答机器人密钥",
+                "parameters": [
+                    {
+                        "description": "knowledge base",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.OpenAIBotResetKeyReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.OpenAIBotResetKeyResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/auth/delete": {
             "delete": {
                 "security": [
@@ -5288,7 +5339,7 @@ const docTemplate = `{
         },
         "/share/v1/chat/completions": {
             "post": {
-                "description": "OpenAI API compatible chat completions endpoint",
+                "description": "问答机器人 API，兼容 OpenAI 的 chat completions 格式。Authorization 填 Bearer 加问答机器人密钥（后台“设置”里生成，不是 API Token，也不是 MCP 密钥）。只用最后一条 user 消息提问，每次请求互相独立；其他参数接受但不起作用。只根据对所有人开放、或授权给问答机器人的文档回答。每个知识库每分钟最多 60 次、同时最多 5 个，超出返回 429；请求体最大 1 MB，最多 100 条消息，问题最长 4000 字。",
                 "consumes": [
                     "application/json"
                 ],
@@ -5304,6 +5355,13 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Knowledge Base ID",
                         "name": "X-KB-ID",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Bearer pwqa_...",
+                        "name": "Authorization",
                         "in": "header",
                         "required": true
                     },
@@ -5326,6 +5384,42 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OpenAIErrorResponse"
+                        }
+                    },
+                    "504": {
+                        "description": "Gateway Timeout",
                         "schema": {
                             "$ref": "#/definitions/domain.OpenAIErrorResponse"
                         }
@@ -9379,6 +9473,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "secret_key": {
+                    "description": "SecretKey: generated by the server (OpenAIBotKeyPrefix), replaced only\nwith POST /api/v1/app/openai_api/reset_secret; \"\" until then. Shown to\nsigned-in members with full control only.",
                     "type": "string"
                 }
             }
@@ -9419,13 +9514,15 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "messages": {
+                    "description": "Messages: at most 100; the last one of role \"user\" is the question,\nthe others are not used",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/domain.OpenAIMessage"
                     }
                 },
                 "model": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 128
                 },
                 "presence_penalty": {
                     "type": "number"
@@ -9434,10 +9531,7 @@ const docTemplate = `{
                     "$ref": "#/definitions/domain.OpenAIResponseFormat"
                 },
                 "stop": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
+                    "description": "string or array"
                 },
                 "stream": {
                     "type": "boolean"
@@ -9449,7 +9543,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "tool_choice": {
-                    "$ref": "#/definitions/domain.OpenAIToolChoice"
+                    "description": "string or object"
                 },
                 "tools": {
                     "type": "array",
@@ -9495,15 +9589,18 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "code": {
+                    "description": "Code: e.g. invalid_api_key, rate_limit_exceeded, content_filter, or\nnull",
                     "type": "string"
                 },
                 "message": {
                     "type": "string"
                 },
                 "param": {
+                    "description": "Param: the request parameter at fault, or null",
                     "type": "string"
                 },
                 "type": {
+                    "description": "Type: invalid_request_error, permission_error, requests (limits) or\nserver_error",
                     "type": "string"
                 }
             }
@@ -9544,17 +9641,6 @@ const docTemplate = `{
                 "arguments": {
                     "type": "string"
                 },
-                "name": {
-                    "type": "string"
-                }
-            }
-        },
-        "domain.OpenAIFunctionChoice": {
-            "type": "object",
-            "required": [
-                "name"
-            ],
-            "properties": {
                 "name": {
                     "type": "string"
                 }
@@ -9632,17 +9718,6 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
-        "domain.OpenAIToolChoice": {
-            "type": "object",
-            "properties": {
-                "function": {
-                    "$ref": "#/definitions/domain.OpenAIFunctionChoice"
                 },
                 "type": {
                     "type": "string"
@@ -12138,6 +12213,25 @@ const docTemplate = `{
                 "unstudied_count": {
                     "description": "未学习的文档数",
                     "type": "integer"
+                }
+            }
+        },
+        "v1.OpenAIBotResetKeyReq": {
+            "type": "object",
+            "required": [
+                "kb_id"
+            ],
+            "properties": {
+                "kb_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.OpenAIBotResetKeyResp": {
+            "type": "object",
+            "properties": {
+                "secret_key": {
+                    "type": "string"
                 }
             }
         },

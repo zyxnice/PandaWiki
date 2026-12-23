@@ -178,6 +178,8 @@ func (u *AppUsecase) validateAppSettings(ctx context.Context, current *domain.Ap
 		if app.Settings.OpenAIAPIBotSettings.IsEnabled != req.Settings.OpenAIAPIBotSettings.IsEnabled || app.Settings.OpenAIAPIBotSettings.SecretKey != req.Settings.OpenAIAPIBotSettings.SecretKey {
 			return domain.ErrPermissionDenied
 		}
+	} else if err := validateOpenAIBot(&app, req.Settings); err != nil {
+		return err
 	}
 
 	if !limitation.AllowCustomCopyright {
@@ -204,6 +206,9 @@ func (u *AppUsecase) validateAppSettings(ctx context.Context, current *domain.Ap
 // UpdateApp applies appRequest to current, the app returned by
 // ValidateUpdateApp; every write uses current's id and knowledge base.
 func (u *AppUsecase) UpdateApp(ctx context.Context, current *domain.App, appRequest *domain.UpdateAppReq) error {
+	if current.Type == domain.AppTypeOpenAIAPI && appRequest.Settings != nil {
+		return u.updateOpenAIBot(ctx, current, appRequest)
+	}
 	if err := u.repo.UpdateApp(ctx, current.ID, current.KBID, appRequest); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return domain.ErrAppNotFound
@@ -1027,19 +1032,6 @@ func (u *AppUsecase) handleBotAuth(ctx context.Context, kbID, appId string, curr
 	}
 
 	return nil
-}
-
-func (u *AppUsecase) GetOpenAIAPIAppInfo(ctx context.Context, kbID string) (*domain.AppInfoResp, error) {
-	apiApp, err := u.repo.GetOrCreateAppByKBIDAndType(ctx, kbID, domain.AppTypeOpenAIAPI)
-	if err != nil {
-		return nil, err
-	}
-	appInfo := &domain.AppInfoResp{
-		Settings: domain.AppSettingsResp{
-			OpenAIAPIBotSettings: apiApp.Settings.OpenAIAPIBotSettings,
-		},
-	}
-	return appInfo, nil
 }
 
 // filterNodesByPermissions keeps the recommended nodes the visitor may

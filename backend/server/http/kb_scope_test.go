@@ -90,6 +90,7 @@ var kbRoutes = map[string]kbRoute{
 	"GET /api/v1/app/detail":                     {param: "kb_id"},
 	"PUT /api/v1/app":                            {req: func() any { return &domain.UpdateAppReq{} }},
 	"DELETE /api/v1/app":                         {param: "kb_id"},
+	"POST /api/v1/app/openai_api/reset_secret":   {req: func() any { return &v1.OpenAIBotResetKeyReq{} }},
 	"GET /api/v1/stat/instant_count":             {req: func() any { return &statv1.StatInstantCountReq{} }},
 	"GET /api/v1/stat/instant_pages":             {req: func() any { return &statv1.StatInstantPagesReq{} }},
 	"GET /api/v1/stat/count":                     {req: func() any { return &statv1.StatCountReq{} }},

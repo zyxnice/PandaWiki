@@ -93,6 +93,7 @@ type accessEnv struct {
 
 	appUC  *usecase.AppUsecase
 	chatUC *usecase.ChatUsecase
+	chatH  *ShareChatHandler
 	// nodeUC: the admin node usecase (permission edits, moves); its message
 	// queue is down, so the retrieval index is updated directly (fakeRAG)
 	nodeUC  *usecase.NodeUsecase
@@ -237,6 +238,14 @@ type fakeLLM struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	prompts []string
+	// respond, when set, answers instead of "answer-<n>"
+	respond http.HandlerFunc
+}
+
+func (f *fakeLLM) setRespond(h http.HandlerFunc) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.respond = h
 }
 
 func newFakeLLM(t *testing.T) *fakeLLM {
@@ -256,7 +265,12 @@ func newFakeLLM(t *testing.T) *fakeLLM {
 		f.mu.Lock()
 		f.prompts = append(f.prompts, sb.String())
 		n := len(f.prompts)
+		respond := f.respond
 		f.mu.Unlock()
+		if respond != nil {
+			respond(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		chunk := func(content string, finish any) {
 			b, _ := json.Marshal(map[string]any{
@@ -566,7 +580,7 @@ func (env *accessEnv) wire() {
 	NewShareNavHandler(base, e, usecase.NewNavUsecase(navRepo, nodeRepo, nil, kbRepo, env.rag, logger), logger)
 	NewShareCommentHandler(e, base, logger, usecase.NewCommentUsecase(pgrepo.NewCommentRepository(db, logger), logger, nodeRepo, ipRepo, authRepo, access), env.appUC)
 	NewShareConversationHandler(base, e, env.convUC, logger)
-	NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg)
+	env.chatH = NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg)
 	NewShareWechatHandler(e, base, logger, env.appUC, env.convUC, nil, nil, nil)
 	env.e = e
 }

@@ -1085,6 +1085,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"GET", "/api/v1/app/detail" + q + "&type=1", "", needDoc},
 		{"PUT", "/api/v1/app?id=x", kbBody, needFull},
 		{"DELETE", "/api/v1/app" + q + "&id=x", "", needFull},
+		{"POST", "/api/v1/app/openai_api/reset_secret", kbBody, needFull + needSession},
 		{"GET", "/api/v1/auth/get" + q, "", needFull},
 		{"POST", "/api/v1/auth/set", kbBody, needFull},
 		{"DELETE", "/api/v1/auth/delete" + q, "", needFull + needSession},

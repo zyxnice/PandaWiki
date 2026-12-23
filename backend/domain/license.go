@@ -45,6 +45,9 @@ type BaseEditionLimitation struct {
 //   - AllowWatermark, AllowCopyProtection: the web app's watermark and copy
 //     settings (stored in the app settings, applied by web/app). Only full
 //     control may save them (PUT /api/v1/app), and only known values.
+//   - AllowOpenAIBotSettings: the question-answering API of a knowledge base
+//     (POST /share/v1/chat/completions), off until switched on, with a
+//     generated key (usecase/openai_bot.go).
 var baseEditionLimitationDefault = BaseEditionLimitation{
 	MaxKb:               math.MaxInt,
 	MaxAdmin:            math.MaxInt64,
@@ -52,6 +55,8 @@ var baseEditionLimitationDefault = BaseEditionLimitation{
 	AllowAdminPerm:      true,
 	AllowWatermark:      true,
 	AllowCopyProtection: true,
+
+	AllowOpenAIBotSettings: true,
 }
 
 func GetBaseEditionLimitation(c context.Context) BaseEditionLimitation {

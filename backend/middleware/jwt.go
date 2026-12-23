@@ -144,6 +144,12 @@ func (m *JWTMiddleware) Authorize(next echo.HandlerFunc) echo.HandlerFunc {
 						Message: "MCP 密钥只能用于 MCP 服务",
 					})
 				}
+				if domain.IsOpenAIBotKey(token) {
+					return c.JSON(http.StatusUnauthorized, domain.PWResponse{
+						Success: false,
+						Message: "问答机器人密钥只能用于问答机器人 API，调用后台接口请使用 API Token",
+					})
+				}
 				return m.validateAPIToken(c, token, next)
 			}
 		}

@@ -126,6 +126,11 @@ func (r *WecomAuthRepo) UpsertConsoleUser(ctx context.Context, wecomUserID, name
 	return &user, nil
 }
 
+// errConsoleAccountTaken: the account a WeCom userid would get exists and
+// is not linked to the userid. Also seen, for a moment, when another
+// transaction creates the account and its link at the same time.
+var errConsoleAccountTaken = errors.New("already exists and is not linked to WeCom")
+
 // createConsoleUser creates the local account of a WeCom member (account
 // "wecom:<userid>", random unusable password) and links it.
 func createConsoleUser(tx *gorm.DB, wecomUserID, name string, role consts.UserRole) (*domain.User, error) {
@@ -136,7 +141,7 @@ func createConsoleUser(tx *gorm.DB, wecomUserID, name string, role consts.UserRo
 	}
 	if count > 0 {
 		// never take over an account that was not created by WeCom login
-		return nil, fmt.Errorf("account %q already exists and is not linked to WeCom", account)
+		return nil, fmt.Errorf("account %q %w", account, errConsoleAccountTaken)
 	}
 	password, err := randomPasswordHash()
 	if err != nil {
@@ -231,7 +236,34 @@ var ErrKBMemberExists = errors.New("already a member of the knowledge base")
 // perm, creating its account (role "user", linked to the userid) when it
 // has none. An existing account keeps its role and gets its display name
 // refreshed. Account and membership are written in one transaction.
+//
+// Two additions of the same member at once (two people adding them, or one
+// person twice) both find no membership; the one that commits second fails
+// on a unique key (the account and its WeCom identity, or the membership),
+// or finds the account just created without its link yet. It is tried
+// again once, reading what the other committed: the member is
+// then found and ErrKBMemberExists returned (their permission left as the
+// other set it), or, when the other added the account to another knowledge
+// base, the member is added here. A conflict that is still there is
+// returned as is, never taken for "already a member".
 func (r *WecomAuthRepo) AddConsoleMember(ctx context.Context, wecomUserID, name, kbID string, perm consts.UserKBPermission) (*domain.User, error) {
+	user, err := r.addConsoleMember(ctx, wecomUserID, name, kbID, perm)
+	if concurrentAddition(err) && ctx.Err() == nil {
+		r.logger.Info("console member added concurrently, trying again", log.String("kb_id", kbID), log.String("userid", wecomUserID), log.Error(err))
+		if user, again := r.addConsoleMember(ctx, wecomUserID, name, kbID, perm); !concurrentAddition(again) {
+			return user, again
+		}
+	}
+	return user, err
+}
+
+// concurrentAddition: err may come from another addition of the same member
+// committed meanwhile (see AddConsoleMember).
+func concurrentAddition(err error) bool {
+	return errors.Is(err, gorm.ErrDuplicatedKey) || errors.Is(err, errConsoleAccountTaken)
+}
+
+func (r *WecomAuthRepo) addConsoleMember(ctx context.Context, wecomUserID, name, kbID string, perm consts.UserKBPermission) (*domain.User, error) {
 	var user *domain.User
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		u, ident, err := linkedConsoleUser(tx, wecomUserID)
@@ -349,4 +381,23 @@ func randomPasswordHash() (string, error) {
 		return "", err
 	}
 	return string(h), nil
+}
+
+// KBMemberWecomUserIDs returns those of wecomUserIDs whose linked account
+// is a member of the knowledge base, sorted.
+func (r *WecomAuthRepo) KBMemberWecomUserIDs(ctx context.Context, kbID string, wecomUserIDs []string) ([]string, error) {
+	ids := []string{}
+	if len(wecomUserIDs) == 0 {
+		return ids, nil
+	}
+	err := r.db.WithContext(ctx).Model(&domain.UserIdentity{}).
+		Distinct("user_identities.union_id").
+		Joins("JOIN kb_users ON kb_users.user_id = user_identities.user_id").
+		Where("user_identities.source_type = ? AND user_identities.union_id IN ? AND kb_users.kb_id = ?", consts.SourceTypeWeCom, wecomUserIDs, kbID).
+		Order("user_identities.union_id").
+		Pluck("user_identities.union_id", &ids).Error
+	if err != nil {
+		return nil, fmt.Errorf("list knowledge base members by wecom userid: %w", err)
+	}
+	return ids, nil
 }

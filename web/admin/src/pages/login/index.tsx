@@ -28,7 +28,7 @@ import {
 // URL itself is never displayed
 const WECOM_ERRORS: Record<string, string> = {
   forbidden: '你没有管理后台权限，请联系管理员',
-  not_provisioned: '你还没有被添加到任何知识库',
+  not_provisioned: '你还没有开通，请联系知识库负责人',
   not_member: '仅限本企业成员登录',
   expired: '登录已过期，请重新登录',
   disabled: '企业微信登录未配置',
@@ -322,14 +322,13 @@ const Login = () => {
                   color: 'text.secondary',
                 }}
               >
-                你还没有被添加到任何知识库。请把你的企业微信账号{' '}
+                联系知识库负责人开通即可。你的企业微信账号：
                 <Box
                   component='span'
                   sx={{ fontWeight: 'bold', color: 'text.primary' }}
                 >
                   {unassignedId}
-                </Box>{' '}
-                发给系统管理员或知识库负责人，开通后再登录。
+                </Box>
               </Box>
             )}
           </Stack>

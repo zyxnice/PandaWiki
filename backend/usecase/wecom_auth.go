@@ -61,7 +61,7 @@ var (
 	// ErrWecomNotProvisioned: a member of the corp who is neither a system
 	// administrator nor a member of any knowledge base (see
 	// WecomNotProvisionedError for the userid)
-	ErrWecomNotProvisioned = errors.New("你还没有被添加到任何知识库，请联系系统管理员或知识库负责人开通")
+	ErrWecomNotProvisioned = errors.New("你还没有开通，请联系知识库负责人开通")
 	// errors of InviteConsoleMember
 	ErrWecomInvalidUserID  = errors.New("企业微信账号格式不对，应为成员在企业微信里的“账号”（userid）")
 	ErrWecomMemberInactive = errors.New("企业微信里找不到这个账号，或该成员已离职、被禁用")
@@ -84,6 +84,7 @@ type consoleMemberStore interface {
 	AddConsoleMember(ctx context.Context, wecomUserID, name, kbID string, perm consts.UserKBPermission) (*domain.User, error)
 	ListConsoleMembersWithKB(ctx context.Context) ([]string, error)
 	RemoveConsoleMemberships(ctx context.Context, wecomUserID string) (int64, error)
+	KBMemberWecomUserIDs(ctx context.Context, kbID string, wecomUserIDs []string) ([]string, error)
 }
 
 // wecomUserIDRe: what a WeCom userid may contain (letters, digits, and
@@ -205,6 +206,13 @@ type WecomAuthUsecase struct {
 	reconcilePause     time.Duration
 	reconcileRetryWait time.Duration
 	sleep              func(ctx context.Context, d time.Duration) error
+
+	// directory: the corp directory, for picking members to add (nil when
+	// the WeCom client cannot read it, e.g. in tests)
+	directory *wecomDirectory
+	// pickerCache holds whether members shown by the picker are active in
+	// WeCom (guarded by memberMu)
+	pickerCache map[string]memberCheck
 }
 
 type memberCheck struct {
@@ -251,7 +259,7 @@ func NewWecomAuthUsecase(
 }
 
 func newWecomAuthUsecase(cfg config.WecomConfig, api wecomAPI, store wecomAuthStore, kv oneTimeStore, kbs knowledgeBaseLookup, sign func(string) (string, error), logger *log.Logger) *WecomAuthUsecase {
-	return &WecomAuthUsecase{
+	u := &WecomAuthUsecase{
 		cfg:    cfg,
 		api:    api,
 		store:  store,
@@ -266,7 +274,12 @@ func newWecomAuthUsecase(cfg config.WecomConfig, api wecomAPI, store wecomAuthSt
 		consoleCache:  map[string]memberCheck{},
 		lookupErrs:    map[string]lookupFailure{},
 		sleep:         sleepCtx,
+		pickerCache:   map[string]memberCheck{},
 	}
+	if src, ok := api.(wecomauth.DirectorySource); ok {
+		u.directory = newWecomDirectory(src, func() time.Time { return u.now() }, u.logger)
+	}
+	return u
 }
 
 func (u *WecomAuthUsecase) Enabled() bool      { return u.cfg.Enabled() }
@@ -584,6 +597,11 @@ func (u *WecomAuthUsecase) InviteConsoleMember(ctx context.Context, kbID, wecomU
 	if err != nil {
 		return nil, err
 	}
+	return u.addConsoleMember(ctx, kbID, m, perm)
+}
+
+// addConsoleMember adds a member found by LookupConsoleMember.
+func (u *WecomAuthUsecase) addConsoleMember(ctx context.Context, kbID string, m *WecomConsoleMember, perm consts.UserKBPermission) (*WecomConsoleMember, error) {
 	userID, name := m.WecomUserID, m.Name
 	if slices.Contains(u.cfg.AdminUserIDs, userID) {
 		return nil, ErrWecomMemberIsAdmin

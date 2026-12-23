@@ -8,7 +8,7 @@
     "build:dev": "vite build --m development",
     "build": "tsc -b && vite build",
     "generate-routes": "node scripts/generate-routes.js",
-    "test": "node --test tests/request-errors.test.mjs tests/wecom-member.test.mjs tests/startup.test.mjs tests/mcp-token.test.mjs tests/draft-saver.test.mjs tests/draft-session.test.mjs tests/draft-save-timeout.test.mjs tests/release-history.test.mjs tests/auth-group.test.mjs tests/node-acl.test.mjs",
+    "test": "node --test tests/request-errors.test.mjs tests/wecom-member.test.mjs tests/startup.test.mjs tests/mcp-token.test.mjs tests/draft-saver.test.mjs tests/draft-session.test.mjs tests/draft-save-timeout.test.mjs tests/release-history.test.mjs tests/safe-rendering.test.mjs tests/render-sinks.test.mjs tests/flow-chart-browser.test.mjs tests/auth-group.test.mjs tests/node-acl.test.mjs",
     "build:analyze": "tsc -b && vite build -- --analyze",
     "api": "cx-swagger-api"
   },

@@ -30,6 +30,9 @@ const (
 
 	// refresh the token a little before WeCom expires it
 	tokenSafetyMargin = 5 * time.Minute
+	// largest response read: the department list and the member list of a
+	// large department are far bigger than a profile
+	maxResponseBody = 8 << 20
 )
 
 // ErrNotMember means the code belongs to a non-member (only an openid was
@@ -241,7 +244,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 		return fmt.Errorf("wecom api %s: %w", path, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
 	if err != nil {
 		return fmt.Errorf("wecom api %s: read body: %w", path, err)
 	}

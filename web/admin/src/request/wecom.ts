@@ -88,3 +88,104 @@ export const postKBWecomMemberInvite = (body: WecomMemberInviteReq) =>
     type: ContentType.Json,
     format: 'json',
   });
+
+/** a department of the WeCom directory the self-built app sees */
+export type WecomDirectoryDepartment = {
+  /** the WeCom department id (1 is the corp itself) */
+  id: number;
+  /** 0, or a department not in the list, for a top-level department */
+  parent_id: number;
+  /** the department name ("部门 <id>" when WeCom returns none) */
+  name: string;
+  /** members of it and its sub-departments, each once, including members not active (not shown) */
+  member_count: number;
+};
+
+export type WecomDirectory = {
+  /** parents before children, siblings in WeCom order */
+  departments: WecomDirectoryDepartment[];
+  /** members of those departments, as WeCom lists them */
+  member_count: number;
+  /** when the directory was read from WeCom (kept 10 minutes) */
+  fetched_at: string;
+  /** WeCom puts everyone in the root department: departments may be incomplete */
+  all_in_root: boolean;
+};
+
+/** a member of the corp who can be picked: userid, name and departments only */
+export type WecomDirectoryMember = WecomMember & {
+  /** departments with their parents, e.g. "研发中心 / 前端组" */
+  departments: string[];
+  /** already a member of this knowledge base */
+  added: boolean;
+  /** a system administrator: manages every knowledge base already */
+  admin: boolean;
+};
+
+export type WecomDirectoryMembers = {
+  /** members active in WeCom (disabled / not activated / gone left out) */
+  members: WecomDirectoryMember[];
+  /** members that matched, including those not active */
+  matched: number;
+  /** more matched than were looked at (20 for a search, 100 for a department) */
+  truncated: boolean;
+};
+
+/** the departments of the WeCom directory (full control of the knowledge base) */
+export const getKBWecomDirectory = (query: { kb_id: string }) =>
+  httpRequest<WecomDirectory>({
+    path: '/api/v1/knowledge_base/user/invite/wecom/directory',
+    method: 'GET',
+    query,
+    format: 'json',
+  });
+
+/** reads the WeCom directory again (a read under 30 seconds old is reused) */
+export const postKBWecomDirectoryRefresh = (body: { kb_id: string }) =>
+  httpRequest<WecomDirectory>({
+    path: '/api/v1/knowledge_base/user/invite/wecom/directory/refresh',
+    method: 'POST',
+    body,
+    type: ContentType.Json,
+    format: 'json',
+  });
+
+/**
+ * searches the WeCom directory by name or userid, or lists the members of
+ * a department and its sub-departments (keyword or department_id is required)
+ */
+export const getKBWecomDirectoryMembers = (query: {
+  kb_id: string;
+  keyword?: string;
+  department_id?: number;
+}) =>
+  httpRequest<WecomDirectoryMembers>({
+    path: '/api/v1/knowledge_base/user/invite/wecom/directory/members',
+    method: 'GET',
+    query,
+    format: 'json',
+  });
+
+/** the outcome for one member of a batch */
+export type WecomMemberInviteResult = WecomMember & {
+  success: boolean;
+  /** why the member was not added ('' when added) */
+  message: string;
+};
+
+/**
+ * adds up to 50 WeCom members with one permission; each is added on its own
+ * and has a result (one failing does not stop the others)
+ */
+export const postKBWecomMemberBatchInvite = (body: {
+  kb_id: string;
+  wecom_userids: string[];
+  perm: WecomMemberInviteReq['perm'];
+}) =>
+  httpRequest<{ results: WecomMemberInviteResult[] }>({
+    path: '/api/v1/knowledge_base/user/invite/wecom/batch',
+    method: 'POST',
+    body,
+    type: ContentType.Json,
+    format: 'json',
+  });

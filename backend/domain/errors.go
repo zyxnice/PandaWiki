@@ -27,6 +27,10 @@ var ErrInvalidParentNode = errors.New("invalid parent node")
 // ErrAppNotFound: no app with this id in the requested knowledge base.
 var ErrAppNotFound = errors.New("app not found")
 
+// ErrInvalidAppSetting: a setting value that is not one of its allowed
+// values (watermark, copy protection).
+var ErrInvalidAppSetting = errors.New("invalid app setting")
+
 // ErrInvalidAuthGroup: a user group that is not one of the knowledge base.
 var ErrInvalidAuthGroup = errors.New("invalid auth group")
 

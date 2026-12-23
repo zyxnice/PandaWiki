@@ -10,7 +10,7 @@ import { message } from '@ctzhian/ui';
 import { getShareV1AppWechatInfo } from '@/request/ShareChat';
 import { IconCopy } from '@/components/icons';
 import { postShareV1ChatFeedback } from '@/request/ShareChat';
-import { copyText } from '@/utils';
+import { useCopyProtection } from '@/hooks/useCopyProtection';
 import LoadingIcon from '@/assets/images/loading.png';
 import Image from 'next/image';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
@@ -243,6 +243,8 @@ const H5Chat = () => {
   const [question, setQuestion] = useState('');
   const { kbDetail } = useStore();
   const basePath = useBasePath();
+  // 禁止复制时隐藏 AI 回答的复制按钮；追加来源时复制内容带页面地址
+  const copyProtection = useCopyProtection();
 
   const [showScrollTop, setShowScrollTop] = useState(false);
 
@@ -422,12 +424,14 @@ const H5Chat = () => {
                     >
                       <Box>{disclaimerContent}</Box>
                       <Stack direction='row' alignItems='center' gap={3}>
-                        <IconCopy
-                          sx={{ cursor: 'pointer', color: 'text.primary' }}
-                          onClick={() => {
-                            copyText(answer);
-                          }}
-                        />
+                        {copyProtection.mode !== 'disabled' && (
+                          <IconCopy
+                            sx={{ cursor: 'pointer', color: 'text.primary' }}
+                            onClick={() => {
+                              copyProtection.copy(answer);
+                            }}
+                          />
+                        )}
 
                         {isFeedbackEnabled && (
                           <>

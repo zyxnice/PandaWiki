@@ -1,7 +1,6 @@
 import { ITreeItem } from '@/api';
 import Cascader from '@/components/Cascader';
-import { VersionCanUse } from '@/components/VersionMask';
-import { BUSINESS_VERSION_PERMISSION } from '@/constant/version';
+import { useFeatureValueSupported } from '@/hooks';
 import VersionPublish from '@/pages/release/components/VersionPublish';
 import { postApiV1Node } from '@/request';
 import { V1NodeDetailResp } from '@/request/types';
@@ -65,9 +64,7 @@ const Header = ({
     wikiUrlRef.current = wikiUrl;
   }, [wikiUrl]);
 
-  const { kb_id, nav_id, license, kbList } = useAppSelector(
-    state => state.config,
-  );
+  const { kb_id, nav_id, kbList } = useAppSelector(state => state.config);
 
   const currentKb = useMemo(() => {
     return kbList?.find(item => item.id === kb_id);
@@ -89,9 +86,9 @@ const Header = ({
 
   const [showSaveTip, setShowSaveTip] = useState(false);
 
-  const isBusiness = useMemo(() => {
-    return BUSINESS_VERSION_PERMISSION.includes(license.edition!);
-  }, [license]);
+  // the release history is implemented by this repository (see
+  // IMPLEMENTED_FEATURES), not tied to the license edition
+  const historyEnabled = useFeatureValueSupported('docVersionHistory');
 
   useEffect(() => {
     if (currentKb?.access_settings?.base_url) {
@@ -321,13 +318,13 @@ const Header = ({
                 key: 'version',
                 textSx: { flex: 1 },
                 label: (
-                  <StyledMenuSelect disabled={!isBusiness}>
+                  <StyledMenuSelect disabled={!historyEnabled}>
                     历史版本
-                    <VersionCanUse permission={BUSINESS_VERSION_PERMISSION} />
+                    <StyledMenuHint>已发布的版本</StyledMenuHint>
                   </StyledMenuSelect>
                 ),
                 onClick: () => {
-                  if (isBusiness) {
+                  if (historyEnabled) {
                     requestLeave(() =>
                       navigate(`/doc/editor/history/${detail.id}`),
                     );
@@ -337,7 +334,12 @@ const Header = ({
               {
                 key: 'drafts',
                 textSx: { flex: 1 },
-                label: <StyledMenuSelect>草稿记录</StyledMenuSelect>,
+                label: (
+                  <StyledMenuSelect>
+                    草稿记录
+                    <StyledMenuHint>未发布的修改</StyledMenuHint>
+                  </StyledMenuSelect>
+                ),
                 onClick: () => {
                   // saved first: the list then includes what is in the
                   // editor now
@@ -560,6 +562,13 @@ const Header = ({
     </Box>
   );
 };
+
+/** grey note after a menu label (tells the release history from the drafts) */
+const StyledMenuHint = styled('span')(({ theme }) => ({
+  marginLeft: theme.spacing(2),
+  fontSize: 12,
+  color: theme.palette.text.tertiary,
+}));
 
 const StyledMenuSelect = styled('div')<{
   disabled?: boolean;

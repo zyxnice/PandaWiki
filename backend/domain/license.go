@@ -42,11 +42,16 @@ type BaseEditionLimitation struct {
 //   - AllowAdminPerm: the "document management" and "data operation"
 //     permissions of knowledge base members (checked by the middleware and
 //     handlers of this repository).
+//   - AllowWatermark, AllowCopyProtection: the web app's watermark and copy
+//     settings (stored in the app settings, applied by web/app). Only full
+//     control may save them (PUT /api/v1/app), and only known values.
 var baseEditionLimitationDefault = BaseEditionLimitation{
-	MaxKb:          math.MaxInt,
-	MaxAdmin:       math.MaxInt64,
-	MaxNode:        math.MaxInt,
-	AllowAdminPerm: true,
+	MaxKb:               math.MaxInt,
+	MaxAdmin:            math.MaxInt64,
+	MaxNode:             math.MaxInt,
+	AllowAdminPerm:      true,
+	AllowWatermark:      true,
+	AllowCopyProtection: true,
 }
 
 func GetBaseEditionLimitation(c context.Context) BaseEditionLimitation {

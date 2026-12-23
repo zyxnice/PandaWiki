@@ -115,6 +115,9 @@ func (h *AppHandler) UpdateApp(c echo.Context) error {
 		if errors.Is(err, domain.ErrAppNotFound) {
 			return h.NewResponseWithError(c, "app not found", nil)
 		}
+		if errors.Is(err, domain.ErrInvalidAppSetting) {
+			return h.NewResponseWithError(c, "水印或内容复制的设置值无效", err)
+		}
 		h.logger.Error("UpdateApp", log.Any("req:", appRequest.Settings), log.Any("err:", err))
 		return h.NewResponseWithErrCode(c, domain.ErrCodePermissionDenied)
 	}

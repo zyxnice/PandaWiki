@@ -157,7 +157,9 @@ type NodeDraftRestore struct {
 }
 
 // NodeDraftReleaseRestore restores published version ReleaseID of a node
-// (node_releases) into its draft, like a snapshot restore.
+// (node_releases) into its draft, like a snapshot restore, but with the
+// version's emoji and summary too (a published version has them). Position,
+// nav and permissions stay; the published version itself is not changed.
 type NodeDraftReleaseRestore struct {
 	KBID        string
 	NodeID      string

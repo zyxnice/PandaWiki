@@ -3,7 +3,8 @@
 //
 //   node tests/markdown-compat/record.mjs main
 //     main.json: run in a checkout of origin/main (with its pnpm install)
-//     after copying tests/pages/markdown-compat.tsx and this directory there.
+//     after copying tests/pages/markdown-compat.tsx, tests/chrome.mjs and
+//     this directory there.
 //     What main shows is the reference; do not edit it by hand.
 //   node tests/markdown-compat/record.mjs changed
 //     changed.json: run here; keeps the samples listed in changes.mjs.

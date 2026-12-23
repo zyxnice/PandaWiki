@@ -24,6 +24,11 @@ interface SourceFallbackProps {
    * later (their effects ran: an editor may have saved on the way out)
    */
   laterNotice?: ReactNode;
+  /**
+   * how long (ms) the children must stay on the page to count as shown; 0
+   * when they save on the way out even if nobody edited (a restored backup)
+   */
+  shownAfter?: number;
   /** around the notice and the text */
   sx?: SxProps<Theme>;
   children: ReactNode;
@@ -34,11 +39,13 @@ interface SourceFallbackProps {
 const SHOWN_AFTER = 500;
 
 // rendered next to the children: reports once they stayed on the page
-const Shown = ({ onShown }: { onShown: () => void }) => {
+const Shown = ({ after, onShown }: { after: number; onShown: () => void }) => {
   useEffect(() => {
-    const timer = setTimeout(onShown, SHOWN_AFTER);
+    // 0: at once, in the same round as the effects of the children
+    if (after === 0) return onShown();
+    const timer = setTimeout(onShown, after);
     return () => clearTimeout(timer);
-  }, [onShown]);
+  }, [after, onShown]);
   return null;
 };
 
@@ -70,7 +77,10 @@ class SourceFallback extends Component<
       return (
         <>
           {this.props.children}
-          <Shown onShown={this.markShown} />
+          <Shown
+            after={this.props.shownAfter ?? SHOWN_AFTER}
+            onShown={this.markShown}
+          />
         </>
       );
     const { notice, laterNotice } = this.props;

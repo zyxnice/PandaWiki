@@ -9,6 +9,7 @@ import Edit from '@/pages/document/editor/edit';
 import store from '@/store';
 import { setKbId, setUser } from '@/store/slices/config';
 import { theme } from '@/themes';
+import { getBrowserDraftBackup } from '@/utils/draftBackup';
 import { ThemeProvider } from '@ctzhian/ui';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
@@ -47,6 +48,13 @@ docs.view = {
   id: 'view',
   name: '显示不出来的文档',
   content: '<p>VIEW_TEXT <a href="https://a.test/">x</a></p>',
+  meta: { content_type: 'html' },
+};
+// opened with unsaved changes of this user kept in this browser
+docs.restored = {
+  id: 'restored',
+  name: '有暂存的文档',
+  content: '<p>SERVER_TEXT</p>',
   meta: { content_type: 'html' },
 };
 docs.other = {
@@ -239,6 +247,45 @@ async function open(id: string) {
         saves: saves().slice(before),
         error: state.error,
       };
+      close();
+    }
+
+    // unsaved changes kept in this browser and restored, then the editor
+    // fails: while it is first displayed (leaving saves the restored text),
+    // or without opening at all (nothing is saved, the backup stays)
+    for (const [name, content] of [
+      ['restored', '<p>BACKUP_TEXT <a href="https://a.test/">x</a></p>'],
+      ['restoredBroken', `<p>${FAIL_MARK} BACKUP_TEXT</p>`],
+    ]) {
+      const before = saves().length;
+      const backup = getBrowserDraftBackup();
+      const key = { userId: 'u1', kbId: 'kb1', nodeId: 'restored' };
+      await backup.write({
+        ...key,
+        name: '有暂存的文档',
+        content,
+        contentType: 'html',
+        baseVersion: '',
+      });
+      const restore = failingImage();
+      const { el, state, close } = await open('restored');
+      const button = [...document.querySelectorAll('button')].find(
+        b => b.textContent === '恢复',
+      );
+      button?.click();
+      await sleep(1500);
+      const shown = view(el);
+      restore();
+      const { confirmClose } = await everyTrigger(el);
+      out[name] = {
+        asked: !!button,
+        shown,
+        confirmClose,
+        saves: saves().slice(before),
+        kept: (await backup.read(key))?.content ?? null,
+        error: state.error,
+      };
+      await backup.remove(key);
       close();
     }
 

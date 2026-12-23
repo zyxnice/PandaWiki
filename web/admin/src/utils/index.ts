@@ -346,10 +346,10 @@ export function completeIncompleteLinks(
     },
   );
 
-  // 处理 Markdown 链接: [text](href) 或 [text](<href>)；转义的 \[ 不是链接，跳过
+  // 处理 Markdown 链接: [text](href "title") 或 [text](<href>)；转义的 \[ 不是链接，跳过
   // （图片也会匹配到，地址上面已经补全，不会再变）
   const mdRe =
-    /\\[\s\S]|\[((?:\\[\s\S]|[^\]\\])+)\]\((<(?:\\.|[^\\<>\n])*>|[^)<][^)]*)(\s+"(?:\\.|[^"\\])*")?\)/g;
+    /\\[\s\S]|\[((?:\\[\s\S]|[^\]\\])+)\]\((<(?:\\.|[^\\<>\n])*>|[^)<][^)]*?)(\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))?\)/g;
   text = text.replace(
     mdRe,
     (m, label?: string, href?: string, title: string = '') =>

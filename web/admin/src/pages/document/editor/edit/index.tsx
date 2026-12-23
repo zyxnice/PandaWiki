@@ -14,9 +14,12 @@ import EditorWrap from './Wrap';
 
 // the editor never mounted: nothing is saved. Its history and draft links
 // are in the editor's header, so they are offered here
-const openFailedNotice = (id: string) => (
+const openFailedNotice = (id: string, restored: boolean) => (
   <>
-    这篇文档含有编辑器无法识别的内容，暂时不能在这里编辑。下面是原文，不会自动保存，原内容不会被改动。需要找回之前的内容时，可以在
+    {restored
+      ? '恢复的内容含有编辑器无法识别的部分，暂时不能在这里编辑。下面是恢复的内容，没有保存，仍留在本机，原内容不会被改动。'
+      : '这篇文档含有编辑器无法识别的内容，暂时不能在这里编辑。下面是原文，不会自动保存，原内容不会被改动。'}
+    需要找回之前的内容时，可以在
     <Link to={`/doc/editor/history/${id}`}>历史版本</Link>或
     <Link to={`/doc/editor/drafts/${id}`}>草稿记录</Link>里查看。
   </>
@@ -25,6 +28,10 @@ const openFailedNotice = (id: string) => (
 // as leaving the page does (utils/draftSession leave)
 const FAILED_LATER_NOTICE =
   '编辑器出错，已停止编辑。出错前的修改会像离开页面时一样保存为草稿，保存不成功的留在本机，下次打开这篇文档时可以恢复。下面是打开时的原文，不含这次的修改，刷新页面后可以继续编辑。';
+// a restored backup counts as unsaved from the start: leaving saves it even
+// when nothing was edited
+const RESTORED_FAILED_NOTICE =
+  '编辑器出错，已停止编辑。恢复的内容和出错前的修改会像离开页面时一样保存为草稿，保存不成功的留在本机，下次打开这篇文档时可以恢复。下面是恢复时的内容，不含之后的修改。';
 
 const Edit = () => {
   const { id = '' } = useParams();
@@ -175,8 +182,11 @@ const Edit = () => {
           <SourceFallback
             key={loadKey}
             source={detail.content || ''}
-            notice={openFailedNotice(id)}
-            laterNotice={FAILED_LATER_NOTICE}
+            notice={openFailedNotice(id, !!restoredFrom)}
+            laterNotice={
+              restoredFrom ? RESTORED_FAILED_NOTICE : FAILED_LATER_NOTICE
+            }
+            shownAfter={restoredFrom ? 0 : undefined}
             sx={{ px: 10, py: 4 }}
           >
             <EditorWrap

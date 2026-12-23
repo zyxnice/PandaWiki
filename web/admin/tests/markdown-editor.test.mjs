@@ -44,6 +44,21 @@ test(
     // the editor gives it nor in the downloaded file
     assert.deepEqual(r.hostile.slice(0, 3), []);
 
+    // a script address is never exported as a link
+    for (const { md, markdown, exported } of r.scripts) {
+      assert.deepEqual(exported, [], `${md}: ${markdown}`);
+      assert.ok(markdown.includes('文字'), `${md}: ${markdown}`);
+    }
+    // the title of a link is not part of its address
+    assert.deepEqual(r.titled, [
+      '[a](ORIGIN/x "标题")',
+      "[a](ORIGIN/x '标题 (一)')",
+      '[a](ORIGIN/x  "一 \\"二\\"")',
+      '[a](ORIGIN/x%20y)',
+      '[a](https://a.test/ "标题")',
+      '![a](ORIGIN/x "标题")',
+    ]);
+
     const { opened, markdown, reopened, again, file, fileReopened } = r.export;
     // exported and read back: the same tooltips, file names, links and
     // images, and the same export again. Only line breaks in a link or image

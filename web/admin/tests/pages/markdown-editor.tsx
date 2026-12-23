@@ -136,6 +136,36 @@ export const EXPORT_HTML = [
   ),
 ].join('');
 
+// Markdown links to script addresses, plain or hidden behind entities,
+// control characters and white space: never exported as links
+export const SCRIPT_LINKS = [
+  'javascript:x',
+  'JavaScript:x',
+  '<java\tscript:x>',
+  '< javascript:x>',
+  'vbscript:x',
+  'data:text/html,x',
+  'data:image/svg+xml;base64,PHN2Zz4=',
+  'javascript&colon;x',
+  'vbscript&#58;x',
+  'data&#x3a;text/html,x',
+  'data&#58text/html,x',
+  '&#1;javascript:x',
+  'java&#10;script:x',
+  'java&NewLine;script&colon;x',
+  '&amp;#106;avascript:x',
+  '&Tab;DATA&colon;text/html,x',
+].map(href => `[文字](${href})`);
+// the file button completes the addresses of the site and keeps the titles
+export const TITLED_LINKS = [
+  '[a](/x "标题")',
+  "[a](/x '标题 (一)')",
+  '[a](/x  "一 \\"二\\"")',
+  '[a](/x y)',
+  '[a](https://a.test/ "标题")',
+  '![a](/x "标题")',
+];
+
 // random mixes of lists, quotes, tables, code, formulas, alerts and HTML
 // (fixed seed: the same cases every run)
 const FUZZ_PREFIXES = [
@@ -391,6 +421,19 @@ const hostileCases = (count: number) => {
   }
   await frames();
 
+  // as read from Markdown: the parser keeps whatever address is written
+  const scripts = SCRIPT_LINKS.map(md => {
+    fuzzRef.setContent(md, 'markdown');
+    const markdown = fuzzRef.getMarkdown();
+    return {
+      md,
+      links: summary(fuzzRef).links.length,
+      markdown,
+      exported: rendered(markdown).links,
+    };
+  });
+  await frames();
+
   const rich = await create(EXPORT_HTML, 'html');
   await frames();
   const markdown = rich.getMarkdown();
@@ -409,6 +452,10 @@ const hostileCases = (count: number) => {
       fallbacks,
     },
     hostile,
+    scripts,
+    titled: TITLED_LINKS.map(md =>
+      completeIncompleteLinks(md).replaceAll(location.origin, 'ORIGIN'),
+    ),
     export: {
       opened: summary(rich),
       markdown,

@@ -55,7 +55,10 @@ export const MD_SAMPLES: Record<string, string> = {
   'task-list': '- [ ] 甲\n- [x] 乙 **粗**\n',
   table: '| a | b |\n| - | :-: |\n| 1 | **2** `c` |\n',
   'code-fence': '```js\nconst a = 1;\n```\n',
+  'table-pipe':
+    '| 命令 | 说明 |\n| - | - |\n| ps \\| grep x | 尾 |\n| `a \\| b` **c \\| d** [e \\| f](/x) | 尾 |\n',
   'code-tilde': '~~~js\nconst a = 1;\n~~~\n',
+  'code-tilde-quoted': '> ~~~\n> a\n>\n> ```\n> ~~~\n\n后文\n',
   blockquote: '> 引用\n>\n> - 列表\n',
   math: '行内 $E=mc^2$\n\n$$\nx^2\n$$\n',
   image: '![图](/static-file/a.png)\n\n文字 ![图](/static-file/b.png) 文字\n',
@@ -112,6 +115,9 @@ export const MD_SAMPLES: Record<string, string> = {
   'link-code': '[`code`](https://a.test/)\n',
   'link-escaped': '[a\\*b \\[c\\]](https://a.test/)\n',
   'link-ftp': '[文件](ftp://a.test/a.zip)\n',
+  // not clickable on the page, but links all the same
+  'link-other-protocols':
+    '见 [安装包](ftp://a.test/x.zip) 和 [共享盘](file:///srv/x) [打开](vscode://file/x) [图](blob:https://a.test/1)\n',
   'link-query': '[查询](https://a.test/s?a=1&b=2#c)\n',
   'dollar-link': '价格 $5，见 [$6 套餐](https://a.test/)\n',
   // < > in link and image texts that are no tags, or tags that do nothing
@@ -177,6 +183,13 @@ export const MD_SAMPLES: Record<string, string> = {
   'ordered-one-space': '1. 一\n 后文 **粗**\n2. b\n',
   'ordered-tab': '1. 一\n\t后文 **粗**\n2. b\n',
   'ordered-hard-break': '1. 一  \n   二\n',
+  // indented numbers that marked itself does not read as a list: nothing
+  // after the number on its line, or indented by full-width spaces
+  'indented-number-only': '说明：\n\n  1. \n     内容\n',
+  'indented-numbers': '说明\n\n  3. \n     丙\n  4. 丁\n',
+  'indented-bullet': '   1. \n      - 子\n',
+  'wide-space-number': '说明\n\n　　1. 内容 **粗**\n\n后文\n',
+  'nbsp-numbers': '\u00a01. 一\n\u00a02. 二\n',
   'list-quote-para': '- > 引\n  后\n',
   'code-with-fence': '````md\n```\nx\n```\n````\n\n后文\n',
   'inline-block-html': '文字 <div>\n',
@@ -250,6 +263,8 @@ export const HTML_SAMPLES: Record<string, string> = {
   'image-title':
     '<p><img src="https://a.test/i (1).png" alt="图 [一] (二)" title=\'标"题\'></p>',
   'link-ftp': '<p><a href="ftp://a.test/a.zip">文件</a></p>',
+  'link-other-protocols':
+    '<p><a href="ftp://a.test/x.zip">安装包</a> <a href="file:///srv/x">共享盘</a> <a href="vscode://file/x">打开</a></p>',
   'link-query': '<p><a href="https://a.test/s?a=1&amp;b=2#c">查询</a></p>',
   'link-ftp-hash': '<p><a href="ftp://a/b"># 注意</a></p>',
   'link-bold': '<p><a href="https://a.test/"><strong>粗</strong> 体</a></p>',
@@ -271,6 +286,16 @@ export const HTML_SAMPLES: Record<string, string> = {
   'file-dollars':
     '<p><a href="/static-file/a.zip" download="a$$b.zip">a$$b.zip</a></p>',
   'code-with-fence': '<pre><code>```\nx\n```</code></pre><p>后文</p>',
+  // only a line of its own with backticks ends a code block
+  'code-with-inline-fence':
+    '<pre><code>a = "```"\n```js\n    ```\nb</code></pre><p>后文</p>',
+  'code-with-long-fence':
+    '<ul><li><p>甲</p><pre><code>````md\n```\nx\n```\n````</code></pre></li></ul><p>后文</p>',
+  'cell-pipe':
+    '<table><tbody><tr><th><p>a | b</p></th><th><p>c</p></th></tr><tr><td><p>ps | grep x</p></td><td><p>尾</p></td></tr><tr><td><p><code>a | b</code> <strong>c || d</strong> <a href="/x">e | f</a></p></td><td><p>尾 |</p></td></tr></tbody></table>',
+  // a backslash right before (or at the end of) formatted text
+  'windows-path':
+    '<p>路径 C:\\Users\\<strong>用户名</strong>\\Desktop D:\\<a href="https://a.test/">说明</a> E:\\<code>x\\</code> F:\\<img src="/static-file/a.png" alt="图"> <strong>G:\\</strong> <em>H:\\</em> <s>I:\\</s> 后\\</p><p>J:\\<br>K:\\文</p>',
   'ordered-br': '<ol><li><p>一<br>二</p></li></ol>',
   'list-quote-para':
     '<ul><li><blockquote><p>引</p></blockquote><p>后</p></li></ul>',

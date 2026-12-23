@@ -18,6 +18,14 @@ const START_AFTER_TEXT =
 const HEADING_ID =
   'main 给不合结构的块里的标题加 id 时抛出未捕获的错误；现在跳过这个标题，不再抛错';
 
+const CELL_PIPE =
+  'main 导出表格时单元格里的竖线不转义，读回时多出一列，最后的内容丢失，表头里有竖线时整张表变成文字；现在写成 \\|，读回相同';
+const TILDE = 'main 不显示 ~~~ 围栏的代码块（整块丢失）；现在和 ``` 一样显示';
+const LONG_FENCE =
+  'main 导出时代码里单独一行的 ``` 把代码块截断；现在外面的围栏加长，读回相同';
+const NUMBERS_KEPT =
+  '显示和 main 一样；导出时起始编号不再变成 1（同 ordered-start-5、bullet-ordered-3）';
+
 export const CHANGED = {
   'md/image': MISMATCHED,
   'md/ordered-image-only': MISMATCHED,
@@ -69,12 +77,21 @@ export const CHANGED = {
     '起始编号 10 导出为 “10.”（main 为 “1.”），读回内容相同',
   'md/ordered-alert-10-4':
     '起始编号 10 导出为 “10.”（main 为 “1.”），读回内容相同',
-  'md/link-ftp':
-    '不允许的地址（ftp）不导出成链接（main 导出成可点击的链接）；地址以文字保留在后面的括号里，读回是普通文字',
-  'html/link-ftp':
-    '不允许的地址（ftp）不导出成链接；地址以文字保留在后面的括号里，读回是普通文字',
-  'html/link-ftp-hash':
-    '不允许的地址不导出成链接；文字开头的 # 转义，读回不会变成标题，地址以文字保留',
+  'md/table-pipe': CELL_PIPE,
+  'html/cell-pipe': CELL_PIPE,
+  'md/code-tilde': TILDE,
+  'setContent/code-tilde': TILDE,
+  'md/code-tilde-quoted': TILDE,
+  'setContent/code-tilde-quoted': TILDE,
+  'md/bullet-tilde': `${TILDE}，导出再读回也和列表项里的 \`\`\` 代码块一样`,
+  'setContent/bullet-tilde': TILDE,
+  'md/code-with-fence': LONG_FENCE,
+  'html/code-with-fence': LONG_FENCE,
+  'html/code-with-long-fence': LONG_FENCE,
+  'html/windows-path':
+    'main 导出时文字末尾的反斜杠把后面的格式符号转义掉，读回时粗体变斜体、链接变文字、图片变链接；现在这个反斜杠写成 \\\\，读回相同',
+  'md/indented-numbers': NUMBERS_KEPT,
+  'md/nbsp-numbers': NUMBERS_KEPT,
   'html/block-link':
     'main 导出 Markdown 时块链接整块丢失；现在导出成普通链接，读回是行内链接',
   'md/escaped-text': ESCAPED,

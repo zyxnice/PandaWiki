@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index b0d76d5abe268644e3b797bb0af5d9327d024d61..5be6c3c0a50a089d9a0e291348c3dd8629c00821 100644
+index b0d76d5abe268644e3b797bb0af5d9327d024d61..4a8386905520adbbee817a5f609ce07668d3c169 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -517,8 +517,10 @@ function collectOrderedListItems(lines) {
@@ -59,7 +59,16 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..5be6c3c0a50a089d9a0e291348c3dd86
      return {
        type: "listItem",
        content
-@@ -683,13 +696,20 @@ var OrderedList = import_core9.Node.create({
+@@ -621,6 +634,8 @@ function parseListItems(items, helpers) {
+ var ListItemName2 = "listItem";
+ var TextStyleName2 = "textStyle";
+ var orderedListInputRegex = /^(\d+)\.\s$/;
++// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
++var blockSource = "";
+ var OrderedList = import_core9.Node.create({
+   name: "orderedList",
+   addOptions() {
+@@ -683,6 +698,12 @@ var OrderedList = import_core9.Node.create({
      if (!node.content) {
        return "";
      }
@@ -72,17 +81,26 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..5be6c3c0a50a089d9a0e291348c3dd86
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-     name: "orderedList",
+@@ -690,11 +711,17 @@ var OrderedList = import_core9.Node.create({
      level: "block",
      start: (src) => {
--      const match = src.match(/^(\s*)(\d+)\.\s+/);
-+      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text)
-+      const match = src.match(/^(\s*\n\s*)(\d+)\.\s+/);
+       const match = src.match(/^(\s*)(\d+)\.\s+/);
++      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
++      // src is the block (blockSource) without its first character
++      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
++        return -1;
++      }
        const index = match == null ? void 0 : match.index;
        return index !== void 0 ? index : -1;
      },
+     tokenize: (src, _tokens, lexer) => {
+       var _a;
++      blockSource = src;
+       const lines = src.split("\n");
+       const [listItems, consumed] = collectOrderedListItems(lines);
+       if (listItems.length === 0) {
 diff --git a/dist/index.js b/dist/index.js
-index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..0aa1f29c376d12a4ccc1819b60d466e9b5aae2bb 100644
+index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..d672ea9a7857dc8da940fd913b48ecda3647803e 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -487,8 +487,10 @@ function collectOrderedListItems(lines) {
@@ -142,7 +160,16 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..0aa1f29c376d12a4ccc1819b60d466e9
      return {
        type: "listItem",
        content
-@@ -653,13 +666,20 @@ var OrderedList = Node3.create({
+@@ -591,6 +604,8 @@ function parseListItems(items, helpers) {
+ var ListItemName2 = "listItem";
+ var TextStyleName2 = "textStyle";
+ var orderedListInputRegex = /^(\d+)\.\s$/;
++// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
++var blockSource = "";
+ var OrderedList = Node3.create({
+   name: "orderedList",
+   addOptions() {
+@@ -653,6 +668,12 @@ var OrderedList = Node3.create({
      if (!node.content) {
        return "";
      }
@@ -155,17 +182,26 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..0aa1f29c376d12a4ccc1819b60d466e9
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-     name: "orderedList",
+@@ -660,11 +681,17 @@ var OrderedList = Node3.create({
      level: "block",
      start: (src) => {
--      const match = src.match(/^(\s*)(\d+)\.\s+/);
-+      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text)
-+      const match = src.match(/^(\s*\n\s*)(\d+)\.\s+/);
+       const match = src.match(/^(\s*)(\d+)\.\s+/);
++      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
++      // src is the block (blockSource) without its first character
++      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
++        return -1;
++      }
        const index = match == null ? void 0 : match.index;
        return index !== void 0 ? index : -1;
      },
+     tokenize: (src, _tokens, lexer) => {
+       var _a;
++      blockSource = src;
+       const lines = src.split("\n");
+       const [listItems, consumed] = collectOrderedListItems(lines);
+       if (listItems.length === 0) {
 diff --git a/dist/kit/index.cjs b/dist/kit/index.cjs
-index c30e179813bd2af97e1d729a0db48a3c2f874b6f..79ee49b7b3451c55476ab2d3e8c6cafaf07cd2f6 100644
+index c30e179813bd2af97e1d729a0db48a3c2f874b6f..66d467974fe9344fdc6c6cf75657c9d7d1175c99 100644
 --- a/dist/kit/index.cjs
 +++ b/dist/kit/index.cjs
 @@ -505,8 +505,10 @@ function collectOrderedListItems(lines) {
@@ -225,7 +261,16 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..79ee49b7b3451c55476ab2d3e8c6cafa
      return {
        type: "listItem",
        content
-@@ -671,13 +684,20 @@ var OrderedList = import_core9.Node.create({
+@@ -609,6 +622,8 @@ function parseListItems(items, helpers) {
+ var ListItemName2 = "listItem";
+ var TextStyleName2 = "textStyle";
+ var orderedListInputRegex = /^(\d+)\.\s$/;
++// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
++var blockSource = "";
+ var OrderedList = import_core9.Node.create({
+   name: "orderedList",
+   addOptions() {
+@@ -671,6 +686,12 @@ var OrderedList = import_core9.Node.create({
      if (!node.content) {
        return "";
      }
@@ -238,17 +283,26 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..79ee49b7b3451c55476ab2d3e8c6cafa
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-     name: "orderedList",
+@@ -678,11 +699,17 @@ var OrderedList = import_core9.Node.create({
      level: "block",
      start: (src) => {
--      const match = src.match(/^(\s*)(\d+)\.\s+/);
-+      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text)
-+      const match = src.match(/^(\s*\n\s*)(\d+)\.\s+/);
+       const match = src.match(/^(\s*)(\d+)\.\s+/);
++      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
++      // src is the block (blockSource) without its first character
++      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
++        return -1;
++      }
        const index = match == null ? void 0 : match.index;
        return index !== void 0 ? index : -1;
      },
+     tokenize: (src, _tokens, lexer) => {
+       var _a;
++      blockSource = src;
+       const lines = src.split("\n");
+       const [listItems, consumed] = collectOrderedListItems(lines);
+       if (listItems.length === 0) {
 diff --git a/dist/kit/index.js b/dist/kit/index.js
-index 092be39d0e1b724888476aced35f3a995934faff..003df492164af2eecd7d1707551fddcbb83135d6 100644
+index 092be39d0e1b724888476aced35f3a995934faff..31abd3049fc03922a80b2902ffa06324be9a51c1 100644
 --- a/dist/kit/index.js
 +++ b/dist/kit/index.js
 @@ -487,8 +487,10 @@ function collectOrderedListItems(lines) {
@@ -308,7 +362,16 @@ index 092be39d0e1b724888476aced35f3a995934faff..003df492164af2eecd7d1707551fddcb
      return {
        type: "listItem",
        content
-@@ -653,13 +666,20 @@ var OrderedList = Node3.create({
+@@ -591,6 +604,8 @@ function parseListItems(items, helpers) {
+ var ListItemName2 = "listItem";
+ var TextStyleName2 = "textStyle";
+ var orderedListInputRegex = /^(\d+)\.\s$/;
++// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
++var blockSource = "";
+ var OrderedList = Node3.create({
+   name: "orderedList",
+   addOptions() {
+@@ -653,6 +668,12 @@ var OrderedList = Node3.create({
      if (!node.content) {
        return "";
      }
@@ -321,17 +384,26 @@ index 092be39d0e1b724888476aced35f3a995934faff..003df492164af2eecd7d1707551fddcb
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-     name: "orderedList",
+@@ -660,11 +681,17 @@ var OrderedList = Node3.create({
      level: "block",
      start: (src) => {
--      const match = src.match(/^(\s*)(\d+)\.\s+/);
-+      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text)
-+      const match = src.match(/^(\s*\n\s*)(\d+)\.\s+/);
+       const match = src.match(/^(\s*)(\d+)\.\s+/);
++      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
++      // src is the block (blockSource) without its first character
++      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
++        return -1;
++      }
        const index = match == null ? void 0 : match.index;
        return index !== void 0 ? index : -1;
      },
+     tokenize: (src, _tokens, lexer) => {
+       var _a;
++      blockSource = src;
+       const lines = src.split("\n");
+       const [listItems, consumed] = collectOrderedListItems(lines);
+       if (listItems.length === 0) {
 diff --git a/dist/ordered-list/index.cjs b/dist/ordered-list/index.cjs
-index c50ef941fda0a7678afedbed35a8a9afabace882..e53655f3fe9ff09e8757e543a9c190d5d1b68a14 100644
+index c50ef941fda0a7678afedbed35a8a9afabace882..a72102054d91b0092399dd0cfa10efbd10548889 100644
 --- a/dist/ordered-list/index.cjs
 +++ b/dist/ordered-list/index.cjs
 @@ -58,8 +58,10 @@ function collectOrderedListItems(lines) {
@@ -391,7 +463,16 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..e53655f3fe9ff09e8757e543a9c190d5
      return {
        type: "listItem",
        content
-@@ -224,13 +237,20 @@ var OrderedList = import_core.Node.create({
+@@ -162,6 +175,8 @@ function parseListItems(items, helpers) {
+ var ListItemName = "listItem";
+ var TextStyleName = "textStyle";
+ var orderedListInputRegex = /^(\d+)\.\s$/;
++// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
++var blockSource = "";
+ var OrderedList = import_core.Node.create({
+   name: "orderedList",
+   addOptions() {
+@@ -224,6 +239,12 @@ var OrderedList = import_core.Node.create({
      if (!node.content) {
        return "";
      }
@@ -404,17 +485,26 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..e53655f3fe9ff09e8757e543a9c190d5
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-     name: "orderedList",
+@@ -231,11 +252,17 @@ var OrderedList = import_core.Node.create({
      level: "block",
      start: (src) => {
--      const match = src.match(/^(\s*)(\d+)\.\s+/);
-+      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text)
-+      const match = src.match(/^(\s*\n\s*)(\d+)\.\s+/);
+       const match = src.match(/^(\s*)(\d+)\.\s+/);
++      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
++      // src is the block (blockSource) without its first character
++      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
++        return -1;
++      }
        const index = match == null ? void 0 : match.index;
        return index !== void 0 ? index : -1;
      },
+     tokenize: (src, _tokens, lexer) => {
+       var _a;
++      blockSource = src;
+       const lines = src.split("\n");
+       const [listItems, consumed] = collectOrderedListItems(lines);
+       if (listItems.length === 0) {
 diff --git a/dist/ordered-list/index.js b/dist/ordered-list/index.js
-index 7b710db1c4f2ede65596651ee62fa92462e87a50..9f8479b65c03012db6dc4ba620c02ea307c13139 100644
+index 7b710db1c4f2ede65596651ee62fa92462e87a50..ecac23d85ee73738777c8867908ac072607200c1 100644
 --- a/dist/ordered-list/index.js
 +++ b/dist/ordered-list/index.js
 @@ -31,8 +31,10 @@ function collectOrderedListItems(lines) {
@@ -474,7 +564,16 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..9f8479b65c03012db6dc4ba620c02ea3
      return {
        type: "listItem",
        content
-@@ -197,13 +210,20 @@ var OrderedList = Node.create({
+@@ -135,6 +148,8 @@ function parseListItems(items, helpers) {
+ var ListItemName = "listItem";
+ var TextStyleName = "textStyle";
+ var orderedListInputRegex = /^(\d+)\.\s$/;
++// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
++var blockSource = "";
+ var OrderedList = Node.create({
+   name: "orderedList",
+   addOptions() {
+@@ -197,6 +212,12 @@ var OrderedList = Node.create({
      if (!node.content) {
        return "";
      }
@@ -487,12 +586,21 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..9f8479b65c03012db6dc4ba620c02ea3
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-     name: "orderedList",
+@@ -204,11 +225,17 @@ var OrderedList = Node.create({
      level: "block",
      start: (src) => {
--      const match = src.match(/^(\s*)(\d+)\.\s+/);
-+      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text)
-+      const match = src.match(/^(\s*\n\s*)(\d+)\.\s+/);
+       const match = src.match(/^(\s*)(\d+)\.\s+/);
++      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
++      // src is the block (blockSource) without its first character
++      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
++        return -1;
++      }
        const index = match == null ? void 0 : match.index;
        return index !== void 0 ? index : -1;
      },
+     tokenize: (src, _tokens, lexer) => {
+       var _a;
++      blockSource = src;
+       const lines = src.split("\n");
+       const [listItems, consumed] = collectOrderedListItems(lines);
+       if (listItems.length === 0) {

@@ -3,10 +3,10 @@
 // with where earlier versions are, and the editor is never mounted: no save
 // starts from it (Ctrl+S, switching tabs, closing the page, switching
 // documents). An ordinary document saves on each of these, which shows they
-// were really triggered. Failing on its first display counts as not opened.
-// The editor failing after it opened saves the
-// change made, as leaving does, and says so. Runs tests/pages/editor-fallback.tsx
-// in a real browser with the server replaced.
+// were really triggered. Failing on its first display counts as not opened,
+// except for a restored local backup, which leaving saves. The editor failing
+// after it opened saves the change made, as leaving does, and says so. Runs
+// tests/pages/editor-fallback.tsx in a real browser with the server replaced.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bundlePage } from './browser-page.mjs';
@@ -18,16 +18,22 @@ const OPEN_FAILED =
   '这篇文档含有编辑器无法识别的内容，暂时不能在这里编辑。下面是原文，不会自动保存';
 const FAILED_LATER =
   '编辑器出错，已停止编辑。出错前的修改会像离开页面时一样保存为草稿';
+const RESTORED_NOT_OPENED =
+  '恢复的内容含有编辑器无法识别的部分，暂时不能在这里编辑。下面是恢复的内容，没有保存，仍留在本机，原内容不会被改动';
+const RESTORED_FAILED =
+  '编辑器出错，已停止编辑。恢复的内容和出错前的修改会像离开页面时一样保存为草稿';
 
 test(
   'document editor: an unreadable document shows as text and is never saved',
   // a browser is required in CI (GitHub's runners have Chrome)
   { skip: !chrome && !process.env.CI && 'no Chrome or Chromium installed' },
   async () => {
-    const r = await evaluateInChrome(chrome, [
-      await bundlePage('editor-fallback.tsx'),
-      'window.editorFallback',
-    ]);
+    const r = await evaluateInChrome(
+      chrome,
+      [await bundlePage('editor-fallback.tsx'), 'window.editorFallback'],
+      // a page of the site: the local backup (IndexedDB) works there
+      { path: '/doc/editor/1' },
+    );
     for (const [id, text] of [
       ['broken-md', '> 1. \nBROKEN_MD_TEXT'],
       ['broken-html', '<p>FORCE_PARSE_FAIL BROKEN_HTML_TEXT</p>'],
@@ -78,6 +84,30 @@ test(
     assert.ok(first.shown.source.includes('VIEW_TEXT'));
     assert.deepEqual(first.saves, []);
     assert.equal(first.confirmClose, false);
+
+    // a restored backup is unsaved from the start: failing on the first
+    // display saves it, and the page says so
+    const { restored, restoredBroken } = r;
+    assert.ok(restored.asked && restoredBroken.asked, 'the backup is offered');
+    assert.equal(restored.error, '');
+    assert.equal(restored.saves.length, 1, 'the restored text was saved');
+    assert.ok(restored.saves[0].content.includes('BACKUP_TEXT'));
+    assert.ok(
+      restored.shown.text.includes(RESTORED_FAILED),
+      restored.shown.text,
+    );
+    assert.ok(!restored.shown.text.includes('不会自动保存'));
+    assert.ok(restored.shown.source.includes('BACKUP_TEXT'));
+    // one the editor cannot open: nothing saved, still kept in this browser
+    assert.equal(restoredBroken.error, '');
+    assert.deepEqual(restoredBroken.saves, []);
+    assert.ok(restoredBroken.kept.includes('BACKUP_TEXT'));
+    assert.equal(restoredBroken.confirmClose, false);
+    assert.ok(
+      restoredBroken.shown.text.includes(RESTORED_NOT_OPENED),
+      restoredBroken.shown.text,
+    );
+    assert.ok(restoredBroken.shown.source.includes('BACKUP_TEXT'));
 
     // failing later: the text as opened, the change saved, and said so
     const late = r.late;

@@ -589,6 +589,34 @@ index fc0a221905daef8b7b65e36e857fcdbc8b187e16..e41d326ba842a8bc4089bbd63faaa34c
      },
      addCommands: function addCommands() {
        var _this2 = this;
+diff --git a/dist/extension/node/CodeBlockLowlight.js b/dist/extension/node/CodeBlockLowlight.js
+index e65b10082737378dc18587f89f9860132b4fd3f2..1c1a40e0ee1a471730e288cdf50a7e1923b03e1b 100644
+--- a/dist/extension/node/CodeBlockLowlight.js
++++ b/dist/extension/node/CodeBlockLowlight.js
+@@ -36,7 +36,8 @@ var CustomCodeBlock = CodeBlockLowlight.configure({
+     });
+   },
+   parseMarkdown: function parseMarkdown(token, helpers) {
+-    var isFenced = token.codeBlockStyle === 'fenced' || token.raw && /^\s*```/.test(token.raw);
++    // PandaWiki 补丁：也认 ~~~，否则代码整块不显示
++    var isFenced = token.codeBlockStyle === 'fenced' || token.raw && /^\s*(?:```|~~~)/.test(token.raw);
+     var isIndented = token.codeBlockStyle === 'indented';
+     if (!isFenced && !isIndented) {
+       return [];
+@@ -51,6 +52,13 @@ var CustomCodeBlock = CodeBlockLowlight.configure({
+       language: token.lang || null
+     }, token.text ? [helpers.createTextNode(token.text)] : []);
+   },
++  // 代码里有单独一行的 ``` 时，外面的围栏加长（PandaWiki 补丁），否则读回时在那一行就结束了
++  renderMarkdown: function renderMarkdown(node, helpers) {
++    var markdown = this.parent(node, helpers);
++    var fence = '```';
++    while (new RegExp('^ {0,3}' + fence + '[`~]* *$', 'm').test(markdown.slice(3, -3))) fence += '`';
++    return fence + markdown.slice(3, -3) + fence;
++  },
+   addNodeView: function addNodeView() {
+     return ReactNodeViewRenderer(CodeBlockView);
+   }
 diff --git a/dist/extension/node/FileHandler.d.ts b/dist/extension/node/FileHandler.d.ts
 index ca63a9b00cb9aa2cd5c3426b1aa959e58cfc2ec4..88ecd4d03f60b3b89150194dd24e9864c5f0c49a 100644
 --- a/dist/extension/node/FileHandler.d.ts
@@ -797,6 +825,27 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
    renderHTML: function renderHTML(_ref5) {
      var HTMLAttributes = _ref5.HTMLAttributes;
      var title = HTMLAttributes.title || HTMLAttributes.href && getLinkTitle(HTMLAttributes.href);
+diff --git a/dist/extension/node/Table.js b/dist/extension/node/Table.js
+index 1b2294e55560d189a878bc57142fb39a52b0dded..b5413718ee82a691b4f6804e2fb28ed4cb32e084 100644
+--- a/dist/extension/node/Table.js
++++ b/dist/extension/node/Table.js
+@@ -117,6 +117,16 @@ var createCommonCellAttributes = function createCommonCellAttributes() {
+ export var TableExtension = function TableExtension(_ref) {
+   var editable = _ref.editable;
+   return [Table.extend({
++    // 单元格里的竖线转义（PandaWiki 补丁），否则读回时多出一列，最后的内容丢失
++    renderMarkdown: function renderMarkdown(node, helpers) {
++      return this.parent(node, _objectSpread(_objectSpread({}, helpers), {}, {
++        renderChildren: function renderChildren(nodes, separator) {
++          return helpers.renderChildren(nodes, separator).replace(/\\[^]|\|/g, function (m) {
++            return m === '|' ? '\\|' : m;
++          });
++        }
++      }));
++    },
+     addNodeView: function addNodeView() {
+       var _this = this;
+       return function (_ref2) {
 diff --git a/dist/extension/node/TableOfContents/index.js b/dist/extension/node/TableOfContents/index.js
 index 5fe870faad4ef02227c42cdeba11a93a45a4ca61..b0b4244ae62ecba60a330faba3000a71e66aa568 100644
 --- a/dist/extension/node/TableOfContents/index.js
@@ -929,10 +978,10 @@ index 0000000000000000000000000000000000000000..15220c736b02ac7871ae50bfe2c00c39
 +export declare const withSafeUrlAttr: <T extends Record<string, any>>(attrs: T, key: keyof T & string, isSafe: (value: unknown) => boolean) => T;
 diff --git a/dist/util/safeUrl.js b/dist/util/safeUrl.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..b66f701ef4f3d69453ce669e4871332b9a7c66d5
+index 0000000000000000000000000000000000000000..9a89f9be3ddca3a6bf6922dc7c09682676712cd1
 --- /dev/null
 +++ b/dist/util/safeUrl.js
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,219 @@
 +// 渲染层的地址白名单（PandaWiki 补丁）。
 +// 文档内容可能来自编辑器以外的写入（导入、采集、接口、直接改库），
 +// 显示时不能信任库里的地址：内嵌页面和附件只用 http/https，链接另外允许 mailto/tel。
@@ -1086,9 +1135,10 @@ index 0000000000000000000000000000000000000000..b66f701ef4f3d69453ce669e4871332b
 +  return box.value;
 +};
 +
-+// 导出成链接的地址：别的 Markdown 工具会还原实体、浏览器会忽略控制字符和空白，按还原后的样子再检查一遍协议
++// 导出时不写成链接的地址：打开就会执行的协议。其余协议（ftp、file、vscode 等）只是在页面上不能点，导出同 main 仍是链接。
++// 别的 Markdown 工具会还原实体、浏览器会忽略控制字符和空白，按还原后的样子再检查一遍
++var SCRIPT_PROTOCOLS = ['javascript:', 'vbscript:', 'data:'];
 +var isSafeExportUrl = function isSafeExportUrl(href) {
-+  if (!isSafeLinkUrl(href)) return false;
 +  var s = String(href);
 +  for (var i = 0; i < 5; i++) {
 +    var next = decodeEntities(s);
@@ -1096,7 +1146,10 @@ index 0000000000000000000000000000000000000000..b66f701ef4f3d69453ce669e4871332b
 +    if (next === s) break;
 +    s = next;
 +  }
-+  return isSafeLinkUrl(s) && isSafeLinkUrl(s.replace(/[\u0000-\u0020\u007f-\u009f]/g, ''));
++  return [String(href), s, s.replace(/[\u0000-\u0020\u007f-\u009f]/g, '')].every(function (value) {
++    var url = parseUrl(value);
++    return !url || SCRIPT_PROTOCOLS.indexOf(url.protocol) === -1;
++  });
 +};
 +
 +// 链接、图片地址：能原样读回就原样写（同 main）；有空白、反斜杠、尖括号、不成对的括号，或 & 会被当成实体时放进 <> 并转义，
@@ -1113,7 +1166,7 @@ index 0000000000000000000000000000000000000000..b66f701ef4f3d69453ce669e4871332b
 +};
 +
 +/**
-+ * 导出 Markdown 链接（PandaWiki 补丁）。链接文字见 markdownLabel，地址见 markdownDestination。不允许的地址（还原实体后
++ * 导出 Markdown 链接（PandaWiki 补丁）。链接文字见 markdownLabel，地址见 markdownDestination。会执行的地址（还原实体后
 + * 再判断）不导出成链接，文字后面用括号保留地址原文，两者都转义，导出的文件里不会多出标签或别的链接。
 + */
 +export var markdownLink = function markdownLink(text, href, context) {

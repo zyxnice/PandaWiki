@@ -1,8 +1,18 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index f1d1de07875ac295b5ac7cca501d98c88d27fda9..79c8272f22c9d8d5b46b82c06d4d93ff7e6970af 100644
+index f1d1de07875ac295b5ac7cca501d98c88d27fda9..28d3d3a5c7840c7ece050f48f734b17ff9ac169d 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -198,6 +198,23 @@ var MarkdownManager = class {
+@@ -93,6 +93,9 @@ function assumeContentType(content, contentType) {
+   return contentType;
+ }
+ 
++// PandaWiki patch: a text ending with a backslash, which would escape the Markdown written after it
++var endsWithBackslash = (text) => /(?:^|[^\\])(?:\\\\)*\\$/.test(text);
++
+ // src/MarkdownManager.ts
+ var MarkdownManager = class {
+   /**
+@@ -198,6 +201,23 @@ var MarkdownManager = class {
        inlineTokens: tokenizeInline,
        blockTokens: tokenizeBlock
      };
@@ -26,7 +36,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..79c8272f22c9d8d5b46b82c06d4d93ff
      let startCb;
      if (!start) {
        startCb = (src) => {
-@@ -215,8 +232,12 @@ var MarkdownManager = class {
+@@ -215,8 +235,12 @@ var MarkdownManager = class {
        name,
        level,
        start: startCb,
@@ -41,7 +51,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..79c8272f22c9d8d5b46b82c06d4d93ff
          if (result && result.type) {
            return {
              ...result,
-@@ -678,7 +699,15 @@ var MarkdownManager = class {
+@@ -678,7 +702,15 @@ var MarkdownManager = class {
          if (!Array.isArray(nodes) && nodes.content) {
            return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
          }
@@ -58,7 +68,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..79c8272f22c9d8d5b46b82c06d4d93ff
        },
        indent: (content) => {
          return this.indentString + content;
-@@ -721,6 +750,11 @@ var MarkdownManager = class {
+@@ -721,6 +753,11 @@ var MarkdownManager = class {
        }
        if (node.type === "text") {
          let textContent = node.text || "";
@@ -70,11 +80,45 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..79c8272f22c9d8d5b46b82c06d4d93ff
          const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
          const marksToClose = findMarksToClose(activeMarks, currentMarks);
          const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
+@@ -766,6 +803,10 @@ var MarkdownManager = class {
+           const mark = activeMarks.get(markType);
+           const closeMarkdown = this.getMarkClosing(markType, mark);
+           if (closeMarkdown) {
++            // PandaWiki patch: doubled here as well (the other marks end there whatever comes before)
++            if (["bold", "italic", "strike"].includes(markType) && !currentMarks.has("code") && endsWithBackslash(textContent)) {
++              textContent += "\\";
++            }
+             textContent += closeMarkdown;
+           }
+           activeMarks.delete(markType);
+@@ -780,7 +821,11 @@ var MarkdownManager = class {
+         result.push(beforeMarkdown + nodeContent + afterMarkdown);
+       }
+     });
+-    return result.join(separator);
++    // PandaWiki patch: a backslash right before a mark, link, image... is doubled, so it stays one
++    return result.map((text, i) => {
++      const next = separator || result[i + 1] || "";
++      return /^[!-/:-@[-`{-~]/.test(next) && endsWithBackslash(text) ? `${text}\\` : text;
++    }).join(separator);
+   }
+   /**
+    * Get the opening markdown syntax for a mark type.
 diff --git a/dist/index.js b/dist/index.js
-index 9e6f25f86ade5ddbd7462084e97390ac0e110797..80b3415692a557ae40bb20deb991b2dd4e62576f 100644
+index 9e6f25f86ade5ddbd7462084e97390ac0e110797..7b9a68adeb3ee6eab7d480987362deabc24c3b0e 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -198,6 +198,23 @@ var MarkdownManager = class {
+@@ -93,6 +93,9 @@ function assumeContentType(content, contentType) {
+   return contentType;
+ }
+ 
++// PandaWiki patch: a text ending with a backslash, which would escape the Markdown written after it
++var endsWithBackslash = (text) => /(?:^|[^\\])(?:\\\\)*\\$/.test(text);
++
+ // src/MarkdownManager.ts
+ var MarkdownManager = class {
+   /**
+@@ -198,6 +201,23 @@ var MarkdownManager = class {
        inlineTokens: tokenizeInline,
        blockTokens: tokenizeBlock
      };
@@ -98,7 +142,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..80b3415692a557ae40bb20deb991b2dd
      let startCb;
      if (!start) {
        startCb = (src) => {
-@@ -215,8 +232,12 @@ var MarkdownManager = class {
+@@ -215,8 +235,12 @@ var MarkdownManager = class {
        name,
        level,
        start: startCb,
@@ -113,7 +157,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..80b3415692a557ae40bb20deb991b2dd
          if (result && result.type) {
            return {
              ...result,
-@@ -678,7 +699,15 @@ var MarkdownManager = class {
+@@ -678,7 +702,15 @@ var MarkdownManager = class {
          if (!Array.isArray(nodes) && nodes.content) {
            return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
          }
@@ -130,7 +174,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..80b3415692a557ae40bb20deb991b2dd
        },
        indent: (content) => {
          return this.indentString + content;
-@@ -721,6 +750,11 @@ var MarkdownManager = class {
+@@ -721,6 +753,11 @@ var MarkdownManager = class {
        }
        if (node.type === "text") {
          let textContent = node.text || "";
@@ -142,3 +186,27 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..80b3415692a557ae40bb20deb991b2dd
          const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
          const marksToClose = findMarksToClose(activeMarks, currentMarks);
          const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
+@@ -766,6 +803,10 @@ var MarkdownManager = class {
+           const mark = activeMarks.get(markType);
+           const closeMarkdown = this.getMarkClosing(markType, mark);
+           if (closeMarkdown) {
++            // PandaWiki patch: doubled here as well (the other marks end there whatever comes before)
++            if (["bold", "italic", "strike"].includes(markType) && !currentMarks.has("code") && endsWithBackslash(textContent)) {
++              textContent += "\\";
++            }
+             textContent += closeMarkdown;
+           }
+           activeMarks.delete(markType);
+@@ -780,7 +821,11 @@ var MarkdownManager = class {
+         result.push(beforeMarkdown + nodeContent + afterMarkdown);
+       }
+     });
+-    return result.join(separator);
++    // PandaWiki patch: a backslash right before a mark, link, image... is doubled, so it stays one
++    return result.map((text, i) => {
++      const next = separator || result[i + 1] || "";
++      return /^[!-/:-@[-`{-~]/.test(next) && endsWithBackslash(text) ? `${text}\\` : text;
++    }).join(separator);
+   }
+   /**
+    * Get the opening markdown syntax for a mark type.

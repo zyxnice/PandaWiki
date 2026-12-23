@@ -3,6 +3,7 @@ import { NodeDraftDetail } from '@/request/nodeDraft';
 import { V1NodeDetailResp } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { DraftBackup } from '@/utils/draftBackup';
+import SourceFallback from '@/components/SourceFallback';
 import { Box } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { useOutletContext, useParams } from 'react-router-dom';
@@ -10,6 +11,9 @@ import { WrapContext } from '..';
 import DraftBackupDialog from '../component/DraftBackupDialog';
 import LoadingEditorWrap from './Loading';
 import EditorWrap from './Wrap';
+
+const OPEN_FAILED_NOTICE =
+  '这篇文档含有编辑器无法识别的内容，暂时不能在这里编辑。下面是原文，不会自动保存，原内容不会被改动。';
 
 const Edit = () => {
   const { id = '' } = useParams();
@@ -155,12 +159,20 @@ const Edit = () => {
         <LoadingEditorWrap />
       ) : (
         detail && (
-          <EditorWrap
+          // the editor could not open the document: its text instead of an
+          // empty page. The editor never mounted, so nothing is saved.
+          <SourceFallback
             key={loadKey}
-            detail={detail}
-            onReload={getDetail}
-            restoredFrom={restoredFrom}
-          />
+            source={detail.content || ''}
+            notice={OPEN_FAILED_NOTICE}
+            sx={{ px: 10, py: 4 }}
+          >
+            <EditorWrap
+              detail={detail}
+              onReload={getDetail}
+              restoredFrom={restoredFrom}
+            />
+          </SourceFallback>
         )
       )}
       {pendingBackup && !loading && (

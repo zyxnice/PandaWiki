@@ -4,6 +4,7 @@ import DocFab from '@/components/docFab';
 import DocSkeleton from '@/components/docSkeleton';
 import ErrorComponent from '@/components/error';
 import ScrollToTopFab from '@/components/scrollToTopFab';
+import SourceFallback from '@/components/sourceFallback';
 import { useBasePath } from '@/hooks/useBasePath';
 import { getDocContentSx } from '@/utils/getDocContentSx';
 import { useStore } from '@/provider';
@@ -30,6 +31,9 @@ const Doc = ({
     return node?.meta?.content_type === 'md';
   }, [node?.meta?.content_type]);
   const baseUrl = useBasePath();
+  // 正文解析失败（在 requestAnimationFrame 里，不会被错误边界捕获）：在渲染中
+  // 抛出，交给外层 SourceFallback 按纯文本显示原文
+  const [renderError, setRenderError] = useState<unknown>(null);
   const editorRef = useTiptap({
     content: node?.content || '',
     editable: false,
@@ -57,16 +61,22 @@ const Doc = ({
 
     setHeadings([]);
     requestAnimationFrame(() => {
-      editorRef.setContent(
-        node?.content || '',
-        isMarkdown ? 'markdown' : 'html',
-      );
+      try {
+        editorRef.setContent(
+          node?.content || '',
+          isMarkdown ? 'markdown' : 'html',
+        );
+      } catch (err) {
+        setRenderError(err);
+      }
     });
   }, [editorRef.editor, isMarkdown, node]);
 
   useEffect(() => {
     document.querySelector('#scroll-container')?.scrollTo({ top: 0 });
   }, [pathname]);
+
+  if (renderError) throw renderError;
 
   return (
     <>
@@ -113,4 +123,26 @@ const Doc = ({
   );
 };
 
-export default Doc;
+const RENDER_FAILED_NOTICE =
+  '这篇文档含有无法按格式显示的内容，下面按纯文本显示原文';
+
+/** 正文无法按格式显示时按纯文本显示原文，不让整页出错。 */
+const DocWithFallback = (props: Parameters<typeof Doc>[0]) => {
+  const { mobile, catalogWidth, kbDetail } = useStore();
+  return (
+    <SourceFallback
+      key={`${props.node?.id}:${props.node?.content}`}
+      source={props.node?.content || ''}
+      notice={RENDER_FAILED_NOTICE}
+      sx={getDocContentSx({
+        docWidth: kbDetail?.settings?.theme_and_style?.doc_width || 'full',
+        mobile: mobile ?? false,
+        catalogWidth: catalogWidth ?? 260,
+      })}
+    >
+      <Doc {...props} />
+    </SourceFallback>
+  );
+};
+
+export default DocWithFallback;

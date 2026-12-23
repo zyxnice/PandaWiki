@@ -1,12 +1,16 @@
 'use client';
 import { getShareV1NodeDetail } from '@/request/ShareNode';
 import { V1NodeDetailResp } from '@/request/types';
+import SourceFallback from '@/components/sourceFallback';
 import { Box } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useWrapContext } from '..';
 import LoadingEditorWrap from './Loading';
 import EditorWrap from './Wrap';
+
+const OPEN_FAILED_NOTICE =
+  '这篇文档含有编辑器无法识别的内容，暂时不能在这里编辑，下面按纯文本显示原文，原内容不会被改动';
 
 const Edit = () => {
   const { id = '' } = useParams();
@@ -72,7 +76,20 @@ const Edit = () => {
         },
       }}
     >
-      {loading ? <LoadingEditorWrap /> : <EditorWrap detail={detail!} />}
+      {loading ? (
+        <LoadingEditorWrap />
+      ) : (
+        // 编辑器打不开这篇文档：显示原文而不是整页出错。保存入口在编辑器
+        // 页面里，这时不显示，原内容不会被覆盖
+        <SourceFallback
+          key={`${detail?.id}:${detail?.content}`}
+          source={detail?.content || ''}
+          notice={OPEN_FAILED_NOTICE}
+          sx={{ px: 10, py: 4 }}
+        >
+          <EditorWrap detail={detail!} />
+        </SourceFallback>
+      )}
     </Box>
   );
 };

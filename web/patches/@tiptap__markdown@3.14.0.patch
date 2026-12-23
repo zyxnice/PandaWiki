@@ -1,0 +1,156 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index f1d1de07875ac295b5ac7cca501d98c88d27fda9..511fdf70f6479dcde86bb9110b9e981529dd26da 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -215,8 +215,17 @@ var MarkdownManager = class {
+       name,
+       level,
+       start: startCb,
+-      tokenizer: (src, tokens) => {
+-        const result = tokenize(src, tokens, helper);
++      // PandaWiki patch (same as upstream @tiptap/markdown 3.35): tokenize with the lexer marked
++      // is running (`this.lexer`), not this manager's own one. Nested block tokens queue their
++      // inline content on the running lexer; with the other lexer, two paragraphs in a list item
++      // (e.g. "1. $$" followed by more lines) made marked throw and the whole document fail.
++      tokenizer(src, tokens) {
++        const lexer = this && this.lexer ? this.lexer : null;
++        const result = tokenize(
++          src,
++          tokens,
++          lexer ? { inlineTokens: (s) => lexer.inlineTokens(s), blockTokens: (s) => lexer.blockTokens(s) } : helper
++        );
+         if (result && result.type) {
+           return {
+             ...result,
+@@ -650,16 +659,44 @@ var MarkdownManager = class {
+         if (token.block) {
+           return parsed.content;
+         }
+-        if (parsed.content.length === 1 && parsed.content[0].type === "paragraph" && parsed.content[0].content) {
+-          return parsed.content[0].content;
+-        }
+-        return parsed.content;
++        // PandaWiki patch (same as upstream @tiptap/markdown 3.35): inline HTML sits inside a
++        // textblock, so keep only its inline nodes. A block tag there (e.g. <div>, <details>)
++        // made the document invalid and later edits to it threw.
++        const inlineContent = this.toInlineContent(parsed.content);
++        return inlineContent.length > 0 ? inlineContent : null;
+       }
+       return parsed;
+     } catch (error) {
+       throw new Error(`Failed to parse HTML in markdown: ${error}`);
+     }
+   }
++  // PandaWiki patch: helpers for parseHTMLToken, as in upstream 3.35.
++  toInlineContent(content) {
++    const inlineTypes = this.getInlineNodeTypes();
++    return content.flatMap((node) => {
++      if (node.type && inlineTypes.has(node.type)) {
++        return [node];
++      }
++      return node.content ? this.toInlineContent(node.content) : [];
++    });
++  }
++  getInlineNodeTypes() {
++    if (this.inlineNodeTypesCache) {
++      return this.inlineNodeTypesCache;
++    }
++    const types = /* @__PURE__ */ new Set(["text"]);
++    try {
++      const schema = _core.getSchema(this.baseExtensions);
++      Object.values(schema.nodes).forEach((type) => {
++        if (type.isInline) {
++          types.add(type.name);
++        }
++      });
++    } catch (e) {
++    }
++    this.inlineNodeTypesCache = types;
++    return types;
++  }
+   renderNodeToMarkdown(node, parentNode, index = 0, level = 0) {
+     var _a;
+     if (node.type === "text") {
+diff --git a/dist/index.js b/dist/index.js
+index 9e6f25f86ade5ddbd7462084e97390ac0e110797..32b8f57f84965c3ff1ce5a1e373cdd308dd0e54d 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -8,7 +8,8 @@ import {
+ import {
+   flattenExtensions,
+   generateJSON,
+-  getExtensionField
++  getExtensionField,
++  getSchema
+ } from "@tiptap/core";
+ import { marked } from "marked";
+ 
+@@ -215,8 +216,17 @@ var MarkdownManager = class {
+       name,
+       level,
+       start: startCb,
+-      tokenizer: (src, tokens) => {
+-        const result = tokenize(src, tokens, helper);
++      // PandaWiki patch (same as upstream @tiptap/markdown 3.35): tokenize with the lexer marked
++      // is running (`this.lexer`), not this manager's own one. Nested block tokens queue their
++      // inline content on the running lexer; with the other lexer, two paragraphs in a list item
++      // (e.g. "1. $$" followed by more lines) made marked throw and the whole document fail.
++      tokenizer(src, tokens) {
++        const lexer = this && this.lexer ? this.lexer : null;
++        const result = tokenize(
++          src,
++          tokens,
++          lexer ? { inlineTokens: (s) => lexer.inlineTokens(s), blockTokens: (s) => lexer.blockTokens(s) } : helper
++        );
+         if (result && result.type) {
+           return {
+             ...result,
+@@ -650,16 +660,44 @@ var MarkdownManager = class {
+         if (token.block) {
+           return parsed.content;
+         }
+-        if (parsed.content.length === 1 && parsed.content[0].type === "paragraph" && parsed.content[0].content) {
+-          return parsed.content[0].content;
+-        }
+-        return parsed.content;
++        // PandaWiki patch (same as upstream @tiptap/markdown 3.35): inline HTML sits inside a
++        // textblock, so keep only its inline nodes. A block tag there (e.g. <div>, <details>)
++        // made the document invalid and later edits to it threw.
++        const inlineContent = this.toInlineContent(parsed.content);
++        return inlineContent.length > 0 ? inlineContent : null;
+       }
+       return parsed;
+     } catch (error) {
+       throw new Error(`Failed to parse HTML in markdown: ${error}`);
+     }
+   }
++  // PandaWiki patch: helpers for parseHTMLToken, as in upstream 3.35.
++  toInlineContent(content) {
++    const inlineTypes = this.getInlineNodeTypes();
++    return content.flatMap((node) => {
++      if (node.type && inlineTypes.has(node.type)) {
++        return [node];
++      }
++      return node.content ? this.toInlineContent(node.content) : [];
++    });
++  }
++  getInlineNodeTypes() {
++    if (this.inlineNodeTypesCache) {
++      return this.inlineNodeTypesCache;
++    }
++    const types = /* @__PURE__ */ new Set(["text"]);
++    try {
++      const schema = getSchema(this.baseExtensions);
++      Object.values(schema.nodes).forEach((type) => {
++        if (type.isInline) {
++          types.add(type.name);
++        }
++      });
++    } catch (e) {
++    }
++    this.inlineNodeTypesCache = types;
++    return types;
++  }
+   renderNodeToMarkdown(node, parentNode, index = 0, level = 0) {
+     var _a;
+     if (node.type === "text") {

@@ -71,7 +71,7 @@ jobs:
         # eslint errors, and web/packages is outside this eslint config:
         # prettier only.
         run: |
-          files="next.config.ts src/app/global-error.tsx src/app/layout.tsx src/components/footer/index.tsx src/components/sourceCodeLink/index.tsx src/utils/sourceCodeUrl.ts src/views/widget/index.tsx tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs src/utils/watermark.ts src/utils/copyProtection.ts src/hooks/useCopyProtection.ts src/components/copyProtection/index.tsx src/components/watermark/WaterMarkProvider.tsx tests/watermark.test.mjs tests/copy-protection.test.mjs"
+          files="next.config.ts src/app/global-error.tsx src/app/layout.tsx src/components/footer/index.tsx src/components/sourceCodeLink/index.tsx src/utils/sourceCodeUrl.ts src/views/widget/index.tsx tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs src/utils/watermark.ts src/utils/copyProtection.ts src/hooks/useCopyProtection.ts src/components/copyProtection/index.tsx src/components/watermark/WaterMarkProvider.tsx tests/watermark.test.mjs tests/copy-protection.test.mjs src/components/sourceFallback/index.tsx"
           pnpm exec eslint $files
           pnpm exec prettier --check $files src/provider/index.tsx src/views/feedback/index.tsx src/views/h5Chat/index.tsx ../packages/ui/src/footer/index.tsx ../packages/ui/src/welcomeFooter/index.tsx
 

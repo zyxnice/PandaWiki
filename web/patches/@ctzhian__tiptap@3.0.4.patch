@@ -401,6 +401,39 @@ index c48363986f0c06ae646bd24e46fba882a42831d7..3d6515bcf974adbb33ea0fad396ea3c6
 +  return deduplicatedExtensions;
  };
 \ No newline at end of file
+diff --git a/dist/extension/mark/Tooltip.js b/dist/extension/mark/Tooltip.js
+index b5a3b910cc5dac89e71f2df059a0e06dcfcf3cf4..9aa2a9bea7bd945fa6bade0a7924e5f14d4bdb8a 100644
+--- a/dist/extension/mark/Tooltip.js
++++ b/dist/extension/mark/Tooltip.js
+@@ -3,6 +3,7 @@ import { Plugin } from '@tiptap/pm/state';
+ import { Decoration, DecorationSet } from '@tiptap/pm/view';
+ import { ReactMarkViewRenderer } from '@tiptap/react';
+ import TooltipView from "../component/Tooltip";
++import { escapeHtml, unescapeHtml } from "../../util/safeUrl";
+ export var Tooltip = Mark.create({
+   name: 'tooltip',
+   addOptions: function addOptions() {
+@@ -106,7 +107,8 @@ export var Tooltip = Mark.create({
+       if (!tooltipMatch) {
+         return;
+       }
+-      var tooltip = tooltipMatch[1];
++      // 导出时转义过（PandaWiki 补丁），读回原文
++      var tooltip = unescapeHtml(tooltipMatch[1]);
+       return {
+         type: 'tooltip',
+         raw: match[0],
+@@ -135,7 +137,8 @@ export var Tooltip = Mark.create({
+     if (!tooltip) {
+       return content;
+     }
+-    return "<span data-tooltip=\"".concat(tooltip, "\">").concat(content, "</span>");
++    // 提示文字放在属性里，转义引号和尖括号，不会结束属性或标签（PandaWiki 补丁）
++    return "<span data-tooltip=\"".concat(escapeHtml(tooltip).replace(/'/g, '&#39;'), "\">").concat(content, "</span>");
+   }
+ });
+ export default Tooltip;
+\ No newline at end of file
 diff --git a/dist/extension/node/Attachment.js b/dist/extension/node/Attachment.js
 index 6a5331d17fd41e29ba7a6b35b71fd67b07c01d2c..9a974674988978398924c5ed36777d86a1e153d8 100644
 --- a/dist/extension/node/Attachment.js
@@ -558,14 +591,14 @@ index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf
            return true;
          }
 diff --git a/dist/extension/node/Link/index.js b/dist/extension/node/Link/index.js
-index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..658092d53148b88a6ef2914b5679df6fcbf5798e 100644
+index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..b67ecb0d6b455ff4c63e82a68286a6a2e38fab85 100644
 --- a/dist/extension/node/Link/index.js
 +++ b/dist/extension/node/Link/index.js
 @@ -14,6 +14,7 @@ import { autolink } from "./helpers/autolink";
  import { clickHandler } from "./helpers/clickHandler";
  import { pasteHandler } from "./helpers/pasteHandler";
  import { UNICODE_WHITESPACE_REGEX_GLOBAL } from "./helpers/whitespace";
-+import { isSafeLinkUrl } from "../../../util/safeUrl";
++import { isSafeLinkUrl, markdownLink, unescapeMarkdown } from "../../../util/safeUrl";
  
  // export const pasteRegex =
  //   /https?:\/\/(?:www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z]{2,}\b(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)/gi
@@ -578,7 +611,26 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..658092d53148b88a6ef2914b5679df6f
                  var downloadLink = document.createElement('a');
                  downloadLink.href = href;
                  downloadLink.download = downloadAttr === '' ? href.split('/').pop() || 'download' : downloadAttr;
-@@ -420,12 +423,19 @@ export var BlockLinkExtension = Node.create({
+@@ -381,7 +384,8 @@ export var InlineLinkExtension = Node.create({
+   },
+   markdownTokenName: 'link',
+   parseMarkdown: function parseMarkdown(token, helpers) {
+-    var text = token.text || '';
++    // 导出时转义过的文字读回原文（PandaWiki 补丁）
++    var text = unescapeMarkdown(token.text || '');
+     return helpers.createNode('inlineLink', {
+       href: token.href || '',
+       title: text,
+@@ -393,7 +397,7 @@ export var InlineLinkExtension = Node.create({
+     var _node$attrs, _node$attrs2, _node$attrs3;
+     var href = ((_node$attrs = node.attrs) === null || _node$attrs === void 0 ? void 0 : _node$attrs.href) || '';
+     var text = ((_node$attrs2 = node.attrs) === null || _node$attrs2 === void 0 ? void 0 : _node$attrs2.title) || ((_node$attrs3 = node.attrs) === null || _node$attrs3 === void 0 ? void 0 : _node$attrs3.href) || '';
+-    return "[".concat(text, "](").concat(href, ")");
++    return markdownLink(text, href);
+   },
+   addNodeView: function addNodeView() {
+     return ReactNodeViewRenderer(LinkViewWrapper);
+@@ -420,12 +424,19 @@ export var BlockLinkExtension = Node.create({
        href: {
          default: null,
          parseHTML: function parseHTML(element) {
@@ -599,6 +651,63 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..658092d53148b88a6ef2914b5679df6f
            return {
              href: attributes.href
            };
+@@ -538,6 +549,11 @@ export var BlockLinkExtension = Node.create({
+       }
+     }];
+   },
++  // 块链接导出成普通链接（PandaWiki 补丁），读回时是行内链接
++  renderMarkdown: function renderMarkdown(node) {
++    var attrs = node.attrs || {};
++    return markdownLink(attrs.title || attrs.href || '', attrs.href || '');
++  },
+   renderHTML: function renderHTML(_ref5) {
+     var HTMLAttributes = _ref5.HTMLAttributes;
+     var title = HTMLAttributes.title || HTMLAttributes.href && getLinkTitle(HTMLAttributes.href);
+diff --git a/dist/extension/node/TableOfContents/index.js b/dist/extension/node/TableOfContents/index.js
+index 5fe870faad4ef02227c42cdeba11a93a45a4ca61..7eb5ead56cc7d310190bba053e185cb73944ac42 100644
+--- a/dist/extension/node/TableOfContents/index.js
++++ b/dist/extension/node/TableOfContents/index.js
+@@ -275,7 +275,6 @@ export var TableOfContentsExtension = Extension.create({
+   },
+   onCreate: function onCreate() {
+     var _this3 = this;
+-    var tr = this.editor.state.tr;
+     var existingIds = [];
+     if (this.options.scrollParent && typeof this.options.scrollParent !== 'function') {
+       console.warn("[Tiptap Table of Contents Deprecation Notice]: The 'scrollParent' option must now be provided as a callback function that returns the 'scrollParent' element. The ability to pass this option directly will be deprecated in future releases.");
+@@ -283,6 +282,10 @@ export var TableOfContentsExtension = Extension.create({
+ 
+     // 异步处理初始 ID 分配，避免与初始输入竞争
+     requestAnimationFrame(function () {
++      // PandaWiki 补丁：编辑器可能已销毁，内容也可能已被替换；按当前内容生成事务。某个标题所在的
++      // 块不合结构时跳过这个标题，不让未捕获的错误打断后面的目录更新
++      if (_this3.editor.isDestroyed) return;
++      var tr = _this3.editor.state.tr;
+       _this3.editor.state.doc.descendants(function (node, pos) {
+         var _this3$options$anchor;
+         var nodeId = node.attrs.id;
+@@ -297,13 +300,17 @@ export var TableOfContentsExtension = Extension.create({
+           } else {
+             id = uuidv4();
+           }
+-          tr.setNodeMarkup(pos, undefined, _objectSpread(_objectSpread({}, node.attrs), {}, {
+-            id: id
+-          }));
++          try {
++            tr.setNodeMarkup(pos, undefined, _objectSpread(_objectSpread({}, node.attrs), {}, {
++              id: id
++            }));
++          } catch (e) {
++            console.warn('[TableOfContents] heading id skipped', e);
++          }
+         }
+         existingIds.push(nodeId);
+       });
+-      _this3.editor.view.dispatch(tr);
++      if (tr.docChanged) _this3.editor.view.dispatch(tr);
+ 
+       // 延迟初始化 TOC 数据
+       setTimeout(function () {
 diff --git a/dist/extension/node/Video.js b/dist/extension/node/Video.js
 index 9fbbf35bc3c507207f518a650325d1fcb2cce477..51d27aedbee6595e8f3d952385d2ee535f5e4c34 100644
 --- a/dist/extension/node/Video.js
@@ -635,20 +744,23 @@ index 4a8612aceaf935e644a8ee1fc9c897ffdb48bd6d..50fcc2567332c2861c4e18ff41a7fd2a
      getStaticRenderToHTMLStringByJSON: (json: JSONContent) => string;
 diff --git a/dist/util/safeUrl.d.ts b/dist/util/safeUrl.d.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c0ac5ed3922eff91b203f49ef9581635243e744c
+index 0000000000000000000000000000000000000000..6aa1d22a7b7f002f77a1bb1f9ace2b57fbc1a820
 --- /dev/null
 +++ b/dist/util/safeUrl.d.ts
-@@ -0,0 +1,4 @@
+@@ -0,0 +1,7 @@
 +export declare const isSafeFrameUrl: (value: unknown) => boolean;
 +export declare const isSafeLinkUrl: (value: unknown) => boolean;
 +export declare const escapeHtml: (value: unknown) => string;
++export declare const unescapeHtml: (value: unknown) => string;
++export declare const markdownLink: (text: unknown, href: unknown) => string;
++export declare const unescapeMarkdown: (value: unknown) => string;
 +export declare const withSafeUrlAttr: <T extends Record<string, any>>(attrs: T, key: keyof T & string, isSafe: (value: unknown) => boolean) => T;
 diff --git a/dist/util/safeUrl.js b/dist/util/safeUrl.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..0b25cffd7d52bf373dda95f4d3a85bc88b618f41
+index 0000000000000000000000000000000000000000..30a66bc58746220d634d3c283a10f79cd6b925cc
 --- /dev/null
 +++ b/dist/util/safeUrl.js
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,74 @@
 +// 渲染层的地址白名单（PandaWiki 补丁）。
 +// 文档内容可能来自编辑器以外的写入（导入、采集、接口、直接改库），
 +// 显示时不能信任库里的地址：内嵌页面和附件只用 http/https，链接另外允许 mailto/tel。
@@ -679,6 +791,39 @@ index 0000000000000000000000000000000000000000..0b25cffd7d52bf373dda95f4d3a85bc8
 + */
 +export var escapeHtml = function escapeHtml(value) {
 +  return String(value === null || value === undefined ? '' : value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
++};
++
++/**
++ * 导出 Markdown 时还原 escapeHtml 转义过的属性值（读回导出的文件时用），也认 &#39;。
++ */
++export var unescapeHtml = function unescapeHtml(value) {
++  return String(value === null || value === undefined ? '' : value).replace(/&(quot|#39|lt|gt|amp);/g, function (_, name) {
++    return {
++      quot: '"',
++      '#39': "'",
++      lt: '<',
++      gt: '>',
++      amp: '&'
++    }[name];
++  });
++};
++
++/**
++ * 导出 Markdown 链接（PandaWiki 补丁）。文字里的 Markdown 和 HTML 符号用反斜杠转义，地址里会结束链接的
++ * 括号、尖括号和空白也转义，导出的文件里不会多出标签或别的链接；不允许的地址只导出文字。
++ */
++export var markdownLink = function markdownLink(text, href) {
++  var label = String(text || href || '').replace(/[\\`*_~[\]<>&|!]/g, '\\$&');
++  if (!href || !isSafeLinkUrl(href)) return label;
++  var dest = String(href).replace(/[\\()<>]/g, '\\$&').replace(/\s/g, encodeURIComponent);
++  return "[".concat(label, "](").concat(dest, ")");
++};
++
++/**
++ * 读回 markdownLink 导出的文字：去掉反斜杠转义（CommonMark 规则，只对 ASCII 标点）。
++ */
++export var unescapeMarkdown = function unescapeMarkdown(value) {
++  return String(value === null || value === undefined ? '' : value).replace(/\\([!-/:-@[-`{-~])/g, '$1');
 +};
 +
 +/**

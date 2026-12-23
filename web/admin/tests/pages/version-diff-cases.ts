@@ -30,8 +30,11 @@ const MIXED = [
   '',
 ].join('\n');
 const PLAIN = '# 标题\n\n- 一\n- 二 PLAIN_END\n';
-// the editor's Markdown parser cannot read this one at all
-const UNREADABLE = '1. $$\n   x\n   $$\n\nRAW_END\n';
+// a block formula straight after a list marker (the parser used to throw)
+const LIST_MATH = '1. $$\n   x\n   $$\n\nMATH_END\n';
+// the page makes the editor's HTML parsing fail on this marker
+// (tests/pages/version-diff.tsx), as content it cannot read would
+export const FAIL_MARK = 'FORCE_PARSE_FAIL';
 
 export const CASES = [
   {
@@ -76,9 +79,27 @@ export const CASES = [
     expect: 'FENCE_END',
   },
   {
-    name: 'md-unreadable',
-    props: { newContent: UNREADABLE, newContentType: 'md' },
+    name: 'md-list-math',
+    props: { newContent: LIST_MATH, newContentType: 'md' },
+    expect: 'MATH_END',
+  },
+  {
+    name: 'html-unreadable',
+    props: {
+      newContent: `<p>${FAIL_MARK} RAW_END</p>`,
+      newContentType: 'html',
+    },
     expect: 'RAW_END',
+  },
+  {
+    name: 'html-compare-unreadable',
+    props: {
+      oldContent: '<p>旧</p>',
+      oldContentType: 'html',
+      newContent: `<p>${FAIL_MARK} RAWDIFF_END</p>`,
+      newContentType: 'html',
+    },
+    expect: 'RAWDIFF_END',
   },
   {
     name: 'html',
@@ -97,5 +118,45 @@ export const CASES = [
       newContentType: 'html',
     },
     expect: 'HTMLDIFF_END',
+  },
+];
+
+// The same VersionDiff given one version, then another (the history and
+// draft pages keep it mounted while the user picks versions): the second
+// one must show, not the first.
+export const SEQUENCES = [
+  {
+    name: 'md-then-md',
+    first: { newContent: '# 一\n\nFIRST_VERSION\n', newContentType: 'md' },
+    second: { newContent: '# 二\n\nSECOND_VERSION\n', newContentType: 'md' },
+  },
+  {
+    name: 'html-then-html',
+    first: { newContent: '<p>FIRST_VERSION</p>', newContentType: 'html' },
+    second: { newContent: '<p>SECOND_VERSION</p>', newContentType: 'html' },
+  },
+  {
+    name: 'html-compare-then-compare',
+    first: {
+      oldContent: '<p>旧</p>',
+      oldContentType: 'html',
+      newContent: '<p>FIRST_VERSION</p>',
+      newContentType: 'html',
+    },
+    second: {
+      oldContent: '<p>旧</p>',
+      oldContentType: 'html',
+      newContent: '<p>SECOND_VERSION</p>',
+      newContentType: 'html',
+    },
+  },
+  {
+    // after a version that could not be shown, the next one shows formatted
+    name: 'unreadable-then-html',
+    first: {
+      newContent: `<p>${FAIL_MARK} FIRST_VERSION</p>`,
+      newContentType: 'html',
+    },
+    second: { newContent: '<h2>SECOND_VERSION</h2>', newContentType: 'html' },
   },
 ];

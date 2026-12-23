@@ -4,8 +4,8 @@
 // the editor's own diff (EditorDiff).
 import { Editor, EditorDiff, useTiptap } from '@ctzhian/tiptap';
 import { Box } from '@mui/material';
-import { Component, type ReactNode } from 'react';
 import ReactDiffViewer from 'react-diff-viewer';
+import SourceFallback from '@/components/SourceFallback';
 import { diffUnavailableReason, isMarkdown } from '@/utils/versionDiff';
 
 const noticeSx = {
@@ -18,44 +18,8 @@ const noticeSx = {
   bgcolor: 'action.hover',
 };
 
-/**
- * Shows the stored text when a version cannot be displayed, so one bad
- * version neither empties the page nor hides its view and restore buttons.
- * Key it by the content: a new version starts without the error.
- */
-class FallbackToSource extends Component<
-  { source: string; children: ReactNode },
-  { error: string | null }
-> {
-  state = { error: null as string | null };
-
-  static getDerivedStateFromError(error: unknown) {
-    return { error: String((error as Error)?.message || error) };
-  }
-
-  render() {
-    if (this.state.error === null) return this.props.children;
-    return (
-      <>
-        <Box sx={noticeSx}>
-          这个版本无法按格式显示（{this.state.error.slice(0, 120)}
-          ），下面显示原文
-        </Box>
-        <Box
-          component='pre'
-          sx={{
-            m: 0,
-            fontSize: 13,
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-          }}
-        >
-          {this.props.source}
-        </Box>
-      </>
-    );
-  }
-}
+// shown when a version cannot be displayed: its text follows
+const UNREADABLE_NOTICE = '这个版本含有无法按格式显示的内容，下面显示原文';
 
 /** One version, read-only. */
 const VersionContent = ({
@@ -67,22 +31,18 @@ const VersionContent = ({
 }) => {
   const md = isMarkdown(contentType);
   // a new editor per version (the content type and the content are read
-  // when the editor is created)
+  // when the editor is created); without it the previous version stays
   const key = `${md ? 'md' : 'html'}:${content}`;
   return (
-    <FallbackToSource key={key} source={content}>
+    <SourceFallback key={key} source={content} notice={UNREADABLE_NOTICE}>
       <ReadOnlyEditor content={content} markdown={md} />
-    </FallbackToSource>
+    </SourceFallback>
   );
 };
 
 /**
  * The content is given when the editor is created, as the document editor
- * does, not set afterwards: the Markdown parser may give a list item that
- * does not start with a paragraph (a code fence or a quote right after the
- * list marker). Created with it, the editor shows it as it is; set
- * afterwards, the change is checked against the schema in the same step as
- * the heading ids are added, and throws.
+ * does, not set afterwards.
  */
 const ReadOnlyEditor = ({
   content,
@@ -153,13 +113,18 @@ const VersionDiff = ({
     );
   }
   return (
-    <FallbackToSource key={`${oldContent}\n${newContent}`} source={newContent}>
+    // a new diff per pair of versions, as for VersionContent
+    <SourceFallback
+      key={`${oldContent}\n${newContent}`}
+      source={newContent}
+      notice={UNREADABLE_NOTICE}
+    >
       <EditorDiff
         oldHtml={oldContent}
         newHtml={newContent}
         baseUrl={window.__BASENAME__ || ''}
       />
-    </FallbackToSource>
+    </SourceFallback>
   );
 };
 

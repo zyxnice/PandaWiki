@@ -49,7 +49,11 @@ import {
   ATTACHMENT_WARNING,
   answerWider,
   botGroupsWarning,
+  inheritSources,
   isRestricted,
+  permissionEditKey,
+  permissionSummaryText,
+  summaryRestricted,
   withWidenConfirm,
 } from '@/utils/nodeAcl';
 import { askWidenConfirm } from '@/utils/widenConfirm';
@@ -90,13 +94,17 @@ const PER_OPTIONS = [
   },
 ];
 
-const LEVEL_TEXT: Record<string, string> = {
-  open: '完全开放',
-  partial: '部分开放',
-  closed: '完全禁止',
-};
+// how many folders the inheritance preview loads and shows
+const MAX_PREVIEW_SOURCES = 10;
+
+// a folder whose permissions the selection gets when inheriting; source ''
+// is the top level (perm null: open)
+type InheritPreview = { source: string; perm: NodePermission | null };
 
 const groupIds = (list: GroupOption[]) => list.map(item => item.id!);
+
+const detailIds = (list?: DomainNodeGroupDetail[]) =>
+  (list || []).map(item => item.auth_group_id!);
 
 const sameGroups = (a: DomainNodeGroupDetail[], b: DomainNodeGroupDetail[]) =>
   a.length === b.length &&
@@ -115,6 +123,18 @@ const DocPropertiesModal = ({
   const sseClientRef = useRef<SSEClient<StreamSummaryEvent> | null>(null);
   const [userGroups, setUserGroups] = useState<GroupOption[]>([]);
   const [inheritInfo, setInheritInfo] = useState<NodePermission | null>(null);
+  // the current permissions of a single document or folder: nothing can be
+  // saved before they are in (the form would otherwise send its defaults)
+  const [permState, setPermState] = useState<'loading' | 'ready' | 'failed'>(
+    'loading',
+  );
+  // permissionEditKey of the loaded permissions: unchanged ones are not sent
+  const loadedKey = useRef('');
+  // what inheriting gives (see inheritSources); null while loading
+  const [preview, setPreview] = useState<InheritPreview[] | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  // drops the answers of requests made for an earlier opening
+  const loadSeq = useRef(0);
   // "部分开放" (user groups) is available once visitor permissions are
   const partialSupported = useFeatureValueSupported('visitorPermissionControl');
   const isFolder =
@@ -174,11 +194,8 @@ const DocPropertiesModal = ({
     );
   const restricted = custom
     ? isRestricted([watchVisible, watchVisitable, effAnswerable])
-    : isRestricted([
-        inheritInfo?.permissions?.visible,
-        inheritInfo?.permissions?.visitable,
-        inheritInfo?.permissions?.answerable,
-      ]);
+    : (preview || []).some(item => summaryRestricted(item.perm));
+  const sources = isBatch ? inheritSources(data) : [data?.[0]?.parent_id || ''];
 
   const onGenerateSummary = () => {
     setSummaryLoading(true);
@@ -214,6 +231,7 @@ const DocPropertiesModal = ({
   };
 
   const onSubmit = handleSubmit(async values => {
+    if (permState !== 'ready') return;
     const ids = data.map(item => item.id!);
     let body: NodePermissionEdit;
     if (values.mode === 'inherit') {
@@ -245,14 +263,20 @@ const DocPropertiesModal = ({
     if (hasFolder && values.applyToChildren) {
       body.apply_to_children = true;
     }
+    // a single document or folder whose permissions were left as they are
+    // (say only the name changed) sends no permission change
+    const permChanged =
+      isBatch || permissionEditKey(body) !== loadedKey.current;
     setLoading(true);
     try {
-      // a change that lets more people in is confirmed first
-      const { done } = await withWidenConfirm(
-        confirm_widen => editNodePermission({ ...body, confirm_widen }),
-        askWidenConfirm,
-      );
-      if (!done) return;
+      if (permChanged) {
+        // a change that lets more people in is confirmed first
+        const { done } = await withWidenConfirm(
+          confirm_widen => editNodePermission({ ...body, confirm_widen }),
+          askWidenConfirm,
+        );
+        if (!done) return;
+      }
       if (!isBatch && !isFolder) {
         await putApiV1NodeDetail({
           id: data[0].id!,
@@ -275,6 +299,7 @@ const DocPropertiesModal = ({
 
   useEffect(() => {
     if (open && data) {
+      const seq = ++loadSeq.current;
       if (partialSupported) {
         getApiProV1AuthGroupList({
           kb_id: kb_id!,
@@ -284,40 +309,93 @@ const DocPropertiesModal = ({
           setUserGroups((res.list || []) as GroupOption[]);
         });
       }
-      if (isBatch) return;
+      if (isBatch) {
+        // a batch has no current permissions to start from: always sent
+        setPermState('ready');
+        return;
+      }
+      setPermState('loading');
       setValue('name', data[0].name!);
       setValue('summary', data[0].summary!);
       getNodePermission({
         kb_id: kb_id!,
         id: data[0].id!,
-      }).then(res => {
-        setInheritInfo(res);
-        setValue('mode', res.inherit ? 'inherit' : 'custom');
-        const permissions = res.permissions;
-        if (permissions) {
-          setValue('answerable', permissions.answerable || null);
-          setValue('visitable', permissions.visitable || null);
-          setValue('visible', permissions.visible || null);
-        }
-        const toOptions = (list?: DomainNodeGroupDetail[]) =>
-          (list || []).map(item => ({
-            id: item.auth_group_id,
-            name: item.name,
-            path: item.name,
-          })) as GroupOption[];
-        setValue('answerable_groups', toOptions(res.answerable_groups));
-        setValue('visitable_groups', toOptions(res.visitable_groups));
-        setValue('visible_groups', toOptions(res.visible_groups));
-        // the two scopes are kept the same unless they already differ
-        setValue(
-          'syncAnswer',
-          permissions?.answerable === permissions?.visitable &&
-            sameGroups(res.answerable_groups || [], res.visitable_groups || []),
-        );
-      });
+      }).then(
+        res => {
+          if (seq !== loadSeq.current) return;
+          loadedKey.current = permissionEditKey(
+            res.inherit
+              ? { inherit: true }
+              : {
+                  permissions: res.permissions,
+                  visible_groups: detailIds(res.visible_groups),
+                  visitable_groups: detailIds(res.visitable_groups),
+                  answerable_groups: detailIds(res.answerable_groups),
+                },
+          );
+          setInheritInfo(res);
+          setValue('mode', res.inherit ? 'inherit' : 'custom');
+          const permissions = res.permissions;
+          if (permissions) {
+            setValue('answerable', permissions.answerable || null);
+            setValue('visitable', permissions.visitable || null);
+            setValue('visible', permissions.visible || null);
+          }
+          const toOptions = (list?: DomainNodeGroupDetail[]) =>
+            (list || []).map(item => ({
+              id: item.auth_group_id,
+              name: item.name,
+              path: item.name,
+            })) as GroupOption[];
+          setValue('answerable_groups', toOptions(res.answerable_groups));
+          setValue('visitable_groups', toOptions(res.visitable_groups));
+          setValue('visible_groups', toOptions(res.visible_groups));
+          // the two scopes are kept the same unless they already differ
+          setValue(
+            'syncAnswer',
+            permissions?.answerable === permissions?.visitable &&
+              sameGroups(
+                res.answerable_groups || [],
+                res.visitable_groups || [],
+              ),
+          );
+          setPermState('ready');
+        },
+        () => {
+          // the request client already showed the error
+          if (seq === loadSeq.current) setPermState('failed');
+        },
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, data, partialSupported]);
+
+  // inheriting: the permissions of the folders it then follows
+  const sourcesKey = sources.join(',');
+  useEffect(() => {
+    if (!open || watchMode !== 'inherit') return;
+    const seq = loadSeq.current;
+    setPreview(null);
+    setPreviewFailed(false);
+    Promise.all(
+      sources.slice(0, MAX_PREVIEW_SOURCES).map(source =>
+        source
+          ? getNodePermission({ kb_id: kb_id!, id: source }).then(perm => ({
+              source,
+              perm,
+            }))
+          : Promise.resolve({ source, perm: null }),
+      ),
+    ).then(
+      list => {
+        if (seq === loadSeq.current) setPreview(list);
+      },
+      () => {
+        if (seq === loadSeq.current) setPreviewFailed(true);
+      },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, watchMode, sourcesKey]);
 
   // the selected groups with their full path and bots, once the list is in
   useEffect(() => {
@@ -341,8 +419,13 @@ const DocPropertiesModal = ({
 
   useEffect(() => {
     if (!open) {
+      loadSeq.current++;
       reset();
       setInheritInfo(null);
+      setPermState('loading');
+      loadedKey.current = '';
+      setPreview(null);
+      setPreviewFailed(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -438,6 +521,7 @@ const DocPropertiesModal = ({
       width={700}
       okButtonProps={{
         loading: loading,
+        disabled: permState !== 'ready',
       }}
       onOk={onSubmit}
     >
@@ -514,116 +598,146 @@ const DocPropertiesModal = ({
             </FormItem>
           </>
         )}
-        <FormItem label='权限来源' sx={{ mt: isBatch ? 2 : 0 }}>
-          <Controller
-            name='mode'
-            control={control}
-            render={({ field }) => (
-              <RadioGroup row {...field} sx={{ gap: 2 }}>
-                <FormControlLabel
-                  value='inherit'
-                  control={<Radio size='small' />}
-                  label='继承上级文件夹'
-                />
-                <FormControlLabel
-                  value='custom'
-                  control={<Radio size='small' />}
-                  label='自定义'
-                />
-              </RadioGroup>
-            )}
-          />
-        </FormItem>
-        {watchMode === 'inherit' && (
-          <FormItem label=' '>
-            <StyledText sx={{ fontSize: 14 }}>
-              {isBatch
-                ? '跟随各自的上级文件夹，上级权限改变时自动更新；在顶层时为完全开放。'
-                : inheritInfo?.inherit && inheritInfo.permissions
-                  ? `当前跟随${
-                      inheritInfo.inherit_from
-                        ? `“${inheritInfo.inherit_from.name}”`
-                        : '顶层（完全开放）'
-                    }：导航内可见 ${LEVEL_TEXT[inheritInfo.permissions.visible || ''] || '完全禁止'}，可被访问 ${
-                      LEVEL_TEXT[inheritInfo.permissions.visitable || ''] ||
-                      '完全禁止'
-                    }，可被问答 ${
-                      LEVEL_TEXT[inheritInfo.permissions.answerable || ''] ||
-                      '完全禁止'
-                    }。上级权限改变时自动更新。`
-                  : '保存后跟随上级文件夹的权限，上级权限改变时自动更新；在顶层时为完全开放。'}
-            </StyledText>
+        {permState === 'loading' && (
+          <FormItem label='权限' sx={{ mt: isBatch ? 2 : 0 }}>
+            <StyledText sx={{ fontSize: 14 }}>正在加载当前权限…</StyledText>
           </FormItem>
         )}
-
-        {custom && (
+        {permState === 'failed' && (
+          <Alert severity='error'>
+            当前权限加载失败，暂不能保存，请关闭后重试
+          </Alert>
+        )}
+        {permState === 'ready' && (
           <>
-            <FormItem label='导航内可见'>{levelRadios('visible')}</FormItem>
-            {watchVisible === ConstsNodeAccessPerm.NodeAccessPermPartial &&
-              groupPicker('visible_groups', '导航内可见的用户组')}
-
-            <FormItem label='可被访问'>{levelRadios('visitable')}</FormItem>
-            {watchVisitable === ConstsNodeAccessPerm.NodeAccessPermPartial &&
-              groupPicker('visitable_groups', '可被访问的用户组')}
-
-            <FormItem label='可被问答'>
+            <FormItem label='权限来源' sx={{ mt: isBatch ? 2 : 0 }}>
               <Controller
-                name='syncAnswer'
+                name='mode'
                 control={control}
                 render={({ field }) => (
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        size='small'
-                        checked={field.value}
-                        onChange={(_, checked) => field.onChange(checked)}
-                      />
-                    }
-                    label='与可被访问相同'
-                  />
+                  <RadioGroup row {...field} sx={{ gap: 2 }}>
+                    <FormControlLabel
+                      value='inherit'
+                      control={<Radio size='small' />}
+                      label='继承上级文件夹'
+                    />
+                    <FormControlLabel
+                      value='custom'
+                      control={<Radio size='small' />}
+                      label='自定义'
+                    />
+                  </RadioGroup>
                 )}
               />
             </FormItem>
-            {!watchSyncAnswer && (
+            {watchMode === 'inherit' && (
+              <FormItem label=' '>
+                <Stack gap={0.5} sx={{ fontSize: 14 }}>
+                  <StyledText sx={{ fontSize: 14 }}>
+                    {isBatch
+                      ? '保存后各自跟随上级文件夹的权限，上级权限改变时自动更新；在顶层时为完全开放。继承后将得到：'
+                      : '保存后跟随上级文件夹的权限，上级权限改变时自动更新。继承后将得到：'}
+                  </StyledText>
+                  {previewFailed ? (
+                    <Alert severity='error'>
+                      上级文件夹的权限加载失败，无法显示继承后的权限
+                    </Alert>
+                  ) : !preview ? (
+                    <StyledText sx={{ fontSize: 14 }}>
+                      正在加载上级文件夹的权限…
+                    </StyledText>
+                  ) : (
+                    preview.map(item => (
+                      <StyledText key={item.source} sx={{ fontSize: 14 }}>
+                        {item.source
+                          ? `“${item.perm?.name || '上级文件夹'}”`
+                          : '顶层'}
+                        ：{permissionSummaryText(item.perm)}
+                      </StyledText>
+                    ))
+                  )}
+                  {sources.length > MAX_PREVIEW_SOURCES && (
+                    <StyledText sx={{ fontSize: 14 }}>
+                      等共 {sources.length} 个上级文件夹
+                    </StyledText>
+                  )}
+                </Stack>
+              </FormItem>
+            )}
+
+            {custom && (
               <>
-                <FormItem label=' '>{levelRadios('answerable')}</FormItem>
-                {watchAnswerable ===
+                <FormItem label='导航内可见'>{levelRadios('visible')}</FormItem>
+                {watchVisible === ConstsNodeAccessPerm.NodeAccessPermPartial &&
+                  groupPicker('visible_groups', '导航内可见的用户组')}
+
+                <FormItem label='可被访问'>{levelRadios('visitable')}</FormItem>
+                {watchVisitable ===
                   ConstsNodeAccessPerm.NodeAccessPermPartial &&
-                  groupPicker('answerable_groups', '可被问答的用户组')}
+                  groupPicker('visitable_groups', '可被访问的用户组')}
+
+                <FormItem label='可被问答'>
+                  <Controller
+                    name='syncAnswer'
+                    control={control}
+                    render={({ field }) => (
+                      <FormControlLabel
+                        control={
+                          <Checkbox
+                            size='small'
+                            checked={field.value}
+                            onChange={(_, checked) => field.onChange(checked)}
+                          />
+                        }
+                        label='与可被访问相同'
+                      />
+                    )}
+                  />
+                </FormItem>
+                {!watchSyncAnswer && (
+                  <>
+                    <FormItem label=' '>{levelRadios('answerable')}</FormItem>
+                    {watchAnswerable ===
+                      ConstsNodeAccessPerm.NodeAccessPermPartial &&
+                      groupPicker('answerable_groups', '可被问答的用户组')}
+                  </>
+                )}
               </>
             )}
-          </>
-        )}
 
-        {hasFolder && (
-          <FormItem label=' '>
-            <Controller
-              name='applyToChildren'
-              control={control}
-              render={({ field }) => (
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size='small'
-                      checked={field.value}
-                      onChange={(_, checked) => field.onChange(checked)}
+            {hasFolder && (
+              <FormItem label=' '>
+                <Controller
+                  name='applyToChildren'
+                  control={control}
+                  render={({ field }) => (
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          size='small'
+                          checked={field.value}
+                          onChange={(_, checked) => field.onChange(checked)}
+                        />
+                      }
+                      label='同时应用到所有子文档和子文件夹（它们改为继承）'
                     />
-                  }
-                  label='同时应用到所有子文档和子文件夹（它们改为继承）'
+                  )}
                 />
-              )}
-            />
-          </FormItem>
-        )}
-
-        {(answerWarning || botWarning || restricted) && (
-          <Stack gap={1}>
-            {answerWarning && (
-              <Alert severity='warning'>{ANSWER_WIDER_WARNING}</Alert>
+              </FormItem>
             )}
-            {botWarning && <Alert severity='warning'>{botWarning}</Alert>}
-            {restricted && <Alert severity='info'>{ATTACHMENT_WARNING}</Alert>}
-          </Stack>
+
+            {(answerWarning || botWarning || restricted) && (
+              <Stack gap={1}>
+                {answerWarning && (
+                  <Alert severity='warning'>{ANSWER_WIDER_WARNING}</Alert>
+                )}
+                {botWarning && <Alert severity='warning'>{botWarning}</Alert>}
+                {restricted && (
+                  <Alert severity='info'>{ATTACHMENT_WARNING}</Alert>
+                )}
+              </Stack>
+            )}
+          </>
         )}
 
         {!isBatch && !isFolder && (

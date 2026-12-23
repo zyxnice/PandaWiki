@@ -30,18 +30,18 @@ after(async () => {
   await vite?.close();
 });
 
-const refusal = {
+const refusal = (widened, token) => ({
   success: false,
   code: 40010,
   message: '访问范围会变大，请确认',
-  data: { changed: 3, widened: 2, widened_names: ['甲', '乙'] },
-};
+  data: { changed: widened + 1, widened, widened_names: ['甲', '乙'], token },
+});
 
-test('a widening change is sent again only after confirmation', async () => {
+test('a widening change is sent again with the token of the confirmed impact', async () => {
   const calls = [];
   const run = async confirm => {
     calls.push(confirm);
-    if (!confirm) throw refusal;
+    if (confirm !== 't1') throw refusal(2, 't1');
     return 'ok';
   };
   let asked;
@@ -50,13 +50,58 @@ test('a widening change is sent again only after confirmation', async () => {
     return true;
   });
   assert.deepEqual(yes, { done: true, value: 'ok' });
-  assert.deepEqual(calls, [false, true]);
+  assert.deepEqual(calls, [undefined, 't1']);
   assert.equal(asked.widened, 2);
 
   calls.length = 0;
   const no = await a.withWidenConfirm(run, async () => false);
   assert.deepEqual(no, { done: false });
-  assert.deepEqual(calls, [false], 'declined: not sent again');
+  assert.deepEqual(calls, [undefined], 'declined: not sent again');
+});
+
+test('an impact that changed after the confirmation is asked about again', async () => {
+  // someone added documents between the question and the confirmation:
+  // the backend refuses the old token with the new impact
+  const calls = [];
+  const impacts = [refusal(2, 't1'), refusal(5, 't2')];
+  const run = async confirm => {
+    calls.push(confirm);
+    if (confirm === 't2') return 'ok';
+    throw impacts[calls.length - 1];
+  };
+  const asked = [];
+  const yes = await a.withWidenConfirm(run, async impact => {
+    asked.push(impact.widened);
+    return true;
+  });
+  assert.deepEqual(yes, { done: true, value: 'ok' });
+  assert.deepEqual(calls, [undefined, 't1', 't2']);
+  assert.deepEqual(asked, [2, 5], 'the new impact is shown');
+
+  calls.length = 0;
+  const declined = await a.withWidenConfirm(
+    async confirm => {
+      calls.push(confirm);
+      throw refusal(calls.length * 2, `t${calls.length}`);
+    },
+    async impact => impact.widened < 4,
+  );
+  assert.deepEqual(declined, { done: false });
+  assert.deepEqual(calls, [undefined, 't1'], 'the second impact declined');
+
+  // a backend that keeps refusing is not asked about forever
+  let n = 0;
+  await assert.rejects(
+    a.withWidenConfirm(
+      async () => {
+        n++;
+        throw refusal(1, `t${n}`);
+      },
+      async () => true,
+    ),
+    e => e.code === 40010,
+  );
+  assert.ok(n <= 4, `sent ${n} times`);
 });
 
 test('a change that does not widen is sent once, other errors are passed on', async () => {
@@ -69,7 +114,7 @@ test('a change that does not widen is sent once, other errors are passed on', as
     async () => assert.fail('asked without a refusal'),
   );
   assert.deepEqual(once, { done: true, value: 1 });
-  assert.deepEqual(calls, [false]);
+  assert.deepEqual(calls, [undefined]);
   const other = { success: false, code: 40003, message: 'x' };
   await assert.rejects(
     a.withWidenConfirm(
@@ -92,6 +137,13 @@ test('the confirmation names the widened documents', () => {
   assert.match(text, /7 个文档或文件夹/);
   assert.match(text, /“a”、“b” 等/);
   assert.match(a.widenConfirmText({ changed: 1, widened: 1 }), /1 个/);
+  const copy = a.copyWidenConfirmText({
+    changed: 1,
+    widened: 1,
+    widened_names: ['原文'],
+  });
+  assert.match(copy, /副本会使用所在文件夹的权限/);
+  assert.match(copy, /“原文”/);
 });
 
 test('answer scope wider than the visit scope is flagged', () => {
@@ -123,4 +175,120 @@ test('restricted settings and groups with bots are warned about', () => {
   assert.match(text, /“研发”包含钉钉机器人、网页挂件机器人/);
   assert.match(text, /能用这个机器人的人都能问到/);
   assert.doesNotMatch(text, /市场/);
+});
+
+test('unchanged permissions are recognized (only the name was edited)', () => {
+  const k = a.permissionEditKey;
+  const loaded = {
+    permissions: {
+      visible: 'open',
+      visitable: 'partial',
+      answerable: 'closed',
+    },
+    visible_groups: [3],
+    visitable_groups: [2, 1],
+    answerable_groups: [],
+  };
+  // the form keeps groups of levels that are not partial and its own order
+  const form = {
+    permissions: {
+      visible: 'open',
+      visitable: 'partial',
+      answerable: 'closed',
+    },
+    visible_groups: [],
+    visitable_groups: [1, 2],
+    answerable_groups: [7],
+  };
+  assert.equal(k(form), k(loaded));
+  assert.notEqual(
+    k({ ...form, visitable_groups: [1] }),
+    k(loaded),
+    'a group removed',
+  );
+  assert.notEqual(
+    k({ ...form, permissions: { ...form.permissions, answerable: 'open' } }),
+    k(loaded),
+  );
+  assert.notEqual(k({ ...form, apply_to_children: true }), k(loaded));
+  assert.equal(k({ inherit: true }), k({ inherit: true, permissions: {} }));
+  assert.notEqual(k({ inherit: true }), k(loaded));
+  assert.notEqual(
+    k({ inherit: true }),
+    k({ inherit: true, apply_to_children: true }),
+  );
+});
+
+test('inheriting follows the first ancestor outside the selection', () => {
+  const s = a.inheritSources;
+  assert.deepEqual(s([{ id: 'd', parent_id: 'f' }]), ['f']);
+  assert.deepEqual(s([{ id: 'd' }]), [''], 'top level');
+  // f is selected too and inherits as well: d gets what f gets (from g)
+  assert.deepEqual(
+    s([
+      { id: 'd', parent_id: 'f' },
+      { id: 'f', parent_id: 'g' },
+      { id: 'e', parent_id: 'h' },
+      { id: 'x', parent_id: 'g' },
+    ]),
+    ['g', 'h'],
+  );
+  assert.deepEqual(
+    s([
+      { id: 'd', parent_id: 'f' },
+      { id: 'f', parent_id: '' },
+    ]),
+    [''],
+  );
+  // a cycle (stale data) does not hang
+  assert.ok(
+    s([
+      { id: 'a', parent_id: 'b' },
+      { id: 'b', parent_id: 'a' },
+    ]).length > 0,
+    'returns',
+  );
+});
+
+test('the inherited permissions are described with their groups', () => {
+  const t = a.permissionSummaryText;
+  assert.equal(
+    t(null),
+    '导航内可见 完全开放，可被访问 完全开放，可被问答 完全开放',
+    'top level',
+  );
+  assert.equal(
+    t({
+      permissions: {
+        visible: 'open',
+        visitable: 'partial',
+        answerable: 'closed',
+      },
+      visitable_groups: [{ name: '研发' }, { name: '市场' }],
+    }),
+    '导航内可见 完全开放，可被访问 部分开放（研发、市场），可被问答 完全禁止',
+  );
+  assert.match(
+    t({
+      permissions: {
+        visible: 'partial',
+        visitable: 'open',
+        answerable: 'open',
+      },
+    }),
+    /部分开放（未选用户组，谁都不能）/,
+  );
+  assert.equal(a.summaryRestricted(null), false, 'top level is open');
+  assert.equal(
+    a.summaryRestricted({
+      permissions: { visible: 'open', visitable: 'open', answerable: 'open' },
+    }),
+    false,
+  );
+  assert.equal(
+    a.summaryRestricted({
+      permissions: { visible: 'open', visitable: 'closed', answerable: 'open' },
+    }),
+    true,
+  );
 });

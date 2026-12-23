@@ -15,6 +15,12 @@ export type NodeACLImpact = {
   widened: number;
   /** names of up to 5 of them */
   widened_names?: string[];
+  /**
+   * summary of exactly these widened documents and their permissions; sent
+   * back as confirm_widen. When the impact changed meanwhile (say someone
+   * added a document), the backend refuses it with the new impact.
+   */
+  token?: string;
 };
 
 export type WidenRefusal = {
@@ -37,21 +43,35 @@ export function widenConfirmText(impact: NodeACLImpact) {
   return `这次操作会让 ${impact.widened} 个文档或文件夹${sample}能被更多人看到、访问或问答。确认继续吗？`;
 }
 
+/** text of the confirmation of a copy that would let more people in */
+export function copyWidenConfirmText(impact: NodeACLImpact) {
+  const name = (impact.widened_names || []).filter(Boolean)[0];
+  return `副本会使用所在文件夹的权限，比原文档${name ? `“${name}”` : ''}能被更多人看到、访问或问答。确认创建吗？`;
+}
+
+/** how many times a confirmed change refused again (impact changed) is asked about */
+const MAX_WIDEN_ASKS = 3;
+
 /**
- * Runs a permission change or a move; when the backend answers that it
- * widens access, asks (ask) and runs it again confirmed. done is false when
- * the user declined (nothing was written).
+ * Runs a permission change, a move or a copy; when the backend answers that
+ * it widens access, asks (ask) with the impact and runs it again with its
+ * token. If the impact changed in between, the backend refuses again with
+ * the new one, which is asked about again (up to MAX_WIDEN_ASKS times).
+ * done is false when the user declined (nothing was written).
  */
 export async function withWidenConfirm<T>(
-  run: (confirmWiden: boolean) => Promise<T>,
+  run: (confirmWiden?: string) => Promise<T>,
   ask: (impact: NodeACLImpact) => Promise<boolean>,
 ): Promise<{ done: boolean; value?: T }> {
-  try {
-    return { done: true, value: await run(false) };
-  } catch (err) {
-    if (!isWidenRefusal(err)) throw err;
-    if (!(await ask(err.data))) return { done: false };
-    return { done: true, value: await run(true) };
+  let token: string | undefined;
+  for (let asks = 0; ; asks++) {
+    try {
+      return { done: true, value: await run(token) };
+    } catch (err) {
+      if (!isWidenRefusal(err) || asks >= MAX_WIDEN_ASKS) throw err;
+      if (!(await ask(err.data))) return { done: false };
+      token = err.data.token;
+    }
   }
 }
 
@@ -101,3 +121,108 @@ export function botGroupsWarning(
   });
   return `${parts.join('；')}。${BOT_MEMBER_WARNING}`;
 }
+
+/** a permission change as the dialog sends it (request/nodeAcl NodePermissionEdit) */
+export type PermissionEditBody = {
+  inherit?: boolean;
+  permissions?: {
+    visible?: PermLevel | string | null;
+    visitable?: PermLevel | string | null;
+    answerable?: PermLevel | string | null;
+  };
+  visible_groups?: number[];
+  visitable_groups?: number[];
+  answerable_groups?: number[];
+  apply_to_children?: boolean;
+};
+
+/**
+ * What a permission change sets, as a comparable string: the groups count
+ * only for a partial level and in no particular order. The permission
+ * dialog sends no change when it equals the loaded permissions (say only
+ * the name was edited).
+ */
+export function permissionEditKey(body: PermissionEditBody) {
+  if (body.inherit) {
+    return JSON.stringify({ inherit: true, all: !!body.apply_to_children });
+  }
+  const p = body.permissions || {};
+  const part = (level: unknown, groups?: number[]) =>
+    level === 'partial'
+      ? { level, groups: [...(groups || [])].sort((a, b) => a - b) }
+      : { level: level || null };
+  return JSON.stringify({
+    visible: part(p.visible, body.visible_groups),
+    visitable: part(p.visitable, body.visitable_groups),
+    answerable: part(p.answerable, body.answerable_groups),
+    all: !!body.apply_to_children,
+  });
+}
+
+/**
+ * The folders whose permissions the given documents and folders get when
+ * they all switch to inheriting: the parent of each, or, when the parent
+ * is one of them too (and so inherits as well), the first ancestor that is
+ * not. '' is the top level (open). In the order first met.
+ */
+export function inheritSources(items: { id?: string; parent_id?: string }[]) {
+  const parentOf = new Map<string, string>();
+  for (const item of items) {
+    if (item.id) parentOf.set(item.id, item.parent_id || '');
+  }
+  const sources: string[] = [];
+  for (const item of items) {
+    let parent = item.parent_id || '';
+    const seen = new Set<string>();
+    while (parent && parentOf.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      parent = parentOf.get(parent) || '';
+    }
+    if (!sources.includes(parent)) sources.push(parent);
+  }
+  return sources;
+}
+
+const LEVEL_NAMES: Record<string, string> = {
+  open: '完全开放',
+  partial: '部分开放',
+  closed: '完全禁止',
+};
+
+type GroupName = { name?: string };
+
+/** the permissions of a document or folder (GET /api/v1/node/permission) */
+export type PermissionSummary = {
+  permissions?: PermissionEditBody['permissions'];
+  visible_groups?: GroupName[];
+  visitable_groups?: GroupName[];
+  answerable_groups?: GroupName[];
+};
+
+/**
+ * "导航内可见 部分开放（研发、市场），可被访问 …，可被问答 …": the permissions
+ * a document gets, with the groups of the partial levels. The top level
+ * (no folder) is open.
+ */
+export function permissionSummaryText(perm?: PermissionSummary | null) {
+  const p = perm ? perm.permissions || {} : {};
+  const level = (l: unknown, groups?: GroupName[]) => {
+    const text = perm ? LEVEL_NAMES[String(l || '')] || '完全禁止' : '完全开放';
+    if (!perm || l !== 'partial') return text;
+    const names = (groups || []).map(g => g.name).filter(Boolean);
+    return `${text}（${names.length ? names.join('、') : '未选用户组，谁都不能'}）`;
+  };
+  return `导航内可见 ${level(p.visible, perm?.visible_groups)}，可被访问 ${level(
+    p.visitable,
+    perm?.visitable_groups,
+  )}，可被问答 ${level(p.answerable, perm?.answerable_groups)}`;
+}
+
+/** true when the permissions (null: the top level, open) are not all open */
+export const summaryRestricted = (perm?: PermissionSummary | null) =>
+  !!perm &&
+  [
+    perm.permissions?.visible,
+    perm.permissions?.visitable,
+    perm.permissions?.answerable,
+  ].some(l => l !== 'open');

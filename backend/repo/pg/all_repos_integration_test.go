@@ -322,7 +322,7 @@ func TestIntegrationAllRepos(t *testing.T) {
 		must(t, nodes.MoveNodeBetween(ctx, docB, folder, docA, "", kbID))
 		must(t, aclErr(nodes.BatchMove(ctx, &domain.BatchMoveReq{IDs: []string{root}, KBID: kbID, ParentID: folder})))
 		must(t, aclErr(nodes.BatchMove(ctx, &domain.BatchMoveReq{IDs: []string{root}, KBID: kbID, ParentID: ""})))
-		must(t, aclErr(nodes.MoveNodeNav(ctx, kbID, nav2.ID, []string{root}, false)))
+		must(t, aclErr(nodes.MoveNodeNav(ctx, kbID, nav2.ID, []string{root}, "")))
 		if c := mustRet[int64](t)(nodes.CountNodeByNavId(ctx, kbID, nav2.ID)); c != 1 {
 			t.Fatalf("count by nav: %d", c)
 		}

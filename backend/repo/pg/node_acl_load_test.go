@@ -2,10 +2,12 @@
 
 // Cost of a permission recompute on MySQL: one folder with PW_ACL_DOCS
 // inheriting documents of PW_ACL_CONTENT_BYTES each is restricted, then
-// moved under another folder, then opened again. For each step it reports
-// how long the knowledge base's tree lock was held (the transaction), the
-// rows changed and the binlog written (ROW format with a full row image
-// logs every changed row twice, body included).
+// moved under another folder, then opened again (the last only up to
+// domain.MaxNodeACLChanges: narrowing is not limited, widening is). For
+// each step it reports how long the knowledge base's tree lock was held
+// (the transaction), the rows changed and the binlog written (ROW format
+// with a full row image logs every changed row twice, body included).
+// PW_ACL_CONTENT_BYTES=8192 makes bodies of 14 KB.
 //
 //	PW_LOAD_MYSQL_DSN='pw:pw@tcp(127.0.0.1:3306)/pandawiki' \
 //	PW_LOAD_ROOT_DSN='root:rootpw@tcp(127.0.0.1:3306)/' \
@@ -145,12 +147,28 @@ func TestMeasureMySQLNodeACL(t *testing.T) {
 		return repo.EditNodeACL(ctx, NodeACLEdit{KBID: kb, IDs: []string{folder}, ACL: restricted})
 	})
 	must(t, aclErr(repo.EditNodeACL(ctx, NodeACLEdit{KBID: kb, IDs: []string{target}, ACL: aclOf(pClosed)})))
-	// the folder follows its parent from now on (at the top level: open)
-	must(t, aclErr(repo.EditNodeACL(ctx, NodeACLEdit{KBID: kb, IDs: []string{folder}, Inherit: true, AllowWiden: true})))
-	measure("move it under a closed one", func() (*domain.NodeACLChange, error) {
-		return repo.MoveNodeBetweenACL(ctx, folder, target, "", "", kb, false)
+	// the folder follows its parent from now on (at the top level: open);
+	// setup only, not measured: a widening of more than the limit is
+	// refused, so the limit is lifted for this one step
+	limit := maxNodeACLChanges
+	maxNodeACLChanges = docs + 10
+	_ = confirmed(t, func(token string) (*domain.NodeACLChange, error) {
+		return repo.EditNodeACL(ctx, NodeACLEdit{KBID: kb, IDs: []string{folder}, Inherit: true, ConfirmWiden: token})
 	})
+	maxNodeACLChanges = limit
+	measure("move it under a closed one", func() (*domain.NodeACLChange, error) {
+		return repo.MoveNodeBetweenACL(ctx, folder, target, "", "", kb, "")
+	})
+	if docs+2 > domain.MaxNodeACLChanges {
+		// only narrowing is allowed beyond the limit
+		t.Logf("opening %d documents again is over the limit of %d: not measured", docs+2, domain.MaxNodeACLChanges)
+		return
+	}
+	var impact domain.NodeACLImpact
+	if _, err := repo.EditNodeACL(ctx, NodeACLEdit{KBID: kb, IDs: []string{target}, ACL: aclOf(pOpen)}); err != nil {
+		impact = wantWiden(t, "open the parent again", err, docs+2)
+	}
 	measure("open the parent again", func() (*domain.NodeACLChange, error) {
-		return repo.EditNodeACL(ctx, NodeACLEdit{KBID: kb, IDs: []string{target}, ACL: aclOf(pOpen), AllowWiden: true})
+		return repo.EditNodeACL(ctx, NodeACLEdit{KBID: kb, IDs: []string{target}, ACL: aclOf(pOpen), ConfirmWiden: impact.Token})
 	})
 }

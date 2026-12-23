@@ -879,7 +879,7 @@ definitions:
     properties:
       confirm_widen:
         description: 'ConfirmWiden: see MoveNodeReq.ConfirmWiden'
-        type: boolean
+        type: string
       ids:
         items:
           type: string
@@ -1347,6 +1347,12 @@ definitions:
     type: object
   domain.CreateNodeReq:
     properties:
+      confirm_widen:
+        description: |-
+          ConfirmWiden: a copy whose permissions (its parent folder's) let more
+          people in than the original's answers code 40010 with the impact and
+          creates nothing; see MoveNodeReq.ConfirmWiden
+        type: string
       content:
         type: string
       content_type:
@@ -1939,10 +1945,12 @@ definitions:
     properties:
       confirm_widen:
         description: |-
-          ConfirmWiden: apply the move even if it lets more people see, open
-          or ask about documents (without it such a move answers code 40010
-          with the impact and writes nothing)
-        type: boolean
+          ConfirmWiden: a move that lets more people see, open or ask about
+          documents answers code 40010 with the impact (NodeACLImpact) and
+          writes nothing; send it again with the impact's token here to apply
+          it. If the widening differs by then, it is refused again with the
+          new impact.
+        type: string
       id:
         type: string
       kb_id:
@@ -3946,7 +3954,7 @@ definitions:
         description: |-
           ConfirmWiden: see domain.MoveNodeReq.ConfirmWiden (a moved node whose
           parent stays behind goes to the top level)
-        type: boolean
+        type: string
       ids:
         items:
           type: string
@@ -3977,10 +3985,13 @@ definitions:
         type: boolean
       confirm_widen:
         description: |-
-          ConfirmWiden: apply even if more people may then see, open or ask
-          about some documents; without it such an edit answers code 40010
-          with the impact (domain.NodeACLImpact) and writes nothing
-        type: boolean
+          ConfirmWiden: an edit that lets more people see, open or ask about
+          some documents answers code 40010 with the impact
+          (domain.NodeACLImpact) and writes nothing; send it again with the
+          impact's token here to apply it. If the widening differs by then
+          (e.g. documents were added to the folder), it is refused again with
+          the new impact.
+        type: string
       ids:
         items:
           type: string
@@ -4039,6 +4050,14 @@ definitions:
         description: |-
           InheritFrom: the folder the permissions come from when Inherit; nil
           when they come from the top level (open)
+      name:
+        description: |-
+          Name of the document or folder; the permission dialog shows it as the
+          folder a child inheriting from it follows
+        type: string
+      parent_id:
+        description: ParentID is its folder, "" = the top level
+        type: string
       permissions:
         $ref: '#/definitions/domain.NodePermissions'
       visible_groups:
@@ -5960,7 +5979,11 @@ paths:
     post:
       consumes:
       - application/json
-      description: Create Node
+      description: |-
+        Create Node. A copy (copy_from) that would let more people see, open or
+        ask about it than the original answers code 40010 with the impact
+        (domain.NodeACLImpact) and creates nothing; send it again with confirm_widen
+        set to the impact's token to create it.
       parameters:
       - description: Node
         in: body
@@ -6024,7 +6047,8 @@ paths:
       - application/json
       description: |-
         Batch Move Node. Permissions follow like /api/v1/node/move; a move that
-        widens access answers code 40010 with the impact unless confirm_widen.
+        widens access answers code 40010 with the impact unless confirm_widen is
+        the impact's token.
       parameters:
       - description: Batch Move Node
         in: body
@@ -6339,7 +6363,8 @@ paths:
         nodes below it that inherit take the new parent's permissions. A move that
         lets more people see, open or ask about documents answers code 40010 with
         the impact (domain.NodeACLImpact) and changes nothing; send it again with
-        confirm_widen to apply it.
+        confirm_widen set to the impact's token to apply it (refused again with the
+        new impact if the widening is no longer the same).
       parameters:
       - description: Move Node
         in: body
@@ -6425,7 +6450,9 @@ paths:
       description: |-
         设置文档和文件夹的权限（继承上级或自定义）。三项档位和用户组在一个事务里写入，
         继承它们的下级同时更新。档位只能是 open、partial、closed；partial 不选用户组表示谁都不能。
-        访问范围会变大时返回 code 40010 和影响（domain.NodeACLImpact），不做修改；带 confirm_widen 重发才执行。
+        访问范围会变大时返回 code 40010 和影响（domain.NodeACLImpact），不做修改；把影响里的 token
+        放进 confirm_widen 重发才执行。放大的范围和确认时不一致（例如期间文件夹里新增了文档）会再次返回 40010。
+        只缩小范围的修改不受单次 2000 个的上限限制。
       operationId: v1-NodePermissionEdit
       parameters:
       - description: para

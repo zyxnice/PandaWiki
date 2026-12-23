@@ -1,9 +1,13 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/chaitin/panda-wiki/consts"
@@ -121,6 +125,21 @@ type NodeACLImpact struct {
 	Widened int `json:"widened"`
 	// WidenedNames: names of up to 5 of the widened ones
 	WidenedNames []string `json:"widened_names"`
+	// Token identifies this widening: which documents and folders widen,
+	// from what to what (NodeACLWidenToken). Send it back as confirm_widen
+	// to apply the change; if the widening is no longer the same when the
+	// change is sent again (documents added to a folder in between, other
+	// permissions), the change is refused again with the new impact.
+	Token string `json:"token"`
+}
+
+// NodeACLWidenToken digests the widened entries of a change (each "node
+// id|old ACL key|new ACL key"; the order does not matter).
+func NodeACLWidenToken(entries []string) string {
+	sorted := slices.Clone(entries)
+	sort.Strings(sorted)
+	sum := sha256.Sum256([]byte(strings.Join(sorted, "\n")))
+	return hex.EncodeToString(sum[:16])
 }
 
 // NodeACLChange is the outcome of a change that recomputed permissions:
@@ -132,8 +151,8 @@ type NodeACLChange struct {
 }
 
 // NodeACLWidenError: the change would let more people see, open or ask
-// about some documents and the caller did not confirm it; nothing was
-// written. Impact says how many.
+// about some documents and the caller did not confirm this widening (its
+// Impact.Token); nothing was written. Impact says how many.
 type NodeACLWidenError struct {
 	Impact NodeACLImpact
 }
@@ -143,16 +162,26 @@ func (e *NodeACLWidenError) Error() string {
 }
 
 // MaxNodeACLChanges: at most this many documents and folders change
-// permissions in one operation (ErrNodeACLTooManyChanges). Each change
-// rewrites a nodes row, and MySQL's row-based binary log with a full row
-// image logs it twice, body included: measured on MySQL 5.7 with 2000
-// documents of 14 KB, one operation held the knowledge base's tree lock
-// for about 1.4 s and wrote about 57 MiB of binary log
-// (repo/pg/node_acl_load_test.go).
+// permissions in one operation that lets more people in
+// (ErrNodeACLTooManyChanges). Each change rewrites a nodes row, and MySQL's
+// row-based binary log with a full row image logs it twice, body included:
+// measured on MySQL 5.7 with 2000 documents of 14 KB, one operation held
+// the knowledge base's tree lock for about 1.1-1.4 s and wrote about
+// 57 MiB of binary log (repo/pg/node_acl_load_test.go).
+//
+// A change that only narrows (nobody gets in who could not before) is not
+// capped, so taking access back always succeeds in one step, in one
+// transaction: its cost grows linearly, measured the same way at about
+// 0.5-0.6 ms of tree lock and 28 KiB of binary log per changed 14 KB
+// document (5000 documents: 2.3-2.9 s and 141 MiB; 10000: 5.3-6.4 s and
+// 284 MiB). Meanwhile the knowledge base's documents cannot be created,
+// moved or have their permissions changed, and the binary log gets it as
+// one transaction the replicas apply as a whole.
 const MaxNodeACLChanges = 2000
 
-// ErrNodeACLTooManyChanges: the change would rewrite the permissions of more
-// than MaxNodeACLChanges documents and folders at once; nothing was written.
+// ErrNodeACLTooManyChanges: the change would let more people in and
+// rewrite the permissions of more than MaxNodeACLChanges documents and
+// folders at once; nothing was written.
 var ErrNodeACLTooManyChanges = errors.New("too many documents change permissions at once")
 
 // ErrInvalidNodePermission: a permission level other than open, partial or

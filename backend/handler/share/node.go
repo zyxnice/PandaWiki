@@ -83,23 +83,12 @@ func (h *ShareNodeHandler) GetNodeDetail(c echo.Context) error {
 		return h.NewResponseWithError(c, "id is required", nil)
 	}
 
-	errCode := h.usecase.ValidateNodePerm(c.Request().Context(), kbID, id, domain.GetAuthID(c))
-	if errCode != nil {
-		return h.NewResponseWithErrCode(c, *errCode)
-	}
-
-	node, err := h.usecase.GetNodeReleaseDetailByKBIDAndID(c.Request().Context(), kbID, id, c.QueryParam("format"), domain.GetAuthID(c))
+	node, errCode, err := h.usecase.GetShareNodeDetail(c.Request().Context(), kbID, id, c.QueryParam("format"), domain.GetAuthID(c))
 	if err != nil {
 		return h.NewResponseWithError(c, "failed to get node detail", err)
 	}
-
-	// If the node is a folder, return the list of child nodes
-	if node.Type == domain.NodeTypeFolder {
-		childNodes, err := h.usecase.GetNodeReleaseListByParentID(c.Request().Context(), kbID, id, domain.GetAuthID(c))
-		if err != nil {
-			return h.NewResponseWithError(c, "failed to get child nodes", err)
-		}
-		node.List = childNodes
+	if errCode != nil {
+		return h.NewResponseWithErrCode(c, *errCode)
 	}
 
 	return h.NewResponseWithData(c, node)

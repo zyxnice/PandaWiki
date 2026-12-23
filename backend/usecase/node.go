@@ -182,30 +182,6 @@ func (u *NodeUsecase) Update(ctx context.Context, req *domain.UpdateNodeReq, use
 	return u.nodeRepo.UpdateNodeContent(ctx, req, userId)
 }
 
-// ValidateNodePerm checks that the visitor (authId: enterprise-login user,
-// 0 without one) may open the published node nodeId of kbID: not found
-// when it is not a published node of kbID or the visitor may neither see
-// nor open it (the answer is then the same as for an id that does not
-// exist), permission denied when the visitor sees its title but may not
-// open it (closed, empty or unknown visitable included).
-func (u *NodeUsecase) ValidateNodePerm(ctx context.Context, kbID, nodeId string, authId uint) *domain.PWResponseErrCode {
-	if _, err := u.nodeRepo.GetNodeReleaseDetailByKBIDAndID(ctx, kbID, nodeId); err != nil {
-		return &domain.ErrCodeNotFound
-	}
-	access, err := u.access.CheckNodes(ctx, kbID, domain.ShareVisitor{AuthID: authId}, []string{nodeId})
-	if err != nil {
-		u.logger.Error("check node access failed", log.Error(err), log.String("node_id", nodeId))
-		return &domain.ErrCodeInternalError
-	}
-	if !access[nodeId].Visitable {
-		if !access[nodeId].Visible {
-			return &domain.ErrCodeNotFound
-		}
-		return &domain.ErrCodePermissionDenied
-	}
-	return nil
-}
-
 // shareParents points published nodes at their nearest ancestor the
 // visitor may see, so a hidden folder's id (and with it its existence) is
 // never returned; "" is the top level.
@@ -263,29 +239,64 @@ func (u *NodeUsecase) reparentShareNodes(ctx context.Context, kbID string, nodes
 	return nil
 }
 
-// GetNodeReleaseDetailByKBIDAndID returns the published node nodeId of kbID
-// for the visitor authId (checked with ValidateNodePerm first); its parent
-// is the nearest folder the visitor may see.
-func (u *NodeUsecase) GetNodeReleaseDetailByKBIDAndID(ctx context.Context, kbID, nodeId, format string, authId uint) (*shareV1.ShareNodeDetailResp, error) {
+// GetShareNodeDetail returns the published node nodeId of kbID for the
+// visitor authId (enterprise-login user, 0 without one), with the children
+// of a folder. errCode is set instead when the visitor may not open it: not
+// found when it is not a published node of kbID or the visitor may neither
+// see nor open it (the same answer as for an id that does not exist),
+// permission denied when the visitor sees its title but may not open it
+// (closed, empty or unknown visitable included). The visitor's groups and
+// grants are read once for the node, its parent and the children. The
+// parent returned is the nearest folder the visitor may see: the direct
+// parent when it is visible (one row read), otherwise found by walking up
+// the release, so a hidden folder's id is never returned.
+func (u *NodeUsecase) GetShareNodeDetail(ctx context.Context, kbID, nodeId, format string, authId uint) (*shareV1.ShareNodeDetailResp, *domain.PWResponseErrCode, error) {
 	node, err := u.nodeRepo.GetNodeReleaseDetailByKBIDAndID(ctx, kbID, nodeId)
 	if err != nil {
-		return nil, err
+		return nil, &domain.ErrCodeNotFound, nil
+	}
+	e, err := u.access.Evaluator(ctx, kbID, domain.ShareVisitor{AuthID: authId})
+	if err != nil {
+		u.logger.Error("check node access failed", log.Error(err), log.String("node_id", nodeId))
+		return nil, &domain.ErrCodeInternalError, nil
+	}
+	// node.Permissions are the live permissions (nodes.permissions)
+	if access := e.Access(nodeId, node.Permissions); !access.Visitable {
+		if !access.Visible {
+			return nil, &domain.ErrCodeNotFound, nil
+		}
+		return nil, &domain.ErrCodePermissionDenied, nil
 	}
 	if node.ParentID != "" {
-		e, err := u.access.Evaluator(ctx, kbID, domain.ShareVisitor{AuthID: authId})
+		direct, err := u.nodeRepo.GetNodeReleaseParentsByIDs(ctx, kbID, []string{node.ParentID})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		p, err := u.loadShareParents(ctx, kbID, e)
-		if err != nil {
-			return nil, err
+		if p, ok := direct[node.ParentID]; !ok || !e.Access(node.ParentID, p.Permissions).Visible {
+			p, err := u.loadShareParents(ctx, kbID, e)
+			if err != nil {
+				return nil, nil, err
+			}
+			node.ParentID = p.visibleParent(nodeId, "")
 		}
-		node.ParentID = p.visibleParent(nodeId, "")
 	}
+	if node.Type == domain.NodeTypeFolder {
+		if node.List, err = u.releaseListByParent(ctx, kbID, nodeId, e); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := u.fillShareNodeDetail(ctx, kbID, nodeId, format, node); err != nil {
+		return nil, nil, err
+	}
+	return node, nil, nil
+}
 
+// fillShareNodeDetail adds the accounts, the page views and, unless format
+// is "raw", HTML content to node.
+func (u *NodeUsecase) fillShareNodeDetail(ctx context.Context, kbID, nodeId, format string, node *shareV1.ShareNodeDetailResp) error {
 	userMap, err := u.userRepo.GetUsersAccountMap(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if account, ok := userMap[node.CreatorId]; ok {
 		node.CreatorAccount = account
@@ -300,20 +311,20 @@ func (u *NodeUsecase) GetNodeReleaseDetailByKBIDAndID(ctx context.Context, kbID,
 	if domain.GetBaseEditionLimitation(ctx).AllowNodeStats {
 		webApp, err := u.appRepo.GetOrCreateAppByKBIDAndType(ctx, kbID, domain.AppTypeWeb)
 		if err != nil {
-			return nil, err
+			return err
 		}
 
 		if webApp.Settings.StatsSetting.PVEnable {
 			nodeStat, err := u.nodeRepo.GetNodeStatsByNodeId(ctx, nodeId)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			node.PV = nodeStat.PV
 		}
 	}
 
 	if node.Meta.ContentType == domain.ContentTypeMD {
-		return node, nil
+		return nil
 	}
 	// just for info
 	if format != "raw" {
@@ -321,7 +332,7 @@ func (u *NodeUsecase) GetNodeReleaseDetailByKBIDAndID(ctx context.Context, kbID,
 			node.Content = u.convertMDToHTML(node.Content)
 		}
 	}
-	return node, nil
+	return nil
 }
 
 func (u *NodeUsecase) MoveNode(ctx context.Context, req *domain.MoveNodeReq) error {
@@ -563,14 +574,11 @@ func visibleShareNodes(nodes []*domain.ShareNodeListItemResp, e *NodeAccessEvalu
 	return out
 }
 
-func (u *NodeUsecase) GetNodeReleaseListByParentID(ctx context.Context, kbID, parentID string, authId uint) ([]*domain.ShareNodeDetailItem, error) {
+// releaseListByParent returns the published nodes below folder parentID
+// the visitor of evaluator e may see, as a tree.
+func (u *NodeUsecase) releaseListByParent(ctx context.Context, kbID, parentID string, e *NodeAccessEvaluator) ([]*domain.ShareNodeDetailItem, error) {
 	// 一次性查询所有节点
 	allNodes, err := u.nodeRepo.GetNodeReleaseListByKBID(ctx, kbID)
-	if err != nil {
-		return nil, err
-	}
-
-	e, err := u.access.Evaluator(ctx, kbID, domain.ShareVisitor{AuthID: authId})
 	if err != nil {
 		return nil, err
 	}
@@ -665,6 +673,8 @@ func (u *NodeUsecase) GetNodePermissionsByID(ctx context.Context, id, kbID strin
 	}
 	resp := &v1.NodePermissionResp{
 		ID:               node.ID,
+		Name:             node.Name,
+		ParentID:         node.ParentID,
 		Permissions:      node.Permissions,
 		AnswerableGroups: make([]domain.NodeGroupDetail, 0),
 		VisitableGroups:  make([]domain.NodeGroupDetail, 0),
@@ -702,9 +712,10 @@ func (u *NodeUsecase) GetNodePermissionsByID(ctx context.Context, id, kbID strin
 // req.KbId: the levels and the groups in one transaction, together with the
 // documents and folders below that inherit. Unknown levels are refused; a
 // partial level without groups lets nobody in. An edit letting more people
-// in is refused with *domain.NodeACLWidenError unless req.ConfirmWiden.
+// in is refused with *domain.NodeACLWidenError unless req.ConfirmWiden is
+// the token of that widening.
 func (u *NodeUsecase) NodePermissionsEdit(ctx context.Context, req v1.NodePermissionEditReq) (*domain.NodeACLChange, error) {
-	edit := pg.NodeACLEdit{KBID: req.KbId, IDs: req.IDs, Inherit: req.Inherit, ApplyToChildren: req.ApplyToChildren, AllowWiden: req.ConfirmWiden}
+	edit := pg.NodeACLEdit{KBID: req.KbId, IDs: req.IDs, Inherit: req.Inherit, ApplyToChildren: req.ApplyToChildren, ConfirmWiden: req.ConfirmWiden}
 	if !req.Inherit {
 		if req.Permissions == nil {
 			return nil, domain.ErrInvalidNodePermission

@@ -184,6 +184,10 @@ type CreateNodeReq struct {
 	// otherwise (and without CopyFrom) the new node takes its parent
 	// folder's permissions (open at the top level) and follows them.
 	CopyFrom string `json:"copy_from"`
+	// ConfirmWiden: a copy whose permissions (its parent folder's) let more
+	// people in than the original's answers code 40010 with the impact and
+	// creates nothing; see MoveNodeReq.ConfirmWiden
+	ConfirmWiden string `json:"confirm_widen"`
 }
 
 type GetNodeListReq struct {
@@ -342,10 +346,12 @@ type MoveNodeReq struct {
 	ParentID string `json:"parent_id"`
 	PrevID   string `json:"prev_id"`
 	NextID   string `json:"next_id"`
-	// ConfirmWiden: apply the move even if it lets more people see, open
-	// or ask about documents (without it such a move answers code 40010
-	// with the impact and writes nothing)
-	ConfirmWiden bool `json:"confirm_widen"`
+	// ConfirmWiden: a move that lets more people see, open or ask about
+	// documents answers code 40010 with the impact (NodeACLImpact) and
+	// writes nothing; send it again with the impact's token here to apply
+	// it. If the widening differs by then, it is refused again with the
+	// new impact.
+	ConfirmWiden string `json:"confirm_widen"`
 }
 
 type NodeSummaryReq struct {
@@ -419,7 +425,7 @@ type BatchMoveReq struct {
 	KBID     string   `json:"kb_id" validate:"required"`
 	ParentID string   `json:"parent_id"`
 	// ConfirmWiden: see MoveNodeReq.ConfirmWiden
-	ConfirmWiden bool `json:"confirm_widen"`
+	ConfirmWiden string `json:"confirm_widen"`
 }
 
 type NodeCreateInfo struct {

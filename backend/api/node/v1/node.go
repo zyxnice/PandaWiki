@@ -43,7 +43,12 @@ type NodePermissionReq struct {
 }
 
 type NodePermissionResp struct {
-	ID          string                 `json:"id"`
+	ID string `json:"id"`
+	// Name of the document or folder; the permission dialog shows it as the
+	// folder a child inheriting from it follows
+	Name string `json:"name"`
+	// ParentID is its folder, "" = the top level
+	ParentID    string                 `json:"parent_id"`
 	Permissions domain.NodePermissions `json:"permissions"`
 	// Inherit: the node takes its parent folder's permissions (the values
 	// above are the result); false: it keeps its own
@@ -82,10 +87,13 @@ type NodePermissionEditReq struct {
 	// ApplyToChildren: every document and folder below the given folders is
 	// set to inherit (also the ones that had their own permissions)
 	ApplyToChildren bool `json:"apply_to_children"`
-	// ConfirmWiden: apply even if more people may then see, open or ask
-	// about some documents; without it such an edit answers code 40010
-	// with the impact (domain.NodeACLImpact) and writes nothing
-	ConfirmWiden bool `json:"confirm_widen"`
+	// ConfirmWiden: an edit that lets more people see, open or ask about
+	// some documents answers code 40010 with the impact
+	// (domain.NodeACLImpact) and writes nothing; send it again with the
+	// impact's token here to apply it. If the widening differs by then
+	// (e.g. documents were added to the folder), it is refused again with
+	// the new impact.
+	ConfirmWiden string `json:"confirm_widen"`
 }
 
 type NodePermissionEditResp struct {
@@ -117,7 +125,7 @@ type NodeMoveNavReq struct {
 	NavID string   `json:"nav_id" validate:"required"`
 	// ConfirmWiden: see domain.MoveNodeReq.ConfirmWiden (a moved node whose
 	// parent stays behind goes to the top level)
-	ConfirmWiden bool `json:"confirm_widen"`
+	ConfirmWiden string `json:"confirm_widen"`
 }
 
 type NodeListGroupNavReq struct {

@@ -74,7 +74,7 @@ func (g *groupFixture) edit(e NodeACLEdit) (*domain.NodeACLChange, error) {
 	return g.repo.EditNodeACL(g.ctx, e)
 }
 
-func wantWiden(t *testing.T, what string, err error, widened int) {
+func wantWiden(t *testing.T, what string, err error, widened int) domain.NodeACLImpact {
 	t.Helper()
 	var w *domain.NodeACLWidenError
 	if !errors.As(err, &w) {
@@ -83,6 +83,32 @@ func wantWiden(t *testing.T, what string, err error, widened int) {
 	if w.Impact.Widened != widened {
 		t.Errorf("%s: %+v, want %d widened", what, w.Impact, widened)
 	}
+	if w.Impact.Token == "" {
+		t.Errorf("%s: no token in %+v", what, w.Impact)
+	}
+	return w.Impact
+}
+
+// confirmed runs a change; if it is refused for widening access, it runs
+// it again with the token of that widening (what the page does once the
+// user confirmed).
+func confirmed(t *testing.T, run func(token string) (*domain.NodeACLChange, error)) *domain.NodeACLChange {
+	t.Helper()
+	c, err := run("")
+	var w *domain.NodeACLWidenError
+	if errors.As(err, &w) {
+		c, err = run(w.Impact.Token)
+	}
+	must(t, err)
+	return c
+}
+
+func (g *groupFixture) editConfirmed(t *testing.T, e NodeACLEdit) *domain.NodeACLChange {
+	t.Helper()
+	return confirmed(t, func(token string) (*domain.NodeACLChange, error) {
+		e.ConfirmWiden = token
+		return g.edit(e)
+	})
 }
 
 // Inheritance through creation, folder edits, the stop at nodes with their
@@ -138,7 +164,7 @@ func TestIntegrationNodeACLInheritance(t *testing.T) {
 	g.wantACL(t, "partial without groups", d, aclOf(pPartial))
 
 	// confirmed widening
-	c = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pOpen), AllowWiden: true}))
+	c = g.editConfirmed(t, NodeACLEdit{IDs: []string{f}, ACL: aclOf(pOpen)})
 	if c.Impact.Widened != 4 || len(c.Impact.WidenedNames) != 4 {
 		t.Errorf("confirmed widening: %+v", c.Impact)
 	}
@@ -149,9 +175,9 @@ func TestIntegrationNodeACLInheritance(t *testing.T) {
 	// children sets every node below to inherit (also the own folder)
 	_ = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{d}, ACL: aclOf(pClosed)}))
 	g.wantACL(t, "own document", d, aclOf(pClosed))
-	_ = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{d}, Inherit: true, AllowWiden: true}))
+	_ = g.editConfirmed(t, NodeACLEdit{IDs: []string{d}, Inherit: true})
 	g.wantACL(t, "inherit again", d, aclOf(pOpen))
-	_ = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pPartial, mkt), ApplyToChildren: true, AllowWiden: true}))
+	_ = g.editConfirmed(t, NodeACLEdit{IDs: []string{f}, ACL: aclOf(pPartial, mkt), ApplyToChildren: true})
 	for _, id := range []string{own, ownChild, d} {
 		g.wantACL(t, "apply to children", id, aclOf(pPartial, mkt))
 	}
@@ -199,7 +225,7 @@ func TestIntegrationNodeACLEditIsAtomic(t *testing.T) {
 			_ = tx.AddError(errors.New("injected failure"))
 		}
 	}))
-	_, err := g.edit(NodeACLEdit{IDs: []string{d}, ACL: aclOf(pPartial, dev), AllowWiden: true})
+	_, err := g.edit(NodeACLEdit{IDs: []string{d}, ACL: aclOf(pPartial, dev)})
 	must(t, g.db.Callback().Create().Remove(name))
 	if err == nil {
 		t.Fatal("edit with a failing group write succeeded")
@@ -228,12 +254,37 @@ func TestIntegrationNodeACLCreateAndCopy(t *testing.T) {
 	if acl, inherit := g.aclNow(t, c3); !inherit || !acl.Equal(aclOf(pPartial, dev).Normalized()) {
 		t.Errorf("copy of an inheriting document: %s inherit=%v", acl.Key(), inherit)
 	}
-	c4 := g.create(t, "", domain.NodeTypeDocument, inheritingDoc)
-	g.wantACL(t, "copy of an inheriting document at the top level", c4, aclOf(pOpen))
+	// a copy of the restricted document at the open top level lets more
+	// people in than the original: refused (nothing created) until
+	// confirmed with the token of that widening
+	copyReq := func(token string) *domain.CreateNodeReq {
+		return &domain.CreateNodeReq{KBID: g.kb, NavId: g.nav, Type: domain.NodeTypeDocument, Name: "copy", MaxNode: 1 << 20,
+			CopyFrom: inheritingDoc, ConfirmWiden: token}
+	}
+	var before int64
+	must(t, g.db.Model(&domain.Node{}).Where("kb_id = ?", g.kb).Count(&before).Error)
+	_, err := g.repo.Create(g.ctx, copyReq(""), "u")
+	impact := wantWiden(t, "copy to the top level", err, 1)
+	if impact.Changed != 1 || len(impact.WidenedNames) != 1 {
+		t.Errorf("copy impact: %+v", impact)
+	}
+	_, err = g.repo.Create(g.ctx, copyReq("yes"), "u")
+	wantWiden(t, "copy with a made-up token", err, 1)
+	var after int64
+	must(t, g.db.Model(&domain.Node{}).Where("kb_id = ?", g.kb).Count(&after).Error)
+	if after != before {
+		t.Errorf("refused copies created %d nodes", after-before)
+	}
+	c4 := mustRet[string](t)(g.repo.Create(g.ctx, copyReq(impact.Token), "u"))
+	g.wantACL(t, "confirmed copy of an inheriting document at the top level", c4, aclOf(pOpen))
+	// the token no longer holds once the original's permissions changed
+	_ = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{restricted}, ACL: aclOf(pClosed)}))
+	_, err = g.repo.Create(g.ctx, copyReq(impact.Token), "u")
+	wantWiden(t, "copy with a stale token", err, 1)
 
 	otherKB := newTreeKB(t, g.db)
 	otherNode := g.node(t, otherKB, "", domain.NodeTypeDocument)
-	if _, err := g.repo.Create(g.ctx, &domain.CreateNodeReq{KBID: g.kb, NavId: g.nav, Type: domain.NodeTypeDocument, Name: "x", MaxNode: 1 << 20,
+	if _, err = g.repo.Create(g.ctx, &domain.CreateNodeReq{KBID: g.kb, NavId: g.nav, Type: domain.NodeTypeDocument, Name: "x", MaxNode: 1 << 20,
 		CopyFrom: otherNode}, "u"); !errors.Is(err, domain.ErrInvalidCopySource) {
 		t.Errorf("copy from another knowledge base: %v", err)
 	}
@@ -274,17 +325,21 @@ func TestIntegrationNodeACLMoves(t *testing.T) {
 	}
 	nav2 := uuid.NewString()
 	must(t, g.db.Create(&domain.Nav{ID: nav2, KbID: g.kb, Name: "nav2"}).Error)
-	_, err = g.repo.MoveNodeNav(g.ctx, g.kb, nav2, []string{sub}, false)
+	_, err = g.repo.MoveNodeNav(g.ctx, g.kb, nav2, []string{sub}, "")
 	wantWiden(t, "navigation change", err, 2)
 	if p := g.parentOf(t, sub); p != restricted {
 		t.Errorf("refused navigation change still moved the node (parent %s)", p)
 	}
-	_ = mustRet[*domain.NodeACLChange](t)(g.repo.MoveNodeNav(g.ctx, g.kb, nav2, []string{sub}, true))
+	_ = confirmed(t, func(token string) (*domain.NodeACLChange, error) {
+		return g.repo.MoveNodeNav(g.ctx, g.kb, nav2, []string{sub}, token)
+	})
 	g.wantACL(t, "after a confirmed navigation change", subDoc, aclOf(pOpen))
-	_ = mustRet[*domain.NodeACLChange](t)(g.repo.MoveNodeBetweenACL(g.ctx, d, open, "", "", g.kb, true))
+	_ = confirmed(t, func(token string) (*domain.NodeACLChange, error) {
+		return g.repo.MoveNodeBetweenACL(g.ctx, d, open, "", "", g.kb, token)
+	})
 	g.wantACL(t, "confirmed move out", d, aclOf(pOpen))
 	// reordering in the same folder recomputes nothing
-	c = mustRet[*domain.NodeACLChange](t)(g.repo.MoveNodeBetweenACL(g.ctx, d, open, "", "", g.kb, false))
+	c = mustRet[*domain.NodeACLChange](t)(g.repo.MoveNodeBetweenACL(g.ctx, d, open, "", "", g.kb, ""))
 	if len(c.ChangedIDs) != 0 {
 		t.Errorf("reorder changed permissions: %+v", c)
 	}
@@ -299,7 +354,7 @@ func TestIntegrationNodeACLMoves(t *testing.T) {
 	// a node written before inheritance (no record) keeps its own too
 	legacy := g.node(t, g.kb, open, doc)
 	must(t, g.db.Model(&domain.Node{}).Where("id = ?", legacy).Update("permissions", aclOf(pOpen).Permissions).Error)
-	_ = mustRet[*domain.NodeACLChange](t)(g.repo.MoveNodeBetweenACL(g.ctx, legacy, restricted, "", "", g.kb, false))
+	_ = mustRet[*domain.NodeACLChange](t)(g.repo.MoveNodeBetweenACL(g.ctx, legacy, restricted, "", "", g.kb, ""))
 	g.wantACL(t, "node without a record", legacy, aclOf(pOpen))
 
 	// deleting removes the records and the grants of the whole subtree
@@ -318,19 +373,59 @@ func TestIntegrationNodeACLMoves(t *testing.T) {
 }
 
 // Too many changes at once are refused and nothing is written.
+// The limit applies to changes that let more people in; taking access back
+// is never refused for its size and is written in one go (all or nothing).
 func TestIntegrationNodeACLChangeLimit(t *testing.T) {
 	g := newGroupFixture(t)
+	dev := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "dev", 0, nil)).ID
 	f := g.create(t, "", domain.NodeTypeFolder, "")
-	for i := 0; i < 3; i++ {
-		g.create(t, f, domain.NodeTypeDocument, "")
+	var docs []string
+	for i := 0; i < 4; i++ {
+		docs = append(docs, g.create(t, f, domain.NodeTypeDocument, ""))
 	}
 	old := maxNodeACLChanges
 	maxNodeACLChanges = 3
 	t.Cleanup(func() { maxNodeACLChanges = old })
-	if _, err := g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pClosed)}); !errors.Is(err, domain.ErrNodeACLTooManyChanges) {
-		t.Fatalf("4 changes with a limit of 3: %v", err)
+
+	// narrowing 5 with a limit of 3: applied, every one of them
+	c := mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pPartial, dev)}))
+	if c.Impact.Changed != 5 || c.Impact.Widened != 0 {
+		t.Errorf("narrowing over the limit: %+v", c.Impact)
 	}
-	g.wantACL(t, "after the refusal", f, aclOf(pOpen))
+	for _, id := range append(docs, f) {
+		g.wantACL(t, "narrowed over the limit", id, aclOf(pPartial, dev))
+	}
+	_ = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pClosed)}))
+
+	// a failure half-way writes nothing (one transaction)
+	name := "it_fail_node_acl_chunk_" + uuid.NewString()[:8]
+	must(t, g.db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
+		if tx.Statement.Table == "node_auth_groups" {
+			_ = tx.AddError(errors.New("injected failure"))
+		}
+	}))
+	_, err := g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pPartial, dev)})
+	must(t, g.db.Callback().Create().Remove(name))
+	if err == nil {
+		t.Fatal("narrowing with a failing write succeeded")
+	}
+	for _, id := range append(docs, f) {
+		g.wantACL(t, "after the failed narrowing", id, aclOf(pClosed))
+	}
+
+	// widening 5 with a limit of 3: refused before any question, and also
+	// with a confirmation
+	if _, err := g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pOpen)}); !errors.Is(err, domain.ErrNodeACLTooManyChanges) {
+		t.Fatalf("widening 5 with a limit of 3: %v", err)
+	}
+	maxNodeACLChanges = 5
+	_, err = g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pOpen)})
+	token := wantWiden(t, "widening 5 with a limit of 5", err, 5).Token
+	maxNodeACLChanges = 3
+	if _, err := g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pOpen), ConfirmWiden: token}); !errors.Is(err, domain.ErrNodeACLTooManyChanges) {
+		t.Fatalf("confirmed widening of 5 with a limit of 3: %v", err)
+	}
+	g.wantACL(t, "after the refusals", f, aclOf(pClosed))
 }
 
 // 43: a folder's permission edit racing with moves into it and new
@@ -473,4 +568,58 @@ func TestIntegrationNodeReleaseParents(t *testing.T) {
 	if len(got) != 2 || got[doc].ParentID != folder || got[folder].ParentID != "" || got[folder].Permissions.Visible != pClosed {
 		t.Errorf("parents: %+v", got)
 	}
+	// only the asked ones; ids not in the latest release (or of another
+	// knowledge base) are absent
+	otherKB := newTreeKB(t, g.db)
+	otherNode := g.node(t, otherKB, "", domain.NodeTypeDocument)
+	some := mustRet[map[string]domain.ShareNodeParent](t)(g.repo.GetNodeReleaseParentsByIDs(g.ctx, g.kb, []string{folder, otherNode, uuid.NewString()}))
+	if len(some) != 1 || some[folder].ParentID != "" || some[folder].Permissions.Visible != pClosed {
+		t.Errorf("parents by ids: %+v", some)
+	}
+	if none := mustRet[map[string]domain.ShareNodeParent](t)(g.repo.GetNodeReleaseParentsByIDs(g.ctx, g.kb, nil)); len(none) != 0 {
+		t.Errorf("parents of no ids: %+v", none)
+	}
+}
+
+// The confirmation of a widening holds for the widening the user was shown:
+// documents added to the folder in between, or other permissions, are
+// asked about again (with the new impact); nothing is written until then.
+func TestIntegrationNodeACLConfirmBoundToImpact(t *testing.T) {
+	g := newGroupFixture(t)
+	mkt := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "mkt", 0, nil)).ID
+	f := g.create(t, "", domain.NodeTypeFolder, "")
+	_ = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pClosed)}))
+	g.create(t, f, domain.NodeTypeDocument, "")
+	_, err := g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pOpen)})
+	shown := wantWiden(t, "open the folder", err, 2)
+
+	// meanwhile three documents are created in the folder
+	var added []string
+	for i := 0; i < 3; i++ {
+		added = append(added, g.create(t, f, domain.NodeTypeDocument, ""))
+	}
+	_, err = g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pOpen), ConfirmWiden: shown.Token})
+	now := wantWiden(t, "confirmation of 2 sent for 5", err, 5)
+	if now.Token == shown.Token {
+		t.Errorf("same token for a different widening: %s", now.Token)
+	}
+	for _, id := range append(added, f) {
+		g.wantACL(t, "after the stale confirmation", id, aclOf(pClosed))
+	}
+	// the token is for "open", not for another widening of the same nodes
+	_, err = g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pPartial, mkt), ConfirmWiden: now.Token})
+	wantWiden(t, "confirmation of open sent for partial", err, 5)
+	// a made-up token is no confirmation
+	_, err = g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pOpen), ConfirmWiden: "yes"})
+	wantWiden(t, "made-up token", err, 5)
+
+	c := mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pOpen), ConfirmWiden: now.Token}))
+	if c.Impact.Changed != 5 || c.Impact.Widened != 5 {
+		t.Errorf("confirmed: %+v", c.Impact)
+	}
+	for _, id := range append(added, f) {
+		g.wantACL(t, "after the confirmation", id, aclOf(pOpen))
+	}
+	// narrowing needs no token
+	_ = mustRet[*domain.NodeACLChange](t)(g.edit(NodeACLEdit{IDs: []string{f}, ACL: aclOf(pPartial, mkt)}))
 }

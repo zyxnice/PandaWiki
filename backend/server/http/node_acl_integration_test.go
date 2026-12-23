@@ -92,6 +92,15 @@ func TestIntegrationNodeACLAPI(t *testing.T) {
 		env.must(json.Unmarshal(r.Data, &p))
 		return p
 	}
+	widen := func(what string, r deptResp, widened int) domain.NodeACLImpact {
+		t.Helper()
+		var impact domain.NodeACLImpact
+		_ = json.Unmarshal(r.Data, &impact)
+		if r.Success || code(r) != domain.ErrCodeNodeACLWiden.Code || impact.Widened != widened || impact.Token == "" {
+			t.Fatalf("%s: want 40010 with %d widened: %s", what, widened, r.Body)
+		}
+		return impact
+	}
 	all := func(level string) map[string]string {
 		return map[string]string{"visible": level, "visitable": level, "answerable": level}
 	}
@@ -108,8 +117,11 @@ func TestIntegrationNodeACLAPI(t *testing.T) {
 	if !p.Inherit || p.InheritFrom == nil || p.InheritFrom.ID != f || p.Permissions.Visitable != "partial" || len(p.VisitableGroups) != 1 {
 		t.Errorf("permission of d: %+v", p)
 	}
-	if p := permission(f); p.Inherit || p.InheritFrom != nil {
+	if p := permission(f); p.Inherit || p.InheritFrom != nil || p.ParentID != "" || p.Name != "n" {
 		t.Errorf("permission of f: %+v", p)
+	}
+	if p := permission(d); p.ParentID != f {
+		t.Errorf("parent of d: %+v", p)
 	}
 
 	// widening: 40010 with the impact, nothing written; then confirmed
@@ -138,12 +150,37 @@ func TestIntegrationNodeACLAPI(t *testing.T) {
 	if p := permission(d); p.Permissions.Visitable != "partial" || !p.Inherit {
 		t.Errorf("refused moves were written: %+v", p)
 	}
-	ok("confirmed move", call(roleDoc, http.MethodPost, "/api/v1/node/move", map[string]any{"kb_id": env.kbA, "id": d, "parent_id": "", "confirm_widen": true}))
+	// a copy of the inheriting document to the top level lets more people
+	// in than the original: confirmed like a move
+	cp := map[string]any{"kb_id": env.kbA, "nav_id": navA, "type": domain.NodeTypeDocument, "name": "copy", "copy_from": d}
+	imp := widen("copy to the top level", call(roleDoc, http.MethodPost, "/api/v1/node", cp), 1)
+	cp["confirm_widen"] = imp.Token
+	var copied struct {
+		ID string `json:"id"`
+	}
+	env.must(json.Unmarshal(ok("confirmed copy", call(roleDoc, http.MethodPost, "/api/v1/node", cp)).Data, &copied))
+	if p := permission(copied.ID); p.Permissions.Visitable != "open" {
+		t.Errorf("confirmed copy: %+v", p.Permissions)
+	}
+	// a copy in the same folder gets the same permissions: no question
+	create(env.kbA, navA, f, domain.NodeTypeDocument, d)
+
+	mv := map[string]any{"kb_id": env.kbA, "id": d, "parent_id": ""}
+	if r := call(roleDoc, http.MethodPost, "/api/v1/node/move", map[string]any{"kb_id": env.kbA, "id": d, "parent_id": "", "confirm_widen": "made-up"}); code(r) != domain.ErrCodeNodeACLWiden.Code {
+		t.Errorf("move with a made-up token: %s", r.Body)
+	}
+	mv["confirm_widen"] = widen("move", call(roleDoc, http.MethodPost, "/api/v1/node/move", mv), 1).Token
+	ok("confirmed move", call(roleDoc, http.MethodPost, "/api/v1/node/move", mv))
 	if p := permission(d); p.Permissions.Visitable != "open" {
 		t.Errorf("confirmed move: %+v", p.Permissions)
 	}
-	ok("confirmed edit", call(roleDoc, http.MethodPatch, "/api/v1/node/permission/edit", map[string]any{"kb_id": env.kbA, "ids": []string{f},
-		"permissions": all("open"), "confirm_widen": true}))
+	// the confirmation holds for what was shown: a document added to the
+	// folder in between is asked about again
+	ed := map[string]any{"kb_id": env.kbA, "ids": []string{f}, "permissions": all("open")}
+	ed["confirm_widen"] = widen("open the folder", call(roleDoc, http.MethodPatch, "/api/v1/node/permission/edit", ed), 2).Token
+	create(env.kbA, navA, f, domain.NodeTypeDocument, "")
+	ed["confirm_widen"] = widen("open the folder, stale confirmation", call(roleDoc, http.MethodPatch, "/api/v1/node/permission/edit", ed), 3).Token
+	ok("confirmed edit", call(roleDoc, http.MethodPatch, "/api/v1/node/permission/edit", ed))
 
 	// invalid levels, missing levels
 	for _, body := range []map[string]any{

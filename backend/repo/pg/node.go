@@ -108,16 +108,18 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		// level) and follows them; a copy of a node that keeps its own
 		// permissions keeps the same ones
 		acl, inherit := domain.OpenNodeACL(), true
+		var src *domain.NodeACL
 		if req.CopyFrom != "" {
-			src, srcInherits, err := nodeACLTx(tx, req.KBID, req.CopyFrom)
+			s, srcInherits, err := nodeACLTx(tx, req.KBID, req.CopyFrom)
 			if err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return domain.ErrInvalidCopySource
 				}
 				return err
 			}
+			src = &s
 			if !srcInherits {
-				acl, inherit = src, false
+				acl, inherit = s, false
 			}
 		}
 		if inherit {
@@ -126,6 +128,14 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 				return err
 			}
 			acl = parentACL
+		}
+		// a copy (of a node that inherits) that lets more people in than the
+		// original, e.g. a document of a restricted folder copied to the top
+		// level, needs the same confirmation as a move doing that
+		if src != nil && inherit {
+			if err := confirmCopyACLTx(tx, req, *src, acl); err != nil {
+				return err
+			}
 		}
 		if nodeACLReadHook != nil {
 			nodeACLReadHook()
@@ -176,6 +186,29 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 	}
 
 	return nodeIDStr, nil
+}
+
+// confirmCopyACLTx refuses (*domain.NodeACLWidenError) a copy of
+// req.CopyFrom, whose permissions are src, that would get the wider acl,
+// unless req.ConfirmWiden is the token of that widening.
+func confirmCopyACLTx(tx *gorm.DB, req *domain.CreateNodeReq, src, acl domain.NodeACL) error {
+	gp, err := loadGroupParentsTx(tx, req.KBID)
+	if err != nil {
+		return err
+	}
+	if !(&aclTree{groupParent: gp}).widens(src, acl) {
+		return nil
+	}
+	var names []string
+	if err := tx.Model(&domain.Node{}).Where("id = ? AND kb_id = ?", req.CopyFrom, req.KBID).Pluck("name", &names).Error; err != nil {
+		return err
+	}
+	impact := domain.NodeACLImpact{Changed: 1, Widened: 1, WidenedNames: names,
+		Token: domain.NodeACLWidenToken([]string{"copy:" + widenEntry(req.CopyFrom, src, acl)})}
+	if req.ConfirmWiden != impact.Token {
+		return &domain.NodeACLWidenError{Impact: impact}
+	}
+	return nil
 }
 
 func (r *NodeRepository) GetList(ctx context.Context, req *domain.GetNodeListReq) ([]*domain.NodeListItemResp, error) {
@@ -1045,6 +1078,20 @@ func (r *NodeRepository) GetNodeReleaseListByKBID(ctx context.Context, kbID stri
 // permissions, so the share pages can point a visible node at its nearest
 // visible ancestor instead of a hidden folder.
 func (r *NodeRepository) GetNodeReleaseParentsByKBID(ctx context.Context, kbID string) (map[string]domain.ShareNodeParent, error) {
+	return r.nodeReleaseParents(ctx, kbID, nil)
+}
+
+// GetNodeReleaseParentsByIDs is GetNodeReleaseParentsByKBID for the nodes
+// ids only (ids not in the latest release are absent).
+func (r *NodeRepository) GetNodeReleaseParentsByIDs(ctx context.Context, kbID string, ids []string) (map[string]domain.ShareNodeParent, error) {
+	if len(ids) == 0 {
+		return map[string]domain.ShareNodeParent{}, nil
+	}
+	return r.nodeReleaseParents(ctx, kbID, ids)
+}
+
+// nodeReleaseParents: see GetNodeReleaseParentsByKBID; ids nil = all nodes.
+func (r *NodeRepository) nodeReleaseParents(ctx context.Context, kbID string, ids []string) (map[string]domain.ShareNodeParent, error) {
 	var kbRelease domain.KBRelease
 	if err := r.db.WithContext(ctx).
 		Model(&domain.KBRelease{}).
@@ -1056,24 +1103,38 @@ func (r *NodeRepository) GetNodeReleaseParentsByKBID(ctx context.Context, kbID s
 		}
 		return nil, err
 	}
-	var rows []struct {
-		ID          string
-		ParentID    string
-		Permissions domain.NodePermissions
+	out := map[string]domain.ShareNodeParent{}
+	read := func(chunk []string) error {
+		var rows []struct {
+			ID          string
+			ParentID    string
+			Permissions domain.NodePermissions
+		}
+		q := r.db.WithContext(ctx).
+			Model(&domain.KBReleaseNodeRelease{}).
+			Joins("JOIN node_releases ON node_releases.id = kb_release_node_releases.node_release_id").
+			Joins("JOIN nodes ON nodes.id = kb_release_node_releases.node_id").
+			Where("kb_release_node_releases.kb_id = ?", kbID).
+			Where("kb_release_node_releases.release_id = ?", kbRelease.ID)
+		if chunk != nil {
+			q = q.Where("kb_release_node_releases.node_id IN ?", chunk)
+		}
+		if err := q.Select("node_releases.node_id AS id, node_releases.parent_id, nodes.permissions").
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			out[row.ID] = domain.ShareNodeParent{ParentID: row.ParentID, Permissions: row.Permissions}
+		}
+		return nil
 	}
-	if err := r.db.WithContext(ctx).
-		Model(&domain.KBReleaseNodeRelease{}).
-		Joins("JOIN node_releases ON node_releases.id = kb_release_node_releases.node_release_id").
-		Joins("JOIN nodes ON nodes.id = kb_release_node_releases.node_id").
-		Where("kb_release_node_releases.kb_id = ?", kbID).
-		Where("kb_release_node_releases.release_id = ?", kbRelease.ID).
-		Select("node_releases.node_id AS id, node_releases.parent_id, nodes.permissions").
-		Find(&rows).Error; err != nil {
-		return nil, err
+	if ids == nil {
+		return out, read(nil)
 	}
-	out := make(map[string]domain.ShareNodeParent, len(rows))
-	for _, row := range rows {
-		out[row.ID] = domain.ShareNodeParent{ParentID: row.ParentID, Permissions: row.Permissions}
+	for _, chunk := range lo.Chunk(lo.Uniq(ids), mysqlBatchSize) {
+		if err := read(chunk); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -1109,15 +1170,16 @@ func (r *NodeRepository) GetNodeReleaseDetailByKBIDAndID(ctx context.Context, kb
 // inheriting descendants is refused (*domain.NodeACLWidenError, nothing
 // written); see MoveNodeBetweenACL.
 func (r *NodeRepository) MoveNodeBetween(ctx context.Context, id, parentID, prevID, nextID, kbId string) error {
-	_, err := r.MoveNodeBetweenACL(ctx, id, parentID, prevID, nextID, kbId, false)
+	_, err := r.MoveNodeBetweenACL(ctx, id, parentID, prevID, nextID, kbId, "")
 	return err
 }
 
 // MoveNodeBetweenACL is MoveNodeBetween that also applies a move letting
-// more people in when allowWiden. When the parent changes, the node (if it
+// more people in when confirmWiden is the token of that widening
+// (domain.NodeACLImpact.Token). When the parent changes, the node (if it
 // inherits) and its inheriting descendants take the new parent's
 // permissions, in the same transaction.
-func (r *NodeRepository) MoveNodeBetweenACL(ctx context.Context, id, parentID, prevID, nextID, kbId string, allowWiden bool) (*domain.NodeACLChange, error) {
+func (r *NodeRepository) MoveNodeBetweenACL(ctx context.Context, id, parentID, prevID, nextID, kbId string, confirmWiden string) (*domain.NodeACLChange, error) {
 	change := &domain.NodeACLChange{}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockNodeTreeTx(tx, kbId); err != nil {
@@ -1182,7 +1244,7 @@ func (r *NodeRepository) MoveNodeBetweenACL(ctx context.Context, id, parentID, p
 		if querySet.Error != nil || node.ParentID == parentID {
 			return querySet.Error
 		}
-		c, err := recomputeNodeACLTx(tx, kbId, aclRecompute{starts: []string{id}, allowWiden: allowWiden})
+		c, err := recomputeNodeACLTx(tx, kbId, aclRecompute{starts: []string{id}, confirmWiden: confirmWiden})
 		if err != nil {
 			return err
 		}
@@ -1453,8 +1515,9 @@ func (r *NodeRepository) GetOldNodeDocIDsByNodeID(ctx context.Context, nodeRelea
 // MoveNodeNav moves nodeIDs and their subtrees to navigation navID; a moved
 // node whose parent stays behind goes to the top level, and takes the top
 // level's permissions (open) if it inherits. A move letting more people in
-// is refused (*domain.NodeACLWidenError, nothing written) unless allowWiden.
-func (r *NodeRepository) MoveNodeNav(ctx context.Context, kbID, navID string, nodeIDs []string, allowWiden bool) (*domain.NodeACLChange, error) {
+// is refused (*domain.NodeACLWidenError, nothing written) unless
+// confirmWiden is the token of that widening.
+func (r *NodeRepository) MoveNodeNav(ctx context.Context, kbID, navID string, nodeIDs []string, confirmWiden string) (*domain.NodeACLChange, error) {
 	change := &domain.NodeACLChange{}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// it rewrites parent_id of a subtree: same lock order as moves
@@ -1501,7 +1564,7 @@ func (r *NodeRepository) MoveNodeNav(ctx context.Context, kbID, navID string, no
 		if len(roots) == 0 {
 			return nil
 		}
-		c, err := recomputeNodeACLTx(tx, kbID, aclRecompute{starts: roots, allowWiden: allowWiden})
+		c, err := recomputeNodeACLTx(tx, kbID, aclRecompute{starts: roots, confirmWiden: confirmWiden})
 		if err != nil {
 			return err
 		}
@@ -1517,7 +1580,7 @@ func (r *NodeRepository) MoveNodeNav(ctx context.Context, kbID, navID string, no
 // BatchMove moves req.IDs under req.ParentID; those that inherit, and their
 // inheriting descendants, take the new parent's permissions. A move letting
 // more people in is refused (*domain.NodeACLWidenError, nothing written)
-// unless req.ConfirmWiden.
+// unless req.ConfirmWiden is the token of that widening.
 func (r *NodeRepository) BatchMove(ctx context.Context, req *domain.BatchMoveReq) (*domain.NodeACLChange, error) {
 	change := &domain.NodeACLChange{}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -1563,7 +1626,7 @@ func (r *NodeRepository) BatchMove(ctx context.Context, req *domain.BatchMoveReq
 		if len(moved) == 0 {
 			return nil
 		}
-		c, err := recomputeNodeACLTx(tx, req.KBID, aclRecompute{starts: moved, allowWiden: req.ConfirmWiden})
+		c, err := recomputeNodeACLTx(tx, req.KBID, aclRecompute{starts: moved, confirmWiden: req.ConfirmWiden})
 		if err != nil {
 			return err
 		}

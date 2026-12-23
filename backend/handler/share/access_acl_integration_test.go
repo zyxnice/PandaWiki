@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
 	v1 "github.com/chaitin/panda-wiki/api/node/v1"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -186,6 +189,64 @@ func TestIntegrationAccessHiddenFolderNotReturned(t *testing.T) {
 	env.assertNone("list", body, "H")
 	if p := nodes[env.node["HD"]].ParentID; p != "" {
 		t.Errorf("list: HD's parent %q, want the top level", p)
+	}
+}
+
+// A document page reads the visitor's groups and grants once (also for a
+// folder's children) and, when the direct parent is visible, only that
+// parent: the release's parents are walked only below a hidden folder.
+func TestIntegrationAccessDetailReadsOnce(t *testing.T) {
+	env := newAccessEnv(t)
+	env.login("jia", env.k1.ID, env.auth["jia"])
+	var grants, walks int
+	name := "it_count_share_detail_" + uuid.NewString()[:8]
+	count := func(tx *gorm.DB) {
+		q := tx.Statement.SQL.String()
+		if strings.Contains(q, "node_auth_groups.auth_group_id IN") {
+			grants++
+		}
+		if strings.Contains(q, "kb_release_node_releases") && strings.Contains(q, "node_releases.parent_id") &&
+			!strings.Contains(q, "kb_release_node_releases.node_id IN") {
+			walks++
+		}
+	}
+	env.must(env.db.Callback().Query().After("gorm:query").Register(name, count))
+	t.Cleanup(func() { _ = env.db.Callback().Query().Remove(name) })
+	detail := func(what, id string) string {
+		t.Helper()
+		grants, walks = 0, 0
+		r := decode(t, env.do(http.MethodGet, "/share/v1/node/detail?id="+id, env.k1.ID, "jia", "").Body.String())
+		var d struct {
+			ParentID string `json:"parent_id"`
+		}
+		_ = json.Unmarshal(r.Data, &d)
+		if grants != 1 {
+			t.Errorf("%s: grants read %d times, want once", what, grants)
+		}
+		return d.ParentID
+	}
+	setParent := func(id, parent string) {
+		for _, table := range []string{"nodes", "node_releases"} {
+			col := "id"
+			if table == "node_releases" {
+				col = "node_id"
+			}
+			env.must(env.db.Exec("UPDATE "+table+" SET parent_id = ? WHERE "+col+" = ?", parent, id).Error)
+		}
+	}
+
+	// HD directly in the visible folder F: F, without walking the release
+	setParent(env.node["HD"], env.node["F"])
+	if p := detail("HD in F", env.node["HD"]); p != env.node["F"] || walks != 0 {
+		t.Errorf("HD in F: parent %q, %d walks", p, walks)
+	}
+	// the folder page of F with its children: one read of the grants
+	detail("folder F", env.node["F"])
+	// F > H (hidden) > HD: the walk finds F, H is never returned
+	setParent(env.node["H"], env.node["F"])
+	setParent(env.node["HD"], env.node["H"])
+	if p := detail("HD in hidden H", env.node["HD"]); p != env.node["F"] || walks != 1 {
+		t.Errorf("HD in hidden H: parent %q, %d walks", p, walks)
 	}
 }
 

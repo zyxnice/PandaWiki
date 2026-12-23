@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -272,6 +273,63 @@ func TestIntegrationAuthGroupConcurrentMembers(t *testing.T) {
 	}
 	if got := g.group(t, grp.ID); len(got.AuthIDs) != n {
 		t.Fatalf("members after %d concurrent additions: %v", n, got.AuthIDs)
+	}
+}
+
+// Deleting a visitor identity takes it out of every group of the
+// knowledge base in the same transaction (an id can come back for someone
+// else); the other members stay, also when they are added at the same time.
+func TestIntegrationDeleteAuthLeavesGroups(t *testing.T) {
+	g := newGroupFixture(t)
+	a, b, c := g.auth(t, g.kb, "a"), g.auth(t, g.kb, "b"), g.auth(t, g.kb, "c")
+	only := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "only-a", 0, []uint{a}))
+	both := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "a-and-b", 0, []uint{b, a}))
+	sub := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "sub", both.ID, []uint{a}))
+	without := mustRet[*domain.AuthGroup](t)(g.auths.CreateAuthGroup(g.ctx, g.kb, "b-only", 0, []uint{b}))
+
+	// another knowledge base's identity is not deleted through this one
+	other := newTreeKB(t, g.db)
+	x := g.auth(t, other, "x")
+	must(t, g.auths.DeleteAuth(g.ctx, g.kb, int64(x)))
+	var n int64
+	must(t, g.db.Model(&domain.Auth{}).Where("id = ?", x).Count(&n).Error)
+	if n != 1 {
+		t.Fatal("deleted another knowledge base's identity")
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	var errDel, errAdd error
+	go func() { defer wg.Done(); errDel = g.auths.DeleteAuth(g.ctx, g.kb, int64(a)) }()
+	go func() {
+		defer wg.Done()
+		errAdd = g.auths.UpdateAuthGroup(g.ctx, g.kb, both.ID, "", AuthGroupMemberChange{Add: []uint{c}})
+	}()
+	wg.Wait()
+	must(t, errDel)
+	must(t, errAdd)
+
+	members := func(id uint) []uint {
+		var out []uint
+		for _, m := range g.group(t, id).AuthIDs {
+			out = append(out, uint(m))
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := map[uint][]uint{only.ID: nil, both.ID: {b, c}, sub.ID: nil, without.ID: {b}}
+	for id, w := range want {
+		if got := members(id); !slices.Equal(got, w) {
+			t.Errorf("group %d after deleting %d: %v, want %v", id, a, got, w)
+		}
+	}
+	must(t, g.db.Model(&domain.Auth{}).Where("id = ?", a).Count(&n).Error)
+	if n != 0 {
+		t.Error("identity not deleted")
+	}
+	// the groups no longer count it
+	if gs := mustRet[[]domain.AuthGroup](t)(g.auths.GetAuthGroupByAuthId(g.ctx, a)); len(gs) != 0 {
+		t.Errorf("groups of the deleted identity: %d", len(gs))
 	}
 }
 

@@ -81,7 +81,10 @@ func NewNodeHandler(
 // CreateNode
 //
 //	@Summary		Create Node
-//	@Description	Create Node
+//	@Description	Create Node. A copy (copy_from) that would let more people see, open or
+//	@Description	ask about it than the original answers code 40010 with the impact
+//	@Description	(domain.NodeACLImpact) and creates nothing; send it again with confirm_widen
+//	@Description	set to the impact's token to create it.
 //	@Tags			node
 //	@Accept			json
 //	@Produce		json
@@ -119,6 +122,9 @@ func (h *NodeHandler) CreateNode(c echo.Context) error {
 		}
 		if errors.Is(err, domain.ErrInvalidCopySource) {
 			return h.NewResponseWithError(c, "要复制的文档不存在或已被删除", nil)
+		}
+		if handled, respErr := h.aclErrorResponse(c, err); handled {
+			return respErr
 		}
 		return h.NewResponseWithError(c, "create node failed", err)
 	}
@@ -313,7 +319,8 @@ func (h *NodeHandler) UpdateNodeDetail(c echo.Context) error {
 //	@Description	nodes below it that inherit take the new parent's permissions. A move that
 //	@Description	lets more people see, open or ask about documents answers code 40010 with
 //	@Description	the impact (domain.NodeACLImpact) and changes nothing; send it again with
-//	@Description	confirm_widen to apply it.
+//	@Description	confirm_widen set to the impact's token to apply it (refused again with the
+//	@Description	new impact if the widening is no longer the same).
 //	@Tags			node
 //	@Accept			json
 //	@Produce		json
@@ -496,7 +503,8 @@ func (h *NodeHandler) RecommendNodes(c echo.Context) error {
 //
 //	@Summary		Batch Move Node
 //	@Description	Batch Move Node. Permissions follow like /api/v1/node/move; a move that
-//	@Description	widens access answers code 40010 with the impact unless confirm_widen.
+//	@Description	widens access answers code 40010 with the impact unless confirm_widen is
+//	@Description	the impact's token.
 //	@Tags			node
 //	@Accept			json
 //	@Produce		json
@@ -561,7 +569,9 @@ func (h *NodeHandler) NodePermission(c echo.Context) error {
 //	@Summary		文档授权信息更新
 //	@Description	设置文档和文件夹的权限（继承上级或自定义）。三项档位和用户组在一个事务里写入，
 //	@Description	继承它们的下级同时更新。档位只能是 open、partial、closed；partial 不选用户组表示谁都不能。
-//	@Description	访问范围会变大时返回 code 40010 和影响（domain.NodeACLImpact），不做修改；带 confirm_widen 重发才执行。
+//	@Description	访问范围会变大时返回 code 40010 和影响（domain.NodeACLImpact），不做修改；把影响里的 token
+//	@Description	放进 confirm_widen 重发才执行。放大的范围和确认时不一致（例如期间文件夹里新增了文档）会再次返回 40010。
+//	@Description	只缩小范围的修改不受单次 2000 个的上限限制。
 //	@ID				v1-NodePermissionEdit
 //	@Accept			json
 //	@Produce		json
@@ -610,7 +620,7 @@ func (h *NodeHandler) aclErrorResponse(c echo.Context, err error) (bool, error) 
 		resp.Data = widen.Impact
 		return true, c.JSON(http.StatusOK, domain.PWResponse(resp))
 	case errors.Is(err, domain.ErrNodeACLTooManyChanges):
-		return true, h.NewResponseWithError(c, fmt.Sprintf("一次会改动超过 %d 个文档或文件夹的权限，请分批调整", domain.MaxNodeACLChanges), nil)
+		return true, h.NewResponseWithError(c, fmt.Sprintf("一次放大访问范围的改动最多涉及 %d 个文档或文件夹，请分批调整", domain.MaxNodeACLChanges), nil)
 	}
 	return false, nil
 }

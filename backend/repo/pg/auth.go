@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/samber/lo"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -194,8 +196,41 @@ func (r *AuthRepo) CreateAuth(ctx context.Context, auth *domain.Auth) error {
 	return r.db.WithContext(ctx).Model(&domain.Auth{}).Create(auth).Error
 }
 
+// DeleteAuth deletes visitor identity authId of kbID and, in the same
+// transaction, removes it from the members of the knowledge base's user
+// groups: an id can be handed out again (MySQL 5.7 sets AUTO_INCREMENT back
+// to the largest id + 1 when it restarts), and the next identity must not
+// inherit the deleted one's groups. The groups are locked in id order, as
+// UpdateAuthGroup locks one, so concurrent member changes are kept.
 func (r *AuthRepo) DeleteAuth(ctx context.Context, kbID string, authId int64) error {
-	return r.db.WithContext(ctx).Where("kb_id = ? and id = ?", kbID, authId).Delete(&domain.Auth{}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("kb_id = ? and id = ?", kbID, authId).Delete(&domain.Auth{}).Error; err != nil {
+			return err
+		}
+		var groups []domain.AuthGroup
+		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Select("id", "auth_ids").
+			Where("kb_id = ?", kbID).
+			Where(r.db.IntArrayContains("auth_ids"), authId).
+			Order("id").
+			Find(&groups).Error; err != nil {
+			return err
+		}
+		now := time.Now()
+		for _, g := range groups {
+			next := make(pq.Int64Array, 0, len(g.AuthIDs))
+			for _, a := range g.AuthIDs {
+				if a != authId {
+					next = append(next, a)
+				}
+			}
+			if err := tx.Model(&domain.AuthGroup{}).Where("kb_id = ? AND id = ?", kbID, g.ID).
+				Updates(map[string]any{"auth_ids": next, "updated_at": now}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (r *AuthRepo) CreateAuthConfig(ctx context.Context, authConfig *domain.AuthConfig) error {

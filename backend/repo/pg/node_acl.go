@@ -74,16 +74,34 @@ func loadACLTreeTx(tx *gorm.DB, kbID string) (*aclTree, error) {
 			t.inherit[id] = true
 		}
 	}
+	gp, err := loadGroupParentsTx(tx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	t.groupParent = gp
+	return t, nil
+}
+
+// loadGroupParentsTx returns user group -> its parent for the groups of
+// kbID (top-level groups are absent).
+func loadGroupParentsTx(tx *gorm.DB, kbID string) (map[int]int, error) {
 	var groups []domain.AuthGroup
 	if err := tx.Model(&domain.AuthGroup{}).Where("kb_id = ?", kbID).Select("id", "parent_id").Find(&groups).Error; err != nil {
 		return nil, err
 	}
+	out := map[int]int{}
 	for _, g := range groups {
 		if g.ParentID != nil && *g.ParentID != 0 {
-			t.groupParent[int(g.ID)] = int(*g.ParentID)
+			out[int(g.ID)] = int(*g.ParentID)
 		}
 	}
-	return t, nil
+	return out, nil
+}
+
+// widenEntry describes the widening of node id from old to new for the
+// confirmation token (domain.NodeACLWidenToken).
+func widenEntry(id string, old, new domain.NodeACL) string {
+	return id + "|" + old.Key() + "|" + new.Key()
 }
 
 // loadGrants reads the grants of ids not read yet (only groups of the
@@ -169,9 +187,11 @@ type aclRecompute struct {
 	own map[string]domain.NodeACL
 	// setInherit: new inheritance flags (written with the result)
 	setInherit map[string]bool
-	// allowWiden: apply even if the result lets more people in (otherwise
-	// *domain.NodeACLWidenError and nothing is written)
-	allowWiden bool
+	// confirmWiden: the token (domain.NodeACLImpact.Token) of the widening
+	// the user confirmed. A result that lets more people in is applied only
+	// if its own token is this one; otherwise *domain.NodeACLWidenError
+	// with the current impact and nothing is written.
+	confirmWiden string
 }
 
 // recomputeNodeACLTx recomputes, inside the tree lock the caller holds, the
@@ -274,6 +294,7 @@ func recomputeNodeACLTx(tx *gorm.DB, kbID string, rc aclRecompute) (*domain.Node
 	change := &domain.NodeACLChange{ChangedIDs: []string{}, Impact: domain.NodeACLImpact{WidenedNames: []string{}}}
 	byACL := map[string][]string{}
 	aclOf := map[string]domain.NodeACL{}
+	var widened []string
 	for _, id := range affected {
 		old, now := t.stored(id), resolve(id)
 		if old.Equal(now) {
@@ -281,7 +302,7 @@ func recomputeNodeACLTx(tx *gorm.DB, kbID string, rc aclRecompute) (*domain.Node
 		}
 		change.ChangedIDs = append(change.ChangedIDs, id)
 		if t.widens(old, now) {
-			change.Impact.Widened++
+			widened = append(widened, widenEntry(id, old, now))
 			if len(change.Impact.WidenedNames) < 5 {
 				change.Impact.WidenedNames = append(change.Impact.WidenedNames, t.nodes[id].Name)
 			}
@@ -291,11 +312,20 @@ func recomputeNodeACLTx(tx *gorm.DB, kbID string, rc aclRecompute) (*domain.Node
 		aclOf[key] = now
 	}
 	change.Impact.Changed = len(change.ChangedIDs)
-	if change.Impact.Widened > 0 && !rc.allowWiden {
-		return nil, &domain.NodeACLWidenError{Impact: change.Impact}
-	}
-	if change.Impact.Changed > maxNodeACLChanges {
-		return nil, domain.ErrNodeACLTooManyChanges
+	change.Impact.Widened = len(widened)
+	if len(widened) > 0 {
+		// only a change that lets more people in is capped: one that only
+		// narrows always goes through in one step (see
+		// domain.MaxNodeACLChanges for its lock time and binary log)
+		if change.Impact.Changed > maxNodeACLChanges {
+			return nil, domain.ErrNodeACLTooManyChanges
+		}
+		// the confirmation holds for the widening the user was shown: the
+		// same documents widening from and to the same permissions
+		change.Impact.Token = domain.NodeACLWidenToken(widened)
+		if rc.confirmWiden != change.Impact.Token {
+			return nil, &domain.NodeACLWidenError{Impact: change.Impact}
+		}
 	}
 
 	// write: one UPDATE per distinct result and chunk (updated_at is not
@@ -425,8 +455,9 @@ type NodeACLEdit struct {
 	// ApplyToChildren: every document and folder below the nodes takes
 	// them too (they are all set to inherit)
 	ApplyToChildren bool
-	// AllowWiden: apply even when more people get in
-	AllowWiden bool
+	// ConfirmWiden: the token of the widening the user confirmed (see
+	// aclRecompute.confirmWiden)
+	ConfirmWiden string
 }
 
 // EditNodeACL writes a permission edit, the levels and the groups together,
@@ -434,7 +465,8 @@ type NodeACLEdit struct {
 // ones, all in one transaction under the tree lock. Ids that are not nodes
 // of the knowledge base are ignored; groups must be of the knowledge base
 // (domain.ErrInvalidAuthGroup). A change that lets more people in returns
-// *domain.NodeACLWidenError unless AllowWiden.
+// *domain.NodeACLWidenError unless ConfirmWiden is the token of that
+// widening.
 func (r *NodeRepository) EditNodeACL(ctx context.Context, e NodeACLEdit) (*domain.NodeACLChange, error) {
 	var change *domain.NodeACLChange
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -452,7 +484,7 @@ func (r *NodeRepository) EditNodeACL(ctx context.Context, e NodeACLEdit) (*domai
 		if len(ids) == 0 {
 			return gorm.ErrRecordNotFound
 		}
-		rc := aclRecompute{starts: ids, setInherit: map[string]bool{}, allowWiden: e.AllowWiden}
+		rc := aclRecompute{starts: ids, setInherit: map[string]bool{}, confirmWiden: e.ConfirmWiden}
 		if e.Inherit {
 			for _, id := range ids {
 				rc.setInherit[id] = true

@@ -2,10 +2,12 @@ import { ITreeItem } from '@/api';
 import Cascader from '@/components/Cascader';
 import { useFeatureValueSupported } from '@/hooks';
 import VersionPublish from '@/pages/release/components/VersionPublish';
-import { postApiV1Node } from '@/request';
+import { copyNode } from '@/request/nodeAcl';
 import { DomainCreateNodeReq, V1NodeDetailResp } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { addOpacityToColor, getShortcutKeyText } from '@/utils';
+import { copyWidenConfirmText, withWidenConfirm } from '@/utils/nodeAcl';
+import { askWidenConfirm } from '@/utils/widenConfirm';
 import { Ellipsis, message } from '@ctzhian/ui';
 import {
   Box,
@@ -286,7 +288,8 @@ const Header = ({
                   if (kb_id) {
                     // copy_from: a copy of a document with its own
                     // permissions gets the same ones (otherwise it takes
-                    // the folder's, like a new document)
+                    // the folder's, like a new document); when that lets
+                    // more people in than the original, confirm first
                     const req: DomainCreateNodeReq & { copy_from: string } = {
                       name: detail.name + ' [副本]',
                       content: detail.content,
@@ -297,9 +300,13 @@ const Header = ({
                       emoji: detail.meta?.emoji,
                       copy_from: detail.id || '',
                     };
-                    postApiV1Node(req).then(res => {
+                    withWidenConfirm(
+                      confirm_widen => copyNode({ ...req, confirm_widen }),
+                      impact => askWidenConfirm(impact, copyWidenConfirmText),
+                    ).then(({ done, value }) => {
+                      if (!done || !value) return;
                       message.success('复制成功');
-                      window.open(`/doc/editor/${res.id}`, '_blank');
+                      window.open(`/doc/editor/${value.id}`, '_blank');
                     });
                   }
                 },

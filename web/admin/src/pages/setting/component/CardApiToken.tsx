@@ -143,14 +143,18 @@ const columns = (
 
 type TokenForm = { id: string; name: string; permission: APITokenPermission };
 
+// the least permission is preselected
+const newToken: TokenForm = { id: '', name: '', permission: 'data_operate' };
+
 const CardApiToken = () => {
   const { kb_id } = useAppSelector(state => state.config);
   // implemented by this repository (IMPLEMENTED_FEATURES), not tied to the
   // license edition
   const enabled = useFeatureValueSupported('apiCall');
   const [list, setList] = useState<APITokenItem[]>([]);
-  // the token being created (no id) or changed; null: dialog closed
-  const [form, setForm] = useState<TokenForm | null>(null);
+  // the token being created (no id) or changed
+  const [form, setForm] = useState<TokenForm>(newToken);
+  const [formOpen, setFormOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState('');
 
@@ -165,13 +169,17 @@ const CardApiToken = () => {
   useEffect(() => {
     current.current = kb_id;
     setList([]);
-    setForm(null);
+    setFormOpen(false);
     setCreated('');
     load();
   }, [kb_id, enabled]);
 
+  const openForm = (f: TokenForm) => {
+    setForm(f);
+    setFormOpen(true);
+  };
+
   const submit = () => {
-    if (!form) return;
     const name = checkAPITokenName(form.name);
     if (!name.ok) {
       message.error(name.error);
@@ -188,7 +196,7 @@ const CardApiToken = () => {
         })
     )
       .then(() => {
-        setForm(null);
+        setFormOpen(false);
         load();
       })
       .finally(() => setSubmitting(false));
@@ -216,9 +224,7 @@ const CardApiToken = () => {
         <Button
           color='primary'
           size='small'
-          onClick={() =>
-            setForm({ id: '', name: '', permission: 'data_operate' })
-          }
+          onClick={() => openForm(newToken)}
           sx={{ textTransform: 'none' }}
         >
           创建 API Token
@@ -233,7 +239,7 @@ const CardApiToken = () => {
       </Box>
       <Table
         columns={columns(
-          t => setForm({ id: t.id, name: t.name, permission: t.permission }),
+          t => openForm({ id: t.id, name: t.name, permission: t.permission }),
           remove,
         )}
         dataSource={list}
@@ -253,48 +259,46 @@ const CardApiToken = () => {
       />
 
       <Modal
-        open={!!form}
-        title={form?.id ? '修改 API Token' : '创建 API Token'}
-        onCancel={() => setForm(null)}
+        open={formOpen}
+        title={form.id ? '修改 API Token' : '创建 API Token'}
+        onCancel={() => setFormOpen(false)}
         onOk={submit}
-        okText={form?.id ? '保存' : '创建'}
+        okText={form.id ? '保存' : '创建'}
         okButtonProps={{ loading: submitting }}
       >
-        {form && (
-          <Form vertical>
-            <FormItem label='名称' required>
-              <TextField
-                fullWidth
-                value={form.name}
-                placeholder='写明用在哪里，例如：每日同步脚本'
-                slotProps={{ htmlInput: { maxLength: 64 } }}
-                onChange={e => setForm({ ...form, name: e.target.value })}
-              />
-            </FormItem>
-            <FormItem label='权限' required>
-              <Select
-                fullWidth
-                sx={{ height: 52 }}
-                value={form.permission}
-                onChange={e =>
-                  setForm({
-                    ...form,
-                    permission: e.target.value as APITokenPermission,
-                  })
-                }
-              >
-                {Object.entries(API_TOKEN_PERM_LABELS).map(([p, label]) => (
-                  <MenuItem key={p} value={p}>
-                    {label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormItem>
-            <Box sx={{ fontSize: 12, color: 'text.tertiary' }}>
-              按最小需要选择：数据运营只能查看统计和问答记录、管理评论，文档管理还可以读写和发布文档，完全控制还可以修改知识库设置。
-            </Box>
-          </Form>
-        )}
+        <Form vertical>
+          <FormItem label='名称' required>
+            <TextField
+              fullWidth
+              value={form.name}
+              placeholder='写明用在哪里，例如：每日同步脚本'
+              slotProps={{ htmlInput: { maxLength: 64 } }}
+              onChange={e => setForm({ ...form, name: e.target.value })}
+            />
+          </FormItem>
+          <FormItem label='权限' required>
+            <Select
+              fullWidth
+              sx={{ height: 52 }}
+              value={form.permission}
+              onChange={e =>
+                setForm({
+                  ...form,
+                  permission: e.target.value as APITokenPermission,
+                })
+              }
+            >
+              {Object.entries(API_TOKEN_PERM_LABELS).map(([p, label]) => (
+                <MenuItem key={p} value={p}>
+                  {label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormItem>
+          <Box sx={{ fontSize: 12, color: 'text.tertiary' }}>
+            按最小需要选择：数据运营只能查看统计和问答记录、管理评论，文档管理还可以读写和发布文档，完全控制还可以修改知识库设置。
+          </Box>
+        </Form>
       </Modal>
 
       <Modal

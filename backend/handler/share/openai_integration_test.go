@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +25,7 @@ import (
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/pkg/ratelimit"
+	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
 	"github.com/chaitin/panda-wiki/utils"
 )
 
@@ -49,6 +52,14 @@ func (env *accessEnv) setBot(kb *domain.KnowledgeBase, s domain.OpenAIAPIBotSett
 		return err
 	}
 	return env.appUC.UpdateApp(env.ctx, app, req)
+}
+
+// botApp is the id of kb's question-answering API app.
+func (env *accessEnv) botApp(kb *domain.KnowledgeBase) string {
+	env.t.Helper()
+	detail, err := env.appUC.GetAppDetailByKBIDAndAppType(env.ctx, kb.ID, domain.AppTypeOpenAIAPI)
+	env.must(err)
+	return detail.ID
 }
 
 func (env *accessEnv) complete(kbID, key, body string) *httptest.ResponseRecorder {
@@ -108,6 +119,17 @@ func TestIntegrationOpenAIBotSettings(t *testing.T) {
 	if s := stored(); s.IsEnabled || s.SecretKey != "" {
 		t.Fatalf("refused settings stored: %+v", s)
 	}
+
+	// switched on without a key some other way: still nobody gets in, also
+	// not with an empty key
+	_, _, err := pgrepo.NewAppRepository(env.db, env.logger).UpdateOpenAIBot(env.ctx, env.botApp(env.k1), env.k1.ID, nil, func(s *domain.OpenAIAPIBotSettings) error { s.IsEnabled = true; return nil })
+	env.must(err)
+	for _, k := range []string{"", " ", "x"} {
+		if err := env.appUC.AuthenticateOpenAIBot(env.ctx, env.k1.ID, k); !errors.Is(err, domain.ErrOpenAIBotKeyInvalid) {
+			t.Fatalf("key %q accepted without a key set: %v", k, err)
+		}
+	}
+	env.must(env.setBot(env.k1, domain.OpenAIAPIBotSettings{}))
 
 	key, err := env.appUC.ResetOpenAIBotKey(env.ctx, "it", env.k1.ID)
 	env.must(err)
@@ -645,7 +667,39 @@ func TestIntegrationOpenAIClientGone(t *testing.T) {
 			t.Fatalf("stream %v: the model call goes on after the client left", stream)
 		}
 		env.waitIdle()
+		if n := chatsRunning(); n != 0 {
+			t.Fatalf("stream %v: %d chats are still running after giving their place back", stream, n)
+		}
 	}
+
+	// a client that stays connected but reads nothing is given up as well
+	oldWrite := openAIWriteTimeout
+	openAIWriteTimeout = 300 * time.Millisecond
+	defer func() { openAIWriteTimeout = oldWrite }()
+	env.llm.setRespond(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		piece := strings.Repeat("x", 64<<10)
+		for r.Context().Err() == nil {
+			if _, err := fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"%s\"}}]}\n\n", piece); err != nil {
+				break
+			}
+			w.(http.Flusher).Flush()
+		}
+		stopped <- struct{}{}
+	})
+	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	env.must(err)
+	defer func() { _ = conn.Close() }()
+	const streamHi = `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nX-KB-ID: %s\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
+		completionsPath, env.k1.ID, key, len(streamHi), streamHi)
+	env.must(err)
+	select {
+	case <-stopped:
+	case <-time.After(15 * time.Second):
+		t.Fatal("a client that reads nothing keeps the answer going")
+	}
+	env.waitIdle()
 	env.llm.setRespond(nil)
 
 	old := openAIBodyTimeout
@@ -714,6 +768,13 @@ func TestIntegrationOpenAINoKeyInLogs(t *testing.T) {
 			t.Errorf("a key is in the logs")
 		}
 	}
+}
+
+// chatsRunning counts the goroutines answering a question.
+func chatsRunning() int {
+	var b bytes.Buffer
+	_ = pprof.Lookup("goroutine").WriteTo(&b, 2)
+	return strings.Count(b.String(), "usecase.(*ChatUsecase).Chat.func1(")
 }
 
 type writerFunc func([]byte) (int, error)

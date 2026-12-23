@@ -553,23 +553,32 @@ func TestIntegrationCommentFiles(t *testing.T) {
 		must(t, err)
 		return ids
 	}
-	if got := nodesOf(f.ctx, mine); !slices.Equal(got, []string{doc}) {
-		t.Errorf("comment shown in %q", got)
+	// comments are reviewed: only an accepted one shows its pictures, and it
+	// stops doing so when it is refused later
+	for _, step := range []struct {
+		status domain.CommentStatus
+		want   []string
+	}{
+		{domain.CommentStatusPending, nil},
+		{domain.CommentStatusAccepted, []string{doc}},
+		{domain.CommentStatusReject, nil},
+		{domain.CommentStatusAccepted, []string{doc}},
+	} {
+		must(t, comments.ModerateComments(f.ctx, f.kb, []string{comment.ID}, step.status))
+		if got := nodesOf(f.ctx, mine); !slices.Equal(got, step.want) {
+			t.Errorf("picture of a comment with status %d shown in %q, want %q", step.status, got, step.want)
+		}
+		// the references do not depend on the status
+		f.wantRefs(t, fmt.Sprintf("status %d", step.status), domain.FileRefComment, comment.ID, mine)
 	}
 	if got := nodesOf(f.ctx, other); len(got) != 0 {
 		t.Errorf("a picture nobody vouched for is shown in %q", got)
 	}
-	// where comments are reviewed, a pending one shows nothing
-	audited := context.WithValue(f.ctx, domain.ContextKeyEditionLimitation, []byte(`{"allow_comment_audit":true}`))
-	if !domain.GetBaseEditionLimitation(audited).AllowCommentAudit {
-		t.Fatal("review not on")
-	}
-	if got := nodesOf(audited, mine); len(got) != 0 {
-		t.Errorf("pending comment shows its picture in %q", got)
-	}
-	must(t, f.db.Model(&domain.Comment{}).Where("id = ?", comment.ID).Update("status", domain.CommentStatusAccepted).Error)
-	if got := nodesOf(audited, mine); !slices.Equal(got, []string{doc}) {
-		t.Errorf("accepted comment shown in %q", got)
+	// an edition without comment review shows every comment, and its pictures
+	must(t, comments.ModerateComments(f.ctx, f.kb, []string{comment.ID}, domain.CommentStatusPending))
+	unreviewed := context.WithValue(f.ctx, domain.ContextKeyEditionLimitation, []byte(`{"allow_comment_audit":false}`))
+	if got := nodesOf(unreviewed, mine); !slices.Equal(got, []string{doc}) {
+		t.Errorf("without review the comment is shown in %q", got)
 	}
 
 	must(t, comments.CommentDelete(f.ctx, f.kb2, []string{comment.ID}))

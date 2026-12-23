@@ -139,12 +139,11 @@ func TestIntegrationKBScopeUploadAndCrawler(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// files are registered to, and tokens accepted for, a knowledge base that exists
 	must(db.Create(&domain.KnowledgeBase{ID: kbA, Name: "it-upload", CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
 	must(db.Create(&domain.User{ID: userID, Account: "it-" + userID, Role: consts.UserRoleUser, CreatedAt: time.Now(), LastAccess: time.Now()}).Error)
 	must(db.Create(&domain.User{ID: adminID, Account: "it-" + adminID, Role: consts.UserRoleAdmin, CreatedAt: time.Now(), LastAccess: time.Now()}).Error)
 	must(db.Create(&domain.KBUsers{KBId: kbA, UserId: userID, Perm: consts.UserKBPermissionDocManage, CreatedAt: time.Now()}).Error)
-	// a token of a knowledge base that does not exist is refused
-	must(db.Create(&domain.KnowledgeBase{ID: kbA, Name: "it", CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
 	must(db.Create(&domain.APIToken{ID: uuid.NewString(), Name: "it", UserID: userID, Token: token, KbId: kbA, Permission: consts.UserKBPermissionDocManage, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
 
 	auth := middleware.NewJWTMiddleware(cfg, logger, pgrepo.NewUserAccessRepository(db, logger), pgrepo.NewAPITokenRepo(db, logger, rdb))

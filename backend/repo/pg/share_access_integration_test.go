@@ -4,6 +4,7 @@ package pg
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"testing"
 	"time"
@@ -173,5 +174,76 @@ func TestIntegrationShareAccessRepo(t *testing.T) {
 		if _, ok := sources[id]; ok {
 			t.Fatalf("answer of unknown origin has sources: %v", sources[id])
 		}
+	}
+}
+
+// GetPublishedDocs: what the document search may list, by retrieval id.
+func TestIntegrationPublishedDocs(t *testing.T) {
+	e := newITEnv(t)
+	ctx := context.Background()
+	repo := NewNodeRepository(e.db, e.logger)
+	kb, otherKB := uuid.NewString(), uuid.NewString()
+	t.Cleanup(func() {
+		for _, m := range []any{&domain.Node{}, &domain.NodeRelease{}, &domain.KBRelease{}, &domain.KBReleaseNodeRelease{}} {
+			e.db.Where("kb_id IN ?", []string{kb, otherKB}).Delete(m)
+		}
+	})
+	now := time.Now().Truncate(time.Second)
+	open := consts.NodeAccessPermOpen
+	release := func(kbID string, at time.Time) string {
+		r := &domain.KBRelease{ID: uuid.NewString(), KBID: kbID, CreatedAt: at}
+		must(t, e.db.Create(r).Error)
+		return r.ID
+	}
+	node := func(kbID string, typ domain.NodeType) string {
+		n := &domain.Node{ID: uuid.NewString(), KBID: kbID, Type: typ, Permissions: domain.NodePermissions{Answerable: open}, CreatedAt: now, UpdatedAt: now, EditTime: now}
+		must(t, e.db.Create(n).Error)
+		return n.ID
+	}
+	// version adds a version of a node, in the release unless that is ""
+	version := func(kbID, nodeID, docID, releaseID string, typ domain.NodeType, age time.Duration) {
+		r := &domain.NodeRelease{ID: uuid.NewString(), KBID: kbID, NodeID: nodeID, DocID: docID, Type: typ, CreatedAt: now.Add(-age), UpdatedAt: now.Add(-age)}
+		must(t, e.db.Create(r).Error)
+		if releaseID != "" {
+			must(t, e.db.Create(&domain.KBReleaseNodeRelease{ID: uuid.NewString(), KBID: kbID, ReleaseID: releaseID, NodeID: nodeID, NodeReleaseID: r.ID, CreatedAt: now}).Error)
+		}
+	}
+	previous, current := release(kb, now.Add(-time.Hour)), release(kb, now)
+	doc, folder := domain.NodeTypeDocument, domain.NodeTypeFolder
+	want := map[string]string{}
+
+	published := node(kb, doc)
+	version(kb, published, "doc-published", previous, doc, time.Hour)
+	version(kb, published, "", current, doc, 2*time.Hour)
+	want[published] = "doc-published" // the version of the current release is not indexed
+	replaced := node(kb, doc)
+	version(kb, replaced, "doc-replaced", current, doc, 0)
+	version(kb, replaced, "doc-replaced-old", previous, doc, time.Hour)
+	want[replaced] = "doc-replaced"
+	newer := node(kb, doc) // two later versions, indexed but not released
+	version(kb, newer, "", current, doc, 3*time.Hour)
+	version(kb, newer, "doc-newer-1", "", doc, 2*time.Hour)
+	version(kb, newer, "doc-newer-2", "", doc, time.Hour)
+	want[newer] = "doc-newer-2"
+
+	version(kb, node(kb, doc), "", current, doc, 0)                     // not indexed at all
+	version(kb, node(kb, doc), "doc-removed", previous, doc, time.Hour) // not in the current release
+	version(kb, node(kb, doc), "doc-unreleased", "", doc, 0)
+	version(kb, node(kb, folder), "doc-folder", current, folder, 0)
+	version(kb, uuid.NewString(), "doc-deleted", current, doc, 0) // the node is gone
+	version(otherKB, node(otherKB, doc), "doc-other", release(otherKB, now.Add(time.Hour)), doc, 0)
+
+	got := map[string]string{}
+	for _, d := range mustRet[[]PublishedDoc](t)(repo.GetPublishedDocs(ctx, kb)) {
+		if got[d.NodeID] != "" || d.Permissions.Answerable != open || d.Permissions.Visitable != "" {
+			t.Errorf("%+v", d)
+		}
+		got[d.NodeID] = d.DocID
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if docs := mustRet[[]PublishedDoc](t)(repo.GetPublishedDocs(ctx, uuid.NewString())); len(docs) != 0 {
+		t.Errorf("a knowledge base without releases: %v", docs)
 	}
 }

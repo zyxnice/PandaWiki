@@ -26,12 +26,36 @@ func (r *rerankFunc) Rerank(_ context.Context, _ string, docs []string) ([]float
 	return out, nil
 }
 
+// listable returns SearchRequest.ListableDocs for a searcher who may open
+// the documents of ds that open accepts.
+func listable(t testing.TB, e *Engine, ds string, open func(id string) bool) func(context.Context) (map[string]bool, error) {
+	t.Helper()
+	docs, err := e.store.LoadDocs(context.Background(), ds, "", 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, d := range docs {
+		out[d.ID] = open(d.ID)
+	}
+	return func(context.Context) (map[string]bool, error) { return out, nil }
+}
+
+func everything(string) bool { return true }
+
 // docSearch runs the document search as the front end does and checks what
 // holds for every result: at most 10 documents, each once, direct matches
 // first.
 func docSearch(t testing.TB, e *Engine, ds, query string, acc Access) []Result {
 	t.Helper()
-	_, rs, err := e.Search(context.Background(), SearchRequest{DatasetID: ds, Query: query, Threshold: 0.2, Access: acc, DocSearch: true})
+	return docSearchOf(t, e, ds, query, acc, everything)
+}
+
+// docSearchOf is docSearch for a searcher who may open the documents that
+// open accepts.
+func docSearchOf(t testing.TB, e *Engine, ds, query string, acc Access, open func(id string) bool) []Result {
+	t.Helper()
+	_, rs, err := e.Search(context.Background(), SearchRequest{DatasetID: ds, Query: query, Threshold: 0.2, Access: acc, ListableDocs: listable(t, e, ds, open)})
 	if err != nil {
 		t.Fatalf("%q: %v", query, err)
 	}
@@ -200,12 +224,14 @@ func TestDocQueryInTitle(t *testing.T) {
 }
 
 // A document whose title is what was typed is listed first even when the
-// rerank model never gets it, because more than 30 others score better; and
-// the others keep the order the model gave them.
+// rerank model never gets it, because more than 30 others score better, and
+// when more others than are scored at all (60 by vector, 60 by keywords)
+// contain the words more often; and the others keep the order the model gave
+// them.
 func TestDocSearchTitleBeyondRerank(t *testing.T) {
 	var docs []corpusDoc
-	for i := range 50 {
-		docs = append(docs, corpusDoc{fmt.Sprintf("body-%02d", i), fmt.Sprintf("系统 %d 的说明", i), strings.Repeat("网关回滚 ", 5+i%3)})
+	for i := range 150 {
+		docs = append(docs, corpusDoc{fmt.Sprintf("body-%03d", i), fmt.Sprintf("系统 %d 的说明", i), strings.Repeat("网关回滚 ", 5+i%3)})
 	}
 	docs = append(docs, corpusDoc{"titled", "网关回滚", strings.Repeat("这一段写的是别的事情，和标题没有关系。", 25)})
 	for _, kind := range vectorKinds {
@@ -232,57 +258,165 @@ func TestDocSearchTitleBeyondRerank(t *testing.T) {
 	}
 }
 
-// openAuthority lists the documents whose id starts with "open-".
-type openAuthority struct {
-	staticAuthority
-	asked []string
-	err   error
-}
-
-func (a *openAuthority) ListableDocs(_ context.Context, _ string, ids []string, _ []int) (map[string]bool, error) {
-	a.asked = ids
-	out := map[string]bool{}
-	for _, id := range ids {
-		out[id] = strings.HasPrefix(id, "open-")
-	}
-	return out, a.err
-}
-
 // Documents the searcher may not open take no place, however well and
 // however many of them match.
 func TestDocSearchHiddenDocumentsTakeNoPlace(t *testing.T) {
-	var docs []corpusDoc
-	for i := range 200 {
-		docs = append(docs, corpusDoc{fmt.Sprintf("hidden-%03d", i), "网关回滚", "网关回滚 网关回滚"})
-	}
-	for i := range 12 {
-		docs = append(docs, corpusDoc{fmt.Sprintf("open-%02d", i), fmt.Sprintf("运维记录 %d", i), "先检查服务，再执行网关回滚，最后通知负责人。"})
-	}
-	docs = append(docs, corpusDoc{"open-title", "网关回滚", "见附件。"})
-	for _, kind := range vectorKinds {
-		emb := newVectors(kind)
-		store := newMemStore()
-		e := newTestEngine(store, &mockModels{emb: emb})
-		authority := &openAuthority{staticAuthority: staticAuthority{acl: DocACL{Open: true}}}
-		e.SetAuthority(authority)
-		ds := indexCorpus(t, e, docs)
-		emb.down = kind == "embedding down"
-		rs := docSearch(t, e, ds, "网关回滚", Access{})
-		if len(rs) != 10 || rs[0].DocID != "open-title" || len(directOf(rs)) != 10 {
-			t.Errorf("%s: got %v", kind, docsOf(rs))
+	isOpen := func(id string) bool { return strings.HasPrefix(id, "open-") }
+	for _, hidden := range []int{200, 1000} {
+		var docs []corpusDoc
+		for i := range hidden {
+			docs = append(docs, corpusDoc{fmt.Sprintf("hidden-%04d", i), "网关回滚", "网关回滚 网关回滚"})
 		}
-		if len(authority.asked) > 500 {
-			t.Errorf("%s: %d documents checked, more than one statement", kind, len(authority.asked))
+		for i := range 12 {
+			docs = append(docs, corpusDoc{fmt.Sprintf("open-%02d", i), fmt.Sprintf("运维记录 %d", i), "先检查服务，再执行网关回滚，最后通知负责人。"})
 		}
-		for _, r := range rs {
-			if !strings.HasPrefix(r.DocID, "open-") {
-				t.Errorf("%s: %s listed", kind, r.DocID)
+		docs = append(docs, corpusDoc{"open-title", "网关回滚", "见附件。"})
+		for _, kind := range vectorKinds {
+			emb := newVectors(kind)
+			e := newTestEngine(newMemStore(), &mockModels{emb: emb})
+			ds := indexCorpus(t, e, docs)
+			emb.down = kind == "embedding down"
+			rs := docSearchOf(t, e, ds, "网关回滚", Access{}, isOpen)
+			if len(rs) != 10 || rs[0].DocID != "open-title" || len(directOf(rs)) != 10 {
+				t.Errorf("%s, %d hidden: got %v", kind, hidden, docsOf(rs))
+			}
+			for _, r := range rs {
+				if !isOpen(r.DocID) {
+					t.Errorf("%s, %d hidden: %s listed", kind, hidden, r.DocID)
+				}
+			}
+			// what may be opened cannot be read: nothing is listed
+			failing := func(context.Context) (map[string]bool, error) { return nil, errors.New("database gone") }
+			if _, rs, err := e.Search(context.Background(), SearchRequest{DatasetID: ds, Query: "网关回滚", ListableDocs: failing}); err == nil || len(rs) != 0 {
+				t.Errorf("%s: %v %v", kind, err, docsOf(rs))
 			}
 		}
-		// the check failing: nothing is listed
-		authority.err = errors.New("database gone")
-		if _, rs, err := e.Search(context.Background(), SearchRequest{DatasetID: ds, Query: "网关回滚", DocSearch: true}); err == nil || len(rs) != 0 {
-			t.Errorf("%s: %v %v", kind, err, docsOf(rs))
+	}
+}
+
+// What is in documents the searcher may not see changes nothing in what the
+// search answers: not which documents it lists, not their order, and not
+// whether they count as direct matches. Otherwise a visitor could find out,
+// word by word, what a closed document is about.
+func TestDocSearchTellsNothingAboutHiddenDocuments(t *testing.T) {
+	const words = "薪酬调整方案 青鸟项目 并购 裁员名单"
+	hidden := corpusDoc{"closed", "薪酬调整方案", ""}
+	for i := range 80 { // as many chunks as all others together
+		hidden.body += fmt.Sprintf("## 第 %d 节\n\n%s\n\n", i, strings.Repeat(words+"，投影仪和班车都不要了。", 30))
+	}
+	open := append(searchCorpus(t),
+		corpusDoc{"proj-a", "投影仪使用说明", "先接电源，再选信号源。"},
+		corpusDoc{"proj-b", "会议室投影仪借用", "到前台登记。"},
+		corpusDoc{"bus", "班车时刻表", "早上七点半发车。"},
+	)
+	var queries []string
+	for _, known := range []string{"投影", "班车", "投影仪 说明", "支付网关"} {
+		for _, probe := range []string{"薪酬", "青鸟", "并购", "裁员", "薪酬调整方案", "股权", "白虎", "朱雀"} {
+			queries = append(queries, known+" "+probe, known+probe, "请问"+known+"的"+probe+"在哪里")
+		}
+	}
+	for _, kind := range vectorKinds {
+		// acl of the hidden document in the index; nil: there is no such document
+		answers := func(acl *DocACL, mayOpen func(id string) bool) map[string]string {
+			emb := newVectors(kind)
+			e := newTestEngine(newMemStore(), &mockModels{emb: emb})
+			ds := indexCorpus(t, e, open)
+			if acl != nil {
+				if _, err := e.IndexDocument(context.Background(), IndexRequest{DatasetID: ds, DocID: hidden.id, Title: hidden.title, Markdown: hidden.body, ACL: *acl}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			emb.down = kind == "embedding down"
+			out := map[string]string{}
+			for _, q := range queries {
+				var b strings.Builder
+				for _, r := range docSearchOf(t, e, ds, q, Access{}, mayOpen) {
+					fmt.Fprintf(&b, "%s %v %v; ", r.DocID, r.Direct, r.Score)
+				}
+				out[q] = b.String()
+			}
+			// what the weights and scores are made of
+			ids, _ := listable(t, e, ds, mayOpen)(context.Background())
+			res := e.loaded(ds).searchDocs(nil, newDocQuery("投影薪酬"), Access{}, ids, 60, 60)
+			out["statistics"] = fmt.Sprintf("%v chunks of %.6f terms, %.6f", res.n, res.avgLen, res.df)
+			return out
+		}
+		without := answers(nil, everything)
+		for name, h := range map[string]struct {
+			acl     DocACL
+			mayOpen func(id string) bool
+		}{
+			"closed":      {DocACL{Groups: []int{}}, everything},
+			"page closed": {DocACL{Open: true}, func(id string) bool { return id != hidden.id }},
+		} {
+			with := answers(&h.acl, h.mayOpen)
+			differ := 0
+			for q := range with {
+				if with[q] != without[q] {
+					if differ++; differ <= 3 {
+						t.Errorf("%s: %q\nwith the document (%s) %s\nwithout it %s", kind, q, name, with[q], without[q])
+					}
+				}
+			}
+			if differ > 0 {
+				t.Errorf("%s: %d of %d searches tell that the document (%s) is there", kind, differ, len(with), name)
+			}
+		}
+	}
+}
+
+// Many everyday words contain a character that is also a function word
+// (请假, 会议, 地址, 个人, 办公, 功能 …). Searching for such a word together
+// with a more general one finds the document about the word, not the ones
+// that only share the general one.
+func TestDocSearchFunctionCharactersInWords(t *testing.T) {
+	docs := slices.DeleteFunc(searchCorpus(t), func(d corpusDoc) bool { return !strings.HasPrefix(d.id, "sys-") })
+	for _, title := range []string{"采购审批流程", "合同审批流程", "差旅报销流程", "个人信息变更", "合同变更", "供应商信息登记", "访客登记",
+		"公司地址与交通", "会议室预订", "请假制度", "食堂菜单"} {
+		docs = append(docs, corpusDoc{title, title, title + "的具体内容见附件。"})
+	}
+	expect := map[string]string{
+		"请假审批": "请假制度", "请假流程": "请假制度", "如何请假登记": "请假制度", "请假怎么登记": "请假制度", "地址变更": "公司地址与交通",
+		"会议流程": "会议室预订", "会议登记": "会议室预订",
+	}
+	for i, w := range []string{"办公用品", "会员", "功能", "性能", "纪要", "过期", "通过率", "在线", "在职", "下载", "线下", "许可证",
+		"到期", "到货", "还款", "样品", "行为", "转让", "有效期", "多媒体", "和解", "从业", "成都", "得分", "着装", "把手", "想法",
+		"没收", "不良", "一次性", "目的地", "了解", "自我", "为期", "就业", "地下", "统一下单", "再生", "几何", "提问", "最终", "认可", "标的",
+		"申请问题", "上海", "对账", "所得", "内部", "中期"} {
+		id := fmt.Sprintf("word-%02d", i)
+		docs = append(docs, corpusDoc{id, w + "须知", "见附件。"})
+		for _, q := range []string{"%s审批", "%s流程", "请问%s怎么登记？", "%s的变更"} {
+			expect[fmt.Sprintf(q, w)] = id
+		}
+	}
+	for _, kind := range vectorKinds {
+		emb := newVectors(kind)
+		e := newTestEngine(newMemStore(), &mockModels{emb: emb})
+		ds := indexCorpus(t, e, docs)
+		emb.down = kind == "embedding down"
+		for q, want := range expect {
+			if rs := docSearch(t, e, ds, q, Access{}); !slices.Equal(directOf(rs), []string{want}) {
+				t.Errorf("%s: %q: want %s only, got %v (direct %v)", kind, q, want, docsOf(rs), directOf(rs))
+			}
+		}
+		// no document is about these: the general word alone is no match
+		for _, w := range []string{"报到", "到账", "能耗", "上架", "给水", "要闻", "个税", "离职", "婚假"} {
+			for _, q := range []string{w + "审批", w + "流程", "请问" + w + "怎么登记？"} {
+				if d := directOf(docSearch(t, e, ds, q, Access{})); len(d) != 0 {
+					t.Errorf("%s: %q: no document is about it, got direct matches %v", kind, q, d)
+				}
+			}
+		}
+		// words that only connect others do not count against a match
+		for q, want := range map[string]string{
+			"请问支付网关的回滚要怎么做": "sys-25", "我想在客服平台上看日志该去哪里": "sys-38", "订单系统升级之后还能不能回滚": "sys-01",
+			"库存系统扩容需要找谁办": "sys-14", "供应商信息在哪登记": "供应商信息登记", "想看一下采购审批到哪一步了": "采购审批流程",
+			"会议室要提前几天预订": "会议室预订", "公司的地址在哪里能查到": "公司地址与交通",
+		} {
+			// within a tier the vectors have their say
+			if rs := docSearch(t, e, ds, q, Access{}); !slices.Contains(directOf(rs), want) || kind != "random" && rs[0].DocID != want {
+				t.Errorf("%s: %q: want %s first, got %v (direct %v)", kind, q, want, docsOf(rs), directOf(rs))
+			}
 		}
 	}
 }
@@ -354,12 +488,17 @@ func BenchmarkSearch(b *testing.B) {
 	if err := e.Warmup(ctx); err != nil {
 		b.Fatal(err)
 	}
+	all := listable(b, e, ds, everything)
 	for name, q := range map[string]string{"word": text(2), "question": text(20), "long": text(300)} {
 		for _, docs := range []bool{false, true} {
 			b.Run(fmt.Sprintf("%s/documents=%v", name, docs), func(b *testing.B) {
 				b.ReportAllocs()
+				req := SearchRequest{DatasetID: ds, Query: q, Threshold: 0.2}
+				if docs {
+					req.ListableDocs = all
+				}
 				for range b.N {
-					if _, _, err := e.Search(ctx, SearchRequest{DatasetID: ds, Query: q, Threshold: 0.2, DocSearch: docs}); err != nil {
+					if _, _, err := e.Search(ctx, req); err != nil {
 						b.Fatal(err)
 					}
 				}

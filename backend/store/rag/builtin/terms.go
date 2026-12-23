@@ -155,8 +155,23 @@ type queryTerm struct {
 	// wide: the hash of the same word in full-width letters, which count as
 	// a different word in the index (document search only; 0: not looked for)
 	wide uint64
-	idf  float64
+	// parts: the hashes of the two characters of a Chinese term, which are in
+	// every filter the term is in. A filter that passes the term but not
+	// them passed it by mistake (document search only; 0: not looked at)
+	parts [2]uint64
+	idf   float64
 }
+
+// in reports whether a term filter passes the term.
+func (t *queryTerm) in(b *bloom) bool {
+	if !b.has(t.hash) && (t.wide == 0 || !b.has(t.wide)) {
+		return false
+	}
+	return t.parts[0] == 0 || b.has(t.parts[0]) && b.has(t.parts[1])
+}
+
+// maxQueryTerms: a set of query terms is a bit mask of 64 bits.
+const maxQueryTerms = 64
 
 func queryTerms(q string) []queryTerm {
 	seen := map[string]bool{}
@@ -167,7 +182,7 @@ func queryTerms(q string) []queryTerm {
 		}
 		seen[t] = true
 		out = append(out, queryTerm{text: t, hash: termHash(t)})
-		if len(out) == 64 {
+		if len(out) == maxQueryTerms {
 			break
 		}
 	}

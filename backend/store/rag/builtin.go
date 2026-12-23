@@ -231,7 +231,8 @@ func (s *BuiltinRAG) QueryRecords(ctx context.Context, req *QueryRecordsRequest)
 		Access:    builtin.Access{Groups: req.GroupIDs, Tags: req.Tags},
 		Threshold: req.SimilarityThreshold,
 		MaxPerDoc: req.MaxChunksPerDoc,
-		DocSearch: req.DocSearch,
+
+		ListableDocs: req.ListableDocs,
 	})
 	if err != nil {
 		return "", nil, err
@@ -243,7 +244,7 @@ func (s *BuiltinRAG) QueryRecords(ctx context.Context, req *QueryRecordsRequest)
 			content = r.Path + "\n\n" + r.Content
 		}
 		chunks[i] = &domain.NodeContentChunk{ID: strconv.FormatInt(r.ChunkID, 10), DocID: r.DocID, Seq: uint(r.Seq), Content: content}
-		if req.DocSearch {
+		if req.ListableDocs != nil {
 			chunks[i].Match = domain.SearchMatchRelated
 			if r.Direct {
 				chunks[i].Match = domain.SearchMatchDirect

@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/samber/lo"
 	"gorm.io/gorm"
@@ -68,6 +69,34 @@ func (r *NodeRepository) GetNodeGrantsForGroups(ctx context.Context, kbID string
 		}
 	}
 	return result, nil
+}
+
+// PublishedDoc is a document of a knowledge base's current release.
+type PublishedDoc struct {
+	NodeID string
+	// DocID: its id in the retrieval index
+	DocID       string
+	Permissions domain.NodePermissions // live (nodes.permissions)
+}
+
+// GetPublishedDocs returns the documents of kbID's current release that are
+// in the retrieval index, with one statement: the published version, or
+// while that is not indexed the newest version that is.
+func (r *NodeRepository) GetPublishedDocs(ctx context.Context, kbID string) ([]PublishedDoc, error) {
+	var docs []PublishedDoc
+	if err := r.db.WithContext(ctx).Raw(`
+SELECT r.node_id, n.permissions,
+  CASE WHEN r.doc_id <> '' THEN r.doc_id ELSE COALESCE((
+    SELECT o.doc_id FROM node_releases o WHERE o.node_id = r.node_id AND o.doc_id <> ''
+    ORDER BY o.updated_at DESC, o.id DESC LIMIT 1), '') END AS doc_id
+FROM kb_release_node_releases k
+JOIN node_releases r ON r.id = k.node_release_id
+JOIN nodes n ON n.id = r.node_id
+WHERE k.release_id = (SELECT id FROM kb_releases WHERE kb_id = ? ORDER BY created_at DESC LIMIT 1)
+  AND k.kb_id = ? AND r.type = ?`, kbID, kbID, domain.NodeTypeDocument).Scan(&docs).Error; err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(docs, func(d PublishedDoc) bool { return d.DocID == "" }), nil
 }
 
 // KBHasRestrictedNodes reports whether any node of kbID has a permission

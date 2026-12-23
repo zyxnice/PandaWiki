@@ -52,8 +52,18 @@ type answerRetrieval struct{ rag.RAGService }
 
 func (r answerRetrieval) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest) (string, []*domain.NodeContentChunk, error) {
 	plain := *req
-	plain.DocSearch = false
+	plain.ListableDocs = nil
 	return r.RAGService.QueryRecords(ctx, &plain)
+}
+
+// foundChunks is a retrieval service that finds these chunks.
+type foundChunks struct {
+	rag.RAGService
+	chunks []*domain.NodeContentChunk
+}
+
+func (f foundChunks) QueryRecords(_ context.Context, req *rag.QueryRecordsRequest) (string, []*domain.NodeContentChunk, error) {
+	return req.Query, f.chunks, nil
 }
 
 // embeddings answers with vectors that are 0.4 similar for unrelated texts,
@@ -217,6 +227,14 @@ func TestIntegrationDocSearchResults(t *testing.T) {
 		t.Fatalf("response of a service without match: %s", b)
 	}
 
+	// two versions of a document in the index: listed once
+	first := strings.TrimPrefix(chunks[12].DocID, "doc-")
+	env.must(env.db.Create(&domain.NodeRelease{ID: uuid.NewString(), KBID: kb.ID, NodeID: first, DocID: "doc-old-" + first, Type: domain.NodeTypeDocument, Name: "命中 0", CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+	both := foundChunks{env.rag, []*domain.NodeContentChunk{{ID: "1", DocID: "doc-old-" + first}, {ID: "2", DocID: "doc-" + first}}}
+	if found := env.searchWith(env.chatWith(both), kb, 0, "q"); len(found) != 1 || found[0].NodeID != first {
+		t.Fatalf("two versions of a document: %v", names(found))
+	}
+
 	// only hidden documents: like no documents at all
 	env.rag.docs[kb.DatasetID] = chunks[:12]
 	resp, err := env.chatUC.Search(env.ctx, &domain.ChatSearchReq{KBID: kb.ID, Message: "q"})
@@ -250,6 +268,14 @@ func TestIntegrationDocSearchPermissions(t *testing.T) {
 	for who, uid := range visitors {
 		want[who] = ids(env.chatUC, uid, env.tag)
 	}
+	// a group of another knowledge base linked to a document grants nothing,
+	// not even to a user of this knowledge base who is listed in the group
+	k2g := domain.AuthGroup{ID: env.group["k2g"]}
+	env.must(env.db.First(&k2g).Error)
+	env.must(env.db.Model(&k2g).Update("auth_ids", append(k2g.AuthIDs, int64(env.auth["wu"]))).Error)
+	for _, p := range []consts.NodePermName{consts.NodePermNameVisitable, consts.NodePermNameAnswerable} {
+		env.must(env.db.Create(&domain.NodeAuthGroup{NodeID: env.node["P"], AuthGroupID: int(env.group["k2g"]), Perm: p, CreatedAt: time.Now()}).Error)
+	}
 	r := env.builtin(env.k1)
 	for _, l := range labels {
 		env.index(r, env.k1, env.node[l])
@@ -266,6 +292,11 @@ func TestIntegrationDocSearchPermissions(t *testing.T) {
 		}
 		if old := statements(func() { ids(before, uid, env.tag) }); now > old {
 			t.Errorf("%s: %d statements, %d before", who, now, old)
+		}
+	}
+	for who, found := range want {
+		if slices.Contains(found, env.node["P"]) {
+			t.Errorf("%s finds the document of another knowledge base's group", who)
 		}
 	}
 	if len(want["wu"]) <= len(want["anonymous"]) {
@@ -347,5 +378,101 @@ func TestIntegrationDocSearchBuiltin(t *testing.T) {
 		if now > old || now == 0 {
 			t.Errorf("%s: %d statements, %d before", q, now, old)
 		}
+	}
+}
+
+// Closed documents, documents whose page is closed and documents that are
+// not published neither show in the results nor in how the other documents
+// match: every search answers as if they were not there.
+func TestIntegrationDocSearchHiddenWordsDoNotShow(t *testing.T) {
+	env := newAccessEnv(t)
+	kb := env.k0
+	r := env.builtin(kb)
+	open := perms(pOpen, pOpen, pOpen)
+	add := func(title, content string, p domain.NodePermissions, unreleased bool) {
+		t.Helper()
+		env.index(r, kb, env.document(kb, title, content, p, unreleased))
+	}
+	for i := range 20 {
+		add(fmt.Sprintf("食堂菜单 %d", i), "周一到周五的午饭和晚饭。", open, false)
+	}
+	for _, title := range []string{"投影仪使用说明", "会议室投影仪借用", "班车时刻表", "请假制度", "采购审批流程", "合同审批流程"} {
+		add(title, title+"的具体内容见附件。", open, false)
+	}
+	uc := env.chatWith(r)
+	var queries []string
+	for _, known := range []string{"投影", "班车"} {
+		for _, probe := range []string{"薪酬", "青鸟", "裁员", "股权", "白虎", "朱雀"} {
+			queries = append(queries, known+" "+probe)
+		}
+	}
+	answers := func() map[string][]string {
+		out := map[string][]string{}
+		for _, q := range queries {
+			out[q] = names(env.searchWith(uc, kb, 0, q))
+		}
+		return out
+	}
+	before := answers()
+	for _, h := range []struct {
+		p          domain.NodePermissions
+		unreleased bool
+	}{{perms(pClosed, pClosed, pClosed), false}, {perms(pOpen, pClosed, pOpen), false}, {perms(pPartial, pPartial, pPartial), false}, {open, true}} {
+		content := ""
+		for i := range 4 {
+			content += fmt.Sprintf("## 第 %d 节\n\n%s\n\n", i, strings.Repeat("薪酬调整方案、青鸟项目和裁员名单，暂不公开。", 40))
+		}
+		add("薪酬调整方案", content, h.p, h.unreleased)
+	}
+	for q, got := range answers() {
+		if !slices.Equal(got, before[q]) {
+			t.Errorf("%s: %v, %v before the hidden documents were added", q, got, before[q])
+		}
+	}
+
+	// a word with a character that is also a function word finds its document
+	if got := names(env.searchWith(uc, kb, 0, "请假审批")); len(got) == 0 || got[0] != "direct 请假制度" ||
+		slices.ContainsFunc(got[1:], func(s string) bool { return strings.HasPrefix(s, "direct") }) {
+		t.Errorf("请假审批: %v", got)
+	}
+}
+
+// Only the search page asks for a document search. Answers (web, widget,
+// question API) and the "documents only" endpoint keep the plain retrieval.
+func TestIntegrationDocSearchNotForAnswers(t *testing.T) {
+	env := newAccessEnv(t)
+	kb := env.k1
+	key := env.enableBot(kb)
+	user := domain.UserInfo{AuthUserID: env.auth["jia"]}
+	env.rag.counts()
+	for name, ask := range map[string]func(){
+		"web": func() {
+			env.chat(&domain.ChatRequest{KBID: kb.ID, Message: "q", AppType: domain.AppTypeWeb, Info: domain.ConversationInfo{UserInfo: user}})
+		},
+		"widget": func() { env.chat(&domain.ChatRequest{KBID: kb.ID, Message: "q", AppType: domain.AppTypeWidget}) },
+		"question API": func() {
+			if rec := env.complete(kb.ID, key, askHi); rec.Code != http.StatusOK {
+				t.Errorf("question API: %d %s", rec.Code, rec.Body)
+			}
+		},
+		"documents only": func() {
+			events, err := env.chatUC.ChatRagOnly(env.ctx, &domain.ChatRagOnlyRequest{KBID: kb.ID, AppType: domain.AppTypeWeb, Message: "q", UserInfo: user})
+			env.must(err)
+			for range events {
+			}
+		},
+	} {
+		ask()
+		if queries, docSearches := env.rag.counts(); queries == 0 || docSearches != 0 {
+			t.Errorf("%s: %d queries, %d of them document searches", name, queries, docSearches)
+		}
+	}
+	env.waitIdle()
+	env.searchWith(env.chatUC, kb, 0, "q")
+	if rec := env.do(http.MethodPost, "/share/v1/chat/widget/search", kb.ID, "", `{"message":"q"}`); rec.Code != http.StatusOK {
+		t.Errorf("widget search: %d", rec.Code)
+	}
+	if queries, docSearches := env.rag.counts(); queries != 2 || docSearches != 2 {
+		t.Errorf("search: %d queries, %d of them document searches", queries, docSearches)
 	}
 }

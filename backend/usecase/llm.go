@@ -624,7 +624,8 @@ type GetRankNodesRequest struct {
 	SimilarityThreshold float64
 	HistoryMessages     []*schema.Message
 	MaxChunksPerDoc     int
-	DocSearch           bool // see rag.QueryRecordsRequest; never for answers
+	// ListableDocs: see rag.QueryRecordsRequest; never set for answers
+	ListableDocs func(ctx context.Context) (map[string]bool, error)
 }
 
 func (u *LLMUsecase) GetRankNodes(ctx context.Context, req GetRankNodesRequest) (string, []*domain.RankedNodeChunks, error) {
@@ -637,7 +638,7 @@ func (u *LLMUsecase) GetRankNodes(ctx context.Context, req GetRankNodesRequest) 
 		SimilarityThreshold: req.SimilarityThreshold,
 		HistoryMsgs:         req.HistoryMessages,
 		MaxChunksPerDoc:     req.MaxChunksPerDoc,
-		DocSearch:           req.DocSearch,
+		ListableDocs:        req.ListableDocs,
 	})
 	if err != nil {
 		return "", nil, fmt.Errorf("get records from raglite failed: %w", err)

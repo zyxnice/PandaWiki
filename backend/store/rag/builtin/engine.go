@@ -361,10 +361,11 @@ type SearchRequest struct {
 	Threshold float64
 	// MaxPerDoc limits chunks per document; 0 means no limit.
 	MaxPerDoc int
-	// DocSearch is the document search of the front end: documents the
-	// searcher may open, each once, direct matches first (docsearch.go).
-	// Off for answers.
-	DocSearch bool
+	// ListableDocs turns the request into the document search of the front
+	// end: only the documents it returns, each once, direct matches first
+	// (docsearch.go). It is called once per search and returns the ids of
+	// all documents the searcher may open. Nil for answers.
+	ListableDocs func(ctx context.Context) (map[string]bool, error)
 }
 
 type Result struct {
@@ -376,7 +377,7 @@ type Result struct {
 	Cosine  float64
 	Score   float64
 	// Direct: the title or the text matches the search text, not only the
-	// vector. Set with SearchRequest.DocSearch only.
+	// vector. Set with SearchRequest.ListableDocs only.
 	Direct bool
 }
 
@@ -385,7 +386,7 @@ type candidate struct {
 	byVector bool // in the vector list, not only in the keyword list
 	keyword  float64
 	coverage float64
-	tier     matchTier // with SearchRequest.DocSearch only
+	tier     matchTier // with SearchRequest.ListableDocs only
 	vecRank  int
 	kwRank   int
 	fused    float64
@@ -402,7 +403,7 @@ func (e *Engine) Search(ctx context.Context, req SearchRequest) (string, []Resul
 		return query, nil, nil
 	}
 	var docs *docQuery
-	if req.DocSearch {
+	if req.ListableDocs != nil {
 		if docs = newDocQuery(query); docs == nil {
 			return query, nil, nil
 		}
@@ -472,7 +473,8 @@ func (e *Engine) candidates(ctx context.Context, req SearchRequest, idx *dataset
 }
 
 // readCandidates reads the text and the documents of the hits and scores
-// those the searcher may see. authority is nil when it was asked before.
+// those the searcher may see. authority is nil for the document search,
+// which looks at nothing but documents that are published for the searcher.
 func (e *Engine) readCandidates(ctx context.Context, req SearchRequest, res searchResult, authority Authority, score func(*candidate, DocRecord)) ([]*candidate, map[string]DocRecord, error) {
 	byID := map[int64]*candidate{}
 	var ids []int64

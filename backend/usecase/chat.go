@@ -479,7 +479,7 @@ func (u *ChatUsecase) Search(ctx context.Context, req *domain.ChatSearchReq) (*d
 		GroupIDs:            groupIds,
 		SimilarityThreshold: 0.2,
 		HistoryMessages:     nil,
-		DocSearch:           true,
+		ListableDocs:        scope.ListableDocs,
 	})
 	if err != nil {
 		return nil, err

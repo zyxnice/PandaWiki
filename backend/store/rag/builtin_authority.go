@@ -30,9 +30,6 @@ var _ builtin.Authority = (*releaseAuthority)(nil)
 
 const authorityBatch = 500
 
-// currentRelease is the id of a knowledge base's current release.
-const currentRelease = "(SELECT id FROM kb_releases WHERE kb_id = ? ORDER BY created_at DESC LIMIT 1)"
-
 func (a *releaseAuthority) kbID(ctx context.Context, datasetID string) (string, error) {
 	var ids []string
 	if err := a.db.WithContext(ctx).Model(&domain.KnowledgeBase{}).
@@ -103,70 +100,6 @@ WHERE r.kb_id = ? AND (r.doc_id IN ? OR r.id IN ?)
 				out[r.DocID] = acl
 			}
 			out[r.ID] = acl
-		}
-	}
-	return out, nil
-}
-
-// ListableDocs reads everything with one statement, whatever the number of
-// groups. It decides which documents take one of the few places of a search
-// result; what is shown is checked once more by the caller
-// (usecase.ShareAccessUsecase, whose rules it repeats).
-//
-// The index hint: for more than some 60 documents MySQL 5.7 reads all
-// versions of the knowledge base (idx_node_releases_kb_id) instead, which
-// takes longer than looking up 500 documents.
-func (a *releaseAuthority) ListableDocs(ctx context.Context, datasetID string, docIDs []string, groups []int) (map[string]bool, error) {
-	out := map[string]bool{}
-	if len(docIDs) == 0 {
-		return out, nil
-	}
-	kb, err := a.kbID(ctx, datasetID)
-	if err != nil || kb == "" {
-		return out, err // no knowledge base: nothing is published
-	}
-	granted := "0"
-	var grantArgs []any
-	if len(groups) > 0 {
-		// 1: answerable, 2: visitable, 3: both; only groups of this
-		// knowledge base count
-		granted = `(SELECT COALESCE(SUM(DISTINCT CASE g.perm WHEN ? THEN 1 WHEN ? THEN 2 ELSE 0 END), 0)
-    FROM node_auth_groups g JOIN auth_groups ag ON ag.id = g.auth_group_id AND ag.kb_id = ?
-    WHERE g.node_id = r.node_id AND g.auth_group_id IN ?)`
-		grantArgs = []any{consts.NodePermNameAnswerable, consts.NodePermNameVisitable, kb, groups}
-	}
-	for start := 0; start < len(docIDs); start += authorityBatch {
-		batch := docIDs[start:min(start+authorityBatch, len(docIDs))]
-		var rows []struct {
-			DocID       string
-			Permissions domain.NodePermissions
-			Granted     int
-		}
-		args := append(append([]any{}, grantArgs...), kb, batch, kb, kb, kb)
-		if err := a.db.WithContext(ctx).Raw(`
-SELECT STRAIGHT_JOIN r.doc_id, n.permissions, `+granted+` AS granted
-FROM node_releases r FORCE INDEX (idx_node_releases_doc_id) JOIN nodes n ON n.id = r.node_id
-WHERE r.kb_id = ? AND r.doc_id IN ?
-  AND NOT EXISTS (
-    SELECT 1 FROM node_releases r2
-    WHERE r2.node_id = r.node_id AND r2.id <> r.id AND r2.doc_id <> ''
-      AND (r2.updated_at > r.updated_at OR (r2.updated_at = r.updated_at AND r2.id > r.id)))
-  AND (EXISTS (
-    SELECT 1 FROM kb_release_node_releases k
-    WHERE k.release_id = `+currentRelease+` AND k.node_release_id = r.id)
-  OR EXISTS ( -- the release has another version of it; reads a row per release
-    SELECT 1 FROM kb_release_node_releases k
-    WHERE k.node_id = r.node_id AND k.kb_id = ? AND k.release_id = `+currentRelease+`))`,
-			args...).Scan(&rows).Error; err != nil {
-			return nil, fmt.Errorf("read listable documents: %w", err)
-		}
-		for _, r := range rows {
-			allowed := func(perm consts.NodeAccessPerm, grant int) bool {
-				return perm == consts.NodeAccessPermOpen || perm == consts.NodeAccessPermPartial && r.Granted&grant != 0
-			}
-			if allowed(r.Permissions.Answerable, 1) && allowed(r.Permissions.Visitable, 2) {
-				out[r.DocID] = true
-			}
 		}
 	}
 	return out, nil

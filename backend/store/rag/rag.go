@@ -21,11 +21,12 @@ type QueryRecordsRequest struct {
 	SimilarityThreshold float64
 	HistoryMsgs         []*schema.Message
 	MaxChunksPerDoc     int
-	// DocSearch: for the document search page, not for answers: at most 10
-	// documents the searcher may open, one chunk each, direct matches first
-	// and marked (domain.NodeContentChunk.Match). Providers that cannot
-	// tell ignore it and leave Match empty.
-	DocSearch bool
+	// ListableDocs is set by the document search page, never for answers. It
+	// returns the ids (DocID) of all documents the searcher may find, and
+	// the result is at most 10 of them, one chunk each, direct matches first
+	// and marked (domain.NodeContentChunk.Match). Providers that cannot tell
+	// do not call it and leave Match empty.
+	ListableDocs func(ctx context.Context) (map[string]bool, error)
 }
 
 type UpsertRecordsRequest struct {

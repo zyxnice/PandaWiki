@@ -184,8 +184,10 @@ func (u *NodeUsecase) Update(ctx context.Context, req *domain.UpdateNodeReq, use
 
 // ValidateNodePerm checks that the visitor (authId: enterprise-login user,
 // 0 without one) may open the published node nodeId of kbID: not found
-// when it is not a published node of kbID, permission denied when the
-// visitor may not open it (closed, empty or unknown visitable included).
+// when it is not a published node of kbID or the visitor may neither see
+// nor open it (the answer is then the same as for an id that does not
+// exist), permission denied when the visitor sees its title but may not
+// open it (closed, empty or unknown visitable included).
 func (u *NodeUsecase) ValidateNodePerm(ctx context.Context, kbID, nodeId string, authId uint) *domain.PWResponseErrCode {
 	if _, err := u.nodeRepo.GetNodeReleaseDetailByKBIDAndID(ctx, kbID, nodeId); err != nil {
 		return &domain.ErrCodeNotFound
@@ -196,15 +198,89 @@ func (u *NodeUsecase) ValidateNodePerm(ctx context.Context, kbID, nodeId string,
 		return &domain.ErrCodeInternalError
 	}
 	if !access[nodeId].Visitable {
+		if !access[nodeId].Visible {
+			return &domain.ErrCodeNotFound
+		}
 		return &domain.ErrCodePermissionDenied
 	}
 	return nil
 }
 
-func (u *NodeUsecase) GetNodeReleaseDetailByKBIDAndID(ctx context.Context, kbID, nodeId, format string) (*shareV1.ShareNodeDetailResp, error) {
+// shareParents points published nodes at their nearest ancestor the
+// visitor may see, so a hidden folder's id (and with it its existence) is
+// never returned; "" is the top level.
+type shareParents struct {
+	parents map[string]domain.ShareNodeParent
+	e       *NodeAccessEvaluator
+}
+
+func (u *NodeUsecase) loadShareParents(ctx context.Context, kbID string, e *NodeAccessEvaluator) (*shareParents, error) {
+	parents, err := u.nodeRepo.GetNodeReleaseParentsByKBID(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	return &shareParents{parents: parents, e: e}, nil
+}
+
+// visibleParent returns the nearest ancestor of id the visitor may see;
+// keep is a folder counted as visible (the one being opened).
+func (p *shareParents) visibleParent(id, keep string) string {
+	seen := map[string]bool{id: true}
+	for cur := p.parents[id].ParentID; cur != "" && !seen[cur]; cur = p.parents[cur].ParentID {
+		seen[cur] = true
+		n, ok := p.parents[cur]
+		if !ok {
+			return ""
+		}
+		if cur == keep || p.e.Access(cur, n.Permissions).Visible {
+			return cur
+		}
+	}
+	return ""
+}
+
+// reparentShareNodes rewrites the parent of the visible nodes whose parent
+// the visitor may not see (keep: a folder counted as visible). The parents
+// are only read when such a node exists.
+func (u *NodeUsecase) reparentShareNodes(ctx context.Context, kbID string, nodes []*domain.ShareNodeListItemResp, e *NodeAccessEvaluator, keep string) error {
+	visible := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		visible[n.ID] = true
+	}
+	var p *shareParents
+	for _, n := range nodes {
+		if n.ParentID == "" || n.ParentID == keep || visible[n.ParentID] {
+			continue
+		}
+		if p == nil {
+			var err error
+			if p, err = u.loadShareParents(ctx, kbID, e); err != nil {
+				return err
+			}
+		}
+		n.ParentID = p.visibleParent(n.ID, keep)
+	}
+	return nil
+}
+
+// GetNodeReleaseDetailByKBIDAndID returns the published node nodeId of kbID
+// for the visitor authId (checked with ValidateNodePerm first); its parent
+// is the nearest folder the visitor may see.
+func (u *NodeUsecase) GetNodeReleaseDetailByKBIDAndID(ctx context.Context, kbID, nodeId, format string, authId uint) (*shareV1.ShareNodeDetailResp, error) {
 	node, err := u.nodeRepo.GetNodeReleaseDetailByKBIDAndID(ctx, kbID, nodeId)
 	if err != nil {
 		return nil, err
+	}
+	if node.ParentID != "" {
+		e, err := u.access.Evaluator(ctx, kbID, domain.ShareVisitor{AuthID: authId})
+		if err != nil {
+			return nil, err
+		}
+		p, err := u.loadShareParents(ctx, kbID, e)
+		if err != nil {
+			return nil, err
+		}
+		node.ParentID = p.visibleParent(nodeId, "")
 	}
 
 	userMap, err := u.userRepo.GetUsersAccountMap(ctx)
@@ -249,7 +325,25 @@ func (u *NodeUsecase) GetNodeReleaseDetailByKBIDAndID(ctx context.Context, kbID,
 }
 
 func (u *NodeUsecase) MoveNode(ctx context.Context, req *domain.MoveNodeReq) error {
-	return u.nodeRepo.MoveNodeBetween(ctx, req.ID, req.ParentID, req.PrevID, req.NextID, req.KbID)
+	change, err := u.nodeRepo.MoveNodeBetweenACL(ctx, req.ID, req.ParentID, req.PrevID, req.NextID, req.KbID, req.ConfirmWiden)
+	if err != nil {
+		return err
+	}
+	u.syncACLChange(ctx, req.KbID, change)
+	return nil
+}
+
+// syncACLChange updates the retrieval index copy of the answerable
+// permission of the nodes a committed change recomputed. Answers check the
+// live permissions, so only a wider permission waits for it; a failure is
+// logged (the periodic reconciliation repairs it).
+func (u *NodeUsecase) syncACLChange(ctx context.Context, kbID string, change *domain.NodeACLChange) {
+	if change == nil || len(change.ChangedIDs) == 0 {
+		return
+	}
+	if err := u.SyncRetrievalGroups(ctx, kbID, change.ChangedIDs); err != nil {
+		u.logger.Error("sync retrieval groups after a permission change failed", log.String("kb_id", kbID), log.Int("nodes", len(change.ChangedIDs)), log.Error(err))
+	}
 }
 
 func (u *NodeUsecase) SummaryNode(ctx context.Context, req *domain.NodeSummaryReq) error {
@@ -364,7 +458,12 @@ func (u *NodeUsecase) GetRecommendNodeList(ctx context.Context, req *domain.GetR
 }
 
 func (u *NodeUsecase) BatchMoveNode(ctx context.Context, req *domain.BatchMoveReq) error {
-	return u.nodeRepo.BatchMove(ctx, req)
+	change, err := u.nodeRepo.BatchMove(ctx, req)
+	if err != nil {
+		return err
+	}
+	u.syncACLChange(ctx, req.KBID, change)
+	return nil
 }
 
 func (u *NodeUsecase) MoveNodeNav(ctx context.Context, req *v1.NodeMoveNavReq) error {
@@ -378,7 +477,12 @@ func (u *NodeUsecase) MoveNodeNav(ctx context.Context, req *v1.NodeMoveNavReq) e
 	if nav.KbID != req.KbID {
 		return fmt.Errorf("nav does not belong to kb %s", req.KbID)
 	}
-	return u.nodeRepo.MoveNodeNav(ctx, req.KbID, req.NavID, req.IDs)
+	change, err := u.nodeRepo.MoveNodeNav(ctx, req.KbID, req.NavID, req.IDs, req.ConfirmWiden)
+	if err != nil {
+		return err
+	}
+	u.syncACLChange(ctx, req.KbID, change)
+	return nil
 }
 
 func (u *NodeUsecase) convertMDToHTML(mdStr string) string {
@@ -428,7 +532,11 @@ func (u *NodeUsecase) GetShareNodeList(ctx context.Context, kbId string, authId 
 		})
 	}
 
-	for _, node := range visibleShareNodes(nodes, e) {
+	visible := visibleShareNodes(nodes, e)
+	if err := u.reparentShareNodes(ctx, kbId, visible, e, ""); err != nil {
+		return nil, err
+	}
+	for _, node := range visible {
 		if idx, ok := navIndexMap[node.NavId]; ok {
 			result[idx].List = append(result[idx].List, *node)
 			result[idx].Count++
@@ -469,6 +577,12 @@ func (u *NodeUsecase) GetNodeReleaseListByParentID(ctx context.Context, kbID, pa
 
 	// 先过滤权限
 	visibleNodes := visibleShareNodes(allNodes, e)
+	// a visible node below a hidden folder hangs under its nearest visible
+	// ancestor (the opened folder counts as visible: it may be one opened
+	// by its link)
+	if err := u.reparentShareNodes(ctx, kbID, visibleNodes, e, parentID); err != nil {
+		return nil, err
+	}
 
 	// 构建父子关系映射
 	childrenMap := make(map[string][]*domain.ShareNodeListItemResp)
@@ -556,6 +670,14 @@ func (u *NodeUsecase) GetNodePermissionsByID(ctx context.Context, id, kbID strin
 		VisitableGroups:  make([]domain.NodeGroupDetail, 0),
 		VisibleGroups:    make([]domain.NodeGroupDetail, 0),
 	}
+	state, err := u.nodeRepo.GetNodeACLState(ctx, kbID, node.ID)
+	if err != nil {
+		return nil, err
+	}
+	resp.Inherit = state.Inherit
+	if state.Inherit && state.FromID != "" {
+		resp.InheritFrom = &v1.NodePermissionSource{ID: state.FromID, Name: state.FromName}
+	}
 
 	nodeGroupList, err := u.nodeRepo.GetNodeGroupByNodeId(ctx, node.ID)
 	if err != nil {
@@ -576,58 +698,40 @@ func (u *NodeUsecase) GetNodePermissionsByID(ctx context.Context, id, kbID strin
 	return resp, err
 }
 
-func (u *NodeUsecase) ValidateNodePermissionsEdit(req v1.NodePermissionEditReq, edition consts.LicenseEdition) error {
-	if !slices.Contains([]consts.LicenseEdition{consts.LicenseEditionBusiness, consts.LicenseEditionEnterprise}, edition) {
-		if req.Permissions.Answerable == consts.NodeAccessPermPartial || req.Permissions.Visitable == consts.NodeAccessPermPartial || req.Permissions.Visible == consts.NodeAccessPermPartial {
-			return domain.ErrPermissionDenied
+// NodePermissionsEdit sets the permissions of documents and folders of
+// req.KbId: the levels and the groups in one transaction, together with the
+// documents and folders below that inherit. Unknown levels are refused; a
+// partial level without groups lets nobody in. An edit letting more people
+// in is refused with *domain.NodeACLWidenError unless req.ConfirmWiden.
+func (u *NodeUsecase) NodePermissionsEdit(ctx context.Context, req v1.NodePermissionEditReq) (*domain.NodeACLChange, error) {
+	edit := pg.NodeACLEdit{KBID: req.KbId, IDs: req.IDs, Inherit: req.Inherit, ApplyToChildren: req.ApplyToChildren, AllowWiden: req.ConfirmWiden}
+	if !req.Inherit {
+		if req.Permissions == nil {
+			return nil, domain.ErrInvalidNodePermission
 		}
-		if req.AnswerableGroups != nil || req.VisitableGroups != nil || req.VisibleGroups != nil {
-			return domain.ErrPermissionDenied
+		for _, level := range []consts.NodeAccessPerm{req.Permissions.Visible, req.Permissions.Visitable, req.Permissions.Answerable} {
+			if !slices.Contains([]consts.NodeAccessPerm{consts.NodeAccessPermOpen, consts.NodeAccessPermPartial, consts.NodeAccessPermClosed}, level) {
+				return nil, domain.ErrInvalidNodePermission
+			}
 		}
+		groups := func(g *[]int) []int {
+			if g == nil {
+				return nil
+			}
+			return *g
+		}
+		edit.ACL = domain.NodeACL{Permissions: *req.Permissions, Groups: map[consts.NodePermName][]int{
+			consts.NodePermNameVisible:    groups(req.VisibleGroups),
+			consts.NodePermNameVisitable:  groups(req.VisitableGroups),
+			consts.NodePermNameAnswerable: groups(req.AnswerableGroups),
+		}}
 	}
-	return nil
-}
-
-func (u *NodeUsecase) NodePermissionsEdit(ctx context.Context, req v1.NodePermissionEditReq) error {
-	// every group must be one of the knowledge base: checked before any
-	// write (the repository checks again in its transaction)
-	for _, groups := range []*[]int{req.AnswerableGroups, req.VisibleGroups, req.VisitableGroups} {
-		if groups == nil {
-			continue
-		}
-		if err := u.nodeRepo.ValidateAuthGroups(ctx, req.KbId, *groups); err != nil {
-			return err
-		}
+	change, err := u.nodeRepo.EditNodeACL(ctx, edit)
+	if err != nil {
+		return nil, err
 	}
-	if req.Permissions != nil {
-		updateMap := map[string]interface{}{
-			"permissions": req.Permissions,
-		}
-
-		if err := u.nodeRepo.UpdateNodesByKbID(ctx, req.IDs, req.KbId, updateMap); err != nil {
-			return err
-		}
-	}
-
-	if req.AnswerableGroups != nil {
-		if err := u.nodeRepo.UpdateNodeGroupByKbIDAndNodeIds(ctx, req.KbId, req.IDs, *req.AnswerableGroups, consts.NodePermNameAnswerable); err != nil {
-			return err
-		}
-	}
-
-	if req.VisibleGroups != nil {
-		if err := u.nodeRepo.UpdateNodeGroupByKbIDAndNodeIds(ctx, req.KbId, req.IDs, *req.VisibleGroups, consts.NodePermNameVisible); err != nil {
-			return err
-		}
-	}
-
-	if req.VisitableGroups != nil {
-		if err := u.nodeRepo.UpdateNodeGroupByKbIDAndNodeIds(ctx, req.KbId, req.IDs, *req.VisitableGroups, consts.NodePermNameVisitable); err != nil {
-			return err
-		}
-	}
-
-	return u.SyncRetrievalGroups(ctx, req.KbId, req.IDs)
+	u.syncACLChange(ctx, req.KbId, change)
+	return change, nil
 }
 
 // SyncRetrievalGroups updates the copy of the answerable permission in the

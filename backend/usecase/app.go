@@ -1045,7 +1045,9 @@ func (u *AppUsecase) GetOpenAIAPIAppInfo(ctx context.Context, kbID string) (*dom
 // filterNodesByPermissions keeps the recommended nodes the visitor may
 // see (visible) and clears the summary of those it may not open
 // (visitable). Children of a recommended folder are filtered the same way
-// and never carry a summary.
+// and never carry a summary. The parent of a recommended node is not
+// returned (recommendations are shown flat, and it may be a folder the
+// visitor may not see).
 func filterNodesByPermissions(nodes []*domain.RecommendNodeListResp, e *NodeAccessEvaluator) []*domain.RecommendNodeListResp {
 	filteredNodes := make([]*domain.RecommendNodeListResp, 0, len(nodes))
 	for _, node := range nodes {
@@ -1053,6 +1055,7 @@ func filterNodesByPermissions(nodes []*domain.RecommendNodeListResp, e *NodeAcce
 		if !access.Visible {
 			continue
 		}
+		node.ParentID = ""
 		if !access.Visitable {
 			node.Summary = ""
 		}

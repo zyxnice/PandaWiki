@@ -40,6 +40,7 @@ import (
 	"github.com/chaitin/panda-wiki/pkg/captcha"
 	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
 	ipdbrepo "github.com/chaitin/panda-wiki/repo/ipdb"
+	mqrepo "github.com/chaitin/panda-wiki/repo/mq"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
 	"github.com/chaitin/panda-wiki/store/cache"
 	"github.com/chaitin/panda-wiki/store/ipdb"
@@ -90,8 +91,11 @@ type accessEnv struct {
 	llm *fakeLLM
 	rag *fakeRAG
 
-	appUC   *usecase.AppUsecase
-	chatUC  *usecase.ChatUsecase
+	appUC  *usecase.AppUsecase
+	chatUC *usecase.ChatUsecase
+	// nodeUC: the admin node usecase (permission edits, moves); its message
+	// queue is down, so the retrieval index is updated directly (fakeRAG)
+	nodeUC  *usecase.NodeUsecase
 	convUC  *usecase.ConversationUsecase
 	cookies map[string][]*http.Cookie // login label -> session cookies
 	cap     *captcha.Captcha
@@ -153,6 +157,8 @@ type fakeRAG struct {
 	docs map[string][]*domain.NodeContentChunk // dataset id -> chunks
 	// only: when set, only chunks of these node ids are retrieved
 	only map[string]bool
+	// groups: doc id -> answerable groups written to the index directly
+	groups map[string][]int
 }
 
 // retrieveOnly limits retrieval to the given node ids (none: everything).
@@ -183,10 +189,11 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 			continue
 		}
 		// like the built-in retrieval (store/rag/builtin_authority.go):
-		// partial is the granted groups, closed nobody, anything else
-		// (open, empty, unknown) everyone
+		// open is everyone, partial the granted groups, anything else
+		// (closed, empty, unknown) nobody
 		switch n.Permissions.Answerable {
-		case consts.NodeAccessPermClosed:
+		case consts.NodeAccessPermOpen:
+			out = append(out, c)
 		case consts.NodeAccessPermPartial:
 			if len(req.GroupIDs) == 0 {
 				continue
@@ -200,11 +207,28 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 			if cnt > 0 {
 				out = append(out, c)
 			}
-		default:
-			out = append(out, c)
 		}
 	}
 	return req.Query, out, nil
+}
+
+// UpdateDocumentGroupIDs records the retrieval index copy of the
+// answerable groups (retrieval above reads the live permissions anyway).
+func (f *fakeRAG) UpdateDocumentGroupIDs(_ context.Context, _ string, docID string, groupIDs []int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.groups == nil {
+		f.groups = map[string][]int{}
+	}
+	f.groups[docID] = groupIDs
+	return nil
+}
+
+// downProducer is a message queue that is down.
+type downProducer struct{}
+
+func (downProducer) Produce(context.Context, string, string, []byte) error {
+	return errors.New("nats: no responders available")
 }
 
 // fakeLLM is an OpenAI-compatible streaming chat endpoint that records
@@ -510,7 +534,8 @@ func (env *accessEnv) wire() {
 	chatUC, err := usecase.NewChatUsecase(llmUC, kbRepo, env.convUC, modelUC, appRepo, pgrepo.NewBlockWordRepo(db, logger), nodeRepo, authRepo, logger, access)
 	env.must(err)
 	env.chatUC = chatUC
-	nodeUC := usecase.NewNodeUsecase(nodeRepo, navRepo, appRepo, nil, userRepo, kbRepo, llmUC, env.rag, logger, nil, modelRepo, authRepo, modelUC, access)
+	nodeUC := usecase.NewNodeUsecase(nodeRepo, navRepo, appRepo, mqrepo.NewRAGRepository(downProducer{}), userRepo, kbRepo, llmUC, env.rag, logger, nil, modelRepo, authRepo, modelUC, access)
+	env.nodeUC = nodeUC
 	env.appUC = usecase.NewAppUsecase(appRepo, authRepo, navRepo, nodeRepo, kbRepo, nodeUC, logger, cfg, chatUC, rdb, access)
 	kbUC, err := usecase.NewKnowledgeBaseUsecase(kbRepo, nodeRepo, navRepo, nil, userRepo, env.rag, cacherepo.NewKBRepo(rdb), logger, cfg)
 	env.must(err)

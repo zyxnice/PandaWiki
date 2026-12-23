@@ -3,7 +3,7 @@ import Cascader from '@/components/Cascader';
 import { useFeatureValueSupported } from '@/hooks';
 import VersionPublish from '@/pages/release/components/VersionPublish';
 import { postApiV1Node } from '@/request';
-import { V1NodeDetailResp } from '@/request/types';
+import { DomainCreateNodeReq, V1NodeDetailResp } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { addOpacityToColor, getShortcutKeyText } from '@/utils';
 import { Ellipsis, message } from '@ctzhian/ui';
@@ -284,7 +284,10 @@ const Header = ({
                 label: <StyledMenuSelect>创建副本</StyledMenuSelect>,
                 onClick: () => {
                   if (kb_id) {
-                    postApiV1Node({
+                    // copy_from: a copy of a document with its own
+                    // permissions gets the same ones (otherwise it takes
+                    // the folder's, like a new document)
+                    const req: DomainCreateNodeReq & { copy_from: string } = {
                       name: detail.name + ' [副本]',
                       content: detail.content,
                       kb_id,
@@ -292,7 +295,9 @@ const Header = ({
                       parent_id: detail.parent_id || undefined,
                       type: 2,
                       emoji: detail.meta?.emoji,
-                    }).then(res => {
+                      copy_from: detail.id || '',
+                    };
+                    postApiV1Node(req).then(res => {
                       message.success('复制成功');
                       window.open(`/doc/editor/${res.id}`, '_blank');
                     });

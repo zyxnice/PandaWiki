@@ -53,7 +53,10 @@ func (r *NodeRepository) GetNodeGroupsByGroupIdsPerm(ctx context.Context, authGr
 	return nodeGroups, nil
 }
 
-// GetNodeAuthGroupIdsByNodeId 查询该node下的用户组（非部分开放的情况下无返回）
+// GetNodeAuthGroupIdsByNodeId returns who may ask about the node: nil when
+// its answerable level is open (everyone), the granted groups of the
+// knowledge base when partial (none = nobody), and an empty list (nobody)
+// when closed, empty or unknown.
 func (r *NodeRepository) GetNodeAuthGroupIdsByNodeId(ctx context.Context, nodeId string, perm consts.NodePermName) ([]int, error) {
 
 	node, err := r.GetNodeByID(ctx, nodeId)
@@ -76,8 +79,7 @@ func (r *NodeRepository) GetNodeAuthGroupIdsByNodeId(ctx context.Context, nodeId
 		}
 		return authGroupIds, nil
 
-	case consts.NodeAccessPermClosed:
-		return make([]int, 0), nil
 	}
-	return nil, nil
+	// closed, empty or unknown: nobody
+	return make([]int, 0), nil
 }

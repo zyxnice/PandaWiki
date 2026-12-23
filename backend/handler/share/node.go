@@ -88,7 +88,7 @@ func (h *ShareNodeHandler) GetNodeDetail(c echo.Context) error {
 		return h.NewResponseWithErrCode(c, *errCode)
 	}
 
-	node, err := h.usecase.GetNodeReleaseDetailByKBIDAndID(c.Request().Context(), kbID, id, c.QueryParam("format"))
+	node, err := h.usecase.GetNodeReleaseDetailByKBIDAndID(c.Request().Context(), kbID, id, c.QueryParam("format"), domain.GetAuthID(c))
 	if err != nil {
 		return h.NewResponseWithError(c, "failed to get node detail", err)
 	}

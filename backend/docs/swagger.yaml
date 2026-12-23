@@ -877,6 +877,9 @@ definitions:
     type: object
   domain.BatchMoveReq:
     properties:
+      confirm_widen:
+        description: 'ConfirmWiden: see MoveNodeReq.ConfirmWiden'
+        type: boolean
       ids:
         items:
           type: string
@@ -1347,6 +1350,13 @@ definitions:
       content:
         type: string
       content_type:
+        type: string
+      copy_from:
+        description: |-
+          CopyFrom: id of the node this one is a copy of (same knowledge base).
+          A copy of a node that keeps its own permissions gets the same ones;
+          otherwise (and without CopyFrom) the new node takes its parent
+          folder's permissions (open at the top level) and follows them.
         type: string
       emoji:
         type: string
@@ -1927,6 +1937,12 @@ definitions:
     - ModelTypeAnalysisVL
   domain.MoveNodeReq:
     properties:
+      confirm_widen:
+        description: |-
+          ConfirmWiden: apply the move even if it lets more people see, open
+          or ask about documents (without it such a move answers code 40010
+          with the impact and writes nothing)
+        type: boolean
       id:
         type: string
       kb_id:
@@ -3926,6 +3942,11 @@ definitions:
     type: object
   v1.NodeMoveNavReq:
     properties:
+      confirm_widen:
+        description: |-
+          ConfirmWiden: see domain.MoveNodeReq.ConfirmWiden (a moved node whose
+          parent stays behind goes to the top level)
+        type: boolean
       ids:
         items:
           type: string
@@ -3943,18 +3964,41 @@ definitions:
   v1.NodePermissionEditReq:
     properties:
       answerable_groups:
-        description: 可被问答
+        description: |-
+          groups granted for the partial levels (only groups of the knowledge
+          base; none or omitted = nobody); ignored for open and closed
         items:
           type: integer
         type: array
+      apply_to_children:
+        description: |-
+          ApplyToChildren: every document and folder below the given folders is
+          set to inherit (also the ones that had their own permissions)
+        type: boolean
+      confirm_widen:
+        description: |-
+          ConfirmWiden: apply even if more people may then see, open or ask
+          about some documents; without it such an edit answers code 40010
+          with the impact (domain.NodeACLImpact) and writes nothing
+        type: boolean
       ids:
         items:
           type: string
+        minItems: 1
         type: array
+      inherit:
+        description: |-
+          Inherit: take the parent folder's permissions (open at the top
+          level) and follow them; Permissions and the groups are then ignored
+        type: boolean
       kb_id:
         type: string
       permissions:
-        $ref: '#/definitions/domain.NodePermissions'
+        allOf:
+        - $ref: '#/definitions/domain.NodePermissions'
+        description: |-
+          Permissions: the nodes' own levels, each open, partial or closed
+          (required unless Inherit)
       visible_groups:
         description: 导航内可见
         items:
@@ -3970,6 +4014,10 @@ definitions:
     - kb_id
     type: object
   v1.NodePermissionEditResp:
+    properties:
+      changed:
+        description: 'Changed: documents and folders whose permissions changed'
+        type: integer
     type: object
   v1.NodePermissionResp:
     properties:
@@ -3980,6 +4028,17 @@ definitions:
         type: array
       id:
         type: string
+      inherit:
+        description: |-
+          Inherit: the node takes its parent folder's permissions (the values
+          above are the result); false: it keeps its own
+        type: boolean
+      inherit_from:
+        allOf:
+        - $ref: '#/definitions/v1.NodePermissionSource'
+        description: |-
+          InheritFrom: the folder the permissions come from when Inherit; nil
+          when they come from the top level (open)
       permissions:
         $ref: '#/definitions/domain.NodePermissions'
       visible_groups:
@@ -3992,6 +4051,13 @@ definitions:
         items:
           $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail'
         type: array
+    type: object
+  v1.NodePermissionSource:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
     type: object
   v1.NodeRestudyReq:
     properties:
@@ -5956,7 +6022,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Batch Move Node
+      description: |-
+        Batch Move Node. Permissions follow like /api/v1/node/move; a move that
+        widens access answers code 40010 with the impact unless confirm_widen.
       parameters:
       - description: Batch Move Node
         in: body
@@ -6266,7 +6334,12 @@ paths:
     post:
       consumes:
       - application/json
-      description: Move Node
+      description: |-
+        Move Node. When the parent changes, the node (if it inherits) and the
+        nodes below it that inherit take the new parent's permissions. A move that
+        lets more people see, open or ask about documents answers code 40010 with
+        the impact (domain.NodeACLImpact) and changes nothing; send it again with
+        confirm_widen to apply it.
       parameters:
       - description: Move Node
         in: body
@@ -6290,7 +6363,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Move node (and all its descendants if folder) to a different nav
+      description: |-
+        Move node (and all its descendants if folder) to a different nav. A moved
+        node whose parent stays behind goes to the top level (open, if it inherits).
+        A move that widens access answers code 40010 like /api/v1/node/move.
       parameters:
       - description: Move Node Nav
         in: body
@@ -6314,7 +6390,7 @@ paths:
     get:
       consumes:
       - application/json
-      description: 文档授权信息获取
+      description: 文档授权信息获取：当前生效的档位和用户组，以及是否继承、继承自哪个文件夹
       operationId: v1-NodePermission
       parameters:
       - in: query
@@ -6346,7 +6422,10 @@ paths:
     patch:
       consumes:
       - application/json
-      description: 文档授权信息更新
+      description: |-
+        设置文档和文件夹的权限（继承上级或自定义）。三项档位和用户组在一个事务里写入，
+        继承它们的下级同时更新。档位只能是 open、partial、closed；partial 不选用户组表示谁都不能。
+        访问范围会变大时返回 code 40010 和影响（domain.NodeACLImpact），不做修改；带 confirm_widen 重发才执行。
       operationId: v1-NodePermissionEdit
       parameters:
       - description: para

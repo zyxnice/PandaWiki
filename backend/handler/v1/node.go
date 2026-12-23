@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/labstack/echo/v4"
+	"gorm.io/gorm"
 
 	v1 "github.com/chaitin/panda-wiki/api/node/v1"
 	"github.com/chaitin/panda-wiki/consts"
@@ -114,6 +116,9 @@ func (h *NodeHandler) CreateNode(c echo.Context) error {
 		}
 		if errors.Is(err, domain.ErrInvalidNav) {
 			return h.NewResponseWithError(c, "栏目无效：必须是本知识库的栏目", nil)
+		}
+		if errors.Is(err, domain.ErrInvalidCopySource) {
+			return h.NewResponseWithError(c, "要复制的文档不存在或已被删除", nil)
 		}
 		return h.NewResponseWithError(c, "create node failed", err)
 	}
@@ -304,7 +309,11 @@ func (h *NodeHandler) UpdateNodeDetail(c echo.Context) error {
 // MoveNode
 //
 //	@Summary		Move Node
-//	@Description	Move Node
+//	@Description	Move Node. When the parent changes, the node (if it inherits) and the
+//	@Description	nodes below it that inherit take the new parent's permissions. A move that
+//	@Description	lets more people see, open or ask about documents answers code 40010 with
+//	@Description	the impact (domain.NodeACLImpact) and changes nothing; send it again with
+//	@Description	confirm_widen to apply it.
 //	@Tags			node
 //	@Accept			json
 //	@Produce		json
@@ -322,6 +331,9 @@ func (h *NodeHandler) MoveNode(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 	if err := h.usecase.MoveNode(ctx, req); err != nil {
+		if handled, respErr := h.aclErrorResponse(c, err); handled {
+			return respErr
+		}
 		if errors.Is(err, domain.ErrInvalidParentNode) {
 			return h.NewResponseWithError(c, "上级目录无效：必须是本知识库中的文件夹，且不能是被移动的文档或其子节点", nil)
 		}
@@ -333,7 +345,9 @@ func (h *NodeHandler) MoveNode(c echo.Context) error {
 // NodeMoveNav
 //
 //	@Summary		Move Node to Nav
-//	@Description	Move node (and all its descendants if folder) to a different nav
+//	@Description	Move node (and all its descendants if folder) to a different nav. A moved
+//	@Description	node whose parent stays behind goes to the top level (open, if it inherits).
+//	@Description	A move that widens access answers code 40010 like /api/v1/node/move.
 //	@Tags			node
 //	@Accept			json
 //	@Produce		json
@@ -351,6 +365,9 @@ func (h *NodeHandler) NodeMoveNav(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 	if err := h.usecase.MoveNodeNav(ctx, req); err != nil {
+		if handled, respErr := h.aclErrorResponse(c, err); handled {
+			return respErr
+		}
 		return h.NewResponseWithError(c, "move node nav failed", err)
 	}
 	return h.NewResponseWithData(c, nil)
@@ -478,7 +495,8 @@ func (h *NodeHandler) RecommendNodes(c echo.Context) error {
 // BatchMoveNode
 //
 //	@Summary		Batch Move Node
-//	@Description	Batch Move Node
+//	@Description	Batch Move Node. Permissions follow like /api/v1/node/move; a move that
+//	@Description	widens access answers code 40010 with the impact unless confirm_widen.
 //	@Tags			node
 //	@Accept			json
 //	@Produce		json
@@ -496,6 +514,9 @@ func (h *NodeHandler) BatchMoveNode(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 	if err := h.usecase.BatchMoveNode(ctx, req); err != nil {
+		if handled, respErr := h.aclErrorResponse(c, err); handled {
+			return respErr
+		}
 		if errors.Is(err, domain.ErrInvalidParentNode) {
 			return h.NewResponseWithError(c, "上级目录无效：必须是本知识库中的文件夹，且不能是被移动的文档或其子节点", nil)
 		}
@@ -508,7 +529,7 @@ func (h *NodeHandler) BatchMoveNode(c echo.Context) error {
 //
 //	@Tags			NodePermission
 //	@Summary		文档授权信息获取
-//	@Description	文档授权信息获取
+//	@Description	文档授权信息获取：当前生效的档位和用户组，以及是否继承、继承自哪个文件夹
 //	@ID				v1-NodePermission
 //	@Accept			json
 //	@Produce		json
@@ -538,7 +559,9 @@ func (h *NodeHandler) NodePermission(c echo.Context) error {
 //
 //	@Tags			NodePermission
 //	@Summary		文档授权信息更新
-//	@Description	文档授权信息更新
+//	@Description	设置文档和文件夹的权限（继承上级或自定义）。三项档位和用户组在一个事务里写入，
+//	@Description	继承它们的下级同时更新。档位只能是 open、partial、closed；partial 不选用户组表示谁都不能。
+//	@Description	访问范围会变大时返回 code 40010 和影响（domain.NodeACLImpact），不做修改；带 confirm_widen 重发才执行。
 //	@ID				v1-NodePermissionEdit
 //	@Accept			json
 //	@Produce		json
@@ -556,19 +579,40 @@ func (h *NodeHandler) NodePermissionEdit(c echo.Context) error {
 		return h.NewResponseWithError(c, "validate request params failed", err)
 	}
 
-	if err := h.usecase.ValidateNodePermissionsEdit(req, consts.GetLicenseEdition(c)); err != nil {
-		return h.NewResponseWithError(c, "validate node permission failed", err)
-	}
-
 	ctx := c.Request().Context()
-	err := h.usecase.NodePermissionsEdit(ctx, req)
+	change, err := h.usecase.NodePermissionsEdit(ctx, req)
 	if err != nil {
+		if handled, respErr := h.aclErrorResponse(c, err); handled {
+			return respErr
+		}
 		if errors.Is(err, domain.ErrInvalidAuthGroup) {
 			return h.NewResponseWithError(c, "用户组无效：只能选择本知识库的用户组", nil)
 		}
+		if errors.Is(err, domain.ErrInvalidNodePermission) {
+			return h.NewResponseWithError(c, "权限取值无效：每项须为完全开放、部分开放或完全禁止", nil)
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return h.NewResponseWithError(c, "文档不存在或已被删除", nil)
+		}
 		return h.NewResponseWithError(c, "update node permission failed", err)
 	}
-	return h.NewResponseWithData(c, nil)
+	return h.NewResponseWithData(c, v1.NodePermissionEditResp{Changed: change.Impact.Changed})
+}
+
+// aclErrorResponse answers the permission recompute errors a user can act
+// on: a change that widens access (code 40010 with the impact, so the page
+// can ask for confirmation) and a change touching too many documents.
+func (h *NodeHandler) aclErrorResponse(c echo.Context, err error) (bool, error) {
+	var widen *domain.NodeACLWidenError
+	switch {
+	case errors.As(err, &widen):
+		resp := domain.ErrCodeNodeACLWiden
+		resp.Data = widen.Impact
+		return true, c.JSON(http.StatusOK, domain.PWResponse(resp))
+	case errors.Is(err, domain.ErrNodeACLTooManyChanges):
+		return true, h.NewResponseWithError(c, fmt.Sprintf("一次会改动超过 %d 个文档或文件夹的权限，请分批调整", domain.MaxNodeACLChanges), nil)
+	}
+	return false, nil
 }
 
 // NodeRestudy 文档重新学习

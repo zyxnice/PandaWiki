@@ -105,17 +105,18 @@ WHERE r.kb_id = ? AND (r.doc_id IN ? OR r.id IN ?)
 	return out, nil
 }
 
-// answerableACL mirrors NodeRepository.GetNodeAuthGroupIdsByNodeId: open or
-// unset is open to everyone, closed is nobody, partial is the listed groups.
+// answerableACL mirrors NodeRepository.GetNodeAuthGroupIdsByNodeId: open is
+// everyone, partial is the listed groups, anything else (closed, empty,
+// unknown) is nobody.
 func answerableACL(perm consts.NodeAccessPerm, groups []int) builtin.DocACL {
 	switch perm {
+	case consts.NodeAccessPermOpen:
+		return builtin.DocACL{Open: true}
 	case consts.NodeAccessPermPartial:
 		if groups == nil {
 			groups = []int{}
 		}
 		return builtin.DocACL{Groups: groups}
-	case consts.NodeAccessPermClosed:
-		return builtin.DocACL{Groups: []int{}}
 	}
-	return builtin.DocACL{Open: true}
+	return builtin.DocACL{Groups: []int{}}
 }

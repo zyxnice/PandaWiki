@@ -2840,7 +2840,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "Batch Move Node",
+                "description": "Batch Move Node. Permissions follow like /api/v1/node/move; a move that\nwidens access answers code 40010 with the impact unless confirm_widen.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3338,7 +3338,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "Move Node",
+                "description": "Move Node. When the parent changes, the node (if it inherits) and the\nnodes below it that inherit take the new parent's permissions. A move that\nlets more people see, open or ask about documents answers code 40010 with\nthe impact (domain.NodeACLImpact) and changes nothing; send it again with\nconfirm_widen to apply it.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3377,7 +3377,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "Move node (and all its descendants if folder) to a different nav",
+                "description": "Move node (and all its descendants if folder) to a different nav. A moved\nnode whose parent stays behind goes to the top level (open, if it inherits).\nA move that widens access answers code 40010 like /api/v1/node/move.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3416,7 +3416,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "文档授权信息获取",
+                "description": "文档授权信息获取：当前生效的档位和用户组，以及是否继承、继承自哪个文件夹",
                 "consumes": [
                     "application/json"
                 ],
@@ -3471,7 +3471,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "文档授权信息更新",
+                "description": "设置文档和文件夹的权限（继承上级或自定义）。三项档位和用户组在一个事务里写入，\n继承它们的下级同时更新。档位只能是 open、partial、closed；partial 不选用户组表示谁都不能。\n访问范围会变大时返回 code 40010 和影响（domain.NodeACLImpact），不做修改；带 confirm_widen 重发才执行。",
                 "consumes": [
                     "application/json"
                 ],
@@ -6863,6 +6863,10 @@ const docTemplate = `{
                 "kb_id"
             ],
             "properties": {
+                "confirm_widen": {
+                    "description": "ConfirmWiden: see MoveNodeReq.ConfirmWiden",
+                    "type": "boolean"
+                },
                 "ids": {
                     "type": "array",
                     "items": {
@@ -7593,6 +7597,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "content_type": {
+                    "type": "string"
+                },
+                "copy_from": {
+                    "description": "CopyFrom: id of the node this one is a copy of (same knowledge base).\nA copy of a node that keeps its own permissions gets the same ones;\notherwise (and without CopyFrom) the new node takes its parent\nfolder's permissions (open at the top level) and follows them.",
                     "type": "string"
                 },
                 "emoji": {
@@ -8444,6 +8452,10 @@ const docTemplate = `{
                 "kb_id"
             ],
             "properties": {
+                "confirm_widen": {
+                    "description": "ConfirmWiden: apply the move even if it lets more people see, open\nor ask about documents (without it such a move answers code 40010\nwith the impact and writes nothing)",
+                    "type": "boolean"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -11359,6 +11371,10 @@ const docTemplate = `{
                 "nav_id"
             ],
             "properties": {
+                "confirm_widen": {
+                    "description": "ConfirmWiden: see domain.MoveNodeReq.ConfirmWiden (a moved node whose\nparent stays behind goes to the top level)",
+                    "type": "boolean"
+                },
                 "ids": {
                     "type": "array",
                     "minItems": 1,
@@ -11382,23 +11398,41 @@ const docTemplate = `{
             ],
             "properties": {
                 "answerable_groups": {
-                    "description": "可被问答",
+                    "description": "groups granted for the partial levels (only groups of the knowledge\nbase; none or omitted = nobody); ignored for open and closed",
                     "type": "array",
                     "items": {
                         "type": "integer"
                     }
                 },
+                "apply_to_children": {
+                    "description": "ApplyToChildren: every document and folder below the given folders is\nset to inherit (also the ones that had their own permissions)",
+                    "type": "boolean"
+                },
+                "confirm_widen": {
+                    "description": "ConfirmWiden: apply even if more people may then see, open or ask\nabout some documents; without it such an edit answers code 40010\nwith the impact (domain.NodeACLImpact) and writes nothing",
+                    "type": "boolean"
+                },
                 "ids": {
                     "type": "array",
+                    "minItems": 1,
                     "items": {
                         "type": "string"
                     }
+                },
+                "inherit": {
+                    "description": "Inherit: take the parent folder's permissions (open at the top\nlevel) and follow them; Permissions and the groups are then ignored",
+                    "type": "boolean"
                 },
                 "kb_id": {
                     "type": "string"
                 },
                 "permissions": {
-                    "$ref": "#/definitions/domain.NodePermissions"
+                    "description": "Permissions: the nodes' own levels, each open, partial or closed\n(required unless Inherit)",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.NodePermissions"
+                        }
+                    ]
                 },
                 "visible_groups": {
                     "description": "导航内可见",
@@ -11417,7 +11451,13 @@ const docTemplate = `{
             }
         },
         "v1.NodePermissionEditResp": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+                "changed": {
+                    "description": "Changed: documents and folders whose permissions changed",
+                    "type": "integer"
+                }
+            }
         },
         "v1.NodePermissionResp": {
             "type": "object",
@@ -11431,6 +11471,18 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
+                },
+                "inherit": {
+                    "description": "Inherit: the node takes its parent folder's permissions (the values\nabove are the result); false: it keeps its own",
+                    "type": "boolean"
+                },
+                "inherit_from": {
+                    "description": "InheritFrom: the folder the permissions come from when Inherit; nil\nwhen they come from the top level (open)",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.NodePermissionSource"
+                        }
+                    ]
                 },
                 "permissions": {
                     "$ref": "#/definitions/domain.NodePermissions"
@@ -11448,6 +11500,17 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail"
                     }
+                }
+            }
+        },
+        "v1.NodePermissionSource": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
                 }
             }
         },

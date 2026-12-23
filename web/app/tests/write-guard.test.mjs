@@ -162,6 +162,19 @@ for (const [name, lost] of Object.entries({
     assert.deepEqual(shown('info'), ['上次其实已经提交成功，这次没有重复创建']);
   });
 
+test('a page can ask whether the answer was given before', async () => {
+  for (const send of [
+    more => comment('a', '1', more),
+    more => feedback({ content: 'a' }, more),
+  ])
+    for (const replayed of [true, false]) {
+      const submission = {};
+      answer = () => ({ ...OK, replayed });
+      await send({ submission });
+      assert.equal(submission.replayed, replayed);
+    }
+});
+
 test('a refusal is shown once and trying again is a new request', async () => {
   answer = slowly({ status: 200, body: { success: false, message: '不行' } });
   await Promise.allSettled([comment('a', '1'), comment('a', '2')]);

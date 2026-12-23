@@ -608,6 +608,12 @@ w.docCreate = (async () => {
         r.body === requests[0].body &&
         r.retry === (i ? '1' : undefined),
     );
+  /** the backend answers with what it created before */
+  const replayed = async (id: string) => {
+    replyHeaders = `${SUPPORTED}\r\nidempotency-replayed: true`;
+    await created(id);
+    replyHeaders = SUPPORTED;
+  };
   await hello(SUPPORTED);
   const again: Record<string, unknown> = {};
   for (const [how, end] of Object.entries({ lost, gateway, timeout })) {
@@ -625,9 +631,7 @@ w.docCreate = (async () => {
     const twice = lookRow();
     const toldTwice = newToasts();
     await tryAgain('再试一次');
-    replyHeaders = `${SUPPORTED}\r\nidempotency-replayed: true`;
-    await created('again-id');
-    replyHeaders = SUPPORTED;
+    await replayed('again-id');
     again[how] = {
       after,
       told,
@@ -703,7 +707,13 @@ w.docCreate = (async () => {
   await tryAgain('再试一次');
   refreshed = 0;
   await created('moved-id');
-  const recreated = [allSame(), refreshed, lookRow().value ?? null];
+  // the first one had not arrived: it was created only now
+  const recreated = [
+    allSame(),
+    refreshed,
+    lookRow().value ?? null,
+    newToasts(),
+  ];
   // the other way out is still there
   await sendNew('刷新列表看的目录');
   await lost();
@@ -734,21 +744,40 @@ w.docCreate = (async () => {
   await type(rowInputs().at(-1)!, '同名的两行');
   button('body', '保存')?.click();
   await sleep(100);
-  await created('same-id');
+  newToasts();
+  await replayed('same-id');
+  const toldSecond = newToasts();
   const secondRow = requests.at(-1)!;
   const oldRow = lookRow();
-  newToasts();
   await tryAgain('再试一次');
   const lastTry = requests.at(-1)!;
-  await created('same-id');
+  await replayed('same-id');
   out.twoRows = {
     oldRow,
     requests: requests.length,
     keys: [secondRow, lastTry].map(r => r.key === firstTry.key),
     retry: [firstTry, secondRow, lastTry].map(r => r.retry ?? null),
+    toldSecond,
     told: newToasts(),
     left: lookRow().value ?? null,
   };
+  close();
+
+  // the list was loaded again and the same name is meant to be created once
+  // more: whether the backend did so is for it to say
+  close = await draw(<Page />);
+  const anotherRow = [];
+  for (const end of [replayed, created]) {
+    await sendNew('刷新后再建的目录');
+    await lost();
+    button('body', '刷新列表')?.click();
+    await reload();
+    newToasts();
+    await sendNew('刷新后再建的目录');
+    await end('another-id');
+    anotherRow.push([requests[0].retry ?? null, newToasts()]);
+  }
+  out.anotherRow = anotherRow;
   close();
 
   out.opened = opened;

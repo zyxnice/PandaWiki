@@ -188,7 +188,6 @@
    "reopened": "doc(paragraph{\"indent\":0}(image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"图\",\"title\":\"\",\"width\":400}) paragraph{\"indent\":0}(\"文字 \" image{\"indent\":0,\"src\":\"/static-file/b.png\",\"alt\":\"图\",\"title\":\"\",\"width\":400} \" 文字\"))",
    "reopenedMarkdown": "![图](/static-file/a.png)\n\n文字 ![图](/static-file/b.png) 文字",
    "uncaught": [
-    "Uncaught RangeError: Applying a mismatched transaction",
     "Uncaught RangeError: Applying a mismatched transaction"
    ]
   },
@@ -993,10 +992,10 @@
    "uncaught": []
   },
   "link-ftp": {
-   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"ftp://10.0.0.1/a.zip\",\"target\":\"_blank\",\"title\":\"内网文件\",\"type\":\"icon\"}(\"内网文件\")))",
+   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"ftp://a.test/a.zip\",\"target\":\"_blank\",\"title\":\"文件\",\"type\":\"icon\"}(\"文件\")))",
    "valid": false,
    "shown": {
-    "text": "添加“内网文件”链接\n\n",
+    "text": "添加“文件”链接\n\n",
     "tags": {
      "img": 1,
      "video": 0,
@@ -1008,9 +1007,9 @@
      "a": 0
     }
    },
-   "markdown": "[内网文件](ftp://10.0.0.1/a.zip)",
-   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"ftp://10.0.0.1/a.zip\",\"target\":\"_blank\",\"title\":\"内网文件\",\"type\":\"icon\"}(\"内网文件\")))",
-   "reopenedMarkdown": "[内网文件](ftp://10.0.0.1/a.zip)",
+   "markdown": "[文件](ftp://a.test/a.zip)",
+   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"ftp://a.test/a.zip\",\"target\":\"_blank\",\"title\":\"文件\",\"type\":\"icon\"}(\"文件\")))",
+   "reopenedMarkdown": "[文件](ftp://a.test/a.zip)",
    "uncaught": []
   },
   "link-query": {
@@ -1053,6 +1052,174 @@
    "markdown": "价格 $5，见 [$6 套餐](https://a.test/)",
    "reopened": "doc(paragraph{\"indent\":0}(\"价格 \" inlineMath{\"indent\":0,\"latex\":\"5，见 [\"} \"6 套餐](https://a.test/)\"))",
    "reopenedMarkdown": "价格 $5，见 [$6 套餐](https://a.test/)",
+   "uncaught": []
+  },
+  "link-angle": {
+   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"List<String>\",\"type\":\"icon\"}(\"List<String>\") \" \" inlineLink{\"href\":\"/b\",\"target\":\"_blank\",\"title\":\"<id>\",\"type\":\"icon\"}(\"<id>\") \" \" inlineLink{\"href\":\"/c\",\"target\":\"_blank\",\"title\":\"<kbd>K</kbd>\",\"type\":\"icon\"}(\"<kbd>K</kbd>\") \" \" inlineLink{\"href\":\"/d\",\"target\":\"_blank\",\"title\":\"a<b\",\"type\":\"icon\"}(\"a<b\")))",
+   "valid": false,
+   "shown": {
+    "text": "List<String>\n \n<id>\n \n<kbd>K</kbd>\n \na<b\n\n",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 4
+    }
+   },
+   "markdown": "[List<String>](https://a.test/) [<id>](/b) [<kbd>K</kbd>](/c) [a<b](/d)",
+   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"List<String>\",\"type\":\"icon\"}(\"List<String>\") \" \" inlineLink{\"href\":\"/b\",\"target\":\"_blank\",\"title\":\"<id>\",\"type\":\"icon\"}(\"<id>\") \" \" inlineLink{\"href\":\"/c\",\"target\":\"_blank\",\"title\":\"<kbd>K</kbd>\",\"type\":\"icon\"}(\"<kbd>K</kbd>\") \" \" inlineLink{\"href\":\"/d\",\"target\":\"_blank\",\"title\":\"a<b\",\"type\":\"icon\"}(\"a<b\")))",
+   "reopenedMarkdown": "[List<String>](https://a.test/) [<id>](/b) [<kbd>K</kbd>](/c) [a<b](/d)",
+   "uncaught": []
+  },
+  "link-angle-attrs": {
+   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"/a\",\"target\":\"_blank\",\"title\":\"<font color=\\\"red\\\">红</font>\",\"type\":\"icon\"}(\"<font color=\\\"red\\\">红</font>\") \" \" inlineLink{\"href\":\"/b\",\"target\":\"_blank\",\"title\":\"<img src=\\\"/b.png\\\" width=\\\"20\\\">\",\"type\":\"icon\"}(\"<img src=\\\"/b.png\\\" width=\\\"20\\\">\")))",
+   "valid": false,
+   "shown": {
+    "text": "<font color=\"red\">红</font>\n \n<img src=\"/b.png\" width=\"20\">\n\n",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 2
+    }
+   },
+   "markdown": "[<font color=\"red\">红</font>](/a) [<img src=\"/b.png\" width=\"20\">](/b)",
+   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"/a\",\"target\":\"_blank\",\"title\":\"<font color=\\\"red\\\">红</font>\",\"type\":\"icon\"}(\"<font color=\\\"red\\\">红</font>\") \" \" inlineLink{\"href\":\"/b\",\"target\":\"_blank\",\"title\":\"<img src=\\\"/b.png\\\" width=\\\"20\\\">\",\"type\":\"icon\"}(\"<img src=\\\"/b.png\\\" width=\\\"20\\\">\")))",
+   "reopenedMarkdown": "[<font color=\"red\">红</font>](/a) [<img src=\"/b.png\" width=\"20\">](/b)",
+   "uncaught": []
+  },
+  "image-angle": {
+   "doc": "doc(paragraph{\"indent\":0}(\"见 \" image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"Map<K, V>\",\"title\":\"a < b & c \\\\d <b>\",\"width\":400} \" 文字\"))",
+   "valid": true,
+   "shown": {
+    "text": "见 \na < b & c \\d <b>\n 文字",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "见 ![Map<K, V>](/static-file/a.png \"a < b & c \\d <b>\") 文字",
+   "reopened": "doc(paragraph{\"indent\":0}(\"见 \" image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"Map<K, V>\",\"title\":\"a < b & c \\\\d <b>\",\"width\":400} \" 文字\"))",
+   "reopenedMarkdown": "见 ![Map<K, V>](/static-file/a.png \"a < b & c \\d <b>\") 文字",
+   "uncaught": []
+  },
+  "link-image-escapes": {
+   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"/x\",\"target\":\"_blank\",\"title\":\"C:\\\\dir a\\\\_b\",\"type\":\"icon\"}(\"C:\\\\dir a\\\\_b\") \" \" image{\"indent\":0,\"src\":\"/y.png\",\"alt\":\"a\\\\*b [c]\",\"title\":\"\",\"width\":400} \" 文字\"))",
+   "valid": false,
+   "shown": {
+    "text": "C:\\dir a\\_b\n \n 文字",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 1
+    }
+   },
+   "markdown": "[C:\\dir a\\_b](/x) ![a\\*b [c]](/y.png) 文字",
+   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"/x\",\"target\":\"_blank\",\"title\":\"C:\\\\dir a\\\\_b\",\"type\":\"icon\"}(\"C:\\\\dir a\\\\_b\") \" \" image{\"indent\":0,\"src\":\"/y.png\",\"alt\":\"a\\\\*b [c]\",\"title\":\"\",\"width\":400} \" 文字\"))",
+   "reopenedMarkdown": "[C:\\dir a\\_b](/x) ![a\\*b [c]](/y.png) 文字",
+   "uncaught": []
+  },
+  "link-two-lines": {
+   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"一\\n二 **粗** `码`\",\"type\":\"icon\"}(\"一\\n二 **粗** `码`\") \" 后\"))",
+   "valid": false,
+   "shown": {
+    "text": "一 二 **粗** `码`\n 后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 1
+    }
+   },
+   "markdown": "[一\n二 **粗** `码`](https://a.test/) 后",
+   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"一\\n二 **粗** `码`\",\"type\":\"icon\"}(\"一\\n二 **粗** `码`\") \" 后\"))",
+   "reopenedMarkdown": "[一\n二 **粗** `码`](https://a.test/) 后",
+   "uncaught": []
+  },
+  "link-inner-brackets": {
+   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"a[0](1)\",\"type\":\"icon\"}(\"a[0](1)\")))",
+   "valid": false,
+   "shown": {
+    "text": "a[0](1)\n\n",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 1
+    }
+   },
+   "markdown": "[a[0](1)](https://a.test/)",
+   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"a[0](1)\",\"type\":\"icon\"}(\"a[0](1)\")))",
+   "reopenedMarkdown": "[a[0](1)](https://a.test/)",
+   "uncaught": []
+  },
+  "link-number-dot": {
+   "doc": "doc(paragraph{\"indent\":0}(\"[\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"介绍](https://a.test/)\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "[\n\n介绍](https://a.test/)\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 1,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "[\n\n1. 介绍](https://a.test/)\n\n",
+   "reopened": "doc(paragraph{\"indent\":0}(\"[\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"介绍](https://a.test/)\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "[\n\n1. 介绍](https://a.test/)\n\n",
+   "uncaught": []
+  },
+  "text-number-dot": {
+   "doc": "doc(paragraph{\"indent\":0}(\"第\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"步\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "第\n\n步\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 1,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "第\n\n1. 步\n\n",
+   "reopened": "doc(paragraph{\"indent\":0}(\"第\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"步\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "第\n\n1. 步\n\n",
    "uncaught": []
   },
   "ordered-math": {
@@ -1730,6 +1897,111 @@
    "reopenedMarkdown": "1. 五\n2. 六\n\n",
    "uncaught": []
   },
+  "bullet-ordered-3": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"甲\") orderedList{\"indent\":0,\"start\":3}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"三\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"四\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"乙\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "甲\n\n三\n\n四\n\n乙\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 4,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- 甲\n  1. 三\n  2. 四\n- 乙\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"甲\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"三\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"四\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"乙\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- 甲\n  1. 三\n  2. 四\n- 乙\n\n",
+   "uncaught": []
+  },
+  "task-ordered-3": {
+   "doc": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"甲\") orderedList{\"indent\":0,\"start\":3}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"三\"))))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "甲\n\n三\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- [ ] 甲\n  1. 三\n\n",
+   "reopened": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"甲\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"三\"))))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- [ ] 甲\n  1. 三\n\n",
+   "uncaught": []
+  },
+  "ordered-open-dollars": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"$$\") paragraph{\"indent\":0}(\"正文 \" \"粗\"[bold])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "$$\n\n正文 粗\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. $$\n  正文 **粗**\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"$$\") paragraph{\"indent\":0}(\"正文 \" \"粗\"[bold])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. $$\n  正文 **粗**\n2. b\n\n",
+   "uncaught": []
+  },
+  "ordered-one-space": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一\") paragraph{\"indent\":0}(\"文 \" \"粗\"[bold])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "一\n\n文 粗\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. 一\n  文 **粗**\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一\") paragraph{\"indent\":0}(\"文 \" \"粗\"[bold])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. 一\n  文 **粗**\n2. b\n\n",
+   "uncaught": []
+  },
+  "ordered-tab": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一\") paragraph{\"indent\":0}(\"文 \" \"粗\"[bold])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "一\n\n文 粗\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. 一\n  文 **粗**\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一\") paragraph{\"indent\":0}(\"文 \" \"粗\"[bold])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. 一\n  文 **粗**\n2. b\n\n",
+   "uncaught": []
+  },
   "ordered-hard-break": {
    "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一\") paragraph{\"indent\":0}(\"二\"))) paragraph{\"indent\":0})",
    "valid": true,
@@ -2088,7 +2360,6 @@
    "reopened": "doc(paragraph{\"indent\":0}(image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"图\",\"title\":\"\",\"width\":400}))",
    "reopenedMarkdown": "![图](/static-file/a.png)",
    "uncaught": [
-    "Uncaught RangeError: Applying a mismatched transaction",
     "Uncaught RangeError: Applying a mismatched transaction"
    ]
   },
@@ -2112,7 +2383,7 @@
    "reopened": "doc(paragraph{\"indent\":0}(image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"图\",\"title\":\"\",\"width\":400}))",
    "reopenedMarkdown": "![图](/static-file/a.png)",
    "uncaught": [
-    "Uncaught Error: Called contentMatchAt on a node with invalid content"
+    "Uncaught RangeError: Applying a mismatched transaction"
    ]
   },
   "image-paren": {
@@ -2134,9 +2405,7 @@
    "markdown": "![截图 [1]](/static-file/a (1).png)",
    "reopened": "doc(paragraph{\"indent\":0}(\"![截图 [1]](/static-file/a (1).png)\"))",
    "reopenedMarkdown": "![截图 [1]](/static-file/a (1).png)",
-   "uncaught": [
-    "Uncaught RangeError: Applying a mismatched transaction"
-   ]
+   "uncaught": []
   },
   "image-title": {
    "doc": "doc(paragraph{\"indent\":0}(image{\"indent\":0,\"src\":\"https://a.test/i (1).png\",\"alt\":\"图 [一] (二)\",\"title\":\"标\\\"题\",\"width\":400}))",
@@ -2160,10 +2429,10 @@
    "uncaught": []
   },
   "link-ftp": {
-   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"ftp://10.0.0.1/a.zip\",\"target\":\"_blank\",\"title\":\"内网文件\",\"type\":\"icon\"}))",
+   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"ftp://a.test/a.zip\",\"target\":\"_blank\",\"title\":\"文件\",\"type\":\"icon\"}))",
    "valid": true,
    "shown": {
-    "text": "添加“内网文件”链接\n\n",
+    "text": "添加“文件”链接\n\n",
     "tags": {
      "img": 1,
      "video": 0,
@@ -2175,9 +2444,9 @@
      "a": 0
     }
    },
-   "markdown": "[内网文件](ftp://10.0.0.1/a.zip)",
-   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"ftp://10.0.0.1/a.zip\",\"target\":\"_blank\",\"title\":\"内网文件\",\"type\":\"icon\"}(\"内网文件\")))",
-   "reopenedMarkdown": "[内网文件](ftp://10.0.0.1/a.zip)",
+   "markdown": "[文件](ftp://a.test/a.zip)",
+   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"ftp://a.test/a.zip\",\"target\":\"_blank\",\"title\":\"文件\",\"type\":\"icon\"}(\"文件\")))",
+   "reopenedMarkdown": "[文件](ftp://a.test/a.zip)",
    "uncaught": []
   },
   "link-query": {
@@ -2367,6 +2636,111 @@
    "markdown": "1. 五\n\n",
    "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"五\"))) paragraph{\"indent\":0})",
    "reopenedMarkdown": "1. 五\n\n",
+   "uncaught": []
+  },
+  "bullet-ordered-3": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"甲\") orderedList{\"indent\":0,\"start\":3}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"三\"))))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "甲\n\n三\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- 甲\n  1. 三\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"甲\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"三\"))))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- 甲\n  1. 三\n\n",
+   "uncaught": []
+  },
+  "link-angle": {
+   "doc": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"List<String>\",\"type\":\"icon\"} \" \" inlineLink{\"href\":\"/b\",\"target\":\"_blank\",\"title\":\"<id>\",\"type\":\"icon\"} \" 后\"))",
+   "valid": true,
+   "shown": {
+    "text": "List<String>\n \n<id>\n 后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 2
+    }
+   },
+   "markdown": "[List<String>](https://a.test/) [<id>](/b) 后",
+   "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"https://a.test/\",\"target\":\"_blank\",\"title\":\"List<String>\",\"type\":\"icon\"}(\"List<String>\") \" \" inlineLink{\"href\":\"/b\",\"target\":\"_blank\",\"title\":\"<id>\",\"type\":\"icon\"}(\"<id>\") \" 后\"))",
+   "reopenedMarkdown": "[List<String>](https://a.test/) [<id>](/b) 后",
+   "uncaught": []
+  },
+  "image-angle": {
+   "doc": "doc(paragraph{\"indent\":0}(\"见 \" image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"Map<K, V>\",\"title\":\"a < b & c \\\\d <b>\",\"width\":400} \" 文字\"))",
+   "valid": true,
+   "shown": {
+    "text": "见 \na < b & c \\d <b>\n 文字",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "见 ![Map<K, V>](/static-file/a.png \"a < b & c \\d <b>\") 文字",
+   "reopened": "doc(paragraph{\"indent\":0}(\"见 \" image{\"indent\":0,\"src\":\"/static-file/a.png\",\"alt\":\"Map<K, V>\",\"title\":\"a < b & c \\\\d <b>\",\"width\":400} \" 文字\"))",
+   "reopenedMarkdown": "见 ![Map<K, V>](/static-file/a.png \"a < b & c \\d <b>\") 文字",
+   "uncaught": []
+  },
+  "tooltip-lines": {
+   "doc": "doc(paragraph{\"indent\":0}(\"词\"[tooltip{\"tooltip\":\"一\\n\\n二 <b> [三](/x)\"}]))",
+   "valid": true,
+   "shown": {
+    "text": "词",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "<span data-tooltip=\"一\n\n二 <b> [三](/x)\">词</span>",
+   "reopened": "doc(paragraph{\"indent\":0}(\"<span data-tooltip=\\\"一\") paragraph{\"indent\":0}(\"二 \" paragraph{\"indent\":0} \" \" inlineLink{\"href\":\"/x\",\"target\":\"_blank\",\"title\":\"三\",\"type\":\"icon\"}(\"三\") \"\\\">词\" paragraph{\"indent\":0}))",
+   "reopenedMarkdown": "<span data-tooltip=\"一\n\n二  [三](/x)\">词",
+   "uncaught": []
+  },
+  "file-dollars": {
+   "doc": "doc(paragraph{\"indent\":0}(inlineAttachment{\"indent\":0,\"url\":\"/static-file/a.zip\",\"title\":\"a$$b.zip\",\"size\":\"0\",\"type\":\"icon\"}))",
+   "valid": true,
+   "shown": {
+    "text": "a$$b.zip\n\n",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "<a href=\"/static-file/a.zip\" target=\"_blank\" download=\"a$$b.zip\">a$$b.zip</a>",
+   "reopened": "doc(paragraph{\"indent\":0}(\"<a href=\\\"/static-file/a.zip\\\" target=\\\"_blank\\\" download=\\\"a\") blockMath{\"indent\":0,\"latex\":\"b.zip\\\">a\"} paragraph{\"indent\":0}(\"b.zip\" paragraph{\"indent\":0}))",
+   "reopenedMarkdown": "<a href=\"/static-file/a.zip\" target=\"_blank\" download=\"a\n\n$$\nb.zip\">a\n$$\n\nb.zip",
    "uncaught": []
   },
   "code-with-fence": {
@@ -2691,7 +3065,7 @@
   },
   "link-ftp": {
    "uncaught": [],
-   "text": "添加“内网文件”链接\n\n"
+   "text": "添加“文件”链接\n\n"
   },
   "link-query": {
    "uncaught": [],
@@ -2701,10 +3075,42 @@
    "uncaught": [],
    "text": "价格 5，见[6 套餐](https://a.test/)"
   },
+  "link-angle": {
+   "uncaught": [],
+   "text": "List<String>\n \n<id>\n \n<kbd>K</kbd>\n \na<b\n\n"
+  },
+  "link-angle-attrs": {
+   "uncaught": [],
+   "text": "<font color=\"red\">红</font>\n \n<img src=\"/b.png\" width=\"20\">\n\n"
+  },
+  "image-angle": {
+   "uncaught": [],
+   "text": "见 \na < b & c \\d <b>\n 文字"
+  },
+  "link-image-escapes": {
+   "uncaught": [],
+   "text": "C:\\dir a\\_b\n \n 文字"
+  },
+  "link-two-lines": {
+   "uncaught": [],
+   "text": "一 二 **粗** `码`\n 后"
+  },
+  "link-inner-brackets": {
+   "uncaught": [],
+   "text": "a[0](1)\n\n"
+  },
+  "link-number-dot": {
+   "uncaught": [],
+   "text": "[\n\n介绍](https://a.test/)\n\n\n"
+  },
+  "text-number-dot": {
+   "uncaught": [],
+   "text": "第\n\n步\n\n\n"
+  },
   "ordered-math": {
    "error": "Cannot set properties of undefined (setting 'src')",
    "uncaught": [],
-   "text": "价格 5，见[6 套餐](https://a.test/)"
+   "text": "第\n\n步\n\n\n"
   },
   "bullet-math": {
    "uncaught": [],
@@ -2840,6 +3246,26 @@
   "ordered-start-5": {
    "uncaught": [],
    "text": "五\n\n六\n\n\n"
+  },
+  "bullet-ordered-3": {
+   "uncaught": [],
+   "text": "甲\n\n三\n\n四\n\n乙\n\n\n"
+  },
+  "task-ordered-3": {
+   "uncaught": [],
+   "text": "甲\n\n三\n\n\n"
+  },
+  "ordered-open-dollars": {
+   "uncaught": [],
+   "text": "$$\n\n正文 粗\n\nb\n\n\n"
+  },
+  "ordered-one-space": {
+   "uncaught": [],
+   "text": "一\n\n文 粗\n\nb\n\n\n"
+  },
+  "ordered-tab": {
+   "uncaught": [],
+   "text": "一\n\n文 粗\n\nb\n\n\n"
   },
   "ordered-hard-break": {
    "uncaught": [],

@@ -11,6 +11,7 @@ import { FAIL_MARK, setDetail } from './source-fallback-stubs';
 
 type Result = {
   text: string;
+  source: string | null;
   error: string;
   pre: { protected: boolean; userSelect: string } | null;
   copyBlocked: boolean | null;
@@ -50,18 +51,42 @@ window.addEventListener('unhandledrejection', e =>
 const BROKEN_MD = '> 1. \nSECRET_TEXT <img src=x onerror="window.marker=1">';
 const BROKEN_HTML = `<p>${FAIL_MARK} SECRET_TEXT</p><img src=x onerror="window.marker=2">`;
 
+// an emoji in the text after a block in a list item, and an image paragraph
+const EMOJI_MD =
+  '- 一\n\n  ```js\n  a\n  ```\n  后文 😀 GOOD_TEXT\n\n![图](/a.png)\n';
+
 const CASES: {
   name: string;
   page: 'doc' | 'edit';
   content: string;
   type: 'md' | 'html';
+  /** the editor opens and fails after a change was made in it */
+  late?: boolean;
 }[] = [
   { name: 'doc-md', page: 'doc', content: BROKEN_MD, type: 'md' },
   { name: 'doc-html', page: 'doc', content: BROKEN_HTML, type: 'html' },
   { name: 'doc-ok', page: 'doc', content: '# 标题\n\nGOOD_TEXT', type: 'md' },
+  // displayed when the editor is created, but setting the same content again
+  // (as the page does) fails: the body stays as displayed
+  { name: 'doc-emoji', page: 'doc', content: EMOJI_MD, type: 'md' },
   { name: 'edit-md', page: 'edit', content: BROKEN_MD, type: 'md' },
   { name: 'edit-html', page: 'edit', content: BROKEN_HTML, type: 'html' },
   { name: 'edit-ok', page: 'edit', content: '<p>GOOD_TEXT</p>', type: 'html' },
+  {
+    name: 'edit-late',
+    page: 'edit',
+    content: '<p>GOOD_TEXT</p>',
+    type: 'html',
+    late: true,
+  },
+  // a new contribution has no stored text to show
+  {
+    name: 'edit-new-late',
+    page: 'edit',
+    content: '',
+    type: 'html',
+    late: true,
+  },
 ];
 
 const settle = async () => {
@@ -70,6 +95,29 @@ const settle = async () => {
     await new Promise(r => setTimeout(r, 50));
   }
 };
+
+/** Changes the document in the open editor, then makes the editor fail. */
+async function failLater(el: Element) {
+  const { editor } = el.querySelector('.ProseMirror') as HTMLElement & {
+    editor: { commands: { insertContent: (value: string) => boolean } };
+  };
+  // well after the first display
+  await new Promise(r => setTimeout(r, 1000));
+  editor.commands.insertContent('LATE_EDIT');
+  await settle();
+  // displaying a link loads its icon
+  const Image = window.Image;
+  window.Image = function () {
+    throw new Error('TECHNICAL_DETAIL late failure');
+  } as unknown as typeof window.Image;
+  try {
+    editor.commands.insertContent('<a href="https://a.test/">x</a>');
+  } catch {
+    // the failure is in the editor's own update
+  }
+  await settle();
+  window.Image = Image;
+}
 
 /** Selects the text of the element and reports whether copying it was stopped. */
 function copyBlocked(el: Element) {
@@ -123,9 +171,11 @@ const app = document.body.appendChild(document.createElement('div'));
         </>,
       );
       await settle();
+      if (c.late) await failLater(el);
       const pre = el.querySelector('pre');
       out[c.name] = {
         text: el.textContent || '',
+        source: pre && pre.textContent,
         error,
         pre: pre && {
           protected: pre.hasAttribute('data-copy-protected'),

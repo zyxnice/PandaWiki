@@ -1,9 +1,11 @@
 // Run: pnpm test (needs Chrome or Chromium; CHROME_BIN picks one).
 // Random mixes of lists, quotes, tables, code, formulas, alerts and HTML never
 // make the editor's Markdown parser throw (web/patches/@tiptap__markdown@3.14.0.patch).
-// Markdown export (web/patches/@ctzhian__tiptap@3.0.4.patch) escapes tooltips
-// and link texts that would read back as tags or other links, and exports
-// block links as links. Ordinary documents are compared with origin/main in
+// Markdown export (web/patches/@ctzhian__tiptap@3.0.4.patch) escapes tooltips,
+// file names, link and image texts and addresses that would read back as tags
+// or other links, reads them back as they were, and exports block links as
+// links; the downloaded file, with the site's addresses completed, too.
+// Ordinary documents are compared with origin/main in
 // tests/markdown-compat.test.mjs. Runs tests/pages/markdown-editor.tsx in a
 // real browser.
 import assert from 'node:assert/strict';
@@ -38,16 +40,27 @@ test(
       assert.ok(!f.root, 'the error stays in the fallback');
     }
 
-    const { opened, markdown, reopened, again } = r.export;
-    // exported and read back: the same tooltips, images and addresses; link
-    // and image texts that had to be escaped read back as their escaped
-    // source (as a link text read from Markdown always does), and export the
-    // same again; block links come back as links
-    assert.equal(opened.tooltips.length, 3);
+    // nothing in the export of random texts and addresses runs, neither as
+    // the editor gives it nor in the downloaded file
+    assert.deepEqual(r.hostile.slice(0, 3), []);
+
+    const { opened, markdown, reopened, again, file, fileReopened } = r.export;
+    // exported and read back: the same tooltips, file names, links and
+    // images, and the same export again. Only line breaks in a link or image
+    // text that would end the paragraph are one space.
+    const fold = list =>
+      list.map(item =>
+        Object.fromEntries(
+          Object.entries(item).map(([k, v]) => [
+            k,
+            v.replace(/\s*\n\s*/g, ' '),
+          ]),
+        ),
+      );
+    assert.equal(opened.tooltips.length, 5);
     assert.deepEqual(reopened.tooltips, opened.tooltips);
-    const unescape = s => s.replace(/\\([!-/:-@[-`{-~])/g, '$1');
-    const links = ls =>
-      ls.map(({ title, href }) => ({ title: unescape(title), href }));
+    assert.equal(opened.files.length, 2);
+    assert.deepEqual(reopened.files, opened.files);
     // the links the editor keeps (the script address is not one) and that
     // may be exported as links (the others are kept as text, below)
     const AS_TEXT = [
@@ -59,7 +72,9 @@ test(
       '块脚本',
       '块实体',
     ];
-    const exported = opened.links.filter(l => !AS_TEXT.includes(l.title));
+    const exported = opened.links
+      .filter(l => !AS_TEXT.includes(l.title))
+      .map(({ title, href }) => ({ title, href }));
     assert.deepEqual(
       exported.map(l => l.title),
       [
@@ -69,41 +84,53 @@ test(
         '<img src=x onerror="window.__marker=3">',
         '[点我](javascript:window.__marker=6)',
         '结束链接',
+        'List<String>',
+        '<id> 和 <kbd>K</kbd>，a<b',
+        '两行\n\n<img src=x onerror="window.__marker=17">',
+        '像标签的地址\n\n- 二',
         '块链接 BLOCK',
       ],
     );
     assert.deepEqual(
-      links(reopened.links),
-      links(exported).map(l => ({ ...l })),
+      reopened.links.map(({ title, href }) => ({ title, href })),
+      fold(exported),
     );
-    assert.equal(opened.images.length, 3);
-    assert.deepEqual(
-      reopened.images.map(i => ({ ...i, alt: unescape(i.alt) })),
-      opened.images,
-    );
-    // an ordinary image reads back exactly
-    assert.deepEqual(reopened.images[0], opened.images[0]);
-    assert.ok(markdown.includes('[块链接 BLOCK](https://example.com/block)'));
-    assert.ok(markdown.includes('[站内链接](/node/abc?x=1)'), markdown);
+    assert.equal(opened.images.length, 5);
+    assert.deepEqual(reopened.images, fold(opened.images));
+    assert.equal(again, markdown);
+    // nothing escaped that does not need it: as main writes it
+    for (const text of [
+      '[站内链接](/node/abc?x=1)',
+      '[List<String>](/node/abc)',
+      '[<id> 和 <kbd>K</kbd>，a<b](https://a.test/)',
+      '[块链接 BLOCK](https://example.com/block)',
+    ])
+      assert.ok(markdown.includes(text), `${text}: ${markdown}`);
     // (the script address was not a link in the editor: just its text)
     for (const text of AS_TEXT.slice(1))
       assert.ok(markdown.includes(`${text} (`), `${text}: ${markdown}`);
-    // the export, and the export of what it reads back as: every link or
-    // image address, read the way other tools read it, is a web address; no
-    // tag or attribute from a tooltip, a link or an image (the only raw HTML
-    // is the tooltip's own <span data-tooltip="...">)
-    for (const [md, dests] of [
-      [markdown, r.export.destinations],
-      [again, r.export.againDestinations],
-    ]) {
-      assert.equal(dests.length, 10, md);
-      for (const dest of dests)
-        assert.match(dest, /^(https?:\/\/|\/node\/)/, md);
-      const html = md
-        .replace(/<span data-tooltip="[^"<>]*">/g, '')
-        .replace(/<\/span>/g, '')
-        .replace(/\]\(<(?:\\.|[^\\<>\n])*>/g, '](');
-      assert.doesNotMatch(html, /(?<!\\)</, md);
+
+    // the downloaded file: the same, with the site's addresses completed
+    const complete = (list, key) =>
+      list.map(item => ({
+        ...item,
+        [key]: item[key].startsWith('/')
+          ? new URL(item[key], r.export.origin).href
+          : item[key],
+      }));
+    assert.deepEqual(fileReopened.links, complete(reopened.links, 'href'));
+    assert.deepEqual(fileReopened.images, complete(reopened.images, 'src'));
+    assert.deepEqual(fileReopened.tooltips, opened.tooltips);
+    assert.deepEqual(fileReopened.files, opened.files);
+
+    // shown by another tool: these links, files and images, all with web
+    // addresses, and nothing that runs
+    for (const shown of [r.export.rendered, r.export.fileRendered]) {
+      assert.deepEqual(shown.unsafe, [], markdown);
+      assert.equal(shown.links.length, exported.length + opened.files.length);
+      assert.equal(shown.images.length, opened.images.length);
+      for (const address of [...shown.links, ...shown.images])
+        assert.match(address, /^https?:\/\//, markdown);
     }
     assert.equal(r.marker, 0);
   },

@@ -31,8 +31,8 @@ const Doc = ({
     return node?.meta?.content_type === 'md';
   }, [node?.meta?.content_type]);
   const baseUrl = useBasePath();
-  // 正文解析失败（在 requestAnimationFrame 里，不会被错误边界捕获）：在渲染中
-  // 抛出，交给外层 SourceFallback 按纯文本显示原文
+  // 正文没能显示（在 requestAnimationFrame 里出错，不会被错误边界捕获）：在渲染
+  // 中抛出，交给外层 SourceFallback 按纯文本显示原文
   const [renderError, setRenderError] = useState<unknown>(null);
   const editorRef = useTiptap({
     content: node?.content || '',
@@ -67,7 +67,10 @@ const Doc = ({
           isMarkdown ? 'markdown' : 'html',
         );
       } catch (err) {
-        setRenderError(err);
+        // 编辑器创建时已经用这份内容显示过，再设置一次出错时（列表里的表情等）
+        // 正文仍在，保持不变
+        if (node?.content && editorRef.editor.isEmpty) setRenderError(err);
+        else console.error('content could not be set again', err);
       }
     });
   }, [editorRef.editor, isMarkdown, node]);

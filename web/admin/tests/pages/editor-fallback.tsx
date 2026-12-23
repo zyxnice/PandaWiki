@@ -42,6 +42,13 @@ docs.good = {
   content: '<p>GOOD_TEXT</p>',
   meta: { content_type: 'html' },
 };
+// opens, but displaying it for the first time fails (failingImage)
+docs.view = {
+  id: 'view',
+  name: '显示不出来的文档',
+  content: '<p>VIEW_TEXT <a href="https://a.test/">x</a></p>',
+  meta: { content_type: 'html' },
+};
 docs.other = {
   id: 'other',
   name: '另一篇',
@@ -108,6 +115,17 @@ async function everyTrigger(el: Element, switchTo?: string) {
     await sleep(1500);
   }
   return { confirmClose: unload.defaultPrevented };
+}
+
+/** Displaying a link (its icon) fails until the returned function is called. */
+function failingImage() {
+  const Image = window.Image;
+  window.Image = function () {
+    throw new Error('TECHNICAL_DETAIL late failure');
+  } as unknown as typeof window.Image;
+  return () => {
+    window.Image = Image;
+  };
 }
 
 const view = (el: Element) => ({
@@ -206,6 +224,24 @@ async function open(id: string) {
       close();
     }
 
+    // the editor fails while it is first displayed: it never opened for the
+    // user, and nothing is saved
+    {
+      const before = saves().length;
+      const restore = failingImage();
+      const { el, state, close } = await open('view');
+      const shown = view(el);
+      restore();
+      const { confirmClose } = await everyTrigger(el);
+      out.view = {
+        shown,
+        confirmClose,
+        saves: saves().slice(before),
+        error: state.error,
+      };
+      close();
+    }
+
     // the editor fails after it opened: the change made is saved as on
     // leaving, and the page says so
     {
@@ -214,17 +250,14 @@ async function open(id: string) {
       const ed = editor(el)!;
       await sleep(500);
       ed.commands.insertContent(' LATE_EDIT');
-      const Image = window.Image;
-      window.Image = function () {
-        throw new Error('TECHNICAL_DETAIL late failure');
-      } as unknown as typeof window.Image;
+      const restore = failingImage();
       try {
         ed.commands.insertContent('<a href="https://a.test/">x</a>');
       } catch {
         // the failure is in the editor's own update
       }
       await sleep(1500);
-      window.Image = Image;
+      restore();
       out.late = {
         shown: view(el),
         saves: saves().slice(before),

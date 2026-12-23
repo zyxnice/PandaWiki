@@ -2,9 +2,10 @@
 // Chromium; CHROME_BIN picks one).
 // A document the editor cannot read neither empties the document page nor
 // the contribution editor: both show a notice and the source as plain text,
-// which nothing in it can run from. On the document page the source is
-// treated like the body, under the knowledge base's copy setting. Runs
-// tests/pages/source-fallback.tsx in a real browser.
+// which nothing in it can run from and which is under the knowledge base's
+// copy setting like the body. A body that was displayed stays displayed, and
+// the contribution editor failing after it opened says the change is lost.
+// Runs tests/pages/source-fallback.tsx in a real browser.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bundlePage } from './browser-page.mjs';
@@ -34,6 +35,9 @@ const STUBS = {
 
 const DOC_NOTICE = '这篇文档含有无法按格式显示的内容，下面按纯文本显示原文';
 const EDIT_NOTICE = '这篇文档含有编辑器无法识别的内容，暂时不能在这里编辑';
+const LATER_NOTICE =
+  '编辑器出错，已停止编辑。刚才的修改没有提交，也没有保存，刷新页面后可以重新编辑';
+const STORED_NOTICE = '下面是打开时的原文，不含刚才的修改';
 
 test(
   'document page and contribution editor: unreadable documents show as text',
@@ -50,7 +54,7 @@ test(
       assert.equal(r.error, '', `${name}: the page was emptied`);
     }
     // ordinary documents open as usual
-    for (const name of ['doc-ok', 'edit-ok']) {
+    for (const name of ['doc-ok', 'doc-emoji', 'edit-ok']) {
       const r = results[name];
       assert.ok(r.editor, `${name}: opens in the editor`);
       assert.ok(r.text.includes('GOOD_TEXT'), name);
@@ -70,9 +74,26 @@ test(
       // the editor page with its save entry is gone
       assert.ok(!r.wrapShown, `${name}: editor page not shown`);
     }
-    // the source on the document page is under the copy setting (disabled
-    // here): it cannot be selected and copying it is stopped
-    for (const name of ['doc-md', 'doc-html']) {
+    // failing after it opened: the change is lost, which the page says
+    for (const name of ['edit-late', 'edit-new-late']) {
+      const r = results[name];
+      assert.ok(r.text.includes(LATER_NOTICE), `${name}: ${r.text}`);
+      assert.ok(!r.text.includes(EDIT_NOTICE), name);
+      assert.ok(!r.editor && !r.wrapShown, `${name}: no editor left`);
+    }
+    assert.equal(results['edit-late'].source, '<p>GOOD_TEXT</p>');
+    assert.ok(results['edit-late'].text.includes(STORED_NOTICE));
+    assert.equal(results['edit-new-late'].source, '');
+    assert.ok(!results['edit-new-late'].text.includes(STORED_NOTICE));
+    // the source is under the copy setting (disabled here), like the body:
+    // it cannot be selected and copying it is stopped
+    for (const name of [
+      'doc-md',
+      'doc-html',
+      'edit-md',
+      'edit-html',
+      'edit-late',
+    ]) {
       const { pre, copyBlocked } = results[name];
       assert.equal(pre.protected, true, name);
       assert.equal(pre.userSelect, 'none', name);

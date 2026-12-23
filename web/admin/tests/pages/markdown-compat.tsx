@@ -111,9 +111,21 @@ export const MD_SAMPLES: Record<string, string> = {
   'link-badge': '[![b](https://a.test/b.svg)](https://a.test/)\n',
   'link-code': '[`code`](https://a.test/)\n',
   'link-escaped': '[a\\*b \\[c\\]](https://a.test/)\n',
-  'link-ftp': '[内网文件](ftp://10.0.0.1/a.zip)\n',
+  'link-ftp': '[文件](ftp://a.test/a.zip)\n',
   'link-query': '[查询](https://a.test/s?a=1&b=2#c)\n',
   'dollar-link': '价格 $5，见 [$6 套餐](https://a.test/)\n',
+  // < > in link and image texts that are no tags, or tags that do nothing
+  'link-angle':
+    '[List<String>](https://a.test/) [<id>](/b) [<kbd>K</kbd>](/c) [a<b](/d)\n',
+  'link-angle-attrs':
+    '[<font color="red">红</font>](/a) [<img src="/b.png" width="20">](/b)\n',
+  'image-angle':
+    '见 ![Map<K, V>](/static-file/a.png "a < b & c \\d <b>") 文字\n',
+  'link-image-escapes': '[C:\\dir a\\_b](/x) ![a\\*b \\[c\\]](/y.png) 文字\n',
+  'link-two-lines': '[一\n二 **粗** `码`](https://a.test/) 后\n',
+  'link-inner-brackets': '[a[0](1)](https://a.test/)\n',
+  'link-number-dot': '[1. 介绍](https://a.test/)\n',
+  'text-number-dot': '第1. 步\n',
   // a list item that starts with a block
   'ordered-math': '1. $$\n   x^2\n   $$\n',
   'bullet-math': '- $$\n  x^2\n  $$\n',
@@ -157,6 +169,13 @@ export const MD_SAMPLES: Record<string, string> = {
   'ordered-task-first': '1. - [ ] 甲\n2. b\n',
   'ordered-hr-first': '1. ---\n2. b\n',
   'ordered-start-5': '5. 五\n6. 六\n',
+  // a numbered list that goes on after a bullet's text
+  'bullet-ordered-3': '- 甲\n\n  3. 三\n  4. 四\n- 乙\n',
+  'task-ordered-3': '- [ ] 甲\n\n  3. 三\n',
+  'ordered-open-dollars': '1. $$\n   正文 **粗**\n2. b\n',
+  // continuation lines indented by one space or a tab
+  'ordered-one-space': '1. 一\n 后文 **粗**\n2. b\n',
+  'ordered-tab': '1. 一\n\t后文 **粗**\n2. b\n',
   'ordered-hard-break': '1. 一  \n   二\n',
   'list-quote-para': '- > 引\n  后\n',
   'code-with-fence': '````md\n```\nx\n```\n````\n\n后文\n',
@@ -230,7 +249,7 @@ export const HTML_SAMPLES: Record<string, string> = {
   'image-paren': '<p><img src="/static-file/a (1).png" alt="截图 [1]"></p>',
   'image-title':
     '<p><img src="https://a.test/i (1).png" alt="图 [一] (二)" title=\'标"题\'></p>',
-  'link-ftp': '<p><a href="ftp://10.0.0.1/a.zip">内网文件</a></p>',
+  'link-ftp': '<p><a href="ftp://a.test/a.zip">文件</a></p>',
   'link-query': '<p><a href="https://a.test/s?a=1&amp;b=2#c">查询</a></p>',
   'link-ftp-hash': '<p><a href="ftp://a/b"># 注意</a></p>',
   'link-bold': '<p><a href="https://a.test/"><strong>粗</strong> 体</a></p>',
@@ -241,6 +260,16 @@ export const HTML_SAMPLES: Record<string, string> = {
   'nested-empty-first':
     '<ol><li><p></p><ol><li><p>甲</p></li><li><p>乙</p></li></ol></li><li><p>b</p></li></ol>',
   'ordered-start-5': '<ol start="5"><li><p>五</p></li></ol>',
+  'bullet-ordered-3':
+    '<ul><li><p>甲</p><ol start="3"><li><p>三</p></li></ol></li></ul>',
+  'link-angle':
+    '<p><a href="https://a.test/">List&lt;String&gt;</a> <a href="/b">&lt;id&gt;</a> 后</p>',
+  'image-angle':
+    '<p>见 <img src="/static-file/a.png" alt="Map&lt;K, V&gt;" title="a &lt; b &amp; c \\d &lt;b&gt;"> 文字</p>',
+  'tooltip-lines':
+    '<p><span data-tooltip="一&#10;&#10;二 &lt;b&gt; [三](/x)">词</span></p>',
+  'file-dollars':
+    '<p><a href="/static-file/a.zip" download="a$$b.zip">a$$b.zip</a></p>',
   'code-with-fence': '<pre><code>```\nx\n```</code></pre><p>后文</p>',
   'ordered-br': '<ol><li><p>一<br>二</p></li></ol>',
   'list-quote-para':

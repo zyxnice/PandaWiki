@@ -435,10 +435,27 @@ index af739e5a7ec10637d5a65b84565f563a4ac4eb2c..3071e300c5b371f0f785990f02c597bf
 -export declare const getExtensions: ({ limit, exclude, extensions: extensionsProps, editable, mentionItems, baseUrl, onMentionFilter, onUpload, onUploadImgUrl, onError, onTocUpdate, onAiWritingGetSuggestion, onValidateUrl, placeholder, mermaidOptions, youtubeOptions, tableOfContentsOptions, structuredDiffOptions, }: GetExtensionsProps) => any;
 +export declare const getExtensions: ({ limit, exclude, extensions: extensionsProps, editable, mentionItems, baseUrl, onMentionFilter, onUpload, onUploadImgUrl, onError, onTocUpdate, onAiWritingGetSuggestion, onValidateUrl, placeholder, mermaidOptions, youtubeOptions, tableOfContentsOptions, structuredDiffOptions, }: GetExtensionsProps) => any[];
 diff --git a/dist/extension/index.js b/dist/extension/index.js
-index c48363986f0c06ae646bd24e46fba882a42831d7..3d6515bcf974adbb33ea0fad396ea3c69bab1cb8 100644
+index c48363986f0c06ae646bd24e46fba882a42831d7..3ff5cf47b63060b592f3186df51ea0b4c6a2d403 100644
 --- a/dist/extension/index.js
 +++ b/dist/extension/index.js
-@@ -188,5 +188,17 @@ export var getExtensions = function getExtensions(_ref) {
+@@ -14,6 +14,7 @@ import StarterKit from '@tiptap/starter-kit';
+ import { PLACEHOLDER } from "../contants/placeholder";
+ import { AiWritingExtension, ImeComposition, SlashCommands, StructuredDiffExtension } from "./extension";
+ import { CodeExtension } from "./mark/Code";
++import MarkdownEscape from "./mark/MarkdownEscape";
+ import Tooltip from "./mark/Tooltip";
+ import { AlertExtension, AudioExtension, BlockAttachmentExtension, BlockLinkExtension, CodeBlockLowlightExtension, CustomBlockMathExtension, CustomHorizontalRule, CustomInlineMathExtension, CustomSubscript, CustomSuperscript, DetailsContentExtension, DetailsExtension, DetailsSummaryExtension, EmojiExtension, ExcalidrawExtension, FileHandlerExtension, FlipGridColumnExtension, FlipGridExtension, FlowExtension, IframeExtension, ImageExtension, Indent, InlineAttachmentExtension, InlineLinkExtension, InlineUploadProgressExtension, ListExtension, MentionExtension, TableExtension, TableOfContents, UploadProgressExtension, VerticalAlign, VideoExtension, YamlFormat, YoutubeExtension } from "./node";
+ export var getExtensions = function getExtensions(_ref) {
+@@ -51,7 +52,7 @@ export var getExtensions = function getExtensions(_ref) {
+       color: 'var(--mui-palette-primary-main)',
+       width: 2
+     }
+-  }), YamlFormat, TextStyleKit, CodeExtension, Tooltip, ListExtension, EmojiExtension, AlertExtension, CustomSubscript, DetailsExtension, CustomSuperscript, FlipGridExtension, DetailsContentExtension, DetailsSummaryExtension, CodeBlockLowlightExtension, InlineUploadProgressExtension, CustomHorizontalRule, FlipGridColumnExtension].concat(_toConsumableArray(TableExtension({
++  }), YamlFormat, TextStyleKit, CodeExtension, MarkdownEscape, Tooltip, ListExtension, EmojiExtension, AlertExtension, CustomSubscript, DetailsExtension, CustomSuperscript, FlipGridExtension, DetailsContentExtension, DetailsSummaryExtension, CodeBlockLowlightExtension, InlineUploadProgressExtension, CustomHorizontalRule, FlipGridColumnExtension].concat(_toConsumableArray(TableExtension({
+     editable: editable
+   })), [FlowExtension({
+     mermaidOptions: mermaidOptions
+@@ -188,5 +189,17 @@ export var getExtensions = function getExtensions(_ref) {
    if (extensionsProps && extensionsProps.length > 0) {
      defaultExtensions.push.apply(defaultExtensions, _toConsumableArray(extensionsProps));
    }
@@ -458,6 +475,31 @@ index c48363986f0c06ae646bd24e46fba882a42831d7..3d6515bcf974adbb33ea0fad396ea3c6
 +  return deduplicatedExtensions;
  };
 \ No newline at end of file
+diff --git a/dist/extension/mark/MarkdownEscape.js b/dist/extension/mark/MarkdownEscape.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..799e7788978cc4b7906d0f48d71a1b64847e999b
+--- /dev/null
++++ b/dist/extension/mark/MarkdownEscape.js
+@@ -0,0 +1,19 @@
++import { Mark } from '@tiptap/core';
++
++/**
++ * Markdown 里用反斜杠转义的字符（\*、\[、\<）：显示成这个字符，用这个标记记住它是转义来的，导出 Markdown 时再写上反斜杠
++ * （见 @tiptap/markdown 补丁），原文不变，读回也不会变成链接、标签或标题（PandaWiki 补丁）。
++ * 只在读 Markdown 时产生，不从 HTML 解析：存成 HTML 再打开就是普通文字。
++ */
++export var MarkdownEscape = Mark.create({
++  name: 'markdownEscape',
++  inclusive: false,
++  markdownTokenName: 'escape',
++  parseMarkdown: function parseMarkdown(token, helpers) {
++    return helpers.applyMark('markdownEscape', [helpers.createTextNode(token.text || '')]);
++  },
++  renderHTML: function renderHTML() {
++    return ['span', 0];
++  }
++});
++export default MarkdownEscape;
 diff --git a/dist/extension/mark/Tooltip.js b/dist/extension/mark/Tooltip.js
 index b5a3b910cc5dac89e71f2df059a0e06dcfcf3cf4..9aa2a9bea7bd945fa6bade0a7924e5f14d4bdb8a 100644
 --- a/dist/extension/mark/Tooltip.js
@@ -628,25 +670,32 @@ index d879af221211095f1d67df6dcb4e67d1a12bca59..61b2b2058b6d97aa98137ee41beb9ef1
      addCommands: function addCommands() {
        var _this = this;
 diff --git a/dist/extension/node/Image.js b/dist/extension/node/Image.js
-index 0a2f06131c1efcb6da3175fdd4f32b5d0aabc82b..bbbfafce39542c5991ff0ed28d5fe688dc604e2f 100644
+index 0a2f06131c1efcb6da3175fdd4f32b5d0aabc82b..45dc7f0117492bf29f2e611d5c9e087cbfb7d26b 100644
 --- a/dist/extension/node/Image.js
 +++ b/dist/extension/node/Image.js
 @@ -19,6 +19,7 @@ import { generateJSON } from "@tiptap/html";
  import { Plugin, PluginKey } from "@tiptap/pm/state";
  import { ReactNodeViewRenderer } from "@tiptap/react";
  import ImageViewWrapper, { getImageDimensionsFromFile } from "../component/Image";
-+import { markdownImage } from "../../util/safeUrl";
++import { markdownImage, readMarkdownLabel } from "../../util/safeUrl";
  function downloadImageAsFile(_x, _x2) {
    return _downloadImageAsFile.apply(this, arguments);
  }
-@@ -158,6 +159,11 @@ function appendExtraImagesToDoc(doc, imageFiles, startIndex, tempIds) {
+@@ -158,6 +159,18 @@ function appendExtraImagesToDoc(doc, imageFiles, startIndex, tempIds) {
  }
  var customImage = function customImage(props) {
    return Image.extend({
-+    // 导出 Markdown 时转义说明、地址和标题（PandaWiki 补丁），见 util/safeUrl 的 markdownImage
-+    renderMarkdown: function renderMarkdown(node) {
++    // 导出 Markdown 时转义说明、地址和标题，读回时还原说明（PandaWiki 补丁），见 util/safeUrl
++    parseMarkdown: function parseMarkdown(token, helpers) {
++      return helpers.createNode('image', {
++        src: token.href,
++        title: token.title,
++        alt: readMarkdownLabel(token)
++      });
++    },
++    renderMarkdown: function renderMarkdown(node, _helpers, context) {
 +      var attrs = node.attrs || {};
-+      return markdownImage(attrs.alt, attrs.src, attrs.title);
++      return markdownImage(attrs.alt, attrs.src, attrs.title, context);
 +    },
      addAttributes: function addAttributes() {
        var _this$parent;
@@ -672,14 +721,14 @@ index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf
            return true;
          }
 diff --git a/dist/extension/node/Link/index.js b/dist/extension/node/Link/index.js
-index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..5fcb080f59dc389c3e262ea8e20124e9f50ba429 100644
+index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c655e8673fb 100644
 --- a/dist/extension/node/Link/index.js
 +++ b/dist/extension/node/Link/index.js
 @@ -14,6 +14,7 @@ import { autolink } from "./helpers/autolink";
  import { clickHandler } from "./helpers/clickHandler";
  import { pasteHandler } from "./helpers/pasteHandler";
  import { UNICODE_WHITESPACE_REGEX_GLOBAL } from "./helpers/whitespace";
-+import { isSafeLinkUrl, markdownLink } from "../../../util/safeUrl";
++import { isSafeLinkUrl, markdownLink, readMarkdownLabel } from "../../../util/safeUrl";
  
  // export const pasteRegex =
  //   /https?:\/\/(?:www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z]{2,}\b(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)/gi
@@ -692,12 +741,26 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..5fcb080f59dc389c3e262ea8e20124e9
                  var downloadLink = document.createElement('a');
                  downloadLink.href = href;
                  downloadLink.download = downloadAttr === '' ? href.split('/').pop() || 'download' : downloadAttr;
-@@ -393,7 +396,7 @@ export var InlineLinkExtension = Node.create({
+@@ -381,7 +384,7 @@ export var InlineLinkExtension = Node.create({
+   },
+   markdownTokenName: 'link',
+   parseMarkdown: function parseMarkdown(token, helpers) {
+-    var text = token.text || '';
++    var text = readMarkdownLabel(token);
+     return helpers.createNode('inlineLink', {
+       href: token.href || '',
+       title: text,
+@@ -389,11 +392,11 @@ export var InlineLinkExtension = Node.create({
+       target: '_blank'
+     }, text ? [helpers.createTextNode(text)] : []);
+   },
+-  renderMarkdown: function renderMarkdown(node) {
++  renderMarkdown: function renderMarkdown(node, _helpers, context) {
      var _node$attrs, _node$attrs2, _node$attrs3;
      var href = ((_node$attrs = node.attrs) === null || _node$attrs === void 0 ? void 0 : _node$attrs.href) || '';
      var text = ((_node$attrs2 = node.attrs) === null || _node$attrs2 === void 0 ? void 0 : _node$attrs2.title) || ((_node$attrs3 = node.attrs) === null || _node$attrs3 === void 0 ? void 0 : _node$attrs3.href) || '';
 -    return "[".concat(text, "](").concat(href, ")");
-+    return markdownLink(text, href);
++    return markdownLink(text, href, context);
    },
    addNodeView: function addNodeView() {
      return ReactNodeViewRenderer(LinkViewWrapper);
@@ -844,23 +907,32 @@ index 4a8612aceaf935e644a8ee1fc9c897ffdb48bd6d..50fcc2567332c2861c4e18ff41a7fd2a
      getStaticRenderToHTMLStringByJSON: (json: JSONContent) => string;
 diff --git a/dist/util/safeUrl.d.ts b/dist/util/safeUrl.d.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d2acd95ece068159db145c705111e3a515efd5e0
+index 0000000000000000000000000000000000000000..15220c736b02ac7871ae50bfe2c00c39e6d52bdc
 --- /dev/null
 +++ b/dist/util/safeUrl.d.ts
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,16 @@
 +export declare const isSafeFrameUrl: (value: unknown) => boolean;
 +export declare const isSafeLinkUrl: (value: unknown) => boolean;
 +export declare const escapeHtml: (value: unknown) => string;
 +export declare const unescapeHtml: (value: unknown) => string;
-+export declare const markdownLink: (text: unknown, href: unknown) => string;
-+export declare const markdownImage: (alt: unknown, src: unknown, title?: unknown) => string;
++export declare const readMarkdownLabel: (token: {
++    raw?: string;
++    text?: string;
++}) => string;
++export declare const markdownDestination: (href: unknown) => string;
++export declare const markdownLink: (text: unknown, href: unknown, context?: {
++    parentType?: string;
++}) => string;
++export declare const markdownImage: (alt: unknown, src: unknown, title?: unknown, context?: {
++    parentType?: string;
++}) => string;
 +export declare const withSafeUrlAttr: <T extends Record<string, any>>(attrs: T, key: keyof T & string, isSafe: (value: unknown) => boolean) => T;
 diff --git a/dist/util/safeUrl.js b/dist/util/safeUrl.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..61cb44883252daec5005b1d8039a7072520bcbeb
+index 0000000000000000000000000000000000000000..b66f701ef4f3d69453ce669e4871332b9a7c66d5
 --- /dev/null
 +++ b/dist/util/safeUrl.js
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,215 @@
 +// 渲染层的地址白名单（PandaWiki 补丁）。
 +// 文档内容可能来自编辑器以外的写入（导入、采集、接口、直接改库），
 +// 显示时不能信任库里的地址：内嵌页面和附件只用 http/https，链接另外允许 mailto/tel。
@@ -887,20 +959,25 @@ index 0000000000000000000000000000000000000000..61cb44883252daec5005b1d8039a7072
 +};
 +
 +/**
-+ * 拼接 HTML（导出 Markdown）时转义属性值和文本，地址或标题里的引号、尖括号不会改变标签结构。
++ * 拼接 HTML（导出 Markdown）时转义属性值和文本，地址或标题里的引号、尖括号不会改变标签结构；换行、]( 和 $$ 也写成实体：
++ * 空行和 $$ 会打断标签，后面的内容就按 Markdown 读，标签之间的文字也按 Markdown 读，[文字](地址) 会变成链接。
 + */
 +export var escapeHtml = function escapeHtml(value) {
-+  return String(value === null || value === undefined ? '' : value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
++  return String(value === null || value === undefined ? '' : value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '&#10;').replace(/\r/g, '&#13;').replace(/\](?=[([])/g, '&#93;').replace(/\$\$/g, '&#36;&#36;');
 +};
 +
 +/**
 + * 导出 Markdown 时还原 escapeHtml 转义过的属性值（读回导出的文件时用），也认 &#39;。
 + */
 +export var unescapeHtml = function unescapeHtml(value) {
-+  return String(value === null || value === undefined ? '' : value).replace(/&(quot|#39|lt|gt|amp);/g, function (_, name) {
++  return String(value === null || value === undefined ? '' : value).replace(/&(quot|#39|#10|#13|#36|#93|lt|gt|amp);/g, function (_, name) {
 +    return {
 +      quot: '"',
 +      '#39': "'",
++      '#10': '\n',
++      '#13': '\r',
++      '#36': '$',
++      '#93': ']',
 +      lt: '<',
 +      gt: '>',
 +      amp: '&'
@@ -916,41 +993,45 @@ index 0000000000000000000000000000000000000000..61cb44883252daec5005b1d8039a7072
 +  }).replace(/^(\s*)([-+=])/, '$1\\$2').replace(/^(\s*\d+)([.)])/, '$1\\$2');
 +};
 +
-+// 链接文字能否原样导出：放进 [] 后读回仍是这一个链接，且里面没有 HTML 标签或别的链接。Markdown 文档读进来
++// 说明、标题里的换行：空行会结束段落，下一行以列表、标题、引用、代码块等标记开头也会，图片或链接就断开了，收成一个
++// 空格；其余换行读回不变，保持原样
++var foldLines = function foldLines(value) {
++  return String(value).replace(/\r\n?/g, '\n').replace(/\s*\n\s*\n\s*|[^\S\n]*\n[^\S\n]*(?=[>|<]|:::|`{3}|~{3}|(?:#{1,6}|[-+*]|\d+[.)]|=+)(?:\s|$)|(?:[-*_][^\S\n]*){3})/g, ' ');
++};
++
++// 标题块只有一行，里面的换行都收成空格（context 是导出时传进来的上级节点信息）
++var fitLine = function fitLine(value, context) {
++  return context && context.parentType === 'heading' ? String(value).replace(/\s*[\r\n]\s*/g, ' ') : value;
++};
++
++// 链接文字里无害的标签：不带属性值的（List<String>、<id>、<kbd>，或 a<b 这种不成标签的），和只有尺寸、样式这类属性的
++// （<img src width>、<font color>）。会执行脚本、内嵌页面或吞掉后文的标签除外
++var HARMLESS_TAG = /^<\/?(?!(?:script|style|title|textarea|xmp|i?frame|embed|noembed|noframes|noscript|plaintext|template|svg|math)(?![\w-]))[a-z][\w-]*(?:(?:\s+(?:src|alt|title|width|height|align|class|color|size|style)\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'=<>`]+))+\s*\/?>|(?:[^\w\-=:@"'`<>][^=:@"'`<>]*)?(?:[<>]|$))/i;
++
++// 链接文字能否原样导出：放进 [] 后读回仍是这一个链接，且里面没有别的链接或会执行的标签。Markdown 文档读进来
 +// 的链接文字就是原文（**粗**、`码`、图片徽章等），原样导出才不改变原文；不确定时按普通文字转义。
 +var isPlainLinkLabel = function isPlainLinkLabel(label) {
++  // 反引号不成对时读回不是链接；$$ 会被当成公式块的开头，前面多出一个换行（已经在行首的不会再多）
++  if (!/^(?:\\[^]|`[^`]*`|[^\\`])*$/.test(label) || /(?:^|[^\n])\$\$/.test(label)) return false;
 +  var opened = [];
 +  var afterBang = false;
 +  for (var i = 0; i < label.length; i++) {
 +    var c = label[i];
 +    if (c === '\\') {
-+      // 结尾的反斜杠会转义后面的 ]
-+      if (i === label.length - 1) return false;
++      // \[ \] 读回时会去掉反斜杠
++      if (/[[\]]/.test(label[i + 1])) return false;
 +      i++;
 +      afterBang = false;
 +      continue;
 +    }
 +    if (c === '`') {
-+      // 行内代码里的括号不算：找同样长度的结束反引号，找不到就是普通字符
-+      var n = 1;
-+      while (label[i + n] === '`') n++;
-+      var end = -1;
-+      for (var j = i + n; j < label.length; j++) {
-+        if (label[j] !== '`') continue;
-+        var m = 1;
-+        while (label[j + m] === '`') m++;
-+        if (m === n) {
-+          end = j + m - 1;
-+          break;
-+        }
-+        j += m - 1;
-+      }
-+      i = end === -1 ? i + n - 1 : end;
++      // 行内代码里的括号和标签不算
++      i += /^(?:`[^`]+`(?!`)|`+)/.exec(label.slice(i))[0].length - 1;
 +      afterBang = false;
 +      continue;
 +    }
-+    // HTML 标签、注释和 <地址> 形式的链接
-+    if (c === '<' && /[A-Za-z\/!?]/.test(label[i + 1] || '')) return false;
++    // 会执行的标签、注释和 <地址> 形式的链接
++    if (c === '<' && /[A-Za-z\/!?]/.test(label[i + 1] || '') && !HARMLESS_TAG.test(label.slice(i))) return false;
 +    if (c === '[') {
 +      opened.push(afterBang);
 +    } else if (c === ']') {
@@ -962,6 +1043,29 @@ index 0000000000000000000000000000000000000000..61cb44883252daec5005b1d8039a7072
 +    afterBang = c === '!';
 +  }
 +  return opened.length === 0;
++};
++var unescapeLabel = function unescapeLabel(label) {
++  return label.replace(/\\([!-/:-@[-`{-~])/g, '$1');
++};
++
++// 链接文字、图片说明写进 [] 里的样子：能原样读回就原样写（同 main），否则每个特殊字符都转义，读回时由
++// readMarkdownLabel 还原。文字本身就长得像转义后的样子时也转义，读回才不会错当成转义。marked 会先去掉 \[ \] 的
++// 反斜杠再找里面的链接，所以 ]( 的括号也转义
++var markdownLabel = function markdownLabel(value) {
++  var text = foldLines(value);
++  var plain = unescapeLabel(text);
++  if (isPlainLinkLabel(text) && (plain === text || markdownLabel(plain) !== text)) return text;
++  return text.replace(/[\\`*_~[\]<>&$]/g, '\\$&').replace(/]\(/g, ']\\(');
++};
++
++/**
++ * 读 Markdown 链接或图片时（PandaWiki 补丁）取链接文字、图片说明：只有正好是 markdownLabel 转义出来的才还原，
++ * 其余和 main 一样就是原文（a\*b 仍显示 a\*b），原文再导出不变。
++ */
++export var readMarkdownLabel = function readMarkdownLabel(token) {
++  var text = token.text || '';
++  var plain = unescapeLabel(text);
++  return plain !== text && String(token.raw).replace(/^!/, '').indexOf('[' + markdownLabel(plain) + '](') === 0 ? plain : text;
 +};
 +
 +// 还原 HTML 实体（数字实体不带分号也算：浏览器在属性里会还原）。没有 DOM 又有命名实体时还原不了，返回 null
@@ -995,35 +1099,43 @@ index 0000000000000000000000000000000000000000..61cb44883252daec5005b1d8039a7072
 +  return isSafeLinkUrl(s) && isSafeLinkUrl(s.replace(/[\u0000-\u0020\u007f-\u009f]/g, ''));
 +};
 +
-+// 链接、图片地址：转义会结束地址的括号、尖括号和反斜杠，& 也转义（别的工具不会把它当实体还原）；含空白时
-+// 放进 <>（读回地址不变），换行等控制字符编码
-+var markdownDestination = function markdownDestination(href) {
-+  var dest = String(href).replace(/[\\()<>&]/g, '\\$&').replace(/[\u0000-\u001f\u007f]/g, encodeURIComponent);
-+  return /\s/.test(dest) ? "<".concat(dest, ">") : dest;
-+};
-+
-+/**
-+ * 导出 Markdown 链接（PandaWiki 补丁）。链接文字能原样读回时原样导出（见 isPlainLinkLabel），否则转义成
-+ * 普通文字；地址见 markdownDestination。不允许的地址（还原实体后再判断）不导出成链接，文字后面用括号保留地址
-+ * 原文，两者都转义，导出的文件里不会多出标签或别的链接。
-+ */
-+export var markdownLink = function markdownLink(text, href) {
-+  var raw = String(text || href || '');
-+  if (!href || !isSafeExportUrl(href)) {
-+    var label = escapeMarkdownText(raw);
-+    return href && String(href) !== raw ? "".concat(label, " (").concat(escapeMarkdownText(href), ")") : label;
++// 链接、图片地址：能原样读回就原样写（同 main）；有空白、反斜杠、尖括号、不成对的括号，或 & 会被当成实体时放进 <> 并转义，
++// 读回地址不变。换行等控制字符编码；像标签的地址（img src=x onerror=...）空白也编码，<> 里不会出现能执行的标签
++export var markdownDestination = function markdownDestination(href) {
++  var dest = String(href).replace(/[\u0000-\u001f\u007f]/g, encodeURIComponent);
++  if (/^[a-z][\w:-]*\s[^]*=/i.test(dest)) dest = dest.replace(/\s/g, encodeURIComponent);
++  var depth = 0;
++  for (var i = 0; i < dest.length && depth >= 0; i++) {
++    if (dest[i] === '(') depth++;else if (dest[i] === ')') depth--;
 +  }
-+  return "[".concat(isPlainLinkLabel(raw) ? raw : escapeMarkdownText(raw), "](").concat(markdownDestination(href), ")");
++  if (depth === 0 && !/[\s\\<>]|&#?\w+;/.test(dest)) return dest;
++  return "<".concat(dest.replace(/[\\<>]|&(?=#?\w+;)/g, '\\$&'), ">");
 +};
 +
 +/**
-+ * 导出 Markdown 图片（PandaWiki 补丁）。说明文字同链接文字，地址见 markdownDestination，标题里的引号、反斜杠、
-+ * 尖括号和 & 转义；不会结束图片语法、多出链接或标签，正常图片读回不变。地址不做协议限制（图片地址不会被执行，base64 图片照常）。
++ * 导出 Markdown 链接（PandaWiki 补丁）。链接文字见 markdownLabel，地址见 markdownDestination。不允许的地址（还原实体后
++ * 再判断）不导出成链接，文字后面用括号保留地址原文，两者都转义，导出的文件里不会多出标签或别的链接。
 + */
-+export var markdownImage = function markdownImage(alt, src, title) {
-+  var text = String(alt || '');
-+  var out = "![".concat(isPlainLinkLabel(text) ? text : escapeMarkdownText(text), "](").concat(markdownDestination(src || ''));
-+  if (title) out += " \"".concat(String(title).replace(/[\\"<>&]/g, '\\$&'), "\"");
++export var markdownLink = function markdownLink(text, href, context) {
++  var raw = String(fitLine(text || href || '', context));
++  if (!href || !isSafeExportUrl(href)) {
++    var label = escapeMarkdownText(foldLines(raw));
++    return href && String(href) !== raw ? "".concat(label, " (").concat(escapeMarkdownText(foldLines(href)), ")") : label;
++  }
++  return "[".concat(markdownLabel(raw), "](").concat(markdownDestination(href), ")");
++};
++
++/**
++ * 导出 Markdown 图片（PandaWiki 补丁）。说明文字同链接文字，地址见 markdownDestination；标题里只转义会读错的反斜杠、
++ * 引号、$$ 和会执行的标签，其余原样（同 main）。地址不做协议限制（图片地址不会被执行，base64 图片照常）。
++ */
++export var markdownImage = function markdownImage(alt, src, title, context) {
++  var out = "![".concat(markdownLabel(fitLine(alt || '', context)), "](").concat(markdownDestination(src || ''));
++  if (title) {
++    out += " \"".concat(foldLines(fitLine(title, context)).replace(/\n\$\$(?!\$)|\\(?=[!-/:-@[-`{-~]|$)|"|\$\$+|<(?=[a-z\/!?])/gi, function (m, i, all) {
++      return m[0] === '\n' || m === '<' && HARMLESS_TAG.test(all.slice(i)) ? m : m.replace(/[^]/g, '\\$&');
++    }), "\"");
++  }
 +  return out + ')';
 +};
 +

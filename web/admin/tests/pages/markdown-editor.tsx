@@ -1,8 +1,10 @@
 // Page for tests/markdown-editor.test.mjs: replaces the editor's content with
 // random Markdown the way the Markdown preview does, and exports rich text to
-// Markdown and reads it back.
+// Markdown (also completed as in the downloaded file) and reads it back.
 import SourceFallback from '@/components/SourceFallback';
+import { completeIncompleteLinks } from '@/utils';
 import { Editor, useTiptap } from '@ctzhian/tiptap';
+import { Marked } from 'marked';
 import { createRoot } from 'react-dom/client';
 
 type Ref = ReturnType<typeof useTiptap>;
@@ -48,6 +50,13 @@ export const EXPORT_TOOLTIPS = [
   '提示 "引号" 和 \'单引号\' & <b>',
   HOSTILE,
   "x' onmouseover='window.__marker=2",
+  // a blank line ends the tag, what follows would be read as Markdown
+  '第一段\n\n[点我](javascript:window.__marker=15)',
+  '价格 $$ 起',
+];
+export const EXPORT_FILES = [
+  { href: '/static-file/a.zip', name: '说明 $$ "一" & <二>.zip' },
+  { href: '/static-file/b.zip', name: 'b\n\n[点我](javascript:__marker=16)' },
 ];
 export const EXPORT_LINKS = [
   { title: '普通链接', href: 'https://example.com/a?b=1&c=2' },
@@ -60,6 +69,19 @@ export const EXPORT_LINKS = [
   {
     title: '结束链接',
     href: 'https://a.test/x) <img src=x onerror="window.__marker=4">',
+  },
+  // texts with < > that are no tags, or tags that do nothing
+  { title: 'List<String>', href: '/node/abc' },
+  { title: '<id> 和 <kbd>K</kbd>，a<b', href: 'https://a.test/' },
+  // several lines: a blank line would end the link and leave the rest
+  {
+    title: '两行\n\n<img src=x onerror="window.__marker=17">',
+    href: 'https://a.test/',
+  },
+  // the address is only an address inside a link
+  {
+    title: '像标签的地址\n\n- 二',
+    href: '/node/img src=x onerror=window.__marker=18',
   },
   { title: '脚本地址', href: 'javascript:window.__marker=5' },
   // addresses the editor keeps (they read as relative ones) but that other
@@ -87,10 +109,20 @@ export const EXPORT_IMAGES = [
     src: 'https://a.test/i.png',
     title: 't") <img src=x onerror="window.__marker=13"> ![b',
   },
+  { alt: 'Map<K, V>', src: '/static-file/a b.png', title: 'C:\\dir & a<b> $$' },
+  {
+    alt: '两行\n\n<img src=x onerror="window.__marker=19">',
+    src: '/static-file/c.png',
+    title: '一\n\n[点我](javascript:window.__marker=20)',
+  },
 ];
 export const EXPORT_HTML = [
   ...EXPORT_TOOLTIPS.map(
     (t, i) => `<p><span data-tooltip="${esc(t)}">提示${i}</span></p>`,
+  ),
+  ...EXPORT_FILES.map(
+    f =>
+      `<p><a href="${f.href}" target="_blank" download="${esc(f.name)}">${esc(f.name)}</a></p>`,
   ),
   ...EXPORT_LINKS.map(
     l => `<p><a href="${esc(l.href)}">${esc(l.title)}</a></p>`,
@@ -166,12 +198,15 @@ const FUZZ_LINES = [
   '[l](https://a.test/)',
   '![i](https://a.test/i.png)',
 ];
-export const fuzzCases = (count: number, seed = 20261223) => {
-  // 32-bit LCG (Math.imul keeps it exact), upper bits for the choices
-  const next = (n: number) => {
+// 32-bit LCG (Math.imul keeps it exact), upper bits for the choices
+const random =
+  (seed = 20261223) =>
+  (n: number) => {
     seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
     return (seed >>> 8) % n;
   };
+export const fuzzCases = (count: number) => {
+  const next = random();
   // distinct cases only
   const cases = new Set<string>();
   for (let tries = 0; cases.size < count && tries < count * 10; tries++) {
@@ -230,6 +265,7 @@ const openWithFallback = (content: string) =>
 const summary = (ref: Ref) => {
   const editor = ref.editor!;
   const tooltips: string[] = [];
+  const files: string[] = [];
   const links: { type: string; title: string; href: string }[] = [];
   const images: { alt: string; src: string; title: string }[] = [];
   editor.state.doc.descendants(node => {
@@ -241,6 +277,7 @@ const summary = (ref: Ref) => {
         title: node.attrs.title,
         href: node.attrs.href,
       });
+    if (node.type.name === 'inlineAttachment') files.push(node.attrs.title);
     if (node.type.name === 'image')
       images.push({
         alt: node.attrs.alt || '',
@@ -248,19 +285,81 @@ const summary = (ref: Ref) => {
         title: node.attrs.title || '',
       });
   });
-  return { tooltips, links, images };
+  return { tooltips, files, links, images };
 };
 
-// the address of every link or image in exported Markdown, as other tools
-// read it: backslash escapes removed, HTML entities decoded
-const destinations = (markdown: string) =>
-  [...markdown.matchAll(/\]\((<(?:\\.|[^\\<>\n])*>|[^\s)]*)/g)].map(m => {
-    const box = document.createElement('textarea');
-    box.innerHTML = m[1]
-      .replace(/^<|>$/g, '')
-      .replace(/\\([!-/:-@[-`{-~])/g, '$1');
-    return box.value;
-  });
+// exported Markdown as another tool shows it, raw HTML included: the links
+// and images, and whatever could run. An instance of its own (the editor
+// extends the one it uses); its image renderer writes the text unescaped into
+// the attribute, whatever the Markdown, so that part is replaced
+const tool = new Marked({
+  renderer: {
+    image: ({ href, text }: { href: string; text: string }) =>
+      `<img src="${esc(href)}" alt="${esc(text)}">`,
+  },
+});
+const rendered = (markdown: string) => {
+  const html = tool.parse(markdown) as string;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const all = [...doc.querySelectorAll('*')];
+  return {
+    links: [...doc.querySelectorAll('a')].map(a => a.href),
+    images: [...doc.querySelectorAll('img')].map(img => img.src),
+    unsafe: all.flatMap(el => [
+      ...(/^(script|iframe|svg|object|embed)$/i.test(el.tagName)
+        ? [el.outerHTML]
+        : []),
+      ...[...el.attributes]
+        .filter(
+          a =>
+            /^on/i.test(a.name) ||
+            (a.name === 'href' &&
+              !/^https?:$/.test((el as HTMLAnchorElement).protocol)),
+        )
+        .map(a => `${el.tagName} ${a.name}=${a.value}`),
+    ]),
+  };
+};
+
+// random texts and addresses of links, images, tooltips and attachments in
+// every kind of block: nothing in the export runs
+const TEXT_PIECES =
+  '文字|a|1. |- |# |<|>|<id>|List<T>|<b>|<img src=x onerror="window.__marker=21">|<script>window.__marker=22</script>|<svg onload=window.__marker=23>|<a href="javascript:window.__marker=24">|<javascript:window.__marker=25>|[点我](javascript:window.__marker=26)|[|]|(|)|](|`|``|*|_|~~|\\|\\[|&|&lt;|&colon;|!|![|"|$$| |\n|\n\n|\n- |\n> |\n# |\n1. |:::|<!--'.split(
+    '|',
+  );
+const URL_PIECES =
+  '/static-file/a|https://a.test/|(|)| |&|&amp;|\\|<|>|"|?a=1|&b=2|#c|文档|%20|[1]|a onclick=window.__marker=27|img src=x onerror=window.__marker=28|*|_|`|\n|java&Tab;script&colon;window.__marker=29'.split(
+    '|',
+  );
+const BLOCKS = [
+  (x: string) => `<p>${x}</p>`,
+  (x: string) => `<h2>${x}</h2>`,
+  (x: string) => `<ul><li><p>${x}</p></li></ul>`,
+  (x: string) => `<ol><li><p>${x}</p></li></ol>`,
+  (x: string) => `<blockquote><p>${x}</p></blockquote>`,
+  (x: string) =>
+    `<table><tbody><tr><th><p>h</p></th></tr><tr><td><p>${x}</p></td></tr></tbody></table>`,
+];
+const hostileCases = (count: number) => {
+  const next = random();
+  const some = (pieces: string[], n: number) =>
+    Array.from({ length: 1 + next(n) }, () => pieces[next(pieces.length)]).join(
+      '',
+    );
+  const inline = () => {
+    const text = esc(some(TEXT_PIECES, 4));
+    const url = esc('/node/' + some(URL_PIECES, 3));
+    return [
+      `<a href="${url}">${text}</a>`,
+      `<img src="${url}" alt="${text}" title="${esc(some(TEXT_PIECES, 4))}">`,
+      `<span data-tooltip="${text}">词</span>`,
+      `<a href="/static-file/a.zip" target="_blank" download="${text}">${text}</a>`,
+    ][next(4)];
+  };
+  return Array.from({ length: count }, () =>
+    BLOCKS[next(BLOCKS.length)](inline() + inline()),
+  );
+};
 
 (window as Win).markdownEditor = (async () => {
   // each case replaces the previous one, as the Markdown preview does
@@ -281,10 +380,25 @@ const destinations = (markdown: string) =>
   for (const { md } of fuzzThrows)
     fallbacks.push({ md, ...(await openWithFallback(md)) });
 
+  const hostile: { html: string; markdown: string; unsafe: string[] }[] = [];
+  for (const html of hostileCases(1500)) {
+    fuzzRef.setContent(html, 'html');
+    const markdown = fuzzRef.getMarkdown();
+    const unsafe = [markdown, completeIncompleteLinks(markdown)].flatMap(
+      m => rendered(m).unsafe,
+    );
+    if (unsafe.length) hostile.push({ html, markdown, unsafe });
+  }
+  await frames();
+
   const rich = await create(EXPORT_HTML, 'html');
   await frames();
   const markdown = rich.getMarkdown();
   const back = await create(markdown, 'markdown');
+  await frames();
+  // the "export Markdown" button completes the addresses of the site
+  const file = completeIncompleteLinks(markdown);
+  const fileBack = await create(file, 'markdown');
   await frames();
 
   return {
@@ -294,13 +408,17 @@ const destinations = (markdown: string) =>
       throws: fuzzThrows.length,
       fallbacks,
     },
+    hostile,
     export: {
       opened: summary(rich),
       markdown,
       reopened: summary(back),
       again: back.getMarkdown(),
-      destinations: destinations(markdown),
-      againDestinations: destinations(back.getMarkdown()),
+      rendered: rendered(markdown),
+      file,
+      fileReopened: summary(fileBack),
+      fileRendered: rendered(file),
+      origin: location.origin,
     },
     uncaught,
     marker: (window as Win).__marker ?? 0,

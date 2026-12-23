@@ -315,6 +315,8 @@ export const TIPTAP_SINKS = [
   ['extension/node/Iframe.js', 'src: src', NOTE.IFRAME_HTML],
   ['extension/node/Iframe.js', 'src: options.src,', NOTE.ATTRDEF],
   ['extension/node/Image.js', 'textarea.innerHTML = text;', NOTE.TEXTAREA],
+  // reading Markdown, as the image extension this one extends does
+  ['extension/node/Image.js', 'src: token.href,', NOTE.ATTRDEF],
   ['extension/node/Image.js', 'src: {', NOTE.ATTRDEF],
   [
     'extension/node/Image.js',

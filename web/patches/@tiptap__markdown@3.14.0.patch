@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index f1d1de07875ac295b5ac7cca501d98c88d27fda9..91e00d4d3451b00e56f4d64be522e6d184d10a37 100644
+index f1d1de07875ac295b5ac7cca501d98c88d27fda9..79c8272f22c9d8d5b46b82c06d4d93ff7e6970af 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -198,6 +198,23 @@ var MarkdownManager = class {
@@ -41,22 +41,37 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..91e00d4d3451b00e56f4d64be522e6d1
          if (result && result.type) {
            return {
              ...result,
-@@ -494,6 +515,13 @@ var MarkdownManager = class {
-           type: "text",
-           text: token.text || ""
-         });
-+      } else if (token.type === "escape") {
-+        // PandaWiki patch (same as upstream 3.35): a backslash-escaped character (\*, \#, \[)
-+        // is that character; it was dropped
-+        result.push({
-+          type: "text",
-+          text: token.text || ""
-+        });
-       } else if (token.type === "html") {
-         const raw = ((_b = (_a = token.raw) != null ? _a : token.text) != null ? _b : "").toString();
-         const isClosing = /^<\/[\s]*[\w-]+/i.test(raw);
+@@ -678,7 +699,15 @@ var MarkdownManager = class {
+         if (!Array.isArray(nodes) && nodes.content) {
+           return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
+         }
+-        return this.renderNodes(nodes, node, separator || "", index, childLevel);
++        const childText = this.renderNodes(nodes, node, separator || "", index, childLevel);
++        // PandaWiki patch: only a list that starts with 1 can follow a paragraph or quote directly;
++        // inside a list item, one starting at another number (3.) goes after a blank line
++        const list = nodes[0];
++        if ((node.type === "listItem" || node.type === "taskItem") && list !== node.content[0] && (list == null ? void 0 : list.type) === "orderedList" && list.attrs && list.attrs.start !== 1) {
++          return `
++${childText}`;
++        }
++        return childText;
+       },
+       indent: (content) => {
+         return this.indentString + content;
+@@ -721,6 +750,11 @@ var MarkdownManager = class {
+       }
+       if (node.type === "text") {
+         let textContent = node.text || "";
++        // PandaWiki patch: characters read from a backslash escape (\*, \[, \<) are written as one
++        // again (the mark comes from @ctzhian/tiptap, extension/mark/MarkdownEscape)
++        if ((node.marks || []).some((mark) => mark.type === "markdownEscape")) {
++          textContent = textContent.replace(/[!-/:-@[-`{-~]/g, "\\$&");
++        }
+         const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
+         const marksToClose = findMarksToClose(activeMarks, currentMarks);
+         const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
 diff --git a/dist/index.js b/dist/index.js
-index 9e6f25f86ade5ddbd7462084e97390ac0e110797..7e363dfc41934764cf7b456fd67434508bddb4d4 100644
+index 9e6f25f86ade5ddbd7462084e97390ac0e110797..80b3415692a557ae40bb20deb991b2dd4e62576f 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -198,6 +198,23 @@ var MarkdownManager = class {
@@ -98,17 +113,32 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..7e363dfc41934764cf7b456fd6743450
          if (result && result.type) {
            return {
              ...result,
-@@ -494,6 +515,13 @@ var MarkdownManager = class {
-           type: "text",
-           text: token.text || ""
-         });
-+      } else if (token.type === "escape") {
-+        // PandaWiki patch (same as upstream 3.35): a backslash-escaped character (\*, \#, \[)
-+        // is that character; it was dropped
-+        result.push({
-+          type: "text",
-+          text: token.text || ""
-+        });
-       } else if (token.type === "html") {
-         const raw = ((_b = (_a = token.raw) != null ? _a : token.text) != null ? _b : "").toString();
-         const isClosing = /^<\/[\s]*[\w-]+/i.test(raw);
+@@ -678,7 +699,15 @@ var MarkdownManager = class {
+         if (!Array.isArray(nodes) && nodes.content) {
+           return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
+         }
+-        return this.renderNodes(nodes, node, separator || "", index, childLevel);
++        const childText = this.renderNodes(nodes, node, separator || "", index, childLevel);
++        // PandaWiki patch: only a list that starts with 1 can follow a paragraph or quote directly;
++        // inside a list item, one starting at another number (3.) goes after a blank line
++        const list = nodes[0];
++        if ((node.type === "listItem" || node.type === "taskItem") && list !== node.content[0] && (list == null ? void 0 : list.type) === "orderedList" && list.attrs && list.attrs.start !== 1) {
++          return `
++${childText}`;
++        }
++        return childText;
+       },
+       indent: (content) => {
+         return this.indentString + content;
+@@ -721,6 +750,11 @@ var MarkdownManager = class {
+       }
+       if (node.type === "text") {
+         let textContent = node.text || "";
++        // PandaWiki patch: characters read from a backslash escape (\*, \[, \<) are written as one
++        // again (the mark comes from @ctzhian/tiptap, extension/mark/MarkdownEscape)
++        if ((node.marks || []).some((mark) => mark.type === "markdownEscape")) {
++          textContent = textContent.replace(/[!-/:-@[-`{-~]/g, "\\$&");
++        }
+         const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
+         const marksToClose = findMarksToClose(activeMarks, currentMarks);
+         const marksToOpen = findMarksToOpen(activeMarks, currentMarks);

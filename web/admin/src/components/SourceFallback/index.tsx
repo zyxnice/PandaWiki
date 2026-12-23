@@ -29,9 +29,16 @@ interface SourceFallbackProps {
   children: ReactNode;
 }
 
-// rendered after the children: its effect runs only once they were shown
+// The first display takes several rounds (links, code blocks and so on render
+// on their own): failing within it is failing to open, nobody edited yet
+const SHOWN_AFTER = 500;
+
+// rendered next to the children: reports once they stayed on the page
 const Shown = ({ onShown }: { onShown: () => void }) => {
-  useEffect(onShown, [onShown]);
+  useEffect(() => {
+    const timer = setTimeout(onShown, SHOWN_AFTER);
+    return () => clearTimeout(timer);
+  }, [onShown]);
   return null;
 };
 

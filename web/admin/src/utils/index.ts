@@ -1,4 +1,5 @@
 import { MAC_SYMBOLS } from '@/constant/enums';
+import { markdownDestination } from '@ctzhian/tiptap/dist/util/safeUrl';
 import { message } from '@ctzhian/ui';
 import { isArray, isEmpty, isNil, isObject, pickBy } from 'lodash-es';
 
@@ -320,13 +321,24 @@ export function completeIncompleteLinks(
     return trimmed;
   };
 
-  // 处理 Markdown 图片: ![alt](url) 或 ![alt](url "title")
+  // Markdown 里带空格等的地址写在 <> 里并用 \ 转义（导出见 @ctzhian/tiptap 补丁的
+  // markdownDestination）：还原成地址再补全，补全后仍需要 <> 的才写回 <>
+  const resolveMdHref = (dest: string): string =>
+    dest.startsWith('<') && dest.endsWith('>')
+      ? markdownDestination(
+          resolveHref(dest.slice(1, -1).replace(/\\([!-/:-@[-`{-~])/g, '$1')),
+        )
+      : resolveHref(dest);
+
+  // 处理 Markdown 图片: ![alt](url)、![alt](url "title") 或 ![alt](<url> "title")
   // 注意：需要在处理链接之前处理图片，避免冲突
-  const mdImageRe = /!\[([^\]]*)\]\((\S+?)(?:\s+["']([^"']+)["'])?\)/g;
+  const mdImageRe =
+    /!\[((?:\\.|[^\]\\])*)\]\((<(?:\\.|[^\\<>\n])*>|\S+?)(?:\s+(?:"((?:\\.|[^"\\])+)"|["']([^"']+)["']))?\)/g;
   text = text.replace(
     mdImageRe,
-    (_m, alt: string, url: string, title?: string) => {
-      const completed = resolveHref(url);
+    (_m, alt: string, url: string, quoted?: string, plain?: string) => {
+      const completed = resolveMdHref(url);
+      const title = quoted ?? plain;
       // 如果有 title，保留它
       return title
         ? `![${alt}](${completed} "${title}")`
@@ -334,12 +346,15 @@ export function completeIncompleteLinks(
     },
   );
 
-  // 处理 Markdown 链接: [text](href)
-  const mdRe = /\[([^\]]+)\]\(([^)]+)\)/g;
-  text = text.replace(mdRe, (_m, label: string, href: string) => {
-    const completed = resolveHref(href);
-    return `[${label}](${completed})`;
-  });
+  // 处理 Markdown 链接: [text](href) 或 [text](<href>)；转义的 \[ 不是链接，跳过
+  // （图片也会匹配到，地址上面已经补全，不会再变）
+  const mdRe =
+    /\\[\s\S]|\[((?:\\[\s\S]|[^\]\\])+)\]\((<(?:\\.|[^\\<>\n])*>|[^)<][^)]*)(\s+"(?:\\.|[^"\\])*")?\)/g;
+  text = text.replace(
+    mdRe,
+    (m, label?: string, href?: string, title: string = '') =>
+      label && href ? `[${label}](${resolveMdHref(href)}${title})` : m,
+  );
 
   // 处理 HTML: <a href="..."> / <a href='...'>
   const htmlRe = /(<a\b[^>]*?\bhref=(["']))([^"']+)(\2)/gi;

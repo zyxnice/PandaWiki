@@ -3,7 +3,8 @@
 // with where earlier versions are, and the editor is never mounted: no save
 // starts from it (Ctrl+S, switching tabs, closing the page, switching
 // documents). An ordinary document saves on each of these, which shows they
-// were really triggered. The editor failing after it opened saves the
+// were really triggered. Failing on its first display counts as not opened.
+// The editor failing after it opened saves the
 // change made, as leaving does, and says so. Runs tests/pages/editor-fallback.tsx
 // in a real browser with the server replaced.
 import assert from 'node:assert/strict';
@@ -67,6 +68,16 @@ test(
     assert.equal(steps.switched.length, 3, 'switching documents saves');
     assert.ok(contents(steps.switched)[2].includes('EDIT_CLOSE'));
     assert.ok(after.text.includes('OTHER_TEXT'));
+
+    // failing on the first display is not failing later: nothing was changed
+    // and nothing is saved
+    const first = r.view;
+    assert.equal(first.error, '');
+    assert.ok(first.shown.text.includes(OPEN_FAILED), first.shown.text);
+    assert.ok(!first.shown.text.includes(FAILED_LATER));
+    assert.ok(first.shown.source.includes('VIEW_TEXT'));
+    assert.deepEqual(first.saves, []);
+    assert.equal(first.confirmClose, false);
 
     // failing later: the text as opened, the change saved, and said so
     const late = r.late;

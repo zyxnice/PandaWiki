@@ -1,7 +1,8 @@
 // Run: pnpm test (needs Chrome or Chromium; CHROME_BIN picks one).
 // Nothing typed in the document editor is lost: neither while the preview of
-// a long Markdown document is worked out, nor when a save (icon, summary,
-// title, autosave, by hand, before publishing) comes back while more is typed.
+// a long Markdown document is worked out, nor when the page cannot keep up
+// with the keys, nor when a save (icon, summary, title, autosave, by hand,
+// before publishing) comes back while more is typed.
 // Runs tests/pages/editor-typing.tsx in a real browser with real keys.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
@@ -29,7 +30,7 @@ const run = async cases => {
 
 describe('document editor', { concurrency: 2 }, () => {
   test('a long Markdown document keeps every key', { skip }, async () => {
-    const { typing, composing, undo } = await run('^(typing|composing|undo)$');
+    const { typing } = await run('^typing$');
     const { whileTyping, ...typed } = typing;
     const letters = 'abcdefghijklmnopqrstuvwxyz'.repeat(2);
     assert.deepEqual(typed, {
@@ -39,6 +40,10 @@ describe('document editor', { concurrency: 2 }, () => {
     });
     // the preview waits for a pause (a busy machine may make one or two)
     assert.ok(whileTyping < 5, `${whileTyping} previews while typing`);
+  });
+
+  test('an input method and undo in a long document', { skip }, async () => {
+    const { composing, undo } = await run('^(composing|undo)$');
     const words = '你好世界x一个字都x不能丢x'.repeat(2);
     assert.deepEqual(composing, {
       typed: `## ${words}第 0 节`,
@@ -54,6 +59,17 @@ describe('document editor', { concurrency: 2 }, () => {
       kept: true,
       empty: '',
       replaced: 'new',
+    });
+  });
+
+  test('keys that come faster than the page takes them', { skip }, async () => {
+    const many = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(3);
+    const { behind } = await run('^behind$');
+    assert.deepEqual(behind, {
+      body: `# md\n${many}`,
+      saved: `# md\n${many}`,
+      title: `name md${many}`, // saved as well
+      tree: `📄 name md${many}`,
     });
   });
 
@@ -87,12 +103,18 @@ describe('document editor', { concurrency: 2 }, () => {
     );
 
   test(
-    'dialogs, another document and changes made elsewhere',
+    'the list, dialogs, another document and changes made elsewhere',
     { skip },
     async () => {
-      const { dialogs, switching, elsewhere } = await run(
-        '^(dialogs|switching|elsewhere)$',
+      const { catalog, dialogs, switching, elsewhere } = await run(
+        '^(catalog|dialogs|switching|elsewhere)$',
       );
+      assert.deepEqual(catalog, [
+        '📄 name md 📄 name other',
+        '📄 name mdnew 📄 name other',
+        '📄 name mdnew 📄 name other', // loaded again
+        'name mdnew 📄 name others',
+      ]);
       assert.deepEqual(dialogs, {
         name: 'name mdnew',
         summary: '原来的摘要new',

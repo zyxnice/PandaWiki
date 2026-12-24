@@ -30,7 +30,13 @@ import {
   IconXiajiantou,
   IconXiala,
 } from '@panda-wiki/icons';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import DocAddByCustomText from '../../component/DocAddByCustomText';
 import KBSwitch from './KBSwitch';
@@ -164,8 +170,7 @@ const Catalog = ({
   }, [onRefresh]);
 
   // 同步外部数据到内部状态，并计算展开的文件夹
-  useEffect(() => {
-    setData(externalData);
+  useLayoutEffect(() => {
     if (externalData.length > 0) {
       try {
         const currentId = id as string;
@@ -396,21 +401,28 @@ const Catalog = ({
     ));
   };
 
-  useEffect(() => {
-    if (curNode.id) {
-      setData(prev => {
-        let next = setProperty(prev, curNode.id!, 'name', val =>
-          curNode.name !== undefined ? curNode.name : (val as string),
-        ) as ITreeItem[];
-        next = setProperty(next, curNode.id!, 'emoji', val =>
-          curNode.meta?.emoji !== undefined
-            ? curNode.meta.emoji
-            : (val as string | undefined),
-        ) as ITreeItem[];
-        return [...next];
-      });
+  // The open document shows the title and icon of the editor, also after the
+  // list was loaded again, and keeps them after another one is opened
+  // (setProperty writes into the items of externalData).
+  // useLayoutEffect, and only for these two (not for every key typed into the
+  // text): an update left over by useEffect waits behind the keys on a slow
+  // computer, and after 50 of them React stops with "Maximum update depth
+  // exceeded" and the key is lost.
+  useLayoutEffect(() => {
+    if (!curNode.id || curNode.id !== id) {
+      setData(externalData);
+      return;
     }
-  }, [curNode]);
+    let next = setProperty(externalData, curNode.id, 'name', val =>
+      curNode.name !== undefined ? curNode.name : (val as string),
+    ) as ITreeItem[];
+    next = setProperty(next, curNode.id, 'emoji', val =>
+      curNode.meta?.emoji !== undefined
+        ? curNode.meta.emoji
+        : (val as string | undefined),
+    ) as ITreeItem[];
+    setData(next);
+  }, [externalData, id, curNode.id, curNode.name, curNode.meta?.emoji]);
 
   useEffect(() => {
     getCatalogData();

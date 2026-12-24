@@ -24,12 +24,14 @@ const win = window as unknown as typeof window & {
   toChrome: (payload: string) => void;
   fromChrome?: () => void;
   switchTo: (id: string) => void;
+  refreshCatalog: () => Promise<unknown>;
   editorTyping: Promise<unknown>;
   cases: string;
 };
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** waits no longer than needed; the limit is only for what never comes */
 const until = async <T,>(what: string, find: () => T): Promise<T> => {
-  for (const end = Date.now() + 15000; Date.now() < end; await sleep(20)) {
+  for (const end = Date.now() + 45000; Date.now() < end; await sleep(20)) {
     const found = find();
     if (found) return found;
   }
@@ -61,9 +63,10 @@ add('other', '# other\n', 'md');
 
 // switches documents the way the catalog does: through the leave check
 const Switcher = () => {
-  const { requestLeave } = useOutletContext<WrapContext>();
+  const { requestLeave, refreshCatalog } = useOutletContext<WrapContext>();
   const navigate = useNavigate();
   win.switchTo = id => requestLeave(() => navigate(`/doc/editor/${id}`));
+  win.refreshCatalog = refreshCatalog;
   return null;
 };
 
@@ -119,7 +122,10 @@ const ace = () =>
 const rich = () =>
   document.querySelector<
     HTMLElement & {
-      editor: { commands: { focus: (at: 'end') => void } };
+      editor: {
+        commands: { focus: (at: 'end') => void };
+        storage: { characterCount: { characters: () => number } };
+      };
     }
   >('.ProseMirror')!;
 const body = () => ace()?.getValue() ?? rich()?.innerText;
@@ -127,7 +133,11 @@ const body = () => ace()?.getValue() ?? rich()?.innerText;
 const toEnd = async () => {
   ace()?.focus();
   ace()?.navigateFileEnd();
+  // focuses in the next frame, which may come later on a slow computer
   if (!ace()) rich().editor.commands.focus('end');
+  await until('the focus', () =>
+    document.activeElement?.closest('.ace_editor, .ProseMirror'),
+  );
   await sleep(50);
 };
 const title = () =>
@@ -156,6 +166,33 @@ const menu = async (button: '更多' | '保存', text: string) => {
       : byText('button', button),
   );
   await press(text, () => byText('.cascader-item', text));
+};
+/** the names in the list beside the editor, each after its icon if it is 📄 */
+const tree = () =>
+  [...document.querySelectorAll('.MuiDrawer-root *')]
+    .filter(e => !e.childElementCount)
+    .map(e => e.textContent!)
+    .filter(text => /^(name |📄)/u.test(text))
+    .join(' ');
+/** the server has these documents in the list */
+const list = (...ids: string[]) => {
+  server.answer = r =>
+    r.url === '/api/v1/node/list/group/nav'
+      ? {
+          success: true,
+          data: [
+            {
+              nav_id: 'n',
+              list: ids.map(id => ({
+                id,
+                name: `name ${id}`,
+                type: 2,
+                emoji: '📄',
+              })),
+            },
+          ],
+        }
+      : undefined;
 };
 const saves = () =>
   requests.filter(
@@ -206,6 +243,8 @@ const setHidden = (hidden: boolean) => {
 };
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz'.repeat(2);
+/** more than the 50 updates in a row that React takes for an endless loop */
+const MANY = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(3);
 const SLOW = 700;
 const slowSaves = () => (server.latency = r => (r.method === 'PUT' ? SLOW : 5));
 const pickIcon = async () => {
@@ -263,15 +302,15 @@ const SAVES: Record<string, (id: string) => Promise<unknown>> = {
     setHidden(false);
   },
   publish: async id => {
-    server.answer = r =>
-      r.url === '/api/v1/node/list/group/nav'
-        ? {
-            success: true,
-            data: [{ nav_id: 'n', list: [{ id, name: id, type: 2 }] }],
-          }
-        : undefined;
+    list(id);
+    // typed while it is saved first: the dialog that opens then takes the keys
+    let typed = () => {};
+    const untilTyped = new Promise<number>(r => (typed = () => r(0)));
+    server.latency = r => (r.method === 'PUT' ? untilTyped : 5);
     await menu('保存', '保存并发布');
-    await type('mid'); // while it is saved first
+    await type('mid');
+    typed();
+    slowSaves();
     await until('the list', () =>
       document.querySelector('[role=dialog] input[type=checkbox]'),
     );
@@ -305,13 +344,79 @@ const cases: Record<string, () => Promise<unknown>> = {
         rich().innerText.trim().endsWith(body().slice(-9)),
       );
       watch.disconnect();
+      // shown by the page after the preview has changed
+      const counted = () => /(\d+) 字/.exec(document.body.innerText)?.[1];
+      const { characterCount } = rich().editor.storage;
+      await until(
+        'the count',
+        () => counted() === `${characterCount.characters()}`,
+      );
       return {
         added: body().slice(LONG.length),
         saved: contents().map(c => String(c).slice(LONG.length)),
         whileTyping,
-        counted: /(\d+) 字/.exec(document.body.innerText)?.[1],
+        counted: counted(),
       };
     }),
+  // the keys come faster than the page takes them, as on a slow computer;
+  // each one may take longer than a second there: another updated_at
+  behind: () => {
+    list('md');
+    return open('md', async () => {
+      const RealDate = Date;
+      let seconds = 0;
+      const tick = () => void seconds++;
+      window.Date = class extends RealDate {
+        constructor(...args: []) {
+          super(...args);
+          if (!args.length) this.setTime(super.getTime() + seconds * 1000);
+        }
+      } as DateConstructor;
+      window.addEventListener('keydown', tick, true);
+      const typeAtOnce = () =>
+        chrome(
+          [...MANY].flatMap(c => key(c)),
+          0,
+        );
+      try {
+        await toEnd();
+        await typeAtOnce();
+        await chrome(key('s', MOD));
+        await until('the save', () => contents().length);
+        const saved = contents().at(-1);
+        focusEnd(title());
+        await typeAtOnce();
+        await chrome(key('s', MOD));
+        const named = () => saves().at(-1)?.body!.name;
+        await until('the title', () => named() === title().value);
+        return { body: body(), saved, title: title().value, tree: tree() };
+      } finally {
+        window.removeEventListener('keydown', tick, true);
+        window.Date = RealDate;
+      }
+    });
+  },
+  // the list beside the editor shows the title and icon as they are now
+  catalog: () => {
+    list('md', 'other');
+    return open('md', async () => {
+      const shown = [await until('the list', tree)];
+      focusEnd(title());
+      await type('new');
+      shown.push(tree());
+      // loaded again with the title of before: not the one in the editor
+      await win.refreshCatalog();
+      shown.push(await until('the list', tree));
+      await pickIcon();
+      await until('the icon', () => !tree().startsWith('📄'));
+      win.switchTo('other');
+      await until('the other one', () => body()?.startsWith('# other'));
+      focusEnd(title());
+      await type('s');
+      shown.push(tree());
+      return shown;
+    });
+  },
   // words written with an input method in the middle of a long document
   composing: () =>
     open('long', async () => {

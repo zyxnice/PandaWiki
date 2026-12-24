@@ -622,12 +622,15 @@ const sig = (node: Json): string => {
   );
 };
 const TAGS = ['img', 'video', 'audio', 'iframe', 'li', 'table', 'pre', 'a'];
+// not the icon of a link: the site's own first, which becomes a drawn one some
+// time after it failed to load
+const LINK_ICON = '.MuiAvatar-img';
 const shown = (ref: Ref) => {
   const dom = ref.editor!.view.dom as HTMLElement;
   return {
     text: dom.innerText,
     tags: Object.fromEntries(
-      TAGS.map(t => [t, dom.querySelectorAll(t).length]),
+      TAGS.map(t => [t, dom.querySelectorAll(`${t}:not(${LINK_ICON})`).length]),
     ),
   };
 };

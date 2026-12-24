@@ -1,8 +1,8 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0d7020b1a 100644
+index b0d76d5abe268644e3b797bb0af5d9327d024d61..387154180876b0fa2f60ad721d718c5488a41ad4 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -116,6 +116,17 @@ var BulletList = import_core.Node.create({
+@@ -116,6 +116,18 @@ var BulletList = import_core.Node.create({
  
  // src/item/list-item.ts
  var import_core2 = require("@tiptap/core");
@@ -10,7 +10,8 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
 +// first) is exported with all lines of the block inside the item: upstream leaves the lines after
 +// the first one unindented, which ends the item
 +function renderBlockFirstItem(node, h, prefix, indent) {
-+  const blocks = node.content.map((child) => h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
++  // "- ---" would be a rule, not an item
++  const blocks = node.content.map((child, i) => i === 0 && child.type === "horizontalRule" ? "***" : h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
 +  return prefix + blocks.filter(Boolean).join("\n\n").replace(/\n(?=[^\n])/g, `\n${indent}`);
 +}
 +var isBlockFirst = (node) => Array.isArray(node.content) && node.content.length > 0 && node.content[0].type !== "paragraph" && node.content[0].type !== "text";
@@ -20,7 +21,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
  var ListItem = import_core2.Node.create({
    name: "listItem",
    addOptions() {
-@@ -146,7 +157,7 @@ var ListItem = import_core2.Node.create({
+@@ -146,7 +158,7 @@ var ListItem = import_core2.Node.create({
      if (token.tokens && token.tokens.length > 0) {
        const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
        if (hasParagraphTokens) {
@@ -29,7 +30,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
        } else {
          const firstToken = token.tokens[0];
          if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -159,11 +170,11 @@ var ListItem = import_core2.Node.create({
+@@ -159,11 +171,11 @@ var ListItem = import_core2.Node.create({
            ];
            if (token.tokens.length > 1) {
              const remainingTokens = token.tokens.slice(1);
@@ -43,7 +44,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
          }
        }
      }
-@@ -181,6 +192,10 @@ var ListItem = import_core2.Node.create({
+@@ -181,6 +193,10 @@ var ListItem = import_core2.Node.create({
      };
    },
    renderMarkdown: (node, h, ctx) => {
@@ -54,66 +55,116 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
      return (0, import_core2.renderNestedMarkdownContent)(
        node,
        h,
-@@ -490,6 +505,69 @@ var import_core9 = require("@tiptap/core");
+@@ -490,7 +506,147 @@ var import_core9 = require("@tiptap/core");
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
+-function collectOrderedListItems(lines) {
++// PandaWiki patch: the line that ends the ::: block (alert, details...) `text` starts, among
++// lines[from] to lines[to - 1]; -1 when text starts none or nothing ends it. Counted as
++// @tiptap/core does: a ":::" right below another one is not seen
++function findAlertEnd(text, lines, from, to, lexer) {
++  if (!/^:::[\w-]/.test(text) || lexer.blockTokens(`${text}\n:::`)[0].type === "paragraph") {
++    return -1;
++  }
++  const rest = lines.slice(from, to).map((line) => line.trim()).join("\n");
++  const signs = /^:::([\w-]*)(\s.*)?/gm;
++  let level = 1;
++  for (let sign = signs.exec(rest); sign; sign = signs.exec(rest)) {
++    if (!sign[2] || !sign[2].endsWith(":::")) {
++      level += sign[1] ? 1 : -1;
++    }
++    if (level === 0) {
++      return from + rest.slice(0, sign.index).split("\n").length - 1;
++    }
++  }
++  return -1;
++}
++// PandaWiki patch: HTML the editor shows as a block of its own. Other elements (<div>, <center>,
++// <font>...) only hold content: their first line is read as text and what follows as Markdown, as
++// before, though CommonMark shows Markdown inside a <div> as its source
++var HTML_BLOCK_REGEX = /^(?:<[a-z][^>]*>[^\S\n]*)*?<(details|table|pre|ul|ol|blockquote|h[1-6])(?:\s[^>]*)?>/i;
++var MARKDOWN_LINE_REGEX = /^[ \t]*(?:(?:[-+*>]|\d+\.|#{1,6})[ \t]+\S|```|~~~|\|)/m;
++// Markdown in such an element is shown formatted as well, as before, unless the element holds HTML
++// of its own (rows, <li>, <summary>) or is <pre>
++function isMarkdownInHtml(tag, html, lexer) {
++  return !/^pre$/i.test(tag) && !/<(?:tr|li|summary)[\s>]/i.test(html) && (MARKDOWN_LINE_REGEX.test(html) || lexer.inlineTokens(html).some((t) => !["text", "html", "br", "escape"].includes(t.type)));
++}
 +// PandaWiki patch: whether the text of a list item starts with a block, as CommonMark reads it.
 +// Upstream reads the first line of a numbered or task item as text whatever it is. It stays text
-+// (as before) where nothing ends the block (a code fence or $$ without its closing line), for
++// (as before) where nothing ends the block (code, $$, ::: or HTML without its closing line), for
 +// rules ("1. ____") and for ">", "#" without a space after them ("1. >5 MB", "1. #1"). In a task
-+// item only code, formulas, ::: blocks and HTML: GFM reads anything after "[ ]" as text.
-+function startsWithBlock(text, isTask = false) {
-+  const [first, second = ""] = text.split("\n", 2);
++// item not for quotes, headings and lists either: GFM reads anything after "[ ]" as text.
++// Only the start is read here: the whole item would be read again at each level of nested lists
++function startsWithBlock(text, lexer, isTask = false) {
++  const lines = text.split("\n");
++  const [first, second = ""] = lines;
++  const isRead = (type, src) => lexer.blockTokens(src)[0].type === type;
 +  const fence = first.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/);
 +  if (fence) {
 +    return new RegExp(`\n {0,3}${fence[1]}${fence[1][0]}*[^\\S\n]*(?:\n|$)`).test(text);
 +  }
-+  const tag = first.match(/^<([a-z][\w-]*)(?:\s[^>]*)?>/i);
++  if (/^<!--/.test(first)) {
++    return !first.includes("-->") && text.includes("-->");
++  }
++  const tag = first.match(HTML_BLOCK_REGEX);
 +  if (tag) {
 +    // on several lines; an element that ends on the first line is shown by the text path as well
 +    const end = new RegExp(`</${tag[1]}\\s*>`, "i");
-+    return !end.test(first) && end.test(text);
++    if (end.test(first) || !end.test(text) || !isRead("html", `${first}\n${second}`)) {
++      return false;
++    }
++    return !isMarkdownInHtml(tag[1], text.split(/\n[ \t]*\n/, 1)[0], lexer);
 +  }
-+  if (/^:::[\w-]/.test(first) || /^\$\$[^\S\n]*\n[^$]+\$\$/.test(text)) {
++  if (/^\$\$[^\S\n]*\n[^$]+\$\$/.test(text) || findAlertEnd(first, lines, 1, lines.length, lexer) !== -1) {
 +    return true;
++  }
++  if (first.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second) && second.includes("|")) {
++    return isRead("table", `${first}\n${second}`);
 +  }
 +  if (isTask) {
 +    return false;
 +  }
-+  return /^>[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^[-+*][ \t]+\S/.test(first) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(first) || first.includes("|") && second.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second);
++  // a quote may start with an empty line (">"), as a quote with a table or code is exported
++  return /^>+[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^(?: {0,3}>[ \t]*\n)+ {0,3}>[ \t]*[^\s>]/.test(text) || startsWithList(first);
++}
++// "1. - a", "1. 1. a"; not a rule ("1. - - -")
++function startsWithList(line) {
++  return /^(?:[-+*]|\d{1,9}[.)])[ \t]+\S/.test(line) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(line);
 +}
 +// PandaWiki patch: the blocks of a list item that starts with one, else undefined
 +function leadingBlocks(text, lexer, isTask = false) {
-+  const blocks = startsWithBlock(text, isTask) ? lexer.blockTokens(text) : [];
-+  if (blocks.length === 0 || blocks[0].type === "paragraph" || blocks[0].type === "text") {
-+    return void 0;
-+  }
-+  // Markdown inside a <div> or <p> is shown formatted in a numbered or task item, though not in
-+  // CommonMark: as before
-+  if (blocks[0].type === "html" && /^<(?:div|p)\b/i.test(text) && lexer.inlineTokens(blocks[0].raw).some((t) => !["text", "html", "br", "escape"].includes(t.type))) {
-+    return void 0;
-+  }
-+  return blocks;
++  const blocks = startsWithBlock(text, lexer, isTask) ? lexer.blockTokens(text) : [];
++  return blocks.length > 0 && blocks[0].type !== "paragraph" && blocks[0].type !== "text" ? blocks : void 0;
 +}
 +// PandaWiki patch: the line that closes the code fence `text` opens, among the lines of the same
-+// item from `from` on; -1 when text opens none or nothing closes it
-+function findFenceEnd(text, lines, from, indentLevel) {
++// item, lines[from] to lines[to - 1]; -1 when text opens none or nothing closes it. `unclosed`
++// remembers the shortest fence of each kind that nothing closes: a later one is not closed either
++function findFenceEnd(text, lines, from, to, unclosed) {
 +  const fence = text.match(/^(`{3,}(?=[^`]*$)|~{3,})/);
-+  if (!fence) {
++  if (!fence || fence[1].length >= unclosed[fence[1][0]]) {
 +    return -1;
 +  }
-+  for (let i = from; i < lines.length; i += 1) {
-+    const line = lines[i];
-+    const item = line.match(ORDERED_LIST_ITEM_REGEX);
-+    if (line.trim() !== "" && !line.match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
-+      return -1;
-+    }
-+    if (new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`).test(line)) {
++  const end = new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`);
++  for (let i = from; i < to; i += 1) {
++    if (end.test(lines[i])) {
 +      return i;
 +    }
 +  }
++  unclosed[fence[1][0]] = fence[1].length;
 +  return -1;
++}
++// PandaWiki patch: the line after the last one that can belong to the item before lines[from]
++function findItemEnd(lines, from, indentLevel) {
++  let end = from;
++  while (end < lines.length) {
++    const item = lines[end].match(ORDERED_LIST_ITEM_REGEX);
++    if (lines[end].trim() !== "" && !lines[end].match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
++      break;
++    }
++    end += 1;
++  }
++  return end;
 +}
 +// PandaWiki patch: an item's text without the blank lines around it. The spaces before a code
 +// fence it starts with stay: marked takes as many from each line of the code
@@ -121,26 +172,73 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
 +  const trimmed = text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
 +  return /^ {1,3}(?:`{3}|~{3})/.test(trimmed) ? trimmed : trimmed.trim();
 +}
- function collectOrderedListItems(lines) {
++// PandaWiki patch: the lines of an item for reading it as text. A line that starts with a tag, also
++// "</div>", keeps a space of its indentation, as before: without it marked takes everything up to
++// the next blank line for HTML and the Markdown there is shown as its source. A <table>,
++// <details>... below a text is a block, and what follows it is Markdown, as before
++function indentTags(lines, codeLines, lexer) {
++  const result = [lines[0]];
++  for (let i = 1; i < lines.length; i += 1) {
++    const isTag = lines[i].startsWith("<") && !codeLines.has(i);
++    const block = isTag && lines[i].match(HTML_BLOCK_REGEX);
++    if (!block) {
++      result.push(isTag ? ` ${lines[i]}` : lines[i]);
++      continue;
++    }
++    const above = i > 1 ? lines[i - 1] : "";
++    const end = new RegExp(`</${block[1]}\\s*>`, "i");
++    const from = result.push(lines[i]) - 1;
++    while (!end.test(lines[i]) && lines[i + 1]) {
++      i += 1;
++      result.push(lines[i]);
++    }
++    if (isMarkdownInHtml(block[1], result.slice(from).join("\n"), lexer)) {
++      result[from] = ` ${result[from]}`;
++    } else if (end.test(lines[i]) && above && !above.startsWith("<") && !MARKDOWN_LINE_REGEX.test(above)) {
++      result.push("");
++    }
++  }
++  return result;
++}
++function collectOrderedListItems(lines, lexer) {
    const listItems = [];
    let currentLineIndex = 0;
-@@ -502,32 +580,62 @@ function collectOrderedListItems(lines) {
+   let consumed = 0;
+@@ -502,32 +658,77 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
 -    let itemContent = content;
      let nextLineIndex = currentLineIndex + 1;
      const itemLines = [line];
-+    // PandaWiki patch: numbered lines inside a code block are code, not items
-+    let fenceEnd = findFenceEnd(content, lines, nextLineIndex, indentLevel);
++    // PandaWiki patch: numbered lines inside a code or ::: block belong to the block, and in an
++    // item that starts with a list those indented as far as this list belong to it: not items
++    const textStart = line.length - content.length;
++    const isListFirst = startsWithList(content);
++    const unclosed = {};
 +    const codeLines = /* @__PURE__ */ new Set();
++    let itemEnd = -1;
++    let fenceEnd = -1;
++    let alertEnd = -1;
++    const findBlockEnds = (text) => {
++      const opener = text.replace(/^\s*(?:[-+*][ \t]+)*/, "");
++      if (!/^(?:`{3}|~{3}|:::)/.test(opener)) {
++        return;
++      }
++      itemEnd = itemEnd === -1 ? findItemEnd(lines, nextLineIndex, indentLevel) : itemEnd;
++      fenceEnd = findFenceEnd(opener, lines, nextLineIndex, itemEnd, unclosed);
++      if (nextLineIndex > alertEnd) {
++        alertEnd = findAlertEnd(opener, lines, nextLineIndex, itemEnd, lexer);
++      }
++    };
++    findBlockEnds(content);
      while (nextLineIndex < lines.length) {
        const nextLine = lines[nextLineIndex];
        const nextMatch = nextLine.match(ORDERED_LIST_ITEM_REGEX);
 -      if (nextMatch) {
 +      if (nextLineIndex <= fenceEnd) {
 +        codeLines.add(itemLines.length);
-+      } else if (nextMatch) {
++      } else if (nextMatch && nextLineIndex > alertEnd && !(isListFirst && nextMatch[1].length >= textStart)) {
          break;
        }
        if (nextLine.trim() === "") {
@@ -148,13 +246,13 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
 -        itemContent += "\n";
          nextLineIndex += 1;
        } else if (nextLine.match(INDENTED_LINE_REGEX)) {
-+        if (nextLineIndex > fenceEnd) {
-+          fenceEnd = findFenceEnd(nextLine.trimStart(), lines, nextLineIndex + 1, indentLevel);
-+        }
          itemLines.push(nextLine);
 -        itemContent += `
 -${nextLine.slice(indentLevel + 2)}`;
          nextLineIndex += 1;
++        if (nextLineIndex > fenceEnd + 1) {
++          findBlockEnds(nextLine);
++        }
        } else {
          break;
        }
@@ -164,15 +262,11 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
 +    // with the spaces left over. Only the indentation goes, not the text of a line indented by
 +    // less (one space or a tab); in code a tab counts as the whole indentation
 +    const marker = indentLevel + number.length + 2;
-+    const textStart = line.length - content.length;
-+    const width = Math.max(
-+      indentLevel + 2,
-+      Math.min(
-+        content && textStart < marker + 4 ? textStart : marker,
-+        ...itemLines.slice(1).filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length)
-+      )
++    const width = itemLines.slice(1).reduce(
++      (least, l) => l.trim() === "" ? least : Math.max(indentLevel + 2, Math.min(least, l.length - l.trimStart().length)),
++      content && textStart < marker + 4 ? textStart : marker
 +    );
-+    const itemContent = itemLines.map((l, i) => {
++    const contentLines = itemLines.map((l, i) => {
 +      if (i === 0) {
 +        return content;
 +      }
@@ -183,22 +277,25 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
 +        return l.replace(new RegExp(`^(?: {0,${width - 1}}\t| {1,${width}})`), "");
 +      }
 +      return l.slice(0, width).trimStart() + l.slice(width);
-+    }).join("\n");
++    });
      listItems.push({
        indent: indentLevel,
        number: parseInt(number, 10),
 -      content: itemContent.trim(),
-+      content: trimItem(itemContent),
++      content: trimItem(contentLines.join("\n")),
++      text: trimItem((width > indentLevel + 2 ? indentTags(contentLines, codeLines, lexer) : contentLines).join("\n")),
 +      isFirstLineEmpty: content.trim() === "",
        raw: itemLines.join("\n")
      });
      consumed = nextLineIndex;
-@@ -543,8 +651,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -542,9 +743,12 @@ function buildNestedStructure(items, baseIndent, lexer) {
+   while (currentIndex < items.length) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
-       const contentLines = item.content.split("\n");
+-      const contentLines = item.content.split("\n");
 -      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
 -      const tokens = [];
++      const contentLines = item.text.split("\n");
 +      // PandaWiki patch: an item that starts with a block (code, a quote, "1. $$"...) is read as
 +      // blocks, not as a "```" or "$$" paragraph followed by its source
 +      const blocks = leadingBlocks(item.content, lexer);
@@ -207,7 +304,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -552,7 +663,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -552,7 +756,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -216,7 +313,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
        if (additionalContent) {
          const blockTokens = lexer.blockTokens(additionalContent);
          tokens.push(...blockTokens);
-@@ -577,7 +688,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -577,7 +781,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -227,7 +324,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -610,6 +723,9 @@ function parseListItems(items, helpers) {
+@@ -610,6 +816,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -237,7 +334,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
      return {
        type: "listItem",
        content
-@@ -621,6 +737,8 @@ function parseListItems(items, helpers) {
+@@ -621,6 +830,8 @@ function parseListItems(items, helpers) {
  var ListItemName2 = "listItem";
  var TextStyleName2 = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -246,7 +343,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
  var OrderedList = import_core9.Node.create({
    name: "orderedList",
    addOptions() {
-@@ -683,6 +801,12 @@ var OrderedList = import_core9.Node.create({
+@@ -683,6 +894,18 @@ var OrderedList = import_core9.Node.create({
      if (!node.content) {
        return "";
      }
@@ -254,12 +351,18 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
 +    // number; items are numbered from 1 otherwise
 +    const start = node.attrs && node.attrs.start;
 +    if (typeof start === "number" && start !== 1 && start >= 0) {
-+      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++      return node.content.map((child, i) => {
++        const prefix = `${start + i}. `;
++        const item = h.renderChildren([child]).replace(/^1\. /, prefix);
++        // an item that starts with a block (see ListItem) is indented by the width of "1. "
++        const startsWithText = !child.content || !child.content[0] || ["paragraph", "text"].includes(child.content[0].type);
++        return startsWithText ? item : item.replace(/\n(?=[^\n])/g, `\n${" ".repeat(prefix.length - 3)}`);
++      }).join("\n");
 +    }
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -690,11 +814,17 @@ var OrderedList = import_core9.Node.create({
+@@ -690,13 +913,19 @@ var OrderedList = import_core9.Node.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -275,9 +378,12 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
        var _a;
 +      blockSource = src;
        const lines = src.split("\n");
-       const [listItems, consumed] = collectOrderedListItems(lines);
+-      const [listItems, consumed] = collectOrderedListItems(lines);
++      const [listItems, consumed] = collectOrderedListItems(lines, lexer);
        if (listItems.length === 0) {
-@@ -816,7 +946,9 @@ var TaskItem = import_core10.Node.create({
+         return void 0;
+       }
+@@ -816,7 +1045,9 @@ var TaskItem = import_core10.Node.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -288,102 +394,93 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..080c359649f10a573fdf7c92229d37e0
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -833,6 +965,9 @@ var TaskItem = import_core10.Node.create({
+@@ -833,6 +1064,11 @@ var TaskItem = import_core10.Node.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
 +    if (isBlockFirst(node)) {
-+      return renderBlockFirstItem(node, h, prefix, "  ");
++      // right after "[ ] " a quote, heading, list or rule is read as text: it goes on the next line
++      const isText = ["blockquote", "heading", "bulletList", "orderedList", "taskList", "horizontalRule"].includes(node.content[0].type);
++      return renderBlockFirstItem(node, h, isText ? `${prefix}\n  ` : prefix, "  ");
 +    }
      return (0, import_core10.renderNestedMarkdownContent)(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -929,6 +1064,22 @@ var TaskItem = import_core10.Node.create({
+@@ -929,6 +1165,15 @@ var TaskItem = import_core10.Node.create({
  
  // src/task-list/task-list.ts
  var import_core11 = require("@tiptap/core");
-+// PandaWiki patch: the token of a task item that starts with a block, else undefined. `nested` are
-+// the lines after the first one; they may also be aligned with the text after "[ ] "
-+function blockTaskToken(data, nested, lexer) {
++// PandaWiki patch: the blocks of a task item that starts with one, else undefined. `nested` are the
++// lines after the first one; they may also be aligned with the text after "[ ] "
++function blockTask(data, nested, lexer) {
 +  const lines = nested.split("\n");
-+  const indents = lines.filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length);
-+  const width = Math.min(4, ...indents);
++  const width = lines.reduce((least, l) => l.trim() === "" ? least : Math.min(least, l.length - l.trimStart().length), 4);
 +  const blocks = leadingBlocks([data.mainContent, ...lines.map((l) => l.slice(width))].join("\n"), lexer, true);
-+  return blocks && {
-+    type: "taskItem",
-+    raw: "",
-+    indentLevel: data.indentLevel,
-+    checked: data.checked,
-+    blockFirst: true,
-+    nestedTokens: blocks
-+  };
++  data.blockFirst = !!blocks;
++  return blocks;
 +}
  var TaskList = import_core11.Node.create({
    name: "taskList",
    addOptions() {
-@@ -971,16 +1122,17 @@ var TaskList = import_core11.Node.create({
+@@ -971,11 +1216,12 @@ var TaskList = import_core11.Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
-+        let nested = "";
++        let item;
          const nestedResult = (0, import_core11.parseIndentedBlocks)(
            content,
            {
              itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -            extractItemData: (match) => ({
-+            extractItemData: (match) => (nested = "", {
++            extractItemData: (match) => (item = {
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-             }),
--            createToken: (data, nestedTokens) => ({
-+            createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-               type: "taskItem",
-               raw: "",
-               mainContent: data.mainContent,
-@@ -991,7 +1143,7 @@ var TaskList = import_core11.Node.create({
+@@ -988,10 +1234,11 @@ var TaskList = import_core11.Node.create({
+               checked: data.checked,
+               text: data.mainContent,
+               tokens: lexer.inlineTokens(data.mainContent),
++              blockFirst: data.blockFirst,
                nestedTokens
              }),
              // Allow recursive nesting
 -            customNestedParser: parseTaskListContent
-+            customNestedParser: (lines) => parseTaskListContent(nested = lines)
++            customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
            },
            lexer
          );
-@@ -1006,16 +1158,17 @@ var TaskList = import_core11.Node.create({
+@@ -1006,11 +1253,12 @@ var TaskList = import_core11.Node.create({
          }
          return lexer.blockTokens(content);
        };
-+      let nested = "";
++      let item;
        const result = (0, import_core11.parseIndentedBlocks)(
          src,
          {
            itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -          extractItemData: (match) => ({
-+          extractItemData: (match) => (nested = "", {
++          extractItemData: (match) => (item = {
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-           }),
--          createToken: (data, nestedTokens) => ({
-+          createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-             type: "taskItem",
-             raw: "",
-             mainContent: data.mainContent,
-@@ -1026,7 +1179,7 @@ var TaskList = import_core11.Node.create({
+@@ -1023,10 +1271,11 @@ var TaskList = import_core11.Node.create({
+             checked: data.checked,
+             text: data.mainContent,
+             tokens: lexer.inlineTokens(data.mainContent),
++            blockFirst: data.blockFirst,
              nestedTokens
            }),
            // Use the recursive parser for nested content
 -          customNestedParser: parseTaskListContent
-+          customNestedParser: (lines) => parseTaskListContent(nested = lines)
++          customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
          },
          lexer
        );
 diff --git a/dist/index.js b/dist/index.js
-index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485d4d9f872 100644
+index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..8e1ba9530b4dc3d234d71612ac41fb609f5fea8c 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -86,6 +86,17 @@ var BulletList = Node.create({
+@@ -86,6 +86,18 @@ var BulletList = Node.create({
  
  // src/item/list-item.ts
  import { mergeAttributes as mergeAttributes2, Node as Node2, renderNestedMarkdownContent } from "@tiptap/core";
@@ -391,7 +488,8 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
 +// first) is exported with all lines of the block inside the item: upstream leaves the lines after
 +// the first one unindented, which ends the item
 +function renderBlockFirstItem(node, h, prefix, indent) {
-+  const blocks = node.content.map((child) => h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
++  // "- ---" would be a rule, not an item
++  const blocks = node.content.map((child, i) => i === 0 && child.type === "horizontalRule" ? "***" : h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
 +  return prefix + blocks.filter(Boolean).join("\n\n").replace(/\n(?=[^\n])/g, `\n${indent}`);
 +}
 +var isBlockFirst = (node) => Array.isArray(node.content) && node.content.length > 0 && node.content[0].type !== "paragraph" && node.content[0].type !== "text";
@@ -401,7 +499,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
  var ListItem = Node2.create({
    name: "listItem",
    addOptions() {
-@@ -116,7 +127,7 @@ var ListItem = Node2.create({
+@@ -116,7 +128,7 @@ var ListItem = Node2.create({
      if (token.tokens && token.tokens.length > 0) {
        const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
        if (hasParagraphTokens) {
@@ -410,7 +508,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
        } else {
          const firstToken = token.tokens[0];
          if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -129,11 +140,11 @@ var ListItem = Node2.create({
+@@ -129,11 +141,11 @@ var ListItem = Node2.create({
            ];
            if (token.tokens.length > 1) {
              const remainingTokens = token.tokens.slice(1);
@@ -424,7 +522,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
          }
        }
      }
-@@ -151,6 +162,10 @@ var ListItem = Node2.create({
+@@ -151,6 +163,10 @@ var ListItem = Node2.create({
      };
    },
    renderMarkdown: (node, h, ctx) => {
@@ -435,66 +533,116 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
      return renderNestedMarkdownContent(
        node,
        h,
-@@ -460,6 +475,69 @@ import { mergeAttributes as mergeAttributes3, Node as Node3, wrappingInputRule a
+@@ -460,7 +476,147 @@ import { mergeAttributes as mergeAttributes3, Node as Node3, wrappingInputRule a
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
+-function collectOrderedListItems(lines) {
++// PandaWiki patch: the line that ends the ::: block (alert, details...) `text` starts, among
++// lines[from] to lines[to - 1]; -1 when text starts none or nothing ends it. Counted as
++// @tiptap/core does: a ":::" right below another one is not seen
++function findAlertEnd(text, lines, from, to, lexer) {
++  if (!/^:::[\w-]/.test(text) || lexer.blockTokens(`${text}\n:::`)[0].type === "paragraph") {
++    return -1;
++  }
++  const rest = lines.slice(from, to).map((line) => line.trim()).join("\n");
++  const signs = /^:::([\w-]*)(\s.*)?/gm;
++  let level = 1;
++  for (let sign = signs.exec(rest); sign; sign = signs.exec(rest)) {
++    if (!sign[2] || !sign[2].endsWith(":::")) {
++      level += sign[1] ? 1 : -1;
++    }
++    if (level === 0) {
++      return from + rest.slice(0, sign.index).split("\n").length - 1;
++    }
++  }
++  return -1;
++}
++// PandaWiki patch: HTML the editor shows as a block of its own. Other elements (<div>, <center>,
++// <font>...) only hold content: their first line is read as text and what follows as Markdown, as
++// before, though CommonMark shows Markdown inside a <div> as its source
++var HTML_BLOCK_REGEX = /^(?:<[a-z][^>]*>[^\S\n]*)*?<(details|table|pre|ul|ol|blockquote|h[1-6])(?:\s[^>]*)?>/i;
++var MARKDOWN_LINE_REGEX = /^[ \t]*(?:(?:[-+*>]|\d+\.|#{1,6})[ \t]+\S|```|~~~|\|)/m;
++// Markdown in such an element is shown formatted as well, as before, unless the element holds HTML
++// of its own (rows, <li>, <summary>) or is <pre>
++function isMarkdownInHtml(tag, html, lexer) {
++  return !/^pre$/i.test(tag) && !/<(?:tr|li|summary)[\s>]/i.test(html) && (MARKDOWN_LINE_REGEX.test(html) || lexer.inlineTokens(html).some((t) => !["text", "html", "br", "escape"].includes(t.type)));
++}
 +// PandaWiki patch: whether the text of a list item starts with a block, as CommonMark reads it.
 +// Upstream reads the first line of a numbered or task item as text whatever it is. It stays text
-+// (as before) where nothing ends the block (a code fence or $$ without its closing line), for
++// (as before) where nothing ends the block (code, $$, ::: or HTML without its closing line), for
 +// rules ("1. ____") and for ">", "#" without a space after them ("1. >5 MB", "1. #1"). In a task
-+// item only code, formulas, ::: blocks and HTML: GFM reads anything after "[ ]" as text.
-+function startsWithBlock(text, isTask = false) {
-+  const [first, second = ""] = text.split("\n", 2);
++// item not for quotes, headings and lists either: GFM reads anything after "[ ]" as text.
++// Only the start is read here: the whole item would be read again at each level of nested lists
++function startsWithBlock(text, lexer, isTask = false) {
++  const lines = text.split("\n");
++  const [first, second = ""] = lines;
++  const isRead = (type, src) => lexer.blockTokens(src)[0].type === type;
 +  const fence = first.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/);
 +  if (fence) {
 +    return new RegExp(`\n {0,3}${fence[1]}${fence[1][0]}*[^\\S\n]*(?:\n|$)`).test(text);
 +  }
-+  const tag = first.match(/^<([a-z][\w-]*)(?:\s[^>]*)?>/i);
++  if (/^<!--/.test(first)) {
++    return !first.includes("-->") && text.includes("-->");
++  }
++  const tag = first.match(HTML_BLOCK_REGEX);
 +  if (tag) {
 +    // on several lines; an element that ends on the first line is shown by the text path as well
 +    const end = new RegExp(`</${tag[1]}\\s*>`, "i");
-+    return !end.test(first) && end.test(text);
++    if (end.test(first) || !end.test(text) || !isRead("html", `${first}\n${second}`)) {
++      return false;
++    }
++    return !isMarkdownInHtml(tag[1], text.split(/\n[ \t]*\n/, 1)[0], lexer);
 +  }
-+  if (/^:::[\w-]/.test(first) || /^\$\$[^\S\n]*\n[^$]+\$\$/.test(text)) {
++  if (/^\$\$[^\S\n]*\n[^$]+\$\$/.test(text) || findAlertEnd(first, lines, 1, lines.length, lexer) !== -1) {
 +    return true;
++  }
++  if (first.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second) && second.includes("|")) {
++    return isRead("table", `${first}\n${second}`);
 +  }
 +  if (isTask) {
 +    return false;
 +  }
-+  return /^>[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^[-+*][ \t]+\S/.test(first) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(first) || first.includes("|") && second.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second);
++  // a quote may start with an empty line (">"), as a quote with a table or code is exported
++  return /^>+[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^(?: {0,3}>[ \t]*\n)+ {0,3}>[ \t]*[^\s>]/.test(text) || startsWithList(first);
++}
++// "1. - a", "1. 1. a"; not a rule ("1. - - -")
++function startsWithList(line) {
++  return /^(?:[-+*]|\d{1,9}[.)])[ \t]+\S/.test(line) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(line);
 +}
 +// PandaWiki patch: the blocks of a list item that starts with one, else undefined
 +function leadingBlocks(text, lexer, isTask = false) {
-+  const blocks = startsWithBlock(text, isTask) ? lexer.blockTokens(text) : [];
-+  if (blocks.length === 0 || blocks[0].type === "paragraph" || blocks[0].type === "text") {
-+    return void 0;
-+  }
-+  // Markdown inside a <div> or <p> is shown formatted in a numbered or task item, though not in
-+  // CommonMark: as before
-+  if (blocks[0].type === "html" && /^<(?:div|p)\b/i.test(text) && lexer.inlineTokens(blocks[0].raw).some((t) => !["text", "html", "br", "escape"].includes(t.type))) {
-+    return void 0;
-+  }
-+  return blocks;
++  const blocks = startsWithBlock(text, lexer, isTask) ? lexer.blockTokens(text) : [];
++  return blocks.length > 0 && blocks[0].type !== "paragraph" && blocks[0].type !== "text" ? blocks : void 0;
 +}
 +// PandaWiki patch: the line that closes the code fence `text` opens, among the lines of the same
-+// item from `from` on; -1 when text opens none or nothing closes it
-+function findFenceEnd(text, lines, from, indentLevel) {
++// item, lines[from] to lines[to - 1]; -1 when text opens none or nothing closes it. `unclosed`
++// remembers the shortest fence of each kind that nothing closes: a later one is not closed either
++function findFenceEnd(text, lines, from, to, unclosed) {
 +  const fence = text.match(/^(`{3,}(?=[^`]*$)|~{3,})/);
-+  if (!fence) {
++  if (!fence || fence[1].length >= unclosed[fence[1][0]]) {
 +    return -1;
 +  }
-+  for (let i = from; i < lines.length; i += 1) {
-+    const line = lines[i];
-+    const item = line.match(ORDERED_LIST_ITEM_REGEX);
-+    if (line.trim() !== "" && !line.match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
-+      return -1;
-+    }
-+    if (new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`).test(line)) {
++  const end = new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`);
++  for (let i = from; i < to; i += 1) {
++    if (end.test(lines[i])) {
 +      return i;
 +    }
 +  }
++  unclosed[fence[1][0]] = fence[1].length;
 +  return -1;
++}
++// PandaWiki patch: the line after the last one that can belong to the item before lines[from]
++function findItemEnd(lines, from, indentLevel) {
++  let end = from;
++  while (end < lines.length) {
++    const item = lines[end].match(ORDERED_LIST_ITEM_REGEX);
++    if (lines[end].trim() !== "" && !lines[end].match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
++      break;
++    }
++    end += 1;
++  }
++  return end;
 +}
 +// PandaWiki patch: an item's text without the blank lines around it. The spaces before a code
 +// fence it starts with stay: marked takes as many from each line of the code
@@ -502,26 +650,73 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
 +  const trimmed = text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
 +  return /^ {1,3}(?:`{3}|~{3})/.test(trimmed) ? trimmed : trimmed.trim();
 +}
- function collectOrderedListItems(lines) {
++// PandaWiki patch: the lines of an item for reading it as text. A line that starts with a tag, also
++// "</div>", keeps a space of its indentation, as before: without it marked takes everything up to
++// the next blank line for HTML and the Markdown there is shown as its source. A <table>,
++// <details>... below a text is a block, and what follows it is Markdown, as before
++function indentTags(lines, codeLines, lexer) {
++  const result = [lines[0]];
++  for (let i = 1; i < lines.length; i += 1) {
++    const isTag = lines[i].startsWith("<") && !codeLines.has(i);
++    const block = isTag && lines[i].match(HTML_BLOCK_REGEX);
++    if (!block) {
++      result.push(isTag ? ` ${lines[i]}` : lines[i]);
++      continue;
++    }
++    const above = i > 1 ? lines[i - 1] : "";
++    const end = new RegExp(`</${block[1]}\\s*>`, "i");
++    const from = result.push(lines[i]) - 1;
++    while (!end.test(lines[i]) && lines[i + 1]) {
++      i += 1;
++      result.push(lines[i]);
++    }
++    if (isMarkdownInHtml(block[1], result.slice(from).join("\n"), lexer)) {
++      result[from] = ` ${result[from]}`;
++    } else if (end.test(lines[i]) && above && !above.startsWith("<") && !MARKDOWN_LINE_REGEX.test(above)) {
++      result.push("");
++    }
++  }
++  return result;
++}
++function collectOrderedListItems(lines, lexer) {
    const listItems = [];
    let currentLineIndex = 0;
-@@ -472,32 +550,62 @@ function collectOrderedListItems(lines) {
+   let consumed = 0;
+@@ -472,32 +628,77 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
 -    let itemContent = content;
      let nextLineIndex = currentLineIndex + 1;
      const itemLines = [line];
-+    // PandaWiki patch: numbered lines inside a code block are code, not items
-+    let fenceEnd = findFenceEnd(content, lines, nextLineIndex, indentLevel);
++    // PandaWiki patch: numbered lines inside a code or ::: block belong to the block, and in an
++    // item that starts with a list those indented as far as this list belong to it: not items
++    const textStart = line.length - content.length;
++    const isListFirst = startsWithList(content);
++    const unclosed = {};
 +    const codeLines = /* @__PURE__ */ new Set();
++    let itemEnd = -1;
++    let fenceEnd = -1;
++    let alertEnd = -1;
++    const findBlockEnds = (text) => {
++      const opener = text.replace(/^\s*(?:[-+*][ \t]+)*/, "");
++      if (!/^(?:`{3}|~{3}|:::)/.test(opener)) {
++        return;
++      }
++      itemEnd = itemEnd === -1 ? findItemEnd(lines, nextLineIndex, indentLevel) : itemEnd;
++      fenceEnd = findFenceEnd(opener, lines, nextLineIndex, itemEnd, unclosed);
++      if (nextLineIndex > alertEnd) {
++        alertEnd = findAlertEnd(opener, lines, nextLineIndex, itemEnd, lexer);
++      }
++    };
++    findBlockEnds(content);
      while (nextLineIndex < lines.length) {
        const nextLine = lines[nextLineIndex];
        const nextMatch = nextLine.match(ORDERED_LIST_ITEM_REGEX);
 -      if (nextMatch) {
 +      if (nextLineIndex <= fenceEnd) {
 +        codeLines.add(itemLines.length);
-+      } else if (nextMatch) {
++      } else if (nextMatch && nextLineIndex > alertEnd && !(isListFirst && nextMatch[1].length >= textStart)) {
          break;
        }
        if (nextLine.trim() === "") {
@@ -529,13 +724,13 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
 -        itemContent += "\n";
          nextLineIndex += 1;
        } else if (nextLine.match(INDENTED_LINE_REGEX)) {
-+        if (nextLineIndex > fenceEnd) {
-+          fenceEnd = findFenceEnd(nextLine.trimStart(), lines, nextLineIndex + 1, indentLevel);
-+        }
          itemLines.push(nextLine);
 -        itemContent += `
 -${nextLine.slice(indentLevel + 2)}`;
          nextLineIndex += 1;
++        if (nextLineIndex > fenceEnd + 1) {
++          findBlockEnds(nextLine);
++        }
        } else {
          break;
        }
@@ -545,15 +740,11 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
 +    // with the spaces left over. Only the indentation goes, not the text of a line indented by
 +    // less (one space or a tab); in code a tab counts as the whole indentation
 +    const marker = indentLevel + number.length + 2;
-+    const textStart = line.length - content.length;
-+    const width = Math.max(
-+      indentLevel + 2,
-+      Math.min(
-+        content && textStart < marker + 4 ? textStart : marker,
-+        ...itemLines.slice(1).filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length)
-+      )
++    const width = itemLines.slice(1).reduce(
++      (least, l) => l.trim() === "" ? least : Math.max(indentLevel + 2, Math.min(least, l.length - l.trimStart().length)),
++      content && textStart < marker + 4 ? textStart : marker
 +    );
-+    const itemContent = itemLines.map((l, i) => {
++    const contentLines = itemLines.map((l, i) => {
 +      if (i === 0) {
 +        return content;
 +      }
@@ -564,22 +755,25 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
 +        return l.replace(new RegExp(`^(?: {0,${width - 1}}\t| {1,${width}})`), "");
 +      }
 +      return l.slice(0, width).trimStart() + l.slice(width);
-+    }).join("\n");
++    });
      listItems.push({
        indent: indentLevel,
        number: parseInt(number, 10),
 -      content: itemContent.trim(),
-+      content: trimItem(itemContent),
++      content: trimItem(contentLines.join("\n")),
++      text: trimItem((width > indentLevel + 2 ? indentTags(contentLines, codeLines, lexer) : contentLines).join("\n")),
 +      isFirstLineEmpty: content.trim() === "",
        raw: itemLines.join("\n")
      });
      consumed = nextLineIndex;
-@@ -513,8 +621,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -512,9 +713,12 @@ function buildNestedStructure(items, baseIndent, lexer) {
+   while (currentIndex < items.length) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
-       const contentLines = item.content.split("\n");
+-      const contentLines = item.content.split("\n");
 -      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
 -      const tokens = [];
++      const contentLines = item.text.split("\n");
 +      // PandaWiki patch: an item that starts with a block (code, a quote, "1. $$"...) is read as
 +      // blocks, not as a "```" or "$$" paragraph followed by its source
 +      const blocks = leadingBlocks(item.content, lexer);
@@ -588,7 +782,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -522,7 +633,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -522,7 +726,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -597,7 +791,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
        if (additionalContent) {
          const blockTokens = lexer.blockTokens(additionalContent);
          tokens.push(...blockTokens);
-@@ -547,7 +658,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -547,7 +751,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -608,7 +802,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -580,6 +693,9 @@ function parseListItems(items, helpers) {
+@@ -580,6 +786,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -618,7 +812,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
      return {
        type: "listItem",
        content
-@@ -591,6 +707,8 @@ function parseListItems(items, helpers) {
+@@ -591,6 +800,8 @@ function parseListItems(items, helpers) {
  var ListItemName2 = "listItem";
  var TextStyleName2 = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -627,7 +821,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
  var OrderedList = Node3.create({
    name: "orderedList",
    addOptions() {
-@@ -653,6 +771,12 @@ var OrderedList = Node3.create({
+@@ -653,6 +864,18 @@ var OrderedList = Node3.create({
      if (!node.content) {
        return "";
      }
@@ -635,12 +829,18 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
 +    // number; items are numbered from 1 otherwise
 +    const start = node.attrs && node.attrs.start;
 +    if (typeof start === "number" && start !== 1 && start >= 0) {
-+      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++      return node.content.map((child, i) => {
++        const prefix = `${start + i}. `;
++        const item = h.renderChildren([child]).replace(/^1\. /, prefix);
++        // an item that starts with a block (see ListItem) is indented by the width of "1. "
++        const startsWithText = !child.content || !child.content[0] || ["paragraph", "text"].includes(child.content[0].type);
++        return startsWithText ? item : item.replace(/\n(?=[^\n])/g, `\n${" ".repeat(prefix.length - 3)}`);
++      }).join("\n");
 +    }
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -660,11 +784,17 @@ var OrderedList = Node3.create({
+@@ -660,13 +883,19 @@ var OrderedList = Node3.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -656,9 +856,12 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
        var _a;
 +      blockSource = src;
        const lines = src.split("\n");
-       const [listItems, consumed] = collectOrderedListItems(lines);
+-      const [listItems, consumed] = collectOrderedListItems(lines);
++      const [listItems, consumed] = collectOrderedListItems(lines, lexer);
        if (listItems.length === 0) {
-@@ -786,7 +916,9 @@ var TaskItem = Node4.create({
+         return void 0;
+       }
+@@ -786,7 +1015,9 @@ var TaskItem = Node4.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -669,102 +872,93 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..f25e6c4a07f1576b294701155d525485
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -803,6 +935,9 @@ var TaskItem = Node4.create({
+@@ -803,6 +1034,11 @@ var TaskItem = Node4.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
 +    if (isBlockFirst(node)) {
-+      return renderBlockFirstItem(node, h, prefix, "  ");
++      // right after "[ ] " a quote, heading, list or rule is read as text: it goes on the next line
++      const isText = ["blockquote", "heading", "bulletList", "orderedList", "taskList", "horizontalRule"].includes(node.content[0].type);
++      return renderBlockFirstItem(node, h, isText ? `${prefix}\n  ` : prefix, "  ");
 +    }
      return renderNestedMarkdownContent2(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -899,6 +1034,22 @@ var TaskItem = Node4.create({
+@@ -899,6 +1135,15 @@ var TaskItem = Node4.create({
  
  // src/task-list/task-list.ts
  import { mergeAttributes as mergeAttributes5, Node as Node5, parseIndentedBlocks } from "@tiptap/core";
-+// PandaWiki patch: the token of a task item that starts with a block, else undefined. `nested` are
-+// the lines after the first one; they may also be aligned with the text after "[ ] "
-+function blockTaskToken(data, nested, lexer) {
++// PandaWiki patch: the blocks of a task item that starts with one, else undefined. `nested` are the
++// lines after the first one; they may also be aligned with the text after "[ ] "
++function blockTask(data, nested, lexer) {
 +  const lines = nested.split("\n");
-+  const indents = lines.filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length);
-+  const width = Math.min(4, ...indents);
++  const width = lines.reduce((least, l) => l.trim() === "" ? least : Math.min(least, l.length - l.trimStart().length), 4);
 +  const blocks = leadingBlocks([data.mainContent, ...lines.map((l) => l.slice(width))].join("\n"), lexer, true);
-+  return blocks && {
-+    type: "taskItem",
-+    raw: "",
-+    indentLevel: data.indentLevel,
-+    checked: data.checked,
-+    blockFirst: true,
-+    nestedTokens: blocks
-+  };
++  data.blockFirst = !!blocks;
++  return blocks;
 +}
  var TaskList = Node5.create({
    name: "taskList",
    addOptions() {
-@@ -941,16 +1092,17 @@ var TaskList = Node5.create({
+@@ -941,11 +1186,12 @@ var TaskList = Node5.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
-+        let nested = "";
++        let item;
          const nestedResult = parseIndentedBlocks(
            content,
            {
              itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -            extractItemData: (match) => ({
-+            extractItemData: (match) => (nested = "", {
++            extractItemData: (match) => (item = {
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-             }),
--            createToken: (data, nestedTokens) => ({
-+            createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-               type: "taskItem",
-               raw: "",
-               mainContent: data.mainContent,
-@@ -961,7 +1113,7 @@ var TaskList = Node5.create({
+@@ -958,10 +1204,11 @@ var TaskList = Node5.create({
+               checked: data.checked,
+               text: data.mainContent,
+               tokens: lexer.inlineTokens(data.mainContent),
++              blockFirst: data.blockFirst,
                nestedTokens
              }),
              // Allow recursive nesting
 -            customNestedParser: parseTaskListContent
-+            customNestedParser: (lines) => parseTaskListContent(nested = lines)
++            customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
            },
            lexer
          );
-@@ -976,16 +1128,17 @@ var TaskList = Node5.create({
+@@ -976,11 +1223,12 @@ var TaskList = Node5.create({
          }
          return lexer.blockTokens(content);
        };
-+      let nested = "";
++      let item;
        const result = parseIndentedBlocks(
          src,
          {
            itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -          extractItemData: (match) => ({
-+          extractItemData: (match) => (nested = "", {
++          extractItemData: (match) => (item = {
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-           }),
--          createToken: (data, nestedTokens) => ({
-+          createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-             type: "taskItem",
-             raw: "",
-             mainContent: data.mainContent,
-@@ -996,7 +1149,7 @@ var TaskList = Node5.create({
+@@ -993,10 +1241,11 @@ var TaskList = Node5.create({
+             checked: data.checked,
+             text: data.mainContent,
+             tokens: lexer.inlineTokens(data.mainContent),
++            blockFirst: data.blockFirst,
              nestedTokens
            }),
            // Use the recursive parser for nested content
 -          customNestedParser: parseTaskListContent
-+          customNestedParser: (lines) => parseTaskListContent(nested = lines)
++          customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
          },
          lexer
        );
 diff --git a/dist/item/index.cjs b/dist/item/index.cjs
-index 82445d251a0b227f0067a6b5b07b2c67ad650829..520004e01aadcfaee986b0cbdd2390ccb6bfee0d 100644
+index 82445d251a0b227f0067a6b5b07b2c67ad650829..66230c08ce2b03f83c0f3d70f9c32836f6317066 100644
 --- a/dist/item/index.cjs
 +++ b/dist/item/index.cjs
-@@ -26,6 +26,17 @@ module.exports = __toCommonJS(index_exports);
+@@ -26,6 +26,18 @@ module.exports = __toCommonJS(index_exports);
  
  // src/item/list-item.ts
  var import_core = require("@tiptap/core");
@@ -772,7 +966,8 @@ index 82445d251a0b227f0067a6b5b07b2c67ad650829..520004e01aadcfaee986b0cbdd2390cc
 +// first) is exported with all lines of the block inside the item: upstream leaves the lines after
 +// the first one unindented, which ends the item
 +function renderBlockFirstItem(node, h, prefix, indent) {
-+  const blocks = node.content.map((child) => h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
++  // "- ---" would be a rule, not an item
++  const blocks = node.content.map((child, i) => i === 0 && child.type === "horizontalRule" ? "***" : h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
 +  return prefix + blocks.filter(Boolean).join("\n\n").replace(/\n(?=[^\n])/g, `\n${indent}`);
 +}
 +var isBlockFirst = (node) => Array.isArray(node.content) && node.content.length > 0 && node.content[0].type !== "paragraph" && node.content[0].type !== "text";
@@ -782,7 +977,7 @@ index 82445d251a0b227f0067a6b5b07b2c67ad650829..520004e01aadcfaee986b0cbdd2390cc
  var ListItem = import_core.Node.create({
    name: "listItem",
    addOptions() {
-@@ -56,7 +67,7 @@ var ListItem = import_core.Node.create({
+@@ -56,7 +68,7 @@ var ListItem = import_core.Node.create({
      if (token.tokens && token.tokens.length > 0) {
        const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
        if (hasParagraphTokens) {
@@ -791,7 +986,7 @@ index 82445d251a0b227f0067a6b5b07b2c67ad650829..520004e01aadcfaee986b0cbdd2390cc
        } else {
          const firstToken = token.tokens[0];
          if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -69,11 +80,11 @@ var ListItem = import_core.Node.create({
+@@ -69,11 +81,11 @@ var ListItem = import_core.Node.create({
            ];
            if (token.tokens.length > 1) {
              const remainingTokens = token.tokens.slice(1);
@@ -805,7 +1000,7 @@ index 82445d251a0b227f0067a6b5b07b2c67ad650829..520004e01aadcfaee986b0cbdd2390cc
          }
        }
      }
-@@ -91,6 +102,10 @@ var ListItem = import_core.Node.create({
+@@ -91,6 +103,10 @@ var ListItem = import_core.Node.create({
      };
    },
    renderMarkdown: (node, h, ctx) => {
@@ -817,17 +1012,18 @@ index 82445d251a0b227f0067a6b5b07b2c67ad650829..520004e01aadcfaee986b0cbdd2390cc
        node,
        h,
 diff --git a/dist/item/index.js b/dist/item/index.js
-index 5a871bc474a6e72f3df0afe945afc910dd005eb4..d8dfb729c5285a7406547e1e33b3e2b21444dd80 100644
+index 5a871bc474a6e72f3df0afe945afc910dd005eb4..7c3ca735bb66810626dc087296dcc16fa1b4a967 100644
 --- a/dist/item/index.js
 +++ b/dist/item/index.js
-@@ -1,5 +1,16 @@
+@@ -1,5 +1,17 @@
  // src/item/list-item.ts
  import { mergeAttributes, Node, renderNestedMarkdownContent } from "@tiptap/core";
 +// PandaWiki patch: an item that starts with a block (Markdown only, rich text has a paragraph
 +// first) is exported with all lines of the block inside the item: upstream leaves the lines after
 +// the first one unindented, which ends the item
 +function renderBlockFirstItem(node, h, prefix, indent) {
-+  const blocks = node.content.map((child) => h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
++  // "- ---" would be a rule, not an item
++  const blocks = node.content.map((child, i) => i === 0 && child.type === "horizontalRule" ? "***" : h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
 +  return prefix + blocks.filter(Boolean).join("\n\n").replace(/\n(?=[^\n])/g, `\n${indent}`);
 +}
 +var isBlockFirst = (node) => Array.isArray(node.content) && node.content.length > 0 && node.content[0].type !== "paragraph" && node.content[0].type !== "text";
@@ -837,7 +1033,7 @@ index 5a871bc474a6e72f3df0afe945afc910dd005eb4..d8dfb729c5285a7406547e1e33b3e2b2
  var ListItem = Node.create({
    name: "listItem",
    addOptions() {
-@@ -30,7 +41,7 @@ var ListItem = Node.create({
+@@ -30,7 +42,7 @@ var ListItem = Node.create({
      if (token.tokens && token.tokens.length > 0) {
        const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
        if (hasParagraphTokens) {
@@ -846,7 +1042,7 @@ index 5a871bc474a6e72f3df0afe945afc910dd005eb4..d8dfb729c5285a7406547e1e33b3e2b2
        } else {
          const firstToken = token.tokens[0];
          if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -43,11 +54,11 @@ var ListItem = Node.create({
+@@ -43,11 +55,11 @@ var ListItem = Node.create({
            ];
            if (token.tokens.length > 1) {
              const remainingTokens = token.tokens.slice(1);
@@ -860,7 +1056,7 @@ index 5a871bc474a6e72f3df0afe945afc910dd005eb4..d8dfb729c5285a7406547e1e33b3e2b2
          }
        }
      }
-@@ -65,6 +76,10 @@ var ListItem = Node.create({
+@@ -65,6 +77,10 @@ var ListItem = Node.create({
      };
    },
    renderMarkdown: (node, h, ctx) => {
@@ -872,10 +1068,10 @@ index 5a871bc474a6e72f3df0afe945afc910dd005eb4..d8dfb729c5285a7406547e1e33b3e2b2
        node,
        h,
 diff --git a/dist/kit/index.cjs b/dist/kit/index.cjs
-index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d7c814da6 100644
+index c30e179813bd2af97e1d729a0db48a3c2f874b6f..4eff7b437b3b204cbd9ac57b98562581729a767f 100644
 --- a/dist/kit/index.cjs
 +++ b/dist/kit/index.cjs
-@@ -107,6 +107,17 @@ var BulletList = import_core.Node.create({
+@@ -107,6 +107,18 @@ var BulletList = import_core.Node.create({
  
  // src/item/list-item.ts
  var import_core2 = require("@tiptap/core");
@@ -883,7 +1079,8 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
 +// first) is exported with all lines of the block inside the item: upstream leaves the lines after
 +// the first one unindented, which ends the item
 +function renderBlockFirstItem(node, h, prefix, indent) {
-+  const blocks = node.content.map((child) => h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
++  // "- ---" would be a rule, not an item
++  const blocks = node.content.map((child, i) => i === 0 && child.type === "horizontalRule" ? "***" : h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
 +  return prefix + blocks.filter(Boolean).join("\n\n").replace(/\n(?=[^\n])/g, `\n${indent}`);
 +}
 +var isBlockFirst = (node) => Array.isArray(node.content) && node.content.length > 0 && node.content[0].type !== "paragraph" && node.content[0].type !== "text";
@@ -893,7 +1090,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
  var ListItem = import_core2.Node.create({
    name: "listItem",
    addOptions() {
-@@ -137,7 +148,7 @@ var ListItem = import_core2.Node.create({
+@@ -137,7 +149,7 @@ var ListItem = import_core2.Node.create({
      if (token.tokens && token.tokens.length > 0) {
        const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
        if (hasParagraphTokens) {
@@ -902,7 +1099,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
        } else {
          const firstToken = token.tokens[0];
          if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -150,11 +161,11 @@ var ListItem = import_core2.Node.create({
+@@ -150,11 +162,11 @@ var ListItem = import_core2.Node.create({
            ];
            if (token.tokens.length > 1) {
              const remainingTokens = token.tokens.slice(1);
@@ -916,7 +1113,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
          }
        }
      }
-@@ -172,6 +183,10 @@ var ListItem = import_core2.Node.create({
+@@ -172,6 +184,10 @@ var ListItem = import_core2.Node.create({
      };
    },
    renderMarkdown: (node, h, ctx) => {
@@ -927,66 +1124,116 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
      return (0, import_core2.renderNestedMarkdownContent)(
        node,
        h,
-@@ -478,6 +493,69 @@ var import_core9 = require("@tiptap/core");
+@@ -478,7 +494,147 @@ var import_core9 = require("@tiptap/core");
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
+-function collectOrderedListItems(lines) {
++// PandaWiki patch: the line that ends the ::: block (alert, details...) `text` starts, among
++// lines[from] to lines[to - 1]; -1 when text starts none or nothing ends it. Counted as
++// @tiptap/core does: a ":::" right below another one is not seen
++function findAlertEnd(text, lines, from, to, lexer) {
++  if (!/^:::[\w-]/.test(text) || lexer.blockTokens(`${text}\n:::`)[0].type === "paragraph") {
++    return -1;
++  }
++  const rest = lines.slice(from, to).map((line) => line.trim()).join("\n");
++  const signs = /^:::([\w-]*)(\s.*)?/gm;
++  let level = 1;
++  for (let sign = signs.exec(rest); sign; sign = signs.exec(rest)) {
++    if (!sign[2] || !sign[2].endsWith(":::")) {
++      level += sign[1] ? 1 : -1;
++    }
++    if (level === 0) {
++      return from + rest.slice(0, sign.index).split("\n").length - 1;
++    }
++  }
++  return -1;
++}
++// PandaWiki patch: HTML the editor shows as a block of its own. Other elements (<div>, <center>,
++// <font>...) only hold content: their first line is read as text and what follows as Markdown, as
++// before, though CommonMark shows Markdown inside a <div> as its source
++var HTML_BLOCK_REGEX = /^(?:<[a-z][^>]*>[^\S\n]*)*?<(details|table|pre|ul|ol|blockquote|h[1-6])(?:\s[^>]*)?>/i;
++var MARKDOWN_LINE_REGEX = /^[ \t]*(?:(?:[-+*>]|\d+\.|#{1,6})[ \t]+\S|```|~~~|\|)/m;
++// Markdown in such an element is shown formatted as well, as before, unless the element holds HTML
++// of its own (rows, <li>, <summary>) or is <pre>
++function isMarkdownInHtml(tag, html, lexer) {
++  return !/^pre$/i.test(tag) && !/<(?:tr|li|summary)[\s>]/i.test(html) && (MARKDOWN_LINE_REGEX.test(html) || lexer.inlineTokens(html).some((t) => !["text", "html", "br", "escape"].includes(t.type)));
++}
 +// PandaWiki patch: whether the text of a list item starts with a block, as CommonMark reads it.
 +// Upstream reads the first line of a numbered or task item as text whatever it is. It stays text
-+// (as before) where nothing ends the block (a code fence or $$ without its closing line), for
++// (as before) where nothing ends the block (code, $$, ::: or HTML without its closing line), for
 +// rules ("1. ____") and for ">", "#" without a space after them ("1. >5 MB", "1. #1"). In a task
-+// item only code, formulas, ::: blocks and HTML: GFM reads anything after "[ ]" as text.
-+function startsWithBlock(text, isTask = false) {
-+  const [first, second = ""] = text.split("\n", 2);
++// item not for quotes, headings and lists either: GFM reads anything after "[ ]" as text.
++// Only the start is read here: the whole item would be read again at each level of nested lists
++function startsWithBlock(text, lexer, isTask = false) {
++  const lines = text.split("\n");
++  const [first, second = ""] = lines;
++  const isRead = (type, src) => lexer.blockTokens(src)[0].type === type;
 +  const fence = first.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/);
 +  if (fence) {
 +    return new RegExp(`\n {0,3}${fence[1]}${fence[1][0]}*[^\\S\n]*(?:\n|$)`).test(text);
 +  }
-+  const tag = first.match(/^<([a-z][\w-]*)(?:\s[^>]*)?>/i);
++  if (/^<!--/.test(first)) {
++    return !first.includes("-->") && text.includes("-->");
++  }
++  const tag = first.match(HTML_BLOCK_REGEX);
 +  if (tag) {
 +    // on several lines; an element that ends on the first line is shown by the text path as well
 +    const end = new RegExp(`</${tag[1]}\\s*>`, "i");
-+    return !end.test(first) && end.test(text);
++    if (end.test(first) || !end.test(text) || !isRead("html", `${first}\n${second}`)) {
++      return false;
++    }
++    return !isMarkdownInHtml(tag[1], text.split(/\n[ \t]*\n/, 1)[0], lexer);
 +  }
-+  if (/^:::[\w-]/.test(first) || /^\$\$[^\S\n]*\n[^$]+\$\$/.test(text)) {
++  if (/^\$\$[^\S\n]*\n[^$]+\$\$/.test(text) || findAlertEnd(first, lines, 1, lines.length, lexer) !== -1) {
 +    return true;
++  }
++  if (first.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second) && second.includes("|")) {
++    return isRead("table", `${first}\n${second}`);
 +  }
 +  if (isTask) {
 +    return false;
 +  }
-+  return /^>[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^[-+*][ \t]+\S/.test(first) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(first) || first.includes("|") && second.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second);
++  // a quote may start with an empty line (">"), as a quote with a table or code is exported
++  return /^>+[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^(?: {0,3}>[ \t]*\n)+ {0,3}>[ \t]*[^\s>]/.test(text) || startsWithList(first);
++}
++// "1. - a", "1. 1. a"; not a rule ("1. - - -")
++function startsWithList(line) {
++  return /^(?:[-+*]|\d{1,9}[.)])[ \t]+\S/.test(line) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(line);
 +}
 +// PandaWiki patch: the blocks of a list item that starts with one, else undefined
 +function leadingBlocks(text, lexer, isTask = false) {
-+  const blocks = startsWithBlock(text, isTask) ? lexer.blockTokens(text) : [];
-+  if (blocks.length === 0 || blocks[0].type === "paragraph" || blocks[0].type === "text") {
-+    return void 0;
-+  }
-+  // Markdown inside a <div> or <p> is shown formatted in a numbered or task item, though not in
-+  // CommonMark: as before
-+  if (blocks[0].type === "html" && /^<(?:div|p)\b/i.test(text) && lexer.inlineTokens(blocks[0].raw).some((t) => !["text", "html", "br", "escape"].includes(t.type))) {
-+    return void 0;
-+  }
-+  return blocks;
++  const blocks = startsWithBlock(text, lexer, isTask) ? lexer.blockTokens(text) : [];
++  return blocks.length > 0 && blocks[0].type !== "paragraph" && blocks[0].type !== "text" ? blocks : void 0;
 +}
 +// PandaWiki patch: the line that closes the code fence `text` opens, among the lines of the same
-+// item from `from` on; -1 when text opens none or nothing closes it
-+function findFenceEnd(text, lines, from, indentLevel) {
++// item, lines[from] to lines[to - 1]; -1 when text opens none or nothing closes it. `unclosed`
++// remembers the shortest fence of each kind that nothing closes: a later one is not closed either
++function findFenceEnd(text, lines, from, to, unclosed) {
 +  const fence = text.match(/^(`{3,}(?=[^`]*$)|~{3,})/);
-+  if (!fence) {
++  if (!fence || fence[1].length >= unclosed[fence[1][0]]) {
 +    return -1;
 +  }
-+  for (let i = from; i < lines.length; i += 1) {
-+    const line = lines[i];
-+    const item = line.match(ORDERED_LIST_ITEM_REGEX);
-+    if (line.trim() !== "" && !line.match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
-+      return -1;
-+    }
-+    if (new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`).test(line)) {
++  const end = new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`);
++  for (let i = from; i < to; i += 1) {
++    if (end.test(lines[i])) {
 +      return i;
 +    }
 +  }
++  unclosed[fence[1][0]] = fence[1].length;
 +  return -1;
++}
++// PandaWiki patch: the line after the last one that can belong to the item before lines[from]
++function findItemEnd(lines, from, indentLevel) {
++  let end = from;
++  while (end < lines.length) {
++    const item = lines[end].match(ORDERED_LIST_ITEM_REGEX);
++    if (lines[end].trim() !== "" && !lines[end].match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
++      break;
++    }
++    end += 1;
++  }
++  return end;
 +}
 +// PandaWiki patch: an item's text without the blank lines around it. The spaces before a code
 +// fence it starts with stay: marked takes as many from each line of the code
@@ -994,26 +1241,73 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
 +  const trimmed = text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
 +  return /^ {1,3}(?:`{3}|~{3})/.test(trimmed) ? trimmed : trimmed.trim();
 +}
- function collectOrderedListItems(lines) {
++// PandaWiki patch: the lines of an item for reading it as text. A line that starts with a tag, also
++// "</div>", keeps a space of its indentation, as before: without it marked takes everything up to
++// the next blank line for HTML and the Markdown there is shown as its source. A <table>,
++// <details>... below a text is a block, and what follows it is Markdown, as before
++function indentTags(lines, codeLines, lexer) {
++  const result = [lines[0]];
++  for (let i = 1; i < lines.length; i += 1) {
++    const isTag = lines[i].startsWith("<") && !codeLines.has(i);
++    const block = isTag && lines[i].match(HTML_BLOCK_REGEX);
++    if (!block) {
++      result.push(isTag ? ` ${lines[i]}` : lines[i]);
++      continue;
++    }
++    const above = i > 1 ? lines[i - 1] : "";
++    const end = new RegExp(`</${block[1]}\\s*>`, "i");
++    const from = result.push(lines[i]) - 1;
++    while (!end.test(lines[i]) && lines[i + 1]) {
++      i += 1;
++      result.push(lines[i]);
++    }
++    if (isMarkdownInHtml(block[1], result.slice(from).join("\n"), lexer)) {
++      result[from] = ` ${result[from]}`;
++    } else if (end.test(lines[i]) && above && !above.startsWith("<") && !MARKDOWN_LINE_REGEX.test(above)) {
++      result.push("");
++    }
++  }
++  return result;
++}
++function collectOrderedListItems(lines, lexer) {
    const listItems = [];
    let currentLineIndex = 0;
-@@ -490,32 +568,62 @@ function collectOrderedListItems(lines) {
+   let consumed = 0;
+@@ -490,32 +646,77 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
 -    let itemContent = content;
      let nextLineIndex = currentLineIndex + 1;
      const itemLines = [line];
-+    // PandaWiki patch: numbered lines inside a code block are code, not items
-+    let fenceEnd = findFenceEnd(content, lines, nextLineIndex, indentLevel);
++    // PandaWiki patch: numbered lines inside a code or ::: block belong to the block, and in an
++    // item that starts with a list those indented as far as this list belong to it: not items
++    const textStart = line.length - content.length;
++    const isListFirst = startsWithList(content);
++    const unclosed = {};
 +    const codeLines = /* @__PURE__ */ new Set();
++    let itemEnd = -1;
++    let fenceEnd = -1;
++    let alertEnd = -1;
++    const findBlockEnds = (text) => {
++      const opener = text.replace(/^\s*(?:[-+*][ \t]+)*/, "");
++      if (!/^(?:`{3}|~{3}|:::)/.test(opener)) {
++        return;
++      }
++      itemEnd = itemEnd === -1 ? findItemEnd(lines, nextLineIndex, indentLevel) : itemEnd;
++      fenceEnd = findFenceEnd(opener, lines, nextLineIndex, itemEnd, unclosed);
++      if (nextLineIndex > alertEnd) {
++        alertEnd = findAlertEnd(opener, lines, nextLineIndex, itemEnd, lexer);
++      }
++    };
++    findBlockEnds(content);
      while (nextLineIndex < lines.length) {
        const nextLine = lines[nextLineIndex];
        const nextMatch = nextLine.match(ORDERED_LIST_ITEM_REGEX);
 -      if (nextMatch) {
 +      if (nextLineIndex <= fenceEnd) {
 +        codeLines.add(itemLines.length);
-+      } else if (nextMatch) {
++      } else if (nextMatch && nextLineIndex > alertEnd && !(isListFirst && nextMatch[1].length >= textStart)) {
          break;
        }
        if (nextLine.trim() === "") {
@@ -1021,13 +1315,13 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
 -        itemContent += "\n";
          nextLineIndex += 1;
        } else if (nextLine.match(INDENTED_LINE_REGEX)) {
-+        if (nextLineIndex > fenceEnd) {
-+          fenceEnd = findFenceEnd(nextLine.trimStart(), lines, nextLineIndex + 1, indentLevel);
-+        }
          itemLines.push(nextLine);
 -        itemContent += `
 -${nextLine.slice(indentLevel + 2)}`;
          nextLineIndex += 1;
++        if (nextLineIndex > fenceEnd + 1) {
++          findBlockEnds(nextLine);
++        }
        } else {
          break;
        }
@@ -1037,15 +1331,11 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
 +    // with the spaces left over. Only the indentation goes, not the text of a line indented by
 +    // less (one space or a tab); in code a tab counts as the whole indentation
 +    const marker = indentLevel + number.length + 2;
-+    const textStart = line.length - content.length;
-+    const width = Math.max(
-+      indentLevel + 2,
-+      Math.min(
-+        content && textStart < marker + 4 ? textStart : marker,
-+        ...itemLines.slice(1).filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length)
-+      )
++    const width = itemLines.slice(1).reduce(
++      (least, l) => l.trim() === "" ? least : Math.max(indentLevel + 2, Math.min(least, l.length - l.trimStart().length)),
++      content && textStart < marker + 4 ? textStart : marker
 +    );
-+    const itemContent = itemLines.map((l, i) => {
++    const contentLines = itemLines.map((l, i) => {
 +      if (i === 0) {
 +        return content;
 +      }
@@ -1056,22 +1346,25 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
 +        return l.replace(new RegExp(`^(?: {0,${width - 1}}\t| {1,${width}})`), "");
 +      }
 +      return l.slice(0, width).trimStart() + l.slice(width);
-+    }).join("\n");
++    });
      listItems.push({
        indent: indentLevel,
        number: parseInt(number, 10),
 -      content: itemContent.trim(),
-+      content: trimItem(itemContent),
++      content: trimItem(contentLines.join("\n")),
++      text: trimItem((width > indentLevel + 2 ? indentTags(contentLines, codeLines, lexer) : contentLines).join("\n")),
 +      isFirstLineEmpty: content.trim() === "",
        raw: itemLines.join("\n")
      });
      consumed = nextLineIndex;
-@@ -531,8 +639,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -530,9 +731,12 @@ function buildNestedStructure(items, baseIndent, lexer) {
+   while (currentIndex < items.length) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
-       const contentLines = item.content.split("\n");
+-      const contentLines = item.content.split("\n");
 -      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
 -      const tokens = [];
++      const contentLines = item.text.split("\n");
 +      // PandaWiki patch: an item that starts with a block (code, a quote, "1. $$"...) is read as
 +      // blocks, not as a "```" or "$$" paragraph followed by its source
 +      const blocks = leadingBlocks(item.content, lexer);
@@ -1080,7 +1373,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -540,7 +651,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -540,7 +744,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -1089,7 +1382,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
        if (additionalContent) {
          const blockTokens = lexer.blockTokens(additionalContent);
          tokens.push(...blockTokens);
-@@ -565,7 +676,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -565,7 +769,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -1100,7 +1393,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -598,6 +711,9 @@ function parseListItems(items, helpers) {
+@@ -598,6 +804,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -1110,7 +1403,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
      return {
        type: "listItem",
        content
-@@ -609,6 +725,8 @@ function parseListItems(items, helpers) {
+@@ -609,6 +818,8 @@ function parseListItems(items, helpers) {
  var ListItemName2 = "listItem";
  var TextStyleName2 = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -1119,7 +1412,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
  var OrderedList = import_core9.Node.create({
    name: "orderedList",
    addOptions() {
-@@ -671,6 +789,12 @@ var OrderedList = import_core9.Node.create({
+@@ -671,6 +882,18 @@ var OrderedList = import_core9.Node.create({
      if (!node.content) {
        return "";
      }
@@ -1127,12 +1420,18 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
 +    // number; items are numbered from 1 otherwise
 +    const start = node.attrs && node.attrs.start;
 +    if (typeof start === "number" && start !== 1 && start >= 0) {
-+      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++      return node.content.map((child, i) => {
++        const prefix = `${start + i}. `;
++        const item = h.renderChildren([child]).replace(/^1\. /, prefix);
++        // an item that starts with a block (see ListItem) is indented by the width of "1. "
++        const startsWithText = !child.content || !child.content[0] || ["paragraph", "text"].includes(child.content[0].type);
++        return startsWithText ? item : item.replace(/\n(?=[^\n])/g, `\n${" ".repeat(prefix.length - 3)}`);
++      }).join("\n");
 +    }
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -678,11 +802,17 @@ var OrderedList = import_core9.Node.create({
+@@ -678,13 +901,19 @@ var OrderedList = import_core9.Node.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -1148,9 +1447,12 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
        var _a;
 +      blockSource = src;
        const lines = src.split("\n");
-       const [listItems, consumed] = collectOrderedListItems(lines);
+-      const [listItems, consumed] = collectOrderedListItems(lines);
++      const [listItems, consumed] = collectOrderedListItems(lines, lexer);
        if (listItems.length === 0) {
-@@ -804,7 +934,9 @@ var TaskItem = import_core10.Node.create({
+         return void 0;
+       }
+@@ -804,7 +1033,9 @@ var TaskItem = import_core10.Node.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -1161,102 +1463,93 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..3148e8bfcd9ea11c8f8fbe58f648ae9d
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -821,6 +953,9 @@ var TaskItem = import_core10.Node.create({
+@@ -821,6 +1052,11 @@ var TaskItem = import_core10.Node.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
 +    if (isBlockFirst(node)) {
-+      return renderBlockFirstItem(node, h, prefix, "  ");
++      // right after "[ ] " a quote, heading, list or rule is read as text: it goes on the next line
++      const isText = ["blockquote", "heading", "bulletList", "orderedList", "taskList", "horizontalRule"].includes(node.content[0].type);
++      return renderBlockFirstItem(node, h, isText ? `${prefix}\n  ` : prefix, "  ");
 +    }
      return (0, import_core10.renderNestedMarkdownContent)(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -917,6 +1052,22 @@ var TaskItem = import_core10.Node.create({
+@@ -917,6 +1153,15 @@ var TaskItem = import_core10.Node.create({
  
  // src/task-list/task-list.ts
  var import_core11 = require("@tiptap/core");
-+// PandaWiki patch: the token of a task item that starts with a block, else undefined. `nested` are
-+// the lines after the first one; they may also be aligned with the text after "[ ] "
-+function blockTaskToken(data, nested, lexer) {
++// PandaWiki patch: the blocks of a task item that starts with one, else undefined. `nested` are the
++// lines after the first one; they may also be aligned with the text after "[ ] "
++function blockTask(data, nested, lexer) {
 +  const lines = nested.split("\n");
-+  const indents = lines.filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length);
-+  const width = Math.min(4, ...indents);
++  const width = lines.reduce((least, l) => l.trim() === "" ? least : Math.min(least, l.length - l.trimStart().length), 4);
 +  const blocks = leadingBlocks([data.mainContent, ...lines.map((l) => l.slice(width))].join("\n"), lexer, true);
-+  return blocks && {
-+    type: "taskItem",
-+    raw: "",
-+    indentLevel: data.indentLevel,
-+    checked: data.checked,
-+    blockFirst: true,
-+    nestedTokens: blocks
-+  };
++  data.blockFirst = !!blocks;
++  return blocks;
 +}
  var TaskList = import_core11.Node.create({
    name: "taskList",
    addOptions() {
-@@ -959,16 +1110,17 @@ var TaskList = import_core11.Node.create({
+@@ -959,11 +1204,12 @@ var TaskList = import_core11.Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
-+        let nested = "";
++        let item;
          const nestedResult = (0, import_core11.parseIndentedBlocks)(
            content,
            {
              itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -            extractItemData: (match) => ({
-+            extractItemData: (match) => (nested = "", {
++            extractItemData: (match) => (item = {
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-             }),
--            createToken: (data, nestedTokens) => ({
-+            createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-               type: "taskItem",
-               raw: "",
-               mainContent: data.mainContent,
-@@ -979,7 +1131,7 @@ var TaskList = import_core11.Node.create({
+@@ -976,10 +1222,11 @@ var TaskList = import_core11.Node.create({
+               checked: data.checked,
+               text: data.mainContent,
+               tokens: lexer.inlineTokens(data.mainContent),
++              blockFirst: data.blockFirst,
                nestedTokens
              }),
              // Allow recursive nesting
 -            customNestedParser: parseTaskListContent
-+            customNestedParser: (lines) => parseTaskListContent(nested = lines)
++            customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
            },
            lexer
          );
-@@ -994,16 +1146,17 @@ var TaskList = import_core11.Node.create({
+@@ -994,11 +1241,12 @@ var TaskList = import_core11.Node.create({
          }
          return lexer.blockTokens(content);
        };
-+      let nested = "";
++      let item;
        const result = (0, import_core11.parseIndentedBlocks)(
          src,
          {
            itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -          extractItemData: (match) => ({
-+          extractItemData: (match) => (nested = "", {
++          extractItemData: (match) => (item = {
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-           }),
--          createToken: (data, nestedTokens) => ({
-+          createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-             type: "taskItem",
-             raw: "",
-             mainContent: data.mainContent,
-@@ -1014,7 +1167,7 @@ var TaskList = import_core11.Node.create({
+@@ -1011,10 +1259,11 @@ var TaskList = import_core11.Node.create({
+             checked: data.checked,
+             text: data.mainContent,
+             tokens: lexer.inlineTokens(data.mainContent),
++            blockFirst: data.blockFirst,
              nestedTokens
            }),
            // Use the recursive parser for nested content
 -          customNestedParser: parseTaskListContent
-+          customNestedParser: (lines) => parseTaskListContent(nested = lines)
++          customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
          },
          lexer
        );
 diff --git a/dist/kit/index.js b/dist/kit/index.js
-index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2b46211c4 100644
+index 092be39d0e1b724888476aced35f3a995934faff..d17b8ec6decdea47437fab098b2b11334376b2da 100644
 --- a/dist/kit/index.js
 +++ b/dist/kit/index.js
-@@ -89,6 +89,17 @@ var BulletList = Node.create({
+@@ -89,6 +89,18 @@ var BulletList = Node.create({
  
  // src/item/list-item.ts
  import { mergeAttributes as mergeAttributes2, Node as Node2, renderNestedMarkdownContent } from "@tiptap/core";
@@ -1264,7 +1557,8 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
 +// first) is exported with all lines of the block inside the item: upstream leaves the lines after
 +// the first one unindented, which ends the item
 +function renderBlockFirstItem(node, h, prefix, indent) {
-+  const blocks = node.content.map((child) => h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
++  // "- ---" would be a rule, not an item
++  const blocks = node.content.map((child, i) => i === 0 && child.type === "horizontalRule" ? "***" : h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
 +  return prefix + blocks.filter(Boolean).join("\n\n").replace(/\n(?=[^\n])/g, `\n${indent}`);
 +}
 +var isBlockFirst = (node) => Array.isArray(node.content) && node.content.length > 0 && node.content[0].type !== "paragraph" && node.content[0].type !== "text";
@@ -1274,7 +1568,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
  var ListItem = Node2.create({
    name: "listItem",
    addOptions() {
-@@ -119,7 +130,7 @@ var ListItem = Node2.create({
+@@ -119,7 +131,7 @@ var ListItem = Node2.create({
      if (token.tokens && token.tokens.length > 0) {
        const hasParagraphTokens = token.tokens.some((t) => t.type === "paragraph");
        if (hasParagraphTokens) {
@@ -1283,7 +1577,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
        } else {
          const firstToken = token.tokens[0];
          if (firstToken && firstToken.type === "text" && firstToken.tokens && firstToken.tokens.length > 0) {
-@@ -132,11 +143,11 @@ var ListItem = Node2.create({
+@@ -132,11 +144,11 @@ var ListItem = Node2.create({
            ];
            if (token.tokens.length > 1) {
              const remainingTokens = token.tokens.slice(1);
@@ -1297,7 +1591,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
          }
        }
      }
-@@ -154,6 +165,10 @@ var ListItem = Node2.create({
+@@ -154,6 +166,10 @@ var ListItem = Node2.create({
      };
    },
    renderMarkdown: (node, h, ctx) => {
@@ -1308,66 +1602,116 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
      return renderNestedMarkdownContent(
        node,
        h,
-@@ -460,6 +475,69 @@ import { mergeAttributes as mergeAttributes3, Node as Node3, wrappingInputRule a
+@@ -460,7 +476,147 @@ import { mergeAttributes as mergeAttributes3, Node as Node3, wrappingInputRule a
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
+-function collectOrderedListItems(lines) {
++// PandaWiki patch: the line that ends the ::: block (alert, details...) `text` starts, among
++// lines[from] to lines[to - 1]; -1 when text starts none or nothing ends it. Counted as
++// @tiptap/core does: a ":::" right below another one is not seen
++function findAlertEnd(text, lines, from, to, lexer) {
++  if (!/^:::[\w-]/.test(text) || lexer.blockTokens(`${text}\n:::`)[0].type === "paragraph") {
++    return -1;
++  }
++  const rest = lines.slice(from, to).map((line) => line.trim()).join("\n");
++  const signs = /^:::([\w-]*)(\s.*)?/gm;
++  let level = 1;
++  for (let sign = signs.exec(rest); sign; sign = signs.exec(rest)) {
++    if (!sign[2] || !sign[2].endsWith(":::")) {
++      level += sign[1] ? 1 : -1;
++    }
++    if (level === 0) {
++      return from + rest.slice(0, sign.index).split("\n").length - 1;
++    }
++  }
++  return -1;
++}
++// PandaWiki patch: HTML the editor shows as a block of its own. Other elements (<div>, <center>,
++// <font>...) only hold content: their first line is read as text and what follows as Markdown, as
++// before, though CommonMark shows Markdown inside a <div> as its source
++var HTML_BLOCK_REGEX = /^(?:<[a-z][^>]*>[^\S\n]*)*?<(details|table|pre|ul|ol|blockquote|h[1-6])(?:\s[^>]*)?>/i;
++var MARKDOWN_LINE_REGEX = /^[ \t]*(?:(?:[-+*>]|\d+\.|#{1,6})[ \t]+\S|```|~~~|\|)/m;
++// Markdown in such an element is shown formatted as well, as before, unless the element holds HTML
++// of its own (rows, <li>, <summary>) or is <pre>
++function isMarkdownInHtml(tag, html, lexer) {
++  return !/^pre$/i.test(tag) && !/<(?:tr|li|summary)[\s>]/i.test(html) && (MARKDOWN_LINE_REGEX.test(html) || lexer.inlineTokens(html).some((t) => !["text", "html", "br", "escape"].includes(t.type)));
++}
 +// PandaWiki patch: whether the text of a list item starts with a block, as CommonMark reads it.
 +// Upstream reads the first line of a numbered or task item as text whatever it is. It stays text
-+// (as before) where nothing ends the block (a code fence or $$ without its closing line), for
++// (as before) where nothing ends the block (code, $$, ::: or HTML without its closing line), for
 +// rules ("1. ____") and for ">", "#" without a space after them ("1. >5 MB", "1. #1"). In a task
-+// item only code, formulas, ::: blocks and HTML: GFM reads anything after "[ ]" as text.
-+function startsWithBlock(text, isTask = false) {
-+  const [first, second = ""] = text.split("\n", 2);
++// item not for quotes, headings and lists either: GFM reads anything after "[ ]" as text.
++// Only the start is read here: the whole item would be read again at each level of nested lists
++function startsWithBlock(text, lexer, isTask = false) {
++  const lines = text.split("\n");
++  const [first, second = ""] = lines;
++  const isRead = (type, src) => lexer.blockTokens(src)[0].type === type;
 +  const fence = first.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/);
 +  if (fence) {
 +    return new RegExp(`\n {0,3}${fence[1]}${fence[1][0]}*[^\\S\n]*(?:\n|$)`).test(text);
 +  }
-+  const tag = first.match(/^<([a-z][\w-]*)(?:\s[^>]*)?>/i);
++  if (/^<!--/.test(first)) {
++    return !first.includes("-->") && text.includes("-->");
++  }
++  const tag = first.match(HTML_BLOCK_REGEX);
 +  if (tag) {
 +    // on several lines; an element that ends on the first line is shown by the text path as well
 +    const end = new RegExp(`</${tag[1]}\\s*>`, "i");
-+    return !end.test(first) && end.test(text);
++    if (end.test(first) || !end.test(text) || !isRead("html", `${first}\n${second}`)) {
++      return false;
++    }
++    return !isMarkdownInHtml(tag[1], text.split(/\n[ \t]*\n/, 1)[0], lexer);
 +  }
-+  if (/^:::[\w-]/.test(first) || /^\$\$[^\S\n]*\n[^$]+\$\$/.test(text)) {
++  if (/^\$\$[^\S\n]*\n[^$]+\$\$/.test(text) || findAlertEnd(first, lines, 1, lines.length, lexer) !== -1) {
 +    return true;
++  }
++  if (first.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second) && second.includes("|")) {
++    return isRead("table", `${first}\n${second}`);
 +  }
 +  if (isTask) {
 +    return false;
 +  }
-+  return /^>[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^[-+*][ \t]+\S/.test(first) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(first) || first.includes("|") && second.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second);
++  // a quote may start with an empty line (">"), as a quote with a table or code is exported
++  return /^>+[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^(?: {0,3}>[ \t]*\n)+ {0,3}>[ \t]*[^\s>]/.test(text) || startsWithList(first);
++}
++// "1. - a", "1. 1. a"; not a rule ("1. - - -")
++function startsWithList(line) {
++  return /^(?:[-+*]|\d{1,9}[.)])[ \t]+\S/.test(line) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(line);
 +}
 +// PandaWiki patch: the blocks of a list item that starts with one, else undefined
 +function leadingBlocks(text, lexer, isTask = false) {
-+  const blocks = startsWithBlock(text, isTask) ? lexer.blockTokens(text) : [];
-+  if (blocks.length === 0 || blocks[0].type === "paragraph" || blocks[0].type === "text") {
-+    return void 0;
-+  }
-+  // Markdown inside a <div> or <p> is shown formatted in a numbered or task item, though not in
-+  // CommonMark: as before
-+  if (blocks[0].type === "html" && /^<(?:div|p)\b/i.test(text) && lexer.inlineTokens(blocks[0].raw).some((t) => !["text", "html", "br", "escape"].includes(t.type))) {
-+    return void 0;
-+  }
-+  return blocks;
++  const blocks = startsWithBlock(text, lexer, isTask) ? lexer.blockTokens(text) : [];
++  return blocks.length > 0 && blocks[0].type !== "paragraph" && blocks[0].type !== "text" ? blocks : void 0;
 +}
 +// PandaWiki patch: the line that closes the code fence `text` opens, among the lines of the same
-+// item from `from` on; -1 when text opens none or nothing closes it
-+function findFenceEnd(text, lines, from, indentLevel) {
++// item, lines[from] to lines[to - 1]; -1 when text opens none or nothing closes it. `unclosed`
++// remembers the shortest fence of each kind that nothing closes: a later one is not closed either
++function findFenceEnd(text, lines, from, to, unclosed) {
 +  const fence = text.match(/^(`{3,}(?=[^`]*$)|~{3,})/);
-+  if (!fence) {
++  if (!fence || fence[1].length >= unclosed[fence[1][0]]) {
 +    return -1;
 +  }
-+  for (let i = from; i < lines.length; i += 1) {
-+    const line = lines[i];
-+    const item = line.match(ORDERED_LIST_ITEM_REGEX);
-+    if (line.trim() !== "" && !line.match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
-+      return -1;
-+    }
-+    if (new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`).test(line)) {
++  const end = new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`);
++  for (let i = from; i < to; i += 1) {
++    if (end.test(lines[i])) {
 +      return i;
 +    }
 +  }
++  unclosed[fence[1][0]] = fence[1].length;
 +  return -1;
++}
++// PandaWiki patch: the line after the last one that can belong to the item before lines[from]
++function findItemEnd(lines, from, indentLevel) {
++  let end = from;
++  while (end < lines.length) {
++    const item = lines[end].match(ORDERED_LIST_ITEM_REGEX);
++    if (lines[end].trim() !== "" && !lines[end].match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
++      break;
++    }
++    end += 1;
++  }
++  return end;
 +}
 +// PandaWiki patch: an item's text without the blank lines around it. The spaces before a code
 +// fence it starts with stay: marked takes as many from each line of the code
@@ -1375,26 +1719,73 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
 +  const trimmed = text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
 +  return /^ {1,3}(?:`{3}|~{3})/.test(trimmed) ? trimmed : trimmed.trim();
 +}
- function collectOrderedListItems(lines) {
++// PandaWiki patch: the lines of an item for reading it as text. A line that starts with a tag, also
++// "</div>", keeps a space of its indentation, as before: without it marked takes everything up to
++// the next blank line for HTML and the Markdown there is shown as its source. A <table>,
++// <details>... below a text is a block, and what follows it is Markdown, as before
++function indentTags(lines, codeLines, lexer) {
++  const result = [lines[0]];
++  for (let i = 1; i < lines.length; i += 1) {
++    const isTag = lines[i].startsWith("<") && !codeLines.has(i);
++    const block = isTag && lines[i].match(HTML_BLOCK_REGEX);
++    if (!block) {
++      result.push(isTag ? ` ${lines[i]}` : lines[i]);
++      continue;
++    }
++    const above = i > 1 ? lines[i - 1] : "";
++    const end = new RegExp(`</${block[1]}\\s*>`, "i");
++    const from = result.push(lines[i]) - 1;
++    while (!end.test(lines[i]) && lines[i + 1]) {
++      i += 1;
++      result.push(lines[i]);
++    }
++    if (isMarkdownInHtml(block[1], result.slice(from).join("\n"), lexer)) {
++      result[from] = ` ${result[from]}`;
++    } else if (end.test(lines[i]) && above && !above.startsWith("<") && !MARKDOWN_LINE_REGEX.test(above)) {
++      result.push("");
++    }
++  }
++  return result;
++}
++function collectOrderedListItems(lines, lexer) {
    const listItems = [];
    let currentLineIndex = 0;
-@@ -472,32 +550,62 @@ function collectOrderedListItems(lines) {
+   let consumed = 0;
+@@ -472,32 +628,77 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
 -    let itemContent = content;
      let nextLineIndex = currentLineIndex + 1;
      const itemLines = [line];
-+    // PandaWiki patch: numbered lines inside a code block are code, not items
-+    let fenceEnd = findFenceEnd(content, lines, nextLineIndex, indentLevel);
++    // PandaWiki patch: numbered lines inside a code or ::: block belong to the block, and in an
++    // item that starts with a list those indented as far as this list belong to it: not items
++    const textStart = line.length - content.length;
++    const isListFirst = startsWithList(content);
++    const unclosed = {};
 +    const codeLines = /* @__PURE__ */ new Set();
++    let itemEnd = -1;
++    let fenceEnd = -1;
++    let alertEnd = -1;
++    const findBlockEnds = (text) => {
++      const opener = text.replace(/^\s*(?:[-+*][ \t]+)*/, "");
++      if (!/^(?:`{3}|~{3}|:::)/.test(opener)) {
++        return;
++      }
++      itemEnd = itemEnd === -1 ? findItemEnd(lines, nextLineIndex, indentLevel) : itemEnd;
++      fenceEnd = findFenceEnd(opener, lines, nextLineIndex, itemEnd, unclosed);
++      if (nextLineIndex > alertEnd) {
++        alertEnd = findAlertEnd(opener, lines, nextLineIndex, itemEnd, lexer);
++      }
++    };
++    findBlockEnds(content);
      while (nextLineIndex < lines.length) {
        const nextLine = lines[nextLineIndex];
        const nextMatch = nextLine.match(ORDERED_LIST_ITEM_REGEX);
 -      if (nextMatch) {
 +      if (nextLineIndex <= fenceEnd) {
 +        codeLines.add(itemLines.length);
-+      } else if (nextMatch) {
++      } else if (nextMatch && nextLineIndex > alertEnd && !(isListFirst && nextMatch[1].length >= textStart)) {
          break;
        }
        if (nextLine.trim() === "") {
@@ -1402,13 +1793,13 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
 -        itemContent += "\n";
          nextLineIndex += 1;
        } else if (nextLine.match(INDENTED_LINE_REGEX)) {
-+        if (nextLineIndex > fenceEnd) {
-+          fenceEnd = findFenceEnd(nextLine.trimStart(), lines, nextLineIndex + 1, indentLevel);
-+        }
          itemLines.push(nextLine);
 -        itemContent += `
 -${nextLine.slice(indentLevel + 2)}`;
          nextLineIndex += 1;
++        if (nextLineIndex > fenceEnd + 1) {
++          findBlockEnds(nextLine);
++        }
        } else {
          break;
        }
@@ -1418,15 +1809,11 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
 +    // with the spaces left over. Only the indentation goes, not the text of a line indented by
 +    // less (one space or a tab); in code a tab counts as the whole indentation
 +    const marker = indentLevel + number.length + 2;
-+    const textStart = line.length - content.length;
-+    const width = Math.max(
-+      indentLevel + 2,
-+      Math.min(
-+        content && textStart < marker + 4 ? textStart : marker,
-+        ...itemLines.slice(1).filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length)
-+      )
++    const width = itemLines.slice(1).reduce(
++      (least, l) => l.trim() === "" ? least : Math.max(indentLevel + 2, Math.min(least, l.length - l.trimStart().length)),
++      content && textStart < marker + 4 ? textStart : marker
 +    );
-+    const itemContent = itemLines.map((l, i) => {
++    const contentLines = itemLines.map((l, i) => {
 +      if (i === 0) {
 +        return content;
 +      }
@@ -1437,22 +1824,25 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
 +        return l.replace(new RegExp(`^(?: {0,${width - 1}}\t| {1,${width}})`), "");
 +      }
 +      return l.slice(0, width).trimStart() + l.slice(width);
-+    }).join("\n");
++    });
      listItems.push({
        indent: indentLevel,
        number: parseInt(number, 10),
 -      content: itemContent.trim(),
-+      content: trimItem(itemContent),
++      content: trimItem(contentLines.join("\n")),
++      text: trimItem((width > indentLevel + 2 ? indentTags(contentLines, codeLines, lexer) : contentLines).join("\n")),
 +      isFirstLineEmpty: content.trim() === "",
        raw: itemLines.join("\n")
      });
      consumed = nextLineIndex;
-@@ -513,8 +621,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -512,9 +713,12 @@ function buildNestedStructure(items, baseIndent, lexer) {
+   while (currentIndex < items.length) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
-       const contentLines = item.content.split("\n");
+-      const contentLines = item.content.split("\n");
 -      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
 -      const tokens = [];
++      const contentLines = item.text.split("\n");
 +      // PandaWiki patch: an item that starts with a block (code, a quote, "1. $$"...) is read as
 +      // blocks, not as a "```" or "$$" paragraph followed by its source
 +      const blocks = leadingBlocks(item.content, lexer);
@@ -1461,7 +1851,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -522,7 +633,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -522,7 +726,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -1470,7 +1860,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
        if (additionalContent) {
          const blockTokens = lexer.blockTokens(additionalContent);
          tokens.push(...blockTokens);
-@@ -547,7 +658,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -547,7 +751,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -1481,7 +1871,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -580,6 +693,9 @@ function parseListItems(items, helpers) {
+@@ -580,6 +786,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -1491,7 +1881,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
      return {
        type: "listItem",
        content
-@@ -591,6 +707,8 @@ function parseListItems(items, helpers) {
+@@ -591,6 +800,8 @@ function parseListItems(items, helpers) {
  var ListItemName2 = "listItem";
  var TextStyleName2 = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -1500,7 +1890,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
  var OrderedList = Node3.create({
    name: "orderedList",
    addOptions() {
-@@ -653,6 +771,12 @@ var OrderedList = Node3.create({
+@@ -653,6 +864,18 @@ var OrderedList = Node3.create({
      if (!node.content) {
        return "";
      }
@@ -1508,12 +1898,18 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
 +    // number; items are numbered from 1 otherwise
 +    const start = node.attrs && node.attrs.start;
 +    if (typeof start === "number" && start !== 1 && start >= 0) {
-+      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++      return node.content.map((child, i) => {
++        const prefix = `${start + i}. `;
++        const item = h.renderChildren([child]).replace(/^1\. /, prefix);
++        // an item that starts with a block (see ListItem) is indented by the width of "1. "
++        const startsWithText = !child.content || !child.content[0] || ["paragraph", "text"].includes(child.content[0].type);
++        return startsWithText ? item : item.replace(/\n(?=[^\n])/g, `\n${" ".repeat(prefix.length - 3)}`);
++      }).join("\n");
 +    }
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -660,11 +784,17 @@ var OrderedList = Node3.create({
+@@ -660,13 +883,19 @@ var OrderedList = Node3.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -1529,9 +1925,12 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
        var _a;
 +      blockSource = src;
        const lines = src.split("\n");
-       const [listItems, consumed] = collectOrderedListItems(lines);
+-      const [listItems, consumed] = collectOrderedListItems(lines);
++      const [listItems, consumed] = collectOrderedListItems(lines, lexer);
        if (listItems.length === 0) {
-@@ -786,7 +916,9 @@ var TaskItem = Node4.create({
+         return void 0;
+       }
+@@ -786,7 +1015,9 @@ var TaskItem = Node4.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -1542,161 +1941,202 @@ index 092be39d0e1b724888476aced35f3a995934faff..6523ad948b49d505af1a44b5377bced2
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -803,6 +935,9 @@ var TaskItem = Node4.create({
+@@ -803,6 +1034,11 @@ var TaskItem = Node4.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
 +    if (isBlockFirst(node)) {
-+      return renderBlockFirstItem(node, h, prefix, "  ");
++      // right after "[ ] " a quote, heading, list or rule is read as text: it goes on the next line
++      const isText = ["blockquote", "heading", "bulletList", "orderedList", "taskList", "horizontalRule"].includes(node.content[0].type);
++      return renderBlockFirstItem(node, h, isText ? `${prefix}\n  ` : prefix, "  ");
 +    }
      return renderNestedMarkdownContent2(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -899,6 +1034,22 @@ var TaskItem = Node4.create({
+@@ -899,6 +1135,15 @@ var TaskItem = Node4.create({
  
  // src/task-list/task-list.ts
  import { mergeAttributes as mergeAttributes5, Node as Node5, parseIndentedBlocks } from "@tiptap/core";
-+// PandaWiki patch: the token of a task item that starts with a block, else undefined. `nested` are
-+// the lines after the first one; they may also be aligned with the text after "[ ] "
-+function blockTaskToken(data, nested, lexer) {
++// PandaWiki patch: the blocks of a task item that starts with one, else undefined. `nested` are the
++// lines after the first one; they may also be aligned with the text after "[ ] "
++function blockTask(data, nested, lexer) {
 +  const lines = nested.split("\n");
-+  const indents = lines.filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length);
-+  const width = Math.min(4, ...indents);
++  const width = lines.reduce((least, l) => l.trim() === "" ? least : Math.min(least, l.length - l.trimStart().length), 4);
 +  const blocks = leadingBlocks([data.mainContent, ...lines.map((l) => l.slice(width))].join("\n"), lexer, true);
-+  return blocks && {
-+    type: "taskItem",
-+    raw: "",
-+    indentLevel: data.indentLevel,
-+    checked: data.checked,
-+    blockFirst: true,
-+    nestedTokens: blocks
-+  };
++  data.blockFirst = !!blocks;
++  return blocks;
 +}
  var TaskList = Node5.create({
    name: "taskList",
    addOptions() {
-@@ -941,16 +1092,17 @@ var TaskList = Node5.create({
+@@ -941,11 +1186,12 @@ var TaskList = Node5.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
-+        let nested = "";
++        let item;
          const nestedResult = parseIndentedBlocks(
            content,
            {
              itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -            extractItemData: (match) => ({
-+            extractItemData: (match) => (nested = "", {
++            extractItemData: (match) => (item = {
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-             }),
--            createToken: (data, nestedTokens) => ({
-+            createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-               type: "taskItem",
-               raw: "",
-               mainContent: data.mainContent,
-@@ -961,7 +1113,7 @@ var TaskList = Node5.create({
+@@ -958,10 +1204,11 @@ var TaskList = Node5.create({
+               checked: data.checked,
+               text: data.mainContent,
+               tokens: lexer.inlineTokens(data.mainContent),
++              blockFirst: data.blockFirst,
                nestedTokens
              }),
              // Allow recursive nesting
 -            customNestedParser: parseTaskListContent
-+            customNestedParser: (lines) => parseTaskListContent(nested = lines)
++            customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
            },
            lexer
          );
-@@ -976,16 +1128,17 @@ var TaskList = Node5.create({
+@@ -976,11 +1223,12 @@ var TaskList = Node5.create({
          }
          return lexer.blockTokens(content);
        };
-+      let nested = "";
++      let item;
        const result = parseIndentedBlocks(
          src,
          {
            itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -          extractItemData: (match) => ({
-+          extractItemData: (match) => (nested = "", {
++          extractItemData: (match) => (item = {
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-           }),
--          createToken: (data, nestedTokens) => ({
-+          createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-             type: "taskItem",
-             raw: "",
-             mainContent: data.mainContent,
-@@ -996,7 +1149,7 @@ var TaskList = Node5.create({
+@@ -993,10 +1241,11 @@ var TaskList = Node5.create({
+             checked: data.checked,
+             text: data.mainContent,
+             tokens: lexer.inlineTokens(data.mainContent),
++            blockFirst: data.blockFirst,
              nestedTokens
            }),
            // Use the recursive parser for nested content
 -          customNestedParser: parseTaskListContent
-+          customNestedParser: (lines) => parseTaskListContent(nested = lines)
++          customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
          },
          lexer
        );
 diff --git a/dist/ordered-list/index.cjs b/dist/ordered-list/index.cjs
-index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d0964fea7 100644
+index c50ef941fda0a7678afedbed35a8a9afabace882..1fb2352fd1e269adc7c55ec4e0225f72474b8834 100644
 --- a/dist/ordered-list/index.cjs
 +++ b/dist/ordered-list/index.cjs
-@@ -31,6 +31,69 @@ var import_core = require("@tiptap/core");
+@@ -31,7 +31,147 @@ var import_core = require("@tiptap/core");
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
+-function collectOrderedListItems(lines) {
++// PandaWiki patch: the line that ends the ::: block (alert, details...) `text` starts, among
++// lines[from] to lines[to - 1]; -1 when text starts none or nothing ends it. Counted as
++// @tiptap/core does: a ":::" right below another one is not seen
++function findAlertEnd(text, lines, from, to, lexer) {
++  if (!/^:::[\w-]/.test(text) || lexer.blockTokens(`${text}\n:::`)[0].type === "paragraph") {
++    return -1;
++  }
++  const rest = lines.slice(from, to).map((line) => line.trim()).join("\n");
++  const signs = /^:::([\w-]*)(\s.*)?/gm;
++  let level = 1;
++  for (let sign = signs.exec(rest); sign; sign = signs.exec(rest)) {
++    if (!sign[2] || !sign[2].endsWith(":::")) {
++      level += sign[1] ? 1 : -1;
++    }
++    if (level === 0) {
++      return from + rest.slice(0, sign.index).split("\n").length - 1;
++    }
++  }
++  return -1;
++}
++// PandaWiki patch: HTML the editor shows as a block of its own. Other elements (<div>, <center>,
++// <font>...) only hold content: their first line is read as text and what follows as Markdown, as
++// before, though CommonMark shows Markdown inside a <div> as its source
++var HTML_BLOCK_REGEX = /^(?:<[a-z][^>]*>[^\S\n]*)*?<(details|table|pre|ul|ol|blockquote|h[1-6])(?:\s[^>]*)?>/i;
++var MARKDOWN_LINE_REGEX = /^[ \t]*(?:(?:[-+*>]|\d+\.|#{1,6})[ \t]+\S|```|~~~|\|)/m;
++// Markdown in such an element is shown formatted as well, as before, unless the element holds HTML
++// of its own (rows, <li>, <summary>) or is <pre>
++function isMarkdownInHtml(tag, html, lexer) {
++  return !/^pre$/i.test(tag) && !/<(?:tr|li|summary)[\s>]/i.test(html) && (MARKDOWN_LINE_REGEX.test(html) || lexer.inlineTokens(html).some((t) => !["text", "html", "br", "escape"].includes(t.type)));
++}
 +// PandaWiki patch: whether the text of a list item starts with a block, as CommonMark reads it.
 +// Upstream reads the first line of a numbered or task item as text whatever it is. It stays text
-+// (as before) where nothing ends the block (a code fence or $$ without its closing line), for
++// (as before) where nothing ends the block (code, $$, ::: or HTML without its closing line), for
 +// rules ("1. ____") and for ">", "#" without a space after them ("1. >5 MB", "1. #1"). In a task
-+// item only code, formulas, ::: blocks and HTML: GFM reads anything after "[ ]" as text.
-+function startsWithBlock(text, isTask = false) {
-+  const [first, second = ""] = text.split("\n", 2);
++// item not for quotes, headings and lists either: GFM reads anything after "[ ]" as text.
++// Only the start is read here: the whole item would be read again at each level of nested lists
++function startsWithBlock(text, lexer, isTask = false) {
++  const lines = text.split("\n");
++  const [first, second = ""] = lines;
++  const isRead = (type, src) => lexer.blockTokens(src)[0].type === type;
 +  const fence = first.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/);
 +  if (fence) {
 +    return new RegExp(`\n {0,3}${fence[1]}${fence[1][0]}*[^\\S\n]*(?:\n|$)`).test(text);
 +  }
-+  const tag = first.match(/^<([a-z][\w-]*)(?:\s[^>]*)?>/i);
++  if (/^<!--/.test(first)) {
++    return !first.includes("-->") && text.includes("-->");
++  }
++  const tag = first.match(HTML_BLOCK_REGEX);
 +  if (tag) {
 +    // on several lines; an element that ends on the first line is shown by the text path as well
 +    const end = new RegExp(`</${tag[1]}\\s*>`, "i");
-+    return !end.test(first) && end.test(text);
++    if (end.test(first) || !end.test(text) || !isRead("html", `${first}\n${second}`)) {
++      return false;
++    }
++    return !isMarkdownInHtml(tag[1], text.split(/\n[ \t]*\n/, 1)[0], lexer);
 +  }
-+  if (/^:::[\w-]/.test(first) || /^\$\$[^\S\n]*\n[^$]+\$\$/.test(text)) {
++  if (/^\$\$[^\S\n]*\n[^$]+\$\$/.test(text) || findAlertEnd(first, lines, 1, lines.length, lexer) !== -1) {
 +    return true;
++  }
++  if (first.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second) && second.includes("|")) {
++    return isRead("table", `${first}\n${second}`);
 +  }
 +  if (isTask) {
 +    return false;
 +  }
-+  return /^>[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^[-+*][ \t]+\S/.test(first) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(first) || first.includes("|") && second.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second);
++  // a quote may start with an empty line (">"), as a quote with a table or code is exported
++  return /^>+[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^(?: {0,3}>[ \t]*\n)+ {0,3}>[ \t]*[^\s>]/.test(text) || startsWithList(first);
++}
++// "1. - a", "1. 1. a"; not a rule ("1. - - -")
++function startsWithList(line) {
++  return /^(?:[-+*]|\d{1,9}[.)])[ \t]+\S/.test(line) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(line);
 +}
 +// PandaWiki patch: the blocks of a list item that starts with one, else undefined
 +function leadingBlocks(text, lexer, isTask = false) {
-+  const blocks = startsWithBlock(text, isTask) ? lexer.blockTokens(text) : [];
-+  if (blocks.length === 0 || blocks[0].type === "paragraph" || blocks[0].type === "text") {
-+    return void 0;
-+  }
-+  // Markdown inside a <div> or <p> is shown formatted in a numbered or task item, though not in
-+  // CommonMark: as before
-+  if (blocks[0].type === "html" && /^<(?:div|p)\b/i.test(text) && lexer.inlineTokens(blocks[0].raw).some((t) => !["text", "html", "br", "escape"].includes(t.type))) {
-+    return void 0;
-+  }
-+  return blocks;
++  const blocks = startsWithBlock(text, lexer, isTask) ? lexer.blockTokens(text) : [];
++  return blocks.length > 0 && blocks[0].type !== "paragraph" && blocks[0].type !== "text" ? blocks : void 0;
 +}
 +// PandaWiki patch: the line that closes the code fence `text` opens, among the lines of the same
-+// item from `from` on; -1 when text opens none or nothing closes it
-+function findFenceEnd(text, lines, from, indentLevel) {
++// item, lines[from] to lines[to - 1]; -1 when text opens none or nothing closes it. `unclosed`
++// remembers the shortest fence of each kind that nothing closes: a later one is not closed either
++function findFenceEnd(text, lines, from, to, unclosed) {
 +  const fence = text.match(/^(`{3,}(?=[^`]*$)|~{3,})/);
-+  if (!fence) {
++  if (!fence || fence[1].length >= unclosed[fence[1][0]]) {
 +    return -1;
 +  }
-+  for (let i = from; i < lines.length; i += 1) {
-+    const line = lines[i];
-+    const item = line.match(ORDERED_LIST_ITEM_REGEX);
-+    if (line.trim() !== "" && !line.match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
-+      return -1;
-+    }
-+    if (new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`).test(line)) {
++  const end = new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`);
++  for (let i = from; i < to; i += 1) {
++    if (end.test(lines[i])) {
 +      return i;
 +    }
 +  }
++  unclosed[fence[1][0]] = fence[1].length;
 +  return -1;
++}
++// PandaWiki patch: the line after the last one that can belong to the item before lines[from]
++function findItemEnd(lines, from, indentLevel) {
++  let end = from;
++  while (end < lines.length) {
++    const item = lines[end].match(ORDERED_LIST_ITEM_REGEX);
++    if (lines[end].trim() !== "" && !lines[end].match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
++      break;
++    }
++    end += 1;
++  }
++  return end;
 +}
 +// PandaWiki patch: an item's text without the blank lines around it. The spaces before a code
 +// fence it starts with stay: marked takes as many from each line of the code
@@ -1704,26 +2144,73 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
 +  const trimmed = text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
 +  return /^ {1,3}(?:`{3}|~{3})/.test(trimmed) ? trimmed : trimmed.trim();
 +}
- function collectOrderedListItems(lines) {
++// PandaWiki patch: the lines of an item for reading it as text. A line that starts with a tag, also
++// "</div>", keeps a space of its indentation, as before: without it marked takes everything up to
++// the next blank line for HTML and the Markdown there is shown as its source. A <table>,
++// <details>... below a text is a block, and what follows it is Markdown, as before
++function indentTags(lines, codeLines, lexer) {
++  const result = [lines[0]];
++  for (let i = 1; i < lines.length; i += 1) {
++    const isTag = lines[i].startsWith("<") && !codeLines.has(i);
++    const block = isTag && lines[i].match(HTML_BLOCK_REGEX);
++    if (!block) {
++      result.push(isTag ? ` ${lines[i]}` : lines[i]);
++      continue;
++    }
++    const above = i > 1 ? lines[i - 1] : "";
++    const end = new RegExp(`</${block[1]}\\s*>`, "i");
++    const from = result.push(lines[i]) - 1;
++    while (!end.test(lines[i]) && lines[i + 1]) {
++      i += 1;
++      result.push(lines[i]);
++    }
++    if (isMarkdownInHtml(block[1], result.slice(from).join("\n"), lexer)) {
++      result[from] = ` ${result[from]}`;
++    } else if (end.test(lines[i]) && above && !above.startsWith("<") && !MARKDOWN_LINE_REGEX.test(above)) {
++      result.push("");
++    }
++  }
++  return result;
++}
++function collectOrderedListItems(lines, lexer) {
    const listItems = [];
    let currentLineIndex = 0;
-@@ -43,32 +106,62 @@ function collectOrderedListItems(lines) {
+   let consumed = 0;
+@@ -43,32 +183,77 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
 -    let itemContent = content;
      let nextLineIndex = currentLineIndex + 1;
      const itemLines = [line];
-+    // PandaWiki patch: numbered lines inside a code block are code, not items
-+    let fenceEnd = findFenceEnd(content, lines, nextLineIndex, indentLevel);
++    // PandaWiki patch: numbered lines inside a code or ::: block belong to the block, and in an
++    // item that starts with a list those indented as far as this list belong to it: not items
++    const textStart = line.length - content.length;
++    const isListFirst = startsWithList(content);
++    const unclosed = {};
 +    const codeLines = /* @__PURE__ */ new Set();
++    let itemEnd = -1;
++    let fenceEnd = -1;
++    let alertEnd = -1;
++    const findBlockEnds = (text) => {
++      const opener = text.replace(/^\s*(?:[-+*][ \t]+)*/, "");
++      if (!/^(?:`{3}|~{3}|:::)/.test(opener)) {
++        return;
++      }
++      itemEnd = itemEnd === -1 ? findItemEnd(lines, nextLineIndex, indentLevel) : itemEnd;
++      fenceEnd = findFenceEnd(opener, lines, nextLineIndex, itemEnd, unclosed);
++      if (nextLineIndex > alertEnd) {
++        alertEnd = findAlertEnd(opener, lines, nextLineIndex, itemEnd, lexer);
++      }
++    };
++    findBlockEnds(content);
      while (nextLineIndex < lines.length) {
        const nextLine = lines[nextLineIndex];
        const nextMatch = nextLine.match(ORDERED_LIST_ITEM_REGEX);
 -      if (nextMatch) {
 +      if (nextLineIndex <= fenceEnd) {
 +        codeLines.add(itemLines.length);
-+      } else if (nextMatch) {
++      } else if (nextMatch && nextLineIndex > alertEnd && !(isListFirst && nextMatch[1].length >= textStart)) {
          break;
        }
        if (nextLine.trim() === "") {
@@ -1731,13 +2218,13 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
 -        itemContent += "\n";
          nextLineIndex += 1;
        } else if (nextLine.match(INDENTED_LINE_REGEX)) {
-+        if (nextLineIndex > fenceEnd) {
-+          fenceEnd = findFenceEnd(nextLine.trimStart(), lines, nextLineIndex + 1, indentLevel);
-+        }
          itemLines.push(nextLine);
 -        itemContent += `
 -${nextLine.slice(indentLevel + 2)}`;
          nextLineIndex += 1;
++        if (nextLineIndex > fenceEnd + 1) {
++          findBlockEnds(nextLine);
++        }
        } else {
          break;
        }
@@ -1747,15 +2234,11 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
 +    // with the spaces left over. Only the indentation goes, not the text of a line indented by
 +    // less (one space or a tab); in code a tab counts as the whole indentation
 +    const marker = indentLevel + number.length + 2;
-+    const textStart = line.length - content.length;
-+    const width = Math.max(
-+      indentLevel + 2,
-+      Math.min(
-+        content && textStart < marker + 4 ? textStart : marker,
-+        ...itemLines.slice(1).filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length)
-+      )
++    const width = itemLines.slice(1).reduce(
++      (least, l) => l.trim() === "" ? least : Math.max(indentLevel + 2, Math.min(least, l.length - l.trimStart().length)),
++      content && textStart < marker + 4 ? textStart : marker
 +    );
-+    const itemContent = itemLines.map((l, i) => {
++    const contentLines = itemLines.map((l, i) => {
 +      if (i === 0) {
 +        return content;
 +      }
@@ -1766,22 +2249,25 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
 +        return l.replace(new RegExp(`^(?: {0,${width - 1}}\t| {1,${width}})`), "");
 +      }
 +      return l.slice(0, width).trimStart() + l.slice(width);
-+    }).join("\n");
++    });
      listItems.push({
        indent: indentLevel,
        number: parseInt(number, 10),
 -      content: itemContent.trim(),
-+      content: trimItem(itemContent),
++      content: trimItem(contentLines.join("\n")),
++      text: trimItem((width > indentLevel + 2 ? indentTags(contentLines, codeLines, lexer) : contentLines).join("\n")),
 +      isFirstLineEmpty: content.trim() === "",
        raw: itemLines.join("\n")
      });
      consumed = nextLineIndex;
-@@ -84,8 +177,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -83,9 +268,12 @@ function buildNestedStructure(items, baseIndent, lexer) {
+   while (currentIndex < items.length) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
-       const contentLines = item.content.split("\n");
+-      const contentLines = item.content.split("\n");
 -      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
 -      const tokens = [];
++      const contentLines = item.text.split("\n");
 +      // PandaWiki patch: an item that starts with a block (code, a quote, "1. $$"...) is read as
 +      // blocks, not as a "```" or "$$" paragraph followed by its source
 +      const blocks = leadingBlocks(item.content, lexer);
@@ -1790,7 +2276,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -93,7 +189,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -93,7 +281,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -1799,7 +2285,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
        if (additionalContent) {
          const blockTokens = lexer.blockTokens(additionalContent);
          tokens.push(...blockTokens);
-@@ -118,7 +214,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -118,7 +306,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -1810,7 +2296,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -151,6 +249,9 @@ function parseListItems(items, helpers) {
+@@ -151,6 +341,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -1820,7 +2306,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
      return {
        type: "listItem",
        content
-@@ -162,6 +263,8 @@ function parseListItems(items, helpers) {
+@@ -162,6 +355,8 @@ function parseListItems(items, helpers) {
  var ListItemName = "listItem";
  var TextStyleName = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -1829,7 +2315,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
  var OrderedList = import_core.Node.create({
    name: "orderedList",
    addOptions() {
-@@ -224,6 +327,12 @@ var OrderedList = import_core.Node.create({
+@@ -224,6 +419,18 @@ var OrderedList = import_core.Node.create({
      if (!node.content) {
        return "";
      }
@@ -1837,12 +2323,18 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
 +    // number; items are numbered from 1 otherwise
 +    const start = node.attrs && node.attrs.start;
 +    if (typeof start === "number" && start !== 1 && start >= 0) {
-+      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++      return node.content.map((child, i) => {
++        const prefix = `${start + i}. `;
++        const item = h.renderChildren([child]).replace(/^1\. /, prefix);
++        // an item that starts with a block (see ListItem) is indented by the width of "1. "
++        const startsWithText = !child.content || !child.content[0] || ["paragraph", "text"].includes(child.content[0].type);
++        return startsWithText ? item : item.replace(/\n(?=[^\n])/g, `\n${" ".repeat(prefix.length - 3)}`);
++      }).join("\n");
 +    }
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -231,11 +340,17 @@ var OrderedList = import_core.Node.create({
+@@ -231,13 +438,19 @@ var OrderedList = import_core.Node.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -1858,72 +2350,125 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..233c18ea87ba484033c6f3f88bd19b5d
        var _a;
 +      blockSource = src;
        const lines = src.split("\n");
-       const [listItems, consumed] = collectOrderedListItems(lines);
+-      const [listItems, consumed] = collectOrderedListItems(lines);
++      const [listItems, consumed] = collectOrderedListItems(lines, lexer);
        if (listItems.length === 0) {
+         return void 0;
+       }
 diff --git a/dist/ordered-list/index.js b/dist/ordered-list/index.js
-index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc5d03435f 100644
+index 7b710db1c4f2ede65596651ee62fa92462e87a50..e9e8c7f5cea0ab9b54d55c650219552d2867fe2b 100644
 --- a/dist/ordered-list/index.js
 +++ b/dist/ordered-list/index.js
-@@ -4,6 +4,69 @@ import { mergeAttributes, Node, wrappingInputRule } from "@tiptap/core";
+@@ -4,7 +4,147 @@ import { mergeAttributes, Node, wrappingInputRule } from "@tiptap/core";
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
+-function collectOrderedListItems(lines) {
++// PandaWiki patch: the line that ends the ::: block (alert, details...) `text` starts, among
++// lines[from] to lines[to - 1]; -1 when text starts none or nothing ends it. Counted as
++// @tiptap/core does: a ":::" right below another one is not seen
++function findAlertEnd(text, lines, from, to, lexer) {
++  if (!/^:::[\w-]/.test(text) || lexer.blockTokens(`${text}\n:::`)[0].type === "paragraph") {
++    return -1;
++  }
++  const rest = lines.slice(from, to).map((line) => line.trim()).join("\n");
++  const signs = /^:::([\w-]*)(\s.*)?/gm;
++  let level = 1;
++  for (let sign = signs.exec(rest); sign; sign = signs.exec(rest)) {
++    if (!sign[2] || !sign[2].endsWith(":::")) {
++      level += sign[1] ? 1 : -1;
++    }
++    if (level === 0) {
++      return from + rest.slice(0, sign.index).split("\n").length - 1;
++    }
++  }
++  return -1;
++}
++// PandaWiki patch: HTML the editor shows as a block of its own. Other elements (<div>, <center>,
++// <font>...) only hold content: their first line is read as text and what follows as Markdown, as
++// before, though CommonMark shows Markdown inside a <div> as its source
++var HTML_BLOCK_REGEX = /^(?:<[a-z][^>]*>[^\S\n]*)*?<(details|table|pre|ul|ol|blockquote|h[1-6])(?:\s[^>]*)?>/i;
++var MARKDOWN_LINE_REGEX = /^[ \t]*(?:(?:[-+*>]|\d+\.|#{1,6})[ \t]+\S|```|~~~|\|)/m;
++// Markdown in such an element is shown formatted as well, as before, unless the element holds HTML
++// of its own (rows, <li>, <summary>) or is <pre>
++function isMarkdownInHtml(tag, html, lexer) {
++  return !/^pre$/i.test(tag) && !/<(?:tr|li|summary)[\s>]/i.test(html) && (MARKDOWN_LINE_REGEX.test(html) || lexer.inlineTokens(html).some((t) => !["text", "html", "br", "escape"].includes(t.type)));
++}
 +// PandaWiki patch: whether the text of a list item starts with a block, as CommonMark reads it.
 +// Upstream reads the first line of a numbered or task item as text whatever it is. It stays text
-+// (as before) where nothing ends the block (a code fence or $$ without its closing line), for
++// (as before) where nothing ends the block (code, $$, ::: or HTML without its closing line), for
 +// rules ("1. ____") and for ">", "#" without a space after them ("1. >5 MB", "1. #1"). In a task
-+// item only code, formulas, ::: blocks and HTML: GFM reads anything after "[ ]" as text.
-+function startsWithBlock(text, isTask = false) {
-+  const [first, second = ""] = text.split("\n", 2);
++// item not for quotes, headings and lists either: GFM reads anything after "[ ]" as text.
++// Only the start is read here: the whole item would be read again at each level of nested lists
++function startsWithBlock(text, lexer, isTask = false) {
++  const lines = text.split("\n");
++  const [first, second = ""] = lines;
++  const isRead = (type, src) => lexer.blockTokens(src)[0].type === type;
 +  const fence = first.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/);
 +  if (fence) {
 +    return new RegExp(`\n {0,3}${fence[1]}${fence[1][0]}*[^\\S\n]*(?:\n|$)`).test(text);
 +  }
-+  const tag = first.match(/^<([a-z][\w-]*)(?:\s[^>]*)?>/i);
++  if (/^<!--/.test(first)) {
++    return !first.includes("-->") && text.includes("-->");
++  }
++  const tag = first.match(HTML_BLOCK_REGEX);
 +  if (tag) {
 +    // on several lines; an element that ends on the first line is shown by the text path as well
 +    const end = new RegExp(`</${tag[1]}\\s*>`, "i");
-+    return !end.test(first) && end.test(text);
++    if (end.test(first) || !end.test(text) || !isRead("html", `${first}\n${second}`)) {
++      return false;
++    }
++    return !isMarkdownInHtml(tag[1], text.split(/\n[ \t]*\n/, 1)[0], lexer);
 +  }
-+  if (/^:::[\w-]/.test(first) || /^\$\$[^\S\n]*\n[^$]+\$\$/.test(text)) {
++  if (/^\$\$[^\S\n]*\n[^$]+\$\$/.test(text) || findAlertEnd(first, lines, 1, lines.length, lexer) !== -1) {
 +    return true;
++  }
++  if (first.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second) && second.includes("|")) {
++    return isRead("table", `${first}\n${second}`);
 +  }
 +  if (isTask) {
 +    return false;
 +  }
-+  return /^>[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^[-+*][ \t]+\S/.test(first) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(first) || first.includes("|") && second.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second);
++  // a quote may start with an empty line (">"), as a quote with a table or code is exported
++  return /^>+[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^(?: {0,3}>[ \t]*\n)+ {0,3}>[ \t]*[^\s>]/.test(text) || startsWithList(first);
++}
++// "1. - a", "1. 1. a"; not a rule ("1. - - -")
++function startsWithList(line) {
++  return /^(?:[-+*]|\d{1,9}[.)])[ \t]+\S/.test(line) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(line);
 +}
 +// PandaWiki patch: the blocks of a list item that starts with one, else undefined
 +function leadingBlocks(text, lexer, isTask = false) {
-+  const blocks = startsWithBlock(text, isTask) ? lexer.blockTokens(text) : [];
-+  if (blocks.length === 0 || blocks[0].type === "paragraph" || blocks[0].type === "text") {
-+    return void 0;
-+  }
-+  // Markdown inside a <div> or <p> is shown formatted in a numbered or task item, though not in
-+  // CommonMark: as before
-+  if (blocks[0].type === "html" && /^<(?:div|p)\b/i.test(text) && lexer.inlineTokens(blocks[0].raw).some((t) => !["text", "html", "br", "escape"].includes(t.type))) {
-+    return void 0;
-+  }
-+  return blocks;
++  const blocks = startsWithBlock(text, lexer, isTask) ? lexer.blockTokens(text) : [];
++  return blocks.length > 0 && blocks[0].type !== "paragraph" && blocks[0].type !== "text" ? blocks : void 0;
 +}
 +// PandaWiki patch: the line that closes the code fence `text` opens, among the lines of the same
-+// item from `from` on; -1 when text opens none or nothing closes it
-+function findFenceEnd(text, lines, from, indentLevel) {
++// item, lines[from] to lines[to - 1]; -1 when text opens none or nothing closes it. `unclosed`
++// remembers the shortest fence of each kind that nothing closes: a later one is not closed either
++function findFenceEnd(text, lines, from, to, unclosed) {
 +  const fence = text.match(/^(`{3,}(?=[^`]*$)|~{3,})/);
-+  if (!fence) {
++  if (!fence || fence[1].length >= unclosed[fence[1][0]]) {
 +    return -1;
 +  }
-+  for (let i = from; i < lines.length; i += 1) {
-+    const line = lines[i];
-+    const item = line.match(ORDERED_LIST_ITEM_REGEX);
-+    if (line.trim() !== "" && !line.match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
-+      return -1;
-+    }
-+    if (new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`).test(line)) {
++  const end = new RegExp(`^\\s*${fence[1]}${fence[1][0]}*\\s*$`);
++  for (let i = from; i < to; i += 1) {
++    if (end.test(lines[i])) {
 +      return i;
 +    }
 +  }
++  unclosed[fence[1][0]] = fence[1].length;
 +  return -1;
++}
++// PandaWiki patch: the line after the last one that can belong to the item before lines[from]
++function findItemEnd(lines, from, indentLevel) {
++  let end = from;
++  while (end < lines.length) {
++    const item = lines[end].match(ORDERED_LIST_ITEM_REGEX);
++    if (lines[end].trim() !== "" && !lines[end].match(INDENTED_LINE_REGEX) || item && item[1].length <= indentLevel) {
++      break;
++    }
++    end += 1;
++  }
++  return end;
 +}
 +// PandaWiki patch: an item's text without the blank lines around it. The spaces before a code
 +// fence it starts with stay: marked takes as many from each line of the code
@@ -1931,26 +2476,73 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
 +  const trimmed = text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
 +  return /^ {1,3}(?:`{3}|~{3})/.test(trimmed) ? trimmed : trimmed.trim();
 +}
- function collectOrderedListItems(lines) {
++// PandaWiki patch: the lines of an item for reading it as text. A line that starts with a tag, also
++// "</div>", keeps a space of its indentation, as before: without it marked takes everything up to
++// the next blank line for HTML and the Markdown there is shown as its source. A <table>,
++// <details>... below a text is a block, and what follows it is Markdown, as before
++function indentTags(lines, codeLines, lexer) {
++  const result = [lines[0]];
++  for (let i = 1; i < lines.length; i += 1) {
++    const isTag = lines[i].startsWith("<") && !codeLines.has(i);
++    const block = isTag && lines[i].match(HTML_BLOCK_REGEX);
++    if (!block) {
++      result.push(isTag ? ` ${lines[i]}` : lines[i]);
++      continue;
++    }
++    const above = i > 1 ? lines[i - 1] : "";
++    const end = new RegExp(`</${block[1]}\\s*>`, "i");
++    const from = result.push(lines[i]) - 1;
++    while (!end.test(lines[i]) && lines[i + 1]) {
++      i += 1;
++      result.push(lines[i]);
++    }
++    if (isMarkdownInHtml(block[1], result.slice(from).join("\n"), lexer)) {
++      result[from] = ` ${result[from]}`;
++    } else if (end.test(lines[i]) && above && !above.startsWith("<") && !MARKDOWN_LINE_REGEX.test(above)) {
++      result.push("");
++    }
++  }
++  return result;
++}
++function collectOrderedListItems(lines, lexer) {
    const listItems = [];
    let currentLineIndex = 0;
-@@ -16,32 +79,62 @@ function collectOrderedListItems(lines) {
+   let consumed = 0;
+@@ -16,32 +156,77 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
 -    let itemContent = content;
      let nextLineIndex = currentLineIndex + 1;
      const itemLines = [line];
-+    // PandaWiki patch: numbered lines inside a code block are code, not items
-+    let fenceEnd = findFenceEnd(content, lines, nextLineIndex, indentLevel);
++    // PandaWiki patch: numbered lines inside a code or ::: block belong to the block, and in an
++    // item that starts with a list those indented as far as this list belong to it: not items
++    const textStart = line.length - content.length;
++    const isListFirst = startsWithList(content);
++    const unclosed = {};
 +    const codeLines = /* @__PURE__ */ new Set();
++    let itemEnd = -1;
++    let fenceEnd = -1;
++    let alertEnd = -1;
++    const findBlockEnds = (text) => {
++      const opener = text.replace(/^\s*(?:[-+*][ \t]+)*/, "");
++      if (!/^(?:`{3}|~{3}|:::)/.test(opener)) {
++        return;
++      }
++      itemEnd = itemEnd === -1 ? findItemEnd(lines, nextLineIndex, indentLevel) : itemEnd;
++      fenceEnd = findFenceEnd(opener, lines, nextLineIndex, itemEnd, unclosed);
++      if (nextLineIndex > alertEnd) {
++        alertEnd = findAlertEnd(opener, lines, nextLineIndex, itemEnd, lexer);
++      }
++    };
++    findBlockEnds(content);
      while (nextLineIndex < lines.length) {
        const nextLine = lines[nextLineIndex];
        const nextMatch = nextLine.match(ORDERED_LIST_ITEM_REGEX);
 -      if (nextMatch) {
 +      if (nextLineIndex <= fenceEnd) {
 +        codeLines.add(itemLines.length);
-+      } else if (nextMatch) {
++      } else if (nextMatch && nextLineIndex > alertEnd && !(isListFirst && nextMatch[1].length >= textStart)) {
          break;
        }
        if (nextLine.trim() === "") {
@@ -1958,13 +2550,13 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
 -        itemContent += "\n";
          nextLineIndex += 1;
        } else if (nextLine.match(INDENTED_LINE_REGEX)) {
-+        if (nextLineIndex > fenceEnd) {
-+          fenceEnd = findFenceEnd(nextLine.trimStart(), lines, nextLineIndex + 1, indentLevel);
-+        }
          itemLines.push(nextLine);
 -        itemContent += `
 -${nextLine.slice(indentLevel + 2)}`;
          nextLineIndex += 1;
++        if (nextLineIndex > fenceEnd + 1) {
++          findBlockEnds(nextLine);
++        }
        } else {
          break;
        }
@@ -1974,15 +2566,11 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
 +    // with the spaces left over. Only the indentation goes, not the text of a line indented by
 +    // less (one space or a tab); in code a tab counts as the whole indentation
 +    const marker = indentLevel + number.length + 2;
-+    const textStart = line.length - content.length;
-+    const width = Math.max(
-+      indentLevel + 2,
-+      Math.min(
-+        content && textStart < marker + 4 ? textStart : marker,
-+        ...itemLines.slice(1).filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length)
-+      )
++    const width = itemLines.slice(1).reduce(
++      (least, l) => l.trim() === "" ? least : Math.max(indentLevel + 2, Math.min(least, l.length - l.trimStart().length)),
++      content && textStart < marker + 4 ? textStart : marker
 +    );
-+    const itemContent = itemLines.map((l, i) => {
++    const contentLines = itemLines.map((l, i) => {
 +      if (i === 0) {
 +        return content;
 +      }
@@ -1993,22 +2581,25 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
 +        return l.replace(new RegExp(`^(?: {0,${width - 1}}\t| {1,${width}})`), "");
 +      }
 +      return l.slice(0, width).trimStart() + l.slice(width);
-+    }).join("\n");
++    });
      listItems.push({
        indent: indentLevel,
        number: parseInt(number, 10),
 -      content: itemContent.trim(),
-+      content: trimItem(itemContent),
++      content: trimItem(contentLines.join("\n")),
++      text: trimItem((width > indentLevel + 2 ? indentTags(contentLines, codeLines, lexer) : contentLines).join("\n")),
 +      isFirstLineEmpty: content.trim() === "",
        raw: itemLines.join("\n")
      });
      consumed = nextLineIndex;
-@@ -57,8 +150,11 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -56,9 +241,12 @@ function buildNestedStructure(items, baseIndent, lexer) {
+   while (currentIndex < items.length) {
      const item = items[currentIndex];
      if (item.indent === baseIndent) {
-       const contentLines = item.content.split("\n");
+-      const contentLines = item.content.split("\n");
 -      const mainText = ((_a = contentLines[0]) == null ? void 0 : _a.trim()) || "";
 -      const tokens = [];
++      const contentLines = item.text.split("\n");
 +      // PandaWiki patch: an item that starts with a block (code, a quote, "1. $$"...) is read as
 +      // blocks, not as a "```" or "$$" paragraph followed by its source
 +      const blocks = leadingBlocks(item.content, lexer);
@@ -2017,7 +2608,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -66,7 +162,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -66,7 +254,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -2026,7 +2617,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
        if (additionalContent) {
          const blockTokens = lexer.blockTokens(additionalContent);
          tokens.push(...blockTokens);
-@@ -91,7 +187,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -91,7 +279,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -2037,7 +2628,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -124,6 +222,9 @@ function parseListItems(items, helpers) {
+@@ -124,6 +314,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -2047,7 +2638,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
      return {
        type: "listItem",
        content
-@@ -135,6 +236,8 @@ function parseListItems(items, helpers) {
+@@ -135,6 +328,8 @@ function parseListItems(items, helpers) {
  var ListItemName = "listItem";
  var TextStyleName = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -2056,7 +2647,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
  var OrderedList = Node.create({
    name: "orderedList",
    addOptions() {
-@@ -197,6 +300,12 @@ var OrderedList = Node.create({
+@@ -197,6 +392,18 @@ var OrderedList = Node.create({
      if (!node.content) {
        return "";
      }
@@ -2064,12 +2655,18 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
 +    // number; items are numbered from 1 otherwise
 +    const start = node.attrs && node.attrs.start;
 +    if (typeof start === "number" && start !== 1 && start >= 0) {
-+      return node.content.map((child, i) => h.renderChildren([child]).replace(/^1\. /, `${start + i}. `)).join("\n");
++      return node.content.map((child, i) => {
++        const prefix = `${start + i}. `;
++        const item = h.renderChildren([child]).replace(/^1\. /, prefix);
++        // an item that starts with a block (see ListItem) is indented by the width of "1. "
++        const startsWithText = !child.content || !child.content[0] || ["paragraph", "text"].includes(child.content[0].type);
++        return startsWithText ? item : item.replace(/\n(?=[^\n])/g, `\n${" ".repeat(prefix.length - 3)}`);
++      }).join("\n");
 +    }
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -204,11 +313,17 @@ var OrderedList = Node.create({
+@@ -204,13 +411,19 @@ var OrderedList = Node.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -2085,13 +2682,16 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..22761d730cf9d5d3f938b84865cba5bc
        var _a;
 +      blockSource = src;
        const lines = src.split("\n");
-       const [listItems, consumed] = collectOrderedListItems(lines);
+-      const [listItems, consumed] = collectOrderedListItems(lines);
++      const [listItems, consumed] = collectOrderedListItems(lines, lexer);
        if (listItems.length === 0) {
+         return void 0;
+       }
 diff --git a/dist/task-item/index.cjs b/dist/task-item/index.cjs
-index eb12dccc256f7f0a1607d47452be97eb5e4c415f..297908a71016230b7fcf69206f8865ee5efed0cd 100644
+index eb12dccc256f7f0a1607d47452be97eb5e4c415f..da98421f9b9627d25ce9e02fa3ace6264a4325c3 100644
 --- a/dist/task-item/index.cjs
 +++ b/dist/task-item/index.cjs
-@@ -28,6 +28,14 @@ module.exports = __toCommonJS(index_exports);
+@@ -28,6 +28,15 @@ module.exports = __toCommonJS(index_exports);
  // src/task-item/task-item.ts
  var import_core = require("@tiptap/core");
  var inputRegex = /^\s*(\[([( |x])?\])\s$/;
@@ -2099,14 +2699,15 @@ index eb12dccc256f7f0a1607d47452be97eb5e4c415f..297908a71016230b7fcf69206f8865ee
 +// first) is exported with all lines of the block inside the item: upstream leaves the lines after
 +// the first one unindented, which ends the item
 +function renderBlockFirstItem(node, h, prefix, indent) {
-+  const blocks = node.content.map((child) => h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
++  // "- ---" would be a rule, not an item
++  const blocks = node.content.map((child, i) => i === 0 && child.type === "horizontalRule" ? "***" : h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
 +  return prefix + blocks.filter(Boolean).join("\n\n").replace(/\n(?=[^\n])/g, `\n${indent}`);
 +}
 +var isBlockFirst = (node) => Array.isArray(node.content) && node.content.length > 0 && node.content[0].type !== "paragraph" && node.content[0].type !== "text";
  var TaskItem = import_core.Node.create({
    name: "taskItem",
    addOptions() {
-@@ -87,7 +95,9 @@ var TaskItem = import_core.Node.create({
+@@ -87,7 +96,9 @@ var TaskItem = import_core.Node.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -2117,21 +2718,23 @@ index eb12dccc256f7f0a1607d47452be97eb5e4c415f..297908a71016230b7fcf69206f8865ee
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -104,6 +114,9 @@ var TaskItem = import_core.Node.create({
+@@ -104,6 +115,11 @@ var TaskItem = import_core.Node.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
 +    if (isBlockFirst(node)) {
-+      return renderBlockFirstItem(node, h, prefix, "  ");
++      // right after "[ ] " a quote, heading, list or rule is read as text: it goes on the next line
++      const isText = ["blockquote", "heading", "bulletList", "orderedList", "taskList", "horizontalRule"].includes(node.content[0].type);
++      return renderBlockFirstItem(node, h, isText ? `${prefix}\n  ` : prefix, "  ");
 +    }
      return (0, import_core.renderNestedMarkdownContent)(node, h, prefix);
    },
    addKeyboardShortcuts() {
 diff --git a/dist/task-item/index.js b/dist/task-item/index.js
-index 35caa57cbc9171ef2888591269db21b437b23916..59f5fbb906f90d6a1ba9d1ed09cfa2c2e6c12e47 100644
+index 35caa57cbc9171ef2888591269db21b437b23916..b6331ee6901078e2266309b38296bae18fc36f09 100644
 --- a/dist/task-item/index.js
 +++ b/dist/task-item/index.js
-@@ -1,6 +1,14 @@
+@@ -1,6 +1,15 @@
  // src/task-item/task-item.ts
  import { mergeAttributes, Node, renderNestedMarkdownContent, wrappingInputRule } from "@tiptap/core";
  var inputRegex = /^\s*(\[([( |x])?\])\s$/;
@@ -2139,14 +2742,15 @@ index 35caa57cbc9171ef2888591269db21b437b23916..59f5fbb906f90d6a1ba9d1ed09cfa2c2
 +// first) is exported with all lines of the block inside the item: upstream leaves the lines after
 +// the first one unindented, which ends the item
 +function renderBlockFirstItem(node, h, prefix, indent) {
-+  const blocks = node.content.map((child) => h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
++  // "- ---" would be a rule, not an item
++  const blocks = node.content.map((child, i) => i === 0 && child.type === "horizontalRule" ? "***" : h.renderChildren([child]).replace(/^\n+|\n+$/g, ""));
 +  return prefix + blocks.filter(Boolean).join("\n\n").replace(/\n(?=[^\n])/g, `\n${indent}`);
 +}
 +var isBlockFirst = (node) => Array.isArray(node.content) && node.content.length > 0 && node.content[0].type !== "paragraph" && node.content[0].type !== "text";
  var TaskItem = Node.create({
    name: "taskItem",
    addOptions() {
-@@ -60,7 +68,9 @@ var TaskItem = Node.create({
+@@ -60,7 +69,9 @@ var TaskItem = Node.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -2157,258 +2761,316 @@ index 35caa57cbc9171ef2888591269db21b437b23916..59f5fbb906f90d6a1ba9d1ed09cfa2c2
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -77,6 +87,9 @@ var TaskItem = Node.create({
+@@ -77,6 +88,11 @@ var TaskItem = Node.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
 +    if (isBlockFirst(node)) {
-+      return renderBlockFirstItem(node, h, prefix, "  ");
++      // right after "[ ] " a quote, heading, list or rule is read as text: it goes on the next line
++      const isText = ["blockquote", "heading", "bulletList", "orderedList", "taskList", "horizontalRule"].includes(node.content[0].type);
++      return renderBlockFirstItem(node, h, isText ? `${prefix}\n  ` : prefix, "  ");
 +    }
      return renderNestedMarkdownContent(node, h, prefix);
    },
    addKeyboardShortcuts() {
 diff --git a/dist/task-list/index.cjs b/dist/task-list/index.cjs
-index 95590bc441c456bae49c0aefb260e554800cc869..fe5b9a4598b1df688cc2673d0c050313213b0c61 100644
+index 95590bc441c456bae49c0aefb260e554800cc869..b54872fd5c159f706c6d69a634a9ae19171d6213 100644
 --- a/dist/task-list/index.cjs
 +++ b/dist/task-list/index.cjs
-@@ -26,6 +26,60 @@ module.exports = __toCommonJS(index_exports);
+@@ -26,6 +26,92 @@ module.exports = __toCommonJS(index_exports);
  
  // src/task-list/task-list.ts
  var import_core = require("@tiptap/core");
++// PandaWiki patch: the line that ends the ::: block (alert, details...) `text` starts, among
++// lines[from] to lines[to - 1]; -1 when text starts none or nothing ends it. Counted as
++// @tiptap/core does: a ":::" right below another one is not seen
++function findAlertEnd(text, lines, from, to, lexer) {
++  if (!/^:::[\w-]/.test(text) || lexer.blockTokens(`${text}\n:::`)[0].type === "paragraph") {
++    return -1;
++  }
++  const rest = lines.slice(from, to).map((line) => line.trim()).join("\n");
++  const signs = /^:::([\w-]*)(\s.*)?/gm;
++  let level = 1;
++  for (let sign = signs.exec(rest); sign; sign = signs.exec(rest)) {
++    if (!sign[2] || !sign[2].endsWith(":::")) {
++      level += sign[1] ? 1 : -1;
++    }
++    if (level === 0) {
++      return from + rest.slice(0, sign.index).split("\n").length - 1;
++    }
++  }
++  return -1;
++}
++// PandaWiki patch: HTML the editor shows as a block of its own. Other elements (<div>, <center>,
++// <font>...) only hold content: their first line is read as text and what follows as Markdown, as
++// before, though CommonMark shows Markdown inside a <div> as its source
++var HTML_BLOCK_REGEX = /^(?:<[a-z][^>]*>[^\S\n]*)*?<(details|table|pre|ul|ol|blockquote|h[1-6])(?:\s[^>]*)?>/i;
++var MARKDOWN_LINE_REGEX = /^[ \t]*(?:(?:[-+*>]|\d+\.|#{1,6})[ \t]+\S|```|~~~|\|)/m;
++// Markdown in such an element is shown formatted as well, as before, unless the element holds HTML
++// of its own (rows, <li>, <summary>) or is <pre>
++function isMarkdownInHtml(tag, html, lexer) {
++  return !/^pre$/i.test(tag) && !/<(?:tr|li|summary)[\s>]/i.test(html) && (MARKDOWN_LINE_REGEX.test(html) || lexer.inlineTokens(html).some((t) => !["text", "html", "br", "escape"].includes(t.type)));
++}
 +// PandaWiki patch: whether the text of a list item starts with a block, as CommonMark reads it.
 +// Upstream reads the first line of a numbered or task item as text whatever it is. It stays text
-+// (as before) where nothing ends the block (a code fence or $$ without its closing line), for
++// (as before) where nothing ends the block (code, $$, ::: or HTML without its closing line), for
 +// rules ("1. ____") and for ">", "#" without a space after them ("1. >5 MB", "1. #1"). In a task
-+// item only code, formulas, ::: blocks and HTML: GFM reads anything after "[ ]" as text.
-+function startsWithBlock(text, isTask = false) {
-+  const [first, second = ""] = text.split("\n", 2);
++// item not for quotes, headings and lists either: GFM reads anything after "[ ]" as text.
++// Only the start is read here: the whole item would be read again at each level of nested lists
++function startsWithBlock(text, lexer, isTask = false) {
++  const lines = text.split("\n");
++  const [first, second = ""] = lines;
++  const isRead = (type, src) => lexer.blockTokens(src)[0].type === type;
 +  const fence = first.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/);
 +  if (fence) {
 +    return new RegExp(`\n {0,3}${fence[1]}${fence[1][0]}*[^\\S\n]*(?:\n|$)`).test(text);
 +  }
-+  const tag = first.match(/^<([a-z][\w-]*)(?:\s[^>]*)?>/i);
++  if (/^<!--/.test(first)) {
++    return !first.includes("-->") && text.includes("-->");
++  }
++  const tag = first.match(HTML_BLOCK_REGEX);
 +  if (tag) {
 +    // on several lines; an element that ends on the first line is shown by the text path as well
 +    const end = new RegExp(`</${tag[1]}\\s*>`, "i");
-+    return !end.test(first) && end.test(text);
++    if (end.test(first) || !end.test(text) || !isRead("html", `${first}\n${second}`)) {
++      return false;
++    }
++    return !isMarkdownInHtml(tag[1], text.split(/\n[ \t]*\n/, 1)[0], lexer);
 +  }
-+  if (/^:::[\w-]/.test(first) || /^\$\$[^\S\n]*\n[^$]+\$\$/.test(text)) {
++  if (/^\$\$[^\S\n]*\n[^$]+\$\$/.test(text) || findAlertEnd(first, lines, 1, lines.length, lexer) !== -1) {
 +    return true;
++  }
++  if (first.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second) && second.includes("|")) {
++    return isRead("table", `${first}\n${second}`);
 +  }
 +  if (isTask) {
 +    return false;
 +  }
-+  return /^>[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^[-+*][ \t]+\S/.test(first) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(first) || first.includes("|") && second.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second);
++  // a quote may start with an empty line (">"), as a quote with a table or code is exported
++  return /^>+[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^(?: {0,3}>[ \t]*\n)+ {0,3}>[ \t]*[^\s>]/.test(text) || startsWithList(first);
++}
++// "1. - a", "1. 1. a"; not a rule ("1. - - -")
++function startsWithList(line) {
++  return /^(?:[-+*]|\d{1,9}[.)])[ \t]+\S/.test(line) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(line);
 +}
 +// PandaWiki patch: the blocks of a list item that starts with one, else undefined
 +function leadingBlocks(text, lexer, isTask = false) {
-+  const blocks = startsWithBlock(text, isTask) ? lexer.blockTokens(text) : [];
-+  if (blocks.length === 0 || blocks[0].type === "paragraph" || blocks[0].type === "text") {
-+    return void 0;
-+  }
-+  // Markdown inside a <div> or <p> is shown formatted in a numbered or task item, though not in
-+  // CommonMark: as before
-+  if (blocks[0].type === "html" && /^<(?:div|p)\b/i.test(text) && lexer.inlineTokens(blocks[0].raw).some((t) => !["text", "html", "br", "escape"].includes(t.type))) {
-+    return void 0;
-+  }
-+  return blocks;
++  const blocks = startsWithBlock(text, lexer, isTask) ? lexer.blockTokens(text) : [];
++  return blocks.length > 0 && blocks[0].type !== "paragraph" && blocks[0].type !== "text" ? blocks : void 0;
 +}
-+// PandaWiki patch: the token of a task item that starts with a block, else undefined. `nested` are
-+// the lines after the first one; they may also be aligned with the text after "[ ] "
-+function blockTaskToken(data, nested, lexer) {
++// PandaWiki patch: the blocks of a task item that starts with one, else undefined. `nested` are the
++// lines after the first one; they may also be aligned with the text after "[ ] "
++function blockTask(data, nested, lexer) {
 +  const lines = nested.split("\n");
-+  const indents = lines.filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length);
-+  const width = Math.min(4, ...indents);
++  const width = lines.reduce((least, l) => l.trim() === "" ? least : Math.min(least, l.length - l.trimStart().length), 4);
 +  const blocks = leadingBlocks([data.mainContent, ...lines.map((l) => l.slice(width))].join("\n"), lexer, true);
-+  return blocks && {
-+    type: "taskItem",
-+    raw: "",
-+    indentLevel: data.indentLevel,
-+    checked: data.checked,
-+    blockFirst: true,
-+    nestedTokens: blocks
-+  };
++  data.blockFirst = !!blocks;
++  return blocks;
 +}
  var TaskList = import_core.Node.create({
    name: "taskList",
    addOptions() {
-@@ -68,16 +122,17 @@ var TaskList = import_core.Node.create({
+@@ -68,11 +154,12 @@ var TaskList = import_core.Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
-+        let nested = "";
++        let item;
          const nestedResult = (0, import_core.parseIndentedBlocks)(
            content,
            {
              itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -            extractItemData: (match) => ({
-+            extractItemData: (match) => (nested = "", {
++            extractItemData: (match) => (item = {
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-             }),
--            createToken: (data, nestedTokens) => ({
-+            createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-               type: "taskItem",
-               raw: "",
-               mainContent: data.mainContent,
-@@ -88,7 +143,7 @@ var TaskList = import_core.Node.create({
+@@ -85,10 +172,11 @@ var TaskList = import_core.Node.create({
+               checked: data.checked,
+               text: data.mainContent,
+               tokens: lexer.inlineTokens(data.mainContent),
++              blockFirst: data.blockFirst,
                nestedTokens
              }),
              // Allow recursive nesting
 -            customNestedParser: parseTaskListContent
-+            customNestedParser: (lines) => parseTaskListContent(nested = lines)
++            customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
            },
            lexer
          );
-@@ -103,16 +158,17 @@ var TaskList = import_core.Node.create({
+@@ -103,11 +191,12 @@ var TaskList = import_core.Node.create({
          }
          return lexer.blockTokens(content);
        };
-+      let nested = "";
++      let item;
        const result = (0, import_core.parseIndentedBlocks)(
          src,
          {
            itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -          extractItemData: (match) => ({
-+          extractItemData: (match) => (nested = "", {
++          extractItemData: (match) => (item = {
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-           }),
--          createToken: (data, nestedTokens) => ({
-+          createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-             type: "taskItem",
-             raw: "",
-             mainContent: data.mainContent,
-@@ -123,7 +179,7 @@ var TaskList = import_core.Node.create({
+@@ -120,10 +209,11 @@ var TaskList = import_core.Node.create({
+             checked: data.checked,
+             text: data.mainContent,
+             tokens: lexer.inlineTokens(data.mainContent),
++            blockFirst: data.blockFirst,
              nestedTokens
            }),
            // Use the recursive parser for nested content
 -          customNestedParser: parseTaskListContent
-+          customNestedParser: (lines) => parseTaskListContent(nested = lines)
++          customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
          },
          lexer
        );
 diff --git a/dist/task-list/index.js b/dist/task-list/index.js
-index 88466553f3dbc508b363a435b4062a86135adb6f..d23c6015455a30ab8f3f3518b969f4798f91ab52 100644
+index 88466553f3dbc508b363a435b4062a86135adb6f..2eb4f56320fcf8297b4a6f85a9138d0557a9fce8 100644
 --- a/dist/task-list/index.js
 +++ b/dist/task-list/index.js
-@@ -1,5 +1,59 @@
+@@ -1,5 +1,91 @@
  // src/task-list/task-list.ts
  import { mergeAttributes, Node, parseIndentedBlocks } from "@tiptap/core";
++// PandaWiki patch: the line that ends the ::: block (alert, details...) `text` starts, among
++// lines[from] to lines[to - 1]; -1 when text starts none or nothing ends it. Counted as
++// @tiptap/core does: a ":::" right below another one is not seen
++function findAlertEnd(text, lines, from, to, lexer) {
++  if (!/^:::[\w-]/.test(text) || lexer.blockTokens(`${text}\n:::`)[0].type === "paragraph") {
++    return -1;
++  }
++  const rest = lines.slice(from, to).map((line) => line.trim()).join("\n");
++  const signs = /^:::([\w-]*)(\s.*)?/gm;
++  let level = 1;
++  for (let sign = signs.exec(rest); sign; sign = signs.exec(rest)) {
++    if (!sign[2] || !sign[2].endsWith(":::")) {
++      level += sign[1] ? 1 : -1;
++    }
++    if (level === 0) {
++      return from + rest.slice(0, sign.index).split("\n").length - 1;
++    }
++  }
++  return -1;
++}
++// PandaWiki patch: HTML the editor shows as a block of its own. Other elements (<div>, <center>,
++// <font>...) only hold content: their first line is read as text and what follows as Markdown, as
++// before, though CommonMark shows Markdown inside a <div> as its source
++var HTML_BLOCK_REGEX = /^(?:<[a-z][^>]*>[^\S\n]*)*?<(details|table|pre|ul|ol|blockquote|h[1-6])(?:\s[^>]*)?>/i;
++var MARKDOWN_LINE_REGEX = /^[ \t]*(?:(?:[-+*>]|\d+\.|#{1,6})[ \t]+\S|```|~~~|\|)/m;
++// Markdown in such an element is shown formatted as well, as before, unless the element holds HTML
++// of its own (rows, <li>, <summary>) or is <pre>
++function isMarkdownInHtml(tag, html, lexer) {
++  return !/^pre$/i.test(tag) && !/<(?:tr|li|summary)[\s>]/i.test(html) && (MARKDOWN_LINE_REGEX.test(html) || lexer.inlineTokens(html).some((t) => !["text", "html", "br", "escape"].includes(t.type)));
++}
 +// PandaWiki patch: whether the text of a list item starts with a block, as CommonMark reads it.
 +// Upstream reads the first line of a numbered or task item as text whatever it is. It stays text
-+// (as before) where nothing ends the block (a code fence or $$ without its closing line), for
++// (as before) where nothing ends the block (code, $$, ::: or HTML without its closing line), for
 +// rules ("1. ____") and for ">", "#" without a space after them ("1. >5 MB", "1. #1"). In a task
-+// item only code, formulas, ::: blocks and HTML: GFM reads anything after "[ ]" as text.
-+function startsWithBlock(text, isTask = false) {
-+  const [first, second = ""] = text.split("\n", 2);
++// item not for quotes, headings and lists either: GFM reads anything after "[ ]" as text.
++// Only the start is read here: the whole item would be read again at each level of nested lists
++function startsWithBlock(text, lexer, isTask = false) {
++  const lines = text.split("\n");
++  const [first, second = ""] = lines;
++  const isRead = (type, src) => lexer.blockTokens(src)[0].type === type;
 +  const fence = first.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/);
 +  if (fence) {
 +    return new RegExp(`\n {0,3}${fence[1]}${fence[1][0]}*[^\\S\n]*(?:\n|$)`).test(text);
 +  }
-+  const tag = first.match(/^<([a-z][\w-]*)(?:\s[^>]*)?>/i);
++  if (/^<!--/.test(first)) {
++    return !first.includes("-->") && text.includes("-->");
++  }
++  const tag = first.match(HTML_BLOCK_REGEX);
 +  if (tag) {
 +    // on several lines; an element that ends on the first line is shown by the text path as well
 +    const end = new RegExp(`</${tag[1]}\\s*>`, "i");
-+    return !end.test(first) && end.test(text);
++    if (end.test(first) || !end.test(text) || !isRead("html", `${first}\n${second}`)) {
++      return false;
++    }
++    return !isMarkdownInHtml(tag[1], text.split(/\n[ \t]*\n/, 1)[0], lexer);
 +  }
-+  if (/^:::[\w-]/.test(first) || /^\$\$[^\S\n]*\n[^$]+\$\$/.test(text)) {
++  if (/^\$\$[^\S\n]*\n[^$]+\$\$/.test(text) || findAlertEnd(first, lines, 1, lines.length, lexer) !== -1) {
 +    return true;
++  }
++  if (first.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second) && second.includes("|")) {
++    return isRead("table", `${first}\n${second}`);
 +  }
 +  if (isTask) {
 +    return false;
 +  }
-+  return /^>[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^[-+*][ \t]+\S/.test(first) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(first) || first.includes("|") && second.includes("|") && /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*(?:\||$))+[ \t]*$/.test(second);
++  // a quote may start with an empty line (">"), as a quote with a table or code is exported
++  return /^>+[ \t]+\S|^#{1,6}[ \t]+\S/.test(first) || /^(?: {0,3}>[ \t]*\n)+ {0,3}>[ \t]*[^\s>]/.test(text) || startsWithList(first);
++}
++// "1. - a", "1. 1. a"; not a rule ("1. - - -")
++function startsWithList(line) {
++  return /^(?:[-+*]|\d{1,9}[.)])[ \t]+\S/.test(line) && !/^([-*])(?:[ \t]*\1){2,}[ \t]*$/.test(line);
 +}
 +// PandaWiki patch: the blocks of a list item that starts with one, else undefined
 +function leadingBlocks(text, lexer, isTask = false) {
-+  const blocks = startsWithBlock(text, isTask) ? lexer.blockTokens(text) : [];
-+  if (blocks.length === 0 || blocks[0].type === "paragraph" || blocks[0].type === "text") {
-+    return void 0;
-+  }
-+  // Markdown inside a <div> or <p> is shown formatted in a numbered or task item, though not in
-+  // CommonMark: as before
-+  if (blocks[0].type === "html" && /^<(?:div|p)\b/i.test(text) && lexer.inlineTokens(blocks[0].raw).some((t) => !["text", "html", "br", "escape"].includes(t.type))) {
-+    return void 0;
-+  }
-+  return blocks;
++  const blocks = startsWithBlock(text, lexer, isTask) ? lexer.blockTokens(text) : [];
++  return blocks.length > 0 && blocks[0].type !== "paragraph" && blocks[0].type !== "text" ? blocks : void 0;
 +}
-+// PandaWiki patch: the token of a task item that starts with a block, else undefined. `nested` are
-+// the lines after the first one; they may also be aligned with the text after "[ ] "
-+function blockTaskToken(data, nested, lexer) {
++// PandaWiki patch: the blocks of a task item that starts with one, else undefined. `nested` are the
++// lines after the first one; they may also be aligned with the text after "[ ] "
++function blockTask(data, nested, lexer) {
 +  const lines = nested.split("\n");
-+  const indents = lines.filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length);
-+  const width = Math.min(4, ...indents);
++  const width = lines.reduce((least, l) => l.trim() === "" ? least : Math.min(least, l.length - l.trimStart().length), 4);
 +  const blocks = leadingBlocks([data.mainContent, ...lines.map((l) => l.slice(width))].join("\n"), lexer, true);
-+  return blocks && {
-+    type: "taskItem",
-+    raw: "",
-+    indentLevel: data.indentLevel,
-+    checked: data.checked,
-+    blockFirst: true,
-+    nestedTokens: blocks
-+  };
++  data.blockFirst = !!blocks;
++  return blocks;
 +}
  var TaskList = Node.create({
    name: "taskList",
    addOptions() {
-@@ -42,16 +96,17 @@ var TaskList = Node.create({
+@@ -42,11 +128,12 @@ var TaskList = Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
-+        let nested = "";
++        let item;
          const nestedResult = parseIndentedBlocks(
            content,
            {
              itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -            extractItemData: (match) => ({
-+            extractItemData: (match) => (nested = "", {
++            extractItemData: (match) => (item = {
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-             }),
--            createToken: (data, nestedTokens) => ({
-+            createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-               type: "taskItem",
-               raw: "",
-               mainContent: data.mainContent,
-@@ -62,7 +117,7 @@ var TaskList = Node.create({
+@@ -59,10 +146,11 @@ var TaskList = Node.create({
+               checked: data.checked,
+               text: data.mainContent,
+               tokens: lexer.inlineTokens(data.mainContent),
++              blockFirst: data.blockFirst,
                nestedTokens
              }),
              // Allow recursive nesting
 -            customNestedParser: parseTaskListContent
-+            customNestedParser: (lines) => parseTaskListContent(nested = lines)
++            customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
            },
            lexer
          );
-@@ -77,16 +132,17 @@ var TaskList = Node.create({
+@@ -77,11 +165,12 @@ var TaskList = Node.create({
          }
          return lexer.blockTokens(content);
        };
-+      let nested = "";
++      let item;
        const result = parseIndentedBlocks(
          src,
          {
            itemPattern: /^(\s*)([-+*])\s+\[([ xX])\]\s+(.*)$/,
 -          extractItemData: (match) => ({
-+          extractItemData: (match) => (nested = "", {
++          extractItemData: (match) => (item = {
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-           }),
--          createToken: (data, nestedTokens) => ({
-+          createToken: (data, nestedTokens) => blockTaskToken(data, nested, lexer) || ({
-             type: "taskItem",
-             raw: "",
-             mainContent: data.mainContent,
-@@ -97,7 +153,7 @@ var TaskList = Node.create({
+@@ -94,10 +183,11 @@ var TaskList = Node.create({
+             checked: data.checked,
+             text: data.mainContent,
+             tokens: lexer.inlineTokens(data.mainContent),
++            blockFirst: data.blockFirst,
              nestedTokens
            }),
            // Use the recursive parser for nested content
 -          customNestedParser: parseTaskListContent
-+          customNestedParser: (lines) => parseTaskListContent(nested = lines)
++          customNestedParser: (lines) => blockTask(item, lines, lexer) || parseTaskListContent(lines)
          },
          lexer
        );

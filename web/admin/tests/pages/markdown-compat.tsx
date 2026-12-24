@@ -12,7 +12,10 @@ type Json = {
   attrs?: Record<string, unknown>;
   [k: string]: unknown;
 };
-type Win = typeof window & { markdownCompat: Promise<unknown> };
+type Win = typeof window & {
+  markdownCompat: Promise<unknown>;
+  readTime: (markdown: string) => Promise<number>;
+};
 
 const uncaught: string[] = [];
 window.addEventListener('error', e => uncaught.push(String(e.message)));
@@ -228,17 +231,77 @@ export const MD_SAMPLES: Record<string, string> = {
   'list-table-bullet': '- | a | b |\n  | - | - |\n  | 1 | **2** |\n- b\n',
   'list-alert-then-text':
     '1. :::alert {variant="info"}\n   提示\n   :::\n   后文 **粗**\n   更多\n2. b\n',
-  'list-alert-numbers':
+  'list-alert-bullets':
     '1. :::alert {variant="info"}\n   - 甲\n     - 乙\n   :::\n2. b\n',
   'list-alert-task':
     '- [ ] :::alert {variant="info"}\n  提示\n  :::\n- [ ] $$\n  x^2\n  $$\n- [x] b\n',
+  // numbered lines inside a ::: block are no items of the list around it
+  'list-alert-numbers':
+    '1. :::alert {variant="info"}\n   1. 先停服务\n   2. 再备份\n   :::\n2. 完成\n',
+  'list-alert-numbers-blank':
+    '1. :::alert {variant="info"}\n\n   1. 先停服务\n   2. 再备份\n\n   :::\n\n2. 完成\n',
+  'list-alert-numbers-after-text':
+    '1. 步骤\n   :::alert {variant="info"}\n   1. 先停服务\n   2. 再备份\n   :::\n   后文 **粗**\n2. 完成\n',
+  'list-alert-numbers-nested':
+    '- 外\n  1. 内\n     - :::alert {variant="info"}\n       1. 先停服务\n       2. 再备份\n       :::\n  2. b\n',
+  'list-alert-numbers-open':
+    '1. :::alert {variant="info"}\n   1. 甲\n   2. 乙\n2. :::tip\n   1. 甲\n   :::\n',
   'list-html-table':
     '1. <table>\n   <tr><td>格</td></tr>\n   </table>\n2. <div>\n   块 <b>粗</b>\n   </div>\n3. b\n',
   'list-html-bullet':
     '- <details>\n  <summary>s</summary>\n  y\n  </details>\n- b\n',
   'list-html-markdown': '1. <div>\n   块 **粗**\n   </div>\n2. b\n',
+  // elements that only hold content: the Markdown in and after them is shown
+  // formatted
+  'list-html-font-task':
+    '- [ ] <font color="red">\n  **注意** 先备份\n  </font>\n- [x] 完成\n',
+  'list-html-center-task':
+    '- [ ] <center>\n  ![图](/static-file/a.png)\n  </center>\n',
+  'list-html-center':
+    '1. <center>\n   ![图](/static-file/a.png)\n   </center>\n2. 完成\n',
+  'list-html-div-then-text':
+    '1. <div align="center">\n   ![图](/static-file/a.png)\n   </div>\n   然后点击 **保存**\n2. 完成\n',
+  'list-html-div-then-code':
+    '1. <div>\n   说明\n   </div>\n   ```bash\n   npm i\n   ```\n2. 完成\n',
+  'list-html-div-list':
+    '1. <div>\n   - 甲\n   - 乙\n   </div>\n2. <span>\n   ```js\n   a\n   ```\n   </span>\n',
+  'list-html-quote':
+    '1. <blockquote>\n   引用 **粗**\n   </blockquote>\n2. <h3>\n   小节 **粗**\n   </h3>\n',
+  'list-html-quote-task':
+    '- [ ] <blockquote>\n  引用 **粗**\n  </blockquote>\n- [ ] <h3>\n  小节 **粗**\n  </h3>\n',
+  'list-html-quote-text':
+    '1. <blockquote>\n   引用\n   </blockquote>\n2. <h3>\n   小节\n   </h3>\n',
+  'list-html-video-text':
+    '1. <video src="/static-file/a.mp4" controls="true">\n   文字\n   </video>\n2. b\n',
+  'list-html-below-text':
+    '1. 一\n   说明\n   <div>\n   **粗**\n   </div>\n   后文 **粗**\n2. 二\n   说明\n   <table>\n   <tr><td>格</td></tr>\n   </table>\n   后文 **粗**\n',
+  'list-html-details-below-text':
+    '1. 文字\n   说明\n   <details>\n   <summary>s</summary>\n   y\n   </details>\n2. b\n',
+  'list-comment':
+    '1. <!--\n   注释\n   -->\n   文字 **粗**\n2. b\n\n- [ ] <!--\n  注释\n  -->\n  文字\n',
   'list-html-one-line':
     '1. <kbd>K</kbd> 甲\n   <kbd>L</kbd> 乙\n2. <u>一 **粗**\n   二</u> 后\n3. <div>块</div>\n',
+  // lists first
+  'list-ordered-ordered':
+    '1. 1. 甲\n   2. 乙\n      - 子\n2. 1) 丙\n   2) 丁\n3. b\n',
+  'list-ordered-ordered-fence': '1. 1. ```js\n      a\n      ```\n2. b\n',
+  'list-ordered-bullet-numbers':
+    '1. - 甲\n     1. 一\n     2. 二\n   - ```\n     1. foo\n     ```\n2. b\n',
+  'list-rule-bullet': '- ***\n- b\n',
+  // exported with the whole block inside the item
+  'list-ordered-10-bullet-fence': '10. - ```js\n      a\n      ```\n',
+  'list-ordered-9-quote':
+    '9. > 引用\n\n   后文\n10. > 引用\n\n    后文\n    - 子\n',
+  'list-quote-table': '1. > | a | b |\n   > | - | - |\n   > | 1 | 2 |\n2. b\n',
+  'list-quote-empty-line': '1. >\n   > 引用\n2. >> 引用\n   >> 第二行\n3. >\n',
+  'list-html-table-task':
+    '- [ ] <table>\n  <tr><td>1</td></tr>\n  </table>\n- [x] b\n',
+  'list-html-list-task':
+    '- [ ] <ul>\n  <li>甲</li>\n  </ul>\n- [ ] <blockquote>\n  引用\n  </blockquote>\n- [x] b\n',
+  'list-table-task':
+    '- [ ] | a | b |\n  | - | - |\n  | 1 | **2** |\n\n  后文\n- [x] b\n',
+  'list-table-task-mixed':
+    '- 甲\n- [ ] | a |\n  | - |\n  | 1 |\n- [x] <table>\n  <tr><td>1</td></tr>\n  </table>\n',
   // no blocks: signs that are only text
   'list-signs':
     '1. >5 MB 的文件\n2. #1 号\n3. ____\n4. -5℃\n5. a | b\n6. ---\n',
@@ -539,3 +602,16 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   preview.unmount();
   return { md, html, setContent };
 })();
+
+// how long (ms) reading a document takes, without showing it
+(window as Win).readTime = async markdown => {
+  const { ref, unmount } = await create('', 'markdown');
+  const reader = ref.editor as unknown as {
+    markdown: { parse: (markdown: string) => unknown };
+  };
+  const from = performance.now();
+  reader.markdown.parse(markdown);
+  const ms = Math.round(performance.now() - from);
+  unmount();
+  return ms;
+};

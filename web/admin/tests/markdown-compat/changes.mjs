@@ -35,6 +35,16 @@ const TEXT_AFTER_BLOCK =
   'main 把列表项里紧跟在块后面的文字当成没有格式的文字，粗体等显示成 Markdown 原文；现在按段落显示';
 const FULL_INDENT =
   'main 对编号列表的续行只去掉 2 格缩进，“1. ” 是 3 格，剩下的一格留在代码和文字里，提示块因此显示成文字；现在按文字开始的位置去掉缩进';
+const NUMBERS_IN_BLOCK =
+  'main 把提示块里以数字加点开头的行当成外面列表新的一项，提示块断开，显示成 :::alert 原文；现在是提示块里的编号列表';
+const LIST_FIRST =
+  'main 把以列表开头的编号项显示成 Markdown 原文（“1. 甲”、“- ```js”）；现在按列表显示，里面的编号行不再算作外面列表的一项，导出再读回不变';
+const HTML_BLOCK =
+  'main 把 HTML 块的第一行单独当文字，标题和内容分家、表格变成文字；现在整块一起读，读回相同';
+const HTML_BELOW_TEXT =
+  'main 把文字下面的表格、折叠块放进文字的段落里，读回时折叠块变成文字；现在是单独的块。<div> 里的 Markdown 照旧显示格式，只是续行开头不再多一个空格';
+const NO_EXTRA_SPACE =
+  '<div>、<font> 里外的 Markdown 照旧显示格式，只是续行开头不再多一个空格';
 const LINE_AFTER_BLOCK =
   'main 不显示紧跟在提示块结束行 ::: 下面的那一行（整行丢失）；现在照常显示';
 // the Markdown documents, and the preview that shows them one after another
@@ -147,19 +157,67 @@ export const CHANGED = {
       'list-heading-ordered',
       'list-heading-nested',
       'list-table-ordered',
-      'list-alert-numbers',
+      'list-alert-bullets',
       'list-alert-task',
+      'list-ordered-9-quote',
+      'list-quote-table',
+      'list-quote-empty-line',
+      'list-table-task',
     ],
     BLOCK_FIRST,
   ),
+  ...both(['list-table-task-mixed'], `${BLOCK_FIRST}；${HTML_BLOCK}`),
   ...both(
-    ['ordered-details-html', 'list-html-table'],
-    'main 把 HTML 块的第一行单独当文字，标题和内容分家、表格变成文字；现在整块一起读，读回相同',
+    [
+      'list-alert-numbers',
+      'list-alert-numbers-blank',
+      'list-alert-numbers-nested',
+    ],
+    NUMBERS_IN_BLOCK,
   ),
   ...both(
-    ['list-html-markdown'],
-    '<div> 里的 Markdown 照旧显示格式，只是续行开头不再多一个空格',
+    ['list-alert-numbers-after-text'],
+    `${NUMBERS_IN_BLOCK}；main 还不显示 ::: 下面那一行的开头`,
   ),
+  ...both(
+    ['list-alert-numbers-open'],
+    '没有结束行的提示块照旧显示成文字；main 去缩进时把单独的 ::: 删掉两个字，只剩 “:”，现在原样显示',
+  ),
+  ...both(
+    [
+      'ordered-ordered-first',
+      'list-ordered-ordered',
+      'list-ordered-ordered-fence',
+      'list-ordered-bullet-numbers',
+      'list-ordered-10-bullet-fence',
+    ],
+    LIST_FIRST,
+  ),
+  ...both(
+    [
+      'ordered-details-html',
+      'list-html-table',
+      'list-html-quote-text',
+      'list-html-table-task',
+    ],
+    HTML_BLOCK,
+  ),
+  ...both(
+    ['list-html-list-task'],
+    'main 把 HTML 块的第一行单独当文字；现在整块一起读。任务项的 “[ ]” 后面不能直接写列表和引用（会读成文字），导出时写在下一行，读回时列表和引用不变，前面多一个空段落',
+  ),
+  ...both(
+    ['list-comment'],
+    'main 把编号项和任务项开头跨行的 HTML 注释显示成 “<!--”；现在和其他地方的注释一样不显示',
+  ),
+  ...both(
+    ['list-html-below-text', 'list-html-details-below-text'],
+    HTML_BELOW_TEXT,
+  ),
+  'md/list-html-center': MISMATCHED,
+  'md/list-html-div-then-text': `${MISMATCHED}；${NO_EXTRA_SPACE}`,
+  'setContent/list-html-div-then-text': NO_EXTRA_SPACE,
+  ...both(['list-html-div-list'], NO_EXTRA_SPACE),
   ...both(
     ['list-fence-ordered-numbers'],
     'main 把代码里以数字加点开头的行当成新的编号列表，代码块断开；现在仍是代码',
@@ -185,6 +243,8 @@ export const CHANGED = {
     `${TEXT_AFTER_BLOCK}；${BLOCK_INDENT}`,
   ),
   'md/list-quote-bullet': `${TEXT_AFTER_BLOCK}；${BLOCK_INDENT}`,
+  'md/list-rule-bullet':
+    'main 导出成 “- ---”，读回时第一项变成列表外面的一条分隔线；现在写成 “- ***”，读回相同',
   'md/bullet-math': BLOCK_INDENT,
   'md/bullet-alert-2': BLOCK_INDENT,
   'md/list-fence-bullet': BLOCK_INDENT,

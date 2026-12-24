@@ -166,6 +166,81 @@ test('Markdown: long lists are read in linear time', { skip }, async () => {
   assert.ok(tabs.times < 8, `tabs: ${JSON.stringify(tabs)} ms`);
 });
 
+// Blocks in blocks that are read, dropped and read again as something else, once
+// more at each level: 2 ** n times the work for n levels, seconds for 18 of
+// them. Counted in characters, so it does not depend on the computer. Each
+// level adds its own text and indentation to be read at every level around it,
+// hence up to about 16 times the work for twice the levels; it was 100 to 260.
+test(
+  'Markdown: nested blocks are not read again at each level',
+  { skip },
+  async () => {
+    const below = (text, indent) => text.replaceAll('\n', `\n${indent}`);
+    const code = '\n```\n:::\n```';
+    const shapes = {
+      // looks like a block, but a video without an address is text
+      taskItem: it => `- [ ] ${below(`:::youtube\n:::\n${it}`, '  ')}`,
+      'taskItem, with ::: below': it =>
+        `- [ ] ${below(`:::youtube\n${it}\n:::`, '  ')}`,
+      listItem: it => `1. ${below(`:::youtube\n${it}\n:::`, '   ')}`,
+      // a line without ">" may belong to the innermost quote
+      blockquote: it => `> ${below(it, '> ')}\nb`,
+      // the ":::" in the code is not the end
+      alert: it => `:::alert\n- a\n  ${below(it, '  ')}${code}\n:::`,
+    };
+    const nested = (shape, n) =>
+      Array.from({ length: n }).reduce(shape, '**z**');
+    const page = await bundlePage('markdown-compat.tsx');
+    for (const [name, shape] of Object.entries(shapes)) {
+      const [short, long] = await evaluateInChrome(
+        chrome,
+        [
+          page,
+          `(async () => {
+          const texts = ${JSON.stringify([nested(shape, 8), nested(shape, 16)])};
+          return [await readWork(texts[0]), await readWork(texts[1])];
+        })()`,
+        ],
+        options,
+      );
+      const times = long.work / short.work;
+      assert.ok(times < 32, `${name}: ${short.work}, ${long.work} characters`);
+      // and all of it is there, down to the formatting of the innermost text
+      const type = name.split(',')[0];
+      assert.ok(long.doc.split(`"type":"${type}"`).length > 16, name);
+      assert.equal(long.doc.split('"text":"z"').length, 2, name);
+      assert.equal(long.doc.split('"type":"bold"').length, 2, name);
+    }
+  },
+);
+
+// The second list or quote is first read as part of the ":::" lines above it,
+// which turn out to be text: what is then known about it must stay its own.
+test('Markdown: nested blocks keep their text', { skip }, async () => {
+  const texts = {
+    '* :::details\n  :::alert \n   $$\n>  1. - :::excalidraw\n\n   :::':
+      ':::excalidraw',
+    ':::detailsSummary\n:::alert\n  - [x]  :::youtube\n   **b**\n   </details>\n :::':
+      'b',
+  };
+  const docs = await evaluateInChrome(
+    chrome,
+    [
+      await bundlePage('markdown-compat.tsx'),
+      `(async () => {
+        const docs = [];
+        for (const text of ${JSON.stringify(Object.keys(texts))})
+          docs.push((await readWork(text)).doc);
+        return docs;
+      })()`,
+    ],
+    options,
+  );
+  Object.values(texts).forEach((text, i) =>
+    assert.equal(docs[i].split(`"text":"${text}"`).length, 2, docs[i]),
+  );
+});
+
 // "Maximum call stack size exceeded" before, which fails the evaluation
 test('Markdown: a thousand lists or quotes in one line', { skip }, async () => {
   const deep = ['1. ', '- ', '> ', '1) ', '- > '].map(

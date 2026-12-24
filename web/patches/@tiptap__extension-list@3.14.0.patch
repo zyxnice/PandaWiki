@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d30810467fa51 100644
+index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb662f102b9 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -116,6 +116,18 @@ var BulletList = import_core.Node.create({
@@ -575,16 +575,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d3081
      return {
        type: "listItem",
        content
-@@ -621,6 +1039,8 @@ function parseListItems(items, helpers) {
- var ListItemName2 = "listItem";
- var TextStyleName2 = "textStyle";
- var orderedListInputRegex = /^(\d+)\.\s$/;
-+// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
-+var blockSource = "";
- var OrderedList = import_core9.Node.create({
-   name: "orderedList",
-   addOptions() {
-@@ -683,6 +1103,18 @@ var OrderedList = import_core9.Node.create({
+@@ -683,21 +1101,48 @@ var OrderedList = import_core9.Node.create({
      if (!node.content) {
        return "";
      }
@@ -603,12 +594,16 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d3081
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -690,14 +1122,26 @@ var OrderedList = import_core9.Node.create({
+     name: "orderedList",
      level: "block",
-     start: (src) => {
+-    start: (src) => {
++    start(src) {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
 +      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
-+      // src is the block (blockSource) without its first character
++      // src is the block marked is reading without its first character. That block is blockSource
++      // (marked tries tokenize first), kept in the state of the lexer for a text that is read once
++      // (see readOnce in @tiptap/markdown)
++      const { blockSource = "" } = match ? this.lexer.state : {};
 +      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
 +        return -1;
 +      }
@@ -617,7 +612,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d3081
      },
      tokenize: (src, _tokens, lexer) => {
        var _a;
-+      blockSource = src;
++      lexer.state.blockSource = src;
 +      // PandaWiki patch: before the rest of the document is split into lines for each block
 +      const end = src.indexOf("\n");
 +      if (!ORDERED_LIST_ITEM_REGEX.test(end === -1 ? src : src.slice(0, end))) {
@@ -632,7 +627,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d3081
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -816,7 +1260,9 @@ var TaskItem = import_core10.Node.create({
+@@ -816,7 +1261,9 @@ var TaskItem = import_core10.Node.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -643,7 +638,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d3081
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -833,6 +1279,11 @@ var TaskItem = import_core10.Node.create({
+@@ -833,6 +1280,11 @@ var TaskItem = import_core10.Node.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -655,7 +650,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d3081
      return (0, import_core10.renderNestedMarkdownContent)(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -929,6 +1380,86 @@ var TaskItem = import_core10.Node.create({
+@@ -929,6 +1381,86 @@ var TaskItem = import_core10.Node.create({
  
  // src/task-list/task-list.ts
  var import_core11 = require("@tiptap/core");
@@ -742,7 +737,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d3081
  var TaskList = import_core11.Node.create({
    name: "taskList",
    addOptions() {
-@@ -971,11 +1502,13 @@ var TaskList = import_core11.Node.create({
+@@ -971,11 +1503,13 @@ var TaskList = import_core11.Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -758,7 +753,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d3081
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -988,29 +1521,35 @@ var TaskList = import_core11.Node.create({
+@@ -988,29 +1522,35 @@ var TaskList = import_core11.Node.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -798,7 +793,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d3081
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -1023,10 +1562,11 @@ var TaskList = import_core11.Node.create({
+@@ -1023,10 +1563,11 @@ var TaskList = import_core11.Node.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -812,7 +807,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d3081
          lexer
        );
 diff --git a/dist/index.js b/dist/index.js
-index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b94e248e6 100644
+index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94ea880262 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -86,6 +86,18 @@ var BulletList = Node.create({
@@ -1388,16 +1383,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b
      return {
        type: "listItem",
        content
-@@ -591,6 +1009,8 @@ function parseListItems(items, helpers) {
- var ListItemName2 = "listItem";
- var TextStyleName2 = "textStyle";
- var orderedListInputRegex = /^(\d+)\.\s$/;
-+// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
-+var blockSource = "";
- var OrderedList = Node3.create({
-   name: "orderedList",
-   addOptions() {
-@@ -653,6 +1073,18 @@ var OrderedList = Node3.create({
+@@ -653,21 +1071,48 @@ var OrderedList = Node3.create({
      if (!node.content) {
        return "";
      }
@@ -1416,12 +1402,16 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -660,14 +1092,26 @@ var OrderedList = Node3.create({
+     name: "orderedList",
      level: "block",
-     start: (src) => {
+-    start: (src) => {
++    start(src) {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
 +      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
-+      // src is the block (blockSource) without its first character
++      // src is the block marked is reading without its first character. That block is blockSource
++      // (marked tries tokenize first), kept in the state of the lexer for a text that is read once
++      // (see readOnce in @tiptap/markdown)
++      const { blockSource = "" } = match ? this.lexer.state : {};
 +      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
 +        return -1;
 +      }
@@ -1430,7 +1420,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b
      },
      tokenize: (src, _tokens, lexer) => {
        var _a;
-+      blockSource = src;
++      lexer.state.blockSource = src;
 +      // PandaWiki patch: before the rest of the document is split into lines for each block
 +      const end = src.indexOf("\n");
 +      if (!ORDERED_LIST_ITEM_REGEX.test(end === -1 ? src : src.slice(0, end))) {
@@ -1445,7 +1435,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -786,7 +1230,9 @@ var TaskItem = Node4.create({
+@@ -786,7 +1231,9 @@ var TaskItem = Node4.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -1456,7 +1446,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -803,6 +1249,11 @@ var TaskItem = Node4.create({
+@@ -803,6 +1250,11 @@ var TaskItem = Node4.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -1468,7 +1458,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b
      return renderNestedMarkdownContent2(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -899,6 +1350,86 @@ var TaskItem = Node4.create({
+@@ -899,6 +1351,86 @@ var TaskItem = Node4.create({
  
  // src/task-list/task-list.ts
  import { mergeAttributes as mergeAttributes5, Node as Node5, parseIndentedBlocks } from "@tiptap/core";
@@ -1555,7 +1545,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b
  var TaskList = Node5.create({
    name: "taskList",
    addOptions() {
-@@ -941,11 +1472,13 @@ var TaskList = Node5.create({
+@@ -941,11 +1473,13 @@ var TaskList = Node5.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -1571,7 +1561,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -958,29 +1491,35 @@ var TaskList = Node5.create({
+@@ -958,29 +1492,35 @@ var TaskList = Node5.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -1611,7 +1601,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -993,10 +1532,11 @@ var TaskList = Node5.create({
+@@ -993,10 +1533,11 @@ var TaskList = Node5.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -1738,7 +1728,7 @@ index 5a871bc474a6e72f3df0afe945afc910dd005eb4..7c3ca735bb66810626dc087296dcc16f
        node,
        h,
 diff --git a/dist/kit/index.cjs b/dist/kit/index.cjs
-index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b70947ad4b5b 100644
+index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c2e27fb78 100644
 --- a/dist/kit/index.cjs
 +++ b/dist/kit/index.cjs
 @@ -107,6 +107,18 @@ var BulletList = import_core.Node.create({
@@ -2314,16 +2304,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b709
      return {
        type: "listItem",
        content
-@@ -609,6 +1027,8 @@ function parseListItems(items, helpers) {
- var ListItemName2 = "listItem";
- var TextStyleName2 = "textStyle";
- var orderedListInputRegex = /^(\d+)\.\s$/;
-+// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
-+var blockSource = "";
- var OrderedList = import_core9.Node.create({
-   name: "orderedList",
-   addOptions() {
-@@ -671,6 +1091,18 @@ var OrderedList = import_core9.Node.create({
+@@ -671,21 +1089,48 @@ var OrderedList = import_core9.Node.create({
      if (!node.content) {
        return "";
      }
@@ -2342,12 +2323,16 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b709
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -678,14 +1110,26 @@ var OrderedList = import_core9.Node.create({
+     name: "orderedList",
      level: "block",
-     start: (src) => {
+-    start: (src) => {
++    start(src) {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
 +      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
-+      // src is the block (blockSource) without its first character
++      // src is the block marked is reading without its first character. That block is blockSource
++      // (marked tries tokenize first), kept in the state of the lexer for a text that is read once
++      // (see readOnce in @tiptap/markdown)
++      const { blockSource = "" } = match ? this.lexer.state : {};
 +      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
 +        return -1;
 +      }
@@ -2356,7 +2341,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b709
      },
      tokenize: (src, _tokens, lexer) => {
        var _a;
-+      blockSource = src;
++      lexer.state.blockSource = src;
 +      // PandaWiki patch: before the rest of the document is split into lines for each block
 +      const end = src.indexOf("\n");
 +      if (!ORDERED_LIST_ITEM_REGEX.test(end === -1 ? src : src.slice(0, end))) {
@@ -2371,7 +2356,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b709
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -804,7 +1248,9 @@ var TaskItem = import_core10.Node.create({
+@@ -804,7 +1249,9 @@ var TaskItem = import_core10.Node.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -2382,7 +2367,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b709
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -821,6 +1267,11 @@ var TaskItem = import_core10.Node.create({
+@@ -821,6 +1268,11 @@ var TaskItem = import_core10.Node.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -2394,7 +2379,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b709
      return (0, import_core10.renderNestedMarkdownContent)(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -917,6 +1368,86 @@ var TaskItem = import_core10.Node.create({
+@@ -917,6 +1369,86 @@ var TaskItem = import_core10.Node.create({
  
  // src/task-list/task-list.ts
  var import_core11 = require("@tiptap/core");
@@ -2481,7 +2466,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b709
  var TaskList = import_core11.Node.create({
    name: "taskList",
    addOptions() {
-@@ -959,11 +1490,13 @@ var TaskList = import_core11.Node.create({
+@@ -959,11 +1491,13 @@ var TaskList = import_core11.Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -2497,7 +2482,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b709
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -976,29 +1509,35 @@ var TaskList = import_core11.Node.create({
+@@ -976,29 +1510,35 @@ var TaskList = import_core11.Node.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -2537,7 +2522,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b709
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -1011,10 +1550,11 @@ var TaskList = import_core11.Node.create({
+@@ -1011,10 +1551,11 @@ var TaskList = import_core11.Node.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -2551,7 +2536,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b709
          lexer
        );
 diff --git a/dist/kit/index.js b/dist/kit/index.js
-index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994adc7f5676 100644
+index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790b241f65b 100644
 --- a/dist/kit/index.js
 +++ b/dist/kit/index.js
 @@ -89,6 +89,18 @@ var BulletList = Node.create({
@@ -3127,16 +3112,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994a
      return {
        type: "listItem",
        content
-@@ -591,6 +1009,8 @@ function parseListItems(items, helpers) {
- var ListItemName2 = "listItem";
- var TextStyleName2 = "textStyle";
- var orderedListInputRegex = /^(\d+)\.\s$/;
-+// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
-+var blockSource = "";
- var OrderedList = Node3.create({
-   name: "orderedList",
-   addOptions() {
-@@ -653,6 +1073,18 @@ var OrderedList = Node3.create({
+@@ -653,21 +1071,48 @@ var OrderedList = Node3.create({
      if (!node.content) {
        return "";
      }
@@ -3155,12 +3131,16 @@ index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994a
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -660,14 +1092,26 @@ var OrderedList = Node3.create({
+     name: "orderedList",
      level: "block",
-     start: (src) => {
+-    start: (src) => {
++    start(src) {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
 +      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
-+      // src is the block (blockSource) without its first character
++      // src is the block marked is reading without its first character. That block is blockSource
++      // (marked tries tokenize first), kept in the state of the lexer for a text that is read once
++      // (see readOnce in @tiptap/markdown)
++      const { blockSource = "" } = match ? this.lexer.state : {};
 +      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
 +        return -1;
 +      }
@@ -3169,7 +3149,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994a
      },
      tokenize: (src, _tokens, lexer) => {
        var _a;
-+      blockSource = src;
++      lexer.state.blockSource = src;
 +      // PandaWiki patch: before the rest of the document is split into lines for each block
 +      const end = src.indexOf("\n");
 +      if (!ORDERED_LIST_ITEM_REGEX.test(end === -1 ? src : src.slice(0, end))) {
@@ -3184,7 +3164,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994a
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -786,7 +1230,9 @@ var TaskItem = Node4.create({
+@@ -786,7 +1231,9 @@ var TaskItem = Node4.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -3195,7 +3175,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994a
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -803,6 +1249,11 @@ var TaskItem = Node4.create({
+@@ -803,6 +1250,11 @@ var TaskItem = Node4.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -3207,7 +3187,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994a
      return renderNestedMarkdownContent2(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -899,6 +1350,86 @@ var TaskItem = Node4.create({
+@@ -899,6 +1351,86 @@ var TaskItem = Node4.create({
  
  // src/task-list/task-list.ts
  import { mergeAttributes as mergeAttributes5, Node as Node5, parseIndentedBlocks } from "@tiptap/core";
@@ -3294,7 +3274,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994a
  var TaskList = Node5.create({
    name: "taskList",
    addOptions() {
-@@ -941,11 +1472,13 @@ var TaskList = Node5.create({
+@@ -941,11 +1473,13 @@ var TaskList = Node5.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -3310,7 +3290,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994a
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -958,29 +1491,35 @@ var TaskList = Node5.create({
+@@ -958,29 +1492,35 @@ var TaskList = Node5.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -3350,7 +3330,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994a
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -993,10 +1532,11 @@ var TaskList = Node5.create({
+@@ -993,10 +1533,11 @@ var TaskList = Node5.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -3364,7 +3344,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994a
          lexer
        );
 diff --git a/dist/ordered-list/index.cjs b/dist/ordered-list/index.cjs
-index c50ef941fda0a7678afedbed35a8a9afabace882..0a88e7f0bbda5d6302ca8a3eadce871bac0a3650 100644
+index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a935a9921 100644
 --- a/dist/ordered-list/index.cjs
 +++ b/dist/ordered-list/index.cjs
 @@ -31,10 +31,315 @@ var import_core = require("@tiptap/core");
@@ -3887,16 +3867,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..0a88e7f0bbda5d6302ca8a3eadce871b
      return {
        type: "listItem",
        content
-@@ -162,6 +564,8 @@ function parseListItems(items, helpers) {
- var ListItemName = "listItem";
- var TextStyleName = "textStyle";
- var orderedListInputRegex = /^(\d+)\.\s$/;
-+// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
-+var blockSource = "";
- var OrderedList = import_core.Node.create({
-   name: "orderedList",
-   addOptions() {
-@@ -224,6 +628,18 @@ var OrderedList = import_core.Node.create({
+@@ -224,21 +626,48 @@ var OrderedList = import_core.Node.create({
      if (!node.content) {
        return "";
      }
@@ -3915,12 +3886,16 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..0a88e7f0bbda5d6302ca8a3eadce871b
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -231,14 +647,26 @@ var OrderedList = import_core.Node.create({
+     name: "orderedList",
      level: "block",
-     start: (src) => {
+-    start: (src) => {
++    start(src) {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
 +      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
-+      // src is the block (blockSource) without its first character
++      // src is the block marked is reading without its first character. That block is blockSource
++      // (marked tries tokenize first), kept in the state of the lexer for a text that is read once
++      // (see readOnce in @tiptap/markdown)
++      const { blockSource = "" } = match ? this.lexer.state : {};
 +      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
 +        return -1;
 +      }
@@ -3929,7 +3904,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..0a88e7f0bbda5d6302ca8a3eadce871b
      },
      tokenize: (src, _tokens, lexer) => {
        var _a;
-+      blockSource = src;
++      lexer.state.blockSource = src;
 +      // PandaWiki patch: before the rest of the document is split into lines for each block
 +      const end = src.indexOf("\n");
 +      if (!ORDERED_LIST_ITEM_REGEX.test(end === -1 ? src : src.slice(0, end))) {
@@ -3945,7 +3920,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..0a88e7f0bbda5d6302ca8a3eadce871b
        }
        const items = buildNestedStructure(listItems, 0, lexer);
 diff --git a/dist/ordered-list/index.js b/dist/ordered-list/index.js
-index 7b710db1c4f2ede65596651ee62fa92462e87a50..b1c4d0a870c4d287a83f4f9a6ebceab374afadc8 100644
+index 7b710db1c4f2ede65596651ee62fa92462e87a50..84123eace6e481dd0c882b7ca3b99a88ac8c21d3 100644
 --- a/dist/ordered-list/index.js
 +++ b/dist/ordered-list/index.js
 @@ -4,10 +4,315 @@ import { mergeAttributes, Node, wrappingInputRule } from "@tiptap/core";
@@ -4468,16 +4443,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..b1c4d0a870c4d287a83f4f9a6ebceab3
      return {
        type: "listItem",
        content
-@@ -135,6 +537,8 @@ function parseListItems(items, helpers) {
- var ListItemName = "listItem";
- var TextStyleName = "textStyle";
- var orderedListInputRegex = /^(\d+)\.\s$/;
-+// PandaWiki patch: the block marked is reading, for start below (marked tries tokenize first)
-+var blockSource = "";
- var OrderedList = Node.create({
-   name: "orderedList",
-   addOptions() {
-@@ -197,6 +601,18 @@ var OrderedList = Node.create({
+@@ -197,21 +599,48 @@ var OrderedList = Node.create({
      if (!node.content) {
        return "";
      }
@@ -4496,12 +4462,16 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..b1c4d0a870c4d287a83f4f9a6ebceab3
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -204,14 +620,26 @@ var OrderedList = Node.create({
+     name: "orderedList",
      level: "block",
-     start: (src) => {
+-    start: (src) => {
++    start(src) {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
 +      // PandaWiki patch: a list starts on a line of its own ("[1. a](...)" and "x1. a" are text).
-+      // src is the block (blockSource) without its first character
++      // src is the block marked is reading without its first character. That block is blockSource
++      // (marked tries tokenize first), kept in the state of the lexer for a text that is read once
++      // (see readOnce in @tiptap/markdown)
++      const { blockSource = "" } = match ? this.lexer.state : {};
 +      if (match && !match[1].includes("\n") && !(/^\s/.test(blockSource) && blockSource.slice(1) === src)) {
 +        return -1;
 +      }
@@ -4510,7 +4480,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..b1c4d0a870c4d287a83f4f9a6ebceab3
      },
      tokenize: (src, _tokens, lexer) => {
        var _a;
-+      blockSource = src;
++      lexer.state.blockSource = src;
 +      // PandaWiki patch: before the rest of the document is split into lines for each block
 +      const end = src.indexOf("\n");
 +      if (!ORDERED_LIST_ITEM_REGEX.test(end === -1 ? src : src.slice(0, end))) {

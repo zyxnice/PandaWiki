@@ -16,6 +16,8 @@ type Win = typeof window & {
   markdownCompat: (part?: number, parts?: number) => Promise<unknown>;
   markdownSamples: Record<string, string>;
   readTime: (markdown: string) => Promise<number>;
+  /** how many characters are read in all, the nested ones at each level again, and the result */
+  readWork: (markdown: string) => Promise<{ work: number; doc: string }>;
   /** how long (ms) editors opened now take for the same document */
   timeNow: () => Promise<number>;
 };
@@ -773,6 +775,32 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   const ms = performance.now() - from;
   unmount();
   return ms;
+};
+// the same on every computer, unlike the time
+(window as Win).readWork = async markdown => {
+  const { ref, unmount } = await create('', 'markdown');
+  const { markdown: reader } = ref.editor as unknown as {
+    markdown: {
+      parse: (markdown: string) => unknown;
+      instance: { Lexer: { prototype: Record<string, unknown> } };
+    };
+  };
+  const lexer = reader.instance.Lexer.prototype;
+  const { blockTokens, inlineTokens } = lexer;
+  let work = 0;
+  const counted = (read: unknown) =>
+    function (this: unknown, src: string, ...rest: unknown[]) {
+      work += src.length;
+      return (read as (...args: unknown[]) => unknown).call(this, src, ...rest);
+    };
+  try {
+    lexer.blockTokens = counted(blockTokens);
+    lexer.inlineTokens = counted(inlineTokens);
+    return { doc: JSON.stringify(reader.parse(markdown)), work };
+  } finally {
+    Object.assign(lexer, { blockTokens, inlineTokens });
+    unmount();
+  }
 };
 // the same document in five new editors, the shortest time
 (window as Win).timeNow = async () => {

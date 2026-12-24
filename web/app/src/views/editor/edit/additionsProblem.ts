@@ -25,14 +25,21 @@ export function additionsProblem(
       5000,
     );
     if (added.length === 0) return {};
-    const flowcharts = added.filter(it => it.kind === '流程图');
-    const list = flowcharts.length > 0 ? flowcharts : added;
+    const drawn = ['流程图', '公式'].find(kind =>
+      added.some(it => it.kind === kind),
+    );
+    const list = drawn ? added.filter(it => it.kind === drawn) : added;
     const where =
       list.slice(0, LISTED).map(additionLabel).join('；') +
       (list.length > LISTED ? `；等 ${list.length} 处` : '');
-    if (flowcharts.length > 0)
+    if (drawn)
       return {
-        refused: `投稿暂不支持新增或修改流程图，请在正文里用文字说明。${where}`,
+        refused:
+          `投稿暂不支持新增或修改${drawn}，请在正文里用文字说明。${where}` +
+          // 两个美元金额之间的文字也会显示成公式
+          (markdown && drawn === '公式'
+            ? '。如果 $ 只是普通文字，请写成 \\$'
+            : ''),
       };
     return {
       refused:

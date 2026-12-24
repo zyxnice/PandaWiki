@@ -4,7 +4,7 @@
 // browser (tests/pages/contribute-review.tsx): the source is shown letter for
 // letter next to the original, new addresses are listed, hostile content
 // never runs or loads anything, only what was shown and adds no picture,
-// flowchart... can be approved or previewed, and replacing a draft that changed
+// flowchart, formula... can be approved or previewed, and replacing a draft that changed
 // since needs an explicit confirmation.
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -298,11 +298,12 @@ test(
     assert.deepEqual(out.handled.buttons, [0, 0, 1]);
 
     const { unreadable, ...checks } = out.checks;
-    assert.equal(Object.keys(checks).length, 11);
+    assert.equal(Object.keys(checks).length, 13);
     for (const [name, seen] of Object.entries(checks)) {
       const added = {
         flowchart: /流程图：graph TD/,
         'flowchart changed': /流程图：graph TD/,
+        formula: /1 处是新增的，不能采纳[^]*公式：x/,
         picture: /图片：https:\/\/pic\.example\/x\.png（“P”附近）/,
         'picture of the draft': /1 处是新增的，不能采纳/,
         'picture, original unknown': /1 处是新增的，不能采纳/,

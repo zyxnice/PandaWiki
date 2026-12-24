@@ -1,7 +1,7 @@
 // Run with: node --test tests/contribute-editor.test.mjs (needs Chrome or
 // Chromium; CHROME_BIN picks one).
 // The contribution editor in a real browser (tests/pages/contribute-editor.tsx):
-// it offers nothing that needs an upload, a foreign page or a flowchart,
+// it offers nothing that needs an upload, a foreign page, a flowchart or a formula,
 // Markdown keeps every character typed and is submitted as it was written, a login that ran out never costs the reader
 // the text, and folders cannot be edited.
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ const styles = fs.readFileSync(
   'utf8',
 );
 const UNSUPPORTED =
-  /图片|视频|音频|附件|上传|流程图|Excalidraw|Bilibili|Iframe/i;
+  /图片|视频|音频|附件|上传|流程图|公式|Excalidraw|Bilibili|Iframe/i;
 
 test(
   'contribution editor',
@@ -44,21 +44,23 @@ test(
       const { menus } = seen;
       assert.equal(menus.insertButtons, 1, 'one insert button');
       assert.doesNotMatch(menus.insert, UNSUPPORTED);
-      assert.match(menus.insert, /表格[^]*数学公式/);
+      assert.match(menus.insert, /表格[^]*代码/);
       // the menu that opens on "/" cannot be filtered, so there is none
       assert.equal(menus.slash.trim(), '');
       assert.match(menus.emptyHint, /写点什么吧/);
       assert.doesNotMatch(menus.emptyHint + menus.lineHint, /插入/);
-      // Ctrl/Cmd+2 to 5 leave no empty image, video, audio or attachment
+      // Ctrl/Cmd+2 to 7 leave no empty image, video, audio, attachment or
+      // formula
       assert.doesNotMatch(menus.html, /data-node-view-wrapper/);
       assert.match(menus.page, /贡献文档暂不支持上传/);
+      assert.match(menus.page, /投稿暂不支持新增或修改公式/);
     });
 
     await t.test('the Markdown toolbar offers no upload and no image', () => {
       const { insert, tools } = seen.markdown;
-      assert.match(insert, /数学公式/);
+      assert.match(insert, /表格/);
       assert.doesNotMatch(insert, UNSUPPORTED);
-      assert.match(tools, /加粗[^]*链接/);
+      assert.match(tools, /加粗[^]*代码块[^]*链接/);
       assert.doesNotMatch(tools, UNSUPPORTED);
     });
 
@@ -94,8 +96,8 @@ test(
     });
 
     await t.test('new flowcharts and pictures are pointed out', () => {
-      const { chart, chartChanged, picture, kept } = seen.added;
-      for (const it of [chart, chartChanged, picture]) {
+      const { chart, chartChanged, formula, picture, kept } = seen.added;
+      for (const it of [chart, chartChanged, formula, picture]) {
         assert.equal(it.asked, false);
         assert.equal(it.sent, undefined);
       }
@@ -105,6 +107,10 @@ test(
           /投稿暂不支持新增或修改流程图，请在正文里用文字说明/,
         );
       assert.match(chart.page, /流程图：graph TD\s+A-->B（“乙”附近）/);
+      assert.match(
+        formula.page,
+        /投稿暂不支持新增或修改公式，请在正文里用文字说明[^]*公式：5 到（“价格”附近）[^]*\\\$/,
+      );
       assert.match(
         picture.page,
         /只能保留原文里已有的图片[^]*图片：https:\/\/pic\.example\/x\.png/,

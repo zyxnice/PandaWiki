@@ -422,6 +422,19 @@ index fc27d548fc26f7465c9311926f411fb5b1ec7eb2..6f3ca1152f10a6d82c412894b1eb6a3f
        if (!ctx) {
          resolve('');
          return;
+diff --git a/dist/extension/component/Link/Insert.js b/dist/extension/component/Link/Insert.js
+index 09610727a8f4b82579f4663b957a90e541c452bc..0c8c69c006d47758d45f71a1c822839e4f6be0af 100644
+--- a/dist/extension/component/Link/Insert.js
++++ b/dist/extension/component/Link/Insert.js
+@@ -73,7 +73,7 @@ var InsertLink = function InsertLink(_ref) {
+     }
+   }, []);
+   return /*#__PURE__*/React.createElement(NodeViewWrapper, {
+-    className: "link-wrapper ".concat(attrs.class),
++    className: "link-wrapper",
+     as: 'span'
+   }, /*#__PURE__*/React.createElement(Box, {
+     id: "insert-link-box",
 diff --git a/dist/extension/component/Link/LinkContent.js b/dist/extension/component/Link/LinkContent.js
 index a920722191b2305b89cab8768a699ba362691c82..eb28d1aa21a1a4589a5b0c5b90156da42f228c8f 100644
 --- a/dist/extension/component/Link/LinkContent.js
@@ -456,7 +469,7 @@ index a920722191b2305b89cab8768a699ba362691c82..eb28d1aa21a1a4589a5b0c5b90156da4
      'data-title': attrs.title,
      'data-type': attrs.type
 diff --git a/dist/extension/component/Link/index.js b/dist/extension/component/Link/index.js
-index 70a06316fc1294a11ff90472b939805479de1017..f4d4890ee4dcd1d1cc39fd0bbe3755b5fea7aa77 100644
+index 70a06316fc1294a11ff90472b939805479de1017..d8a0fab43ef3d6fa973bf639a34d1f6382fe3cb6 100644
 --- a/dist/extension/component/Link/index.js
 +++ b/dist/extension/component/Link/index.js
 @@ -17,6 +17,7 @@ import { NodeViewWrapper } from "@tiptap/react";
@@ -476,7 +489,31 @@ index 70a06316fc1294a11ff90472b939805479de1017..f4d4890ee4dcd1d1cc39fd0bbe3755b5
    var _useState = useState(attrs.title || ''),
      _useState2 = _slicedToArray(_useState, 2),
      title = _useState2[0],
-@@ -258,7 +259,11 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+@@ -73,7 +74,6 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+             href: attrs.href,
+             type: newType,
+             target: attrs.target,
+-            class: attrs.class,
+             rel: attrs.rel
+           }
+         }).run();
+@@ -182,7 +182,6 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+                 href: attrs.href,
+                 type: 'block',
+                 target: attrs.target,
+-                class: attrs.class,
+                 rel: attrs.rel
+               }
+             }).run();
+@@ -206,7 +205,6 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+             href: href,
+             type: type,
+             target: target,
+-            class: attrs.class,
+             rel: attrs.rel
+           }
+         }).run();
+@@ -258,7 +256,11 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
      };
    }(), [attrs.href]);
    if (!attrs.href && !editor.isEditable) {
@@ -489,12 +526,11 @@ index 70a06316fc1294a11ff90472b939805479de1017..f4d4890ee4dcd1d1cc39fd0bbe3755b5
    }
    if (!editor.isEditable) {
      return /*#__PURE__*/React.createElement(NodeViewWrapper, {
-@@ -278,7 +283,8 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+@@ -278,7 +280,7 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
      });
    }
    return /*#__PURE__*/React.createElement(NodeViewWrapper, _extends({
 -    className: "link-wrapper ".concat(attrs.class, " ").concat(attrs.type === 'block' ? 'block-link-wrapper' : '', " ").concat(selected ? 'ProseMirror-selectednode' : ''),
-+    // 不带文档里写的 class（PandaWiki 补丁）：和本页的样式重名时会盖住页面，只读时本来就不带
 +    className: "link-wrapper ".concat(attrs.type === 'block' ? 'block-link-wrapper' : '', " ").concat(selected ? 'ProseMirror-selectednode' : ''),
      as: attrs.type === 'block' ? 'div' : 'span'
    }, attrs.type === 'block' ? {
@@ -951,7 +987,7 @@ index 0c97304bef909bcedfa6916b68192d700704cc93..af3bd0284fb6a7596abde908f69ced27
          }
          return false;
 diff --git a/dist/extension/node/Link/index.js b/dist/extension/node/Link/index.js
-index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c655e8673fb 100644
+index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..1a395d7070f6aa2a5a63a915895364aabbc0a931 100644
 --- a/dist/extension/node/Link/index.js
 +++ b/dist/extension/node/Link/index.js
 @@ -14,6 +14,7 @@ import { autolink } from "./helpers/autolink";
@@ -962,7 +998,34 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
  
  // export const pasteRegex =
  //   /https?:\/\/(?:www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z]{2,}\b(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)/gi
-@@ -318,6 +319,8 @@ export var InlineLinkExtension = Node.create({
+@@ -121,17 +122,7 @@ export var InlineLinkExtension = Node.create({
+           };
+         }
+       },
+-      class: {
+-        default: this.options.HTMLAttributes.class,
+-        parseHTML: function parseHTML(element) {
+-          return element.getAttribute('class');
+-        },
+-        renderHTML: function renderHTML(attributes) {
+-          return {
+-            class: attributes.class
+-          };
+-        }
+-      },
++      // 不认 class（PandaWiki 补丁）：和本页的样式重名时，链接会盖住页面
+       title: {
+         default: this.options.HTMLAttributes.title,
+         parseHTML: function parseHTML(element) {
+@@ -211,7 +202,6 @@ export var InlineLinkExtension = Node.create({
+         return {
+           href: href,
+           target: element.getAttribute('target') || _this.options.HTMLAttributes.target,
+-          class: element.getAttribute('class') || _this.options.HTMLAttributes.class,
+           rel: element.getAttribute('rel'),
+           title: element.textContent || element.getAttribute('title'),
+           type: element.getAttribute('type') || 'icon',
+@@ -318,6 +308,8 @@ export var InlineLinkExtension = Node.create({
                var href = link.getAttribute('href');
                if (href && downloadAttr !== null) {
                  event.preventDefault();
@@ -971,7 +1034,7 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
                  var downloadLink = document.createElement('a');
                  downloadLink.href = href;
                  downloadLink.download = downloadAttr === '' ? href.split('/').pop() || 'download' : downloadAttr;
-@@ -381,7 +384,7 @@ export var InlineLinkExtension = Node.create({
+@@ -381,7 +373,7 @@ export var InlineLinkExtension = Node.create({
    },
    markdownTokenName: 'link',
    parseMarkdown: function parseMarkdown(token, helpers) {
@@ -980,7 +1043,7 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
      return helpers.createNode('inlineLink', {
        href: token.href || '',
        title: text,
-@@ -389,11 +392,11 @@ export var InlineLinkExtension = Node.create({
+@@ -389,11 +381,11 @@ export var InlineLinkExtension = Node.create({
        target: '_blank'
      }, text ? [helpers.createTextNode(text)] : []);
    },
@@ -994,7 +1057,7 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
    },
    addNodeView: function addNodeView() {
      return ReactNodeViewRenderer(LinkViewWrapper);
-@@ -420,12 +423,19 @@ export var BlockLinkExtension = Node.create({
+@@ -420,12 +412,19 @@ export var BlockLinkExtension = Node.create({
        href: {
          default: null,
          parseHTML: function parseHTML(element) {
@@ -1015,7 +1078,36 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
            return {
              href: attributes.href
            };
-@@ -538,6 +548,11 @@ export var BlockLinkExtension = Node.create({
+@@ -445,20 +444,6 @@ export var BlockLinkExtension = Node.create({
+           };
+         }
+       },
+-      class: {
+-        default: this.options.HTMLAttributes.class,
+-        parseHTML: function parseHTML(element) {
+-          return element.getAttribute('class');
+-        },
+-        renderHTML: function renderHTML(attributes) {
+-          if (!attributes.class) {
+-            return {};
+-          }
+-          return {
+-            class: attributes.class
+-          };
+-        }
+-      },
+       title: {
+         default: null,
+         parseHTML: function parseHTML(element) {
+@@ -529,7 +514,6 @@ export var BlockLinkExtension = Node.create({
+         return {
+           href: dom.getAttribute('href') || '',
+           target: dom.getAttribute('target') || _this7.options.HTMLAttributes.target,
+-          class: dom.getAttribute('class') || _this7.options.HTMLAttributes.class,
+           title: dom.textContent || dom.getAttribute('title') || '',
+           rel: dom.getAttribute('rel') || '',
+           type: dom.getAttribute('type') || 'block',
+@@ -538,6 +522,11 @@ export var BlockLinkExtension = Node.create({
        }
      }];
    },
@@ -1156,25 +1248,6 @@ index 4a8612aceaf935e644a8ee1fc9c897ffdb48bd6d..50fcc2567332c2861c4e18ff41a7fd2a
      getJSONByHTML: (html: string) => Record<string, any>;
      getHTMLByJSON: (json: JSONContent) => string;
      getStaticRenderToHTMLStringByJSON: (json: JSONContent) => string;
-diff --git a/dist/index.css b/dist/index.css
-index 7b4fd4cf5c014f6bb9eb8c249d22eacec352d378..1cf115ac64871888a0b9a419abfd8304172fa2a5 100644
---- a/dist/index.css
-+++ b/dist/index.css
-@@ -771,6 +771,14 @@ body {
-   display: none;
- }
- 
-+/* PandaWiki 补丁：公式（\smash、\rule 等）不能画到自己的位置以外，盖住别的正文；留 1em 给正常超出一点的字形 */
-+@supports (overflow-clip-margin: 1em) {
-+  .tiptap.ProseMirror .katex .base {
-+    overflow: clip;
-+    overflow-clip-margin: 1em;
-+  }
-+}
-+
- .tiptap.ProseMirror .text-ellipsis {
-   overflow: hidden;
-   text-overflow: ellipsis;
 diff --git a/dist/util/safeUrl.d.ts b/dist/util/safeUrl.d.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..15220c736b02ac7871ae50bfe2c00c39e6d52bdc

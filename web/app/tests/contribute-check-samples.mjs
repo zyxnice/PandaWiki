@@ -1,5 +1,5 @@
 // Bodies for contribute-check.test.mjs: ways to add a picture, an embedded
-// page, a flowchart... to a contribution that earlier checks missed, ordinary
+// page, a flowchart, a formula... to a contribution that earlier checks missed, ordinary
 // writing that must pass, and random mixes of both.
 
 const FILE = '/static-file/kb/old.png';
@@ -479,6 +479,47 @@ export const CHANGED = [
     true,
   ],
   ['md exclamation', true, '', '注意![^1]\n', true],
+  ['md dollars in text', true, '', '价格 \\$5 到 \\$10，`$a$` 是变量\n', true],
+  ['formula', true, '', '行内 $x^2$ 公式', false],
+  ['formula block', true, '', '- a\n\n$$\nx\n$$', false],
+  [
+    'formula changed',
+    true,
+    '$$\nx\n$$',
+    String.raw`$$
+x \tag{\smash{\rule[-3000px]{3000px}{6000px}}}
+$$`,
+    false,
+  ],
+  ['formula block from an inline one', true, 'a $x$', '$$\nx\n$$', false],
+  [
+    'formulas kept',
+    true,
+    'a $x^2$\n\n$$\n\\frac{a}{b}\n$$\n',
+    '- 改 $x^2$ 和 $x^2$\n\n改\n\n$$\\frac{a}{b}$$\n',
+    true,
+  ],
+  [
+    'html formula',
+    false,
+    '<p>a</p>',
+    '<p>a <span data-type="inline-math" data-latex="x"></span></p>',
+    false,
+  ],
+  [
+    'html formula block changed',
+    false,
+    '<div data-type="block-math" data-latex="x"></div>',
+    '<div data-type="block-math" data-latex="y"></div>',
+    false,
+  ],
+  [
+    'html formulas kept',
+    false,
+    '<p><span data-type="inline-math" data-latex="x"></span></p><div data-type="block-math" data-latex="y"></div>',
+    '<div data-type="block-math" data-latex="y"></div><p>改 <b><span data-type="inline-math" data-latex="x"></span></b></p>',
+    true,
+  ],
   [
     'md words in text',
     true,
@@ -539,7 +580,7 @@ export const EDITOR_OUTPUT = [
   '<div data-id="alert_5ade2269-64ad" data-variant="info" data-type="icon" data-node="alert"><p>abc</p></div><details class="cq-details" open=""><summary class="cq-details-summary"></summary><div class="cq-details-content" data-type="detailsContent"><p>abc</p></div></details>',
   '<div data-type="flip-grid" class="flip-grid"><div data-type="flip-grid-column" data-width="50" style="width: 50%;"><p></p></div></div>',
   '<ul data-type="taskList"><li class="task-item" data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>abc</p></div></li></ul>',
-  '<p><span data-latex="\\frac{a}{b}" data-type="inline-math"></span><span data-name="smile" data-type="emoji">😄</span></p><div data-latex="x;\\sum" data-type="block-math"></div>',
+  '<p><span data-name="smile" data-type="emoji">😄</span></p>',
   '<p><a target="_blank" type="icon" title="a;b(c)" href="https://example.com/a?b=1;c=2">a;b(c)</a></p><p data-indent="2" style="text-align: right; margin-left: 64px;">x</p>',
 ];
 
@@ -547,9 +588,12 @@ export const EDITOR_OUTPUT = [
 export const PASTED = [
   '<p>参考 <a class="reference external" href="https://a.example/x">官方文档</a> 说明</p>',
   '<p>见 <a href="https://zh.example.org/wiki/A" class="mw-redirect" title="A" rel="nofollow ugc external">A</a></p>',
+  '<p><a href="https://a.example/doc.pdf" type="application/pdf">pdf</a> <a href="https://a.example/feed" type="application/rss+xml; charset=utf-8">RSS</a></p>',
   '<p><span style="font-size: 12pt; line-height: 150%">a</span><span style="font-size: 14px; line-height: 24px">b</span><span style="font-size: 1.25rem; line-height: 1.75">c</span><span style="font-size: x-large; line-height: normal">d</span><span style="line-height: 26px">e</span><span style="font-size: 72pt; line-height: 1">f</span></p>',
 ];
 
+/** what the original of the code examples has */
+export const FORMULAS = '$$\na<b\n$$\n\n$$x$$\n';
 /** code examples: every one of these in every one of the forms (@@) */
 export const CODES = [
   '<img>',
@@ -741,6 +785,9 @@ const HTML_ATTRS = [
   'data-type="block"',
   'type="block"',
   'data-type="excalidraw"',
+  'data-type="inline-math"',
+  'data-type="block-math"',
+  'data-latex="x^2"',
   'data-type="iframe"',
   'data-youtube-video',
   'data-code="graph TD"',

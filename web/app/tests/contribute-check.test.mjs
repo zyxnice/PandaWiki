@@ -19,6 +19,7 @@ import {
   CODE_FORMS,
   CODES,
   EDITOR_OUTPUT,
+  FORMULAS,
   ORIGINAL,
   PASTED,
   randomSamples,
@@ -182,11 +183,22 @@ test(
         same.map(([, i]) => samples[i]),
         same.map(([name]) => name),
       );
+      const formulas = CHANGED.flatMap(([name, , , , ok], i) =>
+        /formula/.test(name) && !ok ? [samples[i]] : [],
+      );
+      assert.ok(formulas.length > 5);
+      for (const [i, { added }] of (await run('check', formulas)).entries())
+        assert.match(added.join('\n'), /^公式：.+$/s, formulas[i].now);
     });
 
     await t.test('ordinary writing passes', async () => {
       const examples = CODES.flatMap(code =>
-        CODE_FORMS.map(form => md(form.replaceAll('@@', () => code))),
+        CODE_FORMS.map(form =>
+          md(
+            form.replaceAll('@@', () => code),
+            FORMULAS,
+          ),
+        ),
       );
       await nothingNew([
         ...examples,
@@ -195,7 +207,7 @@ test(
         md('用 iframe、img 和 @click 都可以，邮箱 a@example.com\n'),
         md('见 <https://a.example/b?id=1&x=2> 和 https://a.example/?a=1\n'),
         md('| a | b |\n|:--|--:|\n| **粗** | ==亮== `<img>` |\n'),
-        md('- [ ] a :smile:\n\n1. b\n\n$$\n\\frac{a}{b}\n$$\n\n~~删~~ H~2~O\n'),
+        md('- [ ] a :smile:\n\n1. b\n\n~~删~~ H~2~O\n'),
         md('```ts title="a.ts"\nconst a = <img src={logo} />\n```\n'),
         // (cannot be clicked by a reader)
         md(
@@ -232,7 +244,7 @@ test(
     });
 
     await t.test('a page a link opens cannot reach this one', async () => {
-      const { reader, text, editor, opened } = await evaluateInChrome(chrome, [
+      const seen = await evaluateInChrome(chrome, [
         'window.process = { env: {} }',
         script,
         `links(${JSON.stringify(
@@ -244,17 +256,23 @@ test(
             'class="css-1abc MuiBackdrop-root"',
           ]
             .map(it => `<p><a href="https://a.example/" ${it}>x</a></p>`)
-            .join('') + '<p><a href="ftp://a.example/b">FTP</a></p>',
+            .join('') +
+            '<p><a href="ftp://a.example/b" class="css-1abc">FTP</a></p>' +
+            '<a type="block" class="css-1abc" href="ftp://a.example/b">FTP</a>',
         )})`,
       ]);
-      assert.equal(reader.length, 5);
+      const { reader, text, editor, saved, opened } = seen;
       assert.match(text, /FTP/, 'only cannot be clicked');
-      assert.equal(editor.length, 5);
-      for (const { rel, classes } of [...reader, ...editor]) {
-        assert.match(rel ?? '', /\bnoopener\b/);
-        // a class of the page itself could lay the link over it
-        assert.doesNotMatch(classes, /css-|Mui/);
+      for (const links of [reader, editor]) {
+        assert.equal(links.length, 7);
+        assert.equal(links.filter(it => it.rel).length, 5);
+        for (const { rel, html } of links) {
+          if (rel) assert.match(rel, /\bnoopener\b/);
+          // a class of the page itself could lay the link over it
+          assert.doesNotMatch(html, /css-1abc|MuiBackdrop/);
+        }
       }
+      assert.doesNotMatch(saved, /class=/);
       assert.ok(opened.length > 0);
       for (const it of opened) assert.equal(it[2], 'noopener');
     });

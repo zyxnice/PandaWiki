@@ -79,9 +79,9 @@ const check = ({ markdown, before, now, limit }: Sample) => {
   return result;
 };
 
-/** what loads something, is drawn as a flowchart or leaves the text */
+/** what loads something, is drawn as a flowchart or a formula, or leaves the text */
 const SHOWN =
-  'img, source, iframe, frame, video, audio, embed, object, image, .node-flow, .node-inlineAttachment, .node-blockAttachment, [style*="fixed"], [style*="url("], [style*="image-set("]';
+  'img, source, iframe, frame, video, audio, embed, object, image, .node-flow, .node-inlineMath, .node-blockMath, .node-inlineAttachment, .node-blockAttachment, [style*="fixed"], [style*="url("], [style*="image-set("]';
 
 /** opens the page of a document and lists what it shows besides text; null when it cannot be shown */
 const read = async ({ markdown, now }: Sample, key: number) => {
@@ -118,6 +118,7 @@ const read = async ({ markdown, now }: Sample, key: number) => {
       const node = (el as any).pmViewDesc?.node;
       const address =
         node?.attrs?.code ||
+        node?.attrs?.latex ||
         node?.attrs?.url ||
         el.getAttribute('src') ||
         el.getAttribute('poster');
@@ -127,12 +128,14 @@ const read = async ({ markdown, now }: Sample, key: number) => {
     .filter(Boolean) as string[];
 };
 
+let editing: UseTiptapReturn['editor'];
 const Editing = ({ html }: { html: string }) => {
   const { editor } = useTiptap({
     editable: true,
     content: html,
     immediatelyRender: true,
   });
+  editing = editor;
   return editor && <EditorView editor={editor} />;
 };
 
@@ -149,9 +152,9 @@ Object.assign(window, {
   /** what the links of a document are given on the page of a reader and in the editor */
   links: async (html: string) => {
     const seen = () =>
-      [...document.querySelectorAll('.ProseMirror a[href]')].map(a => ({
-        rel: a.getAttribute('rel'),
-        classes: a.closest('.link-wrapper')?.className.trim(),
+      [...document.querySelectorAll('.ProseMirror .link-wrapper')].map(it => ({
+        rel: it.querySelector('a[href]')?.getAttribute('rel'),
+        html: it.outerHTML,
       }));
     await read({ markdown: false, before: '', now: html }, 0);
     const reader = seen();
@@ -176,6 +179,6 @@ Object.assign(window, {
         a.dispatchEvent(new MouseEvent('mousedown', at));
         a.dispatchEvent(new MouseEvent('mouseup', at));
       });
-    return { reader, text, editor: seen(), opened };
+    return { reader, text, editor: seen(), saved: editing!.getHTML(), opened };
   },
 });

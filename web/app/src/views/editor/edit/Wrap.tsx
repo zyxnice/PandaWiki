@@ -33,6 +33,7 @@ import Toc from './Toc';
 import Toolbar from './Toolbar';
 
 const UPLOAD_UNSUPPORTED = '贡献文档暂不支持上传图片、附件和音视频';
+const FORMULA_UNSUPPORTED = '投稿暂不支持新增或修改公式，请在正文里用文字说明';
 
 interface WrapProps {
   detail: V1NodeDetailResp;
@@ -168,17 +169,18 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
     setConfirmModalOpen(true);
   };
 
-  // 编辑器自带的快捷键 Ctrl/⌘+2～5 插入图片、视频、音频、附件的上传框，这里不能用
-  const refuseUploadKeys = (event: ReactKeyboardEvent) => {
+  // 编辑器自带的快捷键 Ctrl/⌘+2～5 插入图片、视频、音频、附件的上传框，6、7 插入公式，
+  // 这里不能用
+  const refuseInsertKeys = (event: ReactKeyboardEvent) => {
     if (
       (event.ctrlKey || event.metaKey) &&
       !event.altKey &&
       !event.shiftKey &&
-      ['2', '3', '4', '5'].includes(event.key)
+      ['2', '3', '4', '5', '6', '7'].includes(event.key)
     ) {
       event.preventDefault();
       event.stopPropagation();
-      message.error(UPLOAD_UNSUPPORTED);
+      message.error(event.key > '5' ? FORMULA_UNSUPPORTED : UPLOAD_UNSUPPORTED);
     }
   };
 
@@ -327,7 +329,7 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
             </Stack>
           </Stack>
           <Box sx={{ mb: 2, fontSize: 12, color: 'text.tertiary' }}>
-            暂不支持新增图片、附件、音视频和内嵌页面，也不支持新增或修改流程图，只能保留原文里已有的；流程请在正文里用文字说明。
+            暂不支持新增图片、附件、音视频和内嵌页面，也不支持新增或修改流程图和公式，只能保留原文里已有的；流程和公式请在正文里用文字说明。
           </Box>
           {editorRef.editor && (
             <Box sx={{ ...(fixedToc && { display: 'flex' }) }}>
@@ -345,7 +347,14 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
                   }}
                   height='calc(100vh - 340px)'
                   // 不能用的不显示；粘贴和拖入文件明确提示，不插入内容
-                  hiddenTools={['image', 'upload-file', 'flowchart']}
+                  hiddenTools={[
+                    'image',
+                    'upload-file',
+                    'flowchart',
+                    'math',
+                    'inline-math',
+                    'block-math',
+                  ]}
                   onUpload={() => {
                     message.error(UPLOAD_UNSUPPORTED);
                     return Promise.reject(new Error(UPLOAD_UNSUPPORTED));
@@ -353,7 +362,7 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
                 />
               ) : (
                 <Box
-                  onKeyDownCapture={refuseUploadKeys}
+                  onKeyDownCapture={refuseInsertKeys}
                   sx={{
                     wordBreak: 'break-all',
                     // 自带的提示说可以输入“/”插入内容

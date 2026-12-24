@@ -179,7 +179,7 @@ const menus = async () => {
   const slash = popovers();
 
   const mac = /Mac/.test(navigator.platform);
-  for (const key of ['2', '3', '4', '5']) {
+  for (const key of ['2', '3', '4', '5', '6', '7']) {
     editorText()!.dispatchEvent(
       new KeyboardEvent('keydown', {
         key,
@@ -230,13 +230,23 @@ const markdown = async () => {
     labelled('插入').find(el => el.tagName === 'BUTTON'),
   )) as Element;
   click(insertButton);
-  await until('insert menu', () => popovers().includes('数学公式'));
+  await until('insert menu', () => popovers().includes('表格'));
   const insert = popovers();
   click(document.querySelector('.MuiBackdrop-root')!);
-  await until('menu closed', () => !popovers().includes('数学公式'));
+  await until('menu closed', () => !popovers().includes('表格'));
 
-  // the icon buttons are named by their tooltips only
   const row = insertButton.closest('.MuiStack-root')!.parentElement!;
+  // filling the window, the toolbar has more buttons
+  const before = row.querySelectorAll('button').length;
+  click(
+    document.querySelector('[class*="md-display-mode"]')!.parentElement!
+      .previousElementSibling!,
+  );
+  await until(
+    'larger toolbar',
+    () => row.querySelectorAll('button').length > before + 3,
+  );
+  // the icon buttons are named by their tooltips only
   row.querySelectorAll('button').forEach(el => {
     el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
   });
@@ -497,6 +507,7 @@ const write = (text: string) => () => ace()!.setValue(text);
 // what a contribution can only keep, not add
 const CHART = '```mermaid\ngraph TD\nA-->B\n```\n';
 const PICTURE = '![图](https://pic.example/x.png)\n';
+const FORMULA = '$$\n\\frac{a}{b}\n$$\n';
 
 (window as unknown as { result: unknown }).result = (async () => ({
   written: {
@@ -523,11 +534,17 @@ const PICTURE = '![图](https://pic.example/x.png)\n';
       write(CHART.replace('B', 'C')),
       'button',
     ),
+    formula: await change(
+      'md',
+      ORIGINAL,
+      write(ORIGINAL + '\n价格 $5 到 $10\n'),
+      'keys',
+    ),
     picture: await change('md', ORIGINAL, write(ORIGINAL + PICTURE), 'button'),
     kept: await change(
       'md',
-      CHART + PICTURE,
-      write(PICTURE + '\n改过\n\n' + CHART),
+      CHART + PICTURE + FORMULA,
+      write(FORMULA + PICTURE + '\n改过\n\n' + CHART),
       'keys',
     ),
   },

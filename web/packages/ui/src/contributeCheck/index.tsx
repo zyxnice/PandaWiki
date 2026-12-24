@@ -3,7 +3,8 @@
  *
  * 只有真实编辑器知道一篇正文会显示成什么，所以这里不猜：用和读者页相同的编辑器扩展
  * 把投稿内容和原文各解析成文档，再逐个节点比对。默认拒绝：下面两张表以外的节点
- * （图片、音视频、附件、内嵌页面、流程图、以后新增的类型）和属性，必须原文里已有一模一样的。
+ * （图片、音视频、附件、内嵌页面、流程图、公式、以后新增的类型）和属性，必须原文里已有
+ * 一模一样的。
  *
  * 解析时不创建编辑器视图（element: null），HTML 由 DOMParser 读成没有窗口的文档，
  * 所以不加载任何地址，也不执行任何内容。
@@ -27,9 +28,9 @@ export interface ContributeBody {
 }
 
 export interface ContributeAddition {
-  /** 图片、流程图、站内文件…… */
+  /** 图片、流程图、公式、站内文件…… */
   kind: string;
-  /** 地址、流程图代码或属性值 */
+  /** 地址、流程图或公式的代码、属性值 */
   content: string;
   /** 它前面最近的文字，用来找到是哪一处 */
   near: string;
@@ -40,7 +41,7 @@ const TEXT_NODES = new Set(
   `doc paragraph text hardBreak heading blockquote horizontalRule
   bulletList orderedList listItem taskList taskItem
   table tableRow tableHeader tableCell
-  codeBlock yamlFormat inlineMath blockMath emoji inlineLink blockLink
+  codeBlock yamlFormat emoji inlineLink blockLink
   alert details detailsSummary detailsContent flipGrid flipGridColumn`.split(
     /\s+/,
   ),
@@ -57,6 +58,9 @@ const KINDS: Record<string, string> = {
   iframe: '内嵌页面',
   youtube: '内嵌页面',
   flow: '流程图',
+  // 能画到自己的位置以外，盖住别的正文
+  inlineMath: '公式',
+  blockMath: '公式',
 };
 
 const STYLE_FUNCTIONS =
@@ -97,7 +101,7 @@ const isSize = (value: unknown) =>
 const isIndent = (value: unknown) => /^1?\d$/.test(String(value));
 const isFlag = (value: unknown) => /^(true|false)$/.test(String(value));
 const isWord = (value: unknown) => /^[\p{L}\p{N}\s_:.-]*$/u.test(String(value));
-// 只作为文字显示，或者交给 KaTeX（不加载地址）
+// 只作为文字显示；type 编辑器只认自己的几个取值，网页里粘贴来的 application/pdf 等不起作用
 const isText = () => true;
 // ftp、file、vscode 这类地址读者页不给点，只有会执行内容的不行
 const isHref = (value: unknown) =>
@@ -105,17 +109,14 @@ const isHref = (value: unknown) =>
   !/^[^a-z]*(?:javascript|vbscript|data|blob):/i.test(
     String(value).replace(/[\t\n\r]/g, ''),
   );
-// 显示链接时不用它的 class
-const isLinkClass = (_: unknown, attrs: Attrs) => 'href' in attrs;
 
 /** 可以自由改动的属性，以及它的值必须是什么样 */
 const FREE_ATTRS = new Map(
   (
     [
-      ['title alt tooltip latex language name size', isText],
-      ['id type variant target rel', isWord],
+      ['title alt tooltip language name size type', isText],
+      ['id variant target rel', isWord],
       ['href', isHref],
-      ['class', isLinkClass],
       ['indent', isIndent],
       ['fontSize', isFontSize],
       ['lineHeight', isLineHeight],
@@ -287,7 +288,7 @@ function fileNames(texts: string[]) {
 }
 
 /**
- * added：投稿内容里有、原文里没有的图片、流程图等，按出现的顺序；空数组表示没有。
+ * added：投稿内容里有、原文里没有的图片、流程图、公式等，按出现的顺序；空数组表示没有。
  * links：投稿内容里所有链接的地址，按浏览器实际打开的样子。
  * 投稿内容解析不了或者超时时抛出错误，不能当作没有。
  * @param editor 页面上任意一个编辑器实例，只用来取得编辑器的类

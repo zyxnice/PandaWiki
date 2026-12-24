@@ -11,8 +11,8 @@ interface ToolbarProps {
 }
 
 /**
- * “插入”菜单里可以用的项。贡献文档不能上传文件，也不能内嵌新的页面和加流程图（审核时
- * 不能采纳），所以图片、视频、音频、附件、绘图、流程图、Bilibili 和 Iframe 不放出来。
+ * “插入”菜单里可以用的项。贡献文档不能上传文件，也不能内嵌新的页面、加流程图和公式（审核时
+ * 不能采纳），所以图片、视频、音频、附件、绘图、流程图、公式、Bilibili 和 Iframe 不放出来。
  */
 const INSERT_KEYS = new Set<MenuItem['key']>([
   'current-node',
@@ -26,7 +26,6 @@ const INSERT_KEYS = new Set<MenuItem['key']>([
   'separator',
   'programmer',
   'code',
-  'math',
 ]);
 
 const Toolbar = ({ editorRef, handleAiGenerate }: ToolbarProps) => {

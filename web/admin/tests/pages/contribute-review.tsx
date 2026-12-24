@@ -480,6 +480,8 @@ const active = () => {
         content: chart.replace('B', 'C'),
         base_content: chart,
       },
+      formula: { meta: md, content: 'a $x$', base_content: 'a' },
+      'formula kept': { meta: md, content: '改 $x$', base_content: 'a $x$' },
       'flowchart as text': { meta: md, content: chart.replace(/`/g, '') },
       unreadable: { meta: md, content: '> '.repeat(20_000) + 'x' },
     };

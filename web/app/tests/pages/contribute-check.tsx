@@ -135,7 +135,9 @@ const Editing = ({ html }: { html: string }) => {
     content: html,
     immediatelyRender: true,
   });
-  editing = editor;
+  useEffect(() => {
+    editing = editor;
+  }, [editor]);
   return editor && <EditorView editor={editor} />;
 };
 

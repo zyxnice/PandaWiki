@@ -312,6 +312,13 @@ test(
           md(video(' title="![x](https://a.example/a.png)"'), video('')),
         ]);
         assert.match(added.join(), /图片：https:\/\/a\.example\/a\.png/);
+        // and a reader sees it, whether or not another line ends with ":::"
+        const videos = [video(''), '- ' + video(''), 'a\n' + video('') + 'b'];
+        for (const shown of await run(
+          'read',
+          videos.map(it => md(it)),
+        ))
+          assert.match(shown.join(), /^iframe https:\/\/www\.youtube\S+$/);
         assert.deepEqual(await run('read', [hidden]), [[]]);
       },
     );

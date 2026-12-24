@@ -13,8 +13,11 @@ import {
 import {
   additionLabel,
   contributeAdditions,
+  editPage,
+  openedIn,
+  readerPage,
 } from '@panda-wiki/ui/contributeCheck';
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 type Editor = NonNullable<UseTiptapReturn['editor']>;
@@ -30,15 +33,34 @@ Object.defineProperty(document, 'cookie', { get: () => '', set: () => {} });
 
 const kbDetail = { base_url: '', settings: {} } as unknown as KBDetail;
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
-let crashed = false;
-const newRoot = () => {
-  document.body.textContent = '';
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** a place of its own on the page for one document */
+class Place {
   crashed = false;
-  return createRoot(document.body.appendChild(document.createElement('div')), {
-    onUncaughtError: () => (crashed = true),
-  });
-};
-let root = newRoot();
+  dom = document.body.appendChild(document.createElement('div'));
+  root = createRoot(this.dom, { onUncaughtError: () => (this.crashed = true) });
+  get text() {
+    return this.dom.querySelector('.tiptap.ProseMirror');
+  }
+  /** shows a document until the editor is done changing it by itself */
+  async show(node: ReactNode) {
+    this.root.render(node);
+    // the page of a reader may show the source as plain text (SourceFallback)
+    const asSource = () => this.dom.querySelector('pre[data-copy-protected]');
+    while (!this.text && !asSource() && !this.crashed) await frame();
+    // ids of headings and, on the page of a reader, the content once more in
+    // the next frame, formulas after 100 ms (counted from the first timer
+    // after the view is there), widths of columns
+    for (let i = 0; i < 3; i++) await frame();
+    await wait(200);
+    return this.crashed || asSource() ? null : this.text;
+  }
+  remove() {
+    this.root.unmount();
+    this.dom.remove();
+  }
+}
 
 let editor: Editor | undefined;
 // one to edit rich text, which knows more syntax than the page of a reader:
@@ -50,7 +72,7 @@ const Any = () => {
   }, [tiptap.editor]);
   return null;
 };
-root.render(<Any />);
+new Place().root.render(<Any />);
 const ready = (async () => {
   while (!editor) await frame();
 })();
@@ -81,39 +103,10 @@ const check = ({ markdown, before, now, limit }: Sample) => {
 
 /** what loads something, is drawn as a flowchart or a formula, or leaves the text */
 const SHOWN =
-  'img, source, iframe, frame, video, audio, embed, object, image, .node-flow, .node-inlineMath, .node-blockMath, .node-inlineAttachment, .node-blockAttachment, [style*="fixed"], [style*="url("], [style*="image-set("]';
+  'img, source, iframe, frame, video, audio, embed, object, image, .node-flow, .node-inlineMath, .node-blockMath, .node-inlineAttachment, .node-blockAttachment, .node-uploadProgress, .node-excalidraw, [style*="fixed"], [style*="url("], [style*="image-set("]';
 
-/** opens the page of a document and lists what it shows besides text; null when it cannot be shown */
-const read = async ({ markdown, now }: Sample, key: number) => {
-  await ready;
-  root.render(
-    <ThemeStoreProvider themeMode='light'>
-      <StoreContext.Provider value={{ kbDetail }}>
-        <Doc
-          key={key}
-          node={{
-            id: `n${key}`,
-            type: 2,
-            content: now,
-            meta: { content_type: markdown ? 'md' : 'html' },
-          }}
-        />
-      </StoreContext.Provider>
-    </ThemeStoreProvider>,
-  );
-  let text: Element | null = null;
-  // the page shows the source as plain text instead (SourceFallback)
-  const asSource = () => document.querySelector('pre[data-copy-protected]');
-  // (not before a frame: until then it may be that of the document before)
-  do {
-    await frame();
-    text = document.querySelector('.tiptap.ProseMirror');
-  } while (!text && !asSource() && !crashed);
-  // the page sets the content once more in the next frame
-  for (let i = 0; i < 3; i++) await frame();
-  if (crashed) root = newRoot();
-  if (crashed || !text || asSource()) return null;
-  return [...text.querySelectorAll(SHOWN)]
+const listed = (text: Element) =>
+  [...text.querySelectorAll(SHOWN)]
     .filter(el => !el.closest('.node-inlineLink, .node-blockLink')) // the icon of a site
     .map(el => {
       const node = (el as any).pmViewDesc?.node;
@@ -123,17 +116,76 @@ const read = async ({ markdown, now }: Sample, key: number) => {
         node?.attrs?.url ||
         el.getAttribute('src') ||
         el.getAttribute('poster');
-      if (address) return `${node?.type.name ?? el.localName} ${address}`;
+      const type = node?.type.name ?? el.localName;
+      if (address || /^(uploadProgress|excalidraw)$/.test(type))
+        return `${type} ${address ?? ''}`;
       return el.hasAttribute('style') && `style ${el.getAttribute('style')}`;
     })
     .filter(Boolean) as string[];
+
+/** a document without what may differ: random ids */
+const settled = (doc: unknown) =>
+  JSON.stringify(doc, (key, value) => (key === 'id' ? undefined : value));
+
+/**
+ * The view of columns changes their widths when these do not add up, which the
+ * check leaves out; the plugin of tables then corrects those in the columns.
+ * Gives the columns of the check the widths they have on the page.
+ */
+const withWidthsOf = (opened: Editor, checked: Editor) => {
+  const widths: unknown[] = [];
+  opened.state.doc.descendants(it => {
+    if (it.type.name === 'flipGridColumn') widths.push(it.attrs.width);
+  });
+  const { doc, tr } = checked.state;
+  doc.descendants((it, pos) => {
+    if (it.type.name !== 'flipGridColumn') return;
+    const width = widths.shift();
+    if (width !== it.attrs.width)
+      tr.setNodeMarkup(pos, undefined, { ...it.attrs, width });
+  });
+  if (tr.docChanged) checked.view.dispatch(tr);
+  return checked;
 };
 
+// the view of a picture without a width loads it once more to get one, and
+// gives it 400 when it cannot: not before the documents are compared, as this
+// also moves a picture that stands where none may be
+const unloaded = new Set<{ onerror?: () => void }>();
+window.Image = class {
+  onerror?: () => void;
+  constructor() {
+    unloaded.add(this);
+  }
+} as unknown as typeof Image;
+const pictures = async () => {
+  for (const it of unloaded) it.onerror?.();
+  unloaded.clear();
+  for (let i = 0; i < 2; i++) await frame();
+};
+
+/** the page of a reader */
+const Reader = ({ markdown, now }: Sample) => (
+  <ThemeStoreProvider themeMode='light'>
+    <StoreContext.Provider value={{ kbDetail }}>
+      <Doc
+        node={{
+          id: 'n',
+          type: 2,
+          content: now,
+          meta: { content_type: markdown ? 'md' : 'html' },
+        }}
+      />
+    </StoreContext.Provider>
+  </ThemeStoreProvider>
+);
+
 let editing: UseTiptapReturn['editor'];
-const Editing = ({ html }: { html: string }) => {
+/** the editor of the console (admin/src/pages/document/editor/edit/Wrap.tsx) */
+const Editing = ({ markdown, now }: Sample) => {
   const { editor } = useTiptap({
-    editable: true,
-    content: html,
+    ...editPage(markdown),
+    content: now,
     immediatelyRender: true,
   });
   useEffect(() => {
@@ -142,28 +194,84 @@ const Editing = ({ html }: { html: string }) => {
   return editor && <EditorView editor={editor} />;
 };
 
+/**
+ * Opens a document and lists what it shows besides text; null when it cannot
+ * be shown. differs: what the check compares is not what the page has now.
+ */
+const open = async (sample: Sample, reader: boolean) => {
+  await ready;
+  const place = new Place();
+  const text = await place.show(
+    reader ? <Reader {...sample} /> : <Editing {...sample} />,
+  );
+  let differs = '';
+  let saved = true;
+  if (text) {
+    const opened: Editor = (text as any).editor;
+    const { now: content, markdown } = sample;
+    const now = settled(opened.getJSON());
+    let checked = '';
+    try {
+      const page = reader ? readerPage : editPage;
+      const body = { content, markdown };
+      checked = settled(
+        withWidthsOf(opened, openedIn(editor!, page, body, Infinity)).getJSON(),
+      );
+    } catch (error) {
+      checked = String(error);
+    }
+    if (checked !== now) differs = `${now}\nfor the check: ${checked}`;
+    try {
+      opened.getHTML();
+    } catch {
+      saved = false;
+    }
+  }
+  const close = () => {
+    const shown = text && listed(text);
+    place.remove();
+    return { shown, differs, saved };
+  };
+  return close;
+};
+
+/** several at a time: most of the time they only wait */
+const AT_A_TIME = 10;
+const showAll = async (samples: Sample[], reader: boolean) => {
+  const out: { shown: string[] | null; differs: string; saved: boolean }[] = [];
+  for (let i = 0; i < samples.length; i += AT_A_TIME) {
+    const opened = await Promise.all(
+      samples.slice(i, i + AT_A_TIME).map(it => open(it, reader)),
+    );
+    await pictures();
+    out.push(...opened.map(close => close()));
+  }
+  return out;
+};
+
 Object.assign(window, {
   check: async (samples: Sample[]) => {
     await ready;
     return samples.map(check);
   },
-  read: async (samples: Sample[]) => {
-    const shown: (string[] | null)[] = [];
-    for (const [i, it] of samples.entries()) shown.push(await read(it, i));
-    return shown;
-  },
+  /** the page of a reader */
+  read: (samples: Sample[]) => showAll(samples, true),
+  /** the page to edit in the console */
+  edit: (samples: Sample[]) => showAll(samples, false),
   /** what the links of a document are given on the page of a reader and in the editor */
   links: async (html: string) => {
+    await ready;
+    const sample = { markdown: false, before: '', now: html };
     const seen = () =>
       [...document.querySelectorAll('.ProseMirror .link-wrapper')].map(it => ({
         rel: it.querySelector('a[href]')?.getAttribute('rel'),
         html: it.outerHTML,
       }));
-    await read({ markdown: false, before: '', now: html }, 0);
+    const page = new Place();
+    const text = (await page.show(<Reader {...sample} />))?.textContent;
     const reader = seen();
-    const text = document.querySelector('.ProseMirror')?.textContent;
-    root.render(<Editing html={html} />);
-    for (let i = 0; i < 10; i++) await frame();
+    page.remove();
+    await new Place().show(<Editing {...sample} />);
     const opened: unknown[] = [];
     window.open = (...args) => {
       opened.push(args);

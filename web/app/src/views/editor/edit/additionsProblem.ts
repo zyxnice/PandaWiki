@@ -36,9 +36,9 @@ export function additionsProblem(
       return {
         refused:
           `投稿暂不支持新增或修改${drawn}，请在正文里用文字说明。${where}` +
-          // 两个美元金额之间的文字也会显示成公式
-          (markdown && drawn === '公式'
-            ? '。如果 $ 只是普通文字，请写成 \\$'
+          // 两个美元金额、变量之间的文字也会显示成公式
+          (drawn === '公式'
+            ? `。如果 $ 只是普通文字，请${markdown ? '写成 \\$' : '把它设为行内代码'}`
             : ''),
       };
     return {

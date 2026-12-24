@@ -1271,60 +1271,110 @@ index 1b2294e55560d189a878bc57142fb39a52b0dded..b5413718ee82a691b4f6804e2fb28ed4
        var _this = this;
        return function (_ref2) {
 diff --git a/dist/extension/node/TableOfContents/index.js b/dist/extension/node/TableOfContents/index.js
-index 5fe870faad4ef02227c42cdeba11a93a45a4ca61..b0b4244ae62ecba60a330faba3000a71e66aa568 100644
+index 5fe870faad4ef02227c42cdeba11a93a45a4ca61..147fe9f5ace3e6596765f7a321cb1dbf24c170b0 100644
 --- a/dist/extension/node/TableOfContents/index.js
 +++ b/dist/extension/node/TableOfContents/index.js
-@@ -275,7 +275,6 @@ export var TableOfContentsExtension = Extension.create({
+@@ -147,6 +147,41 @@ var setTocData = function setTocData(options) {
+     onUpdate(anchors, isInitialCreation);
+   }
+ };
++/**
++ * PandaWiki 补丁：由 onCreate 里的代码单独成函数，投稿检查也用它，得到和页面打开后一样的内容。
++ * 按当前内容给还没有 id 的标题生成 id。某个标题所在的块不合结构时跳过这个标题，不让未捕获的
++ * 错误打断后面的目录更新
++ */
++export function assignHeadingIds(editor, options) {
++  var anchorTypes = (options === null || options === void 0 ? void 0 : options.anchorTypes) || ['heading'];
++  var getId = (options === null || options === void 0 ? void 0 : options.getId) || function () {
++    return uuidv4();
++  };
++  var existingIds = new Set();
++  var tr = editor.state.tr;
++  editor.state.doc.descendants(function (node, pos) {
++    var nodeId = node.attrs.id;
++    if (!anchorTypes.includes(node.type.name) || node.textContent.length === 0) {
++      return;
++    }
++    if (nodeId === null || nodeId === undefined || existingIds.has(nodeId)) {
++      try {
++        tr.setNodeMarkup(pos, undefined, _objectSpread(_objectSpread({}, node.attrs), {}, {
++          id: getId(node.textContent)
++        }));
++      } catch (e) {
++        console.warn('[TableOfContents] heading id skipped', e);
++      }
++    }
++    existingIds.add(nodeId);
++  });
++  // 文档不合结构时，提交时别的插件（如末尾补空段落）也可能抛错：同样不打断目录初始化
++  try {
++    editor.view.dispatch(tr);
++  } catch (e) {
++    console.warn('[TableOfContents] heading ids not applied', e);
++  }
++}
+ export var TableOfContentsExtension = Extension.create({
+   name: 'tableOfContents',
+   addStorage: function addStorage() {
+@@ -275,35 +310,15 @@ export var TableOfContentsExtension = Extension.create({
    },
    onCreate: function onCreate() {
      var _this3 = this;
 -    var tr = this.editor.state.tr;
-     var existingIds = [];
+-    var existingIds = [];
      if (this.options.scrollParent && typeof this.options.scrollParent !== 'function') {
        console.warn("[Tiptap Table of Contents Deprecation Notice]: The 'scrollParent' option must now be provided as a callback function that returns the 'scrollParent' element. The ability to pass this option directly will be deprecated in future releases.");
-@@ -283,6 +282,10 @@ export var TableOfContentsExtension = Extension.create({
+     }
  
      // 异步处理初始 ID 分配，避免与初始输入竞争
      requestAnimationFrame(function () {
-+      // PandaWiki 补丁：编辑器可能已销毁，内容也可能已被替换；按当前内容生成事务。某个标题所在的
-+      // 块不合结构时跳过这个标题，不让未捕获的错误打断后面的目录更新
-+      if (_this3.editor.isDestroyed) return;
-+      var tr = _this3.editor.state.tr;
-       _this3.editor.state.doc.descendants(function (node, pos) {
-         var _this3$options$anchor;
-         var nodeId = node.attrs.id;
-@@ -297,13 +300,22 @@ export var TableOfContentsExtension = Extension.create({
-           } else {
-             id = uuidv4();
-           }
+-      _this3.editor.state.doc.descendants(function (node, pos) {
+-        var _this3$options$anchor;
+-        var nodeId = node.attrs.id;
+-        var isValidType = (_this3$options$anchor = _this3.options.anchorTypes) === null || _this3$options$anchor === void 0 ? void 0 : _this3$options$anchor.includes(node.type.name);
+-        if (!isValidType || node.textContent.length === 0) {
+-          return;
+-        }
+-        if (nodeId === null || nodeId === undefined || existingIds.includes(nodeId)) {
+-          var id = '';
+-          if (_this3.options.getId) {
+-            id = _this3.options.getId(node.textContent);
+-          } else {
+-            id = uuidv4();
+-          }
 -          tr.setNodeMarkup(pos, undefined, _objectSpread(_objectSpread({}, node.attrs), {}, {
 -            id: id
 -          }));
-+          try {
-+            tr.setNodeMarkup(pos, undefined, _objectSpread(_objectSpread({}, node.attrs), {}, {
-+              id: id
-+            }));
-+          } catch (e) {
-+            console.warn('[TableOfContents] heading id skipped', e);
-+          }
-         }
-         existingIds.push(nodeId);
-       });
+-        }
+-        existingIds.push(nodeId);
+-      });
 -      _this3.editor.view.dispatch(tr);
-+      // 文档不合结构时，提交时别的插件（如末尾补空段落）也可能抛错：同样不打断目录初始化
-+      try {
-+        _this3.editor.view.dispatch(tr);
-+      } catch (e) {
-+        console.warn('[TableOfContents] heading ids not applied', e);
-+      }
++      // PandaWiki 补丁：编辑器可能已销毁，内容也可能已被替换
++      if (_this3.editor.isDestroyed) return;
++      assignHeadingIds(_this3.editor, _this3.options);
  
        // 延迟初始化 TOC 数据
        setTimeout(function () {
 diff --git a/dist/extension/node/TableOfContents/plugin.js b/dist/extension/node/TableOfContents/plugin.js
-index 98d94b92b6f7ec248507bf1c0fd48c4a9df0fcd7..8ab2a3f89ce6a5edae825ceee48ba84aff5c62f4 100644
+index 98d94b92b6f7ec248507bf1c0fd48c4a9df0fcd7..27a77b1fe1aab39328ac9ca6be72a70ee026a32e 100644
 --- a/dist/extension/node/TableOfContents/plugin.js
 +++ b/dist/extension/node/TableOfContents/plugin.js
-@@ -44,10 +44,15 @@ export var TableOfContentsPlugin = function TableOfContentsPlugin(_ref) {
+@@ -31,25 +31,30 @@ export var TableOfContentsPlugin = function TableOfContentsPlugin(_ref) {
+       if (transactions.some(function (transaction) {
+         return transaction.docChanged;
+       }) && !oldState.doc.eq(newState.doc)) {
+-        var existingIds = [];
++        var existingIds = new Set();
+         newState.doc.descendants(function (node, pos) {
+           var nodeId = node.attrs.id;
+           if (!anchorTypes.includes(node.type.name) || node.textContent.length === 0) {
+             return;
+           }
+-          if (nodeId === null || nodeId === undefined || existingIds.includes(nodeId)) {
++          if (nodeId === null || nodeId === undefined || existingIds.has(nodeId)) {
+             var id = '';
+             if (getId) {
+               id = getId(node.textContent);
              } else {
                id = uuidv4();
              }
@@ -1342,8 +1392,11 @@ index 98d94b92b6f7ec248507bf1c0fd48c4a9df0fcd7..8ab2a3f89ce6a5edae825ceee48ba84a
 +              console.warn('[TableOfContents] heading id skipped', e);
 +            }
            }
-           existingIds.push(nodeId);
+-          existingIds.push(nodeId);
++          existingIds.add(nodeId);
          });
+       }
+       return modified ? tr : null;
 diff --git a/dist/extension/node/Video.js b/dist/extension/node/Video.js
 index 9fbbf35bc3c507207f518a650325d1fcb2cce477..51d27aedbee6595e8f3d952385d2ee535f5e4c34 100644
 --- a/dist/extension/node/Video.js
@@ -1390,6 +1443,34 @@ index da629e239ec649a97f6b3e38668457759d7dd278..9f8806a072d7299d0922f9c375840618
      onError: onError,
      baseUrl: baseUrl,
      onUpload: handleUpload,
+diff --git a/dist/util/autoChange.d.ts b/dist/util/autoChange.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca634adad4d1a7198ac13622e0f901f80bc6ad49
+--- /dev/null
++++ b/dist/util/autoChange.d.ts
+@@ -0,0 +1,9 @@
++import type { Editor } from '@tiptap/core';
++export { migrateMathStrings } from '@tiptap/extension-mathematics';
++export { DOMSerializer } from '@tiptap/pm/model';
++export { EditorState } from '@tiptap/pm/state';
++export { Transform } from '@tiptap/pm/transform';
++export declare function assignHeadingIds(editor: Editor, options?: {
++    anchorTypes?: string[];
++    getId?: (textContent: string) => string;
++}): void;
+diff --git a/dist/util/autoChange.js b/dist/util/autoChange.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..13e12dc1a0fe74cc10ef92f02fe9bbcb4498a372
+--- /dev/null
++++ b/dist/util/autoChange.js
+@@ -0,0 +1,7 @@
++// PandaWiki 补丁：编辑器创建后会自动改写正文的两个函数（页面分别在下一帧和 100 毫秒后执行），
++// 以及投稿检查不创建视图而得到同样内容所需的类
++export { migrateMathStrings } from '@tiptap/extension-mathematics';
++export { DOMSerializer } from '@tiptap/pm/model';
++export { EditorState } from '@tiptap/pm/state';
++export { Transform } from '@tiptap/pm/transform';
++export { assignHeadingIds } from "../extension/node/TableOfContents";
 diff --git a/dist/util/safeUrl.d.ts b/dist/util/safeUrl.d.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..15220c736b02ac7871ae50bfe2c00c39e6d52bdc

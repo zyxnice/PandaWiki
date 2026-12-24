@@ -65,10 +65,15 @@ export const ADDED_HTML = {
   'style unknown attribute':
     '<p data-other="1px;position:fixed;inset:0;z-index:99999">x</p>',
   'unfinished download link': '<a download="t.zip">t.zip</a>',
+  'formula in text':
+    '<p>$\\smash{\\rlap{\\kern-30em\\raisebox{-15em}{\\color{white}\\rule{100em}{30em}}}}$</p>',
+  'formula in a table': '<table><tr><td>a $x$ b</td></tr></table>',
+  'formula in a heading': '<h1>$x$</h1><p><b>a $x$</b>$y$</p>',
+  'formula next to code': '<p><code>$x$</code> $x$</p>',
+  'upload in progress': '<div data-type="upload-progress">文字</div>',
   'unfinished image': '<img width="760">',
   'unfinished empty image': '<img src=" ">',
   'unfinished audio': '<audio controls="true"></audio>',
-  'unfinished drawing': '<figure data-type="excalidraw"></figure>',
   'unfinished attachment':
     '<span data-tag="attachment" data-url="" data-title="t.png" data-size="1" data-type="icon"></span>',
   'unfinished block attachment':
@@ -76,6 +81,12 @@ export const ADDED_HTML = {
   'unfinished image, no attributes': '<img>',
   'unfinished video': '<video controls="true" width="760"></video>',
 };
+
+/** what the editor of the console knows, but cannot save */
+export const DRAWINGS = [
+  '<figure data-type="excalidraw"><p>文字</p></figure>',
+  '<figure data-type="excalidraw"></figure>',
+];
 
 /** name -> what a Markdown document gets */
 export const ADDED_MD = {
@@ -137,6 +148,7 @@ export const ADDED_MD = {
     'a\n   10. b\n        ```\n        <img src="https://img.example.com/a.png">\n\n        ```',
   'fence of a formula':
     'a\n~~~$$\n<img src="https://img.example.com/a.png">\n~~~',
+  'formula in a tag': '<b>$x$</b>\n\n| $y$ `$x$` |\n|---|',
   'fences turned over':
     '1. a\n\n        ```\n        x\n        ```\n\n   ```\n   <img src="https://img.example.com/a.png">\n   ```',
   'file in a code block': '```\n/static-file/kb/other.pdf\n```\n',
@@ -501,6 +513,28 @@ export const CHANGED = [
   ],
   ['md exclamation', true, '', '注意![^1]\n', true],
   ['md dollars in text', true, '', '价格 \\$5 到 \\$10，`$a$` 是变量\n', true],
+  [
+    'md dollars in code',
+    true,
+    '',
+    '写 `$HOME:$PATH`、`$a$`\n\n| `$x$` |\n|---|\n| **`$y$`** |\n\n```\n$x$\n```\n',
+    true,
+  ],
+  [
+    'html dollars in code',
+    false,
+    '',
+    '<p>写 <code>$HOME:$PATH</code>、<b><code>$a$</code></b></p><pre><code>$x$</code></pre><p>价格 $5 到 $10</p>',
+    true,
+  ],
+  [
+    'html formula in text kept',
+    false,
+    '<p>a $x^2$</p>',
+    '<ul><li><p>改 $x^2$</p></li></ul><p><span data-type="inline-math" data-latex="x^2"></span></p>',
+    true,
+  ],
+  ['html formula in text', false, '<p>x^2</p>', '<p>$x^2$</p>', false],
   ['formula', true, '', '行内 $x^2$ 公式', false],
   ['formula block', true, '', '- a\n\n$$\nx\n$$', false],
   [
@@ -631,6 +665,8 @@ export const CODES = [
   '<p style="position: fixed">',
   '![x](https://a.example/x.png)',
   ':::youtube {} :::',
+  '$HOME:$PATH',
+  '$x$',
 ];
 export const CODE_FORMS = [
   ':::alert\n用 `@@`\n:::',
@@ -744,6 +780,7 @@ const WORDS = [
   ...['-->', '<b>', '</b>', '<div>', '</div>', '<div\n\n', '</p\n\n', '<br>'],
   ...['[可选]', '[a]: x "\n\n', '[x](https://a.example/b)', '```', '~~~'],
   ...['https://a.example/', ':smile:', '<span data-tooltip="t">x</span>'],
+  ...['$x$', '`$y$`', '$HOME:$PATH', '<b>$z$</b>', '😀', '---\n\n## '],
 ];
 const TAG_PARTS = [
   ...['<img ', '<b ', '<p ', '<a ', 'title=', 'alt="', '"', "'", '>', '/>'],
@@ -804,6 +841,12 @@ const HTML_TAGS =
   'p div span b mark a a ul li table tr td th h1 blockquote pre code details summary figure img img iframe iframe video audio source object embed svg image math noscript template picture label section'.split(
     ' ',
   );
+// what the editor makes something else of once the page is open
+const HTML_TEXTS = [
+  ...['x', 'x', '$x$', 'a $y$ $y$ b', '$HOME:$PATH', '$5 $z$ $6', '😀 a '],
+  ...['https://a.example/ ', '<hr><h2>a: $x$</h2>', '<h1 id="i">$x$</h1>'],
+  ...['<code>$x$</code>', '<b>$</b>x$', '<ul><li>$x$</li></ul>'],
+];
 const HTML_ATTRS = [
   'src="https://new.example/x.png"',
   'src="https://new.example/f"',
@@ -819,6 +862,9 @@ const HTML_ATTRS = [
   'data-type="block"',
   'type="block"',
   'data-type="excalidraw"',
+  'data-type="upload-progress"',
+  'data-type="flip-grid"',
+  'data-type="flip-grid-column" data-width="10"',
   'data-type="inline-math"',
   'data-type="block-math"',
   'data-latex="x^2"',
@@ -930,7 +976,7 @@ export function randomSamples(count, seed) {
     Array.from({ length: 1 + rand(3) }, () => {
       const tag = pick(HTML_TAGS);
       const attrs = Array.from({ length: rand(4) }, () => pick(HTML_ATTRS));
-      return `<${[tag, ...attrs].join(' ')}>${depth < 3 && rand(3) ? html(depth + 1) : 'x'}</${tag}>`;
+      return `<${[tag, ...attrs].join(' ')}>${depth < 3 && rand(3) ? html(depth + 1) : pick(HTML_TEXTS)}</${tag}>`;
     }).join('');
   const kinds = [
     nested,

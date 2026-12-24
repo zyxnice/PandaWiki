@@ -3381,6 +3381,48 @@
    "reopenedMarkdown": "- $$\n  x^2\n  $$\n\n",
    "uncaught": []
   },
+  "code-dollars": {
+   "doc": "doc(paragraph{\"indent\":0}(\"写 \" \"$HOME:$PATH\"[code] \"、\" \"$x$\"[bold,code]) table{\"indent\":0}(tableRow(tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"$x$\"[code]))) tableRow(tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"a\")))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "写 $HOME:$PATH、$x$\n\n$x$\n\n\n\n\na\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 1,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "写 `$HOME:$PATH`、`**$x$**`\n\n\n| `$x$` |\n| ----- |\n| a     |\n\n\n",
+   "reopened": "doc(paragraph{\"indent\":0}(\"写 \" \"$HOME:$PATH\"[code] \"、\" \"**$x$**\"[code]) table{\"indent\":0}(tableRow(tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"$x$\"[code]))) tableRow(tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"a\")))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "写 `$HOME:$PATH`、`**$x$**`\n\n\n| `$x$` |\n| ----- |\n| a     |\n\n\n",
+   "uncaught": []
+  },
+  "text-dollars": {
+   "doc": "doc(paragraph{\"indent\":0}(\"价格 \" inlineMath{\"indent\":0,\"latex\":\"x\"} \"，\" \"$y$\"[code] \" 和 \" inlineMath{\"indent\":0,\"latex\":\"z\"}))",
+   "valid": true,
+   "shown": {
+    "text": "价格 x，$y$ 和 z\n",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "价格 $x$，`$y$` 和 $z$",
+   "reopened": "doc(paragraph{\"indent\":0}(\"价格 \" inlineMath{\"indent\":0,\"latex\":\"x\"} \"，\" \"$y$\"[code] \" 和 \" inlineMath{\"indent\":0,\"latex\":\"z\"}))",
+   "reopenedMarkdown": "价格 $x$，`$y$` 和 $z$",
+   "uncaught": []
+  },
   "bullet-alert-2": {
    "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(alert{\"indent\":0,\"variant\":\"info\",\"type\":\"icon\"}(paragraph{\"indent\":0}(\"提示内容\")))) paragraph{\"indent\":0})",
    "valid": true,
@@ -3822,6 +3864,27 @@
    "markdown": "[块链接](https://a.test/block)\n\n",
    "reopened": "doc(paragraph{\"indent\":0}(inlineLink{\"href\":\"https://a.test/block\",\"target\":\"_blank\",\"title\":\"块链接\",\"type\":\"icon\"}(\"块链接\")))",
    "reopenedMarkdown": "[块链接](https://a.test/block)",
+   "uncaught": []
+  },
+  "code-dollars": {
+   "doc": "doc(paragraph{\"indent\":0}(\"写 \" \"$HOME:$PATH\"[code] \"、\" \"$x$\"[bold,code]) codeBlock{\"indent\":0}(\"$x$\") paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "写 $HOME:$PATH、$x$\n\n代码块\nAuto\n​\n复制\n$x$\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 1,
+     "a": 0
+    }
+   },
+   "markdown": "写 `$HOME:$PATH`、`**$x$**`\n\n```\n$x$\n```\n\n",
+   "reopened": "doc(paragraph{\"indent\":0}(\"写 \" \"$HOME:$PATH\"[code] \"、\" \"**$x$**\"[code]) codeBlock{\"indent\":0}(\"$x$\") paragraph{\"indent\":0})",
+   "reopenedMarkdown": "写 `$HOME:$PATH`、`**$x$**`\n\n```\n$x$\n```\n\n",
    "uncaught": []
   },
   "nested-empty-first": {

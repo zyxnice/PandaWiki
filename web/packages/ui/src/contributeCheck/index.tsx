@@ -1,15 +1,22 @@
 /**
  * 投稿新增了什么。前台提交前和后台审核共用。
  *
- * 只有真实编辑器知道一篇正文会显示成什么，所以这里不猜：用和读者页相同的编辑器扩展
- * 把投稿内容和原文各解析成文档，再逐个节点比对。默认拒绝：下面两张表以外的节点
- * （图片、音视频、附件、内嵌页面、流程图、公式、以后新增的类型）和属性，必须原文里已有
- * 一模一样的。
+ * 只有真实编辑器知道一篇正文会显示成什么，所以这里不猜：用读者页和后台编辑页的编辑器
+ * 参数，把投稿内容和原文各解析成文档，按页面打开后的样子自动改写完，再逐个节点比对；
+ * 两个页面都没有新增才算没有。默认拒绝：下面两张表以外的节点（图片、音视频、附件、内嵌
+ * 页面、流程图、公式、以后新增的类型）和属性，必须原文里已有一模一样的。
  *
  * 解析时不创建编辑器视图（element: null），HTML 由 DOMParser 读成没有窗口的文档，
  * 所以不加载任何地址，也不执行任何内容。
  */
 import { getExtensions, type UseTiptapReturn } from '@ctzhian/tiptap';
+import {
+  assignHeadingIds,
+  DOMSerializer,
+  EditorState,
+  migrateMathStrings,
+  Transform,
+} from '@ctzhian/tiptap/dist/util/autoChange';
 import { isSafeLinkUrl } from '@ctzhian/tiptap/dist/util/safeUrl';
 
 type Editor = NonNullable<UseTiptapReturn['editor']>;
@@ -143,12 +150,49 @@ const asAddress = (value: unknown) => String(value).replace(/[\t\n\r]/g, '');
 
 const CHUNK = 8192;
 
-/** 每次用新的编辑器实例解析，结果只由正文决定 */
-function parse(
+const isValid = (doc: Editor['state']['doc']) => {
+  try {
+    doc.check();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const hasTable = (node: Editor['state']['doc']) => {
+  let found = node.type.name === 'table';
+  node.descendants(it => !(found ||= it.type.name === 'table'));
+  return found;
+};
+
+type Page = typeof readerPage | typeof editPage;
+
+/** 读者页怎样创建编辑器；页面本身也用它，两边才不会不一样 */
+export const readerPage = (markdown: boolean) => ({
+  editable: false,
+  contentType: contentType(markdown),
+});
+
+/** 后台编辑页怎样创建编辑器；页面本身也用它 */
+export const editPage = (markdown: boolean) => ({
+  editable: !markdown, // Markdown 在旁边的源码框里改，这里只是预览
+  contentType: contentType(markdown),
+  exclude: ['invisibleCharacters', 'youtube', 'mention'] as (
+    | 'invisibleCharacters'
+    | 'youtube'
+    | 'mention'
+  )[],
+});
+
+/** 两种文档的列表项结构不同 */
+const contentType = (markdown: boolean) => (markdown ? 'markdown' : 'html');
+
+/** 正文在一个页面里打开后的内容。每次用新的编辑器实例解析，结果只由正文决定 */
+export function openedIn(
   anyEditor: Editor,
+  page: Page,
   { content, markdown }: ContributeBody,
   deadline: number,
-  exclude: 'youtube'[] = [],
 ) {
   const NewEditor = anyEditor.constructor as new (options: object) => Editor;
   const inTime = (left = 0) => {
@@ -168,50 +212,127 @@ function parse(
     page.close();
   };
   if (!markdown) tryHTML(content);
+  const { editable, ...options } = page(markdown);
   const editor = new NewEditor({
     element: null,
-    editable: false,
-    extensions: getExtensions({
-      editable: false,
-      contentType: markdown ? 'markdown' : 'html', // 两种文档的列表项结构不同
-      exclude,
-    }),
+    editable,
+    extensions: getExtensions({ editable, ...options }),
     content: markdown ? '' : content,
     // 不认任何标签，只借每读一个都会问一遍的机会，让很慢的正文停下来
     parseOptions: { ruleFromNode: () => inTime() },
   });
-  if (!markdown) return { editor, doc: editor.getJSON() as DocNode };
+  let { doc } = editor.state;
+  if (markdown) {
+    // 自己转成文档：编辑器遇到转不了的内容会悄悄显示成空白
+    const manager = (editor as any).markdown;
+    // 同样只为了能停下来
+    manager.instance.use({
+      extensions: ['block', 'inline'].map(level => ({
+        name: `deadline-${level}`,
+        level,
+        tokenizer: () => inTime(),
+      })),
+    });
+    // 正文里的每个 HTML 标签都要单独转换，也很慢
+    const convert = manager.parseHTMLToken;
+    manager.parseHTMLToken = (token: { text?: string; raw?: string }) => {
+      inTime();
+      tryHTML(token.text || token.raw || '');
+      return convert.call(manager, token);
+    };
+    doc = editor.schema.nodeFromJSON(manager.parse(content));
+  }
+  // 扩展在内容变化时要做的（更新目录等）都要有视图
+  editor.removeAllListeners();
+  // 不会改内容的插件不用，代码高亮等很慢
+  const plugins = editor.extensionManager.plugins.filter(
+    ({ spec }) => spec.appendTransaction || spec.filterTransaction,
+  );
+  editor.view.updateState(
+    EditorState.create({ doc: withHeadingIds(doc), plugins }),
+  );
+  autoChange(editor, page, inTime);
+  return editor;
+}
 
-  // 自己转成文档：编辑器遇到转不了的内容会悄悄显示成空白
-  const manager = (editor as any).markdown;
-  // 同样只为了能停下来
-  manager.instance.use({
-    extensions: ['block', 'inline'].map(level => ({
-      name: `deadline-${level}`,
-      level,
-      tokenizer: () => inTime(),
-    })),
-  });
-  // 正文里的每个 HTML 标签都要单独转换，也很慢
-  const convert = manager.parseHTMLToken;
-  manager.parseHTMLToken = (token: { text?: string; raw?: string }) => {
-    inTime();
-    tryHTML(token.text || token.raw || '');
-    return convert.call(manager, token);
+/**
+ * 页面给每个没有 id 的标题逐个生成 id，几千个标题要十几秒。id 不影响比对，标题很多时先把后面
+ * 的填好，只留前面的给页面的函数去做
+ */
+function withHeadingIds(doc: Editor['state']['doc']) {
+  const json: DocNode = doc.toJSON();
+  const seen = new Set<unknown>();
+  let count = 0;
+  const visit = ({ type, attrs, content }: DocNode) => {
+    if (type === 'heading' && attrs && ++count > 50) {
+      if (!attrs.id || seen.has(attrs.id)) attrs.id = `heading-${count}`;
+      seen.add(attrs.id);
+    }
+    content?.forEach(visit);
   };
-  const doc = editor.schema.nodeFromJSON(manager.parse(content)).toJSON();
-  return { editor, doc: doc as DocNode };
+  visit(json);
+  return count > 50 ? doc.type.schema.nodeFromJSON(json) : doc;
+}
+
+type Step = Parameters<Transform['step']>[0] & { from?: number };
+
+/**
+ * 编辑器创建后不等用户操作就会改写正文，读者看到的、后台保存的是改写后的内容。这里不另写
+ * 规则：用页面自己的函数和插件（appendTransaction：文字表情转成节点、修正表格、末尾补空段落、
+ * 开头的分隔线加二级标题转成 yaml）做一遍。不用做的只有节点视图里的两处，它们不加内容：
+ * 图片没有宽度时填上原图的（单独一张时外面补一个段落），分栏宽度之和不对时重新分配（分栏里的
+ * 表格随之修正：去掉没有单元格的，补上缺的空单元格）。
+ */
+function autoChange(editor: Editor, page: Page, inTime: () => void) {
+  // 改写的地方很多时会很慢：每改一处看一次时间。改过的每个版本都会留着，改完以后插件还要算
+  // 改动的范围，用时是处数的平方，中途停不下来，所以处数和版本的大小也有上限。都是同步执行，
+  // 不影响页面上别的编辑器
+  const { step } = Transform.prototype;
+  let used = 0;
+  Transform.prototype.step = function (it: Step) {
+    inTime();
+    const at = this.doc.resolve(it.from ?? 0);
+    used += 5000;
+    for (let i = 0; i <= at.depth; i++) used += at.node(i).childCount;
+    if (used > 100_000_000) throw new Error('timeout');
+    return step.call(this, it);
+  };
+  try {
+    if (page === readerPage) {
+      // 读者页会把同一份内容再设置一次，出错时保留原来的
+      const { doc, tr } = editor.state;
+      if (isValid(doc)) {
+        // 内容不变，只是表格要换成新的节点，修正表格的插件才会去看；用 setContent 会逐个
+        // 试着放进去，十几万段要几十秒
+        const nodes = doc.children.map(it =>
+          hasTable(it) ? editor.schema.nodeFromJSON(it.toJSON()) : it,
+        );
+        editor.view.dispatch(tr.replaceWith(0, doc.content.size, nodes));
+      } else {
+        // 不合结构的地方在这时改正，比如给单独的文字、图片外面补段落。中途停不下来
+        if (doc.childCount > 120_000) throw new Error('timeout');
+        try {
+          editor.commands.setContent(doc.toJSON());
+        } catch {
+          inTime();
+        }
+      }
+    }
+    assignHeadingIds(editor);
+    inTime();
+    migrateMathStrings(editor);
+  } finally {
+    Transform.prototype.step = step;
+  }
 }
 
 /** 正文里要在原文里找得到的内容：标识 -> 说明 */
-function collect(anyEditor: Editor, body: ContributeBody, deadline: number) {
-  const { editor, doc } = parse(anyEditor, body, deadline);
+function collect(editor: Editor, body: ContributeBody) {
   const found = new Map<string, ContributeAddition>();
   const links = new Set<string>();
   // 站内文件的可见范围按正文里写到的文件名计算，写在链接、文字或代码里都算
   const texts = [body.content, decodeEntities(body.content)];
   let near = '';
-  let youtube = false;
   const add = (kind: string, id: unknown[], content: unknown) => {
     const key = JSON.stringify([kind, ...id]);
     if (!found.has(key))
@@ -241,7 +362,6 @@ function collect(anyEditor: Editor, body: ContributeBody, deadline: number) {
     texts.push(text, ...Object.values(attrs).map(asAddress));
     if (attrs.href) links.add(asAddress(attrs.href));
     near = text.trim().slice(-20) || near;
-    youtube ||= type === 'youtube';
     const values = fixed(attrs, editor.schema.nodes[type]);
     if (type === 'emoji' && pictures.has(attrs.name)) {
       add(KINDS.emoji, [type, attrs.name], `:${attrs.name}:`);
@@ -259,9 +379,7 @@ function collect(anyEditor: Editor, body: ContributeBody, deadline: number) {
     );
     content?.forEach(visit);
   };
-  visit(doc);
-  // 后台的编辑页不认 :::youtube，那一段在那里按普通正文显示
-  if (youtube) visit(parse(anyEditor, body, deadline, ['youtube']).doc);
+  visit(editor.getJSON() as DocNode);
   near = '';
   for (const name of fileNames(texts)) add('站内文件', [name], name);
   return { found, links };
@@ -306,17 +424,31 @@ export function contributeAdditions(
   limit = 30_000,
 ): { added: ContributeAddition[]; links: string[] } {
   const deadline = performance.now() + limit;
-  const { found, links } = collect(editor, now, deadline);
-  if (found.size > 0 && before.content) {
-    try {
-      for (const key of collect(editor, before, deadline).found.keys())
-        found.delete(key);
-    } catch (error) {
-      if (/timeout/.test(String(error))) throw error;
-      // 原文本来就显示不出来，当作里面什么都没有
+  const added = new Map<string, ContributeAddition>();
+  const allLinks = new Set<string>();
+  for (const page of [readerPage, editPage]) {
+    const opened = openedIn(editor, page, now, deadline);
+    // 页面显示、后台保存时都要转成 HTML，转不了就打不开、存不了。放进没有窗口的文档，不加载
+    // 任何地址
+    DOMSerializer.fromSchema(opened.schema).serializeFragment(
+      opened.state.doc.content,
+      { document: document.implementation.createHTMLDocument() },
+    );
+    const { found, links } = collect(opened, now);
+    links.forEach(it => allLinks.add(it));
+    if (found.size > 0 && before.content) {
+      try {
+        const original = openedIn(editor, page, before, deadline);
+        for (const key of collect(original, before).found.keys())
+          found.delete(key);
+      } catch (error) {
+        if (/timeout/.test(String(error))) throw error;
+        // 原文本来就显示不出来，当作里面什么都没有
+      }
     }
+    found.forEach((it, key) => added.has(key) || added.set(key, it));
   }
-  return { added: [...found.values()], links: [...links] };
+  return { added: [...added.values()], links: [...allLinks] };
 }
 
 /** 说明一处新增：类型、内容和位置 */

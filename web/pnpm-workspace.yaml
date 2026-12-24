@@ -7,6 +7,7 @@ patchedDependencies:
   '@ctzhian/tiptap@3.0.4': patches/@ctzhian__tiptap@3.0.4.patch
   '@tiptap/markdown@3.14.0': patches/@tiptap__markdown@3.14.0.patch
   '@tiptap/extension-list@3.14.0': patches/@tiptap__extension-list@3.14.0.patch
+  '@tiptap/extension-mathematics@3.14.0': patches/@tiptap__extension-mathematics@3.14.0.patch
 
 # 补丁后的 @ctzhian/tiptap 用 dompurify 清理流程图；版本与它依赖的 mermaid 所用的一致，不另装一份
 packageExtensions:

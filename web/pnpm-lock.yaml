@@ -8,11 +8,14 @@ packageExtensionsChecksum: sha256-mt9R85lzyNrnN8omvZfUB0BxXBqXxnmJQ+fk5RjoeyM=
 
 patchedDependencies:
   '@ctzhian/tiptap@3.0.4':
-    hash: d015950e7c87c57f14f10d994bec89c5865ae21aef09b43fe6f1991ff139f959
+    hash: f79140f38990ebf14eff55fd047f59826273ace6d2ef4f8c986759f7c9814e6d
     path: patches/@ctzhian__tiptap@3.0.4.patch
   '@tiptap/extension-list@3.14.0':
     hash: 98e9bd40bc0997703dc66eed737db32132b1d31973d45f1e9bbdf9299ccb739b
     path: patches/@tiptap__extension-list@3.14.0.patch
+  '@tiptap/extension-mathematics@3.14.0':
+    hash: ff9869755b03282932c9da5af6cf25798ba8461367499c0c2b35343fc2195e22
+    path: patches/@tiptap__extension-mathematics@3.14.0.patch
   '@tiptap/markdown@3.14.0':
     hash: b972a20ab6ad12c9f3cdede10e8872b6171dc1427b4da8ee73e56f363fd8a917
     path: patches/@tiptap__markdown@3.14.0.patch
@@ -23,7 +26,7 @@ importers:
     dependencies:
       '@ctzhian/tiptap':
         specifier: 3.0.4
-        version: 3.0.4(patch_hash=d015950e7c87c57f14f10d994bec89c5865ae21aef09b43fe6f1991ff139f959)(e4c5bad0fda113a434585d85a7035bd4)
+        version: 3.0.4(patch_hash=f79140f38990ebf14eff55fd047f59826273ace6d2ef4f8c986759f7c9814e6d)(e4c5bad0fda113a434585d85a7035bd4)
       '@ctzhian/ui':
         specifier: ^7.1.3
         version: 7.1.3(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react@19.2.3))(@mui/icons-material@7.3.4(@mui/material@7.3.4(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(@types/react@19.2.7)(react@19.2.3))(@mui/material@7.3.4(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(@mui/utils@7.3.3(@types/react@19.2.7)(react@19.2.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -6212,7 +6215,7 @@ snapshots:
       - react-native
       - typescript
 
-  '@ctzhian/tiptap@3.0.4(patch_hash=d015950e7c87c57f14f10d994bec89c5865ae21aef09b43fe6f1991ff139f959)(e4c5bad0fda113a434585d85a7035bd4)':
+  '@ctzhian/tiptap@3.0.4(patch_hash=f79140f38990ebf14eff55fd047f59826273ace6d2ef4f8c986759f7c9814e6d)(e4c5bad0fda113a434585d85a7035bd4)':
     dependencies:
       '@emotion/react': 11.14.0(@types/react@19.2.7)(react@19.2.3)
       '@emotion/styled': 11.14.1(@emotion/react@11.14.0(@types/react@19.2.7)(react@19.2.3))(@types/react@19.2.7)(react@19.2.3)
@@ -6235,7 +6238,7 @@ snapshots:
       '@tiptap/extension-image': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))
       '@tiptap/extension-invisible-characters': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/extension-text-style@3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0)))(@tiptap/pm@3.14.0)
       '@tiptap/extension-list': 3.14.0(patch_hash=98e9bd40bc0997703dc66eed737db32132b1d31973d45f1e9bbdf9299ccb739b)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
-      '@tiptap/extension-mathematics': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(katex@0.16.25)
+      '@tiptap/extension-mathematics': 3.14.0(patch_hash=ff9869755b03282932c9da5af6cf25798ba8461367499c0c2b35343fc2195e22)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(katex@0.16.25)
       '@tiptap/extension-mention': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(@tiptap/suggestion@3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0))
       '@tiptap/extension-subscript': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
       '@tiptap/extension-superscript': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
@@ -7531,7 +7534,7 @@ snapshots:
       '@tiptap/core': 3.14.0(@tiptap/pm@3.14.0)
       '@tiptap/pm': 3.14.0
 
-  '@tiptap/extension-mathematics@3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(katex@0.16.25)':
+  '@tiptap/extension-mathematics@3.14.0(patch_hash=ff9869755b03282932c9da5af6cf25798ba8461367499c0c2b35343fc2195e22)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(katex@0.16.25)':
     dependencies:
       '@tiptap/core': 3.14.0(@tiptap/pm@3.14.0)
       '@tiptap/pm': 3.14.0

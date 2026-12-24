@@ -2,9 +2,11 @@
 // Chromium; CHROME_BIN picks one). COUNT and SEED: more or other random
 // documents for a local run.
 // The check of contributions (@panda-wiki/ui/contributeCheck) against the
-// page readers see (tests/pages/contribute-check.tsx): whatever the page
-// shows that the original does not have must be reported, ordinary writing
-// must not, and the check itself loads nothing.
+// page readers see and the editor of the console (tests/pages/
+// contribute-check.tsx), once they are done changing a document by themselves:
+// what the check compares is what they have then, whatever they show that the
+// original does not have must be reported, ordinary writing must not, and the
+// check itself loads nothing.
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +20,7 @@ import {
   CHANGED,
   CODE_FORMS,
   CODES,
+  DRAWINGS,
   EDITOR_OUTPUT,
   FORMULAS,
   ORIGINAL,
@@ -46,11 +49,11 @@ test(
         alias: { 'next/navigation': stubs, '@cap.js/widget': stubs },
       },
     );
-    const requests = { check: [], read: [] };
-    /** calls check or read of the page, in several browsers when there is much to do */
+    const requests = { check: [], read: [], edit: [] };
+    /** calls check, read or edit of the page, in several browsers when there is much to do */
     const run = async (name, samples) => {
       const size = Math.max(
-        name === 'read' ? 40 : 2000,
+        name === 'check' ? 2000 : 80,
         Math.ceil(samples.length / Math.min(4, os.availableParallelism())),
       );
       const parts = [];
@@ -73,47 +76,75 @@ test(
       return out.flat();
     };
 
-    /** every sample: what its page shows beyond the original is reported */
+    const read = async samples =>
+      (await run('read', samples)).map(it => it.shown);
+
+    /**
+     * every sample: what its page shows beyond the original is reported, for a
+     * reader and for the editor of the console
+     */
     const compare = async samples => {
       const originals = [
-        ...new Map(samples.map(it => [it.before, { ...it, now: it.before }])),
-      ];
-      const [results, shown, before] = await Promise.all([
-        run('check', samples),
-        run('read', samples),
-        run(
-          'read',
-          originals.map(([, it]) => it),
+        ...new Map(
+          samples.map(it => [
+            `${it.markdown} ${it.before}`,
+            { ...it, now: it.before },
+          ]),
         ),
+      ];
+      const opened = async name => {
+        const pages = await run(name, [
+          ...samples,
+          ...originals.map(([, it]) => it),
+        ]);
+        const known = new Map(
+          originals.map(([key], i) => [key, pages[samples.length + i].shown]),
+        );
+        return { name, pages, known };
+      };
+      const [results, ...both] = await Promise.all([
+        run('check', samples),
+        opened('read'),
+        opened('edit'),
       ]);
-      const known = new Map(originals.map(([key], i) => [key, before[i]]));
-      const seen = { showing: 0, reported: 0, unreadable: 0 };
+      const seen = { showing: 0, reported: 0, unreadable: 0, unsaved: 0 };
       for (const [i, sample] of samples.entries()) {
         const { failed, added } = results[i];
-        if (failed) {
-          seen.unreadable++;
-          continue; // cannot be approved
-        }
-        if (added.length > 0) seen.reported++;
-        const extra = (shown[i] ?? []).filter(
-          it => !known.get(sample.before).includes(it.replace(' /wiki/', ' /')),
-        );
-        if (extra.length > 0) seen.showing++;
-        for (const it of extra) {
-          const [, type, path] = it.match(/^(\S+) (.*)$/s);
-          const address = path.replace(/^\/wiki(?=\/static-file)/, '').trim();
-          const reported = added.some(label =>
-            type === 'style'
-              ? /^样式|position:/.test(label)
-              : address.startsWith('https://www.youtube-nocookie.com/')
-                ? label.startsWith('内嵌页面')
-                : label.includes(address.slice(0, 150)),
+        if (failed) seen.unreadable++;
+        else if (added.length > 0) seen.reported++;
+        let showing = false;
+        for (const { name, pages, known } of both) {
+          const { shown, differs, saved } = pages[i];
+          if (!saved) seen.unsaved++;
+          if (failed) continue; // cannot be approved
+          const on = `${name} ${JSON.stringify(sample.now)}`;
+          assert.equal(differs, '', `not what the check compares: ${on}`);
+          assert.ok(saved, `cannot be saved: ${on}`);
+          const before = known.get(`${sample.markdown} ${sample.before}`);
+          const extra = (shown ?? []).filter(
+            it => !before.includes(it.replace(' /wiki/', ' /')),
           );
-          assert.ok(
-            reported,
-            `shows ${it}\nreports ${JSON.stringify(added)}\nfor ${JSON.stringify(sample.now)}`,
-          );
+          showing ||= extra.length > 0;
+          for (const it of extra) {
+            const [, type, path] = it.match(/^(\S+) (.*)$/s);
+            const address = path.replace(/^\/wiki(?=\/static-file)/, '').trim();
+            const reported = added.some(label =>
+              type === 'style'
+                ? /^样式|position:/.test(label)
+                : address.startsWith('https://www.youtube-nocookie.com/')
+                  ? label.startsWith('内嵌页面')
+                  : address
+                    ? label.includes(address.slice(0, 150))
+                    : label.startsWith(type === 'flow' ? '流程图' : '公式') ||
+                      label.includes(type),
+            );
+            assert.ok(
+              reported,
+              `shows ${it}\nreports ${JSON.stringify(added)}\nfor ${on}`,
+            );
+          }
         }
+        if (showing) seen.showing++;
       }
       return seen;
     };
@@ -144,6 +175,36 @@ test(
           kind(`<p>改</p>\n\n${before + body}`, before + body),
         ),
       );
+    });
+
+    await t.test('what cannot be saved is refused', async () => {
+      const bodies = DRAWINGS.flatMap(it => [
+        html(it),
+        html('<p>x</p>' + it),
+        html(it, it),
+      ]);
+      const seen = await compare(bodies);
+      assert.equal(seen.unreadable, bodies.length);
+      assert.equal(seen.unsaved, bodies.length);
+      for (const { failed } of await run('check', bodies))
+        assert.match(failed, /Content hole/);
+    });
+
+    await t.test('dollars in code are not a formula', async () => {
+      const bodies = [
+        html(
+          '<p>写 <code>$HOME:$PATH</code>、<b><code>$x$</code></b></p><table><tr><td><code>$x$</code></td></tr></table>',
+        ),
+        md('写 `$HOME:$PATH`、**`$x$`**\n\n| `$x$` |\n|---|\n'),
+        // in other text they are, as before
+        html('<p>$x$ <code>$y$</code> <b>$z$</b></p>'),
+      ];
+      for (const name of ['read', 'edit'])
+        assert.deepEqual(
+          (await run(name, bodies)).map(it => it.shown),
+          [[], [], ['inlineMath x', 'inlineMath z']],
+        );
+      await nothingNew(bodies.slice(0, 2));
     });
 
     await t.test('names of uploaded files and styles', async () => {
@@ -197,7 +258,10 @@ test(
 
     await t.test('ordinary writing passes', async () => {
       const examples = CODES.flatMap(code =>
-        CODE_FORMS.map(form =>
+        // ($5，写成 `$ is a formula, whatever follows)
+        CODE_FORMS.filter(
+          form => !(code.includes('$') && form.includes('$5')),
+        ).map(form =>
           md(
             form.replaceAll('@@', () => code),
             FORMULAS,
@@ -320,10 +384,7 @@ test(
           'a\n' + video('').replace(' {', '\n{') + 'b',
           'a\n\n  ' + video(''),
         ];
-        for (const shown of await run(
-          'read',
-          videos.map(it => md(it)),
-        ))
+        for (const shown of await read(videos.map(it => md(it))))
           assert.match(shown.join(), /^iframe https:\/\/www\.youtube\S+$/);
         // without an address it is text
         const empty = [
@@ -337,13 +398,10 @@ test(
         ];
         await nothingNew(empty.map(it => md(it)));
         assert.deepEqual(
-          await run(
-            'read',
-            empty.map(it => md(it)),
-          ),
+          await read(empty.map(it => md(it))),
           empty.map(() => []), // (null when the page shows the source)
         );
-        assert.deepEqual(await run('read', [hidden]), [[]]);
+        assert.deepEqual(await read([hidden]), [[]]);
       },
     );
 
@@ -392,6 +450,11 @@ test(
           '<b x=1>'.repeat(100_000),
           '<details>'.repeat(110_000),
         ].map(it => ({ ...md(it), limit: 1000 })),
+        // and so does what it changes once the page is open
+        ...['<p>$a$ </p>', '<h1>$a$</h1>', '<li>$a$ 😀</li>'].map(it => ({
+          ...html(it.repeat(60_000)),
+          limit: 1000,
+        })),
         // nested tags take the browser itself minutes
         ...['<details>', '<ul><li><p>', '<table><tr><td>'].map(it => ({
           ...html('<p>x</p>' + it.repeat(1_000_000 / it.length)),
@@ -445,6 +508,7 @@ test(
       assert.deepEqual(requests.check, []);
       // the same documents do load something once they are shown
       assert.ok(requests.read.length > 100);
+      assert.ok(requests.edit.length > 100);
     });
   },
 );

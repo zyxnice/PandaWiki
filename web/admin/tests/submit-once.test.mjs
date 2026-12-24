@@ -117,6 +117,23 @@ test(
   },
 );
 
+test(
+  'a plain Modal is a dialog as well; a menu and a drawer open again',
+  { skip },
+  async () => {
+    const once = [true, '1'];
+    const twice = [true, '2'];
+    assert.deepEqual((await run()).over, {
+      'modal enter': once,
+      'modal space': once,
+      'drawer enter': twice,
+      'drawer space': twice,
+      'menu enter': twice,
+      'menu space': twice,
+    });
+  },
+);
+
 // The second click still hits the menu while it fades out, when the first
 // save is on its way: it was sent as well once that one was done.
 test(

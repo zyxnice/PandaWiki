@@ -1,6 +1,13 @@
 /** how long after a dialog closed Enter or Space is still taken as meant for it */
 const LEFTOVER_MS = 800;
 
+/**
+ * MUI's Dialog, and a plain Modal used as one ("智能问答" of the front site).
+ * Menus, selects and other popovers and drawers are Modals too, but pressing
+ * the button once more is how they are opened again.
+ */
+const DIALOG = '.MuiModal-root:not(.MuiPopover-root):not(.MuiDrawer-root)';
+
 /** the keys that click a button; a text gets them as what is typed */
 const isClick = (e: KeyboardEvent) => e.key === 'Enter' || e.key === ' ';
 const isText = (el: Element) =>
@@ -30,7 +37,7 @@ export const ignoreEnterAfterDialog = () => {
   const onFocus = (e: FocusEvent) => {
     const to = e.target as Element;
     const from = dialog;
-    dialog = to.closest?.('.MuiDialog-root') ?? null;
+    dialog = to.closest?.(DIALOG) ?? null;
     if (!from || from === dialog) return;
     // a menu opened in a dialog comes after it in the page
     const closed =
@@ -67,7 +74,7 @@ export const ignoreEnterAfterDialog = () => {
     confirming = true;
     returned = null;
     // a click on the page moves the focus there by itself
-    dialog = (e.target as Element).closest?.('.MuiDialog-root') ?? null;
+    dialog = (e.target as Element).closest?.(DIALOG) ?? null;
   };
 
   // before the page itself sees them

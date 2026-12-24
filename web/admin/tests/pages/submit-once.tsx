@@ -23,7 +23,13 @@ import store from '@/store';
 import { setKbC, setKbId, setKbList, setUser } from '@/store/slices/config';
 import { theme } from '@/themes';
 import { Modal, ThemeProvider } from '@ctzhian/ui';
-import { ButtonBase } from '@mui/material';
+import {
+  ButtonBase,
+  Drawer,
+  Menu,
+  MenuItem,
+  Modal as PlainModal,
+} from '@mui/material';
 import { ignoreEnterAfterDialog } from '@panda-wiki/ui/enterAfterDialog';
 import { ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -260,6 +266,38 @@ const Gone = ({ opener }: { opener?: 'item' | 'field' }) => {
         <Modal open onCancel={() => setOpen(false)} onOk={() => setOpen(false)}>
           <input type='text' autoFocus />
         </Modal>
+      )}
+    </>
+  );
+};
+
+/** what else opens over the page and gives the focus back */
+const Over = ({ kind }: { kind: 'modal' | 'drawer' | 'menu' }) => {
+  const [from, setFrom] = useState<HTMLElement | null>(null);
+  const [opened, setOpened] = useState(0);
+  const props = { open: !!from, onClose: () => setFrom(null) };
+  const close = <button onClick={props.onClose}>关闭</button>;
+  return (
+    <>
+      <button
+        onClick={e => {
+          setFrom(e.currentTarget);
+          setOpened(opened + 1);
+        }}
+      >
+        打开
+      </button>
+      <span className='opened'>{opened}</span>
+      {kind === 'modal' ? (
+        <PlainModal {...props}>
+          <div>{close}</div>
+        </PlainModal>
+      ) : kind === 'drawer' ? (
+        <Drawer {...props}>{close}</Drawer>
+      ) : (
+        <Menu {...props} anchorEl={from}>
+          <MenuItem onClick={props.onClose}>关闭</MenuItem>
+        </Menu>
       )}
     </>
   );
@@ -527,7 +565,36 @@ const Import = () => {
     typed: [press(' '), press('Enter')],
   };
   await close();
+  // a window that is no Dialog is one all the same; a menu or a drawer is not
+  const over: Record<string, unknown> = {};
+  for (const kind of ['modal', 'drawer', 'menu'] as const)
+    for (const [name, key] of [
+      ['enter', 'Enter'],
+      ['space', ' '],
+    ]) {
+      close = await draw(<Over kind={kind} />);
+      const opener = button('打开');
+      mouse(opener);
+      await sleep(400);
+      mouse(
+        kind === 'menu'
+          ? document.querySelector<HTMLElement>('[role=menuitem]')!
+          : button('关闭'),
+      );
+      for (let i = 0; i < 100 && document.activeElement !== opener; i++)
+        await sleep(5);
+      const focus = document.activeElement === opener;
+      press(key);
+      await sleep(400);
+      over[`${kind} ${name}`] = [
+        focus,
+        document.querySelector('.opened')!.textContent,
+      ];
+      await close();
+      await sleep(900);
+    }
   stop();
   out.enter = enter;
+  out.over = over;
   return out;
 })();

@@ -15,6 +15,9 @@ type Json = {
 type Win = typeof window & {
   markdownCompat: Promise<unknown>;
   readTime: (markdown: string) => Promise<number>;
+  /** in the first editors on the page, and in ones opened now */
+  firstTime: Promise<number>;
+  timeNow: () => Promise<number>;
 };
 
 const uncaught: string[] = [];
@@ -667,7 +670,30 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   return result;
 };
 
+// how long (ms) reading a document takes, without showing it
+(window as Win).readTime = async markdown => {
+  const { ref, unmount } = await create('', 'markdown');
+  const reader = ref.editor as unknown as {
+    markdown: { parse: (markdown: string) => unknown };
+  };
+  const from = performance.now();
+  reader.markdown.parse(markdown);
+  const ms = Math.round(performance.now() - from);
+  unmount();
+  return ms;
+};
+// the same document in five new editors, the shortest time
+(window as Win).timeNow = async () => {
+  const markdown = '1. a\n' + '\t\t\t```\n'.repeat(10000);
+  const times: number[] = [];
+  for (let i = 0; i < 5; i += 1)
+    times.push(await (window as Win).readTime(markdown));
+  return Math.min(...times);
+};
+(window as Win).firstTime = (window as Win).timeNow();
+
 (window as Win).markdownCompat = (async () => {
+  await (window as Win).firstTime;
   const md: Record<string, unknown> = {};
   for (const [name, content] of Object.entries(MD_SAMPLES))
     md[name] = await open(content, 'markdown');
@@ -696,16 +722,3 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   preview.unmount();
   return { md, html, setContent };
 })();
-
-// how long (ms) reading a document takes, without showing it
-(window as Win).readTime = async markdown => {
-  const { ref, unmount } = await create('', 'markdown');
-  const reader = ref.editor as unknown as {
-    markdown: { parse: (markdown: string) => unknown };
-  };
-  const from = performance.now();
-  reader.markdown.parse(markdown);
-  const ms = Math.round(performance.now() - from);
-  unmount();
-  return ms;
-};

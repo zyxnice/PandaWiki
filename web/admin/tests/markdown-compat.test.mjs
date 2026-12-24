@@ -4,7 +4,8 @@
 // with formatting) open, show, export to Markdown and read back exactly as
 // on origin/main (tests/markdown-compat/main.json), except the samples in
 // tests/markdown-compat/changes.mjs, each with the reason, which must give
-// what tests/markdown-compat/changed.json records. Re-record with
+// what tests/markdown-compat/changed.json records. Reading them takes no
+// longer the more editors were opened on the page. Re-record with
 // tests/markdown-compat/record.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -41,6 +42,8 @@ test(
           fencesTime: await window.readTime(${fences}),
           deepTimes: await Promise.all(${deep}.map(window.readTime)),
           tabsTime: await window.readTime(${tabs}),
+          firstTime: await window.firstTime,
+          lastTime: await window.timeNow(),
         }))`,
       ],
       // a page of the site: relative addresses resolve as there
@@ -99,5 +102,11 @@ test(
     // 5000 code blocks in one item: the rest of the document was split into
     // lines again for each of them
     assert.ok(r.tabsTime < 5000, `${r.tabsTime} ms`);
+    // the hundreds of editors opened above do not slow down the next one: they
+    // did (over 100 times) while all shared one marked, which kept their syntax
+    assert.ok(
+      r.lastTime < 5 * Math.max(r.firstTime, 1),
+      `${r.firstTime} ms in the first editors, ${r.lastTime} ms in the last`,
+    );
   },
 );

@@ -322,6 +322,17 @@ const SAVES: Record<string, (id: string) => Promise<unknown>> = {
   },
 };
 
+const releases = () =>
+  requests.filter(r => r.url === '/api/v1/knowledge_base/release').length;
+/** confirms the dialog of "保存并发布" */
+const publish = async () => {
+  await until('the list', () =>
+    document.querySelector('[role=dialog] input[type=checkbox]'),
+  );
+  await press('确认', () => byText('[role=dialog] button', '确认'));
+  await until('closed', () => !document.querySelector('[role=dialog]'));
+};
+
 const cases: Record<string, () => Promise<unknown>> = {
   typing: () =>
     open('long', async () => {
@@ -600,6 +611,30 @@ const cases: Record<string, () => Promise<unknown>> = {
       docs.md.content = old;
       return { refused, saved, latest, goesOn: body() };
     }),
+  // saved, then the summary is changed and the document published
+  summaryLater: () => {
+    list('md');
+    return open('md', async () => {
+      await toEnd();
+      await type('new');
+      await chrome(key('s', MOD));
+      await until('the save', () => contents().length);
+      await sleep(500);
+      focusEnd(summary());
+      await type('more');
+      await sleep(2000);
+      const kept = body();
+      await menu('保存', '保存并发布');
+      await publish();
+      return {
+        kept,
+        body: body(),
+        // nothing but the text and the summary, once each
+        saved: saves().map(r => r.body!.content ?? r.body!.summary),
+        published: releases(),
+      };
+    });
+  },
 };
 
 win.editorTyping = (async () => {

@@ -140,4 +140,20 @@ describe('document editor', { concurrency: 2 }, () => {
       });
     },
   );
+
+  // The summary was saved with the text of when the page was opened: what was
+  // typed and saved since was gone, and the old text was published.
+  test(
+    'the summary is changed after the text was saved, then published',
+    { skip },
+    async () => {
+      const { summaryLater } = await run('^summaryLater$');
+      assert.deepEqual(summaryLater, {
+        kept: '# md\nnew',
+        body: '# md\nnew',
+        saved: ['# md\nnew', '原来的摘要more'],
+        published: 1,
+      });
+    },
+  );
 });

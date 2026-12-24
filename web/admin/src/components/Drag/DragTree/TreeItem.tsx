@@ -336,8 +336,13 @@ const TreeItem = React.forwardRef<
         return;
       }
       const newId = res.id;
+      // as the backend says, not by whether this was another try: that may
+      // have created it only now, and a new row with the same name as one
+      // without an answer may get the document of that one
       message.success(
-        retry ? `“${request.name}”已经建成，没有重复创建` : '创建成功',
+        submission.replayed
+          ? `“${request.name}”已经建成，没有重复创建`
+          : '创建成功',
       );
       patchSentRow(item, {
         id: newId,

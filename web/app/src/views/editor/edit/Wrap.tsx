@@ -183,7 +183,10 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
       if ((event.ctrlKey || event.metaKey) && event.key === 's') {
         event.preventDefault();
         if (editorRef && editorRef.editor) {
-          const value = editorRef.getContent();
+          // Markdown 用输入框里的原文：预览要停止输入一会儿才更新，从它导出会少掉刚输入的字
+          const value = isMarkdown
+            ? nodeDetail?.content || ''
+            : editorRef.getContent();
           updateDetail({
             content: value,
           });
@@ -193,7 +196,7 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
         }
       }
     },
-    [editorRef, checkRequiredFields],
+    [editorRef, checkRequiredFields, isMarkdown, nodeDetail],
   );
 
   useEffect(() => {
@@ -354,7 +357,8 @@ const Wrap = ({ detail: defaultDetail = {} }: WrapProps) => {
                 <EditorMarkdown
                   ref={markdownEditorRef}
                   editor={editorRef.editor}
-                  value={nodeDetail?.content || defaultDetail?.content || ''}
+                  // 清空后就是空的，不能又放回原文
+                  value={nodeDetail?.content ?? defaultDetail?.content ?? ''}
                   onUpload={handleUpload}
                   placeholder='请输入文档内容'
                   onAceChange={value => {

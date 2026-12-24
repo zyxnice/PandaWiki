@@ -42,6 +42,11 @@ export function findChrome() {
  * @param options.path when given, the page is an empty page at this path of a
  *   local web server (http://127.0.0.1:port/path) instead of about:blank, so
  *   relative addresses resolve as on the real site
+ *
+ * The page can press real keys: window.toChrome(JSON.stringify({ every, send }))
+ * sends the DevTools commands of send ([method, params] each), one every so
+ * many ms however busy the page is, and calls window.fromChrome() after the
+ * last one.
  */
 export async function evaluateInChrome(
   chrome,
@@ -74,6 +79,7 @@ export async function evaluateInChrome(
   // fd 3: commands to the browser, fd 4: replies, each ending with \0
   const browser = spawn(chrome, args, {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
+    detached: true, // a process group of its own, see the end
   });
   let stderr = '';
   browser.stderr.on('data', d => (stderr = (stderr + d).slice(-4000)));
@@ -88,6 +94,8 @@ export async function evaluateInChrome(
       const message = JSON.parse(buffer.slice(0, end));
       buffer = buffer.slice(end + 1);
       if (message.method === 'Page.loadEventFired') onLoad?.();
+      if (message.method === 'Runtime.bindingCalled')
+        press(message.params.payload, message.sessionId).catch(() => {});
       const waiter = pending.get(message.id);
       if (!waiter) continue;
       pending.delete(message.id);
@@ -110,6 +118,17 @@ export async function evaluateInChrome(
       exited,
     ]);
   };
+  const press = async (payload, sessionId) => {
+    const { every, send: commands } = JSON.parse(payload);
+    const sent = [];
+    for (const [method, params] of commands) {
+      sent.push(send(method, params, sessionId));
+      await new Promise(r => setTimeout(r, every));
+    }
+    await Promise.all(sent);
+    const expression = 'window.fromChrome()';
+    await send('Runtime.evaluate', { expression }, sessionId);
+  };
   const timer = setTimeout(() => browser.kill('SIGKILL'), 120000);
   try {
     const { targetId } = await send('Target.createTarget', {
@@ -129,6 +148,8 @@ export async function evaluateInChrome(
       );
       await Promise.race([loaded, exited]);
     }
+    await send('Runtime.enable', {}, sessionId);
+    await send('Runtime.addBinding', { name: 'toChrome' }, sessionId);
     let value;
     for (const expression of scripts) {
       const { result, exceptionDetails } = await send(
@@ -148,11 +169,18 @@ export async function evaluateInChrome(
     server?.closeAllConnections();
     server?.close();
     await send('Browser.close').catch(() => {});
-    // the profile can only be removed once Chrome has stopped writing to it
+    // the profile can only be removed once Chrome has stopped writing to it,
+    // and its helper processes may go on for a while after the main one
     const stop = setTimeout(() => browser.kill('SIGKILL'), 5000);
     await gone;
     clearTimeout(stop);
-    fs.rmSync(dir, {
+    try {
+      process.kill(-browser.pid, 'SIGKILL');
+    } catch {
+      // none is left
+    }
+    // not rmSync: its retries would stop the pages of the other tests
+    await fs.promises.rm(dir, {
       recursive: true,
       force: true,
       maxRetries: 5,

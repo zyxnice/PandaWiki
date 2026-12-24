@@ -126,6 +126,8 @@ const Wrap = ({
   // the latest values for event handlers registered once
   const titleRef = useRef(title);
   titleRef.current = title;
+  const summaryRef = useRef(summary);
+  summaryRef.current = summary;
   const nodeDetailRef = useRef(nodeDetail);
   nodeDetailRef.current = nodeDetail;
   // local backup, failed saves and retries of this document (one per load)
@@ -144,7 +146,8 @@ const Wrap = ({
   const debouncedUpdateSummary = useCallback(
     debounce((newSummary: string) => {
       draftSaver.saveMeta(draftTarget, { summary: newSummary }).then(res => {
-        if (res.status !== 'saved') return;
+        // typed on meanwhile: that is saved next
+        if (res.status !== 'saved' || summaryRef.current !== newSummary) return;
         updateDetail({
           meta: {
             ...nodeDetailRef.current?.meta,
@@ -171,13 +174,18 @@ const Wrap = ({
     draftTarget,
   ]);
 
+  // Also runs when a save comes back: from the latest detail, or it would put
+  // back the title and body of when the save started. Not once this document
+  // was left: the page shows another one, which would get this one's body.
   const updateDetail = (value: V1NodeDetailResp) => {
-    setNodeDetail({
-      ...nodeDetail,
+    if (!mountedRef.current) return;
+    nodeDetailRef.current = {
+      ...nodeDetailRef.current,
       updated_at: dayjs().format('YYYY-MM-DD HH:mm:ss'),
       status: 1,
       ...value,
-    });
+    };
+    setNodeDetail(nodeDetailRef.current);
   };
 
   const handleUpload = async (
@@ -209,6 +217,8 @@ const Wrap = ({
 
   const handleUpdate = ({ editor }: { editor: UseTiptapReturn['editor'] }) => {
     setCharacterCount((editor.storage as any).characterCount.characters());
+    // only the preview, a moment after the edit (onAceChange)
+    if (isMarkdown) return;
     // updates before the baseline are the editor's own clean-up of the
     // loaded content, unless the user already typed
     if (savedRef.current.content !== null || userInputRef.current) {
@@ -665,9 +675,11 @@ const Wrap = ({
     );
   };
 
+  // not on every change of nodeDetail (typing, a save that comes back): that
+  // would undo what is being typed into the summary
   useEffect(() => {
     setSummary(nodeDetail?.meta?.summary || '');
-  }, [nodeDetail]);
+  }, [nodeDetail?.meta?.summary]);
 
   useEffect(() => {
     setTitle(defaultDetail?.name || '');

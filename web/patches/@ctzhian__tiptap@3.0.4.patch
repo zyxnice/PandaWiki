@@ -42,6 +42,97 @@ index 154417d787dc71c65458d9b45903289828868e30..929eb8769a6571f787a402db22876c8f
    useEffect(function () {
      if (!editorRef.editor) return;
      editorRef.editor.commands.showStructuredDiff(oldHtml, newHtml);
+diff --git a/dist/EditorMarkdown/index.js b/dist/EditorMarkdown/index.js
+index 664f38226860cacb7306b121f446d281899433a0..ec1264f28909b10fbd7d8f2988de55eb04a2c8e1 100644
+--- a/dist/EditorMarkdown/index.js
++++ b/dist/EditorMarkdown/index.js
+@@ -76,15 +76,55 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+   var EditorHeight = useMemo(function () {
+     return isExpend ? 'calc(100vh - 45px)' : height;
+   }, [isExpend, height]);
+-  var onChange = function onChange(value) {
+-    // flush sync execution
+-    setTimeout(function () {
+-      onAceChange === null || onAceChange === void 0 || onAceChange(value);
+-      editor.commands.setContent(value, {
++  // PandaWiki 补丁：输入框以用户输入为准，长文档快速打字不丢字。
++  // value 只在挂载时，和外部换成了别的内容时写入输入框；使用方传回来的是之前输入的内容，
++  // 写入会盖掉后面输入的字。
++  var typedRef = useRef([value]); // 交给使用方、还没有传回来的内容
++  // 更新预览很慢（长文档要几百毫秒），停止输入 0.3 秒后才更新；输入法还在组字不算停止
++  var previewRef = useRef({
++    text: null,
++    composing: false,
++    timer: undefined
++  });
++  var schedulePreview = function schedulePreview() {
++    var preview = previewRef.current;
++    clearTimeout(preview.timer);
++    if (preview.text === null || preview.composing) return;
++    preview.timer = setTimeout(function () {
++      var text = preview.text;
++      preview.text = null;
++      editor.commands.setContent(text, {
+         contentType: 'markdown'
+       });
+-    }, 0);
++    }, 300);
++  };
++  var onChange = function onChange(text) {
++    typedRef.current = typedRef.current.slice(-99).concat(text);
++    previewRef.current.text = text;
++    schedulePreview();
++    onAceChange === null || onAceChange === void 0 || onAceChange(text);
+   };
++  useEffect(function () {
++    return function () {
++      return clearTimeout(previewRef.current.timer);
++    };
++  }, []);
++  useEffect(function () {
++    var typed = typedRef.current.lastIndexOf(value);
++    if (typed >= 0) {
++      typedRef.current = typedRef.current.slice(typed + 1);
++      return;
++    }
++    var ace = aceEditorRef.current;
++    if (!ace || typeof value !== 'string' || ace.editor.getValue() === value) return;
++    var selection = ace.editor.session.selection.toJSON();
++    ace.silent = true; // 不是用户输入，不触发 onChange
++    ace.editor.setValue(value);
++    ace.editor.session.selection.fromJSON(selection);
++    ace.silent = false;
++    previewRef.current.text = value;
++    schedulePreview();
++  }, [value]);
+   var handleFileUpload = /*#__PURE__*/function () {
+     var _ref2 = _asyncToGenerator( /*#__PURE__*/_regeneratorRuntime().mark(function _callee(file, expectedType) {
+       var url, content;
+@@ -375,11 +415,15 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+     var textarea = (_aceEditor$textInput = aceEditor.textInput) === null || _aceEditor$textInput === void 0 ? void 0 : _aceEditor$textInput.getElement();
+     if (!textarea) return;
+     var handleCompositionStart = function handleCompositionStart() {
++      previewRef.current.composing = true;
++      schedulePreview();
+       setTimeout(function () {
+         return setIsComposing(true);
+       }, 0);
+     };
+     var handleCompositionEnd = function handleCompositionEnd() {
++      previewRef.current.composing = false;
++      schedulePreview();
+       setTimeout(function () {
+         return setIsComposing(false);
+       }, 0);
+@@ -521,7 +565,7 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+     ref: aceEditorRef,
+     mode: "markdown",
+     theme: "github",
+-    value: value,
++    defaultValue: value,
+     onChange: onChange,
+     name: "project-doc-editor",
+     wrapEnabled: true,
 diff --git a/dist/component/ImageViewer/Toolbar.js b/dist/component/ImageViewer/Toolbar.js
 index 372e985cb1915ddb4f9c3ec132c488ef08dfa639..764d7ecc0ca60f62780aad6030fa9995c2b3fe90 100644
 --- a/dist/component/ImageViewer/Toolbar.js

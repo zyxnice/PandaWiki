@@ -59,6 +59,7 @@ export async function evaluateInChrome(chrome, scripts) {
   // fd 3: commands to the browser, fd 4: replies, each ending with \0
   const browser = spawn(chrome, args, {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
+    detached: true, // a process group of its own, see the end
   });
   let stderr = '';
   browser.stderr.on('data', d => (stderr = (stderr + d).slice(-4000)));
@@ -119,11 +120,17 @@ export async function evaluateInChrome(chrome, scripts) {
   } finally {
     clearTimeout(timer);
     await send('Browser.close').catch(() => {});
-    // the profile can only be removed once Chrome has stopped writing to it
+    // the profile can only be removed once Chrome has stopped writing to it,
+    // and its helper processes may go on for a while after the main one
     const stop = setTimeout(() => browser.kill('SIGKILL'), 5000);
     await gone;
     clearTimeout(stop);
-    fs.rmSync(dir, {
+    try {
+      process.kill(-browser.pid, 'SIGKILL');
+    } catch {
+      // none is left
+    }
+    await fs.promises.rm(dir, {
       recursive: true,
       force: true,
       maxRetries: 5,

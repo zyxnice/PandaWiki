@@ -99,7 +99,7 @@ export class HttpClient<SecurityDataType = unknown> {
           const res = response.data;
           const note = noteResponse(
             (name) => response.headers[name],
-            response.config.alreadyDoneText,
+            response.config,
           );
           if (res.success) {
             if (note) message.info(note);

@@ -238,6 +238,7 @@ export class HttpClient<SecurityDataType = unknown> {
   private send = async <T = any>({
     unknownOutcomeText,
     alreadyDoneText,
+    onReplayed,
     isAlert = true,
     body,
     secure,
@@ -372,10 +373,10 @@ export class HttpClient<SecurityDataType = unknown> {
         });
       }
       if (typeof window !== "undefined" && response.ok) {
-        const note = noteResponse(
-          (name) => response.headers.get(name),
+        const note = noteResponse((name) => response.headers.get(name), {
           alreadyDoneText,
-        );
+          onReplayed,
+        });
         if (note) alert.info(note);
       }
       return data.data;

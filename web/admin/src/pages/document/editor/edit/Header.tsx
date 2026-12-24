@@ -26,7 +26,14 @@ import {
   IconMuluzhankai,
 } from '@panda-wiki/icons';
 import dayjs from 'dayjs';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import { WrapContext } from '..';
 import DocAddByCustomText from '../../component/DocAddByCustomText';
@@ -180,7 +187,9 @@ const Header = ({
     }
   };
 
-  useEffect(() => {
+  // not useEffect: when a key takes longer than a second, updated_at changes
+  // with every key (see the title in Catalog)
+  useLayoutEffect(() => {
     if (nodeDetail?.updated_at && !firstLoad.current) {
       setShowSaveTip(true);
       setTimeout(() => {

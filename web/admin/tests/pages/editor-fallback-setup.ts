@@ -20,6 +20,11 @@ export type Request = {
   body?: Record<string, unknown>;
 };
 export const requests: Request[] = [];
+/** what a test may change: how long an answer takes (ms), and the answer */
+export const server = {
+  latency: (_: Request): number | Promise<number> => 5,
+  answer: (_: Request): unknown => undefined,
+};
 
 let version = 0;
 const respond = (r: Request): unknown => {
@@ -48,9 +53,10 @@ const adapter: AxiosAdapter = async config => {
         : config.data,
   };
   requests.push(r);
-  await new Promise(resolve => setTimeout(resolve, 5));
+  const latency = await server.latency(r);
+  await new Promise(resolve => setTimeout(resolve, latency));
   return {
-    data: { success: true, data: respond(r) },
+    data: server.answer(r) ?? { success: true, data: respond(r) },
     status: 200,
     statusText: 'OK',
     headers: {},

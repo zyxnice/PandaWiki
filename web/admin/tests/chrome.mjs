@@ -18,6 +18,9 @@ const CANDIDATES = [
   'chromium-browser',
 ].filter(Boolean);
 
+// a page may take this long; the runners of the CI are slow
+const LIMIT = 300; // seconds
+
 export function findChrome() {
   for (const bin of CANDIDATES) {
     if (bin.includes('/')) {
@@ -103,9 +106,16 @@ export async function evaluateInChrome(
       else waiter.resolve(message.result);
     }
   });
+  // when it is killed: told by its exit
+  for (const pipe of browser.stdio.slice(2)) pipe.on('error', () => {});
+  let timedOut = false;
   const gone = new Promise(resolve => browser.on('exit', resolve));
   const exited = gone.then(code => {
-    throw new Error(`Chrome exited (${code})\n${stderr}`);
+    throw new Error(
+      timedOut
+        ? `the page took longer than the limit of ${LIMIT} s, Chrome was stopped`
+        : `Chrome exited (${code})\n${stderr}`,
+    );
   });
   exited.catch(() => {});
   const send = (method, params = {}, sessionId) => {
@@ -129,7 +139,10 @@ export async function evaluateInChrome(
     const expression = 'window.fromChrome()';
     await send('Runtime.evaluate', { expression }, sessionId);
   };
-  const timer = setTimeout(() => browser.kill('SIGKILL'), 120000);
+  const timer = setTimeout(() => {
+    timedOut = true;
+    browser.kill('SIGKILL');
+  }, LIMIT * 1000);
   try {
     const { targetId } = await send('Target.createTarget', {
       url: 'about:blank',

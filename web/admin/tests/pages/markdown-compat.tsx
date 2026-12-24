@@ -13,7 +13,7 @@ type Json = {
   [k: string]: unknown;
 };
 type Win = typeof window & {
-  markdownCompat: Promise<unknown>;
+  markdownCompat: (part?: number, parts?: number) => Promise<unknown>;
   readTime: (markdown: string) => Promise<number>;
 };
 
@@ -667,18 +667,23 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   return result;
 };
 
-(window as Win).markdownCompat = (async () => {
+// part of parts: only that share of the samples, to open them in several browsers
+(window as Win).markdownCompat = async (part = 0, parts = 1) => {
+  const mine = (samples: Record<string, string>) =>
+    Object.entries(samples).filter(
+      (_, i, all) => Math.floor((i * parts) / all.length) === part,
+    );
   const md: Record<string, unknown> = {};
-  for (const [name, content] of Object.entries(MD_SAMPLES))
+  for (const [name, content] of mine(MD_SAMPLES))
     md[name] = await open(content, 'markdown');
   const html: Record<string, unknown> = {};
-  for (const [name, content] of Object.entries(HTML_SAMPLES))
+  for (const [name, content] of mine(HTML_SAMPLES))
     html[name] = await open(content, 'html');
 
   // the Markdown preview replaces the content of one editor as the text changes
   const preview = await create('', 'markdown');
   const setContent: Record<string, unknown> = {};
-  for (const [name, content] of Object.entries(MD_SAMPLES)) {
+  for (const [name, content] of mine(MD_SAMPLES)) {
     const from = uncaught.length;
     let error: string | undefined;
     try {
@@ -695,7 +700,7 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   }
   preview.unmount();
   return { md, html, setContent };
-})();
+};
 
 // how long (ms) reading a document takes, without showing it
 (window as Win).readTime = async markdown => {
@@ -705,7 +710,7 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   };
   const from = performance.now();
   reader.markdown.parse(markdown);
-  const ms = Math.round(performance.now() - from);
+  const ms = performance.now() - from;
   unmount();
   return ms;
 };

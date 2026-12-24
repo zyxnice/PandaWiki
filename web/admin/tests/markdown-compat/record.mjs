@@ -23,7 +23,7 @@ if (which !== 'main' && which !== 'changed') {
 }
 const result = await evaluateInChrome(
   findChrome(),
-  [await bundlePage('markdown-compat.tsx'), 'window.markdownCompat'],
+  [await bundlePage('markdown-compat.tsx'), 'window.markdownCompat()'],
   { path: '/doc/editor/1' },
 );
 let out = result;

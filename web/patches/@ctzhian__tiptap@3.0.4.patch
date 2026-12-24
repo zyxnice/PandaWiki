@@ -420,6 +420,28 @@ index a1284392c102b49a7f06bd52c3835b390e89ca58..0f6245abd6f069f82a7e629189fa3b8c
      var $pos = editor.state.doc.resolve(state.blockPos);
      for (var d = $pos.depth - 1; d >= 0; d--) {
        var node = $pos.node(d);
+diff --git a/dist/extension/component/TableHandle/TableHandleMenu.js b/dist/extension/component/TableHandle/TableHandleMenu.js
+index 9bd42c80d396a2bab45f70fffee980dcacf81eae..49ff21ad0c451870c3a5a6613b750ddb06b9c475 100644
+--- a/dist/extension/component/TableHandle/TableHandleMenu.js
++++ b/dist/extension/component/TableHandle/TableHandleMenu.js
+@@ -20,7 +20,7 @@ import { DeleteBack2LineIcon } from "../../../component/Icons/delete-back-2-line
+ import { getThemeTextBgColor, getThemeTextColor } from "../../../contants/enums";
+ import { Box, Divider, Typography, useTheme } from '@mui/material';
+ import { addColumnAfter, CellSelection, deleteCellSelection, TableMap } from '@tiptap/pm/tables';
+-import React, { useCallback, useEffect, useMemo, useState } from 'react';
++import React, { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+ import { MoreLineIcon } from "../../../component/Icons/more-line-icon";
+ import Menu from "../../../component/Menu";
+ import { getColumnCells, getIndexCoordinates, getRowCells, getRowOriginCoords, getTable, getUniqueCellsWithRect, selectCellsByCoords } from "../../../util/table-utils";
+@@ -202,7 +202,7 @@ export var TableHandleMenu = function TableHandleMenu(_ref) {
+     _useState4 = _slicedToArray(_useState3, 2),
+     isHeader = _useState4[0],
+     setIsHeader = _useState4[1];
+-  useEffect(function () {
++  useLayoutEffect(function () {
+     if (!editor || typeof index !== 'number' || typeof tablePos !== 'number') {
+       setIsHeader(false);
+       return;
 diff --git a/dist/extension/component/TableSelectionOverlay/index.js b/dist/extension/component/TableSelectionOverlay/index.js
 index 1f68bd2677d5f9da362025dfed3d243e5655c53a..b35ee6d0877d0cbbc1c6ad64953d6d3738650612 100644
 --- a/dist/extension/component/TableSelectionOverlay/index.js

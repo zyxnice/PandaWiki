@@ -253,6 +253,8 @@ const setHidden = (hidden: boolean) => {
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz'.repeat(2);
 /** more than the 50 updates in a row that React takes for an endless loop */
 const MANY = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(3);
+// more in a cell: the menus of its row and column fall behind more slowly
+const MANY_IN_CELL = MANY.repeat(3);
 const SLOW = 700;
 const slowSaves = () => (server.latency = r => (r.method === 'PUT' ? SLOW : 5));
 const pickIcon = async () => {
@@ -559,7 +561,7 @@ const cases: Record<string, () => Promise<unknown>> = {
       await until('the frame', frame);
       const width = cell().offsetWidth;
       await chrome(
-        [...MANY].flatMap(c => key(c)),
+        [...MANY_IN_CELL].flatMap(c => key(c)),
         0,
       );
       await sleep(500);

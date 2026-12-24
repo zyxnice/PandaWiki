@@ -74,7 +74,7 @@ describe('document editor', { concurrency: 2 }, () => {
   });
 
   test('the same in a cell of a table', { skip }, async () => {
-    const many = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(3);
+    const many = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(9);
     const { table } = await run('^table$');
     assert.deepEqual(table, {
       text: `a${many}`,

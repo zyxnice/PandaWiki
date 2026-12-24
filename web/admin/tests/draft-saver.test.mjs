@@ -473,3 +473,45 @@ test('a timed-out overwrite written later is recognised too', async () => {
   assert.equal(saver.conflictOf('n1'), undefined);
   assert.equal(be.draft.content, 'mine2');
 });
+
+// versions of drafts the editor has not seen ---------------------------------
+
+test('the title typed and changed back does not take over what someone else wrote', async () => {
+  const { be, saver, conflicts } = lateSetup();
+  be.other({ content: 'theirs' });
+  // nothing to write, so not refused: the answer has the version of "theirs"
+  const r1 = await saver.save(htmlTarget, { name: 't' });
+  assert.equal(r1.status, 'saved');
+  assert.equal(saver.getVersion('n1'), 'v0', 'still the one that was opened');
+  // the same again is no reason to take it either
+  await saver.save(htmlTarget, { name: 't' });
+  const r2 = await saver.save(htmlTarget, { name: 't', content: 'mine' });
+  assert.equal(r2.status, 'conflict');
+  assert.equal(conflicts.length, 1);
+  assert.equal(be.draft.content, 'theirs');
+});
+
+test('the title typed and changed back is no conflict when nobody else wrote', async () => {
+  const { be, saver } = lateSetup();
+  await saver.save(htmlTarget, { name: 't' });
+  await saver.save(htmlTarget, { name: 't', content: 'mine' });
+  await saver.save(htmlTarget, { name: 't2' });
+  await saver.save(htmlTarget, { name: 't' });
+  const r = await saver.save(htmlTarget, { name: 't', content: 'mine 2' });
+  assert.equal(r.status, 'saved');
+  // the title alone was written, but the answer never came; then it is typed
+  // once more
+  be.mode = 'late';
+  await saver.save(htmlTarget, { name: 't3' });
+  be.mode = 'ok';
+  await saver.save(htmlTarget, { name: 't3' });
+  await saver.save(htmlTarget, { name: 't3', content: 'mine 3' });
+  // someone else wrote exactly the same title and body
+  be.other({ content: 'same' });
+  await saver.save(htmlTarget, { name: 't3', content: 'same' });
+  assert.equal(
+    (await saver.save(htmlTarget, { name: 't3', content: 'more' })).status,
+    'saved',
+  );
+  assert.equal(be.draft.content, 'more');
+});

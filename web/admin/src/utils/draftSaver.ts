@@ -11,6 +11,11 @@
 //   failed or was refused since: the draft may be another one by now.
 // - The version is only advanced by checked saves (base_version sent): an
 //   unchecked save may include changes of others the editor has not seen.
+//   Neither by a save of the title alone that changed nothing (typed and
+//   changed back) but is answered with another version: the backend refuses
+//   only what changes something, so the body is one somebody else wrote.
+//   Without such a change the version is the one sent, as it is a hash of the
+//   title, body and type.
 // - A refused save (conflict) is kept with the content the user wrote, and
 //   further saves of that document are held (their fields merged into it)
 //   until the user overwrites or discards. Nothing is overwritten silently
@@ -307,7 +312,13 @@ export const createDraftSaver = ({
               ...fields,
               ...(base ? { base_version: base } : {}),
             });
-            if (base && res?.version) {
+            // see the rules above: a body the editor does not have
+            const unseen =
+              !!res?.version &&
+              res.version !== base &&
+              !res.changed &&
+              (fields.name === undefined || fields.content === undefined);
+            if (base && res?.version && !unseen) {
               versions.set(target.nodeId, res.version);
               learn(target, base, res.version, fields);
             }

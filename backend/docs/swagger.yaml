@@ -2191,6 +2191,15 @@ definitions:
     properties:
       emoji:
         type: string
+      match:
+        description: |-
+          Match, in the results of the document search: "direct" = the title or
+          the text contains (about half of) the search text, "related" = only similar.
+          Left out when the retrieval service (RAG_PROVIDER=ct) cannot tell.
+        enum:
+        - direct
+        - related
+        type: string
       name:
         type: string
       node_id:
@@ -9087,7 +9096,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: ChatSearch
+      description: 'Documents matching the text that the visitor may open: at most
+        10, each once, direct matches first (match), then the similar ones.'
       parameters:
       - description: request
         in: body
@@ -9141,7 +9151,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: WidgetSearch
+      description: ChatSearch for the widget, as the widget's identity.
       parameters:
       - description: Comment
         in: body

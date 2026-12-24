@@ -220,6 +220,30 @@ func (s *AnswerScope) CheckNodes(ctx context.Context, nodeIDs []string) (map[str
 	return result, nil
 }
 
+// ListableDocs returns the ids, in the retrieval index, of all documents the
+// document search may list for the visitor: published, answerable and
+// visitable (rag.QueryRecordsRequest.ListableDocs).
+func (s *AnswerScope) ListableDocs(ctx context.Context) (map[string]bool, error) {
+	if s.visitor.SignedOut {
+		return nil, nil
+	}
+	docs, err := s.access.nodeRepo.GetPublishedDocs(ctx, s.kbID)
+	if err != nil {
+		return nil, fmt.Errorf("get published documents: %w", err)
+	}
+	e, err := s.evaluator(ctx)
+	if err != nil {
+		return nil, err
+	}
+	listable := make(map[string]bool, len(docs))
+	for _, d := range docs {
+		if a := e.Access(d.NodeID, d.Permissions); a.Answerable && a.Visitable {
+			listable[d.DocID] = true
+		}
+	}
+	return listable, nil
+}
+
 // AnswerSources are the documents an answer was built from, recorded with
 // the answer (domain.ConversationMessageSource).
 type AnswerSources struct {

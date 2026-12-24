@@ -390,3 +390,53 @@ func mysqlDatabaseOf(t testing.TB, dsn string) string {
 	}
 	return cfg.DBName
 }
+
+// The document search may read the texts of 500 chunks: one statement, and
+// every row by its primary key.
+func TestIntegrationMySQLChunkTextsByPrimaryKey(t *testing.T) {
+	db := openTestDB(t)
+	store := NewMySQLStore(db.DB, testLogger())
+	ctx := context.Background()
+	const rows = 4000
+	for from := 0; from < rows; from += 500 {
+		values := make([]string, 500)
+		args := make([]any, len(values))
+		for i := range values {
+			values[i] = "('texts', ?, 1, 0, '', REPEAT('正文', 300), x'00', 1, x'00', 0, 1)"
+			args[i] = fmt.Sprintf("doc-%d", from+i)
+		}
+		if err := db.Exec("INSERT INTO rag_chunks (dataset_id, doc_id, gen, seq, path, content, embedding_q, q_scale, terms, term_count, term_format) VALUES "+strings.Join(values, ","), args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec("ANALYZE TABLE rag_chunks").Error; err != nil {
+		t.Fatal(err)
+	}
+	var all []int64
+	if err := db.Raw("SELECT id FROM rag_chunks ORDER BY id").Scan(&all).Error; err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for i := 0; len(ids) < chunkTextsBatch; i += 7 {
+		ids = append(ids, all[i])
+	}
+
+	timer := &stmtTimer{}
+	if err := timer.install(db.DB); err != nil {
+		t.Fatal(err)
+	}
+	texts, err := store.ChunkTexts(ctx, "texts", ids)
+	if err != nil || len(texts) != len(ids) || timer.n != 1 {
+		t.Fatalf("%d of %d texts in %d statements: %v", len(texts), len(ids), timer.n, err)
+	}
+	var plan []struct {
+		Key  string `gorm:"column:key"`
+		Rows int    `gorm:"column:rows"`
+	}
+	if err := db.Raw("EXPLAIN "+chunkTextsSQL, ids, "texts").Scan(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) != 1 || plan[0].Key != "PRIMARY" || plan[0].Rows > len(ids) {
+		t.Fatalf("plan: %+v", plan)
+	}
+}

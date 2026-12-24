@@ -455,9 +455,14 @@ func (u *ChatUsecase) WidgetSearch(ctx context.Context, req *domain.ChatSearchRe
 	return u.Search(ctx, req)
 }
 
+// searchMaxDocs is how many documents Search returns at most.
+const searchMaxDocs = 10
+
 // Search returns the documents matching the question that the asker may
 // open (visitable); the asker is req.AuthUserID (0: anonymous, open
-// documents only).
+// documents only). Direct matches come first (domain.SearchMatchDirect);
+// each document is listed once, and documents the asker may not open
+// neither take a place nor show in any other way.
 func (u *ChatUsecase) Search(ctx context.Context, req *domain.ChatSearchReq) (*domain.ChatSearchResp, error) {
 	scope := u.access.AnswerScope(req.KBID, domain.ShareVisitor{AuthID: req.AuthUserID})
 	groupIds, err := scope.GroupIDs(ctx)
@@ -474,6 +479,7 @@ func (u *ChatUsecase) Search(ctx context.Context, req *domain.ChatSearchReq) (*d
 		GroupIDs:            groupIds,
 		SimilarityThreshold: 0.2,
 		HistoryMessages:     nil,
+		ListableDocs:        scope.ListableDocs,
 	})
 	if err != nil {
 		return nil, err
@@ -484,16 +490,22 @@ func (u *ChatUsecase) Search(ctx context.Context, req *domain.ChatSearchReq) (*d
 	}
 
 	resp := domain.ChatSearchResp{}
+	listed := make(map[string]bool)
 	for _, node := range rankedNodes {
-		if node.HideSource { // not visitable
+		if node.HideSource || listed[node.NodeID] { // not visitable; another version of the same document
 			continue
 		}
+		if len(resp.NodeResult) == searchMaxDocs {
+			break
+		}
+		listed[node.NodeID] = true
 		chunkResult := domain.NodeContentChunkSSE{
 			NodeID:        node.NodeID,
 			Name:          node.NodeName,
 			Summary:       node.NodeSummary,
 			Emoji:         node.NodeEmoji,
 			NodePathNames: node.NodePathNames,
+			Match:         node.Match,
 		}
 		resp.NodeResult = append(resp.NodeResult, chunkResult)
 	}

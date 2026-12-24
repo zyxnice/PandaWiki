@@ -181,14 +181,14 @@ func TestChangeTrackerOutOfOrderCommits(t *testing.T) {
 func TestIndexMemoryLayout(t *testing.T) {
 	x := newDatasetIndex("k", 8)
 	q := quantize([]float32{1, 0, 0, 0, 0, 0, 0, 0})
-	x.replaceDoc("a", DocACL{Open: true}, []IndexedChunk{{ID: 1, Vec: q}, {ID: 2, Vec: q}})
-	x.replaceDoc("b", DocACL{Open: true}, []IndexedChunk{{ID: 3, Vec: q}})
-	x.replaceDoc("a", DocACL{Open: true}, []IndexedChunk{{ID: 4, Vec: q}})
+	x.replaceDoc("a", "a", DocACL{Open: true}, []IndexedChunk{{ID: 1, Vec: q}, {ID: 2, Vec: q}})
+	x.replaceDoc("b", "b", DocACL{Open: true}, []IndexedChunk{{ID: 3, Vec: q}})
+	x.replaceDoc("a", "a", DocACL{Open: true}, []IndexedChunk{{ID: 4, Vec: q}})
 	if s := x.stats(); s.Docs != 2 || s.Chunks != 2 || len(x.chunks) != 3 {
 		t.Fatalf("slots should be reused: %+v len=%d", s, len(x.chunks))
 	}
 	// a chunk of another dimension is never added
-	x.replaceDoc("c", DocACL{Open: true}, []IndexedChunk{{ID: 5, Vec: quantize([]float32{1, 0})}})
+	x.replaceDoc("c", "c", DocACL{Open: true}, []IndexedChunk{{ID: 5, Vec: quantize([]float32{1, 0})}})
 	if s := x.stats(); s.Chunks != 2 {
 		t.Fatalf("%+v", s)
 	}

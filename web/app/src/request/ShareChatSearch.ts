@@ -18,7 +18,7 @@ import {
 } from "./types";
 
 /**
- * @description ChatSearch
+ * @description Documents matching the text that the visitor may open: at most 10, each once, direct matches first (match), then the similar ones.
  *
  * @tags share_chat_search
  * @name PostShareV1ChatSearch

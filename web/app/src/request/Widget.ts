@@ -45,7 +45,7 @@ export const postShareV1ChatWidget = (
   });
 
 /**
- * @description WidgetSearch
+ * @description ChatSearch for the widget, as the widget's identity.
  *
  * @tags Widget
  * @name PostShareV1ChatWidgetSearch

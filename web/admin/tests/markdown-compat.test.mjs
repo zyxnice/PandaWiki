@@ -42,7 +42,8 @@ test(
             `(async () => {
               const first = await window.timeNow();
               const samples = await window.markdownCompat(${part}, ${PARTS});
-              return { ...samples, first, last: await window.timeNow() };
+              const sources = window.markdownSamples;
+              return { ...samples, sources, first, last: await window.timeNow() };
             })()`,
           ],
           options,
@@ -97,6 +98,29 @@ test(
     for (const [name, got] of lists) {
       assert.equal(plain(got.reopened), plain(got.doc), `md/${name}: reopened`);
       assert.equal(got.reopenedMarkdown, got.markdown, `md/${name}: exported`);
+    }
+
+    // a :::youtube whose address cannot be read is text, character by character;
+    // it threw, and the document did not open
+    const squash = text => text.replace(/\s/g, '');
+    const { sources } = parts[0];
+    const noAddress = Object.keys(r.md).filter(name =>
+      name.startsWith('youtube-no-src-'),
+    );
+    assert.ok(noAddress.length > 10, `${noAddress.length} without an address`);
+    for (const name of noAddress) {
+      // without the signs of the list, quote or alert around it
+      const text = squash(
+        sources[name]
+          .replace(/^(- |\d\. |> ?)/gm, '')
+          .replace(/^:::alert .*\n([^]*\n):::$/m, '$1'),
+      );
+      const { error, uncaught, shown } = r.md[name];
+      assert.deepEqual([error, uncaught], [undefined, []], `md/${name}: opens`);
+      assert.equal(squash(shown.text), text, `md/${name}: nothing left out`);
+      const preview = r.setContent[name];
+      assert.equal(preview.error, undefined, `setContent/${name}: opens`);
+      assert.equal(squash(preview.text), text, `setContent/${name}: as well`);
     }
 
     // the hundreds of editors opened above do not slow down the next one: they

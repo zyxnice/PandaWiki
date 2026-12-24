@@ -228,7 +228,7 @@ func (r *NodeRepository) GetList(ctx context.Context, req *domain.GetNodeListReq
 		Joins("LEFT JOIN users cu ON nodes.creator_id = cu.id").
 		Joins("LEFT JOIN users eu ON nodes.editor_id = eu.id").
 		Where("nodes.kb_id = ?", req.KBID).
-		Select("cu.account AS creator, eu.account AS editor, nodes.editor_id, nodes.nav_id, nodes.rag_info, nodes.creator_id, nodes.id, nodes.permissions, nodes.type, nodes.status, nodes.name, nodes.parent_id, nodes.position, nodes.created_at, nodes.edit_time as updated_at, " + r.db.JSONText("nodes.meta", "summary") + " as summary, " + r.db.JSONText("nodes.meta", "emoji") + " as emoji, " + r.db.JSONText("nodes.meta", "content_type") + " as content_type")
+		Select("cu.account AS creator, eu.account AS editor, nodes.editor_id, nodes.nav_id, nodes.rag_info, nodes.creator_id, nodes.id, nodes.permissions, nodes.type, nodes.status, nodes.name, nodes.parent_id, nodes.position, nodes.created_at, nodes.edit_time as updated_at, " + r.db.JSONText("nodes.meta", "draft_edited_at") + " as draft_edited_at, " + r.db.JSONText("nodes.meta", "summary") + " as summary, " + r.db.JSONText("nodes.meta", "emoji") + " as emoji, " + r.db.JSONText("nodes.meta", "content_type") + " as content_type")
 	if req.Search != "" {
 		searchPattern := "%" + req.Search + "%"
 		query = query.Where("name LIKE ? OR content LIKE ?", searchPattern, searchPattern)
@@ -239,7 +239,29 @@ func (r *NodeRepository) GetList(ctx context.Context, req *domain.GetNodeListReq
 	if err := r.findWithContentSearch(ctx, query, req.Search, &nodes); err != nil {
 		return nil, err
 	}
+	r.setNodesLastEdited(nodes)
 	return nodes, nil
+}
+
+// setNodesLastEdited sets UpdatedAt of listed nodes, read from edit_time, to
+// when the title or body was last saved if that is later: edit_time used to
+// stay the time of the creation until the first publish.
+func (r *NodeRepository) setNodesLastEdited(nodes []*domain.NodeListItemResp) {
+	for _, n := range nodes {
+		saved := domain.NodeDraftStamp{EditedAt: n.DraftEditedAt}.EditedTime()
+		if saved == nil {
+			continue
+		}
+		t := *saved
+		if !r.db.IsMySQL() {
+			// edit_time has no time zone there: the same clock reading
+			y, m, d := t.Date()
+			t = time.Date(y, m, d, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), n.UpdatedAt.Location())
+		}
+		if t.After(n.UpdatedAt) {
+			n.UpdatedAt = t
+		}
+	}
 }
 
 func (r *NodeRepository) GetLatestNodeReleaseByNodeIDs(ctx context.Context, kbID string, ids []string) ([]*domain.NodeRelease, error) {
@@ -387,12 +409,16 @@ func (r *NodeRepository) UpdateNodeContent(ctx context.Context, req *domain.Upda
 		}
 		draftRes = &dw.NodeDraftWriteResult
 
-		// If any field is updated and node released, set status to draft
+		// If any field is updated: the time of it, also before the first
+		// publish (the console shows it as when the document was last
+		// changed), and if the node is released, set status to draft
 		editTime := currentNode.EditTime
-		if updateStatus && currentNode.Status != domain.NodeStatusUnreleased {
+		if updateStatus {
 			editTime = time.Now().Truncate(time.Microsecond) // as precise as the column
-			updateMap["status"] = domain.NodeStatusDraft
 			updateMap["edit_time"] = editTime
+			if currentNode.Status != domain.NodeStatusUnreleased {
+				updateMap["status"] = domain.NodeStatusDraft
+			}
 		}
 		metaExpr, metaArgs = r.setDraftStamp(metaExpr, metaArgs, &currentNode, dw, editTime)
 		if len(metaArgs) > 0 {
@@ -2006,7 +2032,7 @@ func (r *NodeRepository) GetNodeListByStatus(ctx context.Context, kbId, status, 
 		Joins("LEFT JOIN users cu ON nodes.creator_id = cu.id").
 		Joins("LEFT JOIN users eu ON nodes.editor_id = eu.id").
 		Where("nodes.kb_id = ?", kbId).
-		Select("cu.account AS creator, eu.account AS editor, nodes.editor_id, nodes.nav_id, nodes.rag_info, nodes.creator_id, nodes.id, nodes.permissions, nodes.type, nodes.status, nodes.name, nodes.parent_id, nodes.position, nodes.created_at, nodes.edit_time as updated_at, " + r.db.JSONText("nodes.meta", "summary") + " as summary, " + r.db.JSONText("nodes.meta", "emoji") + " as emoji, " + r.db.JSONText("nodes.meta", "content_type") + " as content_type")
+		Select("cu.account AS creator, eu.account AS editor, nodes.editor_id, nodes.nav_id, nodes.rag_info, nodes.creator_id, nodes.id, nodes.permissions, nodes.type, nodes.status, nodes.name, nodes.parent_id, nodes.position, nodes.created_at, nodes.edit_time as updated_at, " + r.db.JSONText("nodes.meta", "draft_edited_at") + " as draft_edited_at, " + r.db.JSONText("nodes.meta", "summary") + " as summary, " + r.db.JSONText("nodes.meta", "emoji") + " as emoji, " + r.db.JSONText("nodes.meta", "content_type") + " as content_type")
 
 	if search != "" {
 		searchPattern := "%" + search + "%"
@@ -2028,6 +2054,7 @@ func (r *NodeRepository) GetNodeListByStatus(ctx context.Context, kbId, status, 
 	if err := r.findWithContentSearch(ctx, query, search, &nodes); err != nil {
 		return nil, err
 	}
+	r.setNodesLastEdited(nodes)
 	return nodes, nil
 }
 

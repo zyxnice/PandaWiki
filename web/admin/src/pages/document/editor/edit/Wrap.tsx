@@ -379,19 +379,63 @@ const Wrap = ({
     }
   };
 
+  /** the draft was changed elsewhere and nothing is unsaved here: loads it */
+  const showLatest = useCallback(
+    async (next = '') => {
+      if (!mountedRef.current) return;
+      message.info(`这篇文档已在其他地方更新，已载入最新内容${next}`);
+      // loading waits for a summary that was just typed
+      debouncedUpdateSummary.flush();
+      // drops the backup of what was typed and undone
+      await sessionRef.current?.save();
+      if (mountedRef.current) onReload();
+    },
+    [debouncedUpdateSummary, onReload],
+  );
+
+  // one look at a time, however often Ctrl+S is pressed
+  const checkRef = useRef<ReturnType<typeof draftSaver.check> | null>(null);
+  const checkDraft = useCallback(() => {
+    checkRef.current ??= draftSaver.check(draftTarget).finally(() => {
+      checkRef.current = null;
+    });
+    return checkRef.current;
+  }, [draftSaver, draftTarget]);
+
   /**
-   * Saves title and body if they changed. explicit: the user asked (button,
-   * Ctrl+S): confirm it. Resolves false when the save was refused (the
-   * conflict dialog is shown) or failed (the header shows it; the text is
-   * kept in the editor and in the local backup).
+   * Saves title and body if they changed. If not, looks whether somebody else
+   * changed them since: then their text is shown instead of confirming a save,
+   * or publishing what the user has not seen. explicit: the user asked to save
+   * (button, Ctrl+S): confirm it; else it is for publishing, or the tab was
+   * left. Resolves false when the save was refused (the conflict dialog is
+   * shown) or failed (the header shows it; the text is kept in the editor and
+   * in the local backup), when the latest text was loaded, or when it cannot
+   * be told whether there is one.
    */
   const saveDraft = useCallback(
     async (explicit: boolean) => {
       const session = sessionRef.current;
       if (!editorRef?.editor || !session) return true;
-      if (!isDirty() && !draftSaver.conflictOf(draftTarget.nodeId)) {
-        if (explicit) message.success('保存成功');
-        return true;
+      const unsaved = () =>
+        isDirty() || !!draftSaver.conflictOf(draftTarget.nodeId);
+      if (!unsaved()) {
+        const found = await checkDraft();
+        if (!mountedRef.current) return false;
+        if (found === 'current') {
+          if (explicit) message.success('保存成功');
+          return true;
+        }
+        if (found !== 'changed') {
+          // the other failures are told by the request
+          if (found === 'timeout')
+            message.error('服务器长时间没有响应，请稍后再试');
+          return false;
+        }
+        if (!unsaved()) {
+          await showLatest(explicit ? '' : '，请确认后再发布');
+          return false;
+        }
+        // typed on meanwhile: saved below, which is refused as a conflict
       }
       // the full save includes the title
       debouncedUpdateTitle.cancel();
@@ -401,7 +445,7 @@ const Wrap = ({
       return true;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [editorRef, isDirty, draftSaver, draftTarget],
+    [editorRef, isDirty, draftSaver, draftTarget, checkDraft, showLatest],
   );
 
   const handleRename = async (name: string, emoji: string) => {
@@ -750,8 +794,7 @@ const Wrap = ({
             res.version !== draftSaver.getVersion(draftTarget.nodeId) &&
             !isDirty()
           ) {
-            message.info('这篇文档已在其他地方更新，已载入最新内容');
-            onReload();
+            void showLatest();
           }
         })
         .catch(() => undefined);
@@ -764,7 +807,7 @@ const Wrap = ({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnline);
     };
-  }, [isDirty, saveDraft, draftSaver, draftTarget, onReload]);
+  }, [isDirty, saveDraft, draftSaver, draftTarget, showLatest]);
 
   // the layout's leave check and conflict dialog read and reset this editor
   useEffect(() => {

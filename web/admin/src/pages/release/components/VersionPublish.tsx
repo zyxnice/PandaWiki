@@ -50,6 +50,8 @@ interface VersionPublishProps {
   defaultSelected?: string[];
   onClose: () => void;
   refresh: () => void;
+  /** resolves false when it must not be published now: the dialog is closed */
+  beforePublish?: () => Promise<boolean>;
 }
 
 const VersionPublish = ({
@@ -57,6 +59,7 @@ const VersionPublish = ({
   defaultSelected = [],
   onClose,
   refresh,
+  beforePublish,
 }: VersionPublishProps) => {
   const { kb_id } = useAppSelector(state => state.config);
 
@@ -111,6 +114,10 @@ const VersionPublish = ({
     // 有选中的文档/文件夹或未发布目录时，允许提交。nav_ids 总是要传：不传表示
     // 发布全部目录，包括打开窗口之后别人刚建的
     if (node_ids.length > 0 || nav_ids.length > 0) {
+      if (beforePublish && !(await beforePublish())) {
+        onClose();
+        return;
+      }
       await postApiV1KnowledgeBaseRelease({
         kb_id,
         ...data,

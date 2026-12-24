@@ -12,7 +12,10 @@ type Json = {
   attrs?: Record<string, unknown>;
   [k: string]: unknown;
 };
-type Win = typeof window & { markdownCompat: Promise<unknown> };
+type Win = typeof window & {
+  markdownCompat: Promise<unknown>;
+  readTime: (markdown: string) => Promise<number>;
+};
 
 const uncaught: string[] = [];
 window.addEventListener('error', e => uncaught.push(String(e.message)));
@@ -179,6 +182,226 @@ export const MD_SAMPLES: Record<string, string> = {
   'bullet-ordered-3': '- 甲\n\n  3. 三\n  4. 四\n- 乙\n',
   'task-ordered-3': '- [ ] 甲\n\n  3. 三\n',
   'ordered-open-dollars': '1. $$\n   正文 **粗**\n2. b\n',
+  // code first in every kind of list; the first one is the reported document
+  'list-fence-ordered':
+    '1. ```js\n   const a = 1224;\n   ```\n2. 代码块后一项\n',
+  'list-fence-ordered-crlf':
+    '1. ```js\r\n   const a = 1224;\r\n   ```\r\n2. 代码块后一项\r\n',
+  'list-fence-ordered-second':
+    '1. 一\n2. ```js\n   if (a) {\n     b();\n   }\n   ```\n3. 三\n',
+  'list-fence-ordered-then-text':
+    '1. ```js\n   a\n   ```\n   后文 **粗**\n\n   第二段\n   1. 子\n2. b\n',
+  'list-fence-ordered-numbers':
+    '1. ```\n   1. foo\n   2. bar\n   ```\n2. 文字\n   ```\n   1. foo\n   ```\n',
+  'list-fence-ordered-tab':
+    '1. ```go\n\tfunc a() {\n\t\treturn\n\t}\n\t```\n2. b\n',
+  'list-fence-ordered-long': '1. ````md\n   ```\n   x\n   ```\n   ````\n2. b\n',
+  'list-fence-bullet': '- ```js\n  const a = 1224;\n  ```\n- 后一项\n',
+  'list-fence-bullet-then-text':
+    '- ```js\n  a\n  ```\n  后文 **粗**\n- 后一项\n',
+  'list-fence-task':
+    '- [ ] ```js\n  const a = 1224;\n    b\n  ```\n- [x] 后一项\n',
+  'list-fence-task-6':
+    '- [ ] ```js\n      const a = 1224;\n        b\n      ```\n- [x] 后一项\n',
+  'list-fence-task-mixed':
+    '- 甲\n- [ ] ```js\n  a\n  ```\n  后文 **粗**\n- [x] 乙\n',
+  'list-fence-nested':
+    '1. 外\n   1. ```js\n      a\n        b\n      ```\n   2. 内\n2. b\n',
+  'list-fence-nested-bullet':
+    '- 外\n  1. ```js\n     a\n     ```\n  2. 内\n     - ```js\n       c\n       ```\n',
+  'list-fence-nested-task':
+    '- [ ] 外\n  - [ ] ```js\n    a\n    ```\n  - [x] 内\n- [x] b\n',
+  'list-fence-in-quote':
+    '> 1. ```js\n>    a\n>    ```\n> 2. b\n\n:::alert {variant="info"}\n1. ```js\n   a\n   ```\n2. b\n:::\n',
+  // text again: nothing closes the code, or it is inline code
+  'list-fence-open':
+    '1. ```js\n   a\n2. b\n\n文字\n\n- [ ] ```js\n  a\n- [x] b\n',
+  'list-fence-inline': '1. ```npm i```\n2. b\n',
+  'list-fence-after-text':
+    '1. 安装\n\n   ```bash\n   npm i\n   ```\n\n2. 配置\n\n   ```yaml\n   a:\n     b: 1\n   ```\n\n   > 注意\n\n3. 完成\n',
+  // other blocks first
+  'list-quote-ordered':
+    '1. > 引用 **粗**\n   > 第二行\n\n   后文\n2. > ```\n   > a\n   > ```\n3. b\n',
+  'list-quote-bullet': '- > 引用\n  > 第二行\n\n  后文\n- b\n',
+  'list-heading-ordered':
+    '1. ## 小节\n   正文 **粗**\n   - 子\n2. ### 小节二\n\n   正文\n',
+  'list-heading-nested': '- 外\n  1. ## 小节\n     正文\n  2. b\n',
+  'list-table-ordered':
+    '1. | a | b |\n   | - | - |\n   | 1 | **2** |\n\n   后文\n2. b\n',
+  'list-table-bullet': '- | a | b |\n  | - | - |\n  | 1 | **2** |\n- b\n',
+  'list-alert-then-text':
+    '1. :::alert {variant="info"}\n   提示\n   :::\n   后文 **粗**\n   更多\n2. b\n',
+  'list-alert-bullets':
+    '1. :::alert {variant="info"}\n   - 甲\n     - 乙\n   :::\n2. b\n',
+  'list-alert-task':
+    '- [ ] :::alert {variant="info"}\n  提示\n  :::\n- [ ] $$\n  x^2\n  $$\n- [x] b\n',
+  // numbered lines inside a ::: block are no items of the list around it
+  'list-alert-numbers':
+    '1. :::alert {variant="info"}\n   1. 先停服务\n   2. 再备份\n   :::\n2. 完成\n',
+  'list-alert-numbers-blank':
+    '1. :::alert {variant="info"}\n\n   1. 先停服务\n   2. 再备份\n\n   :::\n\n2. 完成\n',
+  'list-alert-numbers-after-text':
+    '1. 步骤\n   :::alert {variant="info"}\n   1. 先停服务\n   2. 再备份\n   :::\n   后文 **粗**\n2. 完成\n',
+  'list-alert-numbers-nested':
+    '- 外\n  1. 内\n     - :::alert {variant="info"}\n       1. 先停服务\n       2. 再备份\n       :::\n  2. b\n',
+  'list-alert-numbers-open':
+    '1. :::alert {variant="info"}\n   1. 甲\n   2. 乙\n2. :::tip\n   1. 甲\n   :::\n',
+  'list-html-table':
+    '1. <table>\n   <tr><td>格</td></tr>\n   </table>\n2. <div>\n   块 <b>粗</b>\n   </div>\n3. b\n',
+  'list-html-bullet':
+    '- <details>\n  <summary>s</summary>\n  y\n  </details>\n- b\n',
+  'list-html-markdown': '1. <div>\n   块 **粗**\n   </div>\n2. b\n',
+  // elements that only hold content: the Markdown in and after them is shown
+  // formatted
+  'list-html-font-task':
+    '- [ ] <font color="red">\n  **注意** 先备份\n  </font>\n- [x] 完成\n',
+  'list-html-center-task':
+    '- [ ] <center>\n  ![图](/static-file/a.png)\n  </center>\n',
+  'list-html-center':
+    '1. <center>\n   ![图](/static-file/a.png)\n   </center>\n2. 完成\n',
+  'list-html-div-then-text':
+    '1. <div align="center">\n   ![图](/static-file/a.png)\n   </div>\n   然后点击 **保存**\n2. 完成\n',
+  'list-html-div-then-code':
+    '1. <div>\n   说明\n   </div>\n   ```bash\n   npm i\n   ```\n2. 完成\n',
+  'list-html-div-list':
+    '1. <div>\n   - 甲\n   - 乙\n   </div>\n2. <span>\n   ```js\n   a\n   ```\n   </span>\n',
+  'list-html-quote':
+    '1. <blockquote>\n   引用 **粗**\n   </blockquote>\n2. <h3>\n   小节 **粗**\n   </h3>\n',
+  'list-html-quote-task':
+    '- [ ] <blockquote>\n  引用 **粗**\n  </blockquote>\n- [ ] <h3>\n  小节 **粗**\n  </h3>\n',
+  'list-html-quote-text':
+    '1. <blockquote>\n   引用\n   </blockquote>\n2. <h3>\n   小节\n   </h3>\n',
+  'list-html-video-text':
+    '1. <video src="/static-file/a.mp4" controls="true">\n   文字\n   </video>\n2. b\n',
+  'list-html-below-text':
+    '1. 一\n   说明\n   <div>\n   **粗**\n   </div>\n   后文 **粗**\n2. 二\n   说明\n   <table>\n   <tr><td>格</td></tr>\n   </table>\n   后文 **粗**\n',
+  'list-html-details-below-text':
+    '1. 文字\n   说明\n   <details>\n   <summary>s</summary>\n   y\n   </details>\n2. b\n',
+  'list-comment':
+    '1. <!--\n   注释\n   -->\n   文字 **粗**\n2. b\n\n- [ ] <!--\n  注释\n  -->\n  文字\n',
+  'list-html-one-line':
+    '1. <kbd>K</kbd> 甲\n   <kbd>L</kbd> 乙\n2. <u>一 **粗**\n   二</u> 后\n3. <div>块</div>\n',
+  // lists first
+  'list-ordered-ordered':
+    '1. 1. 甲\n   2. 乙\n      - 子\n2. 1) 丙\n   2) 丁\n3. b\n',
+  'list-ordered-ordered-fence': '1. 1. ```js\n      a\n      ```\n2. b\n',
+  'list-ordered-bullet-numbers':
+    '1. - 甲\n     1. 一\n     2. 二\n   - ```\n     1. foo\n     ```\n2. b\n',
+  'list-rule-bullet': '- ***\n- b\n',
+  // exported with the whole block inside the item
+  'list-ordered-10-bullet-fence': '10. - ```js\n      a\n      ```\n',
+  'list-ordered-9-quote':
+    '9. > 引用\n\n   后文\n10. > 引用\n\n    后文\n    - 子\n',
+  'list-quote-table': '1. > | a | b |\n   > | - | - |\n   > | 1 | 2 |\n2. b\n',
+  'list-quote-empty-line': '1. >\n   > 引用\n2. >> 引用\n   >> 第二行\n3. >\n',
+  'list-html-table-task':
+    '- [ ] <table>\n  <tr><td>1</td></tr>\n  </table>\n- [x] b\n',
+  'list-html-list-task':
+    '- [ ] <ul>\n  <li>甲</li>\n  </ul>\n- [ ] <blockquote>\n  引用\n  </blockquote>\n- [x] b\n',
+  'list-table-task':
+    '- [ ] | a | b |\n  | - | - |\n  | 1 | **2** |\n\n  后文\n- [x] b\n',
+  'list-table-task-mixed':
+    '- 甲\n- [ ] | a |\n  | - |\n  | 1 |\n- [x] <table>\n  <tr><td>1</td></tr>\n  </table>\n',
+  // no blocks: signs that are only text
+  'list-signs':
+    '1. >5 MB 的文件\n2. #1 号\n3. ____\n4. -5℃\n5. a | b\n6. ---\n',
+  'list-signs-task':
+    '- [ ] > 引\n- [ ] ## 小\n- [ ] - 甲\n- [ ] | a |\n- [ ] ____\n',
+  'alert-then-text':
+    ':::alert {variant="info"}\n提示\n:::\n后文 **粗**\n更多\n',
+  'alert-then-alert':
+    ':::alert {variant="info"}\n甲\n:::\n:::alert {variant="error"}\n乙\n:::\n## 标题\n',
+  // steps indented by tabs, with code one level further in
+  'list-tab-ordered-fence':
+    '1. 安装\n\t1. 下载\n\t\t```bash\n\t\tnpm i\n\t\t```\n\t2. 重启\n2. 完成\n',
+  'list-tab-bullet-fence':
+    '1. 安装\n\t- Linux\n\t\t```bash\n\t\tnpm i\n\t\t\tb\n\t\t```\n\t- Windows 见 **说明**\n2. 完成\n',
+  'list-tab-task-fence':
+    '1. 安装\n\t- [ ] Linux\n\t\t```bash\n\t\tnpm i\n\t\t```\n\t- [ ] Windows 见 **说明**\n\n\t\t后文\n2. 完成\n',
+  'list-tab-alert-fence':
+    '1. 安装\n\t- Linux\n\t\t:::alert {variant="info"}\n\t\t```bash\n\t\tnpm i\n\t\t```\n\t\t:::\n\t:::alert {variant="info"}\n\t```bash\n\tnpm i\n\t```\n\t:::\n2. 完成\n',
+  'list-tab-below-text':
+    '1. 安装\n\t说明 **粗**\n\t\t- 甲\n\t\t- 乙\n2. 完成\n',
+  // steps indented by 4 spaces, one more than the text after "1. "
+  'list-four-task':
+    '1. 步骤\n    - [ ] 甲\n    - [ ] 乙\n    - [x] 丙\n2. 完成\n',
+  'list-four-task-nested':
+    '1. 检查\n    - [ ] 服务\n        - [ ] 端口\n    - [ ] 磁盘\n    - [ ] 日志\n2. 完成\n',
+  'list-four-task-text':
+    '1. 步骤\n    - [ ] 甲\n    后文说明 **粗**\n2. 步骤\n    - [ ] 乙\n    ![图](/static-file/a.png)\n3. 完成\n',
+  'list-four-task-10': '10. 步骤\n     - [ ] 甲\n     - [ ] 乙\n11. 完成\n',
+  'list-four-task-first':
+    '1. - [ ] 准备环境\n    安装依赖后重启\n2. - [ ] 甲\n    - [ ] 乙\n3. 完成\n',
+  'list-four-bullet-alert':
+    '1. 运行\n    - 一\n    :::alert {variant="info"}\n    提示\n    :::\n2. 完成\n',
+  'list-four-bullet-alert-blank':
+    '1. 运行\n    - 一\n    :::alert {variant="info"}\n\n    提示\n    - 甲\n\n    :::\n    - 二\n2. 完成\n',
+  'list-four-bullet-math':
+    '1. 运行\n    - 一\n    $$\n    x^2\n    $$\n2. 完成\n',
+  'list-four-alert':
+    '1. :::alert {variant="info"}\n    提示\n    :::\n2. 步骤\n    :::alert {variant="info"}\n    提示\n    :::\n    后文\n3. 完成\n',
+  'list-four-text-fence':
+    '1. 安装\n    说明\n    接着\n    ```py\n    def f():\n        return 1\n    ```\n    后文\n2. 完成\n',
+  // a ::: block after a list in the same item, as it is exported
+  'list-alert-after-bullets':
+    '1. 步骤\n   - 一\n   :::alert {variant="info"}\n\n   提示\n\n   :::\n2. - 一\n   :::alert {variant="info"}\n   - 甲\n   :::\n',
+  'list-alert-in-task-alert':
+    '1. 步骤\n   :::alert {variant="info"}\n   - [ ] 甲\n     :::alert {variant="error"}\n     乙\n     :::\n   :::\n2. 完成\n',
+  // tasks with content indented by tabs: lists, code, tabs in the code
+  'task-tab-bullet-fence':
+    '- [ ] 部署\n\t- 安装\n\t- ```bash\n\t\tnpm i\n\t\t```\n\t- 重启\n- [ ] 完成\n\n## 后文\n\n> 引用\n',
+  'task-tab-bullet-fence-spaces':
+    '- [ ] 部署\n\t- 安装\n\t- ```bash\n\t  npm i\n\t  ```\n\t- 重启\n- [ ] 完成\n\n## 后文\n',
+  'task-tab-code':
+    '- [ ] 脚本\n\t```py\n\tdef f():\n\t    return 1\n\t```\n- [ ] ```yaml\n\ta:\n\t  b: 1\n\t```\n- [x] 完成\n',
+  'task-tab-code-tabs':
+    '- [ ] 脚本\n\t```make\n\tall:\n\t\techo 1\n\t```\n- [ ] 脚本\n  ```make\n  all:\n  \techo 1\n  ```\n',
+  'task-tab-levels':
+    '- [ ] 一\n\t- 甲\n\t\t- 乙\n\t\t\t1. 丙\n\t\t- 丁\n\t- [ ] 戊\n\t\t- [x] 己\n\t后文\n- [ ] 二\n',
+  // a numbered list 4 spaces or a tab below a bullet is read by marked itself
+  'list-four-bullet-numbers':
+    '1. - 安装\n        1. 下载 [安装包](https://a.test/x) <https://b.test/>\n        2. ![截图](/static-file/a.png)\n        3. **粗** `码` $x$ ~~删~~\n    - 重启\n2. 完成\n',
+  'list-four-bullet-numbers-last':
+    '1. - 安装\n        1. 下载 [安装包](https://a.test/x)\n        2. ![截图](/static-file/a.png)\n2. 完成\n',
+  'list-tab-bullet-numbers':
+    '1. - 安装\n\t\t1. 下载 [安装包](https://a.test/x)\n\t\t2. ![截图](/static-file/a.png)\n\t- 重启\n2. 完成\n',
+  'bullet-four-numbers':
+    '- 安装\n    1. 下载 [安装包](https://a.test/x) **粗**\n    2. ![截图](/static-file/a.png)\n- 重启\n',
+  // ":::" as a line of code in an alert
+  'alert-fence-colons':
+    ':::alert {variant="info"}\n最后一行单独写三个冒号：\n```md\n:::\n```\n:::\n\n## 后面的标题\n\n后面的段落 **粗**\n\n- 列表\n',
+  'alert-fence-colons-more':
+    ':::alert {variant="info"}\n~~~\n甲\n:::\n乙\n:::\n~~~\n- ```\n  :::\n  ```\n\n```\n:::\n```\n内容\n:::\n后文\n',
+  'alert-fence-colons-pair':
+    ':::alert {variant="info"}\n```md\n:::tip\n甲\n:::\n```\n:::\n\n后文\n',
+  'alert-fence-colons-open':
+    ':::alert {variant="info"}\n```md\n:::\n```\n\n## 后文\n',
+  'alert-open-fence-twice':
+    ':::alert {variant="info"}\n```\n甲\n:::\n\n:::alert {variant="info"}\n```\n乙\n:::\n\n后文\n',
+  'list-alert-fence-colons':
+    '1. :::alert {variant="info"}\n   ```md\n   :::\n   ```\n   :::\n2. 步骤\n   :::alert {variant="info"}\n   ```md\n   :::\n   ```\n   :::\n3. 完成\n',
+  // code indented by 4 more than the text of the item
+  'list-eight-code':
+    '1. 运行：\n\n        # 安装依赖\n        npm i\n        npm start\n\n2. 运行：\n\n        npm i\n\n        npm start\n\n   后文 **粗**\n3. 完成\n',
+  'list-eight-bullets': '1. 运行：\n\n        - 甲\n        - 乙\n\n2. 完成\n',
+  // ::: and $$ blocks indented by 4 spaces or a tab below a bullet or task
+  'bullet-four-alert-first':
+    '- :::alert {variant="info"}\n    提示\n    :::\n- 完成\n',
+  'bullet-four-alert':
+    '- 步骤\n    :::alert {variant="info"}\n    提示 **粗**\n\n    - 甲\n    :::\n- 步骤\n\n    :::alert {variant="info"}\n    提示\n    :::\n- 完成\n',
+  'bullet-tab-alert':
+    '- 步骤\n\t:::alert {variant="info"}\n\t提示\n\t:::\n- 完成\n',
+  'task-four-alert':
+    '- [ ] 步骤\n    :::alert {variant="info"}\n    提示\n    :::\n- [ ] 步骤\n\t:::alert {variant="info"}\n\t提示\n\t:::\n- [ ] 完成\n',
+  'bullet-four-math':
+    '- 步骤\n    $$\n    x^2\n    $$\n- 步骤\n\t$$\n\tx^2\n\t$$\n- $$\n    x^2\n    $$\n- 完成\n',
+  'alert-four-open':
+    '- 步骤\n    :::alert {variant="info"}\n    提示\n- 步骤\n    花费 $$ 元\n- 完成\n\n正文\n  :::alert\n  后文\n',
+  // text that was lost
+  'task-one-space': '- [ ] 甲\n 后文 **粗**\n - [ ] 乙\n- [x] 丙\n',
+  'task-nested-then-text': '- [ ] 甲\n  - [ ] 乙\n\n  后文 **粗**\n- [x] 丙\n',
+  'ordered-below-bullet-numbers':
+    '1. 一\n   - 甲\n     1. 下载\n     2. 安装\n   1. 检查\n2. 二\n',
   // continuation lines indented by one space or a tab
   'ordered-one-space': '1. 一\n 后文 **粗**\n2. b\n',
   'ordered-tab': '1. 一\n\t后文 **粗**\n2. b\n',
@@ -399,12 +622,15 @@ const sig = (node: Json): string => {
   );
 };
 const TAGS = ['img', 'video', 'audio', 'iframe', 'li', 'table', 'pre', 'a'];
+// not the icon of a link: the site's own first, which becomes a drawn one some
+// time after it failed to load
+const LINK_ICON = '.MuiAvatar-img';
 const shown = (ref: Ref) => {
   const dom = ref.editor!.view.dom as HTMLElement;
   return {
     text: dom.innerText,
     tags: Object.fromEntries(
-      TAGS.map(t => [t, dom.querySelectorAll(t).length]),
+      TAGS.map(t => [t, dom.querySelectorAll(`${t}:not(${LINK_ICON})`).length]),
     ),
   };
 };
@@ -470,3 +696,16 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   preview.unmount();
   return { md, html, setContent };
 })();
+
+// how long (ms) reading a document takes, without showing it
+(window as Win).readTime = async markdown => {
+  const { ref, unmount } = await create('', 'markdown');
+  const reader = ref.editor as unknown as {
+    markdown: { parse: (markdown: string) => unknown };
+  };
+  const from = performance.now();
+  reader.markdown.parse(markdown);
+  const ms = Math.round(performance.now() - from);
+  unmount();
+  return ms;
+};

@@ -60,6 +60,11 @@ add('long', LONG, 'md');
 add('md', '# md\n', 'md');
 add('html', '<p>rich</p>', 'html');
 add('other', '# other\n', 'md');
+add(
+  'table',
+  '<table><tbody><tr><td><p>a</p></td><td><p>b</p></td></tr></tbody></table>',
+  'html',
+);
 
 // switches documents the way the catalog does: through the leave check
 const Switcher = () => {
@@ -123,7 +128,7 @@ const rich = () =>
   document.querySelector<
     HTMLElement & {
       editor: {
-        commands: { focus: (at: 'end') => void };
+        commands: { focus: (at: 'end' | number) => void };
         storage: { characterCount: { characters: () => number } };
       };
     }
@@ -133,8 +138,11 @@ const body = () => ace()?.getValue() ?? rich()?.innerText;
 const toEnd = async () => {
   ace()?.focus();
   ace()?.navigateFileEnd();
-  // focuses in the next frame, which may come later on a slow computer
   if (!ace()) rich().editor.commands.focus('end');
+  await focused();
+};
+/** focuses in the next frame, which may come later on a slow computer */
+const focused = async () => {
   await until('the focus', () =>
     document.activeElement?.closest('.ace_editor, .ProseMirror'),
   );
@@ -245,6 +253,8 @@ const setHidden = (hidden: boolean) => {
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz'.repeat(2);
 /** more than the 50 updates in a row that React takes for an endless loop */
 const MANY = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(3);
+// more in a cell: the menus of its row and column fall behind more slowly
+const MANY_IN_CELL = MANY.repeat(3);
 const SLOW = 700;
 const slowSaves = () => (server.latency = r => (r.method === 'PUT' ? SLOW : 5));
 const pickIcon = async () => {
@@ -322,6 +332,143 @@ const SAVES: Record<string, (id: string) => Promise<unknown>> = {
   },
 };
 
+const center = (el: Element) => {
+  const { x, y, width, height } = el.getBoundingClientRect();
+  return { x: x + width / 2, y: y + height / 2 };
+};
+const releases = () =>
+  requests.filter(r => r.url === '/api/v1/knowledge_base/release').length;
+const dialog = () => document.querySelector('[role=dialog]');
+/** confirms the dialog of "保存并发布" */
+const publish = async () => {
+  await until('the list', () =>
+    document.querySelector('[role=dialog] input[type=checkbox]'),
+  );
+  await press('确认', () => byText('[role=dialog] button', '确认'));
+  await until('closed', () => !dialog());
+};
+
+/**
+ * Everything is saved here, then somebody else writes and nothing more is
+ * typed: saving and publishing have to show their text first.
+ */
+const theirs = (id: string) => () => {
+  list(id);
+  const old = docs[id].content;
+  // the messages shown since the last look
+  const messages: string[] = [];
+  const watch = new MutationObserver(changes => {
+    for (const { addedNodes } of changes)
+      for (const node of addedNodes)
+        if ((node as Element).closest?.('.MuiSnackbar-root'))
+          messages.push(node.textContent!);
+        else
+          (node as Element)
+            .querySelectorAll?.('.MuiSnackbar-root')
+            .forEach(e => messages.push(e.textContent!));
+  });
+  watch.observe(document.body, { subtree: true, childList: true });
+  const told = async () => {
+    await Promise.race([
+      until('a message', () => messages.some(Boolean)),
+      sleep(3000),
+    ]);
+    await sleep(200);
+    return [...new Set(messages.splice(0).filter(Boolean))].join('|');
+  };
+  const write = (text: string) => {
+    docs[id].content = id === 'md' ? text : `<p>${text}</p>`;
+  };
+  const loaded = async (text: string) => {
+    const shown = () => body()?.trim() === text;
+    await Promise.race([until(text, shown), sleep(3000)]);
+    await sleep(500); // the editor has the text as it is
+    return body()?.trim();
+  };
+  return open(id, async () => {
+    const save = () => chrome(key('s', MOD));
+    const sent = () => contents().length;
+    try {
+      await toEnd();
+      await type('mine');
+      await save();
+      await until('the save', sent);
+      const out: Record<string, unknown> = { saved: await told() };
+      // nobody else wrote: said again, not written again
+      await save();
+      out.again = [await told(), sent()];
+      // it cannot be told whether somebody did
+      const answer = server.answer;
+      server.answer = r =>
+        r.method === 'GET' && r.params?.format === 'raw'
+          ? { success: false, message: '读取失败' }
+          : answer(r);
+      await save();
+      out.unknown = [await told(), sent()];
+      server.answer = answer;
+      write('theirs 1');
+      await save();
+      out.key = [await told(), await loaded('theirs 1'), sent()];
+      write('theirs 2');
+      await menu('保存', '保存');
+      out.button = [await told(), await loaded('theirs 2'), sent()];
+      write('theirs 3');
+      await menu('保存', '保存并发布');
+      out.publish = [await told(), await loaded('theirs 3'), !!dialog()];
+      // seen now; written once more while the dialog is open
+      await menu('保存', '保存并发布');
+      await until('the dialog', dialog);
+      write('theirs 4');
+      await publish();
+      out.confirm = [await told(), await loaded('theirs 4'), releases()];
+      await menu('保存', '保存并发布');
+      await publish();
+      const done = /版本发布成功$/.test(await told());
+      out.published = [done, releases(), body()?.trim(), sent()];
+      await menu('保存', '保存并发布');
+      out.nothingNew = [await told(), !!dialog()];
+      write('theirs 5');
+      await menu('保存', '保存并发布');
+      out.publishedBefore = [
+        await told(),
+        await loaded('theirs 5'),
+        !!dialog(),
+      ];
+      // typed while it looks: that is not replaced, but a conflict
+      write('theirs 6');
+      server.latency = r =>
+        r.method === 'GET' && r.params?.format === 'raw' ? 600 : 5;
+      const refuse = server.answer;
+      server.answer = r =>
+        r.method === 'PUT'
+          ? {
+              success: false,
+              code: 40009,
+              data: {
+                current_version: 'theirs',
+                editor_id: 'u2',
+                editor_account: 'somebody',
+                updated_at: '',
+              },
+            }
+          : refuse(r);
+      await toEnd();
+      await save();
+      await type('x');
+      out.typedOn = [
+        !!(await until('the conflict', () =>
+          document.body.innerText.includes('你的修改尚未保存'),
+        )),
+        body()?.trim(),
+      ];
+      return out;
+    } finally {
+      watch.disconnect();
+      docs[id].content = old;
+    }
+  });
+};
+
 const cases: Record<string, () => Promise<unknown>> = {
   typing: () =>
     open('long', async () => {
@@ -396,6 +543,40 @@ const cases: Record<string, () => Promise<unknown>> = {
       }
     });
   },
+  // the same in a table: the cell grows with every key, and what lies over it
+  table: () =>
+    open('table', async () => {
+      const cell = () => rich().querySelector('td')!;
+      // the mouse stays over the cell: the handles of its row and column show
+      const mouse = { ...center(cell()), button: 'left', clickCount: 1 };
+      await chrome([
+        ['Input.dispatchMouseEvent', { ...mouse, type: 'mouseMoved' }],
+        ['Input.dispatchMouseEvent', { ...mouse, type: 'mousePressed' }],
+        ['Input.dispatchMouseEvent', { ...mouse, type: 'mouseReleased' }],
+      ]);
+      await focused();
+      rich().editor.commands.focus(5);
+      const frame = () =>
+        document.querySelector('.tiptap-table-selection-overlay > div');
+      await until('the frame', frame);
+      const width = cell().offsetWidth;
+      await chrome(
+        [...MANY_IN_CELL].flatMap(c => key(c)),
+        0,
+      );
+      await sleep(500);
+      const at = cell().getBoundingClientRect();
+      const over = frame()!.getBoundingClientRect();
+      return {
+        text: cell().innerText.trim(),
+        grown: cell().offsetWidth > width || cell().offsetHeight > 60,
+        handles: !!document.querySelector('[style*="--table-handle-ref"]'),
+        // the frame is where the cell is now
+        off: (['left', 'top', 'width', 'height'] as const).filter(
+          side => Math.abs(at[side] - over[side]) > 1,
+        ),
+      };
+    }),
   // the list beside the editor shows the title and icon as they are now
   catalog: () => {
     list('md', 'other');
@@ -600,6 +781,31 @@ const cases: Record<string, () => Promise<unknown>> = {
       docs.md.content = old;
       return { refused, saved, latest, goesOn: body() };
     }),
+  // saved, then the summary is changed and the document published
+  summaryLater: () => {
+    list('md');
+    return open('md', async () => {
+      await toEnd();
+      await type('new');
+      await chrome(key('s', MOD));
+      await until('the save', () => contents().length);
+      await sleep(500);
+      focusEnd(summary());
+      await type('more');
+      await sleep(2000);
+      const kept = body();
+      await menu('保存', '保存并发布');
+      await publish();
+      return {
+        kept,
+        body: body(),
+        // nothing but the text and the summary, once each
+        saved: saves().map(r => r.body!.content ?? r.body!.summary),
+        published: releases(),
+      };
+    });
+  },
+  ...Object.fromEntries(['md', 'html'].map(id => [`theirs-${id}`, theirs(id)])),
 };
 
 win.editorTyping = (async () => {

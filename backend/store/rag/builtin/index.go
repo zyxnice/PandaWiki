@@ -69,6 +69,7 @@ type IndexedChunk struct {
 
 type docEntry struct {
 	id     string
+	title  string // normalizeText, for the document search
 	acl    DocACL
 	chunks []int32
 }
@@ -99,14 +100,14 @@ func newDatasetIndex(model string, dim int) *datasetIndex {
 	return &datasetIndex{model: model, dim: dim, docs: map[string]*docEntry{}}
 }
 
-func (x *datasetIndex) replaceDoc(id string, acl DocACL, chunks []IndexedChunk) {
+func (x *datasetIndex) replaceDoc(id, title string, acl DocACL, chunks []IndexedChunk) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.removeLocked(id)
 	if len(chunks) == 0 {
 		return
 	}
-	d := &docEntry{id: id, acl: acl, chunks: make([]int32, 0, len(chunks))}
+	d := &docEntry{id: id, title: normalizeText(title), acl: acl, chunks: make([]int32, 0, len(chunks))}
 	for _, c := range chunks {
 		if len(c.Vec.q) != x.dim {
 			continue // never mix dimensions; the engine rejects these earlier
@@ -186,6 +187,12 @@ type hit struct {
 	seq    int
 	score  float64 // cosine, or approximate keyword score
 	cosine float64
+
+	// for the document search only
+	title    string // of the document, normalized
+	terms    uint64 // the query terms its filter passes (bit i: terms[i])
+	length   uint16 // distinct terms in the chunk
+	byVector bool
 }
 
 type searchResult struct {
@@ -193,7 +200,9 @@ type searchResult struct {
 	keyword []hit // by approximate keyword score, best first
 	n       float64
 	avgLen  float64
-	df      []float64 // estimated document frequency per query term
+	// df is the estimated number of chunks with each query term; for the
+	// document search the number whose filter passes it (docQuery.estimate)
+	df []float64
 }
 
 // search scans every visible chunk once: it scores the vector, tests the
@@ -206,12 +215,66 @@ func (x *datasetIndex) search(q *qvec, terms []queryTerm, acc Access, kVec, kKw 
 	if q != nil && len(q.q) != x.dim {
 		q = nil
 	}
+	masks, all, res := x.scan(q, terms, acc, kVec, nil)
+	res.vector = all.sorted()
 
+	if len(terms) > 0 {
+		var kw hitHeap
+		for i, m := range masks {
+			if m == 0 {
+				continue
+			}
+			e := &x.chunks[i]
+			s := keywordScore(m, terms, e.terms.terms, res.avgLen)
+			kw.pushTop(hit{id: e.id, slot: int32(i), doc: e.doc.id, seq: int(e.seq), score: s}, kKw)
+		}
+		res.keyword = kw.sorted()
+		if q != nil {
+			for i := range res.keyword {
+				res.keyword[i].cosine = q.cosine(x.chunks[res.keyword[i].slot].vec)
+			}
+		}
+	}
+	return res
+}
+
+// keywordScore approximates BM25 from the terms a chunk's filter passes.
+func keywordScore(mask uint64, terms []queryTerm, chunkTerms uint16, avgLen float64) float64 {
+	var s float64
+	for t := range terms {
+		if mask&(1<<t) != 0 {
+			s += terms[t].idf
+		}
+	}
+	norm := 1.2 * (0.25 + 0.75*float64(chunkTerms)/math.Max(avgLen, 1))
+	s *= 2.2 / (1 + norm)
+	return s
+}
+
+// docView is the part of an index a document search looks at (searchDocs).
+type docView struct {
+	in      []bool    // by slot: a chunk of a document the searcher may find
+	cosines []float32 // by slot, filled in by scan
+}
+
+// scan tests every chunk for the terms and, for answers, sets their idf. It
+// returns, for the chunks acc may see, the terms found (bit i: terms[i]) by slot and the
+// best kVec vector hits. The caller holds x.mu and has checked q.
+//
+// How rare a term is counts all chunks for answers. For the document search
+// (view set) the chunks outside the view do not exist: they count for
+// nothing, because its results tell how much of the search text a document
+// contains, rare words weighing more, and must not tell which words are
+// common in documents the searcher cannot see.
+func (x *datasetIndex) scan(q *qvec, terms []queryTerm, acc Access, kVec int, view *docView) ([]uint64, hitHeap, searchResult) {
 	n := len(x.chunks)
 	workers := min(runtime.GOMAXPROCS(0), max(1, n/4096))
 	type partial struct {
 		vec hitHeap
 		df  []int
+
+		live     int // of the view, like the fields of datasetIndex
+		sumTerms float64
 	}
 	masks := make([]uint64, n)
 	parts := make([]partial, workers)
@@ -225,22 +288,29 @@ func (x *datasetIndex) search(q *qvec, terms []queryTerm, acc Access, kVec, kKw 
 			p.df = make([]int, len(terms))
 			for i := lo; i < hi; i++ {
 				e := &x.chunks[i]
-				if e.doc == nil {
+				if e.doc == nil || view != nil && !view.in[i] {
 					continue
+				}
+				if view != nil {
+					p.live++
+					p.sumTerms += float64(e.terms.terms)
 				}
 				var m uint64
 				for t := range terms {
-					if e.terms.has(terms[t].hash) {
+					if terms[t].in(&e.terms) {
 						m |= 1 << t
 						p.df[t]++
 					}
 				}
-				if !e.doc.acl.visibleTo(acc) {
+				if view == nil && !e.doc.acl.visibleTo(acc) {
 					continue
 				}
 				masks[i] = m
 				if q != nil {
 					c := q.cosine(e.vec)
+					if view != nil {
+						view.cosines[i] = float32(c)
+					}
 					p.vec.pushTop(hit{id: e.id, slot: int32(i), doc: e.doc.id, seq: int(e.seq), score: c, cosine: c}, kVec)
 				}
 			}
@@ -248,11 +318,18 @@ func (x *datasetIndex) search(q *qvec, terms []queryTerm, acc Access, kVec, kKw 
 	}
 	wg.Wait()
 
-	res := searchResult{n: float64(x.live)}
-	if x.live > 0 {
-		res.avgLen = x.sumTerms / float64(x.live)
+	live, sumTerms := x.live, x.sumTerms
+	if view != nil {
+		live, sumTerms = 0, 0
+		for _, p := range parts {
+			live += p.live
+			sumTerms += p.sumTerms
+		}
 	}
-	// Bloom false positives inflate the observed counts by about sumFP.
+	res := searchResult{n: float64(live)}
+	if live > 0 {
+		res.avgLen = sumTerms / float64(live)
+	}
 	res.df = make([]float64, len(terms))
 	var all hitHeap
 	for _, p := range parts {
@@ -263,37 +340,15 @@ func (x *datasetIndex) search(q *qvec, terms []queryTerm, acc Access, kVec, kKw 
 			all.pushTop(h, kVec)
 		}
 	}
+	if view != nil {
+		return masks, all, res
+	}
+	// Bloom false positives inflate the observed counts by about sumFP.
 	for t := range res.df {
 		res.df[t] = math.Max(res.df[t]-x.sumFP, 0.5)
 		terms[t].idf = idf(res.n, res.df[t])
 	}
-	res.vector = all.sorted()
-
-	if len(terms) > 0 {
-		var kw hitHeap
-		for i, m := range masks {
-			if m == 0 {
-				continue
-			}
-			e := &x.chunks[i]
-			var s float64
-			for t := range terms {
-				if m&(1<<t) != 0 {
-					s += terms[t].idf
-				}
-			}
-			norm := 1.2 * (0.25 + 0.75*float64(e.terms.terms)/math.Max(res.avgLen, 1))
-			s *= 2.2 / (1 + norm)
-			kw.pushTop(hit{id: e.id, slot: int32(i), doc: e.doc.id, seq: int(e.seq), score: s}, kKw)
-		}
-		res.keyword = kw.sorted()
-		if q != nil {
-			for i := range res.keyword {
-				res.keyword[i].cosine = q.cosine(x.chunks[res.keyword[i].slot].vec)
-			}
-		}
-	}
-	return res
+	return masks, all, res
 }
 
 // hitHeap is a min-heap on score used to keep the top k.

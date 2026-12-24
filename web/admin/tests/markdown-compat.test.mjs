@@ -25,9 +25,24 @@ test(
   async () => {
     const main = read('main.json');
     const changed = read('changed.json');
+    const fences = JSON.stringify('1. a\n' + '   ```js\n   x\n'.repeat(15000));
+    const deep = JSON.stringify(
+      ['1. ', '- ', '> ', '1) ', '- > '].map(
+        sign => `1. ${sign.repeat(1000)}a`,
+      ),
+    );
+    const tabs = JSON.stringify('1. a\n' + '\t\t\t```\n'.repeat(10000));
     const r = await evaluateInChrome(
       chrome,
-      [await bundlePage('markdown-compat.tsx'), 'window.markdownCompat'],
+      [
+        await bundlePage('markdown-compat.tsx'),
+        `window.markdownCompat.then(async r => ({
+          ...r,
+          fencesTime: await window.readTime(${fences}),
+          deepTimes: await Promise.all(${deep}.map(window.readTime)),
+          tabsTime: await window.readTime(${tabs}),
+        }))`,
+      ],
       // a page of the site: relative addresses resolve as there
       { path: '/doc/editor/1' },
     );
@@ -60,5 +75,29 @@ test(
         }
       }
     assert.ok(same.length > 100, `${same.length} samples as on main`);
+
+    // list items are read back from their export as they were, whatever they
+    // start with (HTML becomes Markdown, a comment is not exported)
+    const plain = doc => doc.replaceAll('"indent":"0"', '"indent":0');
+    const lists = Object.entries(r.md).filter(
+      ([name]) =>
+        /^(list|ordered|bullet|task)-/.test(name) &&
+        !/html|comment|mixed/.test(name),
+    );
+    assert.ok(lists.length > 50, `${lists.length} lists`);
+    for (const [name, got] of lists) {
+      assert.equal(plain(got.reopened), plain(got.doc), `md/${name}: reopened`);
+      assert.equal(got.reopenedMarkdown, got.markdown, `md/${name}: exported`);
+    }
+
+    // many code fences that nothing closes in one item: 0.1 s, and 20 s when
+    // each of them was looked for down to the last line
+    assert.ok(r.fencesTime < 5000, `${r.fencesTime} ms`);
+    // a thousand lists or quotes in one line are read, not "Maximum call stack
+    // size exceeded" (which fails the evaluation above)
+    assert.ok(Math.max(...r.deepTimes) < 5000, `${r.deepTimes} ms`);
+    // 5000 code blocks in one item: the rest of the document was split into
+    // lines again for each of them
+    assert.ok(r.tabsTime < 5000, `${r.tabsTime} ms`);
   },
 );

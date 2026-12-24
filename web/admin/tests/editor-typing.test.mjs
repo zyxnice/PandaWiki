@@ -73,6 +73,17 @@ describe('document editor', { concurrency: 2 }, () => {
     });
   });
 
+  test('the same in a cell of a table', { skip }, async () => {
+    const many = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(9);
+    const { table } = await run('^table$');
+    assert.deepEqual(table, {
+      text: `a${many}`,
+      grown: true,
+      handles: true,
+      off: [],
+    });
+  });
+
   for (const [id, text] of [
     ['md', '# md\n'],
     ['html', 'rich'],
@@ -140,4 +151,44 @@ describe('document editor', { concurrency: 2 }, () => {
       });
     },
   );
+
+  // The summary was saved with the text of when the page was opened: what was
+  // typed and saved since was gone, and the old text was published.
+  test(
+    'the summary is changed after the text was saved, then published',
+    { skip },
+    async () => {
+      const { summaryLater } = await run('^summaryLater$');
+      assert.deepEqual(summaryLater, {
+        kept: '# md\nnew',
+        body: '# md\nnew',
+        saved: ['# md\nnew', '原来的摘要more'],
+        published: 1,
+      });
+    },
+  );
+
+  for (const id of ['md', 'html'])
+    test(
+      `saving and publishing look for what somebody else wrote (${id})`,
+      { skip },
+      async () => {
+        const r = await run(`^theirs-${id}$`);
+        const updated = '这篇文档已在其他地方更新，已载入最新内容';
+        const beforePublishing = `${updated}，请确认后再发布`;
+        assert.deepEqual(r[`theirs-${id}`], {
+          saved: '保存成功',
+          again: ['保存成功', 1], // not written once more
+          unknown: ['读取失败', 1],
+          key: [updated, 'theirs 1', 1],
+          button: [updated, 'theirs 2', 1],
+          publish: [beforePublishing, 'theirs 3', false],
+          confirm: [beforePublishing, 'theirs 4', 0],
+          published: [true, 1, 'theirs 4', 1],
+          nothingNew: ['当前已是最新版本！', false],
+          publishedBefore: [beforePublishing, 'theirs 5', false],
+          typedOn: [true, 'theirs 5x'],
+        });
+      },
+    );
 });

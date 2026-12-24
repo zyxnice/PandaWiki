@@ -1,6 +1,7 @@
 import '@/assets/fonts/font.css';
 import '@/assets/styles/index.css';
 import '@/assets/styles/markdown.css';
+import { ignoreEnterAfterDialog } from '@panda-wiki/ui/enterAfterDialog';
 import { wrapWindowOpen } from './utils/getBasename';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -23,6 +24,7 @@ const loadCSS = (href: string) => {
 loadCSS(`${window.__BASENAME__}/panda-wiki.css`);
 
 wrapWindowOpen(window.__BASENAME__ || '');
+ignoreEnterAfterDialog();
 dayjs.extend(duration);
 dayjs.extend(relativeTime);
 dayjs.locale('zh-cn');

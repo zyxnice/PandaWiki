@@ -89,3 +89,114 @@ test(
 test('batch import: every folder is created once', { skip }, async () => {
   assert.deepEqual((await run()).imported, ['目录一', '目录二']);
 });
+
+test(
+  'Enter or Space right after a dialog closed does not open it again',
+  { skip },
+  async () => {
+    const { enter } = await run();
+    const closed = { focus: true, open: false, kept: true };
+    const opened = { focus: true, open: true, kept: false };
+    // clicked "添加" and pressed Enter, or pressed Enter twice, or held it
+    assert.deepEqual(enter.clicked, { ...closed, sent: 1 });
+    assert.deepEqual(enter.pressed, { ...closed, sent: 1 });
+    assert.deepEqual(enter.held, { ...closed, sent: 1 });
+    assert.deepEqual(enter.cancelled, { ...closed, sent: 0 });
+    assert.deepEqual(enter.gone, { ...closed, sent: 0 });
+    assert.deepEqual(enter.space, { ...closed, sent: 1 });
+    assert.deepEqual(enter.spaceThenEnter, { ...closed, sent: 1 });
+    assert.deepEqual(enter.item, { ...closed, sent: 0 });
+    // the button still works with the keyboard: a moment later, or at once
+    // after Escape or another key
+    assert.deepEqual(enter.later, { ...opened, sent: 1 });
+    assert.deepEqual(enter.escape, { ...opened, sent: 0 });
+    assert.deepEqual(enter.tab, { ...opened, sent: 1 });
+    assert.deepEqual(enter.spaceLater, { ...opened, sent: 1 });
+    // a text gets every key
+    assert.deepEqual(enter.typing, { focus: true, typed: [true, true] });
+  },
+);
+
+test(
+  'a plain Modal is a dialog as well; a menu and a drawer open again',
+  { skip },
+  async () => {
+    const once = [true, '1'];
+    const twice = [true, '2'];
+    assert.deepEqual((await run()).over, {
+      'modal enter': once,
+      'modal space': once,
+      'drawer enter': twice,
+      'drawer space': twice,
+      'menu enter': twice,
+      'menu space': twice,
+    });
+  },
+);
+
+// The tests above set it up themselves: this is the page as it starts
+// (src/main.tsx), with a button and a dialog instead of the site.
+test(
+  'the admin site ignores that Enter in every dialog',
+  { skip },
+  async () => {
+    const r = await evaluateInChrome(
+      chrome,
+      [
+        `window.__BASENAME__ = '';
+        document.body.innerHTML = '<div id="root"></div>'`,
+        await bundlePage('main-enter.tsx', {
+          './App': `
+          import { Modal } from '@ctzhian/ui';
+          import { useState } from 'react';
+          export default () => {
+            const [open, setOpen] = useState(false);
+            return (
+              <>
+                <button onClick={() => setOpen(true)}>打开</button>
+                <Modal open={open} onCancel={() => setOpen(false)} />
+              </>
+            );
+          };`,
+        }),
+        'window.mainEnter',
+      ],
+      { path: '/' },
+    );
+    assert.deepEqual(r, { opened: true, focus: true, open: false });
+  },
+);
+
+// The second click still hits the menu while it fades out, when the first
+// save is on its way: it was sent as well once that one was done.
+test(
+  'editor: a double click on "保存" or "保存并发布" saves once',
+  { skip },
+  async () => {
+    const r = await evaluateInChrome(
+      chrome,
+      [await bundlePage('editor-save-once.tsx'), 'window.editorSaveOnce'],
+      { path: '/doc/editor/1' },
+    );
+    const once = '<p>ab1</p>';
+    assert.deepEqual(r.save.contents, [once]);
+    assert.ok(r.save.more.told, 'says that it is saved');
+    assert.deepEqual(r.publish.contents, [once]);
+    assert.ok(r.publish.more.dialog, 'goes on to publishing');
+    // what is typed in between, or later, is saved
+    const twice = [once, '<p>ab21</p>'];
+    assert.deepEqual(r.typed.contents, twice);
+    assert.ok(r.typed.more.told);
+    assert.deepEqual(r.later.contents, twice);
+    // the second click after a failed save tries again
+    assert.deepEqual(r.failed.contents, [once, once]);
+    assert.deepEqual(r.failed.more, { told: true, unsaved: false });
+    // a refused save waits for the user, and overwriting is sent
+    assert.deepEqual(r.conflict.more, { sent: 1, told: false });
+    assert.deepEqual(r.conflict.contents, [once, once]);
+    assert.deepEqual(
+      [r.conflict.sent[1].base, r.conflict.sent[1].force],
+      ['theirs', true],
+    );
+  },
+);

@@ -420,6 +420,61 @@ index a1284392c102b49a7f06bd52c3835b390e89ca58..0f6245abd6f069f82a7e629189fa3b8c
      var $pos = editor.state.doc.resolve(state.blockPos);
      for (var d = $pos.depth - 1; d >= 0; d--) {
        var node = $pos.node(d);
+diff --git a/dist/extension/component/TableHandle/TableHandleMenu.js b/dist/extension/component/TableHandle/TableHandleMenu.js
+index 9bd42c80d396a2bab45f70fffee980dcacf81eae..49ff21ad0c451870c3a5a6613b750ddb06b9c475 100644
+--- a/dist/extension/component/TableHandle/TableHandleMenu.js
++++ b/dist/extension/component/TableHandle/TableHandleMenu.js
+@@ -20,7 +20,7 @@ import { DeleteBack2LineIcon } from "../../../component/Icons/delete-back-2-line
+ import { getThemeTextBgColor, getThemeTextColor } from "../../../contants/enums";
+ import { Box, Divider, Typography, useTheme } from '@mui/material';
+ import { addColumnAfter, CellSelection, deleteCellSelection, TableMap } from '@tiptap/pm/tables';
+-import React, { useCallback, useEffect, useMemo, useState } from 'react';
++import React, { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+ import { MoreLineIcon } from "../../../component/Icons/more-line-icon";
+ import Menu from "../../../component/Menu";
+ import { getColumnCells, getIndexCoordinates, getRowCells, getRowOriginCoords, getTable, getUniqueCellsWithRect, selectCellsByCoords } from "../../../util/table-utils";
+@@ -202,7 +202,7 @@ export var TableHandleMenu = function TableHandleMenu(_ref) {
+     _useState4 = _slicedToArray(_useState3, 2),
+     isHeader = _useState4[0],
+     setIsHeader = _useState4[1];
+-  useEffect(function () {
++  useLayoutEffect(function () {
+     if (!editor || typeof index !== 'number' || typeof tablePos !== 'number') {
+       setIsHeader(false);
+       return;
+diff --git a/dist/extension/component/TableSelectionOverlay/index.js b/dist/extension/component/TableSelectionOverlay/index.js
+index 1f68bd2677d5f9da362025dfed3d243e5655c53a..b35ee6d0877d0cbbc1c6ad64953d6d3738650612 100644
+--- a/dist/extension/component/TableSelectionOverlay/index.js
++++ b/dist/extension/component/TableSelectionOverlay/index.js
+@@ -12,7 +12,7 @@ function _toPropertyKey(t) { var i = _toPrimitive(t, "string"); return "symbol"
+ function _toPrimitive(t, r) { if ("object" != _typeof(t) || !t) return t; var e = t[Symbol.toPrimitive]; if (void 0 !== e) { var i = e.call(t, r || "default"); if ("object" != _typeof(i)) return i; throw new TypeError("@@toPrimitive must return a primitive value."); } return ("string" === r ? String : Number)(t); }
+ import { FloatingPortal, useFloating } from '@floating-ui/react';
+ import { CellSelection, cellAround, columnResizingPluginKey } from '@tiptap/pm/tables';
+-import React, { useCallback, useEffect, useRef, useState } from 'react';
++import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+ import { domCellAround, getTable, rectEq } from "../../../util/table-utils";
+ 
+ // tl = top-left
+@@ -247,7 +247,9 @@ export var TableSelectionOverlay = function TableSelectionOverlay(_ref2) {
+     refs = _useFloating.refs,
+     floatingStyles = _useFloating.floatingStyles,
+     update = _useFloating.update;
+-  useEffect(function () {
++  // PandaWiki 补丁：和按键同一次做完。单元格随每个字变大，useEffect 里的更新排在后面的按键之后，
++  // 连续五十次 React 就当成死循环报错（#185）
++  useLayoutEffect(function () {
+     if (selectionRect) {
+       var virtualReference = createVirtualReference(selectionRect);
+       refs.setPositionReference(virtualReference);
+@@ -291,7 +293,7 @@ export var TableSelectionOverlay = function TableSelectionOverlay(_ref2) {
+     });
+   }, [editor]);
+   useResizeOverlay(editor !== null && editor !== void 0 ? editor : null, updateSelectionRect);
+-  useEffect(function () {
++  useLayoutEffect(function () {
+     if (update && selectionRect) {
+       update();
+     }
 diff --git a/dist/extension/component/UnsafeUrlNotice.js b/dist/extension/component/UnsafeUrlNotice.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..4dd5187efe776c5d1d3ba4832332480c4bb45448
@@ -518,35 +573,44 @@ index 0ae86d946c0c02f1d921050a847b063cc5cd9718..5bb78a41fc7db5ace9a55f3a9ea7ac93
            }
          };
 diff --git a/dist/extension/index.d.ts b/dist/extension/index.d.ts
-index af739e5a7ec10637d5a65b84565f563a4ac4eb2c..3071e300c5b371f0f785990f02c597bf24e00bc5 100644
+index af739e5a7ec10637d5a65b84565f563a4ac4eb2c..aec2eb6d01de88f9d588f622ec3a6868a39df1d2 100644
 --- a/dist/extension/index.d.ts
 +++ b/dist/extension/index.d.ts
 @@ -1,2 +1,2 @@
  import { GetExtensionsProps } from '../type';
 -export declare const getExtensions: ({ limit, exclude, extensions: extensionsProps, editable, mentionItems, baseUrl, onMentionFilter, onUpload, onUploadImgUrl, onError, onTocUpdate, onAiWritingGetSuggestion, onValidateUrl, placeholder, mermaidOptions, youtubeOptions, tableOfContentsOptions, structuredDiffOptions, }: GetExtensionsProps) => any;
-+export declare const getExtensions: ({ limit, exclude, extensions: extensionsProps, editable, mentionItems, baseUrl, onMentionFilter, onUpload, onUploadImgUrl, onError, onTocUpdate, onAiWritingGetSuggestion, onValidateUrl, placeholder, mermaidOptions, youtubeOptions, tableOfContentsOptions, structuredDiffOptions, }: GetExtensionsProps) => any[];
++export declare const getExtensions: ({ limit, exclude, extensions: extensionsProps, editable, contentType, mentionItems, baseUrl, onMentionFilter, onUpload, onUploadImgUrl, onError, onTocUpdate, onAiWritingGetSuggestion, onValidateUrl, placeholder, mermaidOptions, youtubeOptions, tableOfContentsOptions, structuredDiffOptions, }: GetExtensionsProps) => any[];
 diff --git a/dist/extension/index.js b/dist/extension/index.js
-index c48363986f0c06ae646bd24e46fba882a42831d7..3ff5cf47b63060b592f3186df51ea0b4c6a2d403 100644
+index c48363986f0c06ae646bd24e46fba882a42831d7..869da83911fa6ac9b6f2009c0fd63076d4709e90 100644
 --- a/dist/extension/index.js
 +++ b/dist/extension/index.js
-@@ -14,6 +14,7 @@ import StarterKit from '@tiptap/starter-kit';
+@@ -14,13 +14,15 @@ import StarterKit from '@tiptap/starter-kit';
  import { PLACEHOLDER } from "../contants/placeholder";
  import { AiWritingExtension, ImeComposition, SlashCommands, StructuredDiffExtension } from "./extension";
  import { CodeExtension } from "./mark/Code";
 +import MarkdownEscape from "./mark/MarkdownEscape";
  import Tooltip from "./mark/Tooltip";
- import { AlertExtension, AudioExtension, BlockAttachmentExtension, BlockLinkExtension, CodeBlockLowlightExtension, CustomBlockMathExtension, CustomHorizontalRule, CustomInlineMathExtension, CustomSubscript, CustomSuperscript, DetailsContentExtension, DetailsExtension, DetailsSummaryExtension, EmojiExtension, ExcalidrawExtension, FileHandlerExtension, FlipGridColumnExtension, FlipGridExtension, FlowExtension, IframeExtension, ImageExtension, Indent, InlineAttachmentExtension, InlineLinkExtension, InlineUploadProgressExtension, ListExtension, MentionExtension, TableExtension, TableOfContents, UploadProgressExtension, VerticalAlign, VideoExtension, YamlFormat, YoutubeExtension } from "./node";
+-import { AlertExtension, AudioExtension, BlockAttachmentExtension, BlockLinkExtension, CodeBlockLowlightExtension, CustomBlockMathExtension, CustomHorizontalRule, CustomInlineMathExtension, CustomSubscript, CustomSuperscript, DetailsContentExtension, DetailsExtension, DetailsSummaryExtension, EmojiExtension, ExcalidrawExtension, FileHandlerExtension, FlipGridColumnExtension, FlipGridExtension, FlowExtension, IframeExtension, ImageExtension, Indent, InlineAttachmentExtension, InlineLinkExtension, InlineUploadProgressExtension, ListExtension, MentionExtension, TableExtension, TableOfContents, UploadProgressExtension, VerticalAlign, VideoExtension, YamlFormat, YoutubeExtension } from "./node";
++import { AlertExtension, AudioExtension, BlockAttachmentExtension, BlockLinkExtension, CodeBlockLowlightExtension, CustomBlockMathExtension, CustomHorizontalRule, CustomInlineMathExtension, CustomSubscript, CustomSuperscript, DetailsContentExtension, DetailsExtension, DetailsSummaryExtension, EmojiExtension, ExcalidrawExtension, FileHandlerExtension, FlipGridColumnExtension, FlipGridExtension, FlowExtension, IframeExtension, ImageExtension, Indent, InlineAttachmentExtension, InlineLinkExtension, InlineUploadProgressExtension, ListExtension, MarkdownListExtensions, MentionExtension, TableExtension, TableOfContents, UploadProgressExtension, VerticalAlign, VideoExtension, YamlFormat, YoutubeExtension } from "./node";
  export var getExtensions = function getExtensions(_ref) {
-@@ -51,7 +52,7 @@ export var getExtensions = function getExtensions(_ref) {
+   var limit = _ref.limit,
+     exclude = _ref.exclude,
+     extensionsProps = _ref.extensions,
+     editable = _ref.editable,
++    contentType = _ref.contentType,
+     mentionItems = _ref.mentionItems,
+     _ref$baseUrl = _ref.baseUrl,
+     baseUrl = _ref$baseUrl === void 0 ? '' : _ref$baseUrl,
+@@ -51,7 +53,7 @@ export var getExtensions = function getExtensions(_ref) {
        color: 'var(--mui-palette-primary-main)',
        width: 2
      }
 -  }), YamlFormat, TextStyleKit, CodeExtension, Tooltip, ListExtension, EmojiExtension, AlertExtension, CustomSubscript, DetailsExtension, CustomSuperscript, FlipGridExtension, DetailsContentExtension, DetailsSummaryExtension, CodeBlockLowlightExtension, InlineUploadProgressExtension, CustomHorizontalRule, FlipGridColumnExtension].concat(_toConsumableArray(TableExtension({
-+  }), YamlFormat, TextStyleKit, CodeExtension, MarkdownEscape, Tooltip, ListExtension, EmojiExtension, AlertExtension, CustomSubscript, DetailsExtension, CustomSuperscript, FlipGridExtension, DetailsContentExtension, DetailsSummaryExtension, CodeBlockLowlightExtension, InlineUploadProgressExtension, CustomHorizontalRule, FlipGridColumnExtension].concat(_toConsumableArray(TableExtension({
++  }), YamlFormat, TextStyleKit, CodeExtension, MarkdownEscape, Tooltip].concat(_toConsumableArray(contentType === 'markdown' ? MarkdownListExtensions : [ListExtension]), [EmojiExtension, AlertExtension, CustomSubscript, DetailsExtension, CustomSuperscript, FlipGridExtension, DetailsContentExtension, DetailsSummaryExtension, CodeBlockLowlightExtension, InlineUploadProgressExtension, CustomHorizontalRule, FlipGridColumnExtension]).concat(_toConsumableArray(TableExtension({
      editable: editable
    })), [FlowExtension({
      mermaidOptions: mermaidOptions
-@@ -188,5 +189,17 @@ export var getExtensions = function getExtensions(_ref) {
+@@ -188,5 +190,17 @@ export var getExtensions = function getExtensions(_ref) {
    if (extensionsProps && extensionsProps.length > 0) {
      defaultExtensions.push.apply(defaultExtensions, _toConsumableArray(extensionsProps));
    }
@@ -916,6 +980,41 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
    renderHTML: function renderHTML(_ref5) {
      var HTMLAttributes = _ref5.HTMLAttributes;
      var title = HTMLAttributes.title || HTMLAttributes.href && getLinkTitle(HTMLAttributes.href);
+diff --git a/dist/extension/node/ListKit.d.ts b/dist/extension/node/ListKit.d.ts
+index 50e34194b29a0097b5b996ed8ff7daf16057ce5e..b0aaa0b8401ff9d2f3cd07aa4e346ebaece3ac8b 100644
+--- a/dist/extension/node/ListKit.d.ts
++++ b/dist/extension/node/ListKit.d.ts
+@@ -1,2 +1,3 @@
+ export declare const ListExtension: import("@tiptap/core").Extension<import("@tiptap/extension-list").ListKitOptions, any>;
++export declare const MarkdownListExtensions: any[];
+ export default ListExtension;
+diff --git a/dist/extension/node/ListKit.js b/dist/extension/node/ListKit.js
+index 5e4bb4c93f0ddba2ca8ac55461cd84f454504fdb..c3658da10f2a6a6052accc203225a334378c1b7f 100644
+--- a/dist/extension/node/ListKit.js
++++ b/dist/extension/node/ListKit.js
+@@ -1,4 +1,4 @@
+-import { ListKit } from '@tiptap/extension-list';
++import { ListItem, ListKit, TaskItem } from '@tiptap/extension-list';
+ export var ListExtension = ListKit.configure({
+   orderedList: {
+     HTMLAttributes: {
+@@ -20,4 +20,15 @@ export var ListExtension = ListKit.configure({
+     }
+   }
+ });
++
++// PandaWiki 补丁：Markdown 文档的列表项可以直接以代码块、引用、标题等开头（“1. ```”），不要求前面有
++// 段落，否则这样的列表项不合结构，里面的标题加不上 id，目录点了不跳。富文本的列表项不变
++export var MarkdownListExtensions = [ListExtension.configure({
++  listItem: false,
++  taskItem: false
++}), ListItem.extend({
++  content: 'block+'
++}), TaskItem.extend({
++  content: 'block+'
++}).configure(ListExtension.options.taskItem)];
+ export default ListExtension;
+\ No newline at end of file
 diff --git a/dist/extension/node/Table.js b/dist/extension/node/Table.js
 index 1b2294e55560d189a878bc57142fb39a52b0dded..b5413718ee82a691b4f6804e2fb28ed4cb32e084 100644
 --- a/dist/extension/node/Table.js
@@ -1045,6 +1144,18 @@ index 4a8612aceaf935e644a8ee1fc9c897ffdb48bd6d..50fcc2567332c2861c4e18ff41a7fd2a
      getJSONByHTML: (html: string) => Record<string, any>;
      getHTMLByJSON: (json: JSONContent) => string;
      getStaticRenderToHTMLStringByJSON: (json: JSONContent) => string;
+diff --git a/dist/hook/index.js b/dist/hook/index.js
+index da629e239ec649a97f6b3e38668457759d7dd278..9f8806a072d7299d0922f9c375840618fda54469 100644
+--- a/dist/hook/index.js
++++ b/dist/hook/index.js
+@@ -35,6 +35,7 @@ var useTiptap = function useTiptap(_ref) {
+   } : undefined;
+   var extensions = getExtensions(_objectSpread({
+     editable: editable,
++    contentType: contentType,
+     onError: onError,
+     baseUrl: baseUrl,
+     onUpload: handleUpload,
 diff --git a/dist/util/safeUrl.d.ts b/dist/util/safeUrl.d.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..15220c736b02ac7871ae50bfe2c00c39e6d52bdc

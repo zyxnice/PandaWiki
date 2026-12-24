@@ -45,9 +45,16 @@ export const checkSentRows = (ids: string[]) =>
     rows.set(id, { ...row, creating: { ...row.creating, checking: true } });
   });
 
-/** Called with a list that was just loaded. */
+/** "刷新列表" was pressed and its list is not there yet */
+export const isCheckingRows = () =>
+  getSentRows().some(row => row.creating?.checking);
+
+/**
+ * Called with a list that was just loaded.
+ * @returns the rows that it replaces
+ */
 export const forgetCheckedRows = () => {
-  rows.forEach((row, id) => {
-    if (row.creating?.checking) rows.delete(id);
-  });
+  const checked = getSentRows().filter(row => row.creating?.checking);
+  checked.forEach(row => rows.delete(row.id));
+  return checked;
 };

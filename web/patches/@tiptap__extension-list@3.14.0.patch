@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd060f811d 100644
+index b0d76d5abe268644e3b797bb0af5d9327d024d61..cebb1e278e3f1e2fa15dd2c58d2d30810467fa51 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -116,6 +116,18 @@ var BulletList = import_core.Node.create({
@@ -55,14 +55,15 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
      return (0, import_core2.renderNestedMarkdownContent)(
        node,
        h,
-@@ -490,10 +506,314 @@ var import_core9 = require("@tiptap/core");
+@@ -490,10 +506,315 @@ var import_core9 = require("@tiptap/core");
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
 -function collectOrderedListItems(lines) {
-+// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...)
++// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...). Tried
++// with an address too: without one a ":::youtube" is text, and its line may be below
 +function startsAlert(text, lexer) {
-+  return /^:::[\w-]/.test(text) && lexer.blockTokens(`${text}\n:::`)[0].type !== "paragraph";
++  return /^:::[\w-]/.test(text) && [text, `${text} {src="a"}`].some((line) => lexer.blockTokens(`${line}\n:::`)[0].type !== "paragraph");
 +}
 +// PandaWiki patch: the lines that end the ::: blocks started by the line above lines[from], where
 +// ":::" is indented by `indent`, and by each line from there to lines[to - 1]; -1 for the ones
@@ -371,7 +372,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -502,33 +822,122 @@ function collectOrderedListItems(lines) {
+@@ -502,33 +823,122 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -501,7 +502,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -541,10 +950,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -541,10 +951,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -521,7 +522,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -552,14 +966,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -552,14 +967,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -538,7 +539,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -577,7 +991,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -577,7 +992,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -549,7 +550,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -597,11 +1013,9 @@ function parseListItems(items, helpers) {
+@@ -597,11 +1014,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -564,7 +565,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -610,6 +1024,9 @@ function parseListItems(items, helpers) {
+@@ -610,6 +1025,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -574,7 +575,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
      return {
        type: "listItem",
        content
-@@ -621,6 +1038,8 @@ function parseListItems(items, helpers) {
+@@ -621,6 +1039,8 @@ function parseListItems(items, helpers) {
  var ListItemName2 = "listItem";
  var TextStyleName2 = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -583,7 +584,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
  var OrderedList = import_core9.Node.create({
    name: "orderedList",
    addOptions() {
-@@ -683,6 +1102,18 @@ var OrderedList = import_core9.Node.create({
+@@ -683,6 +1103,18 @@ var OrderedList = import_core9.Node.create({
      if (!node.content) {
        return "";
      }
@@ -602,7 +603,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -690,14 +1121,26 @@ var OrderedList = import_core9.Node.create({
+@@ -690,14 +1122,26 @@ var OrderedList = import_core9.Node.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -631,7 +632,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -816,7 +1259,9 @@ var TaskItem = import_core10.Node.create({
+@@ -816,7 +1260,9 @@ var TaskItem = import_core10.Node.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -642,7 +643,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -833,6 +1278,11 @@ var TaskItem = import_core10.Node.create({
+@@ -833,6 +1279,11 @@ var TaskItem = import_core10.Node.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -654,7 +655,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
      return (0, import_core10.renderNestedMarkdownContent)(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -929,6 +1379,86 @@ var TaskItem = import_core10.Node.create({
+@@ -929,6 +1380,86 @@ var TaskItem = import_core10.Node.create({
  
  // src/task-list/task-list.ts
  var import_core11 = require("@tiptap/core");
@@ -741,7 +742,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
  var TaskList = import_core11.Node.create({
    name: "taskList",
    addOptions() {
-@@ -971,11 +1501,13 @@ var TaskList = import_core11.Node.create({
+@@ -971,11 +1502,13 @@ var TaskList = import_core11.Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -757,7 +758,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -988,29 +1520,35 @@ var TaskList = import_core11.Node.create({
+@@ -988,29 +1521,35 @@ var TaskList = import_core11.Node.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -797,7 +798,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -1023,10 +1561,11 @@ var TaskList = import_core11.Node.create({
+@@ -1023,10 +1562,11 @@ var TaskList = import_core11.Node.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -811,7 +812,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..b06c99da0bfaa7f70de7a109e690a3fd
          lexer
        );
 diff --git a/dist/index.js b/dist/index.js
-index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c990bb8b071 100644
+index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..b23f1675abc1269adf7ad86d7df4d14b94e248e6 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -86,6 +86,18 @@ var BulletList = Node.create({
@@ -867,14 +868,15 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
      return renderNestedMarkdownContent(
        node,
        h,
-@@ -460,10 +476,314 @@ import { mergeAttributes as mergeAttributes3, Node as Node3, wrappingInputRule a
+@@ -460,10 +476,315 @@ import { mergeAttributes as mergeAttributes3, Node as Node3, wrappingInputRule a
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
 -function collectOrderedListItems(lines) {
-+// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...)
++// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...). Tried
++// with an address too: without one a ":::youtube" is text, and its line may be below
 +function startsAlert(text, lexer) {
-+  return /^:::[\w-]/.test(text) && lexer.blockTokens(`${text}\n:::`)[0].type !== "paragraph";
++  return /^:::[\w-]/.test(text) && [text, `${text} {src="a"}`].some((line) => lexer.blockTokens(`${line}\n:::`)[0].type !== "paragraph");
 +}
 +// PandaWiki patch: the lines that end the ::: blocks started by the line above lines[from], where
 +// ":::" is indented by `indent`, and by each line from there to lines[to - 1]; -1 for the ones
@@ -1183,7 +1185,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -472,33 +792,122 @@ function collectOrderedListItems(lines) {
+@@ -472,33 +793,122 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -1313,7 +1315,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -511,10 +920,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -511,10 +921,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -1333,7 +1335,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -522,14 +936,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -522,14 +937,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -1350,7 +1352,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -547,7 +961,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -547,7 +962,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -1361,7 +1363,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -567,11 +983,9 @@ function parseListItems(items, helpers) {
+@@ -567,11 +984,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -1376,7 +1378,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -580,6 +994,9 @@ function parseListItems(items, helpers) {
+@@ -580,6 +995,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -1386,7 +1388,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
      return {
        type: "listItem",
        content
-@@ -591,6 +1008,8 @@ function parseListItems(items, helpers) {
+@@ -591,6 +1009,8 @@ function parseListItems(items, helpers) {
  var ListItemName2 = "listItem";
  var TextStyleName2 = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -1395,7 +1397,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
  var OrderedList = Node3.create({
    name: "orderedList",
    addOptions() {
-@@ -653,6 +1072,18 @@ var OrderedList = Node3.create({
+@@ -653,6 +1073,18 @@ var OrderedList = Node3.create({
      if (!node.content) {
        return "";
      }
@@ -1414,7 +1416,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -660,14 +1091,26 @@ var OrderedList = Node3.create({
+@@ -660,14 +1092,26 @@ var OrderedList = Node3.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -1443,7 +1445,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -786,7 +1229,9 @@ var TaskItem = Node4.create({
+@@ -786,7 +1230,9 @@ var TaskItem = Node4.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -1454,7 +1456,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -803,6 +1248,11 @@ var TaskItem = Node4.create({
+@@ -803,6 +1249,11 @@ var TaskItem = Node4.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -1466,7 +1468,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
      return renderNestedMarkdownContent2(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -899,6 +1349,86 @@ var TaskItem = Node4.create({
+@@ -899,6 +1350,86 @@ var TaskItem = Node4.create({
  
  // src/task-list/task-list.ts
  import { mergeAttributes as mergeAttributes5, Node as Node5, parseIndentedBlocks } from "@tiptap/core";
@@ -1553,7 +1555,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
  var TaskList = Node5.create({
    name: "taskList",
    addOptions() {
-@@ -941,11 +1471,13 @@ var TaskList = Node5.create({
+@@ -941,11 +1472,13 @@ var TaskList = Node5.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -1569,7 +1571,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -958,29 +1490,35 @@ var TaskList = Node5.create({
+@@ -958,29 +1491,35 @@ var TaskList = Node5.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -1609,7 +1611,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..ce70cdb18e31bbe60b6492f0265f8c99
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -993,10 +1531,11 @@ var TaskList = Node5.create({
+@@ -993,10 +1532,11 @@ var TaskList = Node5.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -1736,7 +1738,7 @@ index 5a871bc474a6e72f3df0afe945afc910dd005eb4..7c3ca735bb66810626dc087296dcc16f
        node,
        h,
 diff --git a/dist/kit/index.cjs b/dist/kit/index.cjs
-index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516dc7193957 100644
+index c30e179813bd2af97e1d729a0db48a3c2f874b6f..671a2e92c0547747261edca143a4b70947ad4b5b 100644
 --- a/dist/kit/index.cjs
 +++ b/dist/kit/index.cjs
 @@ -107,6 +107,18 @@ var BulletList = import_core.Node.create({
@@ -1792,14 +1794,15 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
      return (0, import_core2.renderNestedMarkdownContent)(
        node,
        h,
-@@ -478,10 +494,314 @@ var import_core9 = require("@tiptap/core");
+@@ -478,10 +494,315 @@ var import_core9 = require("@tiptap/core");
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
 -function collectOrderedListItems(lines) {
-+// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...)
++// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...). Tried
++// with an address too: without one a ":::youtube" is text, and its line may be below
 +function startsAlert(text, lexer) {
-+  return /^:::[\w-]/.test(text) && lexer.blockTokens(`${text}\n:::`)[0].type !== "paragraph";
++  return /^:::[\w-]/.test(text) && [text, `${text} {src="a"}`].some((line) => lexer.blockTokens(`${line}\n:::`)[0].type !== "paragraph");
 +}
 +// PandaWiki patch: the lines that end the ::: blocks started by the line above lines[from], where
 +// ":::" is indented by `indent`, and by each line from there to lines[to - 1]; -1 for the ones
@@ -2108,7 +2111,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -490,33 +810,122 @@ function collectOrderedListItems(lines) {
+@@ -490,33 +811,122 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -2238,7 +2241,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -529,10 +938,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -529,10 +939,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -2258,7 +2261,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -540,14 +954,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -540,14 +955,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -2275,7 +2278,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -565,7 +979,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -565,7 +980,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -2286,7 +2289,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -585,11 +1001,9 @@ function parseListItems(items, helpers) {
+@@ -585,11 +1002,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -2301,7 +2304,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -598,6 +1012,9 @@ function parseListItems(items, helpers) {
+@@ -598,6 +1013,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -2311,7 +2314,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
      return {
        type: "listItem",
        content
-@@ -609,6 +1026,8 @@ function parseListItems(items, helpers) {
+@@ -609,6 +1027,8 @@ function parseListItems(items, helpers) {
  var ListItemName2 = "listItem";
  var TextStyleName2 = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -2320,7 +2323,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
  var OrderedList = import_core9.Node.create({
    name: "orderedList",
    addOptions() {
-@@ -671,6 +1090,18 @@ var OrderedList = import_core9.Node.create({
+@@ -671,6 +1091,18 @@ var OrderedList = import_core9.Node.create({
      if (!node.content) {
        return "";
      }
@@ -2339,7 +2342,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -678,14 +1109,26 @@ var OrderedList = import_core9.Node.create({
+@@ -678,14 +1110,26 @@ var OrderedList = import_core9.Node.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -2368,7 +2371,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -804,7 +1247,9 @@ var TaskItem = import_core10.Node.create({
+@@ -804,7 +1248,9 @@ var TaskItem = import_core10.Node.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -2379,7 +2382,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -821,6 +1266,11 @@ var TaskItem = import_core10.Node.create({
+@@ -821,6 +1267,11 @@ var TaskItem = import_core10.Node.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -2391,7 +2394,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
      return (0, import_core10.renderNestedMarkdownContent)(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -917,6 +1367,86 @@ var TaskItem = import_core10.Node.create({
+@@ -917,6 +1368,86 @@ var TaskItem = import_core10.Node.create({
  
  // src/task-list/task-list.ts
  var import_core11 = require("@tiptap/core");
@@ -2478,7 +2481,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
  var TaskList = import_core11.Node.create({
    name: "taskList",
    addOptions() {
-@@ -959,11 +1489,13 @@ var TaskList = import_core11.Node.create({
+@@ -959,11 +1490,13 @@ var TaskList = import_core11.Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -2494,7 +2497,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -976,29 +1508,35 @@ var TaskList = import_core11.Node.create({
+@@ -976,29 +1509,35 @@ var TaskList = import_core11.Node.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -2534,7 +2537,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -1011,10 +1549,11 @@ var TaskList = import_core11.Node.create({
+@@ -1011,10 +1550,11 @@ var TaskList = import_core11.Node.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -2548,7 +2551,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..0b8215ca18e33ba67fbb1f6f846f516d
          lexer
        );
 diff --git a/dist/kit/index.js b/dist/kit/index.js
-index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c18a83ebf0 100644
+index 092be39d0e1b724888476aced35f3a995934faff..0c019dfaa909d8d4848733a377ec994adc7f5676 100644
 --- a/dist/kit/index.js
 +++ b/dist/kit/index.js
 @@ -89,6 +89,18 @@ var BulletList = Node.create({
@@ -2604,14 +2607,15 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
      return renderNestedMarkdownContent(
        node,
        h,
-@@ -460,10 +476,314 @@ import { mergeAttributes as mergeAttributes3, Node as Node3, wrappingInputRule a
+@@ -460,10 +476,315 @@ import { mergeAttributes as mergeAttributes3, Node as Node3, wrappingInputRule a
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
 -function collectOrderedListItems(lines) {
-+// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...)
++// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...). Tried
++// with an address too: without one a ":::youtube" is text, and its line may be below
 +function startsAlert(text, lexer) {
-+  return /^:::[\w-]/.test(text) && lexer.blockTokens(`${text}\n:::`)[0].type !== "paragraph";
++  return /^:::[\w-]/.test(text) && [text, `${text} {src="a"}`].some((line) => lexer.blockTokens(`${line}\n:::`)[0].type !== "paragraph");
 +}
 +// PandaWiki patch: the lines that end the ::: blocks started by the line above lines[from], where
 +// ":::" is indented by `indent`, and by each line from there to lines[to - 1]; -1 for the ones
@@ -2920,7 +2924,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -472,33 +792,122 @@ function collectOrderedListItems(lines) {
+@@ -472,33 +793,122 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -3050,7 +3054,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -511,10 +920,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -511,10 +921,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -3070,7 +3074,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -522,14 +936,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -522,14 +937,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -3087,7 +3091,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -547,7 +961,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -547,7 +962,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -3098,7 +3102,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -567,11 +983,9 @@ function parseListItems(items, helpers) {
+@@ -567,11 +984,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -3113,7 +3117,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -580,6 +994,9 @@ function parseListItems(items, helpers) {
+@@ -580,6 +995,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -3123,7 +3127,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
      return {
        type: "listItem",
        content
-@@ -591,6 +1008,8 @@ function parseListItems(items, helpers) {
+@@ -591,6 +1009,8 @@ function parseListItems(items, helpers) {
  var ListItemName2 = "listItem";
  var TextStyleName2 = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -3132,7 +3136,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
  var OrderedList = Node3.create({
    name: "orderedList",
    addOptions() {
-@@ -653,6 +1072,18 @@ var OrderedList = Node3.create({
+@@ -653,6 +1073,18 @@ var OrderedList = Node3.create({
      if (!node.content) {
        return "";
      }
@@ -3151,7 +3155,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -660,14 +1091,26 @@ var OrderedList = Node3.create({
+@@ -660,14 +1092,26 @@ var OrderedList = Node3.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -3180,7 +3184,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -786,7 +1229,9 @@ var TaskItem = Node4.create({
+@@ -786,7 +1230,9 @@ var TaskItem = Node4.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -3191,7 +3195,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -803,6 +1248,11 @@ var TaskItem = Node4.create({
+@@ -803,6 +1249,11 @@ var TaskItem = Node4.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -3203,7 +3207,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
      return renderNestedMarkdownContent2(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -899,6 +1349,86 @@ var TaskItem = Node4.create({
+@@ -899,6 +1350,86 @@ var TaskItem = Node4.create({
  
  // src/task-list/task-list.ts
  import { mergeAttributes as mergeAttributes5, Node as Node5, parseIndentedBlocks } from "@tiptap/core";
@@ -3290,7 +3294,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
  var TaskList = Node5.create({
    name: "taskList",
    addOptions() {
-@@ -941,11 +1471,13 @@ var TaskList = Node5.create({
+@@ -941,11 +1472,13 @@ var TaskList = Node5.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -3306,7 +3310,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -958,29 +1490,35 @@ var TaskList = Node5.create({
+@@ -958,29 +1491,35 @@ var TaskList = Node5.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -3346,7 +3350,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -993,10 +1531,11 @@ var TaskList = Node5.create({
+@@ -993,10 +1532,11 @@ var TaskList = Node5.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -3360,17 +3364,18 @@ index 092be39d0e1b724888476aced35f3a995934faff..8c36209960bd6ff177d57013e0d762c1
          lexer
        );
 diff --git a/dist/ordered-list/index.cjs b/dist/ordered-list/index.cjs
-index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3ccf2b7b1b3 100644
+index c50ef941fda0a7678afedbed35a8a9afabace882..0a88e7f0bbda5d6302ca8a3eadce871bac0a3650 100644
 --- a/dist/ordered-list/index.cjs
 +++ b/dist/ordered-list/index.cjs
-@@ -31,10 +31,314 @@ var import_core = require("@tiptap/core");
+@@ -31,10 +31,315 @@ var import_core = require("@tiptap/core");
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
 -function collectOrderedListItems(lines) {
-+// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...)
++// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...). Tried
++// with an address too: without one a ":::youtube" is text, and its line may be below
 +function startsAlert(text, lexer) {
-+  return /^:::[\w-]/.test(text) && lexer.blockTokens(`${text}\n:::`)[0].type !== "paragraph";
++  return /^:::[\w-]/.test(text) && [text, `${text} {src="a"}`].some((line) => lexer.blockTokens(`${line}\n:::`)[0].type !== "paragraph");
 +}
 +// PandaWiki patch: the lines that end the ::: blocks started by the line above lines[from], where
 +// ":::" is indented by `indent`, and by each line from there to lines[to - 1]; -1 for the ones
@@ -3679,7 +3684,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3cc
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -43,33 +347,122 @@ function collectOrderedListItems(lines) {
+@@ -43,33 +348,122 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -3809,7 +3814,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3cc
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -82,10 +475,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -82,10 +476,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -3829,7 +3834,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3cc
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -93,14 +491,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -93,14 +492,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -3846,7 +3851,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3cc
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -118,7 +516,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -118,7 +517,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -3857,7 +3862,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3cc
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -138,11 +538,9 @@ function parseListItems(items, helpers) {
+@@ -138,11 +539,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -3872,7 +3877,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3cc
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -151,6 +549,9 @@ function parseListItems(items, helpers) {
+@@ -151,6 +550,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -3882,7 +3887,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3cc
      return {
        type: "listItem",
        content
-@@ -162,6 +563,8 @@ function parseListItems(items, helpers) {
+@@ -162,6 +564,8 @@ function parseListItems(items, helpers) {
  var ListItemName = "listItem";
  var TextStyleName = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -3891,7 +3896,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3cc
  var OrderedList = import_core.Node.create({
    name: "orderedList",
    addOptions() {
-@@ -224,6 +627,18 @@ var OrderedList = import_core.Node.create({
+@@ -224,6 +628,18 @@ var OrderedList = import_core.Node.create({
      if (!node.content) {
        return "";
      }
@@ -3910,7 +3915,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3cc
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -231,14 +646,26 @@ var OrderedList = import_core.Node.create({
+@@ -231,14 +647,26 @@ var OrderedList = import_core.Node.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -3940,17 +3945,18 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..9cae718d0c0cce33a87e2df23001f3cc
        }
        const items = buildNestedStructure(listItems, 0, lexer);
 diff --git a/dist/ordered-list/index.js b/dist/ordered-list/index.js
-index 7b710db1c4f2ede65596651ee62fa92462e87a50..be704362447418860570c382595561156f6ce8cb 100644
+index 7b710db1c4f2ede65596651ee62fa92462e87a50..b1c4d0a870c4d287a83f4f9a6ebceab374afadc8 100644
 --- a/dist/ordered-list/index.js
 +++ b/dist/ordered-list/index.js
-@@ -4,10 +4,314 @@ import { mergeAttributes, Node, wrappingInputRule } from "@tiptap/core";
+@@ -4,10 +4,315 @@ import { mergeAttributes, Node, wrappingInputRule } from "@tiptap/core";
  // src/ordered-list/utils.ts
  var ORDERED_LIST_ITEM_REGEX = /^(\s*)(\d+)\.\s+(.*)$/;
  var INDENTED_LINE_REGEX = /^\s/;
 -function collectOrderedListItems(lines) {
-+// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...)
++// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...). Tried
++// with an address too: without one a ":::youtube" is text, and its line may be below
 +function startsAlert(text, lexer) {
-+  return /^:::[\w-]/.test(text) && lexer.blockTokens(`${text}\n:::`)[0].type !== "paragraph";
++  return /^:::[\w-]/.test(text) && [text, `${text} {src="a"}`].some((line) => lexer.blockTokens(`${line}\n:::`)[0].type !== "paragraph");
 +}
 +// PandaWiki patch: the lines that end the ::: blocks started by the line above lines[from], where
 +// ":::" is indented by `indent`, and by each line from there to lines[to - 1]; -1 for the ones
@@ -4259,7 +4265,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..be704362447418860570c38259556115
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -16,33 +320,122 @@ function collectOrderedListItems(lines) {
+@@ -16,33 +321,122 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -4389,7 +4395,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..be704362447418860570c38259556115
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -55,10 +448,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -55,10 +449,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -4409,7 +4415,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..be704362447418860570c38259556115
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -66,14 +464,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -66,14 +465,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -4426,7 +4432,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..be704362447418860570c38259556115
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -91,7 +489,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -91,7 +490,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -4437,7 +4443,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..be704362447418860570c38259556115
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -111,11 +511,9 @@ function parseListItems(items, helpers) {
+@@ -111,11 +512,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -4452,7 +4458,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..be704362447418860570c38259556115
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -124,6 +522,9 @@ function parseListItems(items, helpers) {
+@@ -124,6 +523,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -4462,7 +4468,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..be704362447418860570c38259556115
      return {
        type: "listItem",
        content
-@@ -135,6 +536,8 @@ function parseListItems(items, helpers) {
+@@ -135,6 +537,8 @@ function parseListItems(items, helpers) {
  var ListItemName = "listItem";
  var TextStyleName = "textStyle";
  var orderedListInputRegex = /^(\d+)\.\s$/;
@@ -4471,7 +4477,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..be704362447418860570c38259556115
  var OrderedList = Node.create({
    name: "orderedList",
    addOptions() {
-@@ -197,6 +600,18 @@ var OrderedList = Node.create({
+@@ -197,6 +601,18 @@ var OrderedList = Node.create({
      if (!node.content) {
        return "";
      }
@@ -4490,7 +4496,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..be704362447418860570c38259556115
      return h.renderChildren(node.content, "\n");
    },
    markdownTokenizer: {
-@@ -204,14 +619,26 @@ var OrderedList = Node.create({
+@@ -204,14 +620,26 @@ var OrderedList = Node.create({
      level: "block",
      start: (src) => {
        const match = src.match(/^(\s*)(\d+)\.\s+/);
@@ -4606,16 +4612,17 @@ index 35caa57cbc9171ef2888591269db21b437b23916..b6331ee6901078e2266309b38296bae1
    },
    addKeyboardShortcuts() {
 diff --git a/dist/task-list/index.cjs b/dist/task-list/index.cjs
-index 95590bc441c456bae49c0aefb260e554800cc869..32c18acb2ecbd756163a6e69fdf12b5269aa2dc5 100644
+index 95590bc441c456bae49c0aefb260e554800cc869..72e49638654b1e2e1c4ca4c17ba74d413fafa41f 100644
 --- a/dist/task-list/index.cjs
 +++ b/dist/task-list/index.cjs
-@@ -26,6 +26,257 @@ module.exports = __toCommonJS(index_exports);
+@@ -26,6 +26,258 @@ module.exports = __toCommonJS(index_exports);
  
  // src/task-list/task-list.ts
  var import_core = require("@tiptap/core");
-+// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...)
++// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...). Tried
++// with an address too: without one a ":::youtube" is text, and its line may be below
 +function startsAlert(text, lexer) {
-+  return /^:::[\w-]/.test(text) && lexer.blockTokens(`${text}\n:::`)[0].type !== "paragraph";
++  return /^:::[\w-]/.test(text) && [text, `${text} {src="a"}`].some((line) => lexer.blockTokens(`${line}\n:::`)[0].type !== "paragraph");
 +}
 +// PandaWiki patch: the lines that end the ::: blocks started by the line above lines[from], where
 +// ":::" is indented by `indent`, and by each line from there to lines[to - 1]; -1 for the ones
@@ -4867,7 +4874,7 @@ index 95590bc441c456bae49c0aefb260e554800cc869..32c18acb2ecbd756163a6e69fdf12b52
  var TaskList = import_core.Node.create({
    name: "taskList",
    addOptions() {
-@@ -68,11 +319,13 @@ var TaskList = import_core.Node.create({
+@@ -68,11 +320,13 @@ var TaskList = import_core.Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -4883,7 +4890,7 @@ index 95590bc441c456bae49c0aefb260e554800cc869..32c18acb2ecbd756163a6e69fdf12b52
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -85,29 +338,35 @@ var TaskList = import_core.Node.create({
+@@ -85,29 +339,35 @@ var TaskList = import_core.Node.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -4923,7 +4930,7 @@ index 95590bc441c456bae49c0aefb260e554800cc869..32c18acb2ecbd756163a6e69fdf12b52
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -120,10 +379,11 @@ var TaskList = import_core.Node.create({
+@@ -120,10 +380,11 @@ var TaskList = import_core.Node.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -4937,15 +4944,16 @@ index 95590bc441c456bae49c0aefb260e554800cc869..32c18acb2ecbd756163a6e69fdf12b52
          lexer
        );
 diff --git a/dist/task-list/index.js b/dist/task-list/index.js
-index 88466553f3dbc508b363a435b4062a86135adb6f..ae48ed75a76a7191542ba6dc170098a0c75455d5 100644
+index 88466553f3dbc508b363a435b4062a86135adb6f..ef9af1ab588a3497fe8990c38098f2d6d1dc6dfa 100644
 --- a/dist/task-list/index.js
 +++ b/dist/task-list/index.js
-@@ -1,5 +1,256 @@
+@@ -1,5 +1,257 @@
  // src/task-list/task-list.ts
  import { mergeAttributes, Node, parseIndentedBlocks } from "@tiptap/core";
-+// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...)
++// PandaWiki patch: whether `text` starts a ::: block the editor knows (alert, details...). Tried
++// with an address too: without one a ":::youtube" is text, and its line may be below
 +function startsAlert(text, lexer) {
-+  return /^:::[\w-]/.test(text) && lexer.blockTokens(`${text}\n:::`)[0].type !== "paragraph";
++  return /^:::[\w-]/.test(text) && [text, `${text} {src="a"}`].some((line) => lexer.blockTokens(`${line}\n:::`)[0].type !== "paragraph");
 +}
 +// PandaWiki patch: the lines that end the ::: blocks started by the line above lines[from], where
 +// ":::" is indented by `indent`, and by each line from there to lines[to - 1]; -1 for the ones
@@ -5197,7 +5205,7 @@ index 88466553f3dbc508b363a435b4062a86135adb6f..ae48ed75a76a7191542ba6dc170098a0
  var TaskList = Node.create({
    name: "taskList",
    addOptions() {
-@@ -42,11 +293,13 @@ var TaskList = Node.create({
+@@ -42,11 +294,13 @@ var TaskList = Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -5213,7 +5221,7 @@ index 88466553f3dbc508b363a435b4062a86135adb6f..ae48ed75a76a7191542ba6dc170098a0
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -59,29 +312,35 @@ var TaskList = Node.create({
+@@ -59,29 +313,35 @@ var TaskList = Node.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -5253,7 +5261,7 @@ index 88466553f3dbc508b363a435b4062a86135adb6f..ae48ed75a76a7191542ba6dc170098a0
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -94,10 +353,11 @@ var TaskList = Node.create({
+@@ -94,10 +354,11 @@ var TaskList = Node.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),

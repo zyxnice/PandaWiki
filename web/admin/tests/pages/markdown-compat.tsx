@@ -14,14 +14,28 @@ type Json = {
 };
 type Win = typeof window & {
   markdownCompat: (part?: number, parts?: number) => Promise<unknown>;
+  markdownSamples: Record<string, string>;
   readTime: (markdown: string) => Promise<number>;
+  /** how long (ms) editors opened now take for the same document */
+  timeNow: () => Promise<number>;
 };
 
 const uncaught: string[] = [];
-window.addEventListener('error', e => uncaught.push(String(e.message)));
+window.addEventListener('error', e => {
+  // not of the document: the menu for a selection (a video at the start is
+  // selected) comes 750 ms later, when the editor of the sample is closed
+  if (/BubbleMenuView/.test(e.error?.stack)) return;
+  uncaught.push(String(e.message));
+});
 window.addEventListener('unhandledrejection', e =>
   uncaught.push(String(e.reason)),
 );
+
+// no need to load what is embedded, in particular from YouTube
+const policy = document.createElement('meta');
+policy.httpEquiv = 'Content-Security-Policy';
+policy.content = "frame-src 'none'";
+document.head.append(policy);
 
 const VIDEO = '<video src="/static-file/a.mp4" controls="true"></video>';
 const AUDIO = '<audio src="/static-file/a.mp3" controls="true"></audio>';
@@ -49,6 +63,12 @@ const DETAILS = (p: string) =>
   ]
     .map((l, i) => (i && l ? p + l : l))
     .join('\n');
+
+// as exported: a ::: block that ends on the line it starts on
+const YOUTUBE =
+  ':::youtube {src="https://www.youtube.com/watch?v=abcdefghijk" width="640" height="480"} :::';
+const YOUTUBE_LINES =
+  ':::youtube\n{src="https://www.youtube.com/watch?v=abcdefghijk"}\n:::';
 
 // Markdown documents: everyday content, and each case from the review
 export const MD_SAMPLES: Record<string, string> = {
@@ -489,6 +509,45 @@ export const MD_SAMPLES: Record<string, string> = {
   'escaped-text': 'a \\* b \\# c \\[d\\] \\<e\\> f\\_g\\_ \\(h\\)\n',
   'entity-text': 'a &#35; b &lt;c&gt; &amp; &#42;d&#42;\n',
   'line-start-escape': '\\# 不是标题\n\n1\\. 不是列表\n',
+  youtube: `前\n\n${YOUTUBE}\n\n后\n`,
+  'youtube-only': YOUTUBE,
+  'youtube-two': `${YOUTUBE}\n\n${YOUTUBE}\n`,
+  'youtube-below-text': `前\n${YOUTUBE}\n后\n`,
+  'youtube-crlf': `前\r\n\r\n${YOUTUBE}\r\n\r\n后\r\n`,
+  'youtube-bullet': `- a\n\n  ${YOUTUBE}\n- b\n`,
+  'youtube-bullet-first': `- ${YOUTUBE}\n- b\n`,
+  'youtube-ordered': `1. a\n\n   ${YOUTUBE}\n2. b\n`,
+  'youtube-task': `- [ ] a\n\n  ${YOUTUBE}\n- [x] b\n`,
+  'youtube-quote': `> a\n>\n> ${YOUTUBE}`,
+  'youtube-alert': `:::alert {variant="info"}\n\n${YOUTUBE}\n\n:::\n\n后\n`,
+  'youtube-before-alert': `${YOUTUBE}\n\n:::alert {variant="info"}\n\n甲\n\n:::\n`,
+  // the attributes and the end on lines of their own
+  'youtube-lines': `前\n\n${YOUTUBE_LINES}\n\n后\n`,
+  'youtube-lines-ordered-first': `1. ${YOUTUBE_LINES.replaceAll('\n', '\n   ')}\n2. 后\n`,
+  'youtube-lines-task-first': `- [ ] ${YOUTUBE_LINES.replaceAll('\n', '\n  ')}\n- [x] 后\n`,
+  // one space more than needed
+  'youtube-space': `前\n\n ${YOUTUBE}\n\n后\n`,
+  'youtube-space-below-text': `前\n ${YOUTUBE}\n后\n`,
+  'youtube-space-three': `前\n\n   ${YOUTUBE}`,
+  'youtube-space-quote': `> 前\n>\n>  ${YOUTUBE}\n`,
+  'youtube-space-bullet': `- 前\n\n   ${YOUTUBE}\n- 后\n`,
+  // no address that can be read: text, with nothing left out
+  'youtube-no-src-curly': `前\n\n:::youtube {src=“https://youtu.be/abcdefghijk”} :::\n\n后\n`,
+  'youtube-no-src-unquoted': `前\n\n:::youtube {src=https://youtu.be/abcdefghijk} :::\n\n后\n`,
+  'youtube-no-src-width': `前\n\n:::youtube {width="640"} :::\n\n后\n`,
+  'youtube-no-src-braces': `前\n\n:::youtube {} :::\n\n后\n`,
+  'youtube-no-src-name': `前\n\n:::youtube {src} :::\n\n后\n`,
+  'youtube-no-src-empty': `前\n\n:::youtube {src=""} :::\n\n后\n`,
+  'youtube-no-src-line': `前\n\n:::youtube :::\n\n后\n`,
+  'youtube-no-src-two-lines': `前\n\n:::youtube\n:::\n\n后\n`,
+  'youtube-no-src-three-lines': `前\n\n:::youtube\n{width="640"}\n:::\n\n后\n`,
+  'youtube-no-src-below-text': `前\n:::youtube {width="640"} :::\n后\n`,
+  'youtube-no-src-space': `前\n\n :::youtube {width="640"} :::\n\n后\n`,
+  'youtube-no-src-bullet': `- 前\n\n  :::youtube {width="640"} :::\n- 后\n`,
+  'youtube-no-src-ordered': `1. 前\n\n   :::youtube\n   :::\n2. 后\n`,
+  'youtube-no-src-quote': `> 前\n>\n> :::youtube {width="640"} :::\n`,
+  'youtube-no-src-alert': `:::alert {variant="info"}\n\n前\n\n:::youtube {width="640"} :::\n\n:::\n\n后\n`,
+  'youtube-no-src-before-alert': `:::youtube :::\n\n:::alert {variant="info"}\n\n后\n\n:::\n`,
 };
 
 // rich-text documents: exported to Markdown and read back
@@ -572,7 +631,7 @@ const create = (content: string, contentType: 'markdown' | 'html') =>
         contentType,
         editable: true,
         immediatelyRender: true,
-        exclude: ['invisibleCharacters', 'youtube', 'mention'],
+        exclude: ['invisibleCharacters', 'mention'],
       });
       setTimeout(() => resolve({ ref, unmount }), 0);
       return <Editor editor={ref.editor} />;
@@ -667,6 +726,7 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   return result;
 };
 
+(window as Win).markdownSamples = MD_SAMPLES;
 // part of parts: only that share of the samples, to open them in several browsers
 (window as Win).markdownCompat = async (part = 0, parts = 1) => {
   const mine = (samples: Record<string, string>) =>
@@ -713,4 +773,12 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   const ms = performance.now() - from;
   unmount();
   return ms;
+};
+// the same document in five new editors, the shortest time
+(window as Win).timeNow = async () => {
+  const markdown = '1. a\n' + '\t\t\t```\n'.repeat(10000);
+  const times: number[] = [];
+  for (let i = 0; i < 5; i += 1)
+    times.push(await (window as Win).readTime(markdown));
+  return Math.min(...times);
 };

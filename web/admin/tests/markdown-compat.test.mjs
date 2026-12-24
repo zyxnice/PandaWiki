@@ -245,7 +245,7 @@ test('Markdown: nested blocks keep their text', { skip }, async () => {
 // space, which the editor reads as an item. As in CommonMark the line below
 // belongs to nothing in the quote.
 test(
-  'Markdown: a line below a quote that ends with an empty item',
+  'Markdown: an empty item at the end of a quote, a numbered line in $$',
   { skip },
   async () => {
     const shapes = {
@@ -261,6 +261,12 @@ test(
       '> 1. \n- 后':
         'blockquote(orderedList(listItem)) bulletList(listItem(paragraph(后)))',
       '> 1. \n\n后': 'blockquote(orderedList(listItem)) paragraph(后)',
+      // nor did a list whose first item starts a $$ block with a numbered
+      // line in it: it is text, as it is where the item starts with text
+      '1. $$\n   2. x\n   $$\n\n后':
+        'orderedList(listItem(paragraph($$) orderedList(listItem(paragraph(x) paragraph($$))))) paragraph(后)',
+      '1. \n - 甲\n    $$\n 1. 乙\n $$':
+        'orderedList(listItem(paragraph bulletList(listItem(paragraph(甲\n$$))) orderedList(listItem(paragraph(乙) paragraph($$)))))',
       // read before as well
       '> - [ ] \n后': 'blockquote(taskList(taskItem(paragraph)) paragraph(后))',
       '> - \n后': 'blockquote(paragraph(- \n后))',

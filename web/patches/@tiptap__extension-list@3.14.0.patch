@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb662f102b9 100644
+index b0d76d5abe268644e3b797bb0af5d9327d024d61..c5411802bdbbafa10901888c163d49449307d169 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -116,6 +116,18 @@ var BulletList = import_core.Node.create({
@@ -372,7 +372,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -502,33 +823,122 @@ function collectOrderedListItems(lines) {
+@@ -502,33 +823,124 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -449,6 +449,8 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
          break;
        }
      }
++    // PandaWiki patch: a $$ block may go on below this item, which ends at a numbered line in it
++    blockEnds.forEach((end, i) => blockEnds.set(i, Math.min(end, itemLines.length - 1)));
 +    // PandaWiki patch: the lines lose the indentation of the item's text, or as much of it as they
 +    // all have, at least 2 as before: ":::" and code were read with the spaces left over. Only the
 +    // indentation goes, not the text of a line indented by less (one space)
@@ -502,7 +504,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -541,10 +951,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -541,10 +953,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -522,7 +524,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -552,14 +967,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -552,14 +969,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -539,7 +541,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -577,7 +992,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -577,7 +994,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -550,7 +552,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -597,11 +1014,9 @@ function parseListItems(items, helpers) {
+@@ -597,11 +1016,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -565,7 +567,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -610,6 +1025,9 @@ function parseListItems(items, helpers) {
+@@ -610,6 +1027,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -575,7 +577,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
      return {
        type: "listItem",
        content
-@@ -683,21 +1101,48 @@ var OrderedList = import_core9.Node.create({
+@@ -683,21 +1103,48 @@ var OrderedList = import_core9.Node.create({
      if (!node.content) {
        return "";
      }
@@ -627,7 +629,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -816,7 +1261,9 @@ var TaskItem = import_core10.Node.create({
+@@ -816,7 +1263,9 @@ var TaskItem = import_core10.Node.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -638,7 +640,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -833,6 +1280,11 @@ var TaskItem = import_core10.Node.create({
+@@ -833,6 +1282,11 @@ var TaskItem = import_core10.Node.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -650,7 +652,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
      return (0, import_core10.renderNestedMarkdownContent)(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -929,6 +1381,86 @@ var TaskItem = import_core10.Node.create({
+@@ -929,6 +1383,86 @@ var TaskItem = import_core10.Node.create({
  
  // src/task-list/task-list.ts
  var import_core11 = require("@tiptap/core");
@@ -737,7 +739,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
  var TaskList = import_core11.Node.create({
    name: "taskList",
    addOptions() {
-@@ -971,11 +1503,13 @@ var TaskList = import_core11.Node.create({
+@@ -971,11 +1505,13 @@ var TaskList = import_core11.Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -753,7 +755,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -988,29 +1522,35 @@ var TaskList = import_core11.Node.create({
+@@ -988,29 +1524,35 @@ var TaskList = import_core11.Node.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -793,7 +795,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -1023,10 +1563,11 @@ var TaskList = import_core11.Node.create({
+@@ -1023,10 +1565,11 @@ var TaskList = import_core11.Node.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -807,7 +809,7 @@ index b0d76d5abe268644e3b797bb0af5d9327d024d61..013d2700cf82ecd5f36066c5e8a28cb6
          lexer
        );
 diff --git a/dist/index.js b/dist/index.js
-index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94ea880262 100644
+index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..60689941cf50fc665553594a07f8ceff4eed6263 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -86,6 +86,18 @@ var BulletList = Node.create({
@@ -1180,7 +1182,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -472,33 +793,122 @@ function collectOrderedListItems(lines) {
+@@ -472,33 +793,124 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -1257,6 +1259,8 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
          break;
        }
      }
++    // PandaWiki patch: a $$ block may go on below this item, which ends at a numbered line in it
++    blockEnds.forEach((end, i) => blockEnds.set(i, Math.min(end, itemLines.length - 1)));
 +    // PandaWiki patch: the lines lose the indentation of the item's text, or as much of it as they
 +    // all have, at least 2 as before: ":::" and code were read with the spaces left over. Only the
 +    // indentation goes, not the text of a line indented by less (one space)
@@ -1310,7 +1314,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -511,10 +921,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -511,10 +923,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -1330,7 +1334,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -522,14 +937,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -522,14 +939,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -1347,7 +1351,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -547,7 +962,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -547,7 +964,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -1358,7 +1362,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -567,11 +984,9 @@ function parseListItems(items, helpers) {
+@@ -567,11 +986,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -1373,7 +1377,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -580,6 +995,9 @@ function parseListItems(items, helpers) {
+@@ -580,6 +997,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -1383,7 +1387,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
      return {
        type: "listItem",
        content
-@@ -653,21 +1071,48 @@ var OrderedList = Node3.create({
+@@ -653,21 +1073,48 @@ var OrderedList = Node3.create({
      if (!node.content) {
        return "";
      }
@@ -1435,7 +1439,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -786,7 +1231,9 @@ var TaskItem = Node4.create({
+@@ -786,7 +1233,9 @@ var TaskItem = Node4.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -1446,7 +1450,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -803,6 +1250,11 @@ var TaskItem = Node4.create({
+@@ -803,6 +1252,11 @@ var TaskItem = Node4.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -1458,7 +1462,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
      return renderNestedMarkdownContent2(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -899,6 +1351,86 @@ var TaskItem = Node4.create({
+@@ -899,6 +1353,86 @@ var TaskItem = Node4.create({
  
  // src/task-list/task-list.ts
  import { mergeAttributes as mergeAttributes5, Node as Node5, parseIndentedBlocks } from "@tiptap/core";
@@ -1545,7 +1549,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
  var TaskList = Node5.create({
    name: "taskList",
    addOptions() {
-@@ -941,11 +1473,13 @@ var TaskList = Node5.create({
+@@ -941,11 +1475,13 @@ var TaskList = Node5.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -1561,7 +1565,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -958,29 +1492,35 @@ var TaskList = Node5.create({
+@@ -958,29 +1494,35 @@ var TaskList = Node5.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -1601,7 +1605,7 @@ index b657f4b7b8cd0ec23cb2ab471c3a552d74147589..1e78be482e3a55996ca59605d6c8da94
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -993,10 +1533,11 @@ var TaskList = Node5.create({
+@@ -993,10 +1535,11 @@ var TaskList = Node5.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -1728,7 +1732,7 @@ index 5a871bc474a6e72f3df0afe945afc910dd005eb4..7c3ca735bb66810626dc087296dcc16f
        node,
        h,
 diff --git a/dist/kit/index.cjs b/dist/kit/index.cjs
-index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c2e27fb78 100644
+index c30e179813bd2af97e1d729a0db48a3c2f874b6f..76aef260952e3de69cc9bae05f478445a8d788bf 100644
 --- a/dist/kit/index.cjs
 +++ b/dist/kit/index.cjs
 @@ -107,6 +107,18 @@ var BulletList = import_core.Node.create({
@@ -2101,7 +2105,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -490,33 +811,122 @@ function collectOrderedListItems(lines) {
+@@ -490,33 +811,124 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -2178,6 +2182,8 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
          break;
        }
      }
++    // PandaWiki patch: a $$ block may go on below this item, which ends at a numbered line in it
++    blockEnds.forEach((end, i) => blockEnds.set(i, Math.min(end, itemLines.length - 1)));
 +    // PandaWiki patch: the lines lose the indentation of the item's text, or as much of it as they
 +    // all have, at least 2 as before: ":::" and code were read with the spaces left over. Only the
 +    // indentation goes, not the text of a line indented by less (one space)
@@ -2231,7 +2237,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -529,10 +939,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -529,10 +941,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -2251,7 +2257,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -540,14 +955,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -540,14 +957,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -2268,7 +2274,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -565,7 +980,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -565,7 +982,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -2279,7 +2285,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -585,11 +1002,9 @@ function parseListItems(items, helpers) {
+@@ -585,11 +1004,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -2294,7 +2300,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -598,6 +1013,9 @@ function parseListItems(items, helpers) {
+@@ -598,6 +1015,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -2304,7 +2310,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
      return {
        type: "listItem",
        content
-@@ -671,21 +1089,48 @@ var OrderedList = import_core9.Node.create({
+@@ -671,21 +1091,48 @@ var OrderedList = import_core9.Node.create({
      if (!node.content) {
        return "";
      }
@@ -2356,7 +2362,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -804,7 +1249,9 @@ var TaskItem = import_core10.Node.create({
+@@ -804,7 +1251,9 @@ var TaskItem = import_core10.Node.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -2367,7 +2373,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -821,6 +1268,11 @@ var TaskItem = import_core10.Node.create({
+@@ -821,6 +1270,11 @@ var TaskItem = import_core10.Node.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -2379,7 +2385,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
      return (0, import_core10.renderNestedMarkdownContent)(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -917,6 +1369,86 @@ var TaskItem = import_core10.Node.create({
+@@ -917,6 +1371,86 @@ var TaskItem = import_core10.Node.create({
  
  // src/task-list/task-list.ts
  var import_core11 = require("@tiptap/core");
@@ -2466,7 +2472,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
  var TaskList = import_core11.Node.create({
    name: "taskList",
    addOptions() {
-@@ -959,11 +1491,13 @@ var TaskList = import_core11.Node.create({
+@@ -959,11 +1493,13 @@ var TaskList = import_core11.Node.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -2482,7 +2488,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -976,29 +1510,35 @@ var TaskList = import_core11.Node.create({
+@@ -976,29 +1512,35 @@ var TaskList = import_core11.Node.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -2522,7 +2528,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -1011,10 +1551,11 @@ var TaskList = import_core11.Node.create({
+@@ -1011,10 +1553,11 @@ var TaskList = import_core11.Node.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -2536,7 +2542,7 @@ index c30e179813bd2af97e1d729a0db48a3c2f874b6f..6c22bf8c78ce94d17175fb76e8ea895c
          lexer
        );
 diff --git a/dist/kit/index.js b/dist/kit/index.js
-index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790b241f65b 100644
+index 092be39d0e1b724888476aced35f3a995934faff..e9d1004cee42576cb1de6b8c43d3212eddff2989 100644
 --- a/dist/kit/index.js
 +++ b/dist/kit/index.js
 @@ -89,6 +89,18 @@ var BulletList = Node.create({
@@ -2909,7 +2915,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -472,33 +793,122 @@ function collectOrderedListItems(lines) {
+@@ -472,33 +793,124 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -2986,6 +2992,8 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
          break;
        }
      }
++    // PandaWiki patch: a $$ block may go on below this item, which ends at a numbered line in it
++    blockEnds.forEach((end, i) => blockEnds.set(i, Math.min(end, itemLines.length - 1)));
 +    // PandaWiki patch: the lines lose the indentation of the item's text, or as much of it as they
 +    // all have, at least 2 as before: ":::" and code were read with the spaces left over. Only the
 +    // indentation goes, not the text of a line indented by less (one space)
@@ -3039,7 +3047,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -511,10 +921,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -511,10 +923,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -3059,7 +3067,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -522,14 +937,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -522,14 +939,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -3076,7 +3084,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -547,7 +962,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -547,7 +964,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -3087,7 +3095,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -567,11 +984,9 @@ function parseListItems(items, helpers) {
+@@ -567,11 +986,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -3102,7 +3110,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -580,6 +995,9 @@ function parseListItems(items, helpers) {
+@@ -580,6 +997,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -3112,7 +3120,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
      return {
        type: "listItem",
        content
-@@ -653,21 +1071,48 @@ var OrderedList = Node3.create({
+@@ -653,21 +1073,48 @@ var OrderedList = Node3.create({
      if (!node.content) {
        return "";
      }
@@ -3164,7 +3172,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
          return void 0;
        }
        const items = buildNestedStructure(listItems, 0, lexer);
-@@ -786,7 +1231,9 @@ var TaskItem = Node4.create({
+@@ -786,7 +1233,9 @@ var TaskItem = Node4.create({
    },
    parseMarkdown: (token, h) => {
      const content = [];
@@ -3175,7 +3183,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
        content.push(h.createNode("paragraph", {}, h.parseInline(token.tokens)));
      } else if (token.text) {
        content.push(h.createNode("paragraph", {}, [h.createNode("text", { text: token.text })]));
-@@ -803,6 +1250,11 @@ var TaskItem = Node4.create({
+@@ -803,6 +1252,11 @@ var TaskItem = Node4.create({
      var _a;
      const checkedChar = ((_a = node.attrs) == null ? void 0 : _a.checked) ? "x" : " ";
      const prefix = `- [${checkedChar}] `;
@@ -3187,7 +3195,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
      return renderNestedMarkdownContent2(node, h, prefix);
    },
    addKeyboardShortcuts() {
-@@ -899,6 +1351,86 @@ var TaskItem = Node4.create({
+@@ -899,6 +1353,86 @@ var TaskItem = Node4.create({
  
  // src/task-list/task-list.ts
  import { mergeAttributes as mergeAttributes5, Node as Node5, parseIndentedBlocks } from "@tiptap/core";
@@ -3274,7 +3282,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
  var TaskList = Node5.create({
    name: "taskList",
    addOptions() {
-@@ -941,11 +1473,13 @@ var TaskList = Node5.create({
+@@ -941,11 +1475,13 @@ var TaskList = Node5.create({
      },
      tokenize(src, tokens, lexer) {
        const parseTaskListContent = (content) => {
@@ -3290,7 +3298,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
                indentLevel: match[1].length,
                mainContent: match[4],
                checked: match[3].toLowerCase() === "x"
-@@ -958,29 +1492,35 @@ var TaskList = Node5.create({
+@@ -958,29 +1494,35 @@ var TaskList = Node5.create({
                checked: data.checked,
                text: data.mainContent,
                tokens: lexer.inlineTokens(data.mainContent),
@@ -3330,7 +3338,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
              indentLevel: match[1].length,
              mainContent: match[4],
              checked: match[3].toLowerCase() === "x"
-@@ -993,10 +1533,11 @@ var TaskList = Node5.create({
+@@ -993,10 +1535,11 @@ var TaskList = Node5.create({
              checked: data.checked,
              text: data.mainContent,
              tokens: lexer.inlineTokens(data.mainContent),
@@ -3344,7 +3352,7 @@ index 092be39d0e1b724888476aced35f3a995934faff..ee345b1a977d3d6701aaa0596a33d790
          lexer
        );
 diff --git a/dist/ordered-list/index.cjs b/dist/ordered-list/index.cjs
-index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a935a9921 100644
+index c50ef941fda0a7678afedbed35a8a9afabace882..8c47d066be9531abcca2c4bcc5b8567ffe48db28 100644
 --- a/dist/ordered-list/index.cjs
 +++ b/dist/ordered-list/index.cjs
 @@ -31,10 +31,315 @@ var import_core = require("@tiptap/core");
@@ -3664,7 +3672,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -43,33 +348,122 @@ function collectOrderedListItems(lines) {
+@@ -43,33 +348,124 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -3741,6 +3749,8 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a
          break;
        }
      }
++    // PandaWiki patch: a $$ block may go on below this item, which ends at a numbered line in it
++    blockEnds.forEach((end, i) => blockEnds.set(i, Math.min(end, itemLines.length - 1)));
 +    // PandaWiki patch: the lines lose the indentation of the item's text, or as much of it as they
 +    // all have, at least 2 as before: ":::" and code were read with the spaces left over. Only the
 +    // indentation goes, not the text of a line indented by less (one space)
@@ -3794,7 +3804,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -82,10 +476,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -82,10 +478,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -3814,7 +3824,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -93,14 +492,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -93,14 +494,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -3831,7 +3841,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -118,7 +517,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -118,7 +519,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -3842,7 +3852,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -138,11 +539,9 @@ function parseListItems(items, helpers) {
+@@ -138,11 +541,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -3857,7 +3867,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -151,6 +550,9 @@ function parseListItems(items, helpers) {
+@@ -151,6 +552,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -3867,7 +3877,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a
      return {
        type: "listItem",
        content
-@@ -224,21 +626,48 @@ var OrderedList = import_core.Node.create({
+@@ -224,21 +628,48 @@ var OrderedList = import_core.Node.create({
      if (!node.content) {
        return "";
      }
@@ -3920,7 +3930,7 @@ index c50ef941fda0a7678afedbed35a8a9afabace882..8c9f785d9dfdddf412392ed1915d0b7a
        }
        const items = buildNestedStructure(listItems, 0, lexer);
 diff --git a/dist/ordered-list/index.js b/dist/ordered-list/index.js
-index 7b710db1c4f2ede65596651ee62fa92462e87a50..84123eace6e481dd0c882b7ca3b99a88ac8c21d3 100644
+index 7b710db1c4f2ede65596651ee62fa92462e87a50..c36f16721daa1ccc6f965ddb4d1f3a6bba56e11e 100644
 --- a/dist/ordered-list/index.js
 +++ b/dist/ordered-list/index.js
 @@ -4,10 +4,315 @@ import { mergeAttributes, Node, wrappingInputRule } from "@tiptap/core";
@@ -4240,7 +4250,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..84123eace6e481dd0c882b7ca3b99a88
    while (currentLineIndex < lines.length) {
      const line = lines[currentLineIndex];
      const match = line.match(ORDERED_LIST_ITEM_REGEX);
-@@ -16,33 +321,122 @@ function collectOrderedListItems(lines) {
+@@ -16,33 +321,124 @@ function collectOrderedListItems(lines) {
      }
      const [, indent, number, content] = match;
      const indentLevel = indent.length;
@@ -4317,6 +4327,8 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..84123eace6e481dd0c882b7ca3b99a88
          break;
        }
      }
++    // PandaWiki patch: a $$ block may go on below this item, which ends at a numbered line in it
++    blockEnds.forEach((end, i) => blockEnds.set(i, Math.min(end, itemLines.length - 1)));
 +    // PandaWiki patch: the lines lose the indentation of the item's text, or as much of it as they
 +    // all have, at least 2 as before: ":::" and code were read with the spaces left over. Only the
 +    // indentation goes, not the text of a line indented by less (one space)
@@ -4370,7 +4382,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..84123eace6e481dd0c882b7ca3b99a88
      });
      consumed = nextLineIndex;
      currentLineIndex = nextLineIndex;
-@@ -55,10 +449,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -55,10 +451,15 @@ function buildNestedStructure(items, baseIndent, lexer) {
    let currentIndex = 0;
    while (currentIndex < items.length) {
      const item = items[currentIndex];
@@ -4390,7 +4402,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..84123eace6e481dd0c882b7ca3b99a88
        if (mainText) {
          tokens.push({
            type: "paragraph",
-@@ -66,14 +465,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -66,14 +467,14 @@ function buildNestedStructure(items, baseIndent, lexer) {
            tokens: lexer.inlineTokens(mainText)
          });
        }
@@ -4407,7 +4419,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..84123eace6e481dd0c882b7ca3b99a88
          nestedItems.push(items[lookAheadIndex]);
          lookAheadIndex += 1;
        }
-@@ -91,7 +490,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
+@@ -91,7 +492,9 @@ function buildNestedStructure(items, baseIndent, lexer) {
        result.push({
          type: "list_item",
          raw: item.raw,
@@ -4418,7 +4430,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..84123eace6e481dd0c882b7ca3b99a88
        });
        currentIndex = lookAheadIndex;
      } else {
-@@ -111,11 +512,9 @@ function parseListItems(items, helpers) {
+@@ -111,11 +514,9 @@ function parseListItems(items, helpers) {
          if (itemToken.type === "paragraph" || itemToken.type === "list" || itemToken.type === "blockquote" || itemToken.type === "code") {
            content.push(...helpers.parseChildren([itemToken]));
          } else if (itemToken.type === "text" && itemToken.tokens) {
@@ -4433,7 +4445,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..84123eace6e481dd0c882b7ca3b99a88
          } else {
            const parsed = helpers.parseChildren([itemToken]);
            if (parsed.length > 0) {
-@@ -124,6 +523,9 @@ function parseListItems(items, helpers) {
+@@ -124,6 +525,9 @@ function parseListItems(items, helpers) {
          }
        });
      }
@@ -4443,7 +4455,7 @@ index 7b710db1c4f2ede65596651ee62fa92462e87a50..84123eace6e481dd0c882b7ca3b99a88
      return {
        type: "listItem",
        content
-@@ -197,21 +599,48 @@ var OrderedList = Node.create({
+@@ -197,21 +601,48 @@ var OrderedList = Node.create({
      if (!node.content) {
        return "";
      }

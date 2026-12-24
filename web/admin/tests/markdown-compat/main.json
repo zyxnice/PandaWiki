@@ -4951,6 +4951,255 @@
    "reopened": "doc(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} alert{\"indent\":\"0\",\"variant\":\"info\",\"type\":\"icon\"}(paragraph{\"indent\":0}(\"甲\")) paragraph{\"indent\":0})",
    "reopenedMarkdown": ":::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n:::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n甲\n\n:::\n\n",
    "uncaught": []
+  },
+  "youtube-lines": {
+   "doc": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":640,\"height\":480} paragraph{\"indent\":0}(\"后\"))",
+   "valid": true,
+   "shown": {
+    "text": "前\n\n后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "前\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "reopened": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0}(\"后\"))",
+   "reopenedMarkdown": "前\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "uncaught": []
+  },
+  "youtube-lines-ordered-first": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\":::youtube\") paragraph{\"indent\":0}(\"{src=\\\"https://\" inlineLink{\"href\":\"http://www.youtube.com/watch?v=abcdefghijk\\\"}\",\"target\":\"_blank\",\"title\":\"www.youtube.com/watch?v=abcdefghijk\\\"}\",\"type\":\"icon\"}(\"www.youtube.com/watch?v=abcdefghijk\\\"}\") \"\\n :::\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"后\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": ":::youtube\n\n{src=\"https://\nwww.youtube.com/watch?v=abcdefghijk\"}\n\n :::\n\n后\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 1
+    }
+   },
+   "markdown": "1. :::youtube\n  {src=\"https://[www.youtube.com/watch?v=abcdefghijk\"}](http://www.youtube.com/watch?v=abcdefghijk\"})\n   :::\n2. 后\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\":::youtube\") paragraph{\"indent\":0}(\"{src=\\\"https://\" inlineLink{\"href\":\"http://www.youtube.com/watch?v=abcdefghijk\\\"}\",\"target\":\"_blank\",\"title\":\"www.youtube.com/watch?v=abcdefghijk\\\"}\",\"type\":\"icon\"}(\"www.youtube.com/watch?v=abcdefghijk\\\"}\") \"\\n :::\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"后\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. :::youtube\n  {src=\"https://[www.youtube.com/watch?v=abcdefghijk\"}](http://www.youtube.com/watch?v=abcdefghijk\"})\n   :::\n2. 后\n\n",
+   "uncaught": []
+  },
+  "youtube-lines-task-first": {
+   "doc": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\":::youtube\") paragraph{\"indent\":0}(\"{src=\\\"https://\" inlineLink{\"href\":\"http://www.youtube.com/watch?v=abcdefghijk\\\"}\",\"target\":\"_blank\",\"title\":\"www.youtube.com/watch?v=abcdefghijk\\\"}\",\"type\":\"icon\"}(\"www.youtube.com/watch?v=abcdefghijk\\\"}\") \"\\n:::\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"后\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": ":::youtube\n\n{src=\"https://\nwww.youtube.com/watch?v=abcdefghijk\"}\n\n:::\n\n后\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 1
+    }
+   },
+   "markdown": "- [ ] :::youtube\n  {src=\"https://[www.youtube.com/watch?v=abcdefghijk\"}](http://www.youtube.com/watch?v=abcdefghijk\"})\n  :::\n- [x] 后\n\n",
+   "reopened": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\":::youtube\") paragraph{\"indent\":0}(\"{src=\\\"https://\" inlineLink{\"href\":\"http://www.youtube.com/watch?v=abcdefghijk\\\"}\",\"target\":\"_blank\",\"title\":\"www.youtube.com/watch?v=abcdefghijk\\\"}\",\"type\":\"icon\"}(\"www.youtube.com/watch?v=abcdefghijk\\\"}\") \"\\n:::\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"后\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- [ ] :::youtube\n  {src=\"https://[www.youtube.com/watch?v=abcdefghijk\"}](http://www.youtube.com/watch?v=abcdefghijk\"})\n  :::\n- [x] 后\n\n",
+   "uncaught": []
+  },
+  "youtube-space": {
+   "doc": "doc(paragraph{\"indent\":0}(\"前\") paragraph{\"indent\":0}(\" \") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0}(\"后\"))",
+   "valid": true,
+   "shown": {
+    "text": "前\n\n \n\n后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "前\n\n \n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "reopened": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0}(\"后\"))",
+   "reopenedMarkdown": "前\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "uncaught": []
+  },
+  "youtube-space-below-text": {
+   "doc": "doc(paragraph{\"indent\":0}(\"前\\n :::youtube {src=\\\"https://\" inlineLink{\"href\":\"http://www.youtube.com/watch?v=abcdefghijk\",\"target\":\"_blank\",\"title\":\"www.youtube.com/watch?v=abcdefghijk\",\"type\":\"icon\"}(\"www.youtube.com/watch?v=abcdefghijk\") \"\\\" width=\\\"640\\\" height=\\\"480\\\"} :::\\n后\"))",
+   "valid": false,
+   "shown": {
+    "text": "前\n :::youtube {src=\"https://\nwww.youtube.com/watch?v=abcdefghijk\n\" width=\"640\" height=\"480\"} :::\n后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 1
+    }
+   },
+   "markdown": "前\n :::youtube {src=\"https://[www.youtube.com/watch?v=abcdefghijk](http://www.youtube.com/watch?v=abcdefghijk)\" width=\"640\" height=\"480\"} :::\n后",
+   "reopened": "doc(paragraph{\"indent\":0}(\"前\\n :::youtube {src=\\\"https://\" inlineLink{\"href\":\"http://www.youtube.com/watch?v=abcdefghijk\",\"target\":\"_blank\",\"title\":\"www.youtube.com/watch?v=abcdefghijk\",\"type\":\"icon\"}(\"www.youtube.com/watch?v=abcdefghijk\") \"\\\" width=\\\"640\\\" height=\\\"480\\\"} :::\\n后\"))",
+   "reopenedMarkdown": "前\n :::youtube {src=\"https://[www.youtube.com/watch?v=abcdefghijk](http://www.youtube.com/watch?v=abcdefghijk)\" width=\"640\" height=\"480\"} :::\n后",
+   "uncaught": []
+  },
+  "youtube-space-three": {
+   "doc": "doc(paragraph{\"indent\":0}(\"前\") paragraph{\"indent\":0}(\"   :::youtube {src=\\\"https://\" inlineLink{\"href\":\"http://www.youtube.com/watch?v=abcdefghijk\",\"target\":\"_blank\",\"title\":\"www.youtube.com/watch?v=abcdefghijk\",\"type\":\"icon\"}(\"www.youtube.com/watch?v=abcdefghijk\") \"\\\" width=\\\"640\\\" height=\\\"480\\\"} :::\"))",
+   "valid": false,
+   "shown": {
+    "text": "前\n\n   :::youtube {src=\"https://\nwww.youtube.com/watch?v=abcdefghijk\n\" width=\"640\" height=\"480\"} :::",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 1
+    }
+   },
+   "markdown": "前\n\n   :::youtube {src=\"https://[www.youtube.com/watch?v=abcdefghijk](http://www.youtube.com/watch?v=abcdefghijk)\" width=\"640\" height=\"480\"} :::",
+   "reopened": "doc(paragraph{\"indent\":0}(\"前\") paragraph{\"indent\":0}(\"   :::youtube {src=\\\"https://\" inlineLink{\"href\":\"http://www.youtube.com/watch?v=abcdefghijk\",\"target\":\"_blank\",\"title\":\"www.youtube.com/watch?v=abcdefghijk\",\"type\":\"icon\"}(\"www.youtube.com/watch?v=abcdefghijk\") \"\\\" width=\\\"640\\\" height=\\\"480\\\"} :::\"))",
+   "reopenedMarkdown": "前\n\n   :::youtube {src=\"https://[www.youtube.com/watch?v=abcdefghijk](http://www.youtube.com/watch?v=abcdefghijk)\" width=\"640\" height=\"480\"} :::",
+   "uncaught": []
+  },
+  "youtube-space-quote": {
+   "doc": "doc(blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"前\") paragraph{\"indent\":0}(\" \") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"}) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "前\n\n \n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "> 前\n>\n>\n>\n> :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n",
+   "reopened": "doc(blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"}) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "> 前\n>\n> :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n",
+   "uncaught": []
+  },
+  "youtube-space-bullet": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"前\") \" :::youtube {src=\\\"https://www.youtube.com/watch?v=abcdefghijk\\\" width=\\\"640\\\" height=\\\"480\\\"} :::\") listItem{\"indent\":0}(paragraph{\"indent\":0}(\"后\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "前\n\n :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\"} :::\n\n后\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- 前\n   :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\"} :::\n- 后\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"前\\n :::youtube {src=\\\"https://\" inlineLink{\"href\":\"http://www.youtube.com/watch?v=abcdefghijk\",\"target\":\"_blank\",\"title\":\"www.youtube.com/watch?v=abcdefghijk\",\"type\":\"icon\"}(\"www.youtube.com/watch?v=abcdefghijk\") \"\\\" width=\\\"640\\\" height=\\\"480\\\"} :::\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"后\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- 前\n :::youtube {src=\"https://[www.youtube.com/watch?v=abcdefghijk](http://www.youtube.com/watch?v=abcdefghijk)\" width=\"640\" height=\"480\"} :::\n- 后\n\n",
+   "uncaught": []
+  },
+  "youtube-no-src-curly": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-unquoted": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-width": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-braces": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-name": {
+   "error": "url.match is not a function",
+   "uncaught": []
+  },
+  "youtube-no-src-empty": {
+   "doc": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"\",\"start\":0,\"width\":640,\"height\":480} paragraph{\"indent\":0}(\"后\"))",
+   "valid": true,
+   "shown": {
+    "text": "前\n\n后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "前\n\n:::youtube {src=\"\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "reopened": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0}(\"后\"))",
+   "reopenedMarkdown": "前\n\n:::youtube {src=\"\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "uncaught": []
+  },
+  "youtube-no-src-line": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-two-lines": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-three-lines": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-below-text": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-space": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-bullet": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-ordered": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-quote": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-alert": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
+  },
+  "youtube-no-src-before-alert": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": []
   }
  },
  "html": {
@@ -6739,6 +6988,114 @@
   "youtube-before-alert": {
    "uncaught": [],
    "text": "甲\n\n\n"
+  },
+  "youtube-lines": {
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-lines-ordered-first": {
+   "uncaught": [],
+   "text": ":::youtube\n\n{src=\"https://\nwww.youtube.com/watch?v=abcdefghijk\"}\n\n :::\n\n后\n\n\n"
+  },
+  "youtube-lines-task-first": {
+   "uncaught": [],
+   "text": ":::youtube\n\n{src=\"https://\nwww.youtube.com/watch?v=abcdefghijk\"}\n\n:::\n\n后\n\n\n"
+  },
+  "youtube-space": {
+   "uncaught": [],
+   "text": "前\n\n \n\n后"
+  },
+  "youtube-space-below-text": {
+   "uncaught": [],
+   "text": "前\n :::youtube {src=\"https://\nwww.youtube.com/watch?v=abcdefghijk\n\" width=\"640\" height=\"480\"} :::\n后"
+  },
+  "youtube-space-three": {
+   "uncaught": [],
+   "text": "前\n\n   :::youtube {src=\"https://\nwww.youtube.com/watch?v=abcdefghijk\n\" width=\"640\" height=\"480\"} :::"
+  },
+  "youtube-space-quote": {
+   "uncaught": [],
+   "text": "前\n\n \n\n\n"
+  },
+  "youtube-space-bullet": {
+   "uncaught": [],
+   "text": "前\n\n :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\"} :::\n\n后\n\n\n"
+  },
+  "youtube-no-src-curly": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\"} :::\n\n后\n\n\n"
+  },
+  "youtube-no-src-unquoted": {
+   "uncaught": [],
+   "text": "前\n\n :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\"} :::\n\n后\n\n\n"
+  },
+  "youtube-no-src-width": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\"} :::\n\n后\n\n\n"
+  },
+  "youtube-no-src-braces": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\"} :::\n\n后\n\n\n"
+  },
+  "youtube-no-src-name": {
+   "error": "url.match is not a function",
+   "uncaught": [],
+   "text": "前\n\n :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\"} :::\n\n后\n\n\n"
+  },
+  "youtube-no-src-empty": {
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-no-src-line": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-no-src-two-lines": {
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-no-src-three-lines": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-no-src-below-text": {
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-no-src-space": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-no-src-bullet": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-no-src-ordered": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-no-src-quote": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-no-src-alert": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-no-src-before-alert": {
+   "error": "Cannot read properties of null (reading 'match')",
+   "uncaught": [],
+   "text": "前\n\n后"
   }
  }
 }

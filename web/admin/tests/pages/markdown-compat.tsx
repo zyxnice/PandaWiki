@@ -14,6 +14,7 @@ type Json = {
 };
 type Win = typeof window & {
   markdownCompat: (part?: number, parts?: number) => Promise<unknown>;
+  markdownSamples: Record<string, string>;
   readTime: (markdown: string) => Promise<number>;
   /** how long (ms) editors opened now take for the same document */
   timeNow: () => Promise<number>;
@@ -63,11 +64,14 @@ const DETAILS = (p: string) =>
     .map((l, i) => (i && l ? p + l : l))
     .join('\n');
 
-// Markdown documents: everyday content, and each case from the review
-export // as exported: a ::: block that ends on the line it starts on
+// as exported: a ::: block that ends on the line it starts on
 const YOUTUBE =
   ':::youtube {src="https://www.youtube.com/watch?v=abcdefghijk" width="640" height="480"} :::';
-const MD_SAMPLES: Record<string, string> = {
+const YOUTUBE_LINES =
+  ':::youtube\n{src="https://www.youtube.com/watch?v=abcdefghijk"}\n:::';
+
+// Markdown documents: everyday content, and each case from the review
+export const MD_SAMPLES: Record<string, string> = {
   paragraphs:
     '# 标题\n\n第一段 **粗** *斜* ~~删~~ `码` [链接](https://a.test/)\n\n第二段  \n换行\n',
   lists: '- 甲\n- 乙\n  - 丙\n\n1. 一\n2. 二\n   1. 二一\n',
@@ -517,6 +521,33 @@ const MD_SAMPLES: Record<string, string> = {
   'youtube-quote': `> a\n>\n> ${YOUTUBE}`,
   'youtube-alert': `:::alert {variant="info"}\n\n${YOUTUBE}\n\n:::\n\n后\n`,
   'youtube-before-alert': `${YOUTUBE}\n\n:::alert {variant="info"}\n\n甲\n\n:::\n`,
+  // the attributes and the end on lines of their own
+  'youtube-lines': `前\n\n${YOUTUBE_LINES}\n\n后\n`,
+  'youtube-lines-ordered-first': `1. ${YOUTUBE_LINES.replaceAll('\n', '\n   ')}\n2. 后\n`,
+  'youtube-lines-task-first': `- [ ] ${YOUTUBE_LINES.replaceAll('\n', '\n  ')}\n- [x] 后\n`,
+  // one space more than needed
+  'youtube-space': `前\n\n ${YOUTUBE}\n\n后\n`,
+  'youtube-space-below-text': `前\n ${YOUTUBE}\n后\n`,
+  'youtube-space-three': `前\n\n   ${YOUTUBE}`,
+  'youtube-space-quote': `> 前\n>\n>  ${YOUTUBE}\n`,
+  'youtube-space-bullet': `- 前\n\n   ${YOUTUBE}\n- 后\n`,
+  // no address that can be read: text, with nothing left out
+  'youtube-no-src-curly': `前\n\n:::youtube {src=“https://youtu.be/abcdefghijk”} :::\n\n后\n`,
+  'youtube-no-src-unquoted': `前\n\n:::youtube {src=https://youtu.be/abcdefghijk} :::\n\n后\n`,
+  'youtube-no-src-width': `前\n\n:::youtube {width="640"} :::\n\n后\n`,
+  'youtube-no-src-braces': `前\n\n:::youtube {} :::\n\n后\n`,
+  'youtube-no-src-name': `前\n\n:::youtube {src} :::\n\n后\n`,
+  'youtube-no-src-empty': `前\n\n:::youtube {src=""} :::\n\n后\n`,
+  'youtube-no-src-line': `前\n\n:::youtube :::\n\n后\n`,
+  'youtube-no-src-two-lines': `前\n\n:::youtube\n:::\n\n后\n`,
+  'youtube-no-src-three-lines': `前\n\n:::youtube\n{width="640"}\n:::\n\n后\n`,
+  'youtube-no-src-below-text': `前\n:::youtube {width="640"} :::\n后\n`,
+  'youtube-no-src-space': `前\n\n :::youtube {width="640"} :::\n\n后\n`,
+  'youtube-no-src-bullet': `- 前\n\n  :::youtube {width="640"} :::\n- 后\n`,
+  'youtube-no-src-ordered': `1. 前\n\n   :::youtube\n   :::\n2. 后\n`,
+  'youtube-no-src-quote': `> 前\n>\n> :::youtube {width="640"} :::\n`,
+  'youtube-no-src-alert': `:::alert {variant="info"}\n\n前\n\n:::youtube {width="640"} :::\n\n:::\n\n后\n`,
+  'youtube-no-src-before-alert': `:::youtube :::\n\n:::alert {variant="info"}\n\n后\n\n:::\n`,
 };
 
 // rich-text documents: exported to Markdown and read back
@@ -695,6 +726,7 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   return result;
 };
 
+(window as Win).markdownSamples = MD_SAMPLES;
 // part of parts: only that share of the samples, to open them in several browsers
 (window as Win).markdownCompat = async (part = 0, parts = 1) => {
   const mine = (samples: Record<string, string>) =>

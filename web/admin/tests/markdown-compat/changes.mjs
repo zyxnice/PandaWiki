@@ -63,6 +63,10 @@ const FOUR_BLOCK =
   'main 把圆点、任务下面用 4 格或制表符缩进的提示块、公式显示成 ::: 和 $$ 原文；现在按块显示';
 const EIGHT_CODE =
   'main 把文字下面空一行、再多缩进 4 格的代码第一行当成文字或标题，后面几行才是代码；现在和 CommonMark 一样整段是代码';
+const VIDEO_SPACE =
+  'main 把前面多一个空格的单行视频读成一个只有空格的段落加视频，多两三个空格、在文字下面或列表里的显示成 :::youtube 原文；现在都是视频，没有多出的段落';
+const VIDEO_NO_ADDRESS =
+  'main 把读不出地址的 :::youtube（没有 src、中文引号、没有引号等）当成视频，显示时抛错，整篇打不开（src="" 是一个空的视频）；现在按原文显示成文字';
 // the Markdown documents, and the preview that shows them one after another
 const both = (names, reason) =>
   Object.fromEntries(
@@ -275,6 +279,41 @@ export const CHANGED = {
   ...both(['list-four-task-first'], BLOCK_FIRST),
   'md/youtube-bullet-first':
     'main 的列表项不能以块开头，视频开头的圆点不合文档结构；现在可以，显示和导出不变',
+  ...both(
+    ['youtube-lines-ordered-first', 'youtube-lines-task-first'],
+    BLOCK_FIRST,
+  ),
+  ...both(
+    [
+      'youtube-space',
+      'youtube-space-below-text',
+      'youtube-space-three',
+      'youtube-space-quote',
+      'youtube-space-bullet',
+    ],
+    VIDEO_SPACE,
+  ),
+  ...both(
+    [
+      'youtube-no-src-curly',
+      'youtube-no-src-unquoted',
+      'youtube-no-src-width',
+      'youtube-no-src-braces',
+      'youtube-no-src-name',
+      'youtube-no-src-empty',
+      'youtube-no-src-line',
+      'youtube-no-src-two-lines',
+      'youtube-no-src-three-lines',
+      'youtube-no-src-below-text',
+      'youtube-no-src-space',
+      'youtube-no-src-bullet',
+      'youtube-no-src-ordered',
+      'youtube-no-src-quote',
+      'youtube-no-src-alert',
+      'youtube-no-src-before-alert',
+    ],
+    VIDEO_NO_ADDRESS,
+  ),
   ...both(
     ['list-four-bullet-alert-blank'],
     'main 不显示紧跟在提示块结束行 ::: 下面的那个圆点（整行丢失）；现在照常显示',

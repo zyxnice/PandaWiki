@@ -420,6 +420,39 @@ index a1284392c102b49a7f06bd52c3835b390e89ca58..0f6245abd6f069f82a7e629189fa3b8c
      var $pos = editor.state.doc.resolve(state.blockPos);
      for (var d = $pos.depth - 1; d >= 0; d--) {
        var node = $pos.node(d);
+diff --git a/dist/extension/component/TableSelectionOverlay/index.js b/dist/extension/component/TableSelectionOverlay/index.js
+index 1f68bd2677d5f9da362025dfed3d243e5655c53a..b35ee6d0877d0cbbc1c6ad64953d6d3738650612 100644
+--- a/dist/extension/component/TableSelectionOverlay/index.js
++++ b/dist/extension/component/TableSelectionOverlay/index.js
+@@ -12,7 +12,7 @@ function _toPropertyKey(t) { var i = _toPrimitive(t, "string"); return "symbol"
+ function _toPrimitive(t, r) { if ("object" != _typeof(t) || !t) return t; var e = t[Symbol.toPrimitive]; if (void 0 !== e) { var i = e.call(t, r || "default"); if ("object" != _typeof(i)) return i; throw new TypeError("@@toPrimitive must return a primitive value."); } return ("string" === r ? String : Number)(t); }
+ import { FloatingPortal, useFloating } from '@floating-ui/react';
+ import { CellSelection, cellAround, columnResizingPluginKey } from '@tiptap/pm/tables';
+-import React, { useCallback, useEffect, useRef, useState } from 'react';
++import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+ import { domCellAround, getTable, rectEq } from "../../../util/table-utils";
+ 
+ // tl = top-left
+@@ -247,7 +247,9 @@ export var TableSelectionOverlay = function TableSelectionOverlay(_ref2) {
+     refs = _useFloating.refs,
+     floatingStyles = _useFloating.floatingStyles,
+     update = _useFloating.update;
+-  useEffect(function () {
++  // PandaWiki 补丁：和按键同一次做完。单元格随每个字变大，useEffect 里的更新排在后面的按键之后，
++  // 连续五十次 React 就当成死循环报错（#185）
++  useLayoutEffect(function () {
+     if (selectionRect) {
+       var virtualReference = createVirtualReference(selectionRect);
+       refs.setPositionReference(virtualReference);
+@@ -291,7 +293,7 @@ export var TableSelectionOverlay = function TableSelectionOverlay(_ref2) {
+     });
+   }, [editor]);
+   useResizeOverlay(editor !== null && editor !== void 0 ? editor : null, updateSelectionRect);
+-  useEffect(function () {
++  useLayoutEffect(function () {
+     if (update && selectionRect) {
+       update();
+     }
 diff --git a/dist/extension/component/UnsafeUrlNotice.js b/dist/extension/component/UnsafeUrlNotice.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..4dd5187efe776c5d1d3ba4832332480c4bb45448

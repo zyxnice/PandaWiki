@@ -60,6 +60,11 @@ add('long', LONG, 'md');
 add('md', '# md\n', 'md');
 add('html', '<p>rich</p>', 'html');
 add('other', '# other\n', 'md');
+add(
+  'table',
+  '<table><tbody><tr><td><p>a</p></td><td><p>b</p></td></tr></tbody></table>',
+  'html',
+);
 
 // switches documents the way the catalog does: through the leave check
 const Switcher = () => {
@@ -123,7 +128,7 @@ const rich = () =>
   document.querySelector<
     HTMLElement & {
       editor: {
-        commands: { focus: (at: 'end') => void };
+        commands: { focus: (at: 'end' | number) => void };
         storage: { characterCount: { characters: () => number } };
       };
     }
@@ -133,8 +138,11 @@ const body = () => ace()?.getValue() ?? rich()?.innerText;
 const toEnd = async () => {
   ace()?.focus();
   ace()?.navigateFileEnd();
-  // focuses in the next frame, which may come later on a slow computer
   if (!ace()) rich().editor.commands.focus('end');
+  await focused();
+};
+/** focuses in the next frame, which may come later on a slow computer */
+const focused = async () => {
   await until('the focus', () =>
     document.activeElement?.closest('.ace_editor, .ProseMirror'),
   );
@@ -322,6 +330,10 @@ const SAVES: Record<string, (id: string) => Promise<unknown>> = {
   },
 };
 
+const center = (el: Element) => {
+  const { x, y, width, height } = el.getBoundingClientRect();
+  return { x: x + width / 2, y: y + height / 2 };
+};
 const releases = () =>
   requests.filter(r => r.url === '/api/v1/knowledge_base/release').length;
 const dialog = () => document.querySelector('[role=dialog]');
@@ -529,6 +541,40 @@ const cases: Record<string, () => Promise<unknown>> = {
       }
     });
   },
+  // the same in a table: the cell grows with every key, and what lies over it
+  table: () =>
+    open('table', async () => {
+      const cell = () => rich().querySelector('td')!;
+      // the mouse stays over the cell: the handles of its row and column show
+      const mouse = { ...center(cell()), button: 'left', clickCount: 1 };
+      await chrome([
+        ['Input.dispatchMouseEvent', { ...mouse, type: 'mouseMoved' }],
+        ['Input.dispatchMouseEvent', { ...mouse, type: 'mousePressed' }],
+        ['Input.dispatchMouseEvent', { ...mouse, type: 'mouseReleased' }],
+      ]);
+      await focused();
+      rich().editor.commands.focus(5);
+      const frame = () =>
+        document.querySelector('.tiptap-table-selection-overlay > div');
+      await until('the frame', frame);
+      const width = cell().offsetWidth;
+      await chrome(
+        [...MANY].flatMap(c => key(c)),
+        0,
+      );
+      await sleep(500);
+      const at = cell().getBoundingClientRect();
+      const over = frame()!.getBoundingClientRect();
+      return {
+        text: cell().innerText.trim(),
+        grown: cell().offsetWidth > width || cell().offsetHeight > 60,
+        handles: !!document.querySelector('[style*="--table-handle-ref"]'),
+        // the frame is where the cell is now
+        off: (['left', 'top', 'width', 'height'] as const).filter(
+          side => Math.abs(at[side] - over[side]) > 1,
+        ),
+      };
+    }),
   // the list beside the editor shows the title and icon as they are now
   catalog: () => {
     list('md', 'other');

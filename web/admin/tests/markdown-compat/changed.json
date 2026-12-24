@@ -2268,6 +2268,27 @@
    "reopenedMarkdown": "1. - [ ] 准备环境\n     安装依赖后重启\n2. - [ ] 甲\n   - [ ] 乙\n3. 完成\n\n",
    "uncaught": []
   },
+  "youtube-bullet-first": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"}) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "b\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n- b\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"}) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n- b\n\n",
+   "uncaught": []
+  },
   "list-four-bullet-alert-blank": {
    "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"运行\") bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一\") alert{\"indent\":0,\"variant\":\"info\",\"type\":\"icon\"}(paragraph{\"indent\":0}(\"提示\") bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"甲\"))))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"二\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"完成\"))) paragraph{\"indent\":0})",
    "valid": true,

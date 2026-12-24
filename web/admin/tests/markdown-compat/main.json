@@ -4699,6 +4699,258 @@
    "reopened": "doc(paragraph{\"indent\":0}(\" 不是标题\") paragraph{\"indent\":0}(\"1 不是列表\"))",
    "reopenedMarkdown": " 不是标题\n\n1 不是列表",
    "uncaught": []
+  },
+  "youtube": {
+   "doc": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0}(\"后\"))",
+   "valid": true,
+   "shown": {
+    "text": "前\n\n后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "前\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "reopened": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0}(\"后\"))",
+   "reopenedMarkdown": "前\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "uncaught": []
+  },
+  "youtube-only": {
+   "doc": "doc(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": ":::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n",
+   "reopened": "doc(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0})",
+   "reopenedMarkdown": ":::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n",
+   "uncaught": []
+  },
+  "youtube-two": {
+   "doc": "doc(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"} youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 2,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": ":::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n",
+   "reopened": "doc(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0})",
+   "reopenedMarkdown": ":::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n",
+   "uncaught": []
+  },
+  "youtube-below-text": {
+   "doc": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0}(\"后\"))",
+   "valid": true,
+   "shown": {
+    "text": "前\n\n后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "前\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "reopened": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0}(\"后\"))",
+   "reopenedMarkdown": "前\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "uncaught": []
+  },
+  "youtube-crlf": {
+   "doc": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0}(\"后\"))",
+   "valid": true,
+   "shown": {
+    "text": "前\n\n后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "前\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "reopened": "doc(paragraph{\"indent\":0}(\"前\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} paragraph{\"indent\":0}(\"后\"))",
+   "reopenedMarkdown": "前\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n后",
+   "uncaught": []
+  },
+  "youtube-bullet": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"a\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"}) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "a\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- a\n  :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n- b\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"a\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"}) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- a\n  :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n- b\n\n",
+   "uncaught": []
+  },
+  "youtube-bullet-first": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"}) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "b\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n- b\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"}) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n- b\n\n",
+   "uncaught": []
+  },
+  "youtube-ordered": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"a\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"}) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "a\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. a\n  :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"a\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"}) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. a\n  :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n2. b\n\n",
+   "uncaught": []
+  },
+  "youtube-task": {
+   "doc": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"a\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"}) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "a\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- [ ] a\n  :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n- [x] b\n\n",
+   "reopened": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"a\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"}) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- [ ] a\n  :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n- [x] b\n\n",
+   "uncaught": []
+  },
+  "youtube-quote": {
+   "doc": "doc(blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"a\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"}) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "a\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "> a\n>\n> :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n",
+   "reopened": "doc(blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"a\") youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"}) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "> a\n>\n> :::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n",
+   "uncaught": []
+  },
+  "youtube-alert": {
+   "doc": "doc(alert{\"indent\":0,\"variant\":\"info\",\"type\":\"icon\"}(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"}) paragraph{\"indent\":0}(\"后\"))",
+   "valid": true,
+   "shown": {
+    "text": "后",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": ":::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n:::\n\n后",
+   "reopened": "doc(alert{\"indent\":\"0\",\"variant\":\"info\",\"type\":\"icon\"}(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"}) paragraph{\"indent\":0}(\"后\"))",
+   "reopenedMarkdown": ":::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n:::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n:::\n\n后",
+   "uncaught": []
+  },
+  "youtube-before-alert": {
+   "doc": "doc(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":0,\"width\":\"640\",\"height\":\"480\"} alert{\"indent\":0,\"variant\":\"info\",\"type\":\"icon\"}(paragraph{\"indent\":0}(\"甲\")) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "甲\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 1,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": ":::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n:::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n甲\n\n:::\n\n",
+   "reopened": "doc(youtube{\"src\":\"https://www.youtube.com/watch?v=abcdefghijk\",\"start\":\"0\",\"width\":\"640\",\"height\":\"480\"} alert{\"indent\":\"0\",\"variant\":\"info\",\"type\":\"icon\"}(paragraph{\"indent\":0}(\"甲\")) paragraph{\"indent\":0})",
+   "reopenedMarkdown": ":::youtube {src=\"https://www.youtube.com/watch?v=abcdefghijk\" width=\"640\" height=\"480\" start=\"0\"} :::\n\n:::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n甲\n\n:::\n\n",
+   "uncaught": []
   }
  },
  "html": {
@@ -6439,6 +6691,54 @@
   "line-start-escape": {
    "uncaught": [],
    "text": " 不是标题\n\n1 不是列表"
+  },
+  "youtube": {
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-only": {
+   "uncaught": [],
+   "text": "\n"
+  },
+  "youtube-two": {
+   "uncaught": [],
+   "text": "\n"
+  },
+  "youtube-below-text": {
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-crlf": {
+   "uncaught": [],
+   "text": "前\n\n后"
+  },
+  "youtube-bullet": {
+   "uncaught": [],
+   "text": "a\n\nb\n\n\n"
+  },
+  "youtube-bullet-first": {
+   "uncaught": [],
+   "text": "b\n\n\n"
+  },
+  "youtube-ordered": {
+   "uncaught": [],
+   "text": "a\n\nb\n\n\n"
+  },
+  "youtube-task": {
+   "uncaught": [],
+   "text": "a\n\nb\n\n\n"
+  },
+  "youtube-quote": {
+   "uncaught": [],
+   "text": "a\n\n\n"
+  },
+  "youtube-alert": {
+   "uncaught": [],
+   "text": "后"
+  },
+  "youtube-before-alert": {
+   "uncaught": [],
+   "text": "甲\n\n\n"
   }
  }
 }

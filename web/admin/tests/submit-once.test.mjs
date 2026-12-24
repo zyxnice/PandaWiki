@@ -134,6 +134,39 @@ test(
   },
 );
 
+// The tests above set it up themselves: this is the page as it starts
+// (src/main.tsx), with a button and a dialog instead of the site.
+test(
+  'the admin site ignores that Enter in every dialog',
+  { skip },
+  async () => {
+    const r = await evaluateInChrome(
+      chrome,
+      [
+        `window.__BASENAME__ = '';
+        document.body.innerHTML = '<div id="root"></div>'`,
+        await bundlePage('main-enter.tsx', {
+          './App': `
+          import { Modal } from '@ctzhian/ui';
+          import { useState } from 'react';
+          export default () => {
+            const [open, setOpen] = useState(false);
+            return (
+              <>
+                <button onClick={() => setOpen(true)}>打开</button>
+                <Modal open={open} onCancel={() => setOpen(false)} />
+              </>
+            );
+          };`,
+        }),
+        'window.mainEnter',
+      ],
+      { path: '/' },
+    );
+    assert.deepEqual(r, { opened: true, focus: true, open: false });
+  },
+);
+
 // The second click still hits the menu while it fades out, when the first
 // save is on its way: it was sent as well once that one was done.
 test(

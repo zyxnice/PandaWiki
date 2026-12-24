@@ -342,10 +342,17 @@ func TestIntegrationNodeListLastEdited(t *testing.T) {
 	}
 	later("published, MCP", draft("v5"))
 
-	// saved before edit_time was written: only the draft stamp knows
-	want := last
+	// saved before edit_time was written: only the draft stamp knows, and it is
+	// listed as it is there (edit_time is taken later in the same write, as
+	// much as the database needs in between)
+	want := f.node(t, d).Meta.EditedTime()
+	if want == nil {
+		t.Fatal("the last write left no stamp")
+	}
 	must(t, f.db.Model(&domain.Node{}).Where("id = ?", d).Update("edit_time", gorm.Expr("created_at")).Error)
-	if got := at(d); got.Sub(want).Abs() > 10*time.Millisecond {
-		t.Errorf("saved by an older version: listed at %v, want %v", got, want)
+	// the column has no time zone on PostgreSQL: the same clock reading
+	const clock = "2006-01-02 15:04:05.999999999"
+	if got := at(d).Format(clock); got != want.Format(clock) {
+		t.Errorf("saved by an older version: listed at %s, want %s", got, want.Format(clock))
 	}
 }

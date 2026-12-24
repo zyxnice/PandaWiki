@@ -27,8 +27,8 @@ const win = window as Win;
 docs['broken-md'] = {
   id: 'broken-md',
   name: 'MD 文档',
-  // a list in a quote the Markdown reader cannot read
-  content: '> 1. \nBROKEN_MD_TEXT',
+  // quotes nested too deep for the Markdown reader
+  content: '> '.repeat(10000) + '1\nBROKEN_MD_TEXT',
   meta: { content_type: 'md' },
 };
 docs['broken-html'] = {

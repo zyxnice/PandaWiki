@@ -241,6 +241,55 @@ test('Markdown: nested blocks keep their text', { skip }, async () => {
   );
 });
 
+// The document did not open: marked does not know "1. " with nothing after the
+// space, which the editor reads as an item. As in CommonMark the line below
+// belongs to nothing in the quote.
+test(
+  'Markdown: a line below a quote that ends with an empty item',
+  { skip },
+  async () => {
+    const shapes = {
+      '>1. \n后': 'blockquote(orderedList(listItem)) paragraph(后)',
+      '> 10. \n后\n后 **b**':
+        'blockquote(orderedList(listItem)) paragraph(后\n后 b)',
+      '> a\n> 1. \n> 2. \n后\n> b':
+        'blockquote(paragraph(a) orderedList(listItem listItem)) paragraph(后) blockquote(paragraph(b))',
+      '> > 1. \n后':
+        'blockquote(blockquote(orderedList(listItem))) paragraph(后)',
+      '- > 1. \n后':
+        'bulletList(listItem(blockquote(orderedList(listItem)) paragraph(后)))',
+      '> 1. \n- 后':
+        'blockquote(orderedList(listItem)) bulletList(listItem(paragraph(后)))',
+      '> 1. \n\n后': 'blockquote(orderedList(listItem)) paragraph(后)',
+      // read before as well
+      '> - [ ] \n后': 'blockquote(taskList(taskItem(paragraph)) paragraph(后))',
+      '> - \n后': 'blockquote(paragraph(- \n后))',
+      '> 1. a\n后': 'blockquote(orderedList(listItem(paragraph(a\n后))))',
+    };
+    const docs = await evaluateInChrome(
+      chrome,
+      [
+        await bundlePage('markdown-compat.tsx'),
+        `(async () => {
+        const docs = [];
+        for (const text of ${JSON.stringify(Object.keys(shapes))})
+          docs.push(JSON.parse((await readWork(text)).doc));
+        return docs;
+      })()`,
+      ],
+      options,
+    );
+    const shape = ({ type, text, content = [] }) => {
+      if (type === 'text') return text;
+      const inside = content.map(shape).join(type === 'paragraph' ? '' : ' ');
+      return type === 'doc' || !inside ? inside || type : `${type}(${inside})`;
+    };
+    Object.entries(shapes).forEach(([text, expected], i) =>
+      assert.equal(shape(docs[i]), expected, text),
+    );
+  },
+);
+
 // "Maximum call stack size exceeded" before, which fails the evaluation
 test('Markdown: a thousand lists or quotes in one line', { skip }, async () => {
   const deep = ['1. ', '- ', '> ', '1) ', '- > '].map(

@@ -501,8 +501,8 @@ const buttons = async (nodeType: number) => {
 // written in ways an export from the preview would change
 const ORIGINAL = '标题\n===\n\n* 甲\n* 乙\n';
 const WRITTEN = ORIGINAL + '\n__粗__ 和 *斜*  \n\n\n+ 丙\n';
-// the preview cannot read this at all (a list without text in a quote)
-const UNREADABLE = WRITTEN + '\n> 1. \n说明\n';
+// the preview cannot read this at all (quotes nested too deep)
+const UNREADABLE = WRITTEN + '\n' + '> '.repeat(10000) + '甲\n说明\n';
 const write = (text: string) => () => ace()!.setValue(text);
 // what a contribution can only keep, not add
 const CHART = '```mermaid\ngraph TD\nA-->B\n```\n';

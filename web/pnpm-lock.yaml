@@ -19,6 +19,9 @@ patchedDependencies:
   '@tiptap/markdown@3.14.0':
     hash: b972a20ab6ad12c9f3cdede10e8872b6171dc1427b4da8ee73e56f363fd8a917
     path: patches/@tiptap__markdown@3.14.0.patch
+  marked@15.0.12:
+    hash: 4e436f6a1e5e16d5bb014746744f027117c3e70206472264967ddc121618ea11
+    path: patches/marked@15.0.12.patch
 
 importers:
 
@@ -7625,7 +7628,7 @@ snapshots:
     dependencies:
       '@tiptap/core': 3.14.0(@tiptap/pm@3.14.0)
       '@tiptap/pm': 3.14.0
-      marked: 15.0.12
+      marked: 15.0.12(patch_hash=4e436f6a1e5e16d5bb014746744f027117c3e70206472264967ddc121618ea11)
 
   '@tiptap/pm@3.14.0':
     dependencies:
@@ -10257,7 +10260,7 @@ snapshots:
 
   markdown-table@3.0.4: {}
 
-  marked@15.0.12: {}
+  marked@15.0.12(patch_hash=4e436f6a1e5e16d5bb014746744f027117c3e70206472264967ddc121618ea11): {}
 
   marked@16.4.1: {}
 

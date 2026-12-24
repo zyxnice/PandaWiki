@@ -475,23 +475,86 @@ func TestDocSearchWordsOfThreeCharacters(t *testing.T) {
 	}
 }
 
-// Whether the first of three characters belongs to the one before it depends
-// on what the texts say elsewhere, and is decided text by text.
+// The words of three characters stay found when other documents, which have
+// nothing to do with them, happen to have the pairs that the search text and
+// the texts are cut into the wrong way: 请年 in "申请年假", 工年 in "职工年度体检".
+// Those documents are no direct match.
+func TestDocSearchPairsAcrossWords(t *testing.T) {
+	general := []corpusDoc{ // the end of the words is common
+		{"调班", "调班办法", "休假期间不安排调班，休假结束后补上。"}, {"公司介绍", "公司介绍", "公司成立十年，公司地址见官网。"},
+		{"回访", "客户回访", "每月回访客户，客户意见写进系统。"}, {"车场", "车场收费", "车场按小时收费。"},
+		{"员工", "员工活动", "员工自愿报名，员工可以带家属。"}, {"系统", "系统公告", "系统周日维护，系统恢复后通知。"},
+		{"材料", "归档要求", "材料按年份归档，由专人保管。"},
+	}
+	for _, c := range []struct {
+		name    string
+		docs    []corpusDoc
+		queries []string
+		want    string
+		not     []string // no direct match
+	}{
+		{"请年 in 申请年假", []corpusDoc{{"年休假", "年休假补充规定", "工作满一年后享受年休假，年休假当年有效。"}, {"考勤", "考勤系统操作说明", "在系统里申请年假、病假和事假。"}},
+			[]string{"请年休假", "请年休假要提前几天", "年休假", "怎么请年休假"}, "年休假", []string{"考勤"}},
+		{"开分 in 公开分两级", []corpusDoc{{"分公司", "分公司设立办法", "先报总部批准，再办执照。"}, {"披露", "信息披露制度", "公开分两级，由董秘负责。"}},
+			[]string{"开分公司", "开分公司要什么材料"}, "分公司", []string{"披露"}},
+		{"交公 in 提交公司", []corpusDoc{{"公积金", "公积金缴纳说明", "每月十五日前缴纳。"}, {"报名", "活动报名", "名单提交公司前台。"}},
+			[]string{"交公积金", "交公积金要什么材料"}, "公积金", []string{"报名"}},
+		{"去停 in 过去停办", []corpusDoc{{"停车场", "停车场指引", "访客的车辆停在地下。"}, {"会议", "会议安排", "过去停办的例会恢复。"}},
+			[]string{"去停车场", "去停车场怎么走"}, "停车场", []string{"会议"}},
+		{"机坏 in 手机坏了", []corpusDoc{{"打印机", "打印机使用说明", "卡纸时打开后盖。"}, {"手机", "测试设备", "手机坏了找管理员更换。"}},
+			[]string{"打印机坏了", "打印机坏了怎么办"}, "打印机", []string{}},
+		{"工年 in 职工年度体检", []corpusDoc{{"年休假", "员工年休假管理办法", "按工龄计算天数。"}, {"体检", "体检通知", "职工年度体检在五月。"}},
+			[]string{"请年休假", "休年休假"}, "年休假", []string{"体检"}},
+		{"州分 in 广州分拨中心", []corpusDoc{{"分公司", "杭州分公司设立办法", "先报总部批准。"}, {"网点", "仓储网点清单", "广州分拨中心、杭州分拨中心的地址和电话。"}},
+			[]string{"开分公司", "办分公司要什么材料"}, "分公司", []string{"网点"}},
+		{"国大 in 全国大区", []corpusDoc{{"大客户", "全国大客户拜访制度", "每月一次。"}, {"大区", "大区划分", "全国大区共五个，不含中国大陆以外。"}},
+			[]string{"跑大客户"}, "大客户", []string{"大区"}},
+		{"东总 in 华东总部", []corpusDoc{{"总经理", "华东总经理接待日", "每月第一个周一。"}, {"总部", "办公地址", "华东总部在三楼，广东总部在五楼，经理室在旁边。"}},
+			[]string{"找总经理"}, "总经理", []string{}},
+		{"海新 in 上海新店", []corpusDoc{{"新员工", "上海新员工报到指引", "带身份证。"}, {"新店", "开店计划", "上海新店和青海新店年底开业。"}},
+			[]string{"招新员工"}, "新员工", []string{"新店"}},
+		{"台子 in 后台子账号", []corpusDoc{{"子系统", "平台子系统清单", "共十二个。"}, {"子账号", "权限说明", "后台子账号由管理员开通。"}},
+			[]string{"建子系统"}, "子系统", []string{"子账号"}},
+	} {
+		for _, kind := range vectorKinds {
+			emb := newVectors(kind)
+			e := newTestEngine(newMemStore(), &mockModels{emb: emb})
+			ds := indexCorpus(t, e, append(slices.Clone(general), c.docs...))
+			emb.down = kind == "embedding down"
+			for _, q := range c.queries {
+				direct := directOf(docSearch(t, e, ds, q, Access{}))
+				if len(direct) == 0 || direct[0] != c.want {
+					t.Errorf("%s, %s: %q: want %s first, got direct matches %v", c.name, kind, q, c.want, direct)
+				}
+				for _, id := range c.not {
+					if slices.Contains(direct, id) {
+						t.Errorf("%s, %s: %q: %s is a direct match", c.name, kind, q, id)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Whether the first of three characters belongs to the one before it, and
+// the last to the one after it, is decided text by text.
 func TestDocQueryWordsInTexts(t *testing.T) {
 	for _, c := range []struct {
 		query string
-		texts map[string]bool // whether the second and the third character count there
+		texts map[string]bool // whether the three characters are a word there
 	}{
-		{"请年休假", map[string]bool{"年休假规定": true, "办理年休假": true, "办理年假": false, "休假": false,
-			"今年休假安排": false, "计划到今年。": false}}, // 今年 ends a sentence
+		{"请年休假", map[string]bool{"年休假规定": true, "办理年休假": true, "员工年休假": true, "申请年休假": true, "请年休假的人": true,
+			"办理年假": false, "申请年假": false, "休假": false, "今年休假安排": false, "计划今年休假": false}},
 		{"退货流程", map[string]bool{"物流发货流程": false, "已发货物": false, "流程": false}},
-		{"退货流程", map[string]bool{"物流发货流程": false, "物流发货的时间": false}},
-		// 请年 is no word, however often 请 stands before 年
-		{"休年休假", map[string]bool{"申请年休假": true, "先请年假": false, "请年休假的人": true}},
-		// 工年 is always followed by the same
-		{"请年休假", map[string]bool{"员工年休假": true, "职工年休假": true}},
-		// nothing tells what 发货 is
-		{"退货流程", map[string]bool{"物流发货流程": true}},
+		// 国 belongs to 全国
+		{"跑大客户", map[string]bool{"全国大客户拜访": true, "最大客户": false}},
+		// no word of the list: another text tells that 直采 is one
+		{"集采合同", map[string]bool{"直采合同": false, "改为直采。": false}},
+		{"集采合同", map[string]bool{"直采合同": true}},
+		// 退货 is a word in one of the texts, 交公 is not
+		{"退货流程", map[string]bool{"到货流程": false, "退货的时间": false}},
+		{"交公积金", map[string]bool{"办理公积金": true, "提交公司": false}},
+		{"打印机坏了", map[string]bool{"打印机使用说明": true, "手机坏了": false, "打印机构": false}},
 	} {
 		q := newDocQuery(c.query)
 		var texts []string
@@ -507,10 +570,25 @@ func TestDocQueryWordsInTexts(t *testing.T) {
 		q.weighTexts(texts, df, 100)
 		for text, want := range c.texts {
 			_, found := q.count(text)
-			if got := q.words(text, found)&2 != 0 && q.seen.none&2 == 0; got != want {
-				t.Errorf("%q in %q: %v", c.query, text, got)
+			if _, got := q.wordsIn(text, found); got != 0 != want {
+				t.Errorf("%q in %q: %v", c.query, text, !want)
 			}
 		}
+	}
+}
+
+func TestIsTwoCharWord(t *testing.T) {
+	if n := len(twoCharWords()); n < 4000 {
+		t.Fatalf("%d first characters", n)
+	}
+	for w, want := range map[string]bool{"发货": true, "今年": true, "申请": true, "入职": true, "工单": true,
+		"请年": false, "工年": false, "州分": false, "机坏": false, "license": false} {
+		if r := []rune(w); isTwoCharWord(r[0], r[1]) != want {
+			t.Errorf("%s: %v", w, !want)
+		}
+	}
+	if isTwoCharWord(0, '年') || isTwoCharWord('年', 0) || isTwoCharWord(-1, '年') {
+		t.Error("nothing is part of a word")
 	}
 }
 
@@ -585,7 +663,7 @@ func TestDocQueryWorthReading(t *testing.T) {
 			t.Fatalf("%q: %d terms", c.query, len(q.terms))
 		}
 		q.weigh([]float64{300, 100}, 10000)
-		if share := q.coverage(1); q.worthReading(1) != c.want || enough(share) || !q.worthReading(2) {
+		if share := q.coverage(1, 0); q.worthReading(1) != c.want || enough(share) || !q.worthReading(2) {
 			t.Errorf("%q: chunks with %.2f of it read: %v, with the rest of it: %v", c.query, share, q.worthReading(1), q.worthReading(2))
 		}
 	}

@@ -77,6 +77,9 @@ const (
 	// maxPassing chunks are kept in memory to choose the others from, once
 	// the first ones have told how rare each word is.
 	maxPassing = 2000
+	// maxDoubts: a set of docQuery.doubts is a bit mask of 64 bits. Only a
+	// long text that repeats itself has more.
+	maxDoubts = 64
 )
 
 // fillers carry no meaning in a question ("请问…怎么…", "how to …"): they do
@@ -132,21 +135,32 @@ type docQuery struct {
 	unsure uint64
 
 	doubts []doubt // set by weigh
-	seen   *seen   // nil: no text read yet
 }
 
-// doubt is three characters that may be a word: 年休假 in "请年休假" is one where
-// no document has 请年, but 货流程 in "退货流程" is only the end of 发货流程. Both
-// halves of it are in some document.
+// doubt is three characters of the search text that may be a word although
+// findWords cuts them in two: 年休假 in "请年|休假" where some document has
+// "申请年假", 打印机 in "打印|机坏" where one has "手机坏了". Or they are the end of
+// one word and another one, like 货流程 in "退货|流程". What stands next to them
+// in the texts tells, see isWord.
 type doubt struct {
-	word string
-	term uint64 // of its first two characters
-}
+	word  string
+	pair  string // the other pair: 请年, 机坏
+	both  string // 请年休假, 打印机坏
+	atEnd bool   // pair is after the word, not before it
+	inner uint64 // the term that is in both pairs: 年休, 印机
+	rest  uint64 // the pair that is all in the word: 休假, 打印
+	other uint64 // pair
+	unit  int    // the unit of the word that is in the other pair: 年, 机
+	out   int    // the unit that is not in the word: 请, 坏
+	// pair is in the list of words, so the doubt only matters when it is a
+	// word in no document
+	pairIsWord bool
 
-// seen is what the texts read for a search tell about the doubts.
-type seen struct {
-	pairs map[string]bool // two characters that are a word somewhere (发货)
-	none  uint64          // the terms of the doubts that are a word nowhere
+	// what the texts read tell, see judge
+	off  bool          // it is a word in none of them, or the other pair is one
+	ends map[rune]bool // characters that are a word with unit in some text, see judge
+	df   float64       // about how many chunks have the word
+	lone bool          // pair is a word in none of them
 }
 
 // queryUnit is one Chinese character or one word of the search text. A
@@ -156,8 +170,10 @@ type queryUnit struct {
 	terms    uint64 // bit i: docQuery.terms[i] contains it
 	pair     uint64 // the one of them made of this character and the next, or 0
 	found    uint64 // the terms it is found with, set by weigh
+	doubts   uint64 // and the doubts, bit i: docQuery.doubts[i]
 	size     float64
 	weight   float64 // set by weigh
+	alone    float64 // of the weight, what found is worth without the doubts
 	function bool    // one of the functionChars
 	beside   []int   // then: the units of the other characters next to it
 }
@@ -366,89 +382,170 @@ func (q *docQuery) estimate(passes []float64, n float64) []float64 {
 
 // weighTexts is weigh once texts have been read: they tell which of the
 // doubts are words.
-//
-// The first character of 货流程 belongs to the one before it in "发货流程", where
-// 发货 is a word. It is one when nothing follows it somewhere ("尚未发货。"), or
-// when what stands before it and what follows it both vary ("发货流程", "已发货物").
-// Not so 理年 in "办理年休假" and "办理年假".
 func (q *docQuery) weighTexts(texts []string, df []float64, n float64) {
-	q.seen = nil
 	q.weigh(df, n)
 	if len(q.doubts) == 0 {
 		return
 	}
-	type sides struct{ before, after map[rune]bool } // 0: punctuation, a filler or nothing
-	now := &seen{pairs: map[string]bool{}}
-	for _, d := range q.doubts {
-		_, size := utf8.DecodeRuneInString(d.word)
-		pairs := map[rune]sides{} // the pairs ending with the first character of the doubt
-		for _, text := range texts {
-			eachIndex(text, d.word[:size], func(i int) bool {
-				r, width := utf8.DecodeLastRuneInString(text[:i])
-				if !isCJK(r) {
-					return true
-				}
-				before, _ := utf8.DecodeLastRuneInString(text[:i-width])
-				if !isCJK(before) {
-					before = 0
-				}
-				after, _ := utf8.DecodeRuneInString(text[i+size:])
-				if !isCJK(after) || fillers[string(after)] {
-					after = 0
-				}
-				p, ok := pairs[r]
-				if !ok {
-					p = sides{map[rune]bool{}, map[rune]bool{}}
-					pairs[r] = p
-				}
-				p.before[before], p.after[after] = true, true
-				return true
-			})
+	for i := range q.doubts {
+		q.doubts[i].judge(q, texts, df)
+	}
+	q.setWeights(df, n)
+}
+
+// judge sets what the texts read tell about a doubt.
+func (d *doubt) judge(q *docQuery, texts []string, df []float64) {
+	inner := q.terms[bits.TrailingZeros64(d.inner)].text
+	var in []string // the texts with the word, if it is one there
+	withInner := 0
+	d.lone = true
+	for _, text := range texts {
+		if d.lone && d.isPairIn(text) {
+			d.lone = false
+			if d.pairIsWord {
+				d.off = true // 退货 is a word here: "退货流程" is 退货 and 流程
+				return
+			}
 		}
-		for r, p := range pairs {
-			// "请年假" and "申请年休假" say nothing about 请年: 请 is a word itself
-			alone := strings.ContainsRune(functionChars, r) || fillers[string(r)]
-			if p.after[0] || !alone && len(p.before) > 1 && len(p.after) > 1 {
-				now.pairs[string(r)+d.word[:size]] = true
+		if strings.Contains(text, inner) {
+			withInner++
+			if strings.Contains(text, d.word) {
+				in = append(in, text)
 			}
 		}
 	}
-	q.seen = now
-	for _, d := range q.doubts {
-		if !slices.ContainsFunc(texts, func(text string) bool { return now.isWord(text, d.word) }) {
-			now.none |= d.term
+	// The words that unit ends (or begins, atEnd) and that are not in the list,
+	// say 直采: somewhere nothing follows them (or is before them), as in "改为直采。"
+	d.ends = map[rune]bool{}
+	if len(in) > 0 {
+		unit, _ := utf8.DecodeRuneInString(d.word)
+		if d.atEnd {
+			unit, _ = utf8.DecodeLastRuneInString(d.word)
+		}
+		for _, text := range texts {
+			eachIndex(text, string(unit), func(i int) bool {
+				open, beside, far := around(text, i, i+utf8.RuneLen(unit), !d.atEnd)
+				if (open == 0 || fillers[string(open)]) && beside != 0 && !isPair(beside, far, !d.atEnd) {
+					d.ends[beside] = true
+				}
+				return true
+			})
 		}
 	}
-	if now.none != 0 {
-		q.weigh(df, n)
+	words := 0
+	for _, text := range in {
+		if d.isWord(text) {
+			words++
+		}
+	}
+	if d.off = words == 0; !d.off {
+		d.df = max(1, df[bits.TrailingZeros64(d.inner)]*float64(words)/float64(withInner))
 	}
 }
 
+// around returns the characters around text[from:to]: open on the one side,
+// beside and far (the second one) on the other, which is the side before it if
+// before is set. 0: not a Chinese character.
+func around(text string, from, to int, before bool) (open, beside, far rune) {
+	b1, size := utf8.DecodeLastRuneInString(text[:from])
+	b2, _ := utf8.DecodeLastRuneInString(text[:from-size])
+	a1, size := utf8.DecodeRuneInString(text[to:])
+	a2, _ := utf8.DecodeRuneInString(text[to+size:])
+	open, beside, far = b1, a1, a2
+	if before {
+		open, beside, far = a1, b1, b2
+	}
+	if !isCJK(open) {
+		open = 0
+	}
+	if !isCJK(beside) {
+		return open, 0, 0
+	}
+	if !isCJK(far) {
+		far = 0
+	}
+	return open, beside, far
+}
+
+// isPair reports whether two characters, the second one before the first if
+// before is set, are a common word.
+func isPair(a, b rune, before bool) bool {
+	if before {
+		a, b = b, a
+	}
+	return isTwoCharWord(a, b)
+}
+
 // isWord reports whether the three characters of a doubt are a word somewhere
-// in the text, as far as can be told without a dictionary.
-func (s *seen) isWord(text, word string) bool {
-	_, size := utf8.DecodeRuneInString(word)
+// in the text. In "发货流程" 货流程 is none, 货 belongs to 发货. In "申请年休假" and
+// "员工年休假" 年休假 is one: neither 请年 nor 工年 is a word. In "全国大客户" it is
+// 全国 that 国 belongs to, not 国大.
+func (d *doubt) isWord(text string) bool {
+	unit, _ := utf8.DecodeRuneInString(d.word)
+	if d.atEnd {
+		unit, _ = utf8.DecodeLastRuneInString(d.word)
+	}
 	found := false
-	eachIndex(text, word, func(i int) bool {
-		before, _ := utf8.DecodeLastRuneInString(text[:i])
-		found = !isCJK(before) || !s.pairs[string(before)+word[:size]]
+	eachIndex(text, d.word, func(i int) bool {
+		_, beside, far := around(text, i, i+len(d.word), !d.atEnd)
+		found = !isPair(unit, beside, !d.atEnd) && !d.ends[beside] || isPair(beside, far, !d.atEnd)
 		return !found
 	})
 	return found
 }
 
-// words returns the terms found in a text without those of the doubts that
-// are not a word there.
-func (q *docQuery) words(text string, found uint64) uint64 {
-	if q.seen == nil {
-		return found
+// isPairIn reports whether the other pair is a word of its own somewhere in
+// the text: not 请年 in "申请年假", which is the end of 申请 and the beginning of
+// 年假. A pair in the list of words is one unless both sides of it say no: 交公
+// in "提交公司", but not 办公 in "办公用品". With the whole doubt next to it, as in
+// "申请年休假", it counts as well.
+func (d *doubt) isPairIn(text string) bool {
+	if strings.Contains(text, d.both) {
+		return true
 	}
-	for _, d := range q.doubts {
-		if found&d.term != 0 && !q.seen.isWord(text, d.word) {
-			found &^= d.term
+	a, size := utf8.DecodeRuneInString(d.pair)
+	b, _ := utf8.DecodeRuneInString(d.pair[size:])
+	found := false
+	eachIndex(text, d.pair, func(i int) bool {
+		before, _ := utf8.DecodeLastRuneInString(text[:i])
+		after, _ := utf8.DecodeRuneInString(text[i+len(d.pair):])
+		left, right := isTwoCharWord(before, a), isTwoCharWord(b, after)
+		found = !left && !right || d.pairIsWord && (!left || !right)
+		return !found
+	})
+	return found
+}
+
+// wordsIn returns those of the terms found in a text that count there, and
+// the doubts that are a word there. A pair next to a doubt does not count
+// where it only spans two other words.
+func (q *docQuery) wordsIn(text string, found uint64) (terms, doubts uint64) {
+	var rest uint64
+	for i := range q.doubts {
+		if d := &q.doubts[i]; !d.off && found&d.inner != 0 && found&d.rest != 0 && d.isWord(text) {
+			doubts |= 1 << i
+			rest |= d.rest
 		}
 	}
-	return found
+	terms = found
+	for i := range q.doubts {
+		if d := &q.doubts[i]; found&d.other&^rest != 0 && !d.isPairIn(text) {
+			terms &^= d.other
+		}
+	}
+	return terms, doubts
+}
+
+// mayHave returns the doubts that may be a word in a chunk whose filter
+// passes the terms.
+func (q *docQuery) mayHave(terms uint64) uint64 {
+	var doubts uint64
+	for i := range q.doubts {
+		if d := &q.doubts[i]; !d.off && terms&d.inner != 0 && terms&d.rest != 0 {
+			doubts |= 1 << i
+		}
+	}
+	return doubts
 }
 
 // eachIndex calls f with the places of word in text, until f returns false.
@@ -468,35 +565,74 @@ func eachIndex(text, word string, f func(i int) bool) {
 // Neither of its terms being in any document is what happens to a function
 // word: "费和" and "和交" in "住宿费和交通费". Such a character does not count,
 // unless the one next to it is in no document either and they may be a word
-// together (请假 where no document is about it).
+// together (请假 where no document is about it, but not 要提 in "要提前").
 func (q *docQuery) weigh(df []float64, n float64) {
 	for t := range q.terms {
 		q.terms[t].idf = idf(n, df[t])
 	}
 	q.findWords(df)
+	q.setWeights(df, n)
+}
+
+// setWeights is the part of weigh after findWords.
+func (q *docQuery) setWeights(df []float64, n float64) {
 	known := make([]bool, len(q.units)) // in some document
 	for i := range q.units {
 		u := &q.units[i]
-		u.weight = 0
-		for t := range q.terms {
-			if u.found&(1<<t) == 0 {
-				continue
-			}
-			known[i] = known[i] || df[t] >= 1
+		u.weight, u.doubts = 0, 0
+		add := func(chunks float64) {
+			known[i] = known[i] || chunks >= 1
 			// As rare as the more common of its terms: the other one usually
 			// spans two words. In no chunk counts like in one.
-			if w := idf(n, max(df[t], 1)) * u.size; u.weight == 0 || w < u.weight {
+			if w := idf(n, max(chunks, 1)) * u.size; u.weight == 0 || w < u.weight {
 				u.weight = w
 			}
 		}
+		for t := range q.terms {
+			if u.found&(1<<t) != 0 {
+				add(df[t])
+			}
+		}
+		for k := range q.doubts {
+			if d := &q.doubts[k]; !d.off && d.unit == i {
+				u.doubts |= 1 << k
+				add(d.df)
+			}
+		}
+	}
+	for i := range q.units {
+		u := &q.units[i]
+		together := func(b int) bool { return !known[b] && u.terms&q.units[b].found != 0 }
+		if u.function && !known[i] && !slices.ContainsFunc(u.beside, together) {
+			u.weight = 0
+		}
+	}
+	// 分公司 in "开分公司" is one word where 开分 is none: 公司 alone is worth less
+	// than as a part of it. And 开 does not count for more than 分 or 公司.
+	for i := range q.units {
+		q.units[i].alone = q.units[i].weight
+	}
+	for i := range q.doubts {
+		d := &q.doubts[i]
+		if d.off {
+			continue
+		}
+		out := &q.units[d.out]
+		out.weight = min(out.weight, q.units[d.unit].weight)
+		if d.lone {
+			for k := range q.units {
+				if u := &q.units[k]; u.found&d.rest != 0 {
+					u.doubts |= 1 << i
+					out.weight = min(out.weight, u.alone)
+					u.weight = max(u.weight, idf(n, d.df)*u.size)
+				}
+			}
+		}
+		out.alone = min(out.alone, out.weight)
 	}
 	q.total = 0
 	for i := range q.units {
-		u := &q.units[i]
-		if u.function && !known[i] && !slices.ContainsFunc(u.beside, func(b int) bool { return !known[b] }) {
-			u.weight = 0
-		}
-		q.total += u.weight
+		q.total += q.units[i].weight
 	}
 }
 
@@ -505,14 +641,17 @@ func (q *docQuery) weigh(df []float64, n float64) {
 // and says nothing about 退货. The words are the pairs of neighbours that
 // are in some document, as many as fit next to each other, of those the most
 // common ones. What is left between them is taken for words that are in no
-// document, two characters each: 退货 where nobody wrote about it. A single
+// document, two characters each: 退货 where nobody wrote about it, and in
+// "要提前" rather 提前, which is in the list of common words, than 要提. A single
 // character that remains is found with either of its terms, and so is one
-// that ends the word before it, the third one of 打印机 in "打印机坏了", or
-// begins the word after it, the first one of 年休假 in "请年休假", unless the
-// texts read tell that it does not (weighTexts).
+// that ends the word before it, the third one of 打印机 in "打印机坏了".
 //
-// Only the documents tell what a word is, there is no dictionary. So "复印机使用"
-// is still mostly found in "打印机使用", like "新系统部署" in "系统部署".
+// The pairs do not show the words of three characters. Where these may be,
+// the texts read have to tell: see doubt.
+//
+// A company has words that are in no dictionary, so the documents tell what
+// may be a word, not the list. So "复印机使用" is still mostly found in
+// "打印机使用", like "新系统部署" in "系统部署".
 func (q *docQuery) findWords(df []float64) {
 	type split struct {
 		words  int
@@ -524,6 +663,12 @@ func (q *docQuery) findWords(df []float64) {
 			return 0
 		}
 		return df[bits.TrailingZeros64(q.units[i].pair)]
+	}
+	text := func(i int) string { return q.terms[bits.TrailingZeros64(q.units[i].pair)].text }
+	inList := func(i int) bool {
+		first, size := utf8.DecodeRuneInString(text(i))
+		second, _ := utf8.DecodeRuneInString(text(i)[size:])
+		return isTwoCharWord(first, second)
 	}
 	best := make([]split, len(q.units)+2) // of the units from i on
 	isWord := make([]bool, len(q.units))
@@ -539,34 +684,56 @@ func (q *docQuery) findWords(df []float64) {
 		}
 	}
 	q.doubts = q.doubts[:0]
+	addDoubt := func(first int, atEnd bool) { // the units first to first+2
+		if len(q.doubts) == maxDoubts {
+			return
+		}
+		_, size := utf8.DecodeRuneInString(text(first + 1))
+		d := doubt{word: text(first) + text(first + 1)[size:], atEnd: atEnd, df: min(withNext(first), withNext(first+1))}
+		if atEnd {
+			d.inner, d.rest, d.other = q.units[first+1].pair, q.units[first].pair, q.units[first+2].pair
+			d.unit, d.out, d.pair = first+2, first+3, text(first+2)
+			d.both = text(first) + d.pair
+		} else {
+			d.inner, d.rest, d.other = q.units[first].pair, q.units[first+1].pair, q.units[first-1].pair
+			d.unit, d.out, d.pairIsWord = first, first-1, inList(first-1)
+			d.pair = text(first - 1)
+			d.both = d.pair + text(first+1)
+		}
+		q.doubts = append(q.doubts, d)
+	}
 	for i := 0; i < len(q.units); i++ {
 		// neither is part of a known word, nor does i end the one before it
-		unknown := q.units[i].pair != 0 && !isWord[i+1] && (i == 0 || withNext(i-1) < 1)
-		if unknown && !isWord[i] && withNext(i+1) >= 1 {
-			// then i+2 begins a word
-			term := func(i int) string { return q.terms[bits.TrailingZeros64(q.units[i].pair)].text }
-			_, size := utf8.DecodeRuneInString(term(i + 2))
-			d := doubt{word: term(i+1) + term(i + 2)[size:], term: q.units[i+1].pair}
-			q.doubts = append(q.doubts, d)
-			unknown = q.seen != nil && d.term&q.seen.none != 0
+		unknown := q.units[i].pair != 0 && !isWord[i] && !isWord[i+1] && (i == 0 || withNext(i-1) < 1)
+		if unknown && !inList(i) && q.units[i+1].pair != 0 && !isWord[i+2] && inList(i+1) {
+			unknown = false // 要提前: 提前 is the word, not 要提
 		}
-		if isWord[i] || unknown {
-			q.units[i].found, q.units[i+1].found = q.units[i].pair, q.units[i].pair
-			i++
+		if !isWord[i] && !unknown {
+			continue
 		}
+		q.units[i].found, q.units[i+1].found = q.units[i].pair, q.units[i].pair
+		if withNext(i+1) >= 1 && isWord[i+2] { // the next pair begins right there
+			addDoubt(i+1, false)
+			if isWord[i] && !inList(i+2) {
+				addDoubt(i, true)
+			}
+		}
+		i++
 	}
 }
 
 // coverage is the share of the search text (by weight) that a text with
-// the given terms contains.
-func (q *docQuery) coverage(terms uint64) float64 {
-	if q.total == 0 || terms == 0 {
+// the given terms and doubts (see wordsIn) contains.
+func (q *docQuery) coverage(terms, doubts uint64) float64 {
+	if q.total == 0 || terms|doubts == 0 {
 		return 0
 	}
 	var have float64
 	for i := range q.units {
-		if q.units[i].found&terms != 0 {
+		if q.units[i].doubts&doubts != 0 {
 			have += q.units[i].weight
+		} else if q.units[i].found&terms != 0 {
+			have += q.units[i].alone
 		}
 	}
 	return have / q.total
@@ -578,7 +745,7 @@ func enough(coverage float64) bool { return coverage > directCoverage-coverageEr
 // worthReading reports whether a chunk whose filter passes the terms may
 // turn out to be a direct match.
 func (q *docQuery) worthReading(terms uint64) bool {
-	c := q.coverage(terms)
+	c := q.coverage(terms, q.mayHave(terms))
 	return enough(c) || c >= mayBeDirect && terms&q.unsure != 0
 }
 
@@ -596,7 +763,7 @@ func (q *docQuery) titleTerms(title string) uint64 {
 			found |= 1 << i
 		}
 	}
-	return q.words(title, found)
+	return found
 }
 
 // inTitle reports whether a normalized title contains the whole text.
@@ -613,7 +780,7 @@ func (q *docQuery) titleTier(title string) matchTier {
 	switch {
 	case q.inTitle(title):
 		return tierTitle
-	case enough(q.coverage(q.titleTerms(title))):
+	case enough(q.coverage(q.wordsIn(title, q.titleTerms(title)))):
 		return tierTitleWords
 	}
 	return tierRelated
@@ -737,10 +904,10 @@ func (x *datasetIndex) searchDocs(qv *qvec, q *docQuery, acc Access, listable ma
 			// is found in the other width only is more often a mistake), then
 			// by keyword score.
 			e := &x.chunks[slot]
-			c := q.coverage(masks[slot])
+			c := q.coverage(masks[slot], q.mayHave(masks[slot]))
 			typed := c
 			if in := q.asTyped(masks[slot], &e.terms); in != masks[slot] {
-				typed = q.coverage(in)
+				typed = q.coverage(in, q.mayHave(in))
 			}
 			s := keywordScore(masks[slot], q.terms, e.terms.terms, res.avgLen)
 			found = append(found, passing{slot, c, c*1e6 + typed*1e3 + s/(1+s)})
@@ -888,7 +1055,7 @@ func (e *Engine) docCandidates(ctx context.Context, req SearchRequest, idx *data
 		q.weighTexts(read, df, res.n)
 		for id := range texts {
 			c := byID[id]
-			c.coverage = q.coverage(q.words(c.text, c.terms))
+			c.coverage = q.coverage(q.wordsIn(c.text, c.terms))
 		}
 		return nil
 	}

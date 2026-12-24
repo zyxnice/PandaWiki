@@ -318,6 +318,7 @@ test(
           '- ' + video(''),
           'a\n' + video('') + 'b',
           'a\n' + video('').replace(' {', '\n{') + 'b',
+          'a\n\n  ' + video(''),
         ];
         for (const shown of await run(
           'read',
@@ -325,14 +326,22 @@ test(
         ))
           assert.match(shown.join(), /^iframe https:\/\/www\.youtube\S+$/);
         // without an address it is text
-        const empty = [':::youtube :::\n', 'a\n\n- :::youtube :::\n- b'];
+        const empty = [
+          ':::youtube :::\n',
+          'a\n\n- :::youtube :::\n- b',
+          ':::youtube {} :::\n',
+          ':::youtube {width="3"} :::\n',
+          ':::youtube {src=""} :::\n',
+          'a\n\n:::youtube\n:::\n\nb',
+          ':::youtube :::\n\n:::alert\na\n:::\n',
+        ];
         await nothingNew(empty.map(it => md(it)));
         assert.deepEqual(
           await run(
             'read',
             empty.map(it => md(it)),
           ),
-          [[], []],
+          empty.map(() => []), // (null when the page shows the source)
         );
         assert.deepEqual(await run('read', [hidden]), [[]]);
       },

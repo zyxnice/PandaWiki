@@ -726,6 +726,7 @@ const NEW = [
   ':::youtube {src="https://www.youtube.com/watch?v=abcdefghijk"} :::',
   ':::youtube\n{src="https://www.youtube.com/watch?v=abcdefghijk"} :::',
   ':::youtube :::',
+  ':::youtube {width="3"} :::',
   '<div data-type="flow" data-code="graph TD"></div>',
   '![r]\n\n[r]: https://new.example/r.png\n',
 ];

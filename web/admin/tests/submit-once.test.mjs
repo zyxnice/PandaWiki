@@ -116,3 +116,37 @@ test(
     assert.deepEqual(enter.typing, { focus: true, typed: [true, true] });
   },
 );
+
+// The second click still hits the menu while it fades out, when the first
+// save is on its way: it was sent as well once that one was done.
+test(
+  'editor: a double click on "保存" or "保存并发布" saves once',
+  { skip },
+  async () => {
+    const r = await evaluateInChrome(
+      chrome,
+      [await bundlePage('editor-save-once.tsx'), 'window.editorSaveOnce'],
+      { path: '/doc/editor/1' },
+    );
+    const once = '<p>ab1</p>';
+    assert.deepEqual(r.save.contents, [once]);
+    assert.ok(r.save.more.told, 'says that it is saved');
+    assert.deepEqual(r.publish.contents, [once]);
+    assert.ok(r.publish.more.dialog, 'goes on to publishing');
+    // what is typed in between, or later, is saved
+    const twice = [once, '<p>ab21</p>'];
+    assert.deepEqual(r.typed.contents, twice);
+    assert.ok(r.typed.more.told);
+    assert.deepEqual(r.later.contents, twice);
+    // the second click after a failed save tries again
+    assert.deepEqual(r.failed.contents, [once, once]);
+    assert.deepEqual(r.failed.more, { told: true, unsaved: false });
+    // a refused save waits for the user, and overwriting is sent
+    assert.deepEqual(r.conflict.more, { sent: 1, told: false });
+    assert.deepEqual(r.conflict.contents, [once, once]);
+    assert.deepEqual(
+      [r.conflict.sent[1].base, r.conflict.sent[1].force],
+      ['theirs', true],
+    );
+  },
+);

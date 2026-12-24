@@ -96,6 +96,72 @@ test('saves of one document run in order, each on the version of the previous', 
   );
 });
 
+test('what the last save stored is not sent again; anything else is', async () => {
+  const be = fakeBackend();
+  const saver = m.createDraftSaver({ put: be.put, onConflict: () => {} });
+  saver.setVersion('n1', 'v0');
+  const save = fields => saver.save(target, fields);
+  const a = { name: 't', content: 'a' };
+  // a double click: the second one waits for the first
+  const [r1, r2] = await Promise.all([save(a), save(a)]);
+  assert.deepEqual(r1, { status: 'saved', version: 'v1', changed: true });
+  assert.deepEqual(r2, { status: 'saved', version: 'v1', changed: false });
+  assert.equal((await save({ name: 't' })).status, 'saved');
+  assert.equal(be.sent.length, 1);
+
+  // changed while the first one ran, then changed back
+  const b = { name: 't', content: 'b' };
+  await Promise.all([save(b), save(a), save(a)]);
+  assert.deepEqual(
+    be.sent.map(r => [r.content, r.base_version]),
+    [
+      ['a', 'v0'],
+      ['b', 'v1'],
+      ['a', 'v2'],
+    ],
+  );
+  // another title, with the same body
+  await save({ name: 't2', content: 'a' });
+  assert.equal(be.sent.length, 4);
+  // loaded again: what is stored is only known to the editor
+  saver.setVersion('n1', 'v4');
+  await save({ name: 't2', content: 'a' });
+  assert.equal(be.sent.length, 5);
+});
+
+test('after a save that failed, the content stored before is sent again', async () => {
+  for (const answer of [
+    () => Promise.reject({ status: 503 }),
+    () => Promise.reject({ status: 500 }),
+    // the version is missing: what it stored cannot be told
+    () => Promise.resolve({}),
+  ]) {
+    const be = fakeBackend();
+    let next;
+    const saver = m.createDraftSaver({
+      put: req => {
+        const put = next ?? be.put;
+        next = undefined;
+        return put(req);
+      },
+      onConflict: () => {},
+    });
+    saver.setVersion('n1', 'v0');
+    await saver.save(target, { name: 't', content: 'a' });
+    // it may have been written all the same
+    next = answer;
+    await saver.save(target, { name: 't', content: 'b' });
+    await saver.save(target, { name: 't', content: 'a' });
+    assert.deepEqual(
+      be.sent.map(r => r.content),
+      ['a', 'a'],
+    );
+    // the same after an answer
+    await saver.save(target, { name: 't', content: 'a' });
+    assert.equal(be.sent.length, 2);
+  }
+});
+
 test('a save on an old version is refused, kept, and later saves are held', async () => {
   const be = fakeBackend('v7'); // someone else saved v7
   const seen = [];

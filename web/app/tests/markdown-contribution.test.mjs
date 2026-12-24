@@ -14,13 +14,11 @@ const from = names => `export { ${names} } from './markdown-contribution';`;
 const STUBS = {
   '@/hooks/useBasePath': from('useBasePath'),
   '@/hooks': from('useBasePath'),
-  // uploads are not used here
-  '@/request':
-    'export const postShareV1CommonFileUpload = 0, postShareV1CommonFileUploadUrl = 0;',
-  '@/request/ShareNode': from('getShareV1NodeDetail'),
-  '@/request/pro/ShareContribute': from('postShareProV1ContributeSubmit'),
+  '@/provider': from('useStore'),
+  '@/request/ShareNode': from('getShareV1NodeDetail, getShareV1NodeList'),
+  '@/request/contribute': from('postContributeSubmit'),
   '@cap.js/widget': from('Cap as default'),
-  'next/navigation': from('useParams, useSearchParams'),
+  'next/navigation': from('useParams, useSearchParams, redirect'),
 };
 
 test(

@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 const DOC = {
   id: 'doc',
   name: '文档',
+  type: 2,
   content: '# 原文\n',
   meta: { content_type: 'md' },
 };
@@ -16,12 +17,18 @@ let submitted: { content: string }[] = [];
 const params = { id: [DOC.id] };
 export const useParams = () => params;
 export const useSearchParams = () => new URLSearchParams();
+export const redirect = () => {};
 export const useBasePath = () => '';
+const store = {
+  kbDetail: { settings: { contribute_settings: { is_enable: true } } },
+};
+export const useStore = () => store;
 export const getShareV1NodeDetail = () => Promise.resolve({ ...DOC });
+export const getShareV1NodeList = () => Promise.resolve([]);
 export class Cap {
   solve = () => Promise.resolve({ token: 'token' });
 }
-export const postShareProV1ContributeSubmit = (body: { content: string }) => {
+export const postContributeSubmit = (body: { content: string }) => {
   submitted.push(body);
   return new Promise(() => {}); // the window would be closed after it
 };

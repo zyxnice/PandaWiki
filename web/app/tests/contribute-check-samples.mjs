@@ -247,6 +247,25 @@ export const ADDED_MD = {
   'flowchart 28': '<div\ndata-type="flow"\ndata-code="x"></div>',
   'flowchart 29': '`<div data-type="flow" data-code="x">',
   'flowchart 30': '<pre><code class="language-mermaid">x</code></pre>',
+  // items that start with a block
+  'flowchart 31': '1. ```mermaid\n   x\n   ```\n2. b',
+  'flowchart 32': '- [ ] ```mermaid\n  x\n  ```',
+  'flowchart 33': '- [ ] a\n\t```mermaid\n\tx\n\t```',
+  'quote first in an item':
+    '1. > a\n   > ![x](https://img.example.com/a.png)\n2. b',
+  'heading first in a task': '- [ ] # ![x](https://img.example.com/a.png)',
+  'table first in an item':
+    '1. | a |\n   |---|\n   | ![x](https://img.example.com/a.png) |',
+  'tag first in an item':
+    '1. <div>\n   <img src="https://img.example.com/a.png">\n   </div>',
+  'container first in a task':
+    '- [ ] :::alert\n  ![x](https://img.example.com/a.png)\n  :::',
+  'container, indented':
+    '- a\n    :::alert\n    ![x](https://img.example.com/a.png)\n    :::',
+  'line below a container':
+    ':::alert\na\n:::\n![x](https://img.example.com/a.png)',
+  'end of a container in code':
+    ':::alert\n```\n:::\n```\n![x](https://img.example.com/a.png)\n:::',
 };
 
 /** [name, Markdown, original, contribution, whether it has nothing new] */
@@ -674,6 +693,16 @@ export const CODE_FORMS = [
   '联系 <a@b.example>\n\n用 `@@`',
   '`a | b` 和 `@@`',
   'a：\n    b\n    c\n\n用 `@@`',
+  // items that start with a block
+  '1. ```html\n   @@\n   ```\n2. b',
+  '- [ ] ```html\n  @@\n  ```\n- [ ] b',
+  '1. > 用 `@@`\n2. b',
+  '- [ ] # 用 `@@`\n\n  b',
+  '1. | a |\n   |---|\n   | `@@` |',
+  '1. :::alert\n   用 `@@`\n   :::',
+  '- [ ] a\n\t```html\n\t@@\n\t```',
+  '- a\n    :::alert\n    用 `@@`\n    :::',
+  ':::alert\n```html\n:::\n@@\n```\n:::\n用 `@@`',
 ];
 
 const random = seed => () => {

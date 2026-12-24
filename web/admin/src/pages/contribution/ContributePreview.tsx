@@ -58,9 +58,10 @@ const text = (label: string, attr: string) =>
   ]);
 const page = text('内嵌页面（预览时不加载）', 'src');
 
-const previewExtensions = (baseUrl: string) =>
+const previewExtensions = (baseUrl: string, markdown: boolean) =>
   getExtensions({
     editable: false,
+    contentType: markdown ? 'markdown' : 'html', // their list items differ
     baseUrl,
     exclude: ['mention'],
     // the last extension of a name replaces the earlier ones
@@ -80,7 +81,7 @@ const previewExtensions = (baseUrl: string) =>
 
 const Preview = ({ content, markdown }: ContributePreviewProps) => {
   const baseUrl = window.__BASENAME__ || '';
-  const [extensions] = useState(() => previewExtensions(baseUrl));
+  const [extensions] = useState(() => previewExtensions(baseUrl, markdown));
   const { editor } = useTiptap({
     content,
     contentType: markdown ? 'markdown' : 'html',

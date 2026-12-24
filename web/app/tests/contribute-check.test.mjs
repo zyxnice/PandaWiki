@@ -50,7 +50,7 @@ test(
     /** calls check or read of the page, in several browsers when there is much to do */
     const run = async (name, samples) => {
       const size = Math.max(
-        name === 'read' ? 200 : 2000,
+        name === 'read' ? 40 : 2000,
         Math.ceil(samples.length / Math.min(4, os.availableParallelism())),
       );
       const parts = [];
@@ -354,10 +354,10 @@ test(
     await t.test('what cannot be read is never taken for clean', async () => {
       const [deep, ...slow] = await run('check', [
         md('> '.repeat(20_000)),
-        // brackets, code blocks and tags each take the editor minutes
+        // brackets, paragraphs and tags each take the editor long
         ...[
           '[a](b'.repeat(20_000),
-          '```\na\n```\n\n'.repeat(100_000),
+          'a\n\n'.repeat(200_000),
           '<b x=1>'.repeat(100_000),
           '<details>'.repeat(110_000),
         ].map(it => ({ ...md(it), limit: 1000 })),
@@ -370,8 +370,18 @@ test(
       assert.match(deep.failed, /RangeError/);
       for (const it of slow) {
         assert.match(it.failed, /timeout/);
-        assert.ok(it.ms < 15_000, `${it.ms} ms`);
+        // 0.5 to 3 s here, over a minute each when nothing stops them; a slow
+        // computer may take several times as long
+        assert.ok(it.ms < 40_000, `${it.ms} ms`);
       }
+      // read to the end, however much comes first
+      const [{ failed, added }] = await run('check', [
+        md(
+          '```\na\n```\n\n'.repeat(100_000) + '![x](https://new.example/a.png)',
+        ),
+      ]);
+      assert.equal(failed, '');
+      assert.match(added.join(), /^图片：https:\/\/new\.example\/a\.png/);
     });
 
     await t.test('documents of the largest size', async () => {

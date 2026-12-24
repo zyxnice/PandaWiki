@@ -171,7 +171,11 @@ function parse(
   const editor = new NewEditor({
     element: null,
     editable: false,
-    extensions: getExtensions({ editable: false, exclude }),
+    extensions: getExtensions({
+      editable: false,
+      contentType: markdown ? 'markdown' : 'html', // 两种文档的列表项结构不同
+      exclude,
+    }),
     content: markdown ? '' : content,
     // 不认任何标签，只借每读一个都会问一遍的机会，让很慢的正文停下来
     parseOptions: { ruleFromNode: () => inTime() },

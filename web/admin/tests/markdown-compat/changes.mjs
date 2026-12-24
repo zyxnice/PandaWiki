@@ -2,7 +2,7 @@
 // purpose, with the reason. Every other sample must give exactly what
 // main.json records.
 const NO_THROW =
-  'main 解析时抛错（列表项里两段相邻文字合并），整篇打不开；现在能打开，公式以外的块在有序列表项开头时和 main 处理同类写法一样按文字显示';
+  'main 解析时抛错（列表项里两段相邻文字合并），整篇打不开；现在能打开';
 const MISMATCHED =
   'main 的目录插件在创建时生成事务、下一帧才提交，内容已变时抛出未捕获的 “mismatched transaction”；现在下一帧按当前内容生成，不再抛错，显示和导出不变';
 const IMAGE_ADDRESS =
@@ -27,6 +27,24 @@ const TEXT_BACKSLASH =
   'main 导出时普通文字末尾的反斜杠把后面的格式符号转义掉，读回时粗体变斜体，链接、公式、表情变文字，图片变链接；现在这个反斜杠写成 \\\\，读回相同';
 const NUMBERS_KEPT =
   '显示和 main 一样；导出时起始编号不再变成 1（同 ordered-start-5、bullet-ordered-3）';
+const BLOCK_FIRST =
+  'main 把编号列表和任务列表每一项的第一行一律当文字，以代码块、引用、标题、表格、提示块等开头的项显示成 Markdown 原文；现在和 CommonMark 一样按块显示，导出再读回不变';
+const BLOCK_INDENT =
+  'main 导出时，以块开头的列表项从第二行起没有缩进，读回时列表断开；现在每一行都缩进在列表项里，读回相同';
+const TEXT_AFTER_BLOCK =
+  'main 把列表项里紧跟在块后面的文字当成没有格式的文字，粗体等显示成 Markdown 原文；现在按段落显示';
+const FULL_INDENT =
+  'main 对编号列表的续行只去掉 2 格缩进，“1. ” 是 3 格，剩下的一格留在代码和文字里，提示块因此显示成文字；现在按文字开始的位置去掉缩进';
+const LINE_AFTER_BLOCK =
+  'main 不显示紧跟在提示块结束行 ::: 下面的那一行（整行丢失）；现在照常显示';
+// the Markdown documents, and the preview that shows them one after another
+const both = (names, reason) =>
+  Object.fromEntries(
+    names.flatMap(name => [
+      [`md/${name}`, reason],
+      [`setContent/${name}`, reason],
+    ]),
+  );
 
 export const CHANGED = {
   'md/image': MISMATCHED,
@@ -58,9 +76,7 @@ export const CHANGED = {
   'setContent/paragraphs': MISMATCHED,
   'md/text-then-h3': HEADING_ID,
   'setContent/text-then-h3': HEADING_ID,
-  'md/bullet-heading':
-    HEADING_ID +
-    '；main 抛错时没有执行到末尾补空段落那一步，现在和其他文档一样末尾有一个空段落',
+  'md/bullet-heading': `${HEADING_ID}；main 抛错时没有执行到末尾补空段落那一步，现在和其他文档一样末尾有一个空段落；${TEXT_AFTER_BLOCK}；${BLOCK_INDENT}`,
   'setContent/bullet-heading': HEADING_ID,
   'md/ordered-math':
     'main 抛错整篇打不开；现在 “1. $$” 开头的列表项按公式显示，导出 “1. ” 下一行接公式，读回相同',
@@ -69,23 +85,19 @@ export const CHANGED = {
     'main 导出的 “1. $$” 再读回时抛错；现在读回仍是列表项里的公式',
   'md/ordered-lone-dollars': NO_THROW,
   'setContent/ordered-lone-dollars': NO_THROW,
-  'md/ordered-details-3': NO_THROW,
-  'setContent/ordered-details-3': NO_THROW,
+  'md/ordered-details-3': `${NO_THROW}；${BLOCK_FIRST}`,
+  'setContent/ordered-details-3': `${NO_THROW}；${BLOCK_FIRST}`,
   'md/ordered-start-5':
     'main 导出时编号一律从 1 开始，读回后起始编号丢失；现在从原来的编号导出',
   'html/ordered-start-5':
     'main 导出时编号一律从 1 开始；现在从原来的编号（5）导出，读回仍从 5 开始',
-  'md/ordered-fence-10-4':
-    '起始编号 10 导出为 “10.”（main 为 “1.”），读回内容相同',
-  'md/ordered-alert-10-4':
-    '起始编号 10 导出为 “10.”（main 为 “1.”），读回内容相同',
   'md/table-pipe': CELL_PIPE,
   'html/cell-pipe': CELL_PIPE,
   'md/code-tilde': TILDE,
   'setContent/code-tilde': TILDE,
   'md/code-tilde-quoted': TILDE,
   'setContent/code-tilde-quoted': TILDE,
-  'md/bullet-tilde': `${TILDE}，导出再读回也和列表项里的 \`\`\` 代码块一样`,
+  'md/bullet-tilde': `${TILDE}；${BLOCK_INDENT}`,
   'setContent/bullet-tilde': TILDE,
   'md/code-with-fence': LONG_FENCE,
   'html/code-with-fence': LONG_FENCE,
@@ -100,4 +112,84 @@ export const CHANGED = {
   'setContent/escaped-text': ESCAPED,
   'md/line-start-escape': ESCAPED,
   'setContent/line-start-escape': ESCAPED,
+  ...both(
+    [
+      'ordered-fence',
+      'ordered-fence-3',
+      'ordered-fence-10-4',
+      'ordered-tilde',
+      'ordered-quote',
+      'ordered-heading',
+      'ordered-table',
+      'ordered-alert-2',
+      'ordered-alert-3',
+      'ordered-alert-4',
+      'ordered-alert-10-4',
+      'ordered-alert-blank-3',
+      'ordered-details-2',
+      'ordered-bullet-first',
+      'ordered-task-first',
+      'indented-bullet',
+      'list-fence-ordered',
+      'list-fence-ordered-crlf',
+      'list-fence-ordered-second',
+      'list-fence-ordered-then-text',
+      'list-fence-ordered-tab',
+      'list-fence-ordered-long',
+      'list-fence-task',
+      'list-fence-task-6',
+      'list-fence-task-mixed',
+      'list-fence-nested',
+      'list-fence-nested-bullet',
+      'list-fence-nested-task',
+      'list-fence-in-quote',
+      'list-quote-ordered',
+      'list-heading-ordered',
+      'list-heading-nested',
+      'list-table-ordered',
+      'list-alert-numbers',
+      'list-alert-task',
+    ],
+    BLOCK_FIRST,
+  ),
+  ...both(
+    ['ordered-details-html', 'list-html-table'],
+    'main 把 HTML 块的第一行单独当文字，标题和内容分家、表格变成文字；现在整块一起读，读回相同',
+  ),
+  ...both(
+    ['list-html-markdown'],
+    '<div> 里的 Markdown 照旧显示格式，只是续行开头不再多一个空格',
+  ),
+  ...both(
+    ['list-fence-ordered-numbers'],
+    'main 把代码里以数字加点开头的行当成新的编号列表，代码块断开；现在仍是代码',
+  ),
+  ...both(
+    [
+      'nested-steps',
+      'ordered-text-fence-3',
+      'ordered-text-alert-3',
+      'list-fence-after-text',
+    ],
+    FULL_INDENT,
+  ),
+  ...both(['alert-then-text', 'alert-then-alert'], LINE_AFTER_BLOCK),
+  ...both(
+    ['alert-then-text-in-bullet'],
+    `${LINE_AFTER_BLOCK}；${TEXT_AFTER_BLOCK}`,
+  ),
+  ...both(['list-alert-then-text'], BLOCK_FIRST),
+  ...both(['ordered-then-text-in-bullet'], TEXT_AFTER_BLOCK),
+  ...both(
+    ['list-fence-bullet-then-text'],
+    `${TEXT_AFTER_BLOCK}；${BLOCK_INDENT}`,
+  ),
+  'md/list-quote-bullet': `${TEXT_AFTER_BLOCK}；${BLOCK_INDENT}`,
+  'md/bullet-math': BLOCK_INDENT,
+  'md/bullet-alert-2': BLOCK_INDENT,
+  'md/list-fence-bullet': BLOCK_INDENT,
+  'md/list-table-bullet': BLOCK_INDENT,
+  'md/list-html-bullet': `${BLOCK_INDENT}；main 还抛出未捕获的 “contentMatchAt” 错误`,
+  'md/list-quote-para': BLOCK_INDENT,
+  'html/nested-empty-first': BLOCK_INDENT,
 };

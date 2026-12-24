@@ -179,6 +179,75 @@ export const MD_SAMPLES: Record<string, string> = {
   'bullet-ordered-3': '- 甲\n\n  3. 三\n  4. 四\n- 乙\n',
   'task-ordered-3': '- [ ] 甲\n\n  3. 三\n',
   'ordered-open-dollars': '1. $$\n   正文 **粗**\n2. b\n',
+  // code first in every kind of list; the first one is the reported document
+  'list-fence-ordered':
+    '1. ```js\n   const a = 1224;\n   ```\n2. 代码块后一项\n',
+  'list-fence-ordered-crlf':
+    '1. ```js\r\n   const a = 1224;\r\n   ```\r\n2. 代码块后一项\r\n',
+  'list-fence-ordered-second':
+    '1. 一\n2. ```js\n   if (a) {\n     b();\n   }\n   ```\n3. 三\n',
+  'list-fence-ordered-then-text':
+    '1. ```js\n   a\n   ```\n   后文 **粗**\n\n   第二段\n   1. 子\n2. b\n',
+  'list-fence-ordered-numbers':
+    '1. ```\n   1. foo\n   2. bar\n   ```\n2. 文字\n   ```\n   1. foo\n   ```\n',
+  'list-fence-ordered-tab':
+    '1. ```go\n\tfunc a() {\n\t\treturn\n\t}\n\t```\n2. b\n',
+  'list-fence-ordered-long': '1. ````md\n   ```\n   x\n   ```\n   ````\n2. b\n',
+  'list-fence-bullet': '- ```js\n  const a = 1224;\n  ```\n- 后一项\n',
+  'list-fence-bullet-then-text':
+    '- ```js\n  a\n  ```\n  后文 **粗**\n- 后一项\n',
+  'list-fence-task':
+    '- [ ] ```js\n  const a = 1224;\n    b\n  ```\n- [x] 后一项\n',
+  'list-fence-task-6':
+    '- [ ] ```js\n      const a = 1224;\n        b\n      ```\n- [x] 后一项\n',
+  'list-fence-task-mixed':
+    '- 甲\n- [ ] ```js\n  a\n  ```\n  后文 **粗**\n- [x] 乙\n',
+  'list-fence-nested':
+    '1. 外\n   1. ```js\n      a\n        b\n      ```\n   2. 内\n2. b\n',
+  'list-fence-nested-bullet':
+    '- 外\n  1. ```js\n     a\n     ```\n  2. 内\n     - ```js\n       c\n       ```\n',
+  'list-fence-nested-task':
+    '- [ ] 外\n  - [ ] ```js\n    a\n    ```\n  - [x] 内\n- [x] b\n',
+  'list-fence-in-quote':
+    '> 1. ```js\n>    a\n>    ```\n> 2. b\n\n:::alert {variant="info"}\n1. ```js\n   a\n   ```\n2. b\n:::\n',
+  // text again: nothing closes the code, or it is inline code
+  'list-fence-open':
+    '1. ```js\n   a\n2. b\n\n文字\n\n- [ ] ```js\n  a\n- [x] b\n',
+  'list-fence-inline': '1. ```npm i```\n2. b\n',
+  'list-fence-after-text':
+    '1. 安装\n\n   ```bash\n   npm i\n   ```\n\n2. 配置\n\n   ```yaml\n   a:\n     b: 1\n   ```\n\n   > 注意\n\n3. 完成\n',
+  // other blocks first
+  'list-quote-ordered':
+    '1. > 引用 **粗**\n   > 第二行\n\n   后文\n2. > ```\n   > a\n   > ```\n3. b\n',
+  'list-quote-bullet': '- > 引用\n  > 第二行\n\n  后文\n- b\n',
+  'list-heading-ordered':
+    '1. ## 小节\n   正文 **粗**\n   - 子\n2. ### 小节二\n\n   正文\n',
+  'list-heading-nested': '- 外\n  1. ## 小节\n     正文\n  2. b\n',
+  'list-table-ordered':
+    '1. | a | b |\n   | - | - |\n   | 1 | **2** |\n\n   后文\n2. b\n',
+  'list-table-bullet': '- | a | b |\n  | - | - |\n  | 1 | **2** |\n- b\n',
+  'list-alert-then-text':
+    '1. :::alert {variant="info"}\n   提示\n   :::\n   后文 **粗**\n   更多\n2. b\n',
+  'list-alert-numbers':
+    '1. :::alert {variant="info"}\n   - 甲\n     - 乙\n   :::\n2. b\n',
+  'list-alert-task':
+    '- [ ] :::alert {variant="info"}\n  提示\n  :::\n- [ ] $$\n  x^2\n  $$\n- [x] b\n',
+  'list-html-table':
+    '1. <table>\n   <tr><td>格</td></tr>\n   </table>\n2. <div>\n   块 <b>粗</b>\n   </div>\n3. b\n',
+  'list-html-bullet':
+    '- <details>\n  <summary>s</summary>\n  y\n  </details>\n- b\n',
+  'list-html-markdown': '1. <div>\n   块 **粗**\n   </div>\n2. b\n',
+  'list-html-one-line':
+    '1. <kbd>K</kbd> 甲\n   <kbd>L</kbd> 乙\n2. <u>一 **粗**\n   二</u> 后\n3. <div>块</div>\n',
+  // no blocks: signs that are only text
+  'list-signs':
+    '1. >5 MB 的文件\n2. #1 号\n3. ____\n4. -5℃\n5. a | b\n6. ---\n',
+  'list-signs-task':
+    '- [ ] > 引\n- [ ] ## 小\n- [ ] - 甲\n- [ ] | a |\n- [ ] ____\n',
+  'alert-then-text':
+    ':::alert {variant="info"}\n提示\n:::\n后文 **粗**\n更多\n',
+  'alert-then-alert':
+    ':::alert {variant="info"}\n甲\n:::\n:::alert {variant="error"}\n乙\n:::\n## 标题\n',
   // continuation lines indented by one space or a tab
   'ordered-one-space': '1. 一\n 后文 **粗**\n2. b\n',
   'ordered-tab': '1. 一\n\t后文 **粗**\n2. b\n',

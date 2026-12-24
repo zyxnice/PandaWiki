@@ -2023,6 +2023,747 @@
    "reopenedMarkdown": "1. $$\n  正文 **粗**\n2. b\n\n",
    "uncaught": []
   },
+  "list-fence-ordered": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"const a = 1224;\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"代码块后一项\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "```js\n\nconst a = 1224;\n ```\n\n代码块后一项\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. ```js\n  const a = 1224;\n   ```\n2. 代码块后一项\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"const a = 1224;\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"代码块后一项\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. ```js\n  const a = 1224;\n   ```\n2. 代码块后一项\n\n",
+   "uncaught": []
+  },
+  "list-fence-ordered-crlf": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"const a = 1224;\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"代码块后一项\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "```js\n\nconst a = 1224;\n ```\n\n代码块后一项\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. ```js\n  const a = 1224;\n   ```\n2. 代码块后一项\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"const a = 1224;\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"代码块后一项\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. ```js\n  const a = 1224;\n   ```\n2. 代码块后一项\n\n",
+   "uncaught": []
+  },
+  "list-fence-ordered-second": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"if (a) {\\n   b();\\n }\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"三\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "一\n\n```js\n\nif (a) {\n   b();\n }\n ```\n\n三\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 3,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. 一\n2. ```js\n  if (a) {\n     b();\n   }\n   ```\n3. 三\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"if (a) {\\n   b();\\n }\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"三\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. 一\n2. ```js\n  if (a) {\n     b();\n   }\n   ```\n3. 三\n\n",
+   "uncaught": []
+  },
+  "list-fence-ordered-then-text": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\") codeBlock{\"indent\":0}(\"后文 **粗**\\n\\n第二段\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"子\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "```js\n\na\n\n代码块\nAuto\n​\n复制\n后文 **粗**\n\n第二段\n\n子\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 3,
+     "table": 0,
+     "pre": 1,
+     "a": 0
+    }
+   },
+   "markdown": "1. ```js\n  a\n  ```\n  后文 **粗**\n\n  第二段\n  ```\n  1. 子\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\") codeBlock{\"indent\":0}(\"后文 **粗**\\n\\n第二段\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"子\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. ```js\n  a\n  ```\n  后文 **粗**\n\n  第二段\n  ```\n  1. 子\n2. b\n\n",
+   "uncaught": []
+  },
+  "list-fence-ordered-numbers": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"foo\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"bar\") paragraph{\"indent\":0}(\"`\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"文字\") codeBlock{\"indent\":0} orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"foo\") paragraph{\"indent\":0}(\"`\"))))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "```\n\nfoo\n\nbar\n\n`\n\n文字\n\n代码块\nAuto\n​\n复制\n\n\n\nfoo\n\n`\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 5,
+     "table": 0,
+     "pre": 1,
+     "a": 0
+    }
+   },
+   "markdown": "1. ```\n  1. foo\n  2. bar\n    `\n2. 文字\n  ```\n\n  ```\n  1. foo\n    `\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"foo\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"bar\") paragraph{\"indent\":0}(\"`\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"文字\") codeBlock{\"indent\":0} orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"foo\") paragraph{\"indent\":0}(\"`\"))))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. ```\n  1. foo\n  2. bar\n    `\n2. 文字\n  ```\n\n  ```\n  1. foo\n    `\n\n",
+   "uncaught": []
+  },
+  "list-fence-ordered-tab": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```go\") paragraph{\"indent\":0}(\"unc a() {\\nreturn\") paragraph{\"indent\":0}(\"``\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "```go\n\nunc a() {\nreturn\n\n``\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. ```go\n  unc a() {\n  return\n  ``\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```go\") paragraph{\"indent\":0}(\"unc a() {\\nreturn\\n``\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. ```go\n  unc a() {\n  return\n  ``\n2. b\n\n",
+   "uncaught": []
+  },
+  "list-fence-ordered-long": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"````md\") codeBlock{\"indent\":0}(\" x\") codeBlock{\"indent\":0}) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "````md\n\n代码块\nAuto\n​\n复制\n x\n代码块\nAuto\n​\n复制\n\n\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 2,
+     "a": 0
+    }
+   },
+   "markdown": "1. ````md\n  ```\n   x\n  ```\n  ```\n\n  ```\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"````md\") codeBlock{\"indent\":0}(\" x\") codeBlock{\"indent\":0}) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. ````md\n  ```\n   x\n  ```\n  ```\n\n  ```\n2. b\n\n",
+   "uncaught": []
+  },
+  "list-fence-bullet": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(codeBlock{\"indent\":0,\"language\":\"js\"}(\"const a = 1224;\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"后一项\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "代码块\njs\n​\n复制\nconst a = 1224;\n\n后一项\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 1,
+     "a": 0
+    }
+   },
+   "markdown": "- ```js\nconst a = 1224;\n```\n- 后一项\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(codeBlock{\"indent\":0,\"language\":\"js\"})) paragraph{\"indent\":0}(\"const a = 1224;\") codeBlock{\"indent\":0}(\"- 后一项\\n\") paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- ```js\n\n```\n\nconst a = 1224;\n\n```\n- 后一项\n\n```\n\n",
+   "uncaught": []
+  },
+  "list-fence-bullet-then-text": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(codeBlock{\"indent\":0,\"language\":\"js\"}(\"a\") \"后文 **粗**\") listItem{\"indent\":0}(paragraph{\"indent\":0}(\"后一项\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "代码块\njs\n​\n复制\na\n后文 **粗**\n\n后一项\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 1,
+     "a": 0
+    }
+   },
+   "markdown": "- ```js\na\n```\n  后文 **粗**\n- 后一项\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(codeBlock{\"indent\":0,\"language\":\"js\"})) paragraph{\"indent\":0}(\"a\") codeBlock{\"indent\":0}(\"  后文 **粗**\\n- 后一项\\n\") paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- ```js\n\n```\n\na\n\n```\n  后文 **粗**\n- 后一项\n\n```\n\n",
+   "uncaught": []
+  },
+  "list-fence-task": {
+   "doc": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"const a = 1224;\\n  b\\n```\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"后一项\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "```js\n\nconst a = 1224;\n  b\n```\n\n后一项\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- [ ] ```js\n  const a = 1224;\n    b\n  ```\n- [x] 后一项\n\n",
+   "reopened": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"const a = 1224;\\n  b\\n```\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"后一项\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- [ ] ```js\n  const a = 1224;\n    b\n  ```\n- [x] 后一项\n\n",
+   "uncaught": []
+  },
+  "list-fence-task-6": {
+   "doc": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"```js\") codeBlock{\"indent\":0}(\"const a = 1224;\\n  b\\n```\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"后一项\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "```js\n\n代码块\nAuto\n​\n复制\nconst a = 1224;\n  b\n```\n\n后一项\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 1,
+     "a": 0
+    }
+   },
+   "markdown": "- [ ] ```js\n  ```\n  const a = 1224;\n    b\n  ```\n  ```\n- [x] 后一项\n\n",
+   "reopened": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"```js\") codeBlock{\"indent\":0}(\"const a = 1224;\\n  b\") codeBlock{\"indent\":0}) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"后一项\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- [ ] ```js\n  ```\n  const a = 1224;\n    b\n  ```\n  ```\n\n  ```\n- [x] 后一项\n\n",
+   "uncaught": []
+  },
+  "list-fence-task-mixed": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"甲\"))) taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\") codeBlock{\"indent\":0}(\"后文 **粗**\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"乙\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "甲\n\n```js\n\na\n\n代码块\nAuto\n​\n复制\n后文 **粗**\n\n乙\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 3,
+     "table": 0,
+     "pre": 1,
+     "a": 0
+    }
+   },
+   "markdown": "- 甲\n\n- [ ] ```js\n  a\n  ```\n  后文 **粗**\n  ```\n- [x] 乙\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"甲\"))) taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\") codeBlock{\"indent\":0}(\"后文 **粗**\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"乙\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- 甲\n\n- [ ] ```js\n  a\n  ```\n  后文 **粗**\n  ```\n- [x] 乙\n\n",
+   "uncaught": []
+  },
+  "list-fence-nested": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"外\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\\n   b\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"内\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "外\n\n```js\n\na\n   b\n ```\n\n内\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 4,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. 外\n  1. ```js\n    a\n       b\n     ```\n  2. 内\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"外\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\\n   b\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"内\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. 外\n  1. ```js\n    a\n       b\n     ```\n  2. 内\n2. b\n\n",
+   "uncaught": []
+  },
+  "list-fence-nested-bullet": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"外\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"内\") bulletList{\"indent\":0}(listItem{\"indent\":0}(codeBlock{\"indent\":0,\"language\":\"js\"}(\" c\"))))))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "外\n\n```js\n\na\n ```\n\n内\n\n代码块\njs\n​\n复制\n c\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 4,
+     "table": 0,
+     "pre": 1,
+     "a": 0
+    }
+   },
+   "markdown": "- 外\n  1. ```js\n    a\n     ```\n  2. 内\n    - ```js\n     c\n    ```\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"外\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"内\") bulletList{\"indent\":0}(listItem{\"indent\":0}(codeBlock{\"indent\":0,\"language\":\"js\"})) paragraph{\"indent\":0}(\" c\\n```\"))))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- 外\n  1. ```js\n    a\n     ```\n  2. 内\n    - ```js\n\n    ```\n     c\n    ```\n\n",
+   "uncaught": []
+  },
+  "list-fence-nested-task": {
+   "doc": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"外\") taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\\n```\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"内\")))) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "外\n\n```js\n\na\n```\n\n内\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 4,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- [ ] 外\n  - [ ] ```js\n    a\n    ```\n  - [x] 内\n- [x] b\n\n",
+   "reopened": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"外\") taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\\n```\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"内\")))) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- [ ] 外\n  - [ ] ```js\n    a\n    ```\n  - [x] 内\n- [x] b\n\n",
+   "uncaught": []
+  },
+  "list-fence-in-quote": {
+   "doc": "doc(blockquote{\"indent\":0}(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\")))) alert{\"indent\":0,\"variant\":\"info\",\"type\":\"icon\"}(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\")))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "```js\n\na\n ```\n\nb\n\n```js\n\na\n ```\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 4,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "> 1. ```js\n>   a\n>    ```\n> 2. b\n\n:::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n1. ```js\n  a\n   ```\n2. b\n\n:::\n\n",
+   "reopened": "doc(blockquote{\"indent\":0}(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\")))) alert{\"indent\":\"0\",\"variant\":\"info\",\"type\":\"icon\"}(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\\n ```\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\")))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "> 1. ```js\n>   a\n>    ```\n> 2. b\n\n:::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n1. ```js\n  a\n   ```\n2. b\n\n:::\n\n",
+   "uncaught": []
+  },
+  "list-fence-open": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0}(\"文字\") taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "```js\n\na\n\nb\n\n文字\n\n```js\n\na\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 4,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. ```js\n  a\n2. b\n\n文字\n\n- [ ] ```js\n  a\n- [x] b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0}(\"文字\") taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"```js\") paragraph{\"indent\":0}(\"a\")) taskItem{\"indent\":0,\"checked\":true}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. ```js\n  a\n2. b\n\n文字\n\n- [ ] ```js\n  a\n- [x] b\n\n",
+   "uncaught": []
+  },
+  "list-fence-inline": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"npm i\"[code])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "npm i\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. `npm i`\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"npm i\"[code])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. `npm i`\n2. b\n\n",
+   "uncaught": []
+  },
+  "list-fence-after-text": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"安装\") codeBlock{\"indent\":0,\"language\":\"bash\"}(\" npm i\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"配置\") codeBlock{\"indent\":0,\"language\":\"yaml\"}(\" a:\\n   b: 1\") blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"注意\"))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"完成\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "安装\n\n代码块\nBash\n​\n复制\n npm i\n\n配置\n\n代码块\nYAML\n​\n复制\n a:\n   b: 1\n\n注意\n\n完成\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 3,
+     "table": 0,
+     "pre": 2,
+     "a": 0
+    }
+   },
+   "markdown": "1. 安装\n  ```bash\n   npm i\n  ```\n2. 配置\n  ```yaml\n   a:\n     b: 1\n  ```\n  > 注意\n3. 完成\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"安装\") codeBlock{\"indent\":0,\"language\":\"bash\"}(\" npm i\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"配置\") codeBlock{\"indent\":0,\"language\":\"yaml\"}(\" a:\\n   b: 1\") blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"注意\"))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"完成\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. 安装\n  ```bash\n   npm i\n  ```\n2. 配置\n  ```yaml\n   a:\n     b: 1\n  ```\n  > 注意\n3. 完成\n\n",
+   "uncaught": []
+  },
+  "list-quote-ordered": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"> 引用 \" \"粗\"[bold]) blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"第二行\")) paragraph{\"indent\":0}(\" 后文\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"> ```\") blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"a\\n```\"))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "> 引用 粗\n\n第二行\n\n 后文\n\n> ```\n\na\n```\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 3,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. > 引用 **粗**\n  > 第二行\n   后文\n2. > ```\n  > a\n  > ```\n3. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"> 引用 \" \"粗\"[bold]) blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"第二行\\n 后文\"))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"> ```\") blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"a\\n```\"))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. > 引用 **粗**\n  > 第二行\n  >  后文\n2. > ```\n  > a\n  > ```\n3. b\n\n",
+   "uncaught": []
+  },
+  "list-quote-bullet": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"引用\\n第二行\")) \"后文\") listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "引用\n第二行\n\n后文\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- > 引用\n> 第二行\n  后文\n- b\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(blockquote{\"indent\":0}(paragraph{\"indent\":0}(\"引用\\n第二行\\n后文\"))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- > 引用\n> 第二行\n> 后文\n- b\n\n",
+   "uncaught": []
+  },
+  "list-heading-ordered": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"## 小节\") paragraph{\"indent\":0}(\"正文 \" \"粗\"[bold]) bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"子\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"### 小节二\") paragraph{\"indent\":0}(\"正文\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "## 小节\n\n正文 粗\n\n子\n\n### 小节二\n\n正文\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 3,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. ## 小节\n  正文 **粗**\n  - 子\n2. ### 小节二\n  正文\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"## 小节\") paragraph{\"indent\":0}(\"正文 \" \"粗\"[bold]) bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"子\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"### 小节二\") paragraph{\"indent\":0}(\"正文\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. ## 小节\n  正文 **粗**\n  - 子\n2. ### 小节二\n  正文\n\n",
+   "uncaught": []
+  },
+  "list-heading-nested": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"外\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"## 小节\") paragraph{\"indent\":0}(\"正文\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "外\n\n## 小节\n\n正文\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 3,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- 外\n  1. ## 小节\n    正文\n  2. b\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"外\") orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"## 小节\") paragraph{\"indent\":0}(\"正文\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- 外\n  1. ## 小节\n    正文\n  2. b\n\n",
+   "uncaught": []
+  },
+  "list-table-ordered": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"| a | b |\") paragraph{\"indent\":0}(\"| - | - |\\n | 1 | \" \"2\"[bold] \" |\") paragraph{\"indent\":0}(\" 后文\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "| a | b |\n\n| - | - |\n | 1 | 2 |\n\n 后文\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. | a | b |\n  | - | - |\n   | 1 | **2** |\n   后文\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"| a | b |\") paragraph{\"indent\":0}(\"| - | - |\\n | 1 | \" \"2\"[bold] \" |\\n 后文\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. | a | b |\n  | - | - |\n   | 1 | **2** |\n   后文\n2. b\n\n",
+   "uncaught": []
+  },
+  "list-table-bullet": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(table{\"indent\":0}(tableRow(tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"a\")) tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"b\"))) tableRow(tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"1\")) tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"2\"[bold]))))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "a\n\n\t\n\nb\n\n\n\n\n1\n\n\t\n\n2\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 1,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- \n| a   | b     |\n| --- | ----- |\n| 1   | **2** |\n\n- b\n\n",
+   "reopened": "doc(paragraph{\"indent\":0}(\"- \") table{\"indent\":0}(tableRow(tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"a\")) tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"b\"))) tableRow(tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"1\")) tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"2\"[bold])))) bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- \n\n\n| a   | b     |\n| --- | ----- |\n| 1   | **2** |\n\n\n- b\n\n",
+   "uncaught": []
+  },
+  "list-alert-then-text": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\":::alert {variant=\\\"info\\\"}\") paragraph{\"indent\":0}(\"提示\\n :::\\n 后文 \" \"粗\"[bold] \"\\n 更多\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": ":::alert {variant=\"info\"}\n\n提示\n :::\n 后文 粗\n 更多\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. :::alert {variant=\"info\"}\n  提示\n   :::\n   后文 **粗**\n   更多\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\":::alert {variant=\\\"info\\\"}\") paragraph{\"indent\":0}(\"提示\\n :::\\n 后文 \" \"粗\"[bold] \"\\n 更多\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. :::alert {variant=\"info\"}\n  提示\n   :::\n   后文 **粗**\n   更多\n2. b\n\n",
+   "uncaught": []
+  },
+  "list-alert-numbers": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\":::alert {variant=\\\"info\\\"}\") bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"甲\") bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"乙\\n :::\")))))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": ":::alert {variant=\"info\"}\n\n甲\n\n乙\n :::\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 4,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. :::alert {variant=\"info\"}\n  - 甲\n    - 乙\n     :::\n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\":::alert {variant=\\\"info\\\"}\") bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"甲\") bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"乙\\n :::\")))))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. :::alert {variant=\"info\"}\n  - 甲\n    - 乙\n     :::\n2. b\n\n",
+   "uncaught": []
+  },
+  "list-alert-task": {
+   "error": "Cannot set properties of undefined (setting 'src')",
+   "uncaught": []
+  },
+  "list-html-table": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(table{\"indent\":0}(tableRow)) paragraph{\"indent\":0}(\"格\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(paragraph{\"indent\":0}) paragraph{\"indent\":0}(\"块 \" \"粗\"[bold] \"\\n \" paragraph{\"indent\":0})) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "\n\n\n格\n\n\n\n\n\n\n\n块 粗\n \n\n\n\n\n\n\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 3,
+     "table": 1,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. \n  格\n2. \n  块 **粗**\n   \n3. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"格\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"块 \" \"粗\"[bold])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. 格\n2. 块 **粗**\n3. b\n\n",
+   "uncaught": []
+  },
+  "list-html-bullet": {
+   "doc": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(details{\"indent\":0,\"open\":false}(detailsSummary{\"indent\":0}(\"s\") detailsContent{\"indent\":0}(paragraph{\"indent\":0}(\" y\")))) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "s\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- :::details {indent=\"0\"}\n\n:::detailsSummary {indent=\"0\"}\n\ns\n\n:::\n\n:::detailsContent {indent=\"0\"}\n\n y\n\n:::\n\n:::\n- b\n\n",
+   "reopened": "doc(bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\":::details {indent=\\\"0\\\"}\"))) detailsSummary{\"indent\":\"0\"}(\"s\") detailsContent{\"indent\":\"0\"}(paragraph{\"indent\":0}(\" y\")) paragraph{\"indent\":0}(\":::\") bulletList{\"indent\":0}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))))",
+   "reopenedMarkdown": "- :::details {indent=\"0\"}\n\n:::detailsSummary {indent=\"0\"}\n\ns\n\n:::\n\n:::detailsContent {indent=\"0\"}\n\n y\n\n:::\n\n:::\n\n- b",
+   "uncaught": [
+    "Uncaught Error: Called contentMatchAt on a node with invalid content"
+   ]
+  },
+  "list-html-markdown": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(paragraph{\"indent\":0}) paragraph{\"indent\":0}(\"块 \" \"粗\"[bold] \"\\n \" paragraph{\"indent\":0})) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "\n\n\n\n\n\n块 粗\n \n\n\n\n\n\n\n\nb\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 2,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. \n  块 **粗**\n   \n2. b\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"块 \" \"粗\"[bold])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. 块 **粗**\n2. b\n\n",
+   "uncaught": []
+  },
+  "list-html-one-line": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"K\" \" 甲\") paragraph{\"indent\":0}(\"L\" \" 乙\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(paragraph{\"indent\":0} \"一 \" \"粗\"[bold]) paragraph{\"indent\":0}(\"二\" paragraph{\"indent\":0} \" 后\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"块\"))) paragraph{\"indent\":0})",
+   "valid": false,
+   "shown": {
+    "text": "K 甲\n\nL 乙\n\n\n\n\n一 粗\n\n二\n\n\n\n\n 后\n\n块\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 3,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. K 甲\n  L 乙\n2. 一 **粗**\n  二 后\n3. 块\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"K 甲\") paragraph{\"indent\":0}(\"L 乙\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一 \" \"粗\"[bold]) paragraph{\"indent\":0}(\"二 后\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"块\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. K 甲\n  L 乙\n2. 一 **粗**\n  二 后\n3. 块\n\n",
+   "uncaught": []
+  },
+  "list-signs": {
+   "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\">5 MB 的文件\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"#1 号\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"____\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"-5℃\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"a | b\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"---\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": ">5 MB 的文件\n\n#1 号\n\n____\n\n-5℃\n\na | b\n\n---\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 6,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "1. >5 MB 的文件\n2. #1 号\n3. ____\n4. -5℃\n5. a | b\n6. ---\n\n",
+   "reopened": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\">5 MB 的文件\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"#1 号\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"____\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"-5℃\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"a | b\")) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"---\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "1. >5 MB 的文件\n2. #1 号\n3. ____\n4. -5℃\n5. a | b\n6. ---\n\n",
+   "uncaught": []
+  },
+  "list-signs-task": {
+   "doc": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"> 引\")) taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"## 小\")) taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"- 甲\")) taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"| a |\")) taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"____\"))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "> 引\n\n## 小\n\n- 甲\n\n| a |\n\n____\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 5,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "- [ ] > 引\n- [ ] ## 小\n- [ ] - 甲\n- [ ] | a |\n- [ ] ____\n\n",
+   "reopened": "doc(taskList{\"indent\":0}(taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"> 引\")) taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"## 小\")) taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"- 甲\")) taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"| a |\")) taskItem{\"indent\":0,\"checked\":false}(paragraph{\"indent\":0}(\"____\"))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "- [ ] > 引\n- [ ] ## 小\n- [ ] - 甲\n- [ ] | a |\n- [ ] ____\n\n",
+   "uncaught": []
+  },
+  "alert-then-text": {
+   "doc": "doc(alert{\"indent\":0,\"variant\":\"info\",\"type\":\"icon\"}(paragraph{\"indent\":0}(\"提示\")) paragraph{\"indent\":0}(\"更多\"))",
+   "valid": true,
+   "shown": {
+    "text": "提示\n\n更多",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": ":::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n提示\n\n:::\n\n更多",
+   "reopened": "doc(alert{\"indent\":\"0\",\"variant\":\"info\",\"type\":\"icon\"}(paragraph{\"indent\":0}(\"提示\")) paragraph{\"indent\":0}(\"更多\"))",
+   "reopenedMarkdown": ":::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n提示\n\n:::\n\n更多",
+   "uncaught": []
+  },
+  "alert-then-alert": {
+   "doc": "doc(alert{\"indent\":0,\"variant\":\"info\",\"type\":\"icon\"}(paragraph{\"indent\":0}(\"甲\")) paragraph{\"indent\":0}(\"乙\\n:::\") heading{\"id\":\"ID\",\"indent\":0,\"level\":2}(\"标题\") paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "甲\n\n乙\n:::\n\n标题\n\n\n",
+    "tags": {
+     "img": 0,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": ":::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n甲\n\n:::\n\n乙\n:::\n\n## 标题\n\n",
+   "reopened": "doc(alert{\"indent\":\"0\",\"variant\":\"info\",\"type\":\"icon\"}(paragraph{\"indent\":0}(\"甲\")) paragraph{\"indent\":0}(\"乙\\n:::\") heading{\"id\":\"ID\",\"indent\":0,\"level\":2}(\"标题\") paragraph{\"indent\":0})",
+   "reopenedMarkdown": ":::alert {indent=\"0\" variant=\"info\" type=\"icon\"}\n\n甲\n\n:::\n\n乙\n:::\n\n## 标题\n\n",
+   "uncaught": []
+  },
   "ordered-one-space": {
    "doc": "doc(orderedList{\"indent\":0,\"start\":1}(listItem{\"indent\":0}(paragraph{\"indent\":0}(\"一\") paragraph{\"indent\":0}(\"文 \" \"粗\"[bold])) listItem{\"indent\":0}(paragraph{\"indent\":0}(\"b\"))) paragraph{\"indent\":0})",
    "valid": true,
@@ -3648,6 +4389,151 @@
   "ordered-open-dollars": {
    "uncaught": [],
    "text": "$$\n\n正文 粗\n\nb\n\n\n"
+  },
+  "list-fence-ordered": {
+   "uncaught": [],
+   "text": "```js\n\nconst a = 1224;\n ```\n\n代码块后一项\n\n\n"
+  },
+  "list-fence-ordered-crlf": {
+   "uncaught": [],
+   "text": "```js\n\nconst a = 1224;\n ```\n\n代码块后一项\n\n\n"
+  },
+  "list-fence-ordered-second": {
+   "uncaught": [],
+   "text": "一\n\n```js\n\nif (a) {\n   b();\n }\n ```\n\n三\n\n\n"
+  },
+  "list-fence-ordered-then-text": {
+   "uncaught": [],
+   "text": "```js\n\na\n\n代码块\nAuto\n​\n复制\n后文 **粗**\n\n第二段\n\n子\n\nb\n\n\n"
+  },
+  "list-fence-ordered-numbers": {
+   "uncaught": [],
+   "text": "```\n\nfoo\n\nbar\n\n`\n\n文字\n\n代码块\nAuto\n​\n复制\n\n\n\nfoo\n\n`\n\n\n"
+  },
+  "list-fence-ordered-tab": {
+   "uncaught": [],
+   "text": "```go\n\nunc a() {\nreturn\n\n``\n\nb\n\n\n"
+  },
+  "list-fence-ordered-long": {
+   "uncaught": [],
+   "text": "````md\n\n代码块\nAuto\n​\n复制\n x\n代码块\nAuto\n​\n复制\n\n\n\nb\n\n\n"
+  },
+  "list-fence-bullet": {
+   "uncaught": [],
+   "text": "代码块\njs\n​\n复制\nconst a = 1224;\n\n后一项\n\n\n"
+  },
+  "list-fence-bullet-then-text": {
+   "uncaught": [],
+   "text": "代码块\njs\n​\n复制\na\n后文 **粗**\n\n后一项\n\n\n"
+  },
+  "list-fence-task": {
+   "uncaught": [],
+   "text": "```js\n\nconst a = 1224;\n  b\n```\n\n后一项\n\n\n"
+  },
+  "list-fence-task-6": {
+   "uncaught": [],
+   "text": "```js\n\n代码块\nAuto\n​\n复制\nconst a = 1224;\n  b\n```\n\n后一项\n\n\n"
+  },
+  "list-fence-task-mixed": {
+   "uncaught": [],
+   "text": "甲\n\n```js\n\na\n\n代码块\nAuto\n​\n复制\n后文 **粗**\n\n乙\n\n\n"
+  },
+  "list-fence-nested": {
+   "uncaught": [],
+   "text": "外\n\n```js\n\na\n   b\n ```\n\n内\n\nb\n\n\n"
+  },
+  "list-fence-nested-bullet": {
+   "uncaught": [],
+   "text": "外\n\n```js\n\na\n ```\n\n内\n\n代码块\njs\n​\n复制\n c\n\n\n"
+  },
+  "list-fence-nested-task": {
+   "uncaught": [],
+   "text": "外\n\n```js\n\na\n```\n\n内\n\nb\n\n\n"
+  },
+  "list-fence-in-quote": {
+   "uncaught": [],
+   "text": "```js\n\na\n ```\n\nb\n\n```js\n\na\n ```\n\nb\n\n\n"
+  },
+  "list-fence-open": {
+   "uncaught": [],
+   "text": "```js\n\na\n\nb\n\n文字\n\n```js\n\na\n\nb\n\n\n"
+  },
+  "list-fence-inline": {
+   "uncaught": [],
+   "text": "npm i\n\nb\n\n\n"
+  },
+  "list-fence-after-text": {
+   "uncaught": [],
+   "text": "安装\n\n代码块\nBash\n​\n复制\n npm i\n\n配置\n\n代码块\nYAML\n​\n复制\n a:\n   b: 1\n\n注意\n\n完成\n\n\n"
+  },
+  "list-quote-ordered": {
+   "uncaught": [],
+   "text": "> 引用 粗\n\n第二行\n\n 后文\n\n> ```\n\na\n```\n\nb\n\n\n"
+  },
+  "list-quote-bullet": {
+   "uncaught": [],
+   "text": "引用\n第二行\n\n后文\n\nb\n\n\n"
+  },
+  "list-heading-ordered": {
+   "uncaught": [],
+   "text": "## 小节\n\n正文 粗\n\n子\n\n### 小节二\n\n正文\n\n\n"
+  },
+  "list-heading-nested": {
+   "uncaught": [],
+   "text": "外\n\n## 小节\n\n正文\n\nb\n\n\n"
+  },
+  "list-table-ordered": {
+   "uncaught": [],
+   "text": "| a | b |\n\n| - | - |\n | 1 | 2 |\n\n 后文\n\nb\n\n\n"
+  },
+  "list-table-bullet": {
+   "uncaught": [],
+   "text": "a\n\n\t\n\nb\n\n\n\n\n1\n\n\t\n\n2\n\nb\n\n\n"
+  },
+  "list-alert-then-text": {
+   "uncaught": [],
+   "text": ":::alert {variant=\"info\"}\n\n提示\n :::\n 后文 粗\n 更多\n\nb\n\n\n"
+  },
+  "list-alert-numbers": {
+   "uncaught": [],
+   "text": ":::alert {variant=\"info\"}\n\n甲\n\n乙\n :::\n\nb\n\n\n"
+  },
+  "list-alert-task": {
+   "error": "Cannot set properties of undefined (setting 'src')",
+   "uncaught": [],
+   "text": ":::alert {variant=\"info\"}\n\n甲\n\n乙\n :::\n\nb\n\n\n"
+  },
+  "list-html-table": {
+   "uncaught": [],
+   "text": "\n\n\n格\n\n\n\n\n\n\n\n块 粗\n \n\n\n\n\n\n\n\nb\n\n\n"
+  },
+  "list-html-bullet": {
+   "uncaught": [],
+   "text": "s\n\nb\n\n\n"
+  },
+  "list-html-markdown": {
+   "uncaught": [],
+   "text": "\n\n\n\n\n\n块 粗\n \n\n\n\n\n\n\n\nb\n\n\n"
+  },
+  "list-html-one-line": {
+   "uncaught": [],
+   "text": "K 甲\n\nL 乙\n\n\n\n\n一 粗\n\n二\n\n\n\n\n 后\n\n块\n\n\n"
+  },
+  "list-signs": {
+   "uncaught": [],
+   "text": ">5 MB 的文件\n\n#1 号\n\n____\n\n-5℃\n\na | b\n\n---\n\n\n"
+  },
+  "list-signs-task": {
+   "uncaught": [],
+   "text": "> 引\n\n## 小\n\n- 甲\n\n| a |\n\n____\n\n\n"
+  },
+  "alert-then-text": {
+   "uncaught": [],
+   "text": "提示\n\n更多"
+  },
+  "alert-then-alert": {
+   "uncaught": [],
+   "text": "甲\n\n乙\n:::\n\n标题\n\n\n"
   },
   "ordered-one-space": {
    "uncaught": [],

@@ -104,10 +104,11 @@ const read = async ({ markdown, now }: Sample, key: number) => {
   let text: Element | null = null;
   // the page shows the source as plain text instead (SourceFallback)
   const asSource = () => document.querySelector('pre[data-copy-protected]');
-  while (!text && !asSource() && !crashed) {
+  // (not before a frame: until then it may be that of the document before)
+  do {
     await frame();
     text = document.querySelector('.tiptap.ProseMirror');
-  }
+  } while (!text && !asSource() && !crashed);
   // the page sets the content once more in the next frame
   for (let i = 0; i < 3; i++) await frame();
   if (crashed) root = newRoot();

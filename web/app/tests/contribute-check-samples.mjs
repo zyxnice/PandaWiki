@@ -212,6 +212,8 @@ export const ADDED_MD = {
   youtube: ':::youtube {src="https://www.youtube.com/watch?v=abcdefghijk"} :::',
   'youtube in a list':
     '- :::youtube {src="https://www.youtube.com/watch?v=abcdefghijk"} :::',
+  'youtube, attributes on the last line':
+    'text\n:::youtube\n{src="https://www.youtube.com/watch?v=abcdefghijk"} :::',
   'youtube, 2 lines':
     'text\n:::youtube\n{src="https://www.youtube.com/watch?v=abcdefghijk"}\n:::',
   'style highlight':
@@ -722,6 +724,8 @@ const NEW = [
   '<img src=https://new.example/z.png>',
   '<a download href="https://new.example/a.zip">f</a>',
   ':::youtube {src="https://www.youtube.com/watch?v=abcdefghijk"} :::',
+  ':::youtube\n{src="https://www.youtube.com/watch?v=abcdefghijk"} :::',
+  ':::youtube :::',
   '<div data-type="flow" data-code="graph TD"></div>',
   '![r]\n\n[r]: https://new.example/r.png\n',
 ];

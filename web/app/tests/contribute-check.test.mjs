@@ -313,12 +313,27 @@ test(
         ]);
         assert.match(added.join(), /图片：https:\/\/a\.example\/a\.png/);
         // and a reader sees it, whether or not another line ends with ":::"
-        const videos = [video(''), '- ' + video(''), 'a\n' + video('') + 'b'];
+        const videos = [
+          video(''),
+          '- ' + video(''),
+          'a\n' + video('') + 'b',
+          'a\n' + video('').replace(' {', '\n{') + 'b',
+        ];
         for (const shown of await run(
           'read',
           videos.map(it => md(it)),
         ))
           assert.match(shown.join(), /^iframe https:\/\/www\.youtube\S+$/);
+        // without an address it is text
+        const empty = [':::youtube :::\n', 'a\n\n- :::youtube :::\n- b'];
+        await nothingNew(empty.map(it => md(it)));
+        assert.deepEqual(
+          await run(
+            'read',
+            empty.map(it => md(it)),
+          ),
+          [[], []],
+        );
         assert.deepEqual(await run('read', [hidden]), [[]]);
       },
     );

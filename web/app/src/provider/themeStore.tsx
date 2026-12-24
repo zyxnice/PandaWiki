@@ -2,6 +2,7 @@
 import { darkTheme, lightTheme } from '@/theme';
 import { ThemeProvider } from '@ctzhian/ui';
 import { createTheme } from '@mui/material';
+import { ignoreEnterAfterDialog } from '@panda-wiki/ui/enterAfterDialog';
 import Cookies from 'js-cookie';
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
@@ -34,6 +35,9 @@ export const ThemeStoreProvider = ({
   useEffect(() => {
     Cookies.set('theme_mode', themeMode, { expires: 365 * 10 });
   }, [themeMode]);
+
+  // here as this is on every page, once
+  useEffect(ignoreEnterAfterDialog, []);
 
   return (
     <ThemeContext.Provider value={{ themeMode, setThemeMode }}>

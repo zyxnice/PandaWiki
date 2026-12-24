@@ -6,6 +6,9 @@
 // - Saves of one document run one after another, and each sends the version
 //   the previous one produced. Two saves of the same tab therefore never
 //   conflict with each other (e.g. the title autosave and Ctrl+S).
+// - When a save's turn comes and the last save stored exactly the same, it is
+//   done without a request (a double click on "保存"). Not when anything
+//   failed or was refused since: the draft may be another one by now.
 // - The version is only advanced by checked saves (base_version sent): an
 //   unchecked save may include changes of others the editor has not seen.
 // - A refused save (conflict) is kept with the content the user wrote, and
@@ -125,6 +128,8 @@ export const createDraftSaver = ({
   // saves whose answer never came: the version they were based on and the
   // draft they would leave
   const uncertain = new Map<string, { base: string; draft: DraftState }[]>();
+  // documents whose last save has not succeeded (yet)
+  const unconfirmed = new Set<string>();
   const queues = new Map<string, Promise<unknown>>();
   const conflicts = new Map<string, PendingConflict>();
   let halted = false;
@@ -167,6 +172,18 @@ export const createDraftSaver = ({
       version,
     });
     uncertain.delete(target.nodeId);
+    unconfirmed.delete(target.nodeId);
+  };
+
+  /** the last save on base left the draft with these fields */
+  const isStored = (nodeId: string, base: string, fields: DraftFields) => {
+    const last = known.get(nodeId);
+    return (
+      last?.version === base &&
+      !unconfirmed.has(nodeId) &&
+      (fields.name === undefined || fields.name === last.name) &&
+      (fields.content === undefined || fields.content === last.content)
+    );
   };
 
   /** no answer came to a save of fields on base: it may have been written */
@@ -279,6 +296,10 @@ export const createDraftSaver = ({
         // sent at most twice: again after recognising our own late write
         for (let round = 0; ; round++) {
           const base = versions.get(target.nodeId);
+          if (base && isStored(target.nodeId, base, fields)) {
+            return { status: 'saved', version: base, changed: false };
+          }
+          unconfirmed.add(target.nodeId);
           try {
             const res = await put({
               kb_id: target.kbId,
@@ -353,6 +374,7 @@ export const createDraftSaver = ({
         if (halted) return haltedResult;
         for (let round = 0; ; round++) {
           const base = pending.conflict.current_version;
+          unconfirmed.add(nodeId);
           try {
             const res = await put({
               kb_id: pending.kbId,

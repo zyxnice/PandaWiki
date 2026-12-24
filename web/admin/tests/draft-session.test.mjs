@@ -482,6 +482,32 @@ test('session: typing on while saving keeps the backup of the newer text', async
   assert.equal((await s.backup.read(s.key)).content, 'bc');
 });
 
+test('session: saving twice sends the same text once, and newer text as well', async () => {
+  const s = setup();
+  s.ed.content = 'b';
+  const both = await Promise.all([s.session.save(), s.session.save()]);
+  assert.deepEqual(
+    both.map(r => r.status),
+    ['saved', 'saved'],
+  );
+  assert.deepEqual(
+    s.be.sent.map(r => r.content),
+    ['b'],
+  );
+  assert.equal(s.session.getState().saving, false);
+  assert.equal(s.ed.isDirty(), false);
+
+  s.ed.content = 'bc';
+  const first = s.session.save();
+  s.ed.content = 'bcd'; // typed while the request runs
+  await Promise.all([first, s.session.save()]);
+  assert.deepEqual(
+    s.be.sent.map(r => r.content),
+    ['b', 'bc', 'bcd'],
+  );
+  assert.equal(s.ed.isDirty(), false);
+});
+
 test('session: a failed backup write is reported', async () => {
   const s = setup({ store: backupMod.createMemoryBackupStore({ quota: 3 }) });
   s.ed.content = 'much more than three';

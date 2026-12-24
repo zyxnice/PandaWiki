@@ -35,6 +35,7 @@ const AdjacentDocNav = ({
         <Box
           component={Link}
           href={`${basePath}/node/${prev.id}`}
+          prefetch={false} // 预先加载会被算成一次访问，见 src/proxy.ts
           sx={{
             flex: 1,
             display: 'flex',
@@ -68,6 +69,7 @@ const AdjacentDocNav = ({
         <Box
           component={Link}
           href={`${basePath}/node/${next.id}`}
+          prefetch={false}
           sx={{
             flex: 1,
             display: 'flex',

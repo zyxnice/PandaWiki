@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/chaitin/panda-wiki/domain"
 )
 
@@ -263,4 +265,87 @@ func TestIntegrationNodeDraftRecordOldTime(t *testing.T) {
 	list = f.records(t, d, 8)
 	wantAuthor(t, "v8", list[0], f.accountA, domain.NodeDraftSourceAdmin, from, to)
 	wantOld("rolled back, later", list[3], f.userB, at)
+}
+
+// The document list says when each document was last changed, also before it
+// is published for the first time (it used to say when it was created).
+func TestIntegrationNodeListLastEdited(t *testing.T) {
+	f := newDraftFixture(t)
+	ctx := context.Background()
+	// as listed, in both lists; at is only compared with other values of it
+	at := func(id string) time.Time {
+		t.Helper()
+		all, err := f.repo.GetList(ctx, &domain.GetNodeListReq{KBID: f.kb})
+		must(t, err)
+		byStatus, err := f.repo.GetNodeListByStatus(ctx, f.kb, "", "")
+		must(t, err)
+		var got []time.Time
+		for _, n := range append(all, byStatus...) {
+			if n.ID == id {
+				got = append(got, n.UpdatedAt)
+			}
+		}
+		if len(got) != 2 || !got[0].Equal(got[1]) {
+			t.Fatalf("%s: listed at %v", id, got)
+		}
+		return got[0]
+	}
+	d := f.create(t, "文档", "v1", f.userA, domain.NodeDraftSourceAdmin)
+	last := at(d)
+	later := func(what string, write func() error) {
+		t.Helper()
+		time.Sleep(20 * time.Millisecond)
+		must(t, write())
+		now := at(d)
+		if gone := now.Sub(last); gone < 20*time.Millisecond || gone > time.Minute {
+			t.Errorf("%s: listed at %v, %v after the change before", what, now, gone)
+		}
+		last = now
+	}
+	same := func(what string, write func() error) {
+		t.Helper()
+		time.Sleep(20 * time.Millisecond)
+		must(t, write())
+		if now := at(d); !now.Equal(last) {
+			t.Errorf("%s: listed at %v, want %v", what, now, last)
+		}
+	}
+	update := func(req domain.UpdateNodeReq) func() error {
+		return func() error {
+			req.ID, req.KBID = d, f.kb
+			_, err := f.repo.UpdateNodeContent(ctx, &req, f.userA)
+			return err
+		}
+	}
+	draft := func(content string) func() error {
+		return func() error {
+			_, err := f.repo.UpdateNodeDraft(ctx, &domain.NodeDraftWrite{KBID: f.kb, NodeID: d, Content: &content, UserID: f.userA, Source: domain.NodeDraftSourceMCP, BaseVersion: f.version(t, d)})
+			return err
+		}
+	}
+	later("never published, saved", update(domain.UpdateNodeReq{Content: ptr("v2")}))
+	if n := f.node(t, d); n.Status != domain.NodeStatusUnreleased {
+		t.Fatalf("status %d of a document that was never published", n.Status)
+	}
+	later("never published, renamed", update(domain.UpdateNodeReq{Name: ptr("改名")}))
+	later("never published, icon", update(domain.UpdateNodeReq{Emoji: ptr("x")}))
+	later("never published, MCP", draft("v3"))
+	same("saved without a change", update(domain.UpdateNodeReq{Content: ptr("v3")}))
+	same("published", func() error {
+		_, err := f.repo.CreateNodeReleases(ctx, f.kb, f.userA, []string{d})
+		return err
+	})
+	t.Cleanup(func() { f.db.Where("node_id = ?", d).Delete(&domain.NodeRelease{}) })
+	later("published, saved", update(domain.UpdateNodeReq{Content: ptr("v4")}))
+	if n := f.node(t, d); n.Status != domain.NodeStatusDraft {
+		t.Fatalf("status %d of a published document after a save", n.Status)
+	}
+	later("published, MCP", draft("v5"))
+
+	// saved before edit_time was written: only the draft stamp knows
+	want := last
+	must(t, f.db.Model(&domain.Node{}).Where("id = ?", d).Update("edit_time", gorm.Expr("created_at")).Error)
+	if got := at(d); got.Sub(want).Abs() > 10*time.Millisecond {
+		t.Errorf("saved by an older version: listed at %v, want %v", got, want)
+	}
 }

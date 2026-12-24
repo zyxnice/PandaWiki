@@ -1,12 +1,15 @@
 import { useURLSearchParams } from '@/hooks';
 import { IconButton, InputAdornment, Stack, TextField } from '@mui/material';
 import { IconIcon_tool_close } from '@panda-wiki/icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 const DocSearch = () => {
   const [searchParams, setSearchParams] = useURLSearchParams();
   const oldSearch = searchParams.get('search') || '';
   const [search, setSearch] = useState(oldSearch);
+
+  // 搜索词也会在别处清空（列表里新建行的“刷新列表”）
+  useEffect(() => setSearch(oldSearch), [oldSearch]);
 
   return (
     <Stack direction={'row'} alignItems={'center'} gap={2}>

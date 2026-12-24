@@ -20,6 +20,7 @@ import type { DocPageListContainerProps } from './types';
 import { useDocTreeMenu } from './useDocTreeMenu';
 import {
   collectOpenFolderIds,
+  expandAncestorsToTarget,
   findItemInTree,
   putSentRows,
   removeDeep,
@@ -152,6 +153,10 @@ const DocPageListContainer = ({
     [refresh],
   );
 
+  const scrollTo = useCallback((id: string) => {
+    setTimeout(() => dragTreeRef.current?.scrollToItem(id), 120);
+  }, []);
+
   const updateLocalData = useCallback((newData: ITreeItem[]) => {
     setData([...newData]);
   }, []);
@@ -174,9 +179,22 @@ const DocPageListContainer = ({
       ? reopenFolders(collapsedAll, openIds)
       : collapsedAll;
     // 列表是刚加载的，点过“刷新列表”或删除的新建行以列表为准；只是切换目录时列表还是旧的
-    if (shownGroupsRef.current !== groups) forgetCheckedRows();
+    const checked =
+      shownGroupsRef.current !== groups ? forgetCheckedRows() : [];
     shownGroupsRef.current = groups;
-    setData(putSentRows(next, getSentRows()));
+    // 建成的文档要看得见：清空搜索后，它的文件夹回到了收起的上级里，也可能在屏幕外
+    const opened = checked
+      .flatMap(row => row.parentId ?? [])
+      .reduce(expandAncestorsToTarget, next);
+    setData(putSentRows(opened, getSentRows()));
+    const built = nodeList.find(node =>
+      checked.some(
+        row =>
+          row.parentId === node.parent_id &&
+          row.creating?.request.name === node.name,
+      ),
+    );
+    if (built) scrollTo(built.id!);
     // 切换目录时清空全选数据
     setSelected([]);
     setOpraData([]);
@@ -204,16 +222,12 @@ const DocPageListContainer = ({
           parentId: undefined,
           children: node.type === 1 ? [] : undefined,
           type: node.type,
-          status: 1,
+          status: 0,
         } as ITreeItem,
       ]);
     },
     [],
   );
-
-  const scrollTo = useCallback((id: string) => {
-    setTimeout(() => dragTreeRef.current?.scrollToItem(id), 120);
-  }, []);
 
   const setOpraDataFromSelected = useCallback(() => {
     setOpraData(list.filter(item => selected.includes(item.id!)));

@@ -1,3 +1,4 @@
+import { isCheckingRows } from '@/components/Drag/DragTree/sentRows';
 import { useURLSearchParams } from '@/hooks';
 import VersionPublish from '@/pages/release/components/VersionPublish';
 import { postApiV1NavMove } from '@/request/Nav';
@@ -38,8 +39,12 @@ const Content = () => {
   const dispatch = useAppDispatch();
   const nav_id = useAppSelector(state => state.config.nav_id) || undefined;
 
-  const [searchParams] = useURLSearchParams();
+  const [searchParams, setSearchParams] = useURLSearchParams();
   const search = searchParams.get('search') || '';
+  const searchNow = useRef(search);
+  searchNow.current = search;
+  const clearSearch = useRef(() => {});
+  clearSearch.current = () => setSearchParams({ search: '' });
 
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishIds, setPublishIds] = useState<string[]>([]);
@@ -62,6 +67,8 @@ const Content = () => {
     setLoading(true);
     getApiV1NodeListGroupNav(params)
       .then(res => {
+        // 搜索词已经变了（如“刷新列表”清空了它），这份是旧的
+        if (search !== searchNow.current) return;
         const list = res || [];
         setGroups(list);
         const nextNavList = list
@@ -91,9 +98,12 @@ const Content = () => {
 
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const refresh = useCallback(() => {
-    getData();
+    // 新建行没收到回应，点“刷新列表”看建成没有：按搜索词过滤的列表里没有它，
+    // 不等于没建成，所以先清空搜索，清空后会重新加载
+    if (search && isCheckingRows()) clearSearch.current();
+    else getData();
     setRefreshTrigger(t => t + 1);
-  }, [getData]);
+  }, [getData, search]);
 
   const currentKb = useMemo(() => {
     return kbList?.find(item => item.id === kb_id);

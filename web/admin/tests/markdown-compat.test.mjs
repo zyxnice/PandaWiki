@@ -26,6 +26,7 @@ test(
     const main = read('main.json');
     const changed = read('changed.json');
     const fences = JSON.stringify('1. a\n' + '   ```js\n   x\n'.repeat(15000));
+    const numbers = JSON.stringify('1. '.repeat(1000) + 'a');
     const r = await evaluateInChrome(
       chrome,
       [
@@ -33,6 +34,7 @@ test(
         `window.markdownCompat.then(async r => ({
           ...r,
           fencesTime: await window.readTime(${fences}),
+          numbersTime: await window.readTime(${numbers}),
         }))`,
       ],
       // a page of the site: relative addresses resolve as there
@@ -85,5 +87,8 @@ test(
     // many code fences that nothing closes in one item: 0.1 s, and 20 s when
     // each of them was looked for down to the last line
     assert.ok(r.fencesTime < 5000, `${r.fencesTime} ms`);
+    // a thousand lists in one line are read, not "Maximum call stack size
+    // exceeded" (which fails the evaluation above)
+    assert.ok(r.numbersTime < 5000, `${r.numbersTime} ms`);
   },
 );

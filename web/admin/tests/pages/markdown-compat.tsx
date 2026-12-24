@@ -311,6 +311,47 @@ export const MD_SAMPLES: Record<string, string> = {
     ':::alert {variant="info"}\n提示\n:::\n后文 **粗**\n更多\n',
   'alert-then-alert':
     ':::alert {variant="info"}\n甲\n:::\n:::alert {variant="error"}\n乙\n:::\n## 标题\n',
+  // steps indented by tabs, with code one level further in
+  'list-tab-ordered-fence':
+    '1. 安装\n\t1. 下载\n\t\t```bash\n\t\tnpm i\n\t\t```\n\t2. 重启\n2. 完成\n',
+  'list-tab-bullet-fence':
+    '1. 安装\n\t- Linux\n\t\t```bash\n\t\tnpm i\n\t\t\tb\n\t\t```\n\t- Windows 见 **说明**\n2. 完成\n',
+  'list-tab-task-fence':
+    '1. 安装\n\t- [ ] Linux\n\t\t```bash\n\t\tnpm i\n\t\t```\n\t- [ ] Windows 见 **说明**\n\n\t\t后文\n2. 完成\n',
+  'list-tab-alert-fence':
+    '1. 安装\n\t- Linux\n\t\t:::alert {variant="info"}\n\t\t```bash\n\t\tnpm i\n\t\t```\n\t\t:::\n\t:::alert {variant="info"}\n\t```bash\n\tnpm i\n\t```\n\t:::\n2. 完成\n',
+  'list-tab-below-text':
+    '1. 安装\n\t说明 **粗**\n\t\t- 甲\n\t\t- 乙\n2. 完成\n',
+  // steps indented by 4 spaces, one more than the text after "1. "
+  'list-four-task':
+    '1. 步骤\n    - [ ] 甲\n    - [ ] 乙\n    - [x] 丙\n2. 完成\n',
+  'list-four-task-nested':
+    '1. 检查\n    - [ ] 服务\n        - [ ] 端口\n    - [ ] 磁盘\n    - [ ] 日志\n2. 完成\n',
+  'list-four-task-text':
+    '1. 步骤\n    - [ ] 甲\n    后文说明 **粗**\n2. 步骤\n    - [ ] 乙\n    ![图](/static-file/a.png)\n3. 完成\n',
+  'list-four-task-10': '10. 步骤\n     - [ ] 甲\n     - [ ] 乙\n11. 完成\n',
+  'list-four-task-first':
+    '1. - [ ] 准备环境\n    安装依赖后重启\n2. - [ ] 甲\n    - [ ] 乙\n3. 完成\n',
+  'list-four-bullet-alert':
+    '1. 运行\n    - 一\n    :::alert {variant="info"}\n    提示\n    :::\n2. 完成\n',
+  'list-four-bullet-alert-blank':
+    '1. 运行\n    - 一\n    :::alert {variant="info"}\n\n    提示\n    - 甲\n\n    :::\n    - 二\n2. 完成\n',
+  'list-four-bullet-math':
+    '1. 运行\n    - 一\n    $$\n    x^2\n    $$\n2. 完成\n',
+  'list-four-alert':
+    '1. :::alert {variant="info"}\n    提示\n    :::\n2. 步骤\n    :::alert {variant="info"}\n    提示\n    :::\n    后文\n3. 完成\n',
+  'list-four-text-fence':
+    '1. 安装\n    说明\n    接着\n    ```py\n    def f():\n        return 1\n    ```\n    后文\n2. 完成\n',
+  // a ::: block after a list in the same item, as it is exported
+  'list-alert-after-bullets':
+    '1. 步骤\n   - 一\n   :::alert {variant="info"}\n\n   提示\n\n   :::\n2. - 一\n   :::alert {variant="info"}\n   - 甲\n   :::\n',
+  'list-alert-in-task-alert':
+    '1. 步骤\n   :::alert {variant="info"}\n   - [ ] 甲\n     :::alert {variant="error"}\n     乙\n     :::\n   :::\n2. 完成\n',
+  // text that was lost
+  'task-one-space': '- [ ] 甲\n 后文 **粗**\n - [ ] 乙\n- [x] 丙\n',
+  'task-nested-then-text': '- [ ] 甲\n  - [ ] 乙\n\n  后文 **粗**\n- [x] 丙\n',
+  'ordered-below-bullet-numbers':
+    '1. 一\n   - 甲\n     1. 下载\n     2. 安装\n   1. 检查\n2. 二\n',
   // continuation lines indented by one space or a tab
   'ordered-one-space': '1. 一\n 后文 **粗**\n2. b\n',
   'ordered-tab': '1. 一\n\t后文 **粗**\n2. b\n',

@@ -47,6 +47,12 @@ const NO_EXTRA_SPACE =
   '<div>、<font> 里外的 Markdown 照旧显示格式，只是续行开头不再多一个空格';
 const LINE_AFTER_BLOCK =
   'main 不显示紧跟在提示块结束行 ::: 下面的那一行（整行丢失）；现在照常显示';
+const TAB_INDENT =
+  'main 对制表符缩进的步骤逐行按格数去缩进，删掉文字的开头，代码断开（“npm i” 变成 “pm i”）、显示 “[ ]” 和 “::” 原文；现在按缩进的列数去掉，代码和后面的内容完整';
+const FOUR_TASKS =
+  'main 把“1. ”下面缩进 4 格的任务从第二项起放进第一项里；现在是同一级的几项，更深一层的仍在里面';
+const FOUR_SPACES =
+  'main 对“1. ”下面缩进 4 格的内容只去掉 2 格，剩下的留在文字里，提示块显示成 :::alert 原文；现在全部去掉';
 // the Markdown documents, and the preview that shows them one after another
 const both = (names, reason) =>
   Object.fromEntries(
@@ -243,6 +249,41 @@ export const CHANGED = {
     `${TEXT_AFTER_BLOCK}；${BLOCK_INDENT}`,
   ),
   'md/list-quote-bullet': `${TEXT_AFTER_BLOCK}；${BLOCK_INDENT}`,
+  ...both(
+    [
+      'list-tab-ordered-fence',
+      'list-tab-bullet-fence',
+      'list-tab-task-fence',
+      'list-tab-alert-fence',
+      'list-tab-below-text',
+    ],
+    TAB_INDENT,
+  ),
+  'md/list-four-task': FOUR_TASKS,
+  'md/list-four-task-nested': FOUR_TASKS,
+  'md/list-four-task-10': `${FOUR_TASKS}；${NUMBERS_KEPT}`,
+  ...both(['list-four-task-first'], BLOCK_FIRST),
+  ...both(
+    ['list-four-bullet-alert-blank'],
+    'main 不显示紧跟在提示块结束行 ::: 下面的那个圆点（整行丢失）；现在照常显示',
+  ),
+  ...both(['list-four-alert', 'list-four-text-fence'], FOUR_SPACES),
+  ...both(
+    ['list-alert-after-bullets', 'list-alert-in-task-alert'],
+    FULL_INDENT,
+  ),
+  ...both(
+    ['task-one-space'],
+    'main 把任务下面只缩进一格的续行删掉第一个字，缩进一格的任务显示成 “[ ]” 原文；现在续行完整，任务是同一级的下一项',
+  ),
+  ...both(
+    ['task-nested-then-text'],
+    'main 不显示任务里嵌套任务后面的段落（整段丢失）；现在照常显示',
+  ),
+  ...both(
+    ['ordered-below-bullet-numbers'],
+    'main 不显示圆点下面、后面还有编号行的编号列表（整段丢失）；现在照常显示',
+  ),
   'md/list-rule-bullet':
     'main 导出成 “- ---”，读回时第一项变成列表外面的一条分隔线；现在写成 “- ***”，读回相同',
   'md/bullet-math': BLOCK_INDENT,

@@ -273,6 +273,8 @@ export const CHANGED = {
   'md/list-four-task-nested': FOUR_TASKS,
   'md/list-four-task-10': `${FOUR_TASKS}；${NUMBERS_KEPT}`,
   ...both(['list-four-task-first'], BLOCK_FIRST),
+  'md/youtube-bullet-first':
+    'main 的列表项不能以块开头，视频开头的圆点不合文档结构；现在可以，显示和导出不变',
   ...both(
     ['list-four-bullet-alert-blank'],
     'main 不显示紧跟在提示块结束行 ::: 下面的那个圆点（整行丢失）；现在照常显示',

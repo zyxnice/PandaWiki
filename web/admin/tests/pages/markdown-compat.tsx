@@ -18,10 +18,21 @@ type Win = typeof window & {
 };
 
 const uncaught: string[] = [];
-window.addEventListener('error', e => uncaught.push(String(e.message)));
+window.addEventListener('error', e => {
+  // not of the document: the menu for a selection (a video at the start is
+  // selected) comes 750 ms later, when the editor of the sample is closed
+  if (/BubbleMenuView/.test(e.error?.stack)) return;
+  uncaught.push(String(e.message));
+});
 window.addEventListener('unhandledrejection', e =>
   uncaught.push(String(e.reason)),
 );
+
+// no need to load what is embedded, in particular from YouTube
+const policy = document.createElement('meta');
+policy.httpEquiv = 'Content-Security-Policy';
+policy.content = "frame-src 'none'";
+document.head.append(policy);
 
 const VIDEO = '<video src="/static-file/a.mp4" controls="true"></video>';
 const AUDIO = '<audio src="/static-file/a.mp3" controls="true"></audio>';
@@ -51,7 +62,10 @@ const DETAILS = (p: string) =>
     .join('\n');
 
 // Markdown documents: everyday content, and each case from the review
-export const MD_SAMPLES: Record<string, string> = {
+export // as exported: a ::: block that ends on the line it starts on
+const YOUTUBE =
+  ':::youtube {src="https://www.youtube.com/watch?v=abcdefghijk" width="640" height="480"} :::';
+const MD_SAMPLES: Record<string, string> = {
   paragraphs:
     '# 标题\n\n第一段 **粗** *斜* ~~删~~ `码` [链接](https://a.test/)\n\n第二段  \n换行\n',
   lists: '- 甲\n- 乙\n  - 丙\n\n1. 一\n2. 二\n   1. 二一\n',
@@ -489,6 +503,18 @@ export const MD_SAMPLES: Record<string, string> = {
   'escaped-text': 'a \\* b \\# c \\[d\\] \\<e\\> f\\_g\\_ \\(h\\)\n',
   'entity-text': 'a &#35; b &lt;c&gt; &amp; &#42;d&#42;\n',
   'line-start-escape': '\\# 不是标题\n\n1\\. 不是列表\n',
+  youtube: `前\n\n${YOUTUBE}\n\n后\n`,
+  'youtube-only': YOUTUBE,
+  'youtube-two': `${YOUTUBE}\n\n${YOUTUBE}\n`,
+  'youtube-below-text': `前\n${YOUTUBE}\n后\n`,
+  'youtube-crlf': `前\r\n\r\n${YOUTUBE}\r\n\r\n后\r\n`,
+  'youtube-bullet': `- a\n\n  ${YOUTUBE}\n- b\n`,
+  'youtube-bullet-first': `- ${YOUTUBE}\n- b\n`,
+  'youtube-ordered': `1. a\n\n   ${YOUTUBE}\n2. b\n`,
+  'youtube-task': `- [ ] a\n\n  ${YOUTUBE}\n- [x] b\n`,
+  'youtube-quote': `> a\n>\n> ${YOUTUBE}`,
+  'youtube-alert': `:::alert {variant="info"}\n\n${YOUTUBE}\n\n:::\n\n后\n`,
+  'youtube-before-alert': `${YOUTUBE}\n\n:::alert {variant="info"}\n\n甲\n\n:::\n`,
 };
 
 // rich-text documents: exported to Markdown and read back
@@ -572,7 +598,7 @@ const create = (content: string, contentType: 'markdown' | 'html') =>
         contentType,
         editable: true,
         immediatelyRender: true,
-        exclude: ['invisibleCharacters', 'youtube', 'mention'],
+        exclude: ['invisibleCharacters', 'mention'],
       });
       setTimeout(() => resolve({ ref, unmount }), 0);
       return <Editor editor={ref.editor} />;

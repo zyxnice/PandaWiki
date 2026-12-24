@@ -258,6 +258,26 @@ test('another try of a page: the same submission, whatever else was sent', async
   assert.equal(new Set(hits.map(h => h.body)).size, 1);
 });
 
+// not by whether it is another try: that may have created it only now, and
+// something new may get the answer of the same content submitted before
+test('a page is told by the backend whether the answer was given before', async () => {
+  const [one, two] = [{}, {}];
+  answer = n => (n === 1 ? DROP : OK);
+  await lost(create(one));
+  assert.ok(!one.replayed);
+  await create(one);
+  assert.equal(one.replayed, false, 'the first try had not arrived');
+  hits = [];
+  await lost(create({}));
+  headers['Idempotency-Replayed'] = 'true';
+  await create(two);
+  assert.deepEqual([two.replayed, hits[1].retry], [true, undefined]);
+  assert.equal(hits[0].key, hits[1].key);
+  delete headers['Idempotency-Replayed'];
+  await create(two);
+  assert.equal(two.replayed, false, 'of the last answer');
+});
+
 test('another try of a page does not take the key of another submission', async () => {
   const [one, two] = [{}, {}];
   answer = n => ([1, 3].includes(n) ? DROP : OK);

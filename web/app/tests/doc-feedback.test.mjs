@@ -1,13 +1,17 @@
-// Run with: node --test tests/doc-feedback.test.mjs
+// Run with: node --test tests/doc-feedback.test.mjs (the dialog needs Chrome
+// or Chromium; CHROME_BIN picks one).
 // Feedback on a document: off unless the knowledge base turned it on, only
 // on documents, the text and its limits, and what is sent (a JSON body with
-// a captcha, no pictures).
+// a captcha, no pictures). A key pressed right after the dialog closed does not
+// open it again.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { bundlePage } from './browser-page.mjs';
+import { evaluateInChrome, findChrome } from './chrome.mjs';
 
 const appDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = rel => fs.readFileSync(path.join(appDir, rel), 'utf8');
@@ -114,3 +118,29 @@ test('sent as JSON with the captcha, no picture upload', async () => {
   assert.match(dialog, /captcha_token: token/);
   assert.doesNotMatch(dialog, /type=['"]file|upload|dangerouslySetInnerHTML/i);
 });
+
+const chrome = findChrome();
+test(
+  'Enter or Space right after the dialog closed does not open it again',
+  // a browser is required in CI (GitHub's runners have Chrome)
+  { skip: !chrome && !process.env.CI && 'no Chrome or Chromium installed' },
+  async () => {
+    const r = await evaluateInChrome(chrome, [
+      await bundlePage('doc-feedback.tsx', {
+        '@cap.js/widget':
+          "export default class { solve = async () => ({ token: 't' }) }",
+        '@/request/documentFeedback':
+          'export const postDocumentFeedback = async () => {};',
+        // an empty page has no cookies
+        'js-cookie': 'export default { set() {} };',
+      }),
+      'window.docFeedback',
+    ]);
+    const closed = { opened: true, focus: true, open: false };
+    assert.deepEqual(r.cancelled, closed);
+    assert.deepEqual(r.cancelledSpace, closed);
+    assert.deepEqual(r.sent, closed);
+    // the button works with the keyboard a moment later
+    assert.deepEqual(r.later, { ...closed, open: true });
+  },
+);

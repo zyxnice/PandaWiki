@@ -176,6 +176,18 @@ type fakeRAG struct {
 	// asked: the question and the history (used to rewrite it) of the last
 	// query
 	asked string
+	// queries, and how many of them were document searches
+	queries, docSearches int
+}
+
+// counts returns how many queries came since the last call, and how many of
+// them were document searches (rag.QueryRecordsRequest.ListableDocs).
+func (f *fakeRAG) counts() (queries, docSearches int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	queries, docSearches = f.queries, f.docSearches
+	f.queries, f.docSearches = 0, 0
+	return queries, docSearches
 }
 
 func (f *fakeRAG) lastAsked() string {
@@ -206,6 +218,10 @@ func (f *fakeRAG) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest
 		fmt.Fprintf(&asked, "[%s] %s\n", m.Role, m.Content)
 	}
 	f.asked = asked.String() + "[question] " + req.Query
+	f.queries++
+	if req.ListableDocs != nil {
+		f.docSearches++
+	}
 	f.mu.Unlock()
 	var out []*domain.NodeContentChunk
 	for _, c := range chunks {

@@ -38,10 +38,14 @@ test(
   { skip: !chrome && !process.env.CI && 'no Chrome or Chromium installed' },
   async t => {
     const stubs = path.join(root, 'tests/pages/contribute-editor-stubs.ts');
-    const script = await bundlePage('contribute-check.tsx', root, {
-      'next/navigation': stubs,
-      '@cap.js/widget': stubs,
-    });
+    const script = await bundlePage(
+      'contribute-check.tsx',
+      {},
+      {
+        dir: root,
+        alias: { 'next/navigation': stubs, '@cap.js/widget': stubs },
+      },
+    );
     const requests = { check: [], read: [] };
     /** calls check or read of the page, in several browsers when there is much to do */
     const run = async (name, samples) => {

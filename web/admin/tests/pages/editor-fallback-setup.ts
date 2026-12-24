@@ -20,15 +20,31 @@ export type Request = {
   body?: Record<string, unknown>;
 };
 export const requests: Request[] = [];
+/** what a test may change: how long an answer takes (ms), and the answer */
+export const server = {
+  latency: (_: Request): number | Promise<number> => 5,
+  answer: (_: Request): unknown => undefined,
+};
 
+// what is saved is not kept in docs; a test that changes them is somebody else
+// who writes, and there is another version
 let version = 0;
+const versions = new Map<string, { version: string; draft: string }>();
 const respond = (r: Request): unknown => {
   if (r.url === '/api/v1/node/detail' && r.method === 'GET') {
     const doc = docs[String(r.params?.id)];
-    return doc && { ...doc, version: `v${++version}` };
+    if (!doc) return undefined;
+    const draft = JSON.stringify([doc.name, doc.content]);
+    if (versions.get(doc.id)?.draft !== draft)
+      versions.set(doc.id, { version: `v${++version}`, draft });
+    return { ...doc, version: versions.get(doc.id)!.version };
   }
-  if (r.url === '/api/v1/node/detail' && r.method === 'PUT')
-    return { version: `v${++version}`, changed: true };
+  if (r.url === '/api/v1/node/detail' && r.method === 'PUT') {
+    const last = versions.get(String(r.body?.id));
+    if (last && (r.body?.name ?? r.body?.content) !== undefined)
+      last.version = `v${++version}`;
+    return { version: last?.version ?? `v${++version}`, changed: true };
+  }
   if (r.url === '/api/v1/knowledge_base/list')
     return [{ id: 'kb1', name: '知识库' }];
   if (r.url === '/api/v1/app/detail') return { settings: {} };
@@ -48,9 +64,10 @@ const adapter: AxiosAdapter = async config => {
         : config.data,
   };
   requests.push(r);
-  await new Promise(resolve => setTimeout(resolve, 5));
+  const latency = await server.latency(r);
+  await new Promise(resolve => setTimeout(resolve, latency));
   return {
-    data: { success: true, data: respond(r) },
+    data: server.answer(r) ?? { success: true, data: respond(r) },
     status: 200,
     statusText: 'OK',
     headers: {},

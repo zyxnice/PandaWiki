@@ -65,11 +65,12 @@ const Summary = ({ open, onClose, updateDetail }: SummaryProps) => {
     );
   };
 
+  // nodeDetail also changes when a save comes back: what was typed here stays
   useEffect(() => {
-    if (open) {
+    if (open && !edit) {
       setSummary(nodeDetail?.meta?.summary || '');
     }
-  }, [open, nodeDetail]);
+  }, [open, edit, nodeDetail]);
 
   useEffect(() => {
     return () => {

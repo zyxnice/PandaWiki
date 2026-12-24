@@ -6630,7 +6630,7 @@ const docTemplate = `{
         },
         "/share/v1/chat/search": {
             "post": {
-                "description": "ChatSearch",
+                "description": "Documents matching the text that the visitor may open: at most 10, each once, direct matches first (match), then the similar ones.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6717,7 +6717,7 @@ const docTemplate = `{
         },
         "/share/v1/chat/widget/search": {
             "post": {
-                "description": "WidgetSearch",
+                "description": "ChatSearch for the widget, as the widget's identity.",
                 "consumes": [
                     "application/json"
                 ],
@@ -10463,6 +10463,14 @@ const docTemplate = `{
             "properties": {
                 "emoji": {
                     "type": "string"
+                },
+                "match": {
+                    "description": "Match, in the results of the document search: \"direct\" = the title or\nthe text contains (about half of) the search text, \"related\" = only similar.\nLeft out when the retrieval service (RAG_PROVIDER=ct) cannot tell.",
+                    "type": "string",
+                    "enum": [
+                        "direct",
+                        "related"
+                    ]
                 },
                 "name": {
                     "type": "string"

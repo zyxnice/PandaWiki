@@ -22,7 +22,15 @@ import {
 import store from '@/store';
 import { setKbC, setKbId, setKbList, setUser } from '@/store/slices/config';
 import { theme } from '@/themes';
-import { ThemeProvider } from '@ctzhian/ui';
+import { Modal, ThemeProvider } from '@ctzhian/ui';
+import {
+  ButtonBase,
+  Drawer,
+  Menu,
+  MenuItem,
+  Modal as PlainModal,
+} from '@mui/material';
+import { ignoreEnterAfterDialog } from '@panda-wiki/ui/enterAfterDialog';
 import { ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
@@ -97,7 +105,9 @@ const field = (selector = 'input[type=text]') =>
 const ok = () =>
   dialog()?.querySelector<HTMLButtonElement>('.MuiButton-contained');
 const button = (text: string) =>
-  [...document.querySelectorAll('button')].find(b => b.textContent === text)!;
+  [...document.querySelectorAll<HTMLElement>('button, [role=button]')].find(
+    b => b.textContent === text,
+  )!;
 const look = () => ({
   open: !!dialog(),
   ok: !!ok() && !ok()!.disabled,
@@ -164,12 +174,133 @@ const use = async (reply: unknown = {}, closes = true) => {
   return { slow, afterError, again, titles, done: look() };
 };
 
+/** what a browser does with a click of the mouse */
+const mouse = (el: HTMLElement) => {
+  el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  el.focus();
+  el.click();
+};
+/**
+ * and with a key: Enter clicks the button that has the focus, Space when it is
+ * released (in Firefox also after a keydown that was cancelled)
+ */
+const press = (key: string, repeat = false) => {
+  const el = document.activeElement as HTMLElement;
+  const send = (type: string) =>
+    el.dispatchEvent(
+      new KeyboardEvent(type, { key, repeat, bubbles: true, cancelable: true }),
+    );
+  const down = send('keydown');
+  const free = key === ' ' ? send('keyup') : key === 'Enter' && down;
+  if (free && el instanceof HTMLButtonElement) el.click();
+  return down;
+};
+
+/**
+ * Adds a directory (or leaves the dialog) and presses Enter right after it,
+ * as main.tsx sets it up.
+ * @param leave what closes the dialog
+ * @param then what is done after it closed
+ */
+const enterAfter = async (
+  leave: () => Promise<unknown>,
+  then: () => unknown,
+) => {
+  forget();
+  const add = button('添加目录');
+  mouse(add);
+  await sleep(300);
+  await type(field(), '目录');
+  await leave();
+  // closed: the focus is back where the dialog was opened
+  const focus = document.activeElement === add;
+  await then();
+  await sleep(400);
+  const result = {
+    focus,
+    open: !!dialog(),
+    kept: document.activeElement === add,
+    sent: changes.length,
+  };
+  if (dialog()) {
+    press('Escape');
+    await sleep(400);
+  }
+  await sleep(900);
+  return result;
+};
+/** the server answers, up to the moment the dialog gives the focus back */
+const answered = async () => {
+  const add = button('添加目录');
+  succeed();
+  for (let i = 0; i < 100 && document.activeElement !== add; i++)
+    await sleep(5);
+};
+
 /** the directories of the document page, with one to rename */
 const Navs = () => {
   const [navs, setNavs] = useState<V1NavListResp[]>([
     { id: 'nav', name: '旧名字' },
   ]);
   return <DocPageNavs navList={navs} onNavListChange={setNavs} />;
+};
+
+/**
+ * a dialog that is only drawn while it is open
+ * @param opener what opens it instead of a button
+ */
+const Gone = ({ opener }: { opener?: 'item' | 'field' }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      {opener === 'item' ? (
+        <ButtonBase component='div' onClick={() => setOpen(true)}>
+          添加目录
+        </ButtonBase>
+      ) : opener === 'field' ? (
+        <textarea onClick={() => setOpen(true)} />
+      ) : (
+        <button onClick={() => setOpen(true)}>添加目录</button>
+      )}
+      {open && (
+        <Modal open onCancel={() => setOpen(false)} onOk={() => setOpen(false)}>
+          <input type='text' autoFocus />
+        </Modal>
+      )}
+    </>
+  );
+};
+
+/** what else opens over the page and gives the focus back */
+const Over = ({ kind }: { kind: 'modal' | 'drawer' | 'menu' }) => {
+  const [from, setFrom] = useState<HTMLElement | null>(null);
+  const [opened, setOpened] = useState(0);
+  const props = { open: !!from, onClose: () => setFrom(null) };
+  const close = <button onClick={props.onClose}>关闭</button>;
+  return (
+    <>
+      <button
+        onClick={e => {
+          setFrom(e.currentTarget);
+          setOpened(opened + 1);
+        }}
+      >
+        打开
+      </button>
+      <span className='opened'>{opened}</span>
+      {kind === 'modal' ? (
+        <PlainModal {...props}>
+          <div>{close}</div>
+        </PlainModal>
+      ) : kind === 'drawer' ? (
+        <Drawer {...props}>{close}</Drawer>
+      ) : (
+        <Menu {...props} anchorEl={from}>
+          <MenuItem onClick={props.onClose}>关闭</MenuItem>
+        </Menu>
+      )}
+    </>
+  );
 };
 
 const Import = () => {
@@ -356,5 +487,114 @@ const Import = () => {
   for (let i = 0; i < 6; i++) await succeed({ id: `new-${i}` });
   out.imported = changes.map(c => (c.body as { name: string }).name);
   await close();
+
+  const stop = ignoreEnterAfterDialog();
+  const enter: Record<string, unknown> = {};
+  const save = async (click: () => void) => {
+    click();
+    await sleep(50);
+    await answered();
+  };
+  const byMouse = () => save(() => mouse(ok()!));
+  const byKey = () =>
+    save(() => {
+      ok()!.focus();
+      press('Enter');
+    });
+  close = await draw(<Navs />);
+  enter.clicked = await enterAfter(byMouse, () => press('Enter'));
+  enter.pressed = await enterAfter(byKey, () => press('Enter'));
+  enter.held = await enterAfter(byKey, async () => {
+    for (let i = 0; i < 12; i++) {
+      press('Enter', true);
+      await sleep(100);
+    }
+  });
+  enter.cancelled = await enterAfter(
+    async () => mouse([...dialog()!.querySelectorAll('button')].at(-2)!),
+    () => press('Enter'),
+  );
+  enter.later = await enterAfter(byMouse, async () => {
+    await sleep(900);
+    press('Enter');
+  });
+  enter.escape = await enterAfter(
+    async () => press('Escape'),
+    () => press('Enter'),
+  );
+  enter.tab = await enterAfter(byKey, () => {
+    press('Tab');
+    press('Enter');
+  });
+  // Space clicks a button as well
+  const bySpace = () =>
+    save(() => {
+      ok()!.focus();
+      press(' ');
+    });
+  enter.space = await enterAfter(bySpace, () => press(' '));
+  enter.spaceThenEnter = await enterAfter(bySpace, () => press('Enter'));
+  enter.spaceLater = await enterAfter(bySpace, async () => {
+    await sleep(900);
+    press(' ');
+  });
+  await close();
+  // some dialogs are gone at once instead of fading out
+  close = await draw(<Gone />);
+  enter.gone = await enterAfter(
+    async () => mouse(ok()!),
+    () => press('Enter'),
+  );
+  await close();
+  // a menu item or another element that is no <button>
+  close = await draw(<Gone opener='item' />);
+  enter.item = await enterAfter(
+    async () => mouse(ok()!),
+    () => press(' '),
+  );
+  await close();
+  // typing goes on where the dialog was opened from a text
+  close = await draw(<Gone opener='field' />);
+  const text = document.querySelector('textarea')!;
+  mouse(text);
+  await sleep(300);
+  mouse(ok()!);
+  await sleep(300);
+  enter.typing = {
+    focus: document.activeElement === text,
+    typed: [press(' '), press('Enter')],
+  };
+  await close();
+  // a window that is no Dialog is one all the same; a menu or a drawer is not
+  const over: Record<string, unknown> = {};
+  for (const kind of ['modal', 'drawer', 'menu'] as const)
+    for (const [name, key] of [
+      ['enter', 'Enter'],
+      ['space', ' '],
+    ]) {
+      close = await draw(<Over kind={kind} />);
+      const opener = button('打开');
+      mouse(opener);
+      await sleep(400);
+      mouse(
+        kind === 'menu'
+          ? document.querySelector<HTMLElement>('[role=menuitem]')!
+          : button('关闭'),
+      );
+      for (let i = 0; i < 100 && document.activeElement !== opener; i++)
+        await sleep(5);
+      const focus = document.activeElement === opener;
+      press(key);
+      await sleep(400);
+      over[`${kind} ${name}`] = [
+        focus,
+        document.querySelector('.opened')!.textContent,
+      ];
+      await close();
+      await sleep(900);
+    }
+  stop();
+  out.enter = enter;
+  out.over = over;
   return out;
 })();

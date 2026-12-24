@@ -68,7 +68,7 @@
                       (response) => {
                       if (response.status === 200) {
                       const res = response.data;
-                      const note = noteResponse((name) => response.headers[name], response.config.alreadyDoneText);
+                      const note = noteResponse((name) => response.headers[name], response.config);
                       if (res.success) {
                       if (note) message.info(note);
                       return res.data;

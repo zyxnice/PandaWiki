@@ -349,9 +349,8 @@ func NodeDraftRowTime(editTime time.Time) string { return editTime.Format(time.R
 // NodeDraftEditedAt is when the title or body of a draft was last edited:
 // EditedAt of its stamp. Without a stamp, or when a version that does not
 // know it wrote the draft later, there is only editTime (nodes.edit_time):
-// when the document was created or, once published, last changed in any way.
-// (Such a write to a document that was never published leaves edit_time, and
-// so the time here, as it was.)
+// when the document was last changed in any way. (Such a version leaves
+// edit_time, and so the time here, as it was until the first publish.)
 func NodeDraftEditedAt(stamp NodeDraftStamp, editTime time.Time) time.Time {
 	t := stamp.EditedTime()
 	if t == nil {

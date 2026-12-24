@@ -268,14 +268,12 @@ func (r *NodeRepository) setDraftStamp(metaExpr string, args []any, cur *domain.
 // draftWriteUpdates is the column update of a write of cur by userID that
 // changes something of it, and nodes.edit_time after it.
 func draftWriteUpdates(cur *domain.Node, userID string) (map[string]any, time.Time) {
-	updates := map[string]any{"editor_id": userID}
-	if cur.Status == domain.NodeStatusUnreleased {
-		return updates, cur.EditTime
-	}
 	// as precise as the column
 	now := time.Now().Truncate(time.Microsecond)
-	updates["status"] = domain.NodeStatusDraft
-	updates["edit_time"] = now
+	updates := map[string]any{"editor_id": userID, "edit_time": now}
+	if cur.Status != domain.NodeStatusUnreleased {
+		updates["status"] = domain.NodeStatusDraft
+	}
 	return updates, now
 }
 

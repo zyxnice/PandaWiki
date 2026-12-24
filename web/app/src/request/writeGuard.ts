@@ -76,6 +76,8 @@ export type WriteExtra = {
   unknownOutcomeText?: string;
   /** the toast when the answer was given before, see noteResponse */
   alreadyDoneText?: string;
+  /** called when the answer was given before, for Submission.replayed */
+  onReplayed?: () => void;
 };
 
 // What was submitted (it may contain a password or an API key) stays in the
@@ -99,20 +101,31 @@ export type Submission = {
   key?: Key;
   /** whether the backend recognised keys then */
   recognised?: boolean;
+  /**
+   * whether the answer it got in the end had been given before: nothing was
+   * created now. Also possible the first time it is sent, when the same
+   * content was submitted before without an answer.
+   */
+  replayed?: boolean;
 };
 
 /**
  * Tells what a successful response says about repeating.
- * @param alreadyDoneText of the request. Without it the browser, not the user,
- *   sent the request again, as browsers do when a connection breaks down.
+ * @param extra of the request. Without alreadyDoneText the browser, not the
+ *   user, sent the request again, as browsers do when a connection breaks down.
  * @returns a text to show when the answer was given before
  */
 export const noteResponse = (
   header: (name: string) => unknown,
-  alreadyDoneText?: string,
+  {
+    alreadyDoneText,
+    onReplayed,
+  }: Pick<WriteExtra, 'alreadyDoneText' | 'onReplayed'>,
 ): string | undefined => {
   supported = header('idempotency-supported') === '1';
-  return header('idempotency-replayed') ? alreadyDoneText : undefined;
+  if (!header('idempotency-replayed')) return undefined;
+  onReplayed?.();
+  return alreadyDoneText;
 };
 
 /** The whole request as a text, null when it cannot be compared (files). */
@@ -221,6 +234,8 @@ export const guardWrite = <T>(
     submission.key = key;
     submission.recognised = supported;
   }
+  let replayed = false;
+  if (submission) extra.onReplayed = () => (replayed = true);
   if (once || !cancellable)
     extra.unknownOutcomeText =
       params.unknownOutcomeText ??
@@ -238,6 +253,7 @@ export const guardWrite = <T>(
     value => {
       done();
       forgetKey();
+      if (submission) submission.replayed = replayed;
       return value;
     },
     error => {

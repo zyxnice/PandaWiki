@@ -545,12 +545,17 @@ type chunkTextRow struct {
 	Content string `gorm:"column:content"`
 }
 
+// chunkTextsBatch rows are read per statement, by primary key.
+const chunkTextsBatch = 500
+
+const chunkTextsSQL = "SELECT id, doc_id, gen, seq, COALESCE(path, '') AS path, content FROM rag_chunks WHERE id IN ? AND dataset_id = ?"
+
 func (s *MySQLStore) ChunkTexts(ctx context.Context, datasetID string, ids []int64) ([]ChunkRecord, error) {
 	var out []ChunkRecord
-	for start := 0; start < len(ids); start += 200 {
-		batch := ids[start:min(start+200, len(ids))]
+	for start := 0; start < len(ids); start += chunkTextsBatch {
+		batch := ids[start:min(start+chunkTextsBatch, len(ids))]
 		var rows []chunkTextRow
-		if err := s.scan(ctx, &rows, "SELECT id, doc_id, gen, seq, COALESCE(path, '') AS path, content FROM rag_chunks WHERE id IN ? AND dataset_id = ?", batch, datasetID); err != nil {
+		if err := s.scan(ctx, &rows, chunkTextsSQL, batch, datasetID); err != nil {
 			return nil, err
 		}
 		for _, r := range rows {

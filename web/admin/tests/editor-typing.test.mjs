@@ -1,0 +1,194 @@
+// Run: pnpm test (needs Chrome or Chromium; CHROME_BIN picks one).
+// Nothing typed in the document editor is lost: neither while the preview of
+// a long Markdown document is worked out, nor when the page cannot keep up
+// with the keys, nor when a save (icon, summary, title, autosave, by hand,
+// before publishing) comes back while more is typed.
+// Runs tests/pages/editor-typing.tsx in a real browser with real keys.
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { bundlePage } from './browser-page.mjs';
+import { evaluateInChrome, findChrome } from './chrome.mjs';
+
+const chrome = findChrome();
+const skip = !chrome && !process.env.CI && 'no Chrome or Chromium installed';
+
+let page;
+/** runs the cases of the page whose names match */
+const run = async cases => {
+  const { errors, ...results } = await evaluateInChrome(
+    chrome,
+    [
+      `window.cases = ${JSON.stringify(cases)}`,
+      await (page ||= bundlePage('editor-typing.tsx')),
+      'window.editorTyping',
+    ],
+    { path: '/doc/editor/1' },
+  );
+  assert.deepEqual(errors, []);
+  return results;
+};
+
+describe('document editor', { concurrency: 2 }, () => {
+  test('a long Markdown document keeps every key', { skip }, async () => {
+    const { typing } = await run('^typing$');
+    const { whileTyping, ...typed } = typing;
+    const letters = 'abcdefghijklmnopqrstuvwxyz'.repeat(2);
+    assert.deepEqual(typed, {
+      added: letters,
+      saved: [letters],
+      counted: '9122',
+    });
+    // the preview waits for a pause (a busy machine may make one or two)
+    assert.ok(whileTyping < 5, `${whileTyping} previews while typing`);
+  });
+
+  test('an input method and undo in a long document', { skip }, async () => {
+    const { composing, undo } = await run('^(composing|undo)$');
+    const words = '你好世界x一个字都x不能丢x'.repeat(2);
+    assert.deepEqual(composing, {
+      typed: `## ${words}第 0 节`,
+      line: `## ${words}y第 0 节`,
+      rest: true,
+      cursor: { row: 0, column: 32 },
+    });
+    assert.deepEqual(undo, {
+      moved: 13,
+      stays: [true, true],
+      undone: true,
+      redone: true,
+      kept: true,
+      empty: '',
+      replaced: 'new',
+    });
+  });
+
+  test('keys that come faster than the page takes them', { skip }, async () => {
+    const many = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(3);
+    const { behind } = await run('^behind$');
+    assert.deepEqual(behind, {
+      body: `# md\n${many}`,
+      saved: `# md\n${many}`,
+      title: `name md${many}`, // saved as well
+      tree: `📄 name md${many}`,
+    });
+  });
+
+  test('the same in a cell of a table', { skip }, async () => {
+    const many = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(9);
+    const { table } = await run('^table$');
+    assert.deepEqual(table, {
+      text: `a${many}`,
+      grown: true,
+      handles: true,
+      off: [],
+    });
+  });
+
+  for (const [id, text] of [
+    ['md', '# md\n'],
+    ['html', 'rich'],
+  ])
+    test(
+      `a save comes back while more is typed (${id})`,
+      { skip },
+      async () => {
+        const expected = {
+          running: true,
+          body: `${text}onetwo`,
+          title: `name ${id}T`,
+          summary: '原来的摘要',
+          header: true, // shows the title as well
+        };
+        assert.deepEqual(await run(` ${id}$`), {
+          [`icon ${id}`]: expected,
+          [`summary ${id}`]: {
+            ...expected,
+            summary: `${expected.summary}summarytypedon`,
+          },
+          [`title ${id}`]: { ...expected, title: `name ${id}tuT` },
+          [`button ${id}`]: expected,
+          [`leavingTheTab ${id}`]: expected,
+          [`publish ${id}`]: { ...expected, body: `${text}onemidtwo` },
+        });
+      },
+    );
+
+  test(
+    'the list, dialogs, another document and changes made elsewhere',
+    { skip },
+    async () => {
+      const { catalog, dialogs, switching, elsewhere } = await run(
+        '^(catalog|dialogs|switching|elsewhere)$',
+      );
+      assert.deepEqual(catalog, [
+        '📄 name md 📄 name other',
+        '📄 name mdnew 📄 name other',
+        '📄 name mdnew 📄 name other', // loaded again
+        'name mdnew 📄 name others',
+      ]);
+      assert.deepEqual(dialogs, {
+        name: 'name mdnew',
+        summary: '原来的摘要new',
+      });
+      assert.deepEqual(
+        switching,
+        {
+          body: '# other\nmine',
+          title: 'name other',
+          // the icon of the first one, then the text of the second one
+          saved: [
+            ['md', null, null],
+            ['other', 'name other', '# other\nmine'],
+          ],
+        },
+        'the first document does not come back into the second one',
+      );
+      assert.deepEqual(elsewhere, {
+        refused: { body: '# md\nmine', told: false, asked: true },
+        saved: '# md\nmine',
+        latest: { body: '# theirs\n', told: true },
+        goesOn: '# theirs\nmore',
+      });
+    },
+  );
+
+  // The summary was saved with the text of when the page was opened: what was
+  // typed and saved since was gone, and the old text was published.
+  test(
+    'the summary is changed after the text was saved, then published',
+    { skip },
+    async () => {
+      const { summaryLater } = await run('^summaryLater$');
+      assert.deepEqual(summaryLater, {
+        kept: '# md\nnew',
+        body: '# md\nnew',
+        saved: ['# md\nnew', '原来的摘要more'],
+        published: 1,
+      });
+    },
+  );
+
+  for (const id of ['md', 'html'])
+    test(
+      `saving and publishing look for what somebody else wrote (${id})`,
+      { skip },
+      async () => {
+        const r = await run(`^theirs-${id}$`);
+        const updated = '这篇文档已在其他地方更新，已载入最新内容';
+        const beforePublishing = `${updated}，请确认后再发布`;
+        assert.deepEqual(r[`theirs-${id}`], {
+          saved: '保存成功',
+          again: ['保存成功', 1], // not written once more
+          unknown: ['读取失败', 1],
+          key: [updated, 'theirs 1', 1],
+          button: [updated, 'theirs 2', 1],
+          publish: [beforePublishing, 'theirs 3', false],
+          confirm: [beforePublishing, 'theirs 4', 0],
+          published: [true, 1, 'theirs 4', 1],
+          nothingNew: ['当前已是最新版本！', false],
+          publishedBefore: [beforePublishing, 'theirs 5', false],
+          typedOn: [true, 'theirs 5x'],
+        });
+      },
+    );
+});

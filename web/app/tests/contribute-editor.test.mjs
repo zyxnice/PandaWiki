@@ -28,10 +28,14 @@ test(
   'contribution editor',
   { skip: chrome ? false : 'no Chrome found' },
   async t => {
-    const script = await bundlePage('contribute-editor.tsx', root, {
-      'next/navigation': stubs,
-      '@cap.js/widget': stubs,
-    });
+    const script = await bundlePage(
+      'contribute-editor.tsx',
+      {},
+      {
+        dir: root,
+        alias: { 'next/navigation': stubs, '@cap.js/widget': stubs },
+      },
+    );
     const seen = await evaluateInChrome(chrome, [
       // Next.js fills in process.env when it builds
       'window.process = { env: {} }',

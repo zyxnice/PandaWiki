@@ -163,6 +163,19 @@ for (const [name, lost] of Object.entries({
     assert.deepEqual(shown('info'), ['上次其实已经提交成功，这次没有重复创建']);
   });
 
+test('a page can ask whether the answer was given before', async () => {
+  for (const send of [
+    more => comment('a', '1', more),
+    more => feedback({ content: 'a' }, more),
+  ])
+    for (const replayed of [true, false]) {
+      const submission = {};
+      answer = () => ({ ...OK, replayed });
+      await send({ submission });
+      assert.equal(submission.replayed, replayed);
+    }
+});
+
 // src/request/contribute.ts
 test('a contributed document: any length, and a login that ran out in between', async () => {
   const send = captcha_token =>

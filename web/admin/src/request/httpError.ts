@@ -28,6 +28,8 @@ declare module 'axios' {
      * out to have been carried out. '' for none.
      */
     alreadyDoneText?: string;
+    /** Set by writeGuard: called when the answer was given before. */
+    onReplayed?: () => void;
     /** Of a page that offers "再试一次" itself, see writeGuard. */
     submission?: Submission;
   }

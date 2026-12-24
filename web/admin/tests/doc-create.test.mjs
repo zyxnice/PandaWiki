@@ -109,7 +109,7 @@ const repeatable = (value, requests = 1) => ({
   hint: `没有收到服务器的回应，不确定“${value}”是否已经建成。可以再试一次，不会重复创建；也可以刷新列表看一下。`,
   requests,
 });
-// after another try: true whether that one created it or the first
+// when the backend says that it was created before
 const exists = name => `“${name}”已经建成，没有重复创建`;
 const refused = value => ({
   value,
@@ -262,7 +262,7 @@ test(
     const name = '换栏目再试的目录';
     assert.deepEqual(toldAway, [repeatable(name).hint]);
     assert.deepEqual(back, repeatable(name));
-    assert.deepEqual(recreated, [true, 1, null]);
+    assert.deepEqual(recreated, [true, 1, null, ['创建成功']]);
     assert.deepEqual(asking, [1, repeatable('刷新列表看的目录')]);
     assert.equal(loaded, null, 'the list that was asked for replaces the row');
     assert.equal(requests, 1);
@@ -283,8 +283,55 @@ test(
       requests: 3,
       keys: [true, true],
       retry: [null, null, '1'],
+      toldSecond: [exists(name)],
       told: [exists(name)],
       left: null,
     });
+  },
+);
+
+// Whether something was created is what the backend says, not whether this row
+// was sent before: the backend may take a new row for the one without an answer.
+test(
+  'row in the tree: the same name again after loading the list says what became of it',
+  { skip },
+  async () => {
+    const { anotherRow } = await run();
+    assert.deepEqual(anotherRow, [
+      [null, [exists('刷新后再建的目录')]],
+      [null, ['创建成功']],
+    ]);
+  },
+);
+
+// The list of a search does not have what does not match it: the row was
+// gone, and the document looked as if it had not been created.
+test(
+  'row in the tree: "刷新列表" in a search shows the whole list',
+  { skip },
+  async () => {
+    const r = await evaluateInChrome(chrome, [
+      "window.__BASENAME__ = 'http://backend'",
+      await bundlePage('doc-search-refresh.tsx'),
+      'window.docSearchRefresh',
+    ]);
+    const name = '没有回应的文件夹';
+    // nothing was published before: not "更新未发布"
+    assert.deepEqual(r.typing, {
+      search: '找到',
+      row: '',
+      label: '未发布',
+      built: false,
+    });
+    assert.deepEqual(r.unknown, { ...r.typing, row: name });
+    assert.equal(r.sent, 1);
+    // also in the closed folder above, and scrolled to
+    assert.deepEqual(r.refreshed, {
+      search: '',
+      row: null,
+      label: null,
+      built: true,
+    });
+    assert.deepEqual(r.asked, [''], 'the list is loaded once, unfiltered');
   },
 );

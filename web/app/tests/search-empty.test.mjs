@@ -1,7 +1,8 @@
 // Run with: node --test tests/search-empty.test.mjs
 // Every search of the front end says so when it has nothing to list: the
 // search dialog, the same in the widget, and the mobile catalog's filter. A
-// failed search is not called "no results".
+// failed search is not called "no results". The dialogs list documents that
+// match apart from those that are only similar.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,6 +11,29 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const appDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function load(file, require, React) {
+  const { outputText } = ts.transpileModule(
+    fs.readFileSync(path.join(appDir, file), 'utf8'),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2020,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
+      fileName: file,
+    },
+  );
+  const mod = { exports: {} };
+  new Function('module', 'exports', 'require', 'React', outputText)(
+    mod,
+    mod.exports,
+    require,
+    React,
+  );
+  return mod.exports;
+}
 
 // Runs one component without a DOM: hooks keep their state between calls of
 // render(), elements stay { type, props }, components of other modules are
@@ -42,28 +66,10 @@ function mount(file, modules, props = {}) {
     ({ react: { __esModule: true, default: React, ...hooks }, ...modules })[
       name
     ] ?? other();
-  const { outputText } = ts.transpileModule(
-    fs.readFileSync(path.join(appDir, file), 'utf8'),
-    {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2020,
-        jsx: ts.JsxEmit.React,
-        esModuleInterop: true,
-      },
-      fileName: file,
-    },
-  );
-  const mod = { exports: {} };
-  new Function('module', 'exports', 'require', 'React', outputText)(
-    mod,
-    mod.exports,
-    require,
-    React,
-  );
+  const component = load(file, require, React).default;
   const render = () => {
     at = 0;
-    return mod.exports.default(props);
+    return component(props);
   };
   const all = el =>
     Array.isArray(el)
@@ -108,6 +114,7 @@ for (const [file, request, call] of [
         '@/provider': { useStore: () => ({ kbDetail: {} }) },
         '@/hooks': { useBasePath: () => '' },
         '@/utils/getImagePath': { getImagePath: src => src },
+        '@/utils/searchResults': load('src/utils/searchResults.ts'),
         '@ctzhian/ui': { message: { error: () => {} } },
         '@cap.js/widget': {
           __esModule: true,
@@ -152,6 +159,44 @@ for (const [file, request, call] of [
       await search(async () => ({ node_result: null })),
       /搜索失败，请稍后重试/,
     );
+    solve = async () => ({ token: 't' });
+
+    // match: direct matches first and counted, then the similar documents
+    const listed = (...results) =>
+      search(async () => ({
+        node_result: results.map(([name, match]) => ({
+          node_id: name,
+          name,
+          match,
+        })),
+      }));
+    const similar = [1, 2, 3, 4, 5, 6, 7].map(i => [`像${i}。`, 'related']);
+    const both = await listed(
+      ['中一。', 'direct'],
+      similar[0],
+      ['中二。', 'direct'],
+      ...similar.slice(1),
+    );
+    assert.match(
+      both,
+      /找到 2 个直接匹配的结果.*中一。.*中二。.*可能相关.*像1。.*像7。/,
+    );
+    assert.doesNotMatch(both, /没有找到直接匹配|共找到|暂无相关结果/);
+    const direct = await listed(['中一。', 'direct']);
+    assert.match(direct, /找到 1 个直接匹配的结果.*中一。/);
+    assert.doesNotMatch(direct, /可能相关|没有找到直接匹配/);
+    // no direct match: says so, and lists five at most without a number
+    const related = await listed(...similar);
+    assert.match(
+      related,
+      /没有找到直接匹配，下面是可能相关的内容.*像1。.*像5。/,
+    );
+    assert.doesNotMatch(related, /像6|像7|共找到|\d 个|暂无相关结果/);
+    assert.equal(related.match(/可能相关/g).length, 1);
+    // a retrieval service that cannot tell: all as before
+    const plain = await listed(...similar.map(([name]) => [name]));
+    assert.match(plain, /共找到 7 个结果.*像1。.*像7。/);
+    assert.doesNotMatch(plain, /直接匹配|可能相关/);
   });
 }
 

@@ -96,6 +96,72 @@ test('saves of one document run in order, each on the version of the previous', 
   );
 });
 
+test('what the last save stored is not sent again; anything else is', async () => {
+  const be = fakeBackend();
+  const saver = m.createDraftSaver({ put: be.put, onConflict: () => {} });
+  saver.setVersion('n1', 'v0');
+  const save = fields => saver.save(target, fields);
+  const a = { name: 't', content: 'a' };
+  // a double click: the second one waits for the first
+  const [r1, r2] = await Promise.all([save(a), save(a)]);
+  assert.deepEqual(r1, { status: 'saved', version: 'v1', changed: true });
+  assert.deepEqual(r2, { status: 'saved', version: 'v1', changed: false });
+  assert.equal((await save({ name: 't' })).status, 'saved');
+  assert.equal(be.sent.length, 1);
+
+  // changed while the first one ran, then changed back
+  const b = { name: 't', content: 'b' };
+  await Promise.all([save(b), save(a), save(a)]);
+  assert.deepEqual(
+    be.sent.map(r => [r.content, r.base_version]),
+    [
+      ['a', 'v0'],
+      ['b', 'v1'],
+      ['a', 'v2'],
+    ],
+  );
+  // another title, with the same body
+  await save({ name: 't2', content: 'a' });
+  assert.equal(be.sent.length, 4);
+  // loaded again: what is stored is only known to the editor
+  saver.setVersion('n1', 'v4');
+  await save({ name: 't2', content: 'a' });
+  assert.equal(be.sent.length, 5);
+});
+
+test('after a save that failed, the content stored before is sent again', async () => {
+  for (const answer of [
+    () => Promise.reject({ status: 503 }),
+    () => Promise.reject({ status: 500 }),
+    // the version is missing: what it stored cannot be told
+    () => Promise.resolve({}),
+  ]) {
+    const be = fakeBackend();
+    let next;
+    const saver = m.createDraftSaver({
+      put: req => {
+        const put = next ?? be.put;
+        next = undefined;
+        return put(req);
+      },
+      onConflict: () => {},
+    });
+    saver.setVersion('n1', 'v0');
+    await saver.save(target, { name: 't', content: 'a' });
+    // it may have been written all the same
+    next = answer;
+    await saver.save(target, { name: 't', content: 'b' });
+    await saver.save(target, { name: 't', content: 'a' });
+    assert.deepEqual(
+      be.sent.map(r => r.content),
+      ['a', 'a'],
+    );
+    // the same after an answer
+    await saver.save(target, { name: 't', content: 'a' });
+    assert.equal(be.sent.length, 2);
+  }
+});
+
 test('a save on an old version is refused, kept, and later saves are held', async () => {
   const be = fakeBackend('v7'); // someone else saved v7
   const seen = [];
@@ -406,4 +472,73 @@ test('a timed-out overwrite written later is recognised too', async () => {
   assert.equal(conflicts.length, 1);
   assert.equal(saver.conflictOf('n1'), undefined);
   assert.equal(be.draft.content, 'mine2');
+});
+
+// versions of drafts the editor has not seen ---------------------------------
+
+test('the title typed and changed back does not take over what someone else wrote', async () => {
+  const { be, saver, conflicts } = lateSetup();
+  be.other({ content: 'theirs' });
+  // nothing to write, so not refused: the answer has the version of "theirs"
+  const r1 = await saver.save(htmlTarget, { name: 't' });
+  assert.equal(r1.status, 'saved');
+  assert.equal(saver.getVersion('n1'), 'v0', 'still the one that was opened');
+  // the same again is no reason to take it either
+  await saver.save(htmlTarget, { name: 't' });
+  const r2 = await saver.save(htmlTarget, { name: 't', content: 'mine' });
+  assert.equal(r2.status, 'conflict');
+  assert.equal(conflicts.length, 1);
+  assert.equal(be.draft.content, 'theirs');
+});
+
+test('the title typed and changed back is no conflict when nobody else wrote', async () => {
+  const { be, saver } = lateSetup();
+  await saver.save(htmlTarget, { name: 't' });
+  await saver.save(htmlTarget, { name: 't', content: 'mine' });
+  await saver.save(htmlTarget, { name: 't2' });
+  await saver.save(htmlTarget, { name: 't' });
+  const r = await saver.save(htmlTarget, { name: 't', content: 'mine 2' });
+  assert.equal(r.status, 'saved');
+  // the title alone was written, but the answer never came; then it is typed
+  // once more
+  be.mode = 'late';
+  await saver.save(htmlTarget, { name: 't3' });
+  be.mode = 'ok';
+  await saver.save(htmlTarget, { name: 't3' });
+  await saver.save(htmlTarget, { name: 't3', content: 'mine 3' });
+  // someone else wrote exactly the same title and body
+  be.other({ content: 'same' });
+  await saver.save(htmlTarget, { name: 't3', content: 'same' });
+  assert.equal(
+    (await saver.save(htmlTarget, { name: 't3', content: 'more' })).status,
+    'saved',
+  );
+  assert.equal(be.draft.content, 'more');
+});
+
+test('whether the stored draft is still the one of the editor', async () => {
+  const { be, saver, conflicts } = lateSetup();
+  const check = () => saver.check(htmlTarget);
+  assert.equal(await check(), 'current');
+  // after the saves before it
+  const saving = saver.save(htmlTarget, { name: 't', content: 'mine' });
+  assert.equal(await check(), 'current');
+  await saving;
+  be.other({ content: 'theirs' });
+  assert.equal(await check(), 'changed');
+  // only looked: the version is not taken, nothing is sent
+  assert.equal(await check(), 'changed');
+  assert.equal(saver.getVersion('n1'), 'v1');
+  assert.equal(be.sent.length, 1);
+  assert.equal(conflicts.length, 0);
+  // it cannot be told
+  be.readFails = true;
+  assert.equal(await check(), 'unavailable');
+  // an older backend has no versions
+  be.readFails = false;
+  saver.setVersion('n1', undefined);
+  assert.equal(await check(), 'current');
+  saver.setVersion('n1', 'v1');
+  saver.halt();
+  assert.equal(await check(), 'unauthorized');
 });

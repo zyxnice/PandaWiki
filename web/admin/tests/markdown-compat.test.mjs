@@ -4,7 +4,8 @@
 // with formatting) open, show, export to Markdown and read back exactly as
 // on origin/main (tests/markdown-compat/main.json), except the samples in
 // tests/markdown-compat/changes.mjs, each with the reason, which must give
-// what tests/markdown-compat/changed.json records. Re-record with
+// what tests/markdown-compat/changed.json records. Reading them takes no
+// longer the more editors were opened on the page. Re-record with
 // tests/markdown-compat/record.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,8 +23,7 @@ const read = name =>
 const skip = !chrome && !process.env.CI && 'no Chrome or Chromium installed';
 // a page of the site: relative addresses resolve as there
 const options = { path: '/doc/editor/1' };
-// most of the time is spent waiting for each document to settle, and every
-// editor opened in a page makes the next ones slower: several pages
+// most of the time is spent waiting for each document to settle: several pages
 const PARTS = 4;
 
 test(
@@ -37,7 +37,14 @@ test(
       Array.from({ length: PARTS }, (_, part) =>
         evaluateInChrome(
           chrome,
-          [page, `window.markdownCompat(${part}, ${PARTS})`],
+          [
+            page,
+            `(async () => {
+              const first = await window.timeNow();
+              const samples = await window.markdownCompat(${part}, ${PARTS});
+              return { ...samples, first, last: await window.timeNow() };
+            })()`,
+          ],
           options,
         ),
       ),
@@ -91,6 +98,14 @@ test(
       assert.equal(plain(got.reopened), plain(got.doc), `md/${name}: reopened`);
       assert.equal(got.reopenedMarkdown, got.markdown, `md/${name}: exported`);
     }
+
+    // the hundreds of editors opened above do not slow down the next one: they
+    // did (up to 100 times) while all shared one marked, which kept their syntax
+    for (const { first, last } of parts)
+      assert.ok(
+        last < 5 * Math.max(first, 1),
+        `${first} ms in the first editors, ${last} ms in the last`,
+      );
   },
 );
 

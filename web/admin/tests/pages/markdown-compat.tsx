@@ -15,6 +15,8 @@ type Json = {
 type Win = typeof window & {
   markdownCompat: (part?: number, parts?: number) => Promise<unknown>;
   readTime: (markdown: string) => Promise<number>;
+  /** how long (ms) editors opened now take for the same document */
+  timeNow: () => Promise<number>;
 };
 
 const uncaught: string[] = [];
@@ -739,4 +741,12 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   const ms = performance.now() - from;
   unmount();
   return ms;
+};
+// the same document in five new editors, the shortest time
+(window as Win).timeNow = async () => {
+  const markdown = '1. a\n' + '\t\t\t```\n'.repeat(10000);
+  const times: number[] = [];
+  for (let i = 0; i < 5; i += 1)
+    times.push(await (window as Win).readTime(markdown));
+  return Math.min(...times);
 };

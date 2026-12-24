@@ -14,7 +14,7 @@ patchedDependencies:
     hash: f6680809c4b9a6ae70dc143f831f09b60c7d651c5f67b2618260c178edf190e8
     path: patches/@tiptap__extension-list@3.14.0.patch
   '@tiptap/markdown@3.14.0':
-    hash: 54766e9973b06942354e5f9b72679cc86efc015616e0247a28b8d0a51750898b
+    hash: 7e07c823c3785819cda0e2d84a1689232f25d738c074a96e6dd2d65d325f382e
     path: patches/@tiptap__markdown@3.14.0.patch
 
 importers:
@@ -6247,7 +6247,7 @@ snapshots:
       '@tiptap/extension-youtube': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))
       '@tiptap/extensions': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
       '@tiptap/html': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(happy-dom@20.0.10)
-      '@tiptap/markdown': 3.14.0(patch_hash=54766e9973b06942354e5f9b72679cc86efc015616e0247a28b8d0a51750898b)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
+      '@tiptap/markdown': 3.14.0(patch_hash=7e07c823c3785819cda0e2d84a1689232f25d738c074a96e6dd2d65d325f382e)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
       '@tiptap/pm': 3.14.0
       '@tiptap/react': 3.14.0(@floating-ui/dom@1.7.4)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@tiptap/starter-kit': 3.14.0
@@ -7618,7 +7618,7 @@ snapshots:
       '@tiptap/pm': 3.14.0
       happy-dom: 20.0.10
 
-  '@tiptap/markdown@3.14.0(patch_hash=54766e9973b06942354e5f9b72679cc86efc015616e0247a28b8d0a51750898b)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)':
+  '@tiptap/markdown@3.14.0(patch_hash=7e07c823c3785819cda0e2d84a1689232f25d738c074a96e6dd2d65d325f382e)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)':
     dependencies:
       '@tiptap/core': 3.14.0(@tiptap/pm@3.14.0)
       '@tiptap/pm': 3.14.0

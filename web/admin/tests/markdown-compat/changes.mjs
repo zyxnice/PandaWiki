@@ -53,6 +53,16 @@ const FOUR_TASKS =
   'main 把“1. ”下面缩进 4 格的任务从第二项起放进第一项里；现在是同一级的几项，更深一层的仍在里面';
 const FOUR_SPACES =
   'main 对“1. ”下面缩进 4 格的内容只去掉 2 格，剩下的留在文字里，提示块显示成 :::alert 原文；现在全部去掉';
+const TASK_TABS =
+  'main 从任务下面用制表符缩进的行开头多删一个字，圆点变成文字，代码块断开或少一格缩进，嵌套的层级被拍平；现在按列数去缩进，和 CommonMark 一致';
+const NUMBERS_BY_MARKED =
+  'main 把圆点下面缩进 4 格的编号列表里的链接、图片、粗体显示成 Markdown 原文；现在照常显示';
+const ALERT_CODE_COLONS =
+  'main 把提示块的代码里单独一行的 ::: 当成提示块的结束，代码丢失，后面多出 :::；现在仍是代码';
+const FOUR_BLOCK =
+  'main 把圆点、任务下面用 4 格或制表符缩进的提示块、公式显示成 ::: 和 $$ 原文；现在按块显示';
+const EIGHT_CODE =
+  'main 把文字下面空一行、再多缩进 4 格的代码第一行当成文字或标题，后面几行才是代码；现在和 CommonMark 一样整段是代码';
 // the Markdown documents, and the preview that shows them one after another
 const both = (names, reason) =>
   Object.fromEntries(
@@ -283,6 +293,45 @@ export const CHANGED = {
   ...both(
     ['ordered-below-bullet-numbers'],
     'main 不显示圆点下面、后面还有编号行的编号列表（整段丢失）；现在照常显示',
+  ),
+  ...both(
+    [
+      'task-tab-bullet-fence',
+      'task-tab-bullet-fence-spaces',
+      'task-tab-code',
+      'task-tab-code-tabs',
+      'task-tab-levels',
+    ],
+    TASK_TABS,
+  ),
+  ...both(
+    [
+      'list-four-bullet-numbers',
+      'list-four-bullet-numbers-last',
+      'list-tab-bullet-numbers',
+    ],
+    LIST_FIRST,
+  ),
+  ...both(['bullet-four-numbers'], NUMBERS_BY_MARKED),
+  ...both(
+    [
+      'alert-fence-colons',
+      'alert-fence-colons-more',
+      'list-alert-fence-colons',
+    ],
+    ALERT_CODE_COLONS,
+  ),
+  ...both(['list-eight-code'], EIGHT_CODE),
+  ...both(['list-eight-bullets'], FOUR_SPACES),
+  ...both(
+    [
+      'bullet-four-alert-first',
+      'bullet-four-alert',
+      'bullet-tab-alert',
+      'task-four-alert',
+      'bullet-four-math',
+    ],
+    FOUR_BLOCK,
   ),
   'md/list-rule-bullet':
     'main 导出成 “- ---”，读回时第一项变成列表外面的一条分隔线；现在写成 “- ***”，读回相同',

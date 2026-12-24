@@ -1,18 +1,119 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index f1d1de07875ac295b5ac7cca501d98c88d27fda9..0badd27cfcb3f8500f1158a08583edb91a5b7e90 100644
+index f1d1de07875ac295b5ac7cca501d98c88d27fda9..fdfbfbcbe51e98c713fbdee31f9585edd9ae099f 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -93,6 +93,9 @@ function assumeContentType(content, contentType) {
+@@ -93,6 +93,110 @@ function assumeContentType(content, contentType) {
    return contentType;
  }
  
 +// PandaWiki patch: a text ending with a backslash, which would escape the Markdown written after it
 +var endsWithBackslash = (text) => /(?:^|[^\\])(?:\\\\)*\\$/.test(text);
 +
++// PandaWiki patch: @tiptap/core counts the line after the closing ":::" as part of the block, so a
++// text right below an alert disappeared; it is read on its own
++var withoutNextLine = (raw) => raw.replace(/^(:::[^]*\n:::[^\S\n]*\n)(?!:::(?:\s|$))[^\n]+$/, "$1");
++// PandaWiki patch: a ":::" line in a code block does not end the ::: block around it. In
++// @tiptap/core it does, which left the end of the code as the start of another one down to the
++// end of the document. hideInCode marks these lines (with a NUL, which no document has) in the
++// ::: block src starts with. Not in code with another opening: either it has an end for it as
++// well, or the code of the first block has no end and this is the start of the next block
++var FENCE_REGEX = /^\s*(?:(?:[-+*]|\d+[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})/;
++var fenceEnd = (sign) => new RegExp(`^\\s*${sign}${sign[0]}*\\s*$`);
++var showInCode = (text) => text.replace(/^\0::/gm, ":::");
++function hideInCode(src) {
++  const lines = [];
++  let code = null;
++  let level = 0;
++  let at = 0;
++  do {
++    const end = src.indexOf("\n", at) + 1 || src.length;
++    const line = src.slice(at, end);
++    const sign = !code && line.match(FENCE_REGEX);
++    if (sign) {
++      code = { from: lines.length, end: fenceEnd(sign[1]), hasOpening: false };
++    } else if (code && code.end.test(line)) {
++      for (let i = code.from; i < lines.length && !code.hasOpening; i += 1) {
++        lines[i] = lines[i].replace(/^:::/, "\0::");
++      }
++      code = null;
++    } else if (/^:::/.test(line)) {
++      const isOpening = /^:::[\w-]/.test(line);
++      if (code) {
++        code.hasOpening = code.hasOpening || isOpening;
++      } else {
++        level += isOpening ? 1 : -1;
++      }
++    }
++    lines.push(line);
++    at = end;
++  } while (at < src.length && (code || level > 0));
++  return lines.join("") + src.slice(at);
++}
++// PandaWiki patch: reads the ::: block src starts with, see above
++function readAlert(src, read) {
++  const result = read(src);
++  if (!result) {
++    return result;
++  }
++  const raw = withoutNextLine(result.raw);
++  if (/```|~~~/.test(raw)) {
++    const hidden = hideInCode(src);
++    const whole = hidden !== src && read(hidden);
++    if (whole) {
++      return { ...whole, raw: showInCode(withoutNextLine(whole.raw)) };
++    }
++    // no other end: that of the code, right below the ":::", stays part of the block, as before
++    let end = null;
++    raw.split("\n").slice(1, -2).forEach((line) => {
++      const sign = !end && line.match(FENCE_REGEX);
++      end = sign ? fenceEnd(sign[1]) : end && end.test(line) ? null : end;
++    });
++    if (end && end.test(result.raw.slice(raw.length)) && raw !== result.raw) {
++      return result;
++    }
++  }
++  return { ...result, raw };
++}
++// PandaWiki patch: reads a ::: or $$ block as `read` does, and also one with its lines indented by
++// up to 3 spaces (4 spaces or a tab below "- text"), or those after the first ("- :::alert")
++function readBlock(src, read) {
++  const [, indent, sign] = src.match(/^( {0,3})(:::|\$\$)/);
++  if (sign === ":::" && !/\n {0,6}:::(?![\w-])/.test(src)) {
++    return void 0;
++  }
++  const readPlain = sign === ":::" ? (text) => readAlert(text, read) : read;
++  const result = indent ? void 0 : readPlain(src);
++  if (result) {
++    return result;
++  }
++  const lines = src.split("\n");
++  const next = lines.slice(1).find((line) => line.trim() !== "") || "";
++  const own = indent.length;
++  for (const width of /* @__PURE__ */ new Set([own, Math.min(next.search(/[^ ]|$/), own + 3)])) {
++    const cut = lines.map((line, i) => Math.min(line.search(/[^ ]|$/), i === 0 ? own : width));
++    const found = width > 0 && readPlain(lines.map((line, i) => line.slice(cut[i])).join("\n"));
++    // an alert needs content: without any it stays text
++    if (found && (sign !== ":::" || found.tokens && found.tokens.length > 0)) {
++      // as many characters of src
++      const raw = found.raw.split("\n");
++      const last = raw.pop();
++      if (!indent && lines.slice(1, raw.length + (last ? 1 : 0)).some((line, i) => line.trim() !== "" && cut[i + 1] < width)) {
++        // a line not indented as the others does not belong to the item the block is in
++        return void 0;
++      }
++      return {
++        ...found,
++        raw: raw.map((_, i) => `${lines[i]}\n`).join("") + (last && lines[raw.length].slice(0, cut[raw.length] + last.length))
++      };
++    }
++  }
++  return void 0;
++}
++
  // src/MarkdownManager.ts
  var MarkdownManager = class {
    /**
-@@ -198,6 +201,23 @@ var MarkdownManager = class {
+@@ -198,6 +302,24 @@ var MarkdownManager = class {
        inlineTokens: tokenizeInline,
        blockTokens: tokenizeBlock
      };
@@ -23,7 +124,8 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..0badd27cfcb3f8500f1158a08583edb9
 +    // block sits in a list item.
 +    const runningLexerHelper = (lexer) => ({
 +      inlineTokens: (src) => lexer.inlineTokens(src),
-+      blockTokens: (src) => {
++      blockTokens: (hidden) => {
++        const src = showInCode(hidden);
 +        const wasTopLevel = lexer.state.top;
 +        lexer.state.top = true;
 +        try {
@@ -36,31 +138,39 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..0badd27cfcb3f8500f1158a08583edb9
      let startCb;
      if (!start) {
        startCb = (src) => {
-@@ -215,13 +235,20 @@ var MarkdownManager = class {
+@@ -211,12 +333,28 @@ var MarkdownManager = class {
+     } else {
+       startCb = typeof start === "function" ? start : (src) => src.indexOf(start);
+     }
++    // PandaWiki patch: the ::: or $$ block this reads may be indented (see readBlock); a paragraph
++    // above it ends there
++    const opening = level !== "block" || typeof start !== "function" ? "" : [`:::${name}`, "$$"].find((sign) => start(`${sign}\n`) === 0) || "";
++    const isOpening = new RegExp(`^ {0,3}${this.escapeRegex(opening)}${opening === "$$" ? "[^\\S\\n]*\\n" : "(?![\\w-])"}`);
++    const isIndentedBelow = new RegExp(`\\n {1,3}${this.escapeRegex(opening)}${opening === "$$" ? "[^\\S\\n]*\\n" : "(?![\\w-])"}`);
+     const markedExtension = {
        name,
        level,
-       start: startCb,
+-      start: startCb,
 -      tokenizer: (src, tokens) => {
 -        const result = tokenize(src, tokens, helper);
++      start: opening ? (src) => {
++        // src is the block without its first character: a line does not start there
++        const first = startCb(src);
++        const index = first === 0 && opening !== "$$" ? startCb(src.slice(1)) + 1 || -1 : first;
++        const below = src.search(isIndentedBelow);
++        return below === -1 || index !== -1 && index <= below ? index : below + 1;
++      } : startCb,
 +      // PandaWiki patch: tokenize with the lexer marked is running (`this.lexer`), as upstream
 +      // @tiptap/markdown 3.35 does, not this manager's own one. Nested block tokens queue their
 +      // inline content on the running lexer; with the other lexer, two paragraphs merging in a
 +      // list item (e.g. "1. $$" followed by more lines) made marked throw.
 +      tokenizer(src, tokens) {
-+        const result = tokenize(src, tokens, this && this.lexer ? runningLexerHelper(this.lexer) : helper);
++        const read = (text) => tokenize(text, tokens, this && this.lexer ? runningLexerHelper(this.lexer) : helper);
++        const result = opening && isOpening.test(src) ? readBlock(src, read) : read(src);
          if (result && result.type) {
-+          // PandaWiki patch: @tiptap/core counts the line after the closing ":::" as part of the
-+          // block, so a text right below an alert disappeared; it is read on its own
-+          const raw = (result.raw || "").replace(/^(:::[^]*\n:::[^\S\n]*\n)(?!:::(?:\s|$))[^\n]+$/, "$1");
            return {
              ...result,
-             type: result.type || name,
--            raw: result.raw || "",
-+            raw,
-             tokens: result.tokens || []
-           };
-         }
-@@ -351,6 +378,7 @@ var MarkdownManager = class {
+@@ -351,6 +489,7 @@ var MarkdownManager = class {
          const firstLineMatch = lines[0].match(/^\s*[-+*]\s+\[([ xX])\]\s+(.*)$/);
          const mainContent = firstLineMatch ? firstLineMatch[2] : "";
          let nestedTokens = [];
@@ -68,7 +178,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..0badd27cfcb3f8500f1158a08583edb9
          if (lines.length > 1) {
            const nestedRaw = lines.slice(1).join("\n");
            if (nestedRaw.trim()) {
-@@ -365,7 +393,13 @@ var MarkdownManager = class {
+@@ -365,7 +504,13 @@ var MarkdownManager = class {
                  return line.slice(minIndent);
                });
                const nestedContent = trimmedLines.join("\n").trim();
@@ -83,7 +193,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..0badd27cfcb3f8500f1158a08583edb9
                  nestedTokens = this.markedInstance.lexer(`${nestedContent}
  `);
                }
-@@ -380,6 +414,7 @@ var MarkdownManager = class {
+@@ -380,6 +525,7 @@ var MarkdownManager = class {
            checked: checked != null ? checked : false,
            text: mainContent,
            tokens: this.lexer.inlineTokens(mainContent),
@@ -91,7 +201,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..0badd27cfcb3f8500f1158a08583edb9
            nestedTokens
          };
        }
-@@ -678,7 +713,15 @@ var MarkdownManager = class {
+@@ -678,7 +824,15 @@ var MarkdownManager = class {
          if (!Array.isArray(nodes) && nodes.content) {
            return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
          }
@@ -108,7 +218,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..0badd27cfcb3f8500f1158a08583edb9
        },
        indent: (content) => {
          return this.indentString + content;
-@@ -714,6 +757,22 @@ var MarkdownManager = class {
+@@ -714,6 +868,22 @@ var MarkdownManager = class {
    renderNodesWithMarkBoundaries(nodes, parentNode, separator = "", level = 0) {
      const result = [];
      const activeMarks = /* @__PURE__ */ new Map();
@@ -131,7 +241,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..0badd27cfcb3f8500f1158a08583edb9
      nodes.forEach((node, i) => {
        const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
        if (!node.type) {
-@@ -721,6 +780,11 @@ var MarkdownManager = class {
+@@ -721,6 +891,11 @@ var MarkdownManager = class {
        }
        if (node.type === "text") {
          let textContent = node.text || "";
@@ -143,7 +253,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..0badd27cfcb3f8500f1158a08583edb9
          const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
          const marksToClose = findMarksToClose(activeMarks, currentMarks);
          const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
-@@ -766,18 +830,22 @@ var MarkdownManager = class {
+@@ -766,18 +941,22 @@ var MarkdownManager = class {
            const mark = activeMarks.get(markType);
            const closeMarkdown = this.getMarkClosing(markType, mark);
            if (closeMarkdown) {
@@ -169,20 +279,121 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..0badd27cfcb3f8500f1158a08583edb9
      });
      return result.join(separator);
 diff --git a/dist/index.js b/dist/index.js
-index 9e6f25f86ade5ddbd7462084e97390ac0e110797..8e177a762bce7a79b011514916ce9d033c315e64 100644
+index 9e6f25f86ade5ddbd7462084e97390ac0e110797..ac17e916679adfb0d715c614edd8af792fc99b17 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -93,6 +93,9 @@ function assumeContentType(content, contentType) {
+@@ -93,6 +93,110 @@ function assumeContentType(content, contentType) {
    return contentType;
  }
  
 +// PandaWiki patch: a text ending with a backslash, which would escape the Markdown written after it
 +var endsWithBackslash = (text) => /(?:^|[^\\])(?:\\\\)*\\$/.test(text);
 +
++// PandaWiki patch: @tiptap/core counts the line after the closing ":::" as part of the block, so a
++// text right below an alert disappeared; it is read on its own
++var withoutNextLine = (raw) => raw.replace(/^(:::[^]*\n:::[^\S\n]*\n)(?!:::(?:\s|$))[^\n]+$/, "$1");
++// PandaWiki patch: a ":::" line in a code block does not end the ::: block around it. In
++// @tiptap/core it does, which left the end of the code as the start of another one down to the
++// end of the document. hideInCode marks these lines (with a NUL, which no document has) in the
++// ::: block src starts with. Not in code with another opening: either it has an end for it as
++// well, or the code of the first block has no end and this is the start of the next block
++var FENCE_REGEX = /^\s*(?:(?:[-+*]|\d+[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})/;
++var fenceEnd = (sign) => new RegExp(`^\\s*${sign}${sign[0]}*\\s*$`);
++var showInCode = (text) => text.replace(/^\0::/gm, ":::");
++function hideInCode(src) {
++  const lines = [];
++  let code = null;
++  let level = 0;
++  let at = 0;
++  do {
++    const end = src.indexOf("\n", at) + 1 || src.length;
++    const line = src.slice(at, end);
++    const sign = !code && line.match(FENCE_REGEX);
++    if (sign) {
++      code = { from: lines.length, end: fenceEnd(sign[1]), hasOpening: false };
++    } else if (code && code.end.test(line)) {
++      for (let i = code.from; i < lines.length && !code.hasOpening; i += 1) {
++        lines[i] = lines[i].replace(/^:::/, "\0::");
++      }
++      code = null;
++    } else if (/^:::/.test(line)) {
++      const isOpening = /^:::[\w-]/.test(line);
++      if (code) {
++        code.hasOpening = code.hasOpening || isOpening;
++      } else {
++        level += isOpening ? 1 : -1;
++      }
++    }
++    lines.push(line);
++    at = end;
++  } while (at < src.length && (code || level > 0));
++  return lines.join("") + src.slice(at);
++}
++// PandaWiki patch: reads the ::: block src starts with, see above
++function readAlert(src, read) {
++  const result = read(src);
++  if (!result) {
++    return result;
++  }
++  const raw = withoutNextLine(result.raw);
++  if (/```|~~~/.test(raw)) {
++    const hidden = hideInCode(src);
++    const whole = hidden !== src && read(hidden);
++    if (whole) {
++      return { ...whole, raw: showInCode(withoutNextLine(whole.raw)) };
++    }
++    // no other end: that of the code, right below the ":::", stays part of the block, as before
++    let end = null;
++    raw.split("\n").slice(1, -2).forEach((line) => {
++      const sign = !end && line.match(FENCE_REGEX);
++      end = sign ? fenceEnd(sign[1]) : end && end.test(line) ? null : end;
++    });
++    if (end && end.test(result.raw.slice(raw.length)) && raw !== result.raw) {
++      return result;
++    }
++  }
++  return { ...result, raw };
++}
++// PandaWiki patch: reads a ::: or $$ block as `read` does, and also one with its lines indented by
++// up to 3 spaces (4 spaces or a tab below "- text"), or those after the first ("- :::alert")
++function readBlock(src, read) {
++  const [, indent, sign] = src.match(/^( {0,3})(:::|\$\$)/);
++  if (sign === ":::" && !/\n {0,6}:::(?![\w-])/.test(src)) {
++    return void 0;
++  }
++  const readPlain = sign === ":::" ? (text) => readAlert(text, read) : read;
++  const result = indent ? void 0 : readPlain(src);
++  if (result) {
++    return result;
++  }
++  const lines = src.split("\n");
++  const next = lines.slice(1).find((line) => line.trim() !== "") || "";
++  const own = indent.length;
++  for (const width of /* @__PURE__ */ new Set([own, Math.min(next.search(/[^ ]|$/), own + 3)])) {
++    const cut = lines.map((line, i) => Math.min(line.search(/[^ ]|$/), i === 0 ? own : width));
++    const found = width > 0 && readPlain(lines.map((line, i) => line.slice(cut[i])).join("\n"));
++    // an alert needs content: without any it stays text
++    if (found && (sign !== ":::" || found.tokens && found.tokens.length > 0)) {
++      // as many characters of src
++      const raw = found.raw.split("\n");
++      const last = raw.pop();
++      if (!indent && lines.slice(1, raw.length + (last ? 1 : 0)).some((line, i) => line.trim() !== "" && cut[i + 1] < width)) {
++        // a line not indented as the others does not belong to the item the block is in
++        return void 0;
++      }
++      return {
++        ...found,
++        raw: raw.map((_, i) => `${lines[i]}\n`).join("") + (last && lines[raw.length].slice(0, cut[raw.length] + last.length))
++      };
++    }
++  }
++  return void 0;
++}
++
  // src/MarkdownManager.ts
  var MarkdownManager = class {
    /**
-@@ -198,6 +201,23 @@ var MarkdownManager = class {
+@@ -198,6 +302,24 @@ var MarkdownManager = class {
        inlineTokens: tokenizeInline,
        blockTokens: tokenizeBlock
      };
@@ -193,7 +404,8 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..8e177a762bce7a79b011514916ce9d03
 +    // block sits in a list item.
 +    const runningLexerHelper = (lexer) => ({
 +      inlineTokens: (src) => lexer.inlineTokens(src),
-+      blockTokens: (src) => {
++      blockTokens: (hidden) => {
++        const src = showInCode(hidden);
 +        const wasTopLevel = lexer.state.top;
 +        lexer.state.top = true;
 +        try {
@@ -206,31 +418,39 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..8e177a762bce7a79b011514916ce9d03
      let startCb;
      if (!start) {
        startCb = (src) => {
-@@ -215,13 +235,20 @@ var MarkdownManager = class {
+@@ -211,12 +333,28 @@ var MarkdownManager = class {
+     } else {
+       startCb = typeof start === "function" ? start : (src) => src.indexOf(start);
+     }
++    // PandaWiki patch: the ::: or $$ block this reads may be indented (see readBlock); a paragraph
++    // above it ends there
++    const opening = level !== "block" || typeof start !== "function" ? "" : [`:::${name}`, "$$"].find((sign) => start(`${sign}\n`) === 0) || "";
++    const isOpening = new RegExp(`^ {0,3}${this.escapeRegex(opening)}${opening === "$$" ? "[^\\S\\n]*\\n" : "(?![\\w-])"}`);
++    const isIndentedBelow = new RegExp(`\\n {1,3}${this.escapeRegex(opening)}${opening === "$$" ? "[^\\S\\n]*\\n" : "(?![\\w-])"}`);
+     const markedExtension = {
        name,
        level,
-       start: startCb,
+-      start: startCb,
 -      tokenizer: (src, tokens) => {
 -        const result = tokenize(src, tokens, helper);
++      start: opening ? (src) => {
++        // src is the block without its first character: a line does not start there
++        const first = startCb(src);
++        const index = first === 0 && opening !== "$$" ? startCb(src.slice(1)) + 1 || -1 : first;
++        const below = src.search(isIndentedBelow);
++        return below === -1 || index !== -1 && index <= below ? index : below + 1;
++      } : startCb,
 +      // PandaWiki patch: tokenize with the lexer marked is running (`this.lexer`), as upstream
 +      // @tiptap/markdown 3.35 does, not this manager's own one. Nested block tokens queue their
 +      // inline content on the running lexer; with the other lexer, two paragraphs merging in a
 +      // list item (e.g. "1. $$" followed by more lines) made marked throw.
 +      tokenizer(src, tokens) {
-+        const result = tokenize(src, tokens, this && this.lexer ? runningLexerHelper(this.lexer) : helper);
++        const read = (text) => tokenize(text, tokens, this && this.lexer ? runningLexerHelper(this.lexer) : helper);
++        const result = opening && isOpening.test(src) ? readBlock(src, read) : read(src);
          if (result && result.type) {
-+          // PandaWiki patch: @tiptap/core counts the line after the closing ":::" as part of the
-+          // block, so a text right below an alert disappeared; it is read on its own
-+          const raw = (result.raw || "").replace(/^(:::[^]*\n:::[^\S\n]*\n)(?!:::(?:\s|$))[^\n]+$/, "$1");
            return {
              ...result,
-             type: result.type || name,
--            raw: result.raw || "",
-+            raw,
-             tokens: result.tokens || []
-           };
-         }
-@@ -351,6 +378,7 @@ var MarkdownManager = class {
+@@ -351,6 +489,7 @@ var MarkdownManager = class {
          const firstLineMatch = lines[0].match(/^\s*[-+*]\s+\[([ xX])\]\s+(.*)$/);
          const mainContent = firstLineMatch ? firstLineMatch[2] : "";
          let nestedTokens = [];
@@ -238,7 +458,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..8e177a762bce7a79b011514916ce9d03
          if (lines.length > 1) {
            const nestedRaw = lines.slice(1).join("\n");
            if (nestedRaw.trim()) {
-@@ -365,7 +393,13 @@ var MarkdownManager = class {
+@@ -365,7 +504,13 @@ var MarkdownManager = class {
                  return line.slice(minIndent);
                });
                const nestedContent = trimmedLines.join("\n").trim();
@@ -253,7 +473,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..8e177a762bce7a79b011514916ce9d03
                  nestedTokens = this.markedInstance.lexer(`${nestedContent}
  `);
                }
-@@ -380,6 +414,7 @@ var MarkdownManager = class {
+@@ -380,6 +525,7 @@ var MarkdownManager = class {
            checked: checked != null ? checked : false,
            text: mainContent,
            tokens: this.lexer.inlineTokens(mainContent),
@@ -261,7 +481,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..8e177a762bce7a79b011514916ce9d03
            nestedTokens
          };
        }
-@@ -678,7 +713,15 @@ var MarkdownManager = class {
+@@ -678,7 +824,15 @@ var MarkdownManager = class {
          if (!Array.isArray(nodes) && nodes.content) {
            return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
          }
@@ -278,7 +498,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..8e177a762bce7a79b011514916ce9d03
        },
        indent: (content) => {
          return this.indentString + content;
-@@ -714,6 +757,22 @@ var MarkdownManager = class {
+@@ -714,6 +868,22 @@ var MarkdownManager = class {
    renderNodesWithMarkBoundaries(nodes, parentNode, separator = "", level = 0) {
      const result = [];
      const activeMarks = /* @__PURE__ */ new Map();
@@ -301,7 +521,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..8e177a762bce7a79b011514916ce9d03
      nodes.forEach((node, i) => {
        const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
        if (!node.type) {
-@@ -721,6 +780,11 @@ var MarkdownManager = class {
+@@ -721,6 +891,11 @@ var MarkdownManager = class {
        }
        if (node.type === "text") {
          let textContent = node.text || "";
@@ -313,7 +533,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..8e177a762bce7a79b011514916ce9d03
          const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
          const marksToClose = findMarksToClose(activeMarks, currentMarks);
          const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
-@@ -766,18 +830,22 @@ var MarkdownManager = class {
+@@ -766,18 +941,22 @@ var MarkdownManager = class {
            const mark = activeMarks.get(markType);
            const closeMarkdown = this.getMarkClosing(markType, mark);
            if (closeMarkdown) {

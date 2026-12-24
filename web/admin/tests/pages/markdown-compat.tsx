@@ -347,6 +347,56 @@ export const MD_SAMPLES: Record<string, string> = {
     '1. 步骤\n   - 一\n   :::alert {variant="info"}\n\n   提示\n\n   :::\n2. - 一\n   :::alert {variant="info"}\n   - 甲\n   :::\n',
   'list-alert-in-task-alert':
     '1. 步骤\n   :::alert {variant="info"}\n   - [ ] 甲\n     :::alert {variant="error"}\n     乙\n     :::\n   :::\n2. 完成\n',
+  // tasks with content indented by tabs: lists, code, tabs in the code
+  'task-tab-bullet-fence':
+    '- [ ] 部署\n\t- 安装\n\t- ```bash\n\t\tnpm i\n\t\t```\n\t- 重启\n- [ ] 完成\n\n## 后文\n\n> 引用\n',
+  'task-tab-bullet-fence-spaces':
+    '- [ ] 部署\n\t- 安装\n\t- ```bash\n\t  npm i\n\t  ```\n\t- 重启\n- [ ] 完成\n\n## 后文\n',
+  'task-tab-code':
+    '- [ ] 脚本\n\t```py\n\tdef f():\n\t    return 1\n\t```\n- [ ] ```yaml\n\ta:\n\t  b: 1\n\t```\n- [x] 完成\n',
+  'task-tab-code-tabs':
+    '- [ ] 脚本\n\t```make\n\tall:\n\t\techo 1\n\t```\n- [ ] 脚本\n  ```make\n  all:\n  \techo 1\n  ```\n',
+  'task-tab-levels':
+    '- [ ] 一\n\t- 甲\n\t\t- 乙\n\t\t\t1. 丙\n\t\t- 丁\n\t- [ ] 戊\n\t\t- [x] 己\n\t后文\n- [ ] 二\n',
+  // a numbered list 4 spaces or a tab below a bullet is read by marked itself
+  'list-four-bullet-numbers':
+    '1. - 安装\n        1. 下载 [安装包](https://a.test/x) <https://b.test/>\n        2. ![截图](/static-file/a.png)\n        3. **粗** `码` $x$ ~~删~~\n    - 重启\n2. 完成\n',
+  'list-four-bullet-numbers-last':
+    '1. - 安装\n        1. 下载 [安装包](https://a.test/x)\n        2. ![截图](/static-file/a.png)\n2. 完成\n',
+  'list-tab-bullet-numbers':
+    '1. - 安装\n\t\t1. 下载 [安装包](https://a.test/x)\n\t\t2. ![截图](/static-file/a.png)\n\t- 重启\n2. 完成\n',
+  'bullet-four-numbers':
+    '- 安装\n    1. 下载 [安装包](https://a.test/x) **粗**\n    2. ![截图](/static-file/a.png)\n- 重启\n',
+  // ":::" as a line of code in an alert
+  'alert-fence-colons':
+    ':::alert {variant="info"}\n最后一行单独写三个冒号：\n```md\n:::\n```\n:::\n\n## 后面的标题\n\n后面的段落 **粗**\n\n- 列表\n',
+  'alert-fence-colons-more':
+    ':::alert {variant="info"}\n~~~\n甲\n:::\n乙\n:::\n~~~\n- ```\n  :::\n  ```\n\n```\n:::\n```\n内容\n:::\n后文\n',
+  'alert-fence-colons-pair':
+    ':::alert {variant="info"}\n```md\n:::tip\n甲\n:::\n```\n:::\n\n后文\n',
+  'alert-fence-colons-open':
+    ':::alert {variant="info"}\n```md\n:::\n```\n\n## 后文\n',
+  'alert-open-fence-twice':
+    ':::alert {variant="info"}\n```\n甲\n:::\n\n:::alert {variant="info"}\n```\n乙\n:::\n\n后文\n',
+  'list-alert-fence-colons':
+    '1. :::alert {variant="info"}\n   ```md\n   :::\n   ```\n   :::\n2. 步骤\n   :::alert {variant="info"}\n   ```md\n   :::\n   ```\n   :::\n3. 完成\n',
+  // code indented by 4 more than the text of the item
+  'list-eight-code':
+    '1. 运行：\n\n        # 安装依赖\n        npm i\n        npm start\n\n2. 运行：\n\n        npm i\n\n        npm start\n\n   后文 **粗**\n3. 完成\n',
+  'list-eight-bullets': '1. 运行：\n\n        - 甲\n        - 乙\n\n2. 完成\n',
+  // ::: and $$ blocks indented by 4 spaces or a tab below a bullet or task
+  'bullet-four-alert-first':
+    '- :::alert {variant="info"}\n    提示\n    :::\n- 完成\n',
+  'bullet-four-alert':
+    '- 步骤\n    :::alert {variant="info"}\n    提示 **粗**\n\n    - 甲\n    :::\n- 步骤\n\n    :::alert {variant="info"}\n    提示\n    :::\n- 完成\n',
+  'bullet-tab-alert':
+    '- 步骤\n\t:::alert {variant="info"}\n\t提示\n\t:::\n- 完成\n',
+  'task-four-alert':
+    '- [ ] 步骤\n    :::alert {variant="info"}\n    提示\n    :::\n- [ ] 步骤\n\t:::alert {variant="info"}\n\t提示\n\t:::\n- [ ] 完成\n',
+  'bullet-four-math':
+    '- 步骤\n    $$\n    x^2\n    $$\n- 步骤\n\t$$\n\tx^2\n\t$$\n- $$\n    x^2\n    $$\n- 完成\n',
+  'alert-four-open':
+    '- 步骤\n    :::alert {variant="info"}\n    提示\n- 步骤\n    花费 $$ 元\n- 完成\n\n正文\n  :::alert\n  后文\n',
   // text that was lost
   'task-one-space': '- [ ] 甲\n 后文 **粗**\n - [ ] 乙\n- [x] 丙\n',
   'task-nested-then-text': '- [ ] 甲\n  - [ ] 乙\n\n  后文 **粗**\n- [x] 丙\n',

@@ -10171,7 +10171,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "match": {
-                    "description": "Match, in the results of the document search: \"direct\" = the title or\nthe text contains (most of) the search text, \"related\" = only similar.\nLeft out when the retrieval service (RAG_PROVIDER=ct) cannot tell.",
+                    "description": "Match, in the results of the document search: \"direct\" = the title or\nthe text contains (about half of) the search text, \"related\" = only similar.\nLeft out when the retrieval service (RAG_PROVIDER=ct) cannot tell.",
                     "type": "string",
                     "enum": [
                         "direct",

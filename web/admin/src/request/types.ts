@@ -1020,7 +1020,7 @@ export interface DomainNodeContentChunkSSE {
   emoji?: string;
   /**
    * Match, in the results of the document search: "direct" = the title or
-   * the text contains (most of) the search text, "related" = only similar.
+   * the text contains (about half of) the search text, "related" = only similar.
    * Left out when the retrieval service (RAG_PROVIDER=ct) cannot tell.
    */
   match?: "direct" | "related";

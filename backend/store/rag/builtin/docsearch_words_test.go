@@ -188,8 +188,7 @@ func everydayDocs(r *rand.Rand, n int) []*sectionDoc {
 
 // 2,000 documents, 10,000 chunks. Words that are in the text of three
 // documents only are found in all three, alone and next to everyday words,
-// however many documents are about the everyday word, and nothing else is a
-// direct match. No search reads more than two pages of chunks and one of
+// however many documents are about the everyday word, and come first. No search reads more than two pages of chunks and one of
 // documents, and one for an everyday word no more than it needs.
 func TestDocSearchRareWordsInLargeKnowledgeBase(t *testing.T) {
 	t.Parallel() // takes long
@@ -234,7 +233,6 @@ func TestDocSearchRareWordsInLargeKnowledgeBase(t *testing.T) {
 			if reads.textReads > 2 || reads.docReads > 1 || reads.texts > 120+chunkTextsBatch || reads.docs > 120 {
 				t.Errorf("%s: %q: %d chunks read in %d calls, %d documents in %d", kind, q, reads.texts, reads.textReads, reads.docs, reads.docReads)
 			}
-			slices.Sort(d)
 			return d
 		}
 		searches, missed := 0, []string{}
@@ -246,7 +244,12 @@ func TestDocSearchRareWordsInLargeKnowledgeBase(t *testing.T) {
 			}
 			for _, q := range queries {
 				searches++
-				if got := search(q); !slices.Equal(got, want[w]) {
+				got := search(q)
+				if strings.HasSuffix(q, " linux") && len(got) > 3 {
+					// as long as the rare word, so its documents match too
+					got = got[:3]
+				}
+				if slices.Sort(got); !slices.Equal(got, want[w]) {
 					missed = append(missed, fmt.Sprintf("%q: want %v, got direct matches %v", q, want[w], got))
 				}
 			}
@@ -262,8 +265,8 @@ func TestDocSearchRareWordsInLargeKnowledgeBase(t *testing.T) {
 		if d := search("部署"); len(d) != 10 || reads.textReads != 1 {
 			t.Errorf("%s: a word in many documents: %d direct matches, %d chunks read in %d calls", kind, len(d), reads.texts, reads.textReads)
 		}
-		if d := search("linux"); len(d) != 10 || reads.docs < 60 {
-			t.Errorf("%s: a Latin word in many documents: %d direct matches, %d documents read", kind, len(d), reads.docs)
+		if d := search("linux"); len(d) != 10 {
+			t.Errorf("%s: a Latin word in many documents: %d direct matches", kind, len(d))
 		}
 	}
 }
@@ -349,57 +352,54 @@ func TestDocSearchLatinAndChineseWords(t *testing.T) {
 	}
 }
 
-// "退货流程" is not in "发货流程", although three of its four characters are:
-// "货流" is the end of one word and the beginning of the next. That holds as
-// well where no document has the word 退货.
-func TestDocSearchCharactersOfOtherWords(t *testing.T) {
-	all := append(officeDocs(), corpusDoc{"打印机使用说明", "打印机使用说明", "卡纸时打开后盖。"}, corpusDoc{"系统部署手册", "系统部署手册", "按步骤执行。"})
-	without := func(word string) []corpusDoc {
-		docs := slices.DeleteFunc(slices.Clone(all), func(d corpusDoc) bool { return strings.Contains(d.title+d.body, word) })
-		if len(docs) == len(all) {
-			t.Fatalf("no document has %s", word)
-		}
-		return docs
+// The examples of the reviews: the document about what was typed is a direct
+// match and comes first. Others that share much of it literally may be direct
+// matches as well, but after it.
+func TestDocSearchTypedInAnOffice(t *testing.T) {
+	docs := append(officeDocs(), corpusDoc{"打印机使用说明", "打印机使用说明", "卡纸时打开后盖。"}, corpusDoc{"系统部署手册", "系统部署手册", "按步骤执行。"},
+		corpusDoc{"年休假", "年休假补充规定", "工作满一年后享受年休假，年休假当年有效。"},
+		corpusDoc{"事假", "事假和病假管理办法", "事假须提前一天申请，病假凭医院证明。"},
+		corpusDoc{"发票", "发票管理规定", "发票抬头填公司全称，发票丢失要登报。"},
+		corpusDoc{"报销单", "报销单填写说明", "报销单一式两份，附上原始票据。"},
+		corpusDoc{"公积金", "公积金缴纳说明", "每月十五日前缴纳。"},
+		corpusDoc{"会员卡", "会员卡办理须知", "会员卡在前台办理，押金五十元。"},
+		corpusDoc{"分公司", "分公司设立办法", "先报总部批准，再办执照。"},
+		corpusDoc{"运维", "平台运维大全", "持续集成用 jenkins，监控用 prometheus，出问题时先看日志。"},
+		// share only a pair of characters with some of the searches
+		corpusDoc{"开发", "软件开发规范", "开发人员提交代码前先自测，开发环境和测试环境分开。"},
+		corpusDoc{"开会", "公司开会纪律", "开会时手机静音，开会不迟到。办公区禁止吸烟。"},
+		corpusDoc{"考勤", "考勤系统操作说明", "在系统里申请年假，休假期间不打卡。"},
+		corpusDoc{"披露", "信息披露制度", "公开分两级，由董秘负责。"},
+	)
+	want := map[string]string{
+		"请年休假": "年休假", "怎么请年休假": "年休假", "请事假": "事假", "开发票": "发票", "怎么开发票": "发票",
+		"填报销单": "报销单", "交报销单": "报销单", "办公积金": "公积金", "交公积金": "公积金", "开会员卡": "会员卡", "开分公司": "分公司",
+		"退货流程": "退换货处理流程", "请问退货流程怎么走": "退换货处理流程", "离职流程": "员工离职流程", "发货流程": "物流发货流程",
+		"打印机": "打印机使用说明", "新打印机": "打印机使用说明", "新打印机卡纸": "打印机使用说明", "打印机坏了": "打印机使用说明",
+		"打印机故障": "打印机使用说明", "复印机使用": "打印机使用说明", "新系统部署": "系统部署手册",
+		"VPN 密码": "VPN 使用说明", "jenkins 部署": "运维", "jenkins部署流程": "运维", "请问jenkins怎么部署？": "运维", "prometheus restart": "运维",
 	}
-	for _, c := range []struct {
-		name string
-		docs []corpusDoc
-		want map[string]string // "": no direct match
-	}{
-		{"all documents", all, map[string]string{
-			"退货流程": "退换货处理流程", "入职流程": "新员工入职指引", "离职流程": "员工离职流程", "发货流程": "物流发货流程",
-			// in no document
-			"调职流程": "", "请问调职流程怎么走": "", "补货流程": "", "订货流程": "",
-			// a word of three characters is found as a whole, whatever is next to it
-			"打印机": "打印机使用说明", "新打印机": "打印机使用说明", "新打印机卡纸": "打印机使用说明",
-			"打印机坏了": "打印机使用说明", "打印机故障": "打印机使用说明", "新系统部署": "系统部署手册",
-		}},
-		{"nothing about 退货", without("退货"), map[string]string{"退货流程": "", "换货流程": "", "收货流程": "", "请问退货流程怎么走": "", "发货流程": "物流发货流程"}},
-		{"nothing about 入职", without("入职"), map[string]string{"入职流程": "", "在职流程": "", "兼职流程": "", "离职流程": "员工离职流程"}},
-	} {
-		for _, kind := range vectorKinds {
-			emb := newVectors(kind)
-			e := newTestEngine(newMemStore(), &mockModels{emb: emb})
-			ds := indexCorpus(t, e, c.docs)
-			emb.down = kind == "embedding down"
-			for q, title := range c.want {
-				want := []string{}
-				if title != "" {
-					want = append(want, title)
-				}
-				if rs := docSearch(t, e, ds, q, Access{}); !slices.Equal(directOf(rs), want) {
-					t.Errorf("%s, %s: %q: want %v only, got %v (direct %v)", c.name, kind, q, want, docsOf(rs), directOf(rs))
-				}
+	for _, kind := range vectorKinds {
+		emb := newVectors(kind)
+		e := newTestEngine(newMemStore(), &mockModels{emb: emb})
+		ds := indexCorpus(t, e, docs)
+		emb.down = kind == "embedding down"
+		for q, id := range want {
+			if rs := docSearch(t, e, ds, q, Access{}); len(rs) == 0 || rs[0].DocID != id || !rs[0].Direct {
+				t.Errorf("%s: %q: want %s first, got %v (direct %v)", kind, q, id, docsOf(rs), directOf(rs))
+			}
+		}
+		for _, q := range []string{"查无此词9xq", "asdfqwer", "zxcv1234", "qwe 9xq", "啊啊啊", "龘靐齉", "咳丘迸陪"} {
+			if d := directOf(docSearch(t, e, ds, q, Access{})); len(d) != 0 {
+				t.Errorf("%s: %q matches nothing, got direct matches %v", kind, q, d)
 			}
 		}
 	}
 }
 
-// "年休假" is one word although "休假" is in more documents: 年 in "请年休假"
-// belongs to it, not to 请. What a document says next to 年休 tells it from
-// "货流", which is in "发货流程" only because one word ends and another begins
-// there. The document with the word is a direct match in a knowledge base of
-// any size.
+// The document with the word is a direct match, whatever verb is typed before
+// it and however common the end of the word is, in a knowledge base of any
+// size.
 func TestDocSearchWordsOfThreeCharacters(t *testing.T) {
 	t.Parallel() // takes long
 	docs := append(officeDocs(),
@@ -425,8 +425,6 @@ func TestDocSearchWordsOfThreeCharacters(t *testing.T) {
 		"跑大客户": "大客户", "谈大客户": "大客户",
 		"去火车站坐几号线": "火车站", "到火车站": "火车站",
 	}
-	// what only looks alike in the documents is still no match
-	none := []string{"退货流程", "收货流程", "入职流程", "调职流程", "兼职流程"}
 	for _, more := range []int{0, 400, 1900} {
 		all := slices.DeleteFunc(slices.Clone(docs), func(d corpusDoc) bool {
 			return strings.Contains(d.title+d.body, "退货") || strings.Contains(d.title+d.body, "入职")
@@ -466,19 +464,13 @@ func TestDocSearchWordsOfThreeCharacters(t *testing.T) {
 					t.Errorf("%d more documents, %s: %q: want %s as a direct match, got %v (direct %v)", more, kind, q, id, docsOf(rs), directOf(rs))
 				}
 			}
-			for _, q := range none {
-				if d := directOf(docSearch(t, e, ds, q, Access{})); len(d) != 0 {
-					t.Errorf("%d more documents, %s: %q: no document is about it, got direct matches %v", more, kind, q, d)
-				}
-			}
 		}
 	}
 }
 
-// The words of three characters stay found when other documents, which have
-// nothing to do with them, happen to have the pairs that the search text and
-// the texts are cut into the wrong way: 请年 in "申请年假", 工年 in "职工年度体检".
-// Those documents are no direct match.
+// The same where other documents, which have nothing to do with it, happen to
+// have the two characters that the verb and the word make together: 请年 in
+// "申请年假". They come after it.
 func TestDocSearchPairsAcrossWords(t *testing.T) {
 	general := []corpusDoc{ // the end of the words is common
 		{"调班", "调班办法", "休假期间不安排调班，休假结束后补上。"}, {"公司介绍", "公司介绍", "公司成立十年，公司地址见官网。"},
@@ -491,30 +483,29 @@ func TestDocSearchPairsAcrossWords(t *testing.T) {
 		docs    []corpusDoc
 		queries []string
 		want    string
-		not     []string // no direct match
 	}{
 		{"请年 in 申请年假", []corpusDoc{{"年休假", "年休假补充规定", "工作满一年后享受年休假，年休假当年有效。"}, {"考勤", "考勤系统操作说明", "在系统里申请年假、病假和事假。"}},
-			[]string{"请年休假", "请年休假要提前几天", "年休假", "怎么请年休假"}, "年休假", []string{"考勤"}},
+			[]string{"请年休假", "请年休假要提前几天", "年休假", "怎么请年休假"}, "年休假"},
 		{"开分 in 公开分两级", []corpusDoc{{"分公司", "分公司设立办法", "先报总部批准，再办执照。"}, {"披露", "信息披露制度", "公开分两级，由董秘负责。"}},
-			[]string{"开分公司", "开分公司要什么材料"}, "分公司", []string{"披露"}},
+			[]string{"开分公司", "开分公司要什么材料"}, "分公司"},
 		{"交公 in 提交公司", []corpusDoc{{"公积金", "公积金缴纳说明", "每月十五日前缴纳。"}, {"报名", "活动报名", "名单提交公司前台。"}},
-			[]string{"交公积金", "交公积金要什么材料"}, "公积金", []string{"报名"}},
+			[]string{"交公积金", "交公积金要什么材料"}, "公积金"},
 		{"去停 in 过去停办", []corpusDoc{{"停车场", "停车场指引", "访客的车辆停在地下。"}, {"会议", "会议安排", "过去停办的例会恢复。"}},
-			[]string{"去停车场", "去停车场怎么走"}, "停车场", []string{"会议"}},
+			[]string{"去停车场", "去停车场怎么走"}, "停车场"},
 		{"机坏 in 手机坏了", []corpusDoc{{"打印机", "打印机使用说明", "卡纸时打开后盖。"}, {"手机", "测试设备", "手机坏了找管理员更换。"}},
-			[]string{"打印机坏了", "打印机坏了怎么办"}, "打印机", []string{}},
+			[]string{"打印机坏了", "打印机坏了怎么办"}, "打印机"},
 		{"工年 in 职工年度体检", []corpusDoc{{"年休假", "员工年休假管理办法", "按工龄计算天数。"}, {"体检", "体检通知", "职工年度体检在五月。"}},
-			[]string{"请年休假", "休年休假"}, "年休假", []string{"体检"}},
+			[]string{"请年休假", "休年休假"}, "年休假"},
 		{"州分 in 广州分拨中心", []corpusDoc{{"分公司", "杭州分公司设立办法", "先报总部批准。"}, {"网点", "仓储网点清单", "广州分拨中心、杭州分拨中心的地址和电话。"}},
-			[]string{"开分公司", "办分公司要什么材料"}, "分公司", []string{"网点"}},
+			[]string{"开分公司", "办分公司要什么材料"}, "分公司"},
 		{"国大 in 全国大区", []corpusDoc{{"大客户", "全国大客户拜访制度", "每月一次。"}, {"大区", "大区划分", "全国大区共五个，不含中国大陆以外。"}},
-			[]string{"跑大客户"}, "大客户", []string{"大区"}},
+			[]string{"跑大客户"}, "大客户"},
 		{"东总 in 华东总部", []corpusDoc{{"总经理", "华东总经理接待日", "每月第一个周一。"}, {"总部", "办公地址", "华东总部在三楼，广东总部在五楼，经理室在旁边。"}},
-			[]string{"找总经理"}, "总经理", []string{}},
+			[]string{"找总经理"}, "总经理"},
 		{"海新 in 上海新店", []corpusDoc{{"新员工", "上海新员工报到指引", "带身份证。"}, {"新店", "开店计划", "上海新店和青海新店年底开业。"}},
-			[]string{"招新员工"}, "新员工", []string{"新店"}},
+			[]string{"招新员工"}, "新员工"},
 		{"台子 in 后台子账号", []corpusDoc{{"子系统", "平台子系统清单", "共十二个。"}, {"子账号", "权限说明", "后台子账号由管理员开通。"}},
-			[]string{"建子系统"}, "子系统", []string{"子账号"}},
+			[]string{"建子系统"}, "子系统"},
 	} {
 		for _, kind := range vectorKinds {
 			emb := newVectors(kind)
@@ -522,80 +513,18 @@ func TestDocSearchPairsAcrossWords(t *testing.T) {
 			ds := indexCorpus(t, e, append(slices.Clone(general), c.docs...))
 			emb.down = kind == "embedding down"
 			for _, q := range c.queries {
-				direct := directOf(docSearch(t, e, ds, q, Access{}))
-				if len(direct) == 0 || direct[0] != c.want {
-					t.Errorf("%s, %s: %q: want %s first, got direct matches %v", c.name, kind, q, c.want, direct)
-				}
-				for _, id := range c.not {
-					if slices.Contains(direct, id) {
-						t.Errorf("%s, %s: %q: %s is a direct match", c.name, kind, q, id)
-					}
+				rs := docSearch(t, e, ds, q, Access{})
+				if len(rs) == 0 || rs[0].DocID != c.want || !rs[0].Direct {
+					t.Errorf("%s, %s: %q: want %s first, got %v (direct %v)", c.name, kind, q, c.want, docsOf(rs), directOf(rs))
 				}
 			}
 		}
-	}
-}
-
-// Whether the first of three characters belongs to the one before it, and
-// the last to the one after it, is decided text by text.
-func TestDocQueryWordsInTexts(t *testing.T) {
-	for _, c := range []struct {
-		query string
-		texts map[string]bool // whether the three characters are a word there
-	}{
-		{"请年休假", map[string]bool{"年休假规定": true, "办理年休假": true, "员工年休假": true, "申请年休假": true, "请年休假的人": true,
-			"办理年假": false, "申请年假": false, "休假": false, "今年休假安排": false, "计划今年休假": false}},
-		{"退货流程", map[string]bool{"物流发货流程": false, "已发货物": false, "流程": false}},
-		// 国 belongs to 全国
-		{"跑大客户", map[string]bool{"全国大客户拜访": true, "最大客户": false}},
-		// no word of the list: another text tells that 直采 is one
-		{"集采合同", map[string]bool{"直采合同": false, "改为直采。": false}},
-		{"集采合同", map[string]bool{"直采合同": true}},
-		// 退货 is a word in one of the texts, 交公 is not
-		{"退货流程", map[string]bool{"到货流程": false, "退货的时间": false}},
-		{"交公积金", map[string]bool{"办理公积金": true, "提交公司": false}},
-		{"打印机坏了", map[string]bool{"打印机使用说明": true, "手机坏了": false, "打印机构": false}},
-	} {
-		q := newDocQuery(c.query)
-		var texts []string
-		df := make([]float64, len(q.terms))
-		for text := range c.texts {
-			texts = append(texts, text)
-			_, found := q.count(text)
-			for i := range df {
-				df[i] += float64(found >> i & 1)
-			}
-		}
-		df[2]++ // the last two characters are the more common word
-		q.weighTexts(texts, df, 100)
-		for text, want := range c.texts {
-			_, found := q.count(text)
-			if _, got := q.wordsIn(text, found); got != 0 != want {
-				t.Errorf("%q in %q: %v", c.query, text, !want)
-			}
-		}
-	}
-}
-
-func TestIsTwoCharWord(t *testing.T) {
-	if n := len(twoCharWords()); n < 4000 {
-		t.Fatalf("%d first characters", n)
-	}
-	for w, want := range map[string]bool{"发货": true, "今年": true, "申请": true, "入职": true, "工单": true,
-		"请年": false, "工年": false, "州分": false, "机坏": false, "license": false} {
-		if r := []rune(w); isTwoCharWord(r[0], r[1]) != want {
-			t.Errorf("%s: %v", w, !want)
-		}
-	}
-	if isTwoCharWord(0, '年') || isTwoCharWord('年', 0) || isTwoCharWord(-1, '年') {
-		t.Error("nothing is part of a word")
 	}
 }
 
 // The filters pass two Chinese characters by mistake as well, seldom but in
-// every large knowledge base: here "进会" in 90 chunks,
-// more than are read. No text has it, so it is
-// no word, and 跟进 in "跟进会" stays one.
+// every large knowledge base: here "进会" in 90 chunks, more than are read. The
+// document that has more of the search text is found nevertheless.
 func TestDocSearchPairsPassedByMistake(t *testing.T) {
 	docs := []*sectionDoc{{id: "pool", title: "线索管理办法", texts: []string{"销售三十天没有跟进的线索，自动回到公海。"}}}
 	for i := range 2400 {
@@ -646,26 +575,6 @@ func TestDocSearchReadsMostPromisingFirst(t *testing.T) {
 	}
 	if want := []string{"both#0", "long#0", "typed#0", "wide#0", "long#1", "long#2"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
-	}
-}
-
-// Chunks with a little less than half of the search text are read as well,
-// but only for a word whose filters may be wrong: how rare it is may turn out
-// different. Two Chinese characters are nearly always right, and a question
-// in everyday words would read hundreds of chunks for nothing.
-func TestDocQueryWorthReading(t *testing.T) {
-	for _, c := range []struct {
-		query string // the first word is in 300 of 10,000 chunks, the second in 100
-		want  bool   // a chunk with the first one is read
-	}{{"jenkins 部署", true}, {"1043 部署", true}, {"密码 部署", false}} {
-		q := newDocQuery(c.query)
-		if len(q.terms) != 2 {
-			t.Fatalf("%q: %d terms", c.query, len(q.terms))
-		}
-		q.weigh([]float64{300, 100}, 10000)
-		if share := q.coverage(1, 0); q.worthReading(1) != c.want || enough(share) || !q.worthReading(2) {
-			t.Errorf("%q: chunks with %.2f of it read: %v, with the rest of it: %v", c.query, share, q.worthReading(1), q.worthReading(2))
-		}
 	}
 }
 

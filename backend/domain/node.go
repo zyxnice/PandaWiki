@@ -241,7 +241,7 @@ type NodeContentChunk struct {
 
 // How a document found by the document search matches the search text.
 const (
-	SearchMatchDirect  = "direct"  // its title or text contains (most of) it
+	SearchMatchDirect  = "direct"  // its title or text contains (about half of) it
 	SearchMatchRelated = "related" // it is only similar
 )
 
@@ -281,7 +281,7 @@ type NodeContentChunkSSE struct {
 	Emoji         string   `json:"emoji"`
 	NodePathNames []string `json:"node_path_names"`
 	// Match, in the results of the document search: "direct" = the title or
-	// the text contains (most of) the search text, "related" = only similar.
+	// the text contains (about half of) the search text, "related" = only similar.
 	// Left out when the retrieval service (RAG_PROVIDER=ct) cannot tell.
 	Match string `json:"match,omitempty" enums:"direct,related"`
 }

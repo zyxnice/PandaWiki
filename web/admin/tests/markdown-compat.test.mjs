@@ -19,32 +19,34 @@ const read = name =>
     fs.readFileSync(new URL(`./markdown-compat/${name}`, import.meta.url)),
   );
 
+const skip = !chrome && !process.env.CI && 'no Chrome or Chromium installed';
+// a page of the site: relative addresses resolve as there
+const options = { path: '/doc/editor/1' };
+// most of the time is spent waiting for each document to settle, and every
+// editor opened in a page makes the next ones slower: several pages
+const PARTS = 4;
+
 test(
   'Markdown: ordinary documents show, export and read back as on main',
-  { skip: !chrome && !process.env.CI && 'no Chrome or Chromium installed' },
+  { skip },
   async () => {
     const main = read('main.json');
     const changed = read('changed.json');
-    const fences = JSON.stringify('1. a\n' + '   ```js\n   x\n'.repeat(15000));
-    const deep = JSON.stringify(
-      ['1. ', '- ', '> ', '1) ', '- > '].map(
-        sign => `1. ${sign.repeat(1000)}a`,
+    const page = await bundlePage('markdown-compat.tsx');
+    const parts = await Promise.all(
+      Array.from({ length: PARTS }, (_, part) =>
+        evaluateInChrome(
+          chrome,
+          [page, `window.markdownCompat(${part}, ${PARTS})`],
+          options,
+        ),
       ),
     );
-    const tabs = JSON.stringify('1. a\n' + '\t\t\t```\n'.repeat(10000));
-    const r = await evaluateInChrome(
-      chrome,
-      [
-        await bundlePage('markdown-compat.tsx'),
-        `window.markdownCompat.then(async r => ({
-          ...r,
-          fencesTime: await window.readTime(${fences}),
-          deepTimes: await Promise.all(${deep}.map(window.readTime)),
-          tabsTime: await window.readTime(${tabs}),
-        }))`,
-      ],
-      // a page of the site: relative addresses resolve as there
-      { path: '/doc/editor/1' },
+    const r = Object.fromEntries(
+      ['md', 'html', 'setContent'].map(kind => [
+        kind,
+        Object.assign({}, ...parts.map(part => part[kind])),
+      ]),
     );
 
     for (const kind of ['md', 'html', 'setContent'])
@@ -89,15 +91,54 @@ test(
       assert.equal(plain(got.reopened), plain(got.doc), `md/${name}: reopened`);
       assert.equal(got.reopenedMarkdown, got.markdown, `md/${name}: exported`);
     }
-
-    // many code fences that nothing closes in one item: 0.1 s, and 20 s when
-    // each of them was looked for down to the last line
-    assert.ok(r.fencesTime < 5000, `${r.fencesTime} ms`);
-    // a thousand lists or quotes in one line are read, not "Maximum call stack
-    // size exceeded" (which fails the evaluation above)
-    assert.ok(Math.max(...r.deepTimes) < 5000, `${r.deepTimes} ms`);
-    // 5000 code blocks in one item: the rest of the document was split into
-    // lines again for each of them
-    assert.ok(r.tabsTime < 5000, `${r.tabsTime} ms`);
   },
 );
+
+// Four times the text takes about four times as long, and 16 times when every
+// block goes over the rest of it again. How long that is depends on the
+// computer, so the two are compared, each by the best of up to five times.
+test('Markdown: long lists are read in linear time', { skip }, async () => {
+  const page = await bundlePage('markdown-compat.tsx');
+  const growth = (block, count) =>
+    evaluateInChrome(
+      chrome,
+      [
+        page,
+        `(async () => {
+          const text = n => '1. a\\n' + ${JSON.stringify(block)}.repeat(n);
+          let short = Infinity;
+          let long = Infinity;
+          for (let i = 0; i < 5 && !(long < 8 * short); i++) {
+            short = Math.min(short, await window.readTime(text(${count})));
+            long = Math.min(long, await window.readTime(text(${4 * count})));
+          }
+          return { short, long, times: long / short };
+        })()`,
+      ],
+      options,
+    );
+  // many code fences that nothing closes in one item: each of them was looked
+  // for down to the last line
+  const fences = await growth('   ```js\n   x\n', 4000);
+  assert.ok(fences.times < 8, `fences: ${JSON.stringify(fences)} ms`);
+  // many code blocks in one item: the rest of the document was split into
+  // lines again for each of them
+  const tabs = await growth('\t\t\t```\n', 1000);
+  assert.ok(tabs.times < 8, `tabs: ${JSON.stringify(tabs)} ms`);
+});
+
+// "Maximum call stack size exceeded" before, which fails the evaluation
+test('Markdown: a thousand lists or quotes in one line', { skip }, async () => {
+  const deep = ['1. ', '- ', '> ', '1) ', '- > '].map(
+    sign => `1. ${sign.repeat(1000)}a`,
+  );
+  const times = await evaluateInChrome(
+    chrome,
+    [
+      await bundlePage('markdown-compat.tsx'),
+      `Promise.all(${JSON.stringify(deep)}.map(window.readTime))`,
+    ],
+    options,
+  );
+  assert.equal(times.length, deep.length);
+});

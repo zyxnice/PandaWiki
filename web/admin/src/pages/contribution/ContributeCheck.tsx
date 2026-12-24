@@ -15,8 +15,8 @@ const MAX_LISTED = 50;
 
 interface ContributeCheckProps {
   detail: ContributeDetail;
-  /** 查完并且没有新增时调用 */
-  onPassed: () => void;
+  /** 查完并且没有新增时调用；links 是提交内容里所有链接的地址 */
+  onPassed: (links: string[]) => void;
 }
 
 /**
@@ -50,12 +50,12 @@ const ContributeCheck = ({ detail, onPassed }: ContributeCheckProps) => {
                   markdown: isMarkdown(original_node?.meta.content_type),
                 };
         try {
-          const list = contributeAdditions(editor, before, {
+          const { added, links } = contributeAdditions(editor, before, {
             content,
             markdown: isMarkdown(meta.content_type),
           });
-          setAdded(list);
-          if (list.length === 0) onPassed();
+          setAdded(added);
+          if (added.length === 0) onPassed(links);
         } catch (error) {
           console.error(error);
           setAdded('failed');

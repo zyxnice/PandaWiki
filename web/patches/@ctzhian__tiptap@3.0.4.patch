@@ -422,8 +422,41 @@ index fc27d548fc26f7465c9311926f411fb5b1ec7eb2..6f3ca1152f10a6d82c412894b1eb6a3f
        if (!ctx) {
          resolve('');
          return;
+diff --git a/dist/extension/component/Link/LinkContent.js b/dist/extension/component/Link/LinkContent.js
+index a920722191b2305b89cab8768a699ba362691c82..eb28d1aa21a1a4589a5b0c5b90156da42f228c8f 100644
+--- a/dist/extension/component/Link/LinkContent.js
++++ b/dist/extension/component/Link/LinkContent.js
+@@ -16,6 +16,10 @@ export var LinkContent = function LinkContent(_ref) {
+     favicon = attrs.href ? new URL(attrs.href).origin + '/favicon.ico' : '';
+   } catch (err) {}
+ 
++  // 打开的页面拿不到这个页面（PandaWiki 补丁）：rel、target 来自文档内容，写 rel="opener" 或具名窗口时
++  // 对方能把读者原来的标签页换成别的网址
++  var rel = "noopener ".concat(editable ? 'noreferrer' : attrs.rel || '').trim();
++
+   // 编辑模式和只读模式的样式差异
+   var blockStyles = editable ? {
+     display: 'flex',
+@@ -69,7 +73,7 @@ export var LinkContent = function LinkContent(_ref) {
+     component: "a",
+     href: attrs.href,
+     target: attrs.target,
+-    rel: editable ? attrs.target === '_blank' ? 'noopener noreferrer' : undefined : attrs.rel
++    rel: rel
+   }, !editable && {
+     'data-title': attrs.title,
+     'data-type': attrs.type
+@@ -117,7 +121,7 @@ export var LinkContent = function LinkContent(_ref) {
+     component: "a",
+     href: attrs.href,
+     target: attrs.target,
+-    rel: editable ? attrs.target === '_blank' ? 'noopener noreferrer' : undefined : attrs.rel
++    rel: rel
+   }, !editable && {
+     'data-title': attrs.title,
+     'data-type': attrs.type
 diff --git a/dist/extension/component/Link/index.js b/dist/extension/component/Link/index.js
-index 70a06316fc1294a11ff90472b939805479de1017..c768d3021766eca79056f8a0ec1b4ee7af99e9d2 100644
+index 70a06316fc1294a11ff90472b939805479de1017..f4d4890ee4dcd1d1cc39fd0bbe3755b5fea7aa77 100644
 --- a/dist/extension/component/Link/index.js
 +++ b/dist/extension/component/Link/index.js
 @@ -17,6 +17,7 @@ import { NodeViewWrapper } from "@tiptap/react";
@@ -443,6 +476,29 @@ index 70a06316fc1294a11ff90472b939805479de1017..c768d3021766eca79056f8a0ec1b4ee7
    var _useState = useState(attrs.title || ''),
      _useState2 = _slicedToArray(_useState, 2),
      title = _useState2[0],
+@@ -258,7 +259,11 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+     };
+   }(), [attrs.href]);
+   if (!attrs.href && !editor.isEditable) {
+-    return null;
++    // ftp、file 这类不给点的地址，文字照常显示（PandaWiki 补丁）
++    return node.attrs.href ? /*#__PURE__*/React.createElement(NodeViewWrapper, {
++      as: 'span',
++      className: "link-wrapper"
++    }, node.attrs.title || node.attrs.href) : null;
+   }
+   if (!editor.isEditable) {
+     return /*#__PURE__*/React.createElement(NodeViewWrapper, {
+@@ -278,7 +283,8 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+     });
+   }
+   return /*#__PURE__*/React.createElement(NodeViewWrapper, _extends({
+-    className: "link-wrapper ".concat(attrs.class, " ").concat(attrs.type === 'block' ? 'block-link-wrapper' : '', " ").concat(selected ? 'ProseMirror-selectednode' : ''),
++    // 不带文档里写的 class（PandaWiki 补丁）：和本页的样式重名时会盖住页面，只读时本来就不带
++    className: "link-wrapper ".concat(attrs.type === 'block' ? 'block-link-wrapper' : '', " ").concat(selected ? 'ProseMirror-selectednode' : ''),
+     as: attrs.type === 'block' ? 'div' : 'span'
+   }, attrs.type === 'block' ? {
+     'data-drag-handle': true
 diff --git a/dist/extension/component/TableExtendButton/index.js b/dist/extension/component/TableExtendButton/index.js
 index a1284392c102b49a7f06bd52c3835b390e89ca58..0f6245abd6f069f82a7e629189fa3b8cbccc808f 100644
 --- a/dist/extension/component/TableExtendButton/index.js
@@ -872,7 +928,7 @@ index 0a2f06131c1efcb6da3175fdd4f32b5d0aabc82b..45dc7f0117492bf29f2e611d5c9e087c
        var _this$parent;
        return _objectSpread(_objectSpread({}, (_this$parent = this.parent) === null || _this$parent === void 0 ? void 0 : _this$parent.call(this)), {}, {
 diff --git a/dist/extension/node/Link/helpers/clickHandler.js b/dist/extension/node/Link/helpers/clickHandler.js
-index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf9a5b198c 100644
+index 0c97304bef909bcedfa6916b68192d700704cc93..af3bd0284fb6a7596abde908f69ced27bdee3f1b 100644
 --- a/dist/extension/node/Link/helpers/clickHandler.js
 +++ b/dist/extension/node/Link/helpers/clickHandler.js
 @@ -1,5 +1,6 @@
@@ -882,15 +938,18 @@ index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf
  export function clickHandler(options) {
    return new Plugin({
      key: new PluginKey('handleClickLink'),
-@@ -35,7 +36,7 @@ export function clickHandler(options) {
+@@ -35,8 +36,9 @@ export function clickHandler(options) {
          if (options.enableClickSelection) {
            options.editor.commands.selectNodeForward();
          }
 -        if (link && href) {
+-          window.open(href, target);
 +        if (link && href && isSafeLinkUrl(href)) {
-           window.open(href, target);
++          // 打开的页面拿不到编辑页（PandaWiki 补丁）
++          window.open(href, target, 'noopener');
            return true;
          }
+         return false;
 diff --git a/dist/extension/node/Link/index.js b/dist/extension/node/Link/index.js
 index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c655e8673fb 100644
 --- a/dist/extension/node/Link/index.js
@@ -1097,6 +1156,25 @@ index 4a8612aceaf935e644a8ee1fc9c897ffdb48bd6d..50fcc2567332c2861c4e18ff41a7fd2a
      getJSONByHTML: (html: string) => Record<string, any>;
      getHTMLByJSON: (json: JSONContent) => string;
      getStaticRenderToHTMLStringByJSON: (json: JSONContent) => string;
+diff --git a/dist/index.css b/dist/index.css
+index 7b4fd4cf5c014f6bb9eb8c249d22eacec352d378..1cf115ac64871888a0b9a419abfd8304172fa2a5 100644
+--- a/dist/index.css
++++ b/dist/index.css
+@@ -771,6 +771,14 @@ body {
+   display: none;
+ }
+ 
++/* PandaWiki 补丁：公式（\smash、\rule 等）不能画到自己的位置以外，盖住别的正文；留 1em 给正常超出一点的字形 */
++@supports (overflow-clip-margin: 1em) {
++  .tiptap.ProseMirror .katex .base {
++    overflow: clip;
++    overflow-clip-margin: 1em;
++  }
++}
++
+ .tiptap.ProseMirror .text-ellipsis {
+   overflow: hidden;
+   text-overflow: ellipsis;
 diff --git a/dist/util/safeUrl.d.ts b/dist/util/safeUrl.d.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..15220c736b02ac7871ae50bfe2c00c39e6d52bdc

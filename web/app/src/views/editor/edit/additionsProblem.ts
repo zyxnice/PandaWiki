@@ -18,7 +18,7 @@ export function additionsProblem(
   content: string,
 ): { refused?: string; warning?: string } {
   try {
-    const added = contributeAdditions(
+    const { added } = contributeAdditions(
       editor,
       { content: original, markdown },
       { content, markdown },

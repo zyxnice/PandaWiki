@@ -5,7 +5,11 @@ import type { KBDetail } from '@/assets/type';
 import { StoreContext } from '@/provider';
 import { ThemeStoreProvider } from '@/provider/themeStore';
 import Doc from '@/views/node';
-import { useTiptap, type UseTiptapReturn } from '@ctzhian/tiptap';
+import {
+  Editor as EditorView,
+  useTiptap,
+  type UseTiptapReturn,
+} from '@ctzhian/tiptap';
 import {
   additionLabel,
   contributeAdditions,
@@ -37,8 +41,10 @@ const newRoot = () => {
 let root = newRoot();
 
 let editor: Editor | undefined;
+// one to edit rich text, which knows more syntax than the page of a reader:
+// nothing below may depend on the other editors of a page
 const Any = () => {
-  const tiptap = useTiptap({ editable: false, immediatelyRender: false });
+  const tiptap = useTiptap({ editable: true, immediatelyRender: false });
   useEffect(() => {
     editor = tiptap.editor ?? editor;
   }, [tiptap.editor]);
@@ -47,19 +53,25 @@ const Any = () => {
 root.render(<Any />);
 const ready = (async () => {
   while (!editor) await frame();
-  return (editor as any).markdown.instance;
 })();
 
 const check = ({ markdown, before, now, limit }: Sample) => {
   const start = performance.now();
-  const result = { failed: '', added: [] as string[], ms: 0 };
+  const result = {
+    failed: '',
+    added: [] as string[],
+    links: [] as string[],
+    ms: 0,
+  };
   try {
-    result.added = contributeAdditions(
+    const { added, links } = contributeAdditions(
       editor!,
       { content: before, markdown },
       { content: now, markdown },
       limit,
-    ).map(additionLabel);
+    );
+    result.added = added.map(additionLabel);
+    result.links = links;
   } catch (error) {
     result.failed = String(error);
   }
@@ -73,9 +85,7 @@ const SHOWN =
 
 /** opens the page of a document and lists what it shows besides text; null when it cannot be shown */
 const read = async ({ markdown, now }: Sample, key: number) => {
-  // as on a page just loaded: every editor adds its syntax to the same marked
-  const marked = await ready;
-  marked.setOptions(marked.getDefaults());
+  await ready;
   root.render(
     <ThemeStoreProvider themeMode='light'>
       <StoreContext.Provider value={{ kbDetail }}>
@@ -117,17 +127,55 @@ const read = async ({ markdown, now }: Sample, key: number) => {
     .filter(Boolean) as string[];
 };
 
+const Editing = ({ html }: { html: string }) => {
+  const { editor } = useTiptap({
+    editable: true,
+    content: html,
+    immediatelyRender: true,
+  });
+  return editor && <EditorView editor={editor} />;
+};
+
 Object.assign(window, {
-  /** also: whether the editors of the page still have their own syntax */
   check: async (samples: Sample[]) => {
-    const marked = await ready;
-    const syntax = marked.defaults.extensions;
-    const results = samples.map(check);
-    return { results, kept: marked.defaults.extensions === syntax };
+    await ready;
+    return samples.map(check);
   },
   read: async (samples: Sample[]) => {
     const shown: (string[] | null)[] = [];
     for (const [i, it] of samples.entries()) shown.push(await read(it, i));
     return shown;
+  },
+  /** what the links of a document are given on the page of a reader and in the editor */
+  links: async (html: string) => {
+    const seen = () =>
+      [...document.querySelectorAll('.ProseMirror a[href]')].map(a => ({
+        rel: a.getAttribute('rel'),
+        classes: a.closest('.link-wrapper')?.className.trim(),
+      }));
+    await read({ markdown: false, before: '', now: html }, 0);
+    const reader = seen();
+    const text = document.querySelector('.ProseMirror')?.textContent;
+    root.render(<Editing html={html} />);
+    for (let i = 0; i < 10; i++) await frame();
+    const opened: unknown[] = [];
+    window.open = (...args) => {
+      opened.push(args);
+      return null;
+    };
+    document
+      .querySelectorAll<HTMLElement>('.ProseMirror a[href]')
+      .forEach(a => {
+        const { x, y, width, height } = a.getBoundingClientRect();
+        const at = {
+          bubbles: true,
+          cancelable: true,
+          clientX: x + width / 2,
+          clientY: y + height / 2,
+        };
+        a.dispatchEvent(new MouseEvent('mousedown', at));
+        a.dispatchEvent(new MouseEvent('mouseup', at));
+      });
+    return { reader, text, editor: seen(), opened };
   },
 });

@@ -20,6 +20,7 @@ import {
   CODES,
   EDITOR_OUTPUT,
   ORIGINAL,
+  PASTED,
   randomSamples,
 } from './contribute-check-samples.mjs';
 
@@ -64,10 +65,7 @@ test(
           ),
         ),
       );
-      if (name === 'read') return out.flat();
-      for (const { kept } of out)
-        assert.ok(kept, 'other editors keep their syntax');
-      return out.flatMap(it => it.results);
+      return out.flat();
     };
 
     /** every sample: what its page shows beyond the original is reported */
@@ -199,8 +197,102 @@ test(
         md('| a | b |\n|:--|--:|\n| **粗** | ==亮== `<img>` |\n'),
         md('- [ ] a :smile:\n\n1. b\n\n$$\n\\frac{a}{b}\n$$\n\n~~删~~ H~2~O\n'),
         md('```ts title="a.ts"\nconst a = <img src={logo} />\n```\n'),
+        // (cannot be clicked by a reader)
+        md(
+          '[a](ftp://ftp.example.com/a.zip) <ssh://git@git.example.com/a.git> [b](file:///mnt/a) [c](vscode://file/a)\n',
+        ),
+        ...PASTED.map(it => html(it)),
       ]);
     });
+
+    await t.test('text that would cover other text', async () => {
+      const link = '<a href="https://a.example/x">\u3000\u3000</a>';
+      const bodies = [
+        'font-size:3000px;line-height:0',
+        'font-size:3000px',
+        'font-size:200pt',
+        'font-size:50em',
+        'font-size:calc(100px * 30)',
+        'font-size:100vw',
+        'line-height:0',
+        'line-height:0.1',
+        'line-height:1px',
+        'font-size:90px;line-height:12px',
+        'font-size:5em;line-height:20px',
+        'line-height:calc(0px)',
+      ].map(it => html(`<p>x</p><p><span style="${it}">${link}</span></p>`));
+      bodies.push(
+        html(
+          `<table><tr><td data-font-size="3000px" style="font-size:3000px"><p>${link}</p></td></tr></table>`,
+        ),
+        html(`<p data-indent="99999">x</p>`),
+      );
+      for (const [i, { added }] of (await run('check', bodies)).entries())
+        assert.match(added.join(), /样式：/, bodies[i].now);
+    });
+
+    await t.test('a page a link opens cannot reach this one', async () => {
+      const { reader, text, editor, opened } = await evaluateInChrome(chrome, [
+        'window.process = { env: {} }',
+        script,
+        `links(${JSON.stringify(
+          [
+            'target="_blank" rel="opener"',
+            'target="other" rel="opener"',
+            'target="other"',
+            'type="block" rel="opener"',
+            'class="css-1abc MuiBackdrop-root"',
+          ]
+            .map(it => `<p><a href="https://a.example/" ${it}>x</a></p>`)
+            .join('') + '<p><a href="ftp://a.example/b">FTP</a></p>',
+        )})`,
+      ]);
+      assert.equal(reader.length, 5);
+      assert.match(text, /FTP/, 'only cannot be clicked');
+      assert.equal(editor.length, 5);
+      for (const { rel, classes } of [...reader, ...editor]) {
+        assert.match(rel ?? '', /\bnoopener\b/);
+        // a class of the page itself could lay the link over it
+        assert.doesNotMatch(classes, /css-|Mui/);
+      }
+      assert.ok(opened.length > 0);
+      for (const it of opened) assert.equal(it[2], 'noopener');
+    });
+
+    await t.test('links as the browser reads them', async () => {
+      const results = await run('check', [
+        md('[x](<https:\t/\t/a.example/b>) <https://b.example/>'),
+        html(
+          '<p>a="b</p><p><a href="https:\n/\n/c.example/x">y</a> ="</p><a type="block" href="//d.example/">z</a>',
+        ),
+      ]);
+      assert.deepEqual(
+        results.map(it => it.links),
+        [
+          ['https://a.example/b', 'https://b.example/'],
+          ['https://c.example/x', '//d.example/'],
+        ],
+      );
+    });
+
+    await t.test(
+      'what another editor of the page knows is not read',
+      async () => {
+        const hidden = md(
+          ':::excalidraw\n```\n:::\n\n![x](https://a.example/a.png)\n\n<iframe src="https://a.example/f"></iframe>\n\n```\n',
+        );
+        await nothingNew([hidden]);
+        // the editor of the console does not know :::youtube
+        const video = attrs =>
+          `:::youtube {src="https://www.youtube.com/watch?v=abcdefghijk"${attrs}} :::\n`;
+        await nothingNew([md('改\n\n' + video(''), video(''))]);
+        const [{ added }] = await run('check', [
+          md(video(' title="![x](https://a.example/a.png)"'), video('')),
+        ]);
+        assert.match(added.join(), /图片：https:\/\/a\.example\/a\.png/);
+        assert.deepEqual(await run('read', [hidden]), [[]]);
+      },
+    );
 
     await t.test('random documents', async () => {
       const seen = await compare(randomSamples(count, seed));
@@ -216,12 +308,10 @@ test(
           md('[r]: https://new.example/r.png\n'),
           md('- a\n\n  [r]: https://new.example/r.png\n'),
           md('![x][r]'),
-          // the page of a reader finds this definition the second time
-          md('- ![x][r]\n\n- a\n\n  [r]: https://new.example/r.png\n'),
         ]);
         assert.deepEqual(
           results.map(it => it.added),
-          [[], [], [], ['图片：https://new.example/r.png']],
+          [[], [], []],
         );
       },
     );
@@ -247,7 +337,13 @@ test(
           '[a](b'.repeat(20_000),
           '```\na\n```\n\n'.repeat(100_000),
           '<b x=1>'.repeat(100_000),
+          '<details>'.repeat(110_000),
         ].map(it => ({ ...md(it), limit: 1000 })),
+        // nested tags take the browser itself minutes
+        ...['<details>', '<ul><li><p>', '<table><tr><td>'].map(it => ({
+          ...html('<p>x</p>' + it.repeat(1_000_000 / it.length)),
+          limit: 1000,
+        })),
       ]);
       assert.match(deep.failed, /RangeError/);
       for (const it of slow) {

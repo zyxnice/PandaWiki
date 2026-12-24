@@ -225,7 +225,6 @@ test(
       'entities twice',
       'percent',
       'escapes',
-      'line break',
       'encoded line break',
       'comment',
       'definition',
@@ -238,7 +237,9 @@ test(
     }
     assert.deepEqual(found.known, []);
     assert.deepEqual(found.other, []);
-    assert.match(out.listed, /https:\/\/listed\.example\/x/);
+    assert.equal(out.listed.length, 3);
+    for (const it of out.listed)
+      assert.match(it ?? '', /https:\/\/listed\.example\/x/);
 
     const target = { kb_id: 'kb1', id: 'c1' };
     assert.deepEqual(out.approve, {
@@ -354,5 +355,6 @@ test(
         type,
       );
     }
+    assert.deepEqual(out.edited, { shown: true, loads: [] });
   },
 );

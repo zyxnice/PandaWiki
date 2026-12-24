@@ -543,6 +543,13 @@ export const EDITOR_OUTPUT = [
   '<p><a target="_blank" type="icon" title="a;b(c)" href="https://example.com/a?b=1;c=2">a;b(c)</a></p><p data-indent="2" style="text-align: right; margin-left: 64px;">x</p>',
 ];
 
+/** what stays of text copied from other pages */
+export const PASTED = [
+  '<p>参考 <a class="reference external" href="https://a.example/x">官方文档</a> 说明</p>',
+  '<p>见 <a href="https://zh.example.org/wiki/A" class="mw-redirect" title="A" rel="nofollow ugc external">A</a></p>',
+  '<p><span style="font-size: 12pt; line-height: 150%">a</span><span style="font-size: 14px; line-height: 24px">b</span><span style="font-size: 1.25rem; line-height: 1.75">c</span><span style="font-size: x-large; line-height: normal">d</span><span style="line-height: 26px">e</span><span style="font-size: 72pt; line-height: 1">f</span></p>',
+];
+
 /** code examples: every one of these in every one of the forms (@@) */
 export const CODES = [
   '<img>',

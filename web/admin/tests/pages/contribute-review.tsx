@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 import type { ContributeDetail } from '@/request/contribute';
 import { newAddresses } from '@/utils/contributeSource';
+import { Editor as EditorContent, useTiptap } from '@ctzhian/tiptap';
 
 const memory = new Map<string, string>();
 Object.defineProperty(window, 'localStorage', {
@@ -309,7 +310,6 @@ const active = () => {
       'no protocol': '<img src="//new.example/a">',
       backslashes: '<a href="/\\new.example/a">x</a>',
       'no slashes': '<a href="https:new.example/a">x</a>',
-      'line break': '<a href="ht\ntps://new.exa\nmple/a">x</a>',
       'encoded line break': '<a href=ht&#10;tps://new.exa&Tab;mple/a>x</a>',
       www: '看 www.new.example/a',
       comment: '<!-- https://new.example/a -->',
@@ -330,11 +330,23 @@ const active = () => {
         ),
       ]),
     );
-    let page = await show({
-      content: '<p>x</p><!-- https://listed.example/x -->',
-    });
-    out.listed = document.querySelector<HTMLElement>('.addresses')!.innerText;
-    await page.done();
+    // in the dialog, also those a browser puts together from several parts
+    let page: Awaited<ReturnType<typeof show>>;
+    out.listed = [];
+    for (const [type, content] of [
+      ['html', '<p>x</p><!-- https://listed.example/x -->'],
+      [
+        'html',
+        '<p>a="b</p><p><a href="https:\n/\n/listed.example/x">y</a></p>',
+      ],
+      ['md', '[y](<https:\t/\t/listed.example/x>)'],
+    ]) {
+      page = await show({ meta: { emoji: '', content_type: type }, content });
+      (out.listed as unknown[]).push(
+        document.querySelector<HTMLElement>('.addresses')?.innerText,
+      );
+      await page.done();
+    }
 
     // an ordinary change: the shown version goes with the approval; two
     // clicks send one request
@@ -603,6 +615,28 @@ const active = () => {
         !buttons('采纳')[0].disabled;
       await page.done();
     }
+
+    // an editor for rich text knows more syntax (:::excalidraw): one opened
+    // before does not change what the preview shows
+    const editing = createRoot(
+      app.appendChild(document.createElement('section')),
+    );
+    const Editing = () => (
+      <EditorContent editor={useTiptap({ editable: true }).editor!} />
+    );
+    editing.render(<Editing />);
+    await wait(500);
+    page = await show({
+      meta: { emoji: '', content_type: 'md' },
+      content:
+        'TEXT_END\n\n:::excalidraw\n```\n:::\n\n![x](https://code.example/a.png)\n\n```\n',
+    });
+    loads.splice(0);
+    await click('渲染预览');
+    await wait(500);
+    out.edited = { shown: page.text().includes('TEXT_END'), loads };
+    await page.done();
+    editing.unmount();
 
     out.ran = marks.__ran;
     return out;

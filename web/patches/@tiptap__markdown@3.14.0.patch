@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index f1d1de07875ac295b5ac7cca501d98c88d27fda9..47e5110b3219994e37430b8896e6203219582a3b 100644
+index f1d1de07875ac295b5ac7cca501d98c88d27fda9..4552ea9f1092f8d7b3746c4b6029e2ac1c668db4 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -93,6 +93,9 @@ function assumeContentType(content, contentType) {
@@ -12,7 +12,39 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..47e5110b3219994e37430b8896e62032
  // src/MarkdownManager.ts
  var MarkdownManager = class {
    /**
-@@ -198,6 +201,23 @@ var MarkdownManager = class {
+@@ -107,8 +110,11 @@ var MarkdownManager = class {
+     this.extensions = [];
+     this.lastParseResult = null;
+     var _a, _b, _c, _d, _e;
+-    this.markedInstance = (_a = options == null ? void 0 : options.marked) != null ? _a : _marked.marked;
+-    this.lexer = new this.markedInstance.Lexer();
++    // PandaWiki patch: each editor has a marked of its own (as does the lexer below). With the
++    // shared one, the syntax of every editor opened before stayed: the same document was read
++    // differently after another kind of editor had been on the page.
++    this.markedInstance = (_a = options == null ? void 0 : options.marked) != null ? _a : new _marked.Marked();
++    this.lexer = new this.markedInstance.Lexer(this.markedInstance.defaults);
+     this.indentStyle = (_c = (_b = options == null ? void 0 : options.indentation) == null ? void 0 : _b.style) != null ? _c : "space";
+     this.indentSize = (_e = (_d = options == null ? void 0 : options.indentation) == null ? void 0 : _d.size) != null ? _e : 2;
+     this.baseExtensions = (options == null ? void 0 : options.extensions) || [];
+@@ -122,7 +128,7 @@ var MarkdownManager = class {
+       const flattened = _core.flattenExtensions.call(void 0, options.extensions);
+       flattened.forEach((ext) => this.registerExtension(ext, false));
+     }
+-    this.lexer = new this.markedInstance.Lexer();
++    this.lexer = new this.markedInstance.Lexer(this.markedInstance.defaults);
+   }
+   /** Returns the underlying marked instance. */
+   get instance() {
+@@ -176,7 +182,7 @@ var MarkdownManager = class {
+     if (tokenizer && this.hasMarked()) {
+       this.registerTokenizer(tokenizer);
+       if (recreateLexer) {
+-        this.lexer = new this.markedInstance.Lexer();
++        this.lexer = new this.markedInstance.Lexer(this.markedInstance.defaults);
+       }
+     }
+   }
+@@ -198,6 +204,23 @@ var MarkdownManager = class {
        inlineTokens: tokenizeInline,
        blockTokens: tokenizeBlock
      };
@@ -36,7 +68,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..47e5110b3219994e37430b8896e62032
      let startCb;
      if (!start) {
        startCb = (src) => {
-@@ -215,8 +235,12 @@ var MarkdownManager = class {
+@@ -215,8 +238,12 @@ var MarkdownManager = class {
        name,
        level,
        start: startCb,
@@ -51,7 +83,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..47e5110b3219994e37430b8896e62032
          if (result && result.type) {
            return {
              ...result,
-@@ -678,7 +702,15 @@ var MarkdownManager = class {
+@@ -678,7 +705,15 @@ var MarkdownManager = class {
          if (!Array.isArray(nodes) && nodes.content) {
            return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
          }
@@ -68,7 +100,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..47e5110b3219994e37430b8896e62032
        },
        indent: (content) => {
          return this.indentString + content;
-@@ -714,6 +746,22 @@ var MarkdownManager = class {
+@@ -714,6 +749,22 @@ var MarkdownManager = class {
    renderNodesWithMarkBoundaries(nodes, parentNode, separator = "", level = 0) {
      const result = [];
      const activeMarks = /* @__PURE__ */ new Map();
@@ -91,7 +123,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..47e5110b3219994e37430b8896e62032
      nodes.forEach((node, i) => {
        const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
        if (!node.type) {
-@@ -721,6 +769,11 @@ var MarkdownManager = class {
+@@ -721,6 +772,11 @@ var MarkdownManager = class {
        }
        if (node.type === "text") {
          let textContent = node.text || "";
@@ -103,7 +135,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..47e5110b3219994e37430b8896e62032
          const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
          const marksToClose = findMarksToClose(activeMarks, currentMarks);
          const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
-@@ -766,18 +819,22 @@ var MarkdownManager = class {
+@@ -766,18 +822,22 @@ var MarkdownManager = class {
            const mark = activeMarks.get(markType);
            const closeMarkdown = this.getMarkClosing(markType, mark);
            if (closeMarkdown) {
@@ -129,9 +161,18 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..47e5110b3219994e37430b8896e62032
      });
      return result.join(separator);
 diff --git a/dist/index.js b/dist/index.js
-index 9e6f25f86ade5ddbd7462084e97390ac0e110797..543fd9e95284d924f922e1dd234fa463f252a535 100644
+index 9e6f25f86ade5ddbd7462084e97390ac0e110797..b0d54e6ee2b922217eb542d73f000ee8f01076e2 100644
 --- a/dist/index.js
 +++ b/dist/index.js
+@@ -10,7 +10,7 @@ import {
+   generateJSON,
+   getExtensionField
+ } from "@tiptap/core";
+-import { marked } from "marked";
++import { Marked } from "marked";
+ 
+ // src/utils.ts
+ function wrapInMarkdownBlock(prefix, content) {
 @@ -93,6 +93,9 @@ function assumeContentType(content, contentType) {
    return contentType;
  }
@@ -142,7 +183,39 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..543fd9e95284d924f922e1dd234fa463
  // src/MarkdownManager.ts
  var MarkdownManager = class {
    /**
-@@ -198,6 +201,23 @@ var MarkdownManager = class {
+@@ -107,8 +110,11 @@ var MarkdownManager = class {
+     this.extensions = [];
+     this.lastParseResult = null;
+     var _a, _b, _c, _d, _e;
+-    this.markedInstance = (_a = options == null ? void 0 : options.marked) != null ? _a : marked;
+-    this.lexer = new this.markedInstance.Lexer();
++    // PandaWiki patch: each editor has a marked of its own (as does the lexer below). With the
++    // shared one, the syntax of every editor opened before stayed: the same document was read
++    // differently after another kind of editor had been on the page.
++    this.markedInstance = (_a = options == null ? void 0 : options.marked) != null ? _a : new Marked();
++    this.lexer = new this.markedInstance.Lexer(this.markedInstance.defaults);
+     this.indentStyle = (_c = (_b = options == null ? void 0 : options.indentation) == null ? void 0 : _b.style) != null ? _c : "space";
+     this.indentSize = (_e = (_d = options == null ? void 0 : options.indentation) == null ? void 0 : _d.size) != null ? _e : 2;
+     this.baseExtensions = (options == null ? void 0 : options.extensions) || [];
+@@ -122,7 +128,7 @@ var MarkdownManager = class {
+       const flattened = flattenExtensions(options.extensions);
+       flattened.forEach((ext) => this.registerExtension(ext, false));
+     }
+-    this.lexer = new this.markedInstance.Lexer();
++    this.lexer = new this.markedInstance.Lexer(this.markedInstance.defaults);
+   }
+   /** Returns the underlying marked instance. */
+   get instance() {
+@@ -176,7 +182,7 @@ var MarkdownManager = class {
+     if (tokenizer && this.hasMarked()) {
+       this.registerTokenizer(tokenizer);
+       if (recreateLexer) {
+-        this.lexer = new this.markedInstance.Lexer();
++        this.lexer = new this.markedInstance.Lexer(this.markedInstance.defaults);
+       }
+     }
+   }
+@@ -198,6 +204,23 @@ var MarkdownManager = class {
        inlineTokens: tokenizeInline,
        blockTokens: tokenizeBlock
      };
@@ -166,7 +239,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..543fd9e95284d924f922e1dd234fa463
      let startCb;
      if (!start) {
        startCb = (src) => {
-@@ -215,8 +235,12 @@ var MarkdownManager = class {
+@@ -215,8 +238,12 @@ var MarkdownManager = class {
        name,
        level,
        start: startCb,
@@ -181,7 +254,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..543fd9e95284d924f922e1dd234fa463
          if (result && result.type) {
            return {
              ...result,
-@@ -678,7 +702,15 @@ var MarkdownManager = class {
+@@ -678,7 +705,15 @@ var MarkdownManager = class {
          if (!Array.isArray(nodes) && nodes.content) {
            return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
          }
@@ -198,7 +271,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..543fd9e95284d924f922e1dd234fa463
        },
        indent: (content) => {
          return this.indentString + content;
-@@ -714,6 +746,22 @@ var MarkdownManager = class {
+@@ -714,6 +749,22 @@ var MarkdownManager = class {
    renderNodesWithMarkBoundaries(nodes, parentNode, separator = "", level = 0) {
      const result = [];
      const activeMarks = /* @__PURE__ */ new Map();
@@ -221,7 +294,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..543fd9e95284d924f922e1dd234fa463
      nodes.forEach((node, i) => {
        const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
        if (!node.type) {
-@@ -721,6 +769,11 @@ var MarkdownManager = class {
+@@ -721,6 +772,11 @@ var MarkdownManager = class {
        }
        if (node.type === "text") {
          let textContent = node.text || "";
@@ -233,7 +306,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..543fd9e95284d924f922e1dd234fa463
          const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
          const marksToClose = findMarksToClose(activeMarks, currentMarks);
          const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
-@@ -766,18 +819,22 @@ var MarkdownManager = class {
+@@ -766,18 +822,22 @@ var MarkdownManager = class {
            const mark = activeMarks.get(markType);
            const closeMarkdown = this.getMarkClosing(markType, mark);
            if (closeMarkdown) {

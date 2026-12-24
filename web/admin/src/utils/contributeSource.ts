@@ -175,11 +175,7 @@ const decode = (text: string, entities: HTMLTextAreaElement) => {
 export function externalAddresses(source: string): Set<string> {
   const found = new Set<string>();
   const entities = box();
-  // attributes over several lines are also read as one
-  const joined = (source.match(/=\s*(?:"[^"]*"|'[^']*')/g) || [])
-    .filter(value => /[\n\r\t]/.test(value))
-    .map(value => value.replace(/[\n\r\t]/g, ''));
-  for (const token of [source, ...joined].join('\n').split(/[\s<>]+/)) {
+  for (const token of source.split(/[\s<>]+/)) {
     const own: string[] = [];
     let text = token;
     for (let layer = 0; layer < 6; layer++) {
@@ -207,10 +203,18 @@ export function externalAddresses(source: string): Set<string> {
   return found;
 }
 
-/** what now names and old does not, with the site when it reads otherwise */
-export const newAddresses = (old: string, now: string) => {
+/**
+ * What now names and old does not, with the site when it reads otherwise.
+ * links: the addresses the editor reads in now, for those the source has in
+ * several parts (browsers leave line breaks and tabs in an address out).
+ */
+export const newAddresses = (
+  old: string,
+  now: string,
+  links: string[] = [],
+) => {
   const known = externalAddresses(old);
-  return [...externalAddresses(now)]
+  return [...externalAddresses([now, ...links].join('\n'))]
     .filter(a => !known.has(a))
     .map(a => {
       const site = siteOf(a);

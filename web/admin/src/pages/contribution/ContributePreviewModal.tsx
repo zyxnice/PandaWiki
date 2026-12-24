@@ -62,8 +62,11 @@ const ContributePreviewModal = ({
   const [side, setSide] = useState<ContributeSide>();
   // “原文对照”显示过的内容的版本
   const [shownVersion, setShownVersion] = useState('');
-  // 查过没有新增图片、流程图等的内容
-  const [checked, setChecked] = useState<ContributeDetail | null>(null);
+  // 查过没有新增图片、流程图等的内容，和其中链接的地址
+  const [checked, setChecked] = useState<{
+    detail: ContributeDetail;
+    links: string[];
+  } | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [docModalOpen, setDocModalOpen] = useState(false);
@@ -129,7 +132,11 @@ const ContributePreviewModal = ({
     () => setShownVersion(detail?.content_version ?? ''),
     [detail],
   );
-  const onPassed = useCallback(() => setChecked(detail), [detail]);
+  const onPassed = useCallback(
+    (links: string[]) => detail && setChecked({ detail, links }),
+    [detail],
+  );
+  const passed = checked?.detail === detail ? checked : null;
 
   const approveChange = () =>
     audit(
@@ -204,9 +211,7 @@ const ContributePreviewModal = ({
                 <Button
                   size='small'
                   variant='contained'
-                  disabled={
-                    !canApprove(detail) || !shownVersion || checked !== detail
-                  }
+                  disabled={!canApprove(detail) || !shownVersion || !passed}
                   onClick={() =>
                     detail.type === 'add'
                       ? setDocModalOpen(true)
@@ -306,12 +311,7 @@ const ContributePreviewModal = ({
             </Stack>
             <Stack direction='row' gap={1}>
               {viewButton('原文对照', !preview, () => setPreview(false))}
-              {viewButton(
-                '渲染预览',
-                preview,
-                () => setPreview(true),
-                checked !== detail,
-              )}
+              {viewButton('渲染预览', preview, () => setPreview(true), !passed)}
               {!preview && sides.length > 1 && (
                 <Stack direction='row' gap={1} sx={{ ml: 'auto' }}>
                   {sides.map(it =>
@@ -354,6 +354,7 @@ const ContributePreviewModal = ({
                     title: sourceTitle('提交的内容', detail.meta.content_type),
                     content: detail.content,
                   }}
+                  links={passed?.links}
                   onShown={onShown}
                 />
               )}

@@ -73,6 +73,8 @@ interface SourceDiffProps {
   /** 对照的旧内容；没有时只显示提交的内容 */
   old?: { title: string; content: string };
   now: { title: string; content: string };
+  /** 编辑器从提交内容里读出的链接地址；还没查完时没有 */
+  links?: string[];
   /** 显示出来之后调用 */
   onShown: () => void;
 }
@@ -81,7 +83,7 @@ interface SourceDiffProps {
  * 原文对照：旧内容和提交内容的原始代码逐行并排，只作为文本显示，一个字也不省略
  * （没有变化的行也不折叠），看不见的字符写成 ⟦U+200B⟧ 这样的标记。
  */
-const SourceDiff = ({ old, now, onShown }: SourceDiffProps) => {
+const SourceDiff = ({ old, now, links, onShown }: SourceDiffProps) => {
   const from = old?.content;
   const { rows, tooMany } = useMemo(() => {
     const lines = sourceLines(now.content);
@@ -98,8 +100,8 @@ const SourceDiff = ({ old, now, onShown }: SourceDiffProps) => {
     };
   }, [from, now.content]);
   const addresses = useMemo(
-    () => newAddresses(from ?? '', now.content),
-    [from, now.content],
+    () => newAddresses(from ?? '', now.content, links),
+    [from, now.content, links],
   );
   useEffect(onShown, [onShown]);
 

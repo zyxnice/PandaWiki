@@ -3,7 +3,7 @@
 # ghcr.io/<owner>/panda-wiki-nginx — a drop-in replacement for the official
 # panda-wiki-nginx image (same Dockerfile, same layout).
 #
-# - push to main or meicet/** (web/admin changes), or a meicet-v* tag: build + push
+# - push to main or meicet/** (web/admin or shared package changes), or a meicet-v* tag: build + push
 # - pull_request to main or meicet/**: lint + build only (no push)
 # - workflow_dispatch: build + push from the selected ref
 name: Meicet Admin Image (ghcr)
@@ -15,6 +15,7 @@ on:
       - 'meicet/**'
     paths:
       - 'web/admin/**'
+      - 'web/packages/**'
       - 'web/package.json'
       - 'web/pnpm-lock.yaml'
       - 'web/pnpm-workspace.yaml'
@@ -27,6 +28,7 @@ on:
       - 'meicet/**'
     paths:
       - 'web/admin/**'
+      - 'web/packages/**'
       - 'web/package.json'
       - 'web/pnpm-lock.yaml'
       - 'web/pnpm-workspace.yaml'

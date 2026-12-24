@@ -68,12 +68,45 @@ const isStyle = (value: unknown) =>
   [...String(value).matchAll(/([\w-]*)\s*\(/g)].every(([, name]) =>
     STYLE_FUNCTIONS.test(name),
   );
+
+/** 折算成像素，相对值按 16px 的正文算；认不出来的是 NaN */
+const pixels = (value: unknown) => {
+  const [, number = NaN, unit = ''] =
+    /^(\d{0,4}(?:\.\d{1,20})?)(px|pt|r?em|%|)$/.exec(String(value)) ?? [];
+  return +number * ({ px: 1, pt: 4 / 3, '%': 0.16 }[unit] ?? 16);
+};
+const isRelative = (value: unknown) => /(?:[\d.]|\dem|%)$/.test(String(value));
+
+// 字号、行高不受限制时，一个看不见的链接就能盖住整个正文区
+const isFontSize = (value: unknown, attrs: Attrs) =>
+  /^(?:normal|inherit|initial|unset|medium|smaller|(?:xx?-)?small|(?:x{1,3}-)?large)$/.test(
+    String(value),
+  ) ||
+  // 表格可以套表格，单元格里的相对字号会逐层放大
+  pixels(value) <= ('colspan' in attrs && isRelative(value) ? 16 : 100);
+// 行高小于字号时，文字会叠到上下文上
+const isLineHeight = (value: unknown, { fontSize }: Attrs) => {
+  if (/^(?:normal|inherit|initial|unset)$/.test(String(value))) return true;
+  const height = pixels(value);
+  const least = isRelative(value) ? 16 : pixels(fontSize) || 12;
+  return height >= least && height <= 1000;
+};
+
 const isSize = (value: unknown) =>
   [value].flat().every(it => /^\d{0,5}(\.\d+)?(px|%)?$/.test(String(it ?? '')));
+const isIndent = (value: unknown) => /^1?\d$/.test(String(value));
 const isFlag = (value: unknown) => /^(true|false)$/.test(String(value));
 const isWord = (value: unknown) => /^[\p{L}\p{N}\s_:.-]*$/u.test(String(value));
 // 只作为文字显示，或者交给 KaTeX（不加载地址）
 const isText = () => true;
+// ftp、file、vscode 这类地址读者页不给点，只有会执行内容的不行
+const isHref = (value: unknown) =>
+  isSafeLinkUrl(value) ||
+  !/^[^a-z]*(?:javascript|vbscript|data|blob):/i.test(
+    String(value).replace(/[\t\n\r]/g, ''),
+  );
+// 显示链接时不用它的 class
+const isLinkClass = (_: unknown, attrs: Attrs) => 'href' in attrs;
 
 /** 可以自由改动的属性，以及它的值必须是什么样 */
 const FREE_ATTRS = new Map(
@@ -81,14 +114,18 @@ const FREE_ATTRS = new Map(
     [
       ['title alt tooltip latex language name size', isText],
       ['id type variant target rel', isWord],
-      ['href', isSafeLinkUrl],
+      ['href', isHref],
+      ['class', isLinkClass],
+      ['indent', isIndent],
+      ['fontSize', isFontSize],
+      ['lineHeight', isLineHeight],
       ['open checked controls loop muted', isFlag],
-      ['indent level start colspan rowspan colwidth width height', isSize],
+      ['level start colspan rowspan colwidth width height', isSize],
       [
-        'textAlign align verticalAlign lineHeight fontFamily fontSize fontWeight color backgroundColor bgcolor',
+        'textAlign align verticalAlign fontFamily fontWeight color backgroundColor bgcolor',
         isStyle,
       ],
-    ] as [string, (value: unknown) => boolean][]
+    ] as [string, (value: unknown, attrs: Attrs) => boolean][]
   ).flatMap(([names, test]) =>
     names.split(' ').map(name => [name, test] as const),
   ),
@@ -100,71 +137,76 @@ const withoutBasePath = (value: unknown) =>
     ? value.replace(/^(?:\/[\w.~-]+)*(?=\/static-file\/)/, '')
     : value;
 
-/**
- * 用一个新的编辑器实例解析：实例会记住以前文档里的链接定义。
- *
- * marked 是全局的，页面上每个编辑器都往里加自己的语法（可编辑的比读者页多），所以先
- * 恢复成初始状态，解析完再放回去；这中间都是同步的。
- */
+/** 浏览器会去掉地址里的换行和制表符 */
+const asAddress = (value: unknown) => String(value).replace(/[\t\n\r]/g, '');
+
+const CHUNK = 8192;
+
+/** 每次用新的编辑器实例解析，结果只由正文决定 */
 function parse(
   anyEditor: Editor,
   { content, markdown }: ContributeBody,
   deadline: number,
+  exclude: 'youtube'[] = [],
 ) {
-  const marked = (anyEditor as any).markdown.instance;
   const NewEditor = anyEditor.constructor as new (options: object) => Editor;
-  const inTime = () => {
-    if (performance.now() > deadline) throw new Error('timeout');
+  const inTime = (left = 0) => {
+    if (performance.now() + left > deadline) throw new Error('timeout');
   };
-  const saved = marked.defaults;
-  marked.setOptions(marked.getDefaults());
-  // 不认任何语法，只借 marked 每读一段都会问一遍的机会，让写得很慢的正文停下来
-  marked.use({
+  // 标签套得很深时，浏览器自己读 HTML 就要几分钟，中途停不下来：先一段一段读一遍看要
+  // 多久，读的结果不用。这个文档没有窗口，和 DOMParser 一样不加载也不执行任何内容
+  const tryHTML = (html: string) => {
+    if (html.length <= CHUNK) return;
+    const start = performance.now();
+    const page = document.implementation.createHTMLDocument();
+    page.open();
+    for (let i = 0; i < html.length; i += CHUNK) {
+      page.write(html.slice(i, i + CHUNK));
+      inTime(performance.now() - start); // 真正解析时还要这么久
+    }
+    page.close();
+  };
+  if (!markdown) tryHTML(content);
+  const editor = new NewEditor({
+    element: null,
+    editable: false,
+    extensions: getExtensions({ editable: false, exclude }),
+    content: markdown ? '' : content,
+    // 不认任何标签，只借每读一个都会问一遍的机会，让很慢的正文停下来
+    parseOptions: { ruleFromNode: () => inTime() },
+  });
+  if (!markdown) return { editor, doc: editor.getJSON() as DocNode };
+
+  // 自己转成文档：编辑器遇到转不了的内容会悄悄显示成空白
+  const manager = (editor as any).markdown;
+  // 同样只为了能停下来
+  manager.instance.use({
     extensions: ['block', 'inline'].map(level => ({
       name: `deadline-${level}`,
       level,
-      tokenizer: inTime,
+      tokenizer: () => inTime(),
     })),
   });
-  try {
-    const editor = new NewEditor({
-      element: null,
-      editable: false,
-      extensions: getExtensions({ editable: false }),
-      content: markdown ? '' : content,
-    });
-    if (!markdown) {
-      inTime();
-      return { editor, docs: [editor.getJSON() as DocNode] };
-    }
-    // 自己转成文档：编辑器遇到转不了的内容会悄悄显示成空白
-    const manager = (editor as any).markdown;
-    // 正文里的每个 HTML 标签都要单独转换，也很慢
-    const convert = manager.parseHTMLToken;
-    manager.parseHTMLToken = (token: unknown) => {
-      inTime();
-      return convert.call(manager, token);
-    };
-    const read = () =>
-      editor.schema.nodeFromJSON(manager.parse(content)).toJSON() as DocNode;
-    const docs = [read()];
-    // 读者页用同一个实例解析两遍（创建时一遍，setContent 又一遍），第二遍里才认得的
-    // 链接定义也算
-    const { links } = manager.lexer.tokens;
-    if (Object.keys(links).length > 0) docs.push(read());
-    return { editor, docs };
-  } finally {
-    marked.setOptions(saved);
-  }
+  // 正文里的每个 HTML 标签都要单独转换，也很慢
+  const convert = manager.parseHTMLToken;
+  manager.parseHTMLToken = (token: { text?: string; raw?: string }) => {
+    inTime();
+    tryHTML(token.text || token.raw || '');
+    return convert.call(manager, token);
+  };
+  const doc = editor.schema.nodeFromJSON(manager.parse(content)).toJSON();
+  return { editor, doc: doc as DocNode };
 }
 
 /** 正文里要在原文里找得到的内容：标识 -> 说明 */
 function collect(anyEditor: Editor, body: ContributeBody, deadline: number) {
-  const { editor, docs } = parse(anyEditor, body, deadline);
+  const { editor, doc } = parse(anyEditor, body, deadline);
   const found = new Map<string, ContributeAddition>();
+  const links = new Set<string>();
   // 站内文件的可见范围按正文里写到的文件名计算，写在链接、文字或代码里都算
   const texts = [body.content, decodeEntities(body.content)];
   let near = '';
+  let youtube = false;
   const add = (kind: string, id: unknown[], content: unknown) => {
     const key = JSON.stringify([kind, ...id]);
     if (!found.has(key))
@@ -184,19 +226,17 @@ function collect(anyEditor: Editor, body: ContributeBody, deadline: number) {
         ([name, value]) =>
           (value ?? '') !== '' &&
           value !== type.spec.attrs?.[name]?.default &&
-          !FREE_ATTRS.get(name)?.(value),
+          !FREE_ATTRS.get(name)?.(value, attrs),
       );
   const addAttrs = (type: string, attrs: (readonly [string, unknown])[]) =>
     attrs.forEach(([name, value]) =>
       add(name === 'href' ? '链接' : '样式', [type, name, value], value),
     );
   const visit = ({ type, attrs = {}, text = '', marks, content }: DocNode) => {
-    // 浏览器会去掉地址里的换行和制表符
-    texts.push(
-      text,
-      ...Object.values(attrs).map(it => String(it).replace(/[\t\n\r]/g, '')),
-    );
+    texts.push(text, ...Object.values(attrs).map(asAddress));
+    if (attrs.href) links.add(asAddress(attrs.href));
     near = text.trim().slice(-20) || near;
+    youtube ||= type === 'youtube';
     const values = fixed(attrs, editor.schema.nodes[type]);
     if (type === 'emoji' && pictures.has(attrs.name)) {
       add(KINDS.emoji, [type, attrs.name], `:${attrs.name}:`);
@@ -214,10 +254,12 @@ function collect(anyEditor: Editor, body: ContributeBody, deadline: number) {
     );
     content?.forEach(visit);
   };
-  docs.forEach(visit);
+  visit(doc);
+  // 后台的编辑页不认 :::youtube，那一段在那里按普通正文显示
+  if (youtube) visit(parse(anyEditor, body, deadline, ['youtube']).doc);
   near = '';
   for (const name of fileNames(texts)) add('站内文件', [name], name);
-  return found;
+  return { found, links };
 }
 
 const decodeEntities = (text: string) => {
@@ -245,7 +287,8 @@ function fileNames(texts: string[]) {
 }
 
 /**
- * 投稿内容里有、原文里没有的图片、流程图等，按出现的顺序；空数组表示没有。
+ * added：投稿内容里有、原文里没有的图片、流程图等，按出现的顺序；空数组表示没有。
+ * links：投稿内容里所有链接的地址，按浏览器实际打开的样子。
  * 投稿内容解析不了或者超时时抛出错误，不能当作没有。
  * @param editor 页面上任意一个编辑器实例，只用来取得编辑器的类
  * @param before 投稿时的原文；新文档为空
@@ -256,18 +299,19 @@ export function contributeAdditions(
   before: ContributeBody,
   now: ContributeBody,
   limit = 30_000,
-): ContributeAddition[] {
+): { added: ContributeAddition[]; links: string[] } {
   const deadline = performance.now() + limit;
-  const added = collect(editor, now, deadline);
-  if (added.size === 0 || !before.content) return [...added.values()];
-  let known = new Map<string, ContributeAddition>();
-  try {
-    known = collect(editor, before, deadline);
-  } catch (error) {
-    if (performance.now() > deadline) throw error;
-    // 原文本来就显示不出来，当作里面什么都没有
+  const { found, links } = collect(editor, now, deadline);
+  if (found.size > 0 && before.content) {
+    try {
+      for (const key of collect(editor, before, deadline).found.keys())
+        found.delete(key);
+    } catch (error) {
+      if (/timeout/.test(String(error))) throw error;
+      // 原文本来就显示不出来，当作里面什么都没有
+    }
   }
-  return [...added].filter(([key]) => !known.has(key)).map(([, it]) => it);
+  return { added: [...found.values()], links: [...links] };
 }
 
 /** 说明一处新增：类型、内容和位置 */

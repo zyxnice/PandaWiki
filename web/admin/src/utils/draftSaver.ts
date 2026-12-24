@@ -348,6 +348,26 @@ export const createDraftSaver = ({
       });
     },
 
+    /**
+     * Is the stored draft still the one the editor loaded or last saved?
+     * Only looks, after the saves queued so far. Or why it could not be read.
+     */
+    check(target: DraftTarget): Promise<'current' | 'changed' | SaveFailure> {
+      return enqueue(target.nodeId, async () => {
+        if (halted) return 'unauthorized';
+        const base = versions.get(target.nodeId);
+        // an older backend, without versions
+        if (!base || !getLatest) return 'current';
+        try {
+          const { version } = await getLatest(target);
+          return !version || version === base ? 'current' : 'changed';
+        } catch (error) {
+          fail(error); // stops after a 401
+          return failureOf(error);
+        }
+      });
+    },
+
     /** saves summary / emoji: not versioned, never conflicts */
     saveMeta(
       target: DraftTarget,

@@ -515,3 +515,30 @@ test('the title typed and changed back is no conflict when nobody else wrote', a
   );
   assert.equal(be.draft.content, 'more');
 });
+
+test('whether the stored draft is still the one of the editor', async () => {
+  const { be, saver, conflicts } = lateSetup();
+  const check = () => saver.check(htmlTarget);
+  assert.equal(await check(), 'current');
+  // after the saves before it
+  const saving = saver.save(htmlTarget, { name: 't', content: 'mine' });
+  assert.equal(await check(), 'current');
+  await saving;
+  be.other({ content: 'theirs' });
+  assert.equal(await check(), 'changed');
+  // only looked: the version is not taken, nothing is sent
+  assert.equal(await check(), 'changed');
+  assert.equal(saver.getVersion('n1'), 'v1');
+  assert.equal(be.sent.length, 1);
+  assert.equal(conflicts.length, 0);
+  // it cannot be told
+  be.readFails = true;
+  assert.equal(await check(), 'unavailable');
+  // an older backend has no versions
+  be.readFails = false;
+  saver.setVersion('n1', undefined);
+  assert.equal(await check(), 'current');
+  saver.setVersion('n1', 'v1');
+  saver.halt();
+  assert.equal(await check(), 'unauthorized');
+});

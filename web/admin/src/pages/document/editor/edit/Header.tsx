@@ -45,7 +45,8 @@ interface HeaderProps {
   updateDetail: (detail: V1NodeDetailResp) => void;
   /**
    * Saves title and body if they changed; explicit shows the result.
-   * Resolves false when the save was refused or failed.
+   * Resolves false when the save was refused or failed, or when somebody else
+   * changed them (their text is loaded).
    */
   handleSave: (explicit: boolean) => Promise<boolean>;
   handleRename: (name: string, emoji: string) => Promise<boolean>;
@@ -119,12 +120,12 @@ const Header = ({
   }, [currentKb]);
 
   const handlePublish = useCallback(async () => {
-    if (nodeDetail?.status === 2 && !edit) {
-      message.info('当前已是最新版本！');
-      return;
-    }
-    // publishing what is not saved (refused save: conflict dialog) is wrong
-    if (await handleSave(false)) setPublishOpen(true);
+    const published = nodeDetail?.status === 2 && !edit;
+    // publishing what is not saved (refused save: conflict dialog), or what
+    // the user has not seen, is wrong
+    if (!(await handleSave(false))) return;
+    if (published) message.info('当前已是最新版本！');
+    else setPublishOpen(true);
   }, [nodeDetail, edit, handleSave]);
 
   const handleDeleteAndNavigate = async () => {
@@ -557,6 +558,8 @@ const Header = ({
         open={publishOpen}
         defaultSelected={[detail.id!]}
         onClose={() => setPublishOpen(false)}
+        // changed since the dialog was opened
+        beforePublish={() => handleSave(false)}
         refresh={() =>
           updateDetail({
             status: 2,

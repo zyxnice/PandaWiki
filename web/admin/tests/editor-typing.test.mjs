@@ -156,4 +156,28 @@ describe('document editor', { concurrency: 2 }, () => {
       });
     },
   );
+
+  for (const id of ['md', 'html'])
+    test(
+      `saving and publishing look for what somebody else wrote (${id})`,
+      { skip },
+      async () => {
+        const r = await run(`^theirs-${id}$`);
+        const updated = '这篇文档已在其他地方更新，已载入最新内容';
+        const beforePublishing = `${updated}，请确认后再发布`;
+        assert.deepEqual(r[`theirs-${id}`], {
+          saved: '保存成功',
+          again: ['保存成功', 1], // not written once more
+          unknown: ['读取失败', 1],
+          key: [updated, 'theirs 1', 1],
+          button: [updated, 'theirs 2', 1],
+          publish: [beforePublishing, 'theirs 3', false],
+          confirm: [beforePublishing, 'theirs 4', 0],
+          published: [true, 1, 'theirs 4', 1],
+          nothingNew: ['当前已是最新版本！', false],
+          publishedBefore: [beforePublishing, 'theirs 5', false],
+          typedOn: [true, 'theirs 5x'],
+        });
+      },
+    );
 });

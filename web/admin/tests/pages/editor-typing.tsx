@@ -324,13 +324,135 @@ const SAVES: Record<string, (id: string) => Promise<unknown>> = {
 
 const releases = () =>
   requests.filter(r => r.url === '/api/v1/knowledge_base/release').length;
+const dialog = () => document.querySelector('[role=dialog]');
 /** confirms the dialog of "保存并发布" */
 const publish = async () => {
   await until('the list', () =>
     document.querySelector('[role=dialog] input[type=checkbox]'),
   );
   await press('确认', () => byText('[role=dialog] button', '确认'));
-  await until('closed', () => !document.querySelector('[role=dialog]'));
+  await until('closed', () => !dialog());
+};
+
+/**
+ * Everything is saved here, then somebody else writes and nothing more is
+ * typed: saving and publishing have to show their text first.
+ */
+const theirs = (id: string) => () => {
+  list(id);
+  const old = docs[id].content;
+  // the messages shown since the last look
+  const messages: string[] = [];
+  const watch = new MutationObserver(changes => {
+    for (const { addedNodes } of changes)
+      for (const node of addedNodes)
+        if ((node as Element).closest?.('.MuiSnackbar-root'))
+          messages.push(node.textContent!);
+        else
+          (node as Element)
+            .querySelectorAll?.('.MuiSnackbar-root')
+            .forEach(e => messages.push(e.textContent!));
+  });
+  watch.observe(document.body, { subtree: true, childList: true });
+  const told = async () => {
+    await Promise.race([
+      until('a message', () => messages.some(Boolean)),
+      sleep(3000),
+    ]);
+    await sleep(200);
+    return [...new Set(messages.splice(0).filter(Boolean))].join('|');
+  };
+  const write = (text: string) => {
+    docs[id].content = id === 'md' ? text : `<p>${text}</p>`;
+  };
+  const loaded = async (text: string) => {
+    const shown = () => body()?.trim() === text;
+    await Promise.race([until(text, shown), sleep(3000)]);
+    await sleep(500); // the editor has the text as it is
+    return body()?.trim();
+  };
+  return open(id, async () => {
+    const save = () => chrome(key('s', MOD));
+    const sent = () => contents().length;
+    try {
+      await toEnd();
+      await type('mine');
+      await save();
+      await until('the save', sent);
+      const out: Record<string, unknown> = { saved: await told() };
+      // nobody else wrote: said again, not written again
+      await save();
+      out.again = [await told(), sent()];
+      // it cannot be told whether somebody did
+      const answer = server.answer;
+      server.answer = r =>
+        r.method === 'GET' && r.params?.format === 'raw'
+          ? { success: false, message: '读取失败' }
+          : answer(r);
+      await save();
+      out.unknown = [await told(), sent()];
+      server.answer = answer;
+      write('theirs 1');
+      await save();
+      out.key = [await told(), await loaded('theirs 1'), sent()];
+      write('theirs 2');
+      await menu('保存', '保存');
+      out.button = [await told(), await loaded('theirs 2'), sent()];
+      write('theirs 3');
+      await menu('保存', '保存并发布');
+      out.publish = [await told(), await loaded('theirs 3'), !!dialog()];
+      // seen now; written once more while the dialog is open
+      await menu('保存', '保存并发布');
+      await until('the dialog', dialog);
+      write('theirs 4');
+      await publish();
+      out.confirm = [await told(), await loaded('theirs 4'), releases()];
+      await menu('保存', '保存并发布');
+      await publish();
+      const done = /版本发布成功$/.test(await told());
+      out.published = [done, releases(), body()?.trim(), sent()];
+      await menu('保存', '保存并发布');
+      out.nothingNew = [await told(), !!dialog()];
+      write('theirs 5');
+      await menu('保存', '保存并发布');
+      out.publishedBefore = [
+        await told(),
+        await loaded('theirs 5'),
+        !!dialog(),
+      ];
+      // typed while it looks: that is not replaced, but a conflict
+      write('theirs 6');
+      server.latency = r =>
+        r.method === 'GET' && r.params?.format === 'raw' ? 600 : 5;
+      const refuse = server.answer;
+      server.answer = r =>
+        r.method === 'PUT'
+          ? {
+              success: false,
+              code: 40009,
+              data: {
+                current_version: 'theirs',
+                editor_id: 'u2',
+                editor_account: 'somebody',
+                updated_at: '',
+              },
+            }
+          : refuse(r);
+      await toEnd();
+      await save();
+      await type('x');
+      out.typedOn = [
+        !!(await until('the conflict', () =>
+          document.body.innerText.includes('你的修改尚未保存'),
+        )),
+        body()?.trim(),
+      ];
+      return out;
+    } finally {
+      watch.disconnect();
+      docs[id].content = old;
+    }
+  });
 };
 
 const cases: Record<string, () => Promise<unknown>> = {
@@ -635,6 +757,7 @@ const cases: Record<string, () => Promise<unknown>> = {
       };
     });
   },
+  ...Object.fromEntries(['md', 'html'].map(id => [`theirs-${id}`, theirs(id)])),
 };
 
 win.editorTyping = (async () => {

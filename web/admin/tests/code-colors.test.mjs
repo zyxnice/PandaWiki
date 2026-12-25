@@ -1,0 +1,259 @@
+// Run: pnpm test. Colors of code (web/patches/@tiptap__extension-code-block-lowlight):
+// finding out the language and highlighting share an amount of time for each
+// document. What is left without is shown without colors, and editing does
+// not change it. The clock is ours: it goes on by what each step is said to
+// take, so nothing here depends on how fast the computer is.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+const tiptap = createRequire(
+  createRequire(import.meta.url).resolve('@ctzhian/tiptap'),
+);
+const read = file => import(pathToFileURL(file));
+const { all, createLowlight } = await read(tiptap.resolve('lowlight'));
+
+const NAME = '@tiptap/extension-code-block-lowlight';
+/** the same package twice: what import gets, and what require gets */
+const builds = {
+  js: Object.assign(
+    {},
+    ...(await Promise.all(
+      [NAME, '@tiptap/core', '@tiptap/pm/state'].map(name =>
+        read(tiptap.resolve(name).replace(/\.cjs$/, '.js')),
+      ),
+    )),
+  ),
+  cjs: { ...tiptap('@tiptap/core'), ...tiptap('@tiptap/pm/state') },
+};
+{
+  // the package itself does not find its default export under Node
+  const module = { exports: {} };
+  const from = createRequire(tiptap.resolve(NAME));
+  new Function(
+    'require',
+    'module',
+    'exports',
+    fs.readFileSync(tiptap.resolve(NAME), 'utf8'),
+  )(
+    name =>
+      name === '@tiptap/extension-code-block' ? from(name).default : from(name),
+    module,
+    module.exports,
+  );
+  Object.assign(builds.cjs, module.exports);
+}
+
+const now = performance.now;
+let clock = 0;
+let calls = 0;
+
+/**
+ * An editor with these blocks of code.
+ * @param cost ms for highlighting some code as a language
+ */
+function open(
+  build,
+  blocks,
+  { cost = () => 1, lowlight, languages = all } = {},
+) {
+  if (!lowlight) {
+    lowlight = createLowlight(languages);
+    const { highlight } = lowlight;
+    lowlight.highlight = (language, text, options) => {
+      if (!text) return highlight(language, text, options);
+      if (!language.startsWith('pandawiki')) {
+        calls++;
+        clock += cost(language, text);
+      }
+      return highlight(language, text, options);
+    };
+  }
+  const { CodeBlockLowlight, EditorState, Node, getSchema } = builds[build];
+  const extension = CodeBlockLowlight.configure({ lowlight });
+  const schema = getSchema([
+    Node.create({ name: 'doc', topNode: true, content: 'block+' }),
+    Node.create({ name: 'text', group: 'inline' }),
+    extension,
+  ]);
+  const type = schema.nodes.codeBlock;
+  const [plugin] = extension.config.addProseMirrorPlugins
+    .call({ name: 'codeBlock', options: extension.options, parent: undefined })
+    .slice(-1);
+  const make = ([text, language = null]) =>
+    type.create({ language }, text ? schema.text(text) : null);
+  const state = EditorState.create({
+    doc: schema.node('doc', null, blocks.map(make)),
+    plugins: [plugin],
+  });
+  return { state, plugin, lowlight, make };
+}
+
+/** how many pieces of each block have a color */
+function colors({ state, plugin }) {
+  const set = plugin.getState(state);
+  const out = [];
+  state.doc.forEach((node, at) =>
+    out.push(set.find(at, at + node.nodeSize).length),
+  );
+  return out;
+}
+/** text and class of the colored pieces of a block */
+function pieces({ state, plugin }, index) {
+  let [at, i] = [0, 0];
+  state.doc.forEach((_, offset) => {
+    if (i++ === index) at = offset;
+  });
+  return plugin
+    .getState(state)
+    .find(at, at + state.doc.child(index).nodeSize)
+    .map(it => [state.doc.textBetween(it.from, it.to), it.type.attrs.class]);
+}
+const type = (it, index, text, offset = 0) => {
+  let at = 1 + offset;
+  for (let i = 0; i < index; i++) at += it.state.doc.child(i).nodeSize;
+  return { ...it, state: it.state.apply(it.state.tr.insertText(text, at)) };
+};
+const spent = make => {
+  const [start, before] = [clock, calls];
+  const it = make();
+  return { it, ms: clock - start, calls: calls - before };
+};
+const code = i => `const a${i} = await load("x"); // 说明\n`;
+const LANGUAGES = Object.keys(all).length;
+
+for (const build of Object.keys(builds)) {
+  test(`colors of code share an amount of time (${build})`, async t => {
+    performance.now = () => clock;
+    t.after(() => (performance.now = now));
+
+    await t.test('finding out the language stops when it is used up', () => {
+      const blocks = Array.from({ length: 100 }, (_, i) => [code(i)]);
+      const { it, ms } = spent(() =>
+        open(build, blocks, { cost: () => 100 / LANGUAGES }),
+      );
+      const shown = colors(it);
+      assert.equal(
+        shown.findIndex(n => !n),
+        12,
+        `${shown}`,
+      );
+      assert.ok(shown.slice(13).every(n => n === 0));
+      assert.ok(ms >= 1200 && ms < 1210, `${ms} ms`);
+      // not even one block is gone through to its end
+      const slow = spent(() =>
+        open(build, [[code(1)], [code(2), 'js']], { cost: () => 100 }),
+      );
+      assert.deepEqual(colors(slow.it), [0, 0]);
+      assert.ok(slow.ms < 1300, `${slow.ms} ms`);
+    });
+
+    await t.test('and so does highlighting', () => {
+      const blocks = Array.from({ length: 30 }, (_, i) => [code(i), 'js']);
+      const { it, ms } = spent(() => open(build, blocks, { cost: () => 100 }));
+      assert.deepEqual(
+        colors(it).map(n => n > 0),
+        blocks.map((_, i) => i < 12),
+      );
+      assert.ok(ms <= 1300, `${ms} ms`);
+    });
+
+    await t.test('enough time: everything has its colors', () => {
+      const blocks = [
+        ...Array.from({ length: 180 }, (_, i) => [code(i).repeat(7)]),
+        [code(1).repeat(3000), 'js'],
+      ];
+      const it = open(build, blocks, { cost: () => 0 });
+      assert.ok(colors(it).every(n => n > 0));
+    });
+
+    await t.test('a change highlights only the code that changed', () => {
+      const blocks = Array.from({ length: 30 }, (_, i) => [code(i)]);
+      let it = open(build, blocks, { cost: () => 100 / LANGUAGES });
+      const before = colors(it);
+      for (let i = 0; i < 40; i++) {
+        const step = spent(() => type(it, 3, 'b', 6));
+        it = step.it;
+        assert.ok(step.calls <= LANGUAGES, `${step.calls} calls`);
+        assert.deepEqual(colors(it), before);
+      }
+      // code without colors is not tried again
+      const step = spent(() => type(it, 20, 'b', 6));
+      assert.equal(step.calls, 0);
+      assert.deepEqual(colors(step.it), before);
+      // and neither is any of it when the document is opened again
+      const again = spent(() => open(build, blocks, { lowlight: it.lowlight }));
+      assert.ok(again.calls <= 2 * LANGUAGES, `${again.calls} calls`);
+    });
+
+    await t.test('slow code keeps its colors while it is edited', () => {
+      for (const language of [undefined, 'js']) {
+        const cost = () => (language ? 400 : 400 / LANGUAGES);
+        let it = open(build, [[code(1), language]], { cost });
+        const before = pieces(it, 0);
+        assert.ok(before.length > 2);
+        // in a word, between two, at the start and at the end
+        const end = code(1).length + 6;
+        for (const [text, at] of [
+          ['bc', 2],
+          [' d ', 5],
+          ['x', 0],
+          ['y', end],
+        ]) {
+          const step = spent(() => type(it, 0, text, at));
+          it = step.it;
+          assert.equal(step.calls, 0);
+          const plain = list => list.map(([, name]) => name);
+          assert.deepEqual(plain(pieces(it, 0)), plain(before));
+        }
+        assert.equal(pieces(it, 0)[0][0], 'xcobcn d st');
+      }
+    });
+
+    await t.test('other text gets its own colors', () => {
+      const it = open(build, [['a'.repeat(50), 'js']], { cost: () => 5000 });
+      assert.deepEqual(colors(it), [0]);
+      const slow = open(build, [[code(1), 'js']], { cost: () => 5000 });
+      const { schema } = slow.state;
+      const other = slow.make(['SELECT 1 FROM t', 'sql']);
+      const state = slow.state.apply(
+        slow.state.tr.replaceWith(0, slow.state.doc.content.size, other),
+      );
+      assert.ok(schema && colors({ ...slow, state })[0] > 0);
+    });
+
+    await t.test('long code is highlighted in parts as at once', () => {
+      const jsx = `export const A = () => {\n  /* ${'a\n'.repeat(700)} */\n  return (\n    <>\n${'      <Row\n        name="x"\n        n={1}>\n        <b>t</b>\n      </Row>\n'.repeat(60)}    </>\n  );\n};\n`;
+      const plain = createLowlight(all).highlight('js', jsx);
+      const flat = (node, names = []) =>
+        node.type === 'text'
+          ? [[node.value, names.join(' ')]]
+          : node.children.flatMap(it =>
+              flat(it, [...names, ...(node.properties?.className ?? [])]),
+            );
+      const want = flat(plain).filter(([, name]) => name);
+      // with time for larger and larger parts
+      assert.deepEqual(
+        pieces(open(build, [[jsx, 'js']], { cost: () => 0 }), 0),
+        want,
+      );
+      // stopped in the middle of a part that is slow
+      let part = 0;
+      const { it, ms } = spent(() => {
+        const { highlight, ...rest } = createLowlight(all);
+        rest.register('slow', () => ({
+          contains: [
+            { begin: /x/, 'on:begin': () => void (part++, (clock += 100)) },
+          ],
+        }));
+        return open(build, [['x\n'.repeat(5000), 'slow']], {
+          lowlight: { ...rest, highlight },
+        });
+      });
+      assert.deepEqual(colors(it), [0]);
+      assert.ok(part <= 500, `${part} steps, ${ms} ms`);
+    });
+  });
+}

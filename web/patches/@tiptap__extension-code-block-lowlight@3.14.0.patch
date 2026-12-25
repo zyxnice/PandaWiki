@@ -1,18 +1,11 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 9924615f750bbbcaff486aa3f01ceabdae704aef..8b06d0bc8b8c56ab90d264a71ff07ffab9453a0c 100644
+index 9924615f750bbbcaff486aa3f01ceabdae704aef..5f531202b6c9809ce96ca54f678a37d0edca7361 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -58,6 +58,84 @@ function parseNodes(nodes, className = []) {
+@@ -58,6 +58,186 @@ function parseNodes(nodes, className = []) {
  function getHighlightNodes(result) {
    return result.value || result.children || [];
  }
-+// PandaWiki patch: how much of a document is highlighted. A few seconds go by when a line, or words
-+// without punctuation, are very long (the time grows with the square of it), and without a language
-+// every one of about 190 is tried: a log of 30 KB took a minute. What is over is shown without colors.
-+var MAX_CHARS = 3e5;
-+var MAX_COST = 4e8; // about a second
-+var MAX_DETECTED = 2e5;
-+var DETECTED = 1e3;
 +// PandaWiki patch: what the browser takes seconds to lay out is shown without colors and in a
 +// simpler way. A line with many letters that join or combine is shaped again for each line it is
 +// wrapped to: with too many long ones in a document, the block is not wrapped, but scrolls. And
@@ -42,61 +35,177 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..8b06d0bc8b8c56ab90d264a71ff07ffa
 +    ].filter(Boolean).join("; ");
 +  };
 +}
-+var remembered = /* @__PURE__ */ new WeakMap();
-+function costOf(text, language) {
-+  const count = (sign) => text.split(sign).length - 1;
-+  let cost = count("<") ** 2 + 7 * count("::") ** 2;
-+  if (/^(?:ini|toml)$/i.test(language)) cost += 2 * count(".") ** 2;
-+  if (/^(?:nestedtext|nt)$/i.test(language)) cost += count("\n") ** 2;
-+  for (const run of text.match(/[\w\s]+/g) || []) cost += run.length ** 2;
-+  for (const line of text.split("\n")) cost += line.length ** 2;
-+  return cost;
++// PandaWiki patch: how much time goes into the colors of a document, both to find out the language
++// of code that has none and to highlight it. What is left when it is used up is shown without
++// colors. How long some code takes cannot be told from its length: a line may take a second. So it
++// is measured, after every language tried and after every part of about a thousand characters. The
++// colors of all of it at once are a little better (of JSX, or of a language in another): the parts
++// get larger as long as none of them can take more than what is left, with the time growing with
++// the cube of the length
++var MAX_TIME = 1200;
++var MAX_CHARS = 3e5;
++var DETECTED = 1e3;
++var PART = 1e3;
++// code that takes longer keeps its colors while it is edited, instead of being highlighted again
++var MAX_EDIT_TIME = 200;
++var PARTS = "pandawiki-parts";
++// up to an empty line, the end of a line, or if it is a long one where a word ends
++var partOf = (size) => new RegExp(`[^]{${size / 2},${size - 1}}\\n(?=\\n)|[^]{0,${size - 1}}\\n|[^]{0,${size - 1}}[\\s,;(){}]|[^]{0,${size - 2}}[^\\ud800-\\udbff]|[^]`);
++var helpers = /* @__PURE__ */ new WeakMap();
++function helperOf(lowlight) {
++  // every editor gets a copy of the options, of one lowlight
++  const key = lowlight.highlight;
++  if (!helpers.has(key)) {
++    const parts = /* @__PURE__ */ new Map();
++    // a language made of parts in the real one, each goes on where the last one ended
++    const highlightParts = (language, text, size, check) => {
++      if (!parts.has(size)) {
++        const it = { part: { begin: partOf(size), "on:begin": () => it.check() } };
++        parts.set(size, it);
++        lowlight.register(`${PARTS}-${size}`, (hljs) => {
++          it.nameOf = (name) => hljs.listLanguages().find((other) => hljs.getLanguage(other) === hljs.getLanguage(name));
++          return { contains: [it.part] };
++        });
++        lowlight.highlight(`${PARTS}-${size}`, "");
++      }
++      const it = parts.get(size);
++      it.part.subLanguage = it.nameOf(language);
++      it.check = check;
++      // (a class for the language is around each part)
++      return getHighlightNodes(lowlight.highlight(`${PARTS}-${size}`, text)).flatMap((part) => parseNodes(part.children || [part]));
++    };
++    helpers.set(key, { latest: [], highlightParts });
++  }
++  return helpers.get(key);
 +}
-+function limitedHighlight(lowlight) {
-+  let chars = 0;
-+  let cost = 0;
-+  let detected = 0;
-+  // the same code is highlighted again after every change: what it was is kept
-+  const before = remembered.get(lowlight) || /* @__PURE__ */ new Map();
-+  const now = /* @__PURE__ */ new Map();
-+  remembered.set(lowlight, now);
-+  const once = (key, make) => {
-+    const result = now.get(key) || before.get(key) || make();
-+    now.set(key, result);
-+    return result;
++function highlightBlock(lowlight, { language, text }, time) {
++  const start = performance.now();
++  const plain = [{ text, classes: [] }];
++  const spent = () => performance.now() - start;
++  const check = () => {
++    if (spent() >= time) throw new Error("no time left");
 +  };
-+  const plain = (text) => ({ children: [{ type: "text", value: text }] });
-+  const highlight2 = (language, text) => {
-+    const own = costOf(text, language);
-+    if (chars + text.length > MAX_CHARS || cost + own > MAX_COST) return plain(text);
-+    chars += text.length;
-+    cost += own;
-+    return once(`${language}\n${text}`, () => lowlight.highlight(language, text));
++  const highlight2 = (name) => {
++    lowlight.highlight(name, "");
++    check();
++    const whole = () => parseNodes(getHighlightNodes(lowlight.highlight(name, text)));
++    if (text.length <= PART) return whole();
++    let nodes;
++    let longest = 0;
++    for (let size = PART; size < text.length * 4; size *= 4) {
++      let last = spent();
++      const next = () => {
++        longest = Math.max(longest, spent() - last);
++        last = spent();
++        check();
++      };
++      try {
++        nodes = size < text.length ? helperOf(lowlight).highlightParts(name, text, size, next) : whole();
++      } catch (error) {
++        if (!nodes) throw error;
++        break;
++      }
++      longest = Math.max(longest, spent() - last);
++      if (spent() + longest * 64 >= time) break;
++    }
++    return nodes;
 +  };
-+  const highlightAuto = (text) => {
++  const detect = () => {
 +    const head = text.slice(0, DETECTED);
-+    if (detected + head.length + 300 > MAX_DETECTED) return plain(text);
-+    detected += head.length + 300;
-+    const found = once(`\n${head}`, () => lowlight.highlightAuto(head));
-+    if (head === text) return found;
-+    const language = found.data && found.data.language;
-+    return language ? highlight2(language, text) : plain(text);
++    let found;
++    for (const name of lowlight.listLanguages()) {
++      check();
++      if (name.startsWith(PARTS)) continue;
++      const result = lowlight.highlight(name, head);
++      if (result.data.relevance > (found ? found.data.relevance : 0)) found = result;
++    }
++    if (!found) return plain;
++    return head === text ? parseNodes(getHighlightNodes(found)) : highlight2(found.data.language);
 +  };
-+  return { highlight: highlight2, highlightAuto };
++  try {
++    return { language, text, nodes: language ? highlight2(language) : detect(), isDone: true, time: spent() };
++  } catch (error) {
++    // an error of the language is as if there was no time
++    return { language, text, nodes: plain, isDone: false, time: spent() };
++  }
++}
++// what is the same at the start and at the end of two texts, if it is most of them
++function sameEnds(a, b) {
++  const least = Math.min(a.length, b.length);
++  let start = 0;
++  while (start < least && a[start] === b[start]) start++;
++  let end = 0;
++  while (end < least - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
++  return (start + end) * 2 >= Math.max(a.length, b.length) ? { start, end } : void 0;
++}
++// the colors of code after a change, without highlighting it: what is new gets those next to it
++function keepColors(old, text, { start, end }) {
++  const nodes = [];
++  const stop = old.text.length - end;
++  let added = text.slice(start, text.length - end);
++  let from = 0;
++  for (const node of old.nodes) {
++    const to = from + node.text.length;
++    const isHere = to >= start;
++    const now = node.text.slice(0, Math.max(0, start - from)) + (isHere ? added : "") + node.text.slice(Math.max(0, stop - from));
++    if (isHere) added = "";
++    if (now) nodes.push({ text: now, classes: node.classes });
++    from = to;
++  }
++  return added ? [...nodes, { text: added, classes: [] }] : nodes;
++}
++// before: what this returned for the document before a change. Code that is the same stays as it
++// was, with or without colors, and what it took still counts
++function highlightBlocks(lowlight, blocks, before) {
++  const keyOf = ({ language, text }) => `${language}\n${text}`;
++  const known = new Map(before.map((it) => [keyOf(it), it]));
++  const out = blocks.map((block) => known.get(keyOf(block)));
++  let time = [...new Set(out)].reduce((sum, it) => sum + (it ? it.time : 0), 0);
++  let chars = out.reduce((sum, it) => sum + (it && it.isDone ? it.text.length : 0), 0);
++  blocks.forEach((block, i) => {
++    if (out[i]) return;
++    const key = keyOf(block);
++    const old = before.length === blocks.length ? before[i] : void 0;
++    const ends = old && sameEnds(old.text, block.text);
++    let made = known.get(key);
++    if (!made && ends && old.language === block.language && (!old.isDone || old.time > MAX_EDIT_TIME)) {
++      made = { ...old, ...block, nodes: keepColors(old, block.text, ends) };
++    }
++    if (!made) {
++      const isLong = chars + block.text.length > MAX_CHARS;
++      const isEdited = ends && old.isDone;
++      made = highlightBlock(lowlight, block, isLong ? 0 : Math.max(MAX_TIME - time, isEdited ? MAX_EDIT_TIME : 0));
++      if (!made.isDone && !isLong && isEdited && old.language === block.language) {
++        made = { ...made, nodes: keepColors(old, block.text, ends), isDone: true, time: MAX_EDIT_TIME + 1 };
++      }
++    }
++    if (!known.has(key)) time += made.time;
++    if (made.isDone) chars += block.text.length;
++    known.set(key, made);
++    out[i] = made;
++  });
++  return out;
 +}
  function registered(aliasOrLanguage) {
    return Boolean(import_core2.default.getLanguage(aliasOrLanguage));
  }
-@@ -68,12 +146,19 @@ function getDecorations({
-   defaultLanguage
+@@ -65,16 +245,30 @@ function getDecorations({
+   doc,
+   name,
+   lowlight,
+-  defaultLanguage
++  defaultLanguage,
++  memory
  }) {
    const decorations = [];
-+  const limited = limitedHighlight(lowlight);
++  const shown = [];
 +  const styleOf = simplerStyles();
    (0, import_core.findChildren)(doc, (node) => node.type.name === name).forEach((block) => {
      var _a;
-     let from = block.pos + 1;
-+    const style = styleOf(block.node.textContent);
+-    let from = block.pos + 1;
++    const from = block.pos + 1;
++    const text = block.node.textContent;
++    const style = styleOf(text);
 +    if (style) {
 +      decorations.push(Decoration.inline(from, from + block.node.content.size, { style }));
 +      return;
@@ -104,25 +213,53 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..8b06d0bc8b8c56ab90d264a71ff07ffa
      const language = block.node.attrs.language || defaultLanguage;
      const languages = lowlight.listLanguages();
 -    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(lowlight.highlight(language, block.node.textContent)) : getHighlightNodes(lowlight.highlightAuto(block.node.textContent));
-+    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(limited.highlight(language, block.node.textContent)) : getHighlightNodes(limited.highlightAuto(block.node.textContent));
-     parseNodes(nodes).forEach((node) => {
+-    parseNodes(nodes).forEach((node) => {
++    shown.push({ from, text, language: language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? language : null });
++  });
++  const helper = helperOf(lowlight);
++  // another editor may have shown the same document
++  memory.blocks = helper.latest = highlightBlocks(lowlight, shown.map(({ language, text }) => ({ language, text })), memory.blocks || helper.latest);
++  shown.forEach(({ from }, i) => {
++    memory.blocks[i].nodes.forEach((node) => {
        const to = from + node.text.length;
        if (node.classes.length) {
+         const decoration = import_view.Decoration.inline(from, to, {
+@@ -98,6 +292,7 @@ function LowlightPlugin({
+   if (!["highlight", "highlightAuto", "listLanguages"].every((api) => isFunction(lowlight[api]))) {
+     throw Error("You should provide an instance of lowlight to use the code-block-lowlight extension");
+   }
++  const memory = {};
+   const lowlightPlugin = new import_state.Plugin({
+     key: new import_state.PluginKey("lowlight"),
+     state: {
+@@ -105,7 +300,8 @@ function LowlightPlugin({
+         doc,
+         name,
+         lowlight,
+-        defaultLanguage
++        defaultLanguage,
++        memory
+       }),
+       apply: (transaction, decorationSet, oldState, newState) => {
+         const oldNodeName = oldState.selection.$head.parent.type.name;
+@@ -135,7 +331,8 @@ function LowlightPlugin({
+             doc: transaction.doc,
+             name,
+             lowlight,
+-            defaultLanguage
++            defaultLanguage,
++            memory
+           });
+         }
+         return decorationSet.map(transaction.mapping, transaction.doc);
 diff --git a/dist/index.js b/dist/index.js
-index 438b0f26c55dec531d7cd08f6c76af35247b0b73..807da4219e586159068ef187bd0caa5af9919a47 100644
+index 438b0f26c55dec531d7cd08f6c76af35247b0b73..33ab745b5bf3c54c2ff343e94bffd8a932fd36ee 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -21,6 +21,84 @@ function parseNodes(nodes, className = []) {
+@@ -21,6 +21,186 @@ function parseNodes(nodes, className = []) {
  function getHighlightNodes(result) {
    return result.value || result.children || [];
  }
-+// PandaWiki patch: how much of a document is highlighted. A few seconds go by when a line, or words
-+// without punctuation, are very long (the time grows with the square of it), and without a language
-+// every one of about 190 is tried: a log of 30 KB took a minute. What is over is shown without colors.
-+var MAX_CHARS = 3e5;
-+var MAX_COST = 4e8; // about a second
-+var MAX_DETECTED = 2e5;
-+var DETECTED = 1e3;
 +// PandaWiki patch: what the browser takes seconds to lay out is shown without colors and in a
 +// simpler way. A line with many letters that join or combine is shaped again for each line it is
 +// wrapped to: with too many long ones in a document, the block is not wrapped, but scrolls. And
@@ -152,61 +289,177 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..807da4219e586159068ef187bd0caa5a
 +    ].filter(Boolean).join("; ");
 +  };
 +}
-+var remembered = /* @__PURE__ */ new WeakMap();
-+function costOf(text, language) {
-+  const count = (sign) => text.split(sign).length - 1;
-+  let cost = count("<") ** 2 + 7 * count("::") ** 2;
-+  if (/^(?:ini|toml)$/i.test(language)) cost += 2 * count(".") ** 2;
-+  if (/^(?:nestedtext|nt)$/i.test(language)) cost += count("\n") ** 2;
-+  for (const run of text.match(/[\w\s]+/g) || []) cost += run.length ** 2;
-+  for (const line of text.split("\n")) cost += line.length ** 2;
-+  return cost;
++// PandaWiki patch: how much time goes into the colors of a document, both to find out the language
++// of code that has none and to highlight it. What is left when it is used up is shown without
++// colors. How long some code takes cannot be told from its length: a line may take a second. So it
++// is measured, after every language tried and after every part of about a thousand characters. The
++// colors of all of it at once are a little better (of JSX, or of a language in another): the parts
++// get larger as long as none of them can take more than what is left, with the time growing with
++// the cube of the length
++var MAX_TIME = 1200;
++var MAX_CHARS = 3e5;
++var DETECTED = 1e3;
++var PART = 1e3;
++// code that takes longer keeps its colors while it is edited, instead of being highlighted again
++var MAX_EDIT_TIME = 200;
++var PARTS = "pandawiki-parts";
++// up to an empty line, the end of a line, or if it is a long one where a word ends
++var partOf = (size) => new RegExp(`[^]{${size / 2},${size - 1}}\\n(?=\\n)|[^]{0,${size - 1}}\\n|[^]{0,${size - 1}}[\\s,;(){}]|[^]{0,${size - 2}}[^\\ud800-\\udbff]|[^]`);
++var helpers = /* @__PURE__ */ new WeakMap();
++function helperOf(lowlight) {
++  // every editor gets a copy of the options, of one lowlight
++  const key = lowlight.highlight;
++  if (!helpers.has(key)) {
++    const parts = /* @__PURE__ */ new Map();
++    // a language made of parts in the real one, each goes on where the last one ended
++    const highlightParts = (language, text, size, check) => {
++      if (!parts.has(size)) {
++        const it = { part: { begin: partOf(size), "on:begin": () => it.check() } };
++        parts.set(size, it);
++        lowlight.register(`${PARTS}-${size}`, (hljs) => {
++          it.nameOf = (name) => hljs.listLanguages().find((other) => hljs.getLanguage(other) === hljs.getLanguage(name));
++          return { contains: [it.part] };
++        });
++        lowlight.highlight(`${PARTS}-${size}`, "");
++      }
++      const it = parts.get(size);
++      it.part.subLanguage = it.nameOf(language);
++      it.check = check;
++      // (a class for the language is around each part)
++      return getHighlightNodes(lowlight.highlight(`${PARTS}-${size}`, text)).flatMap((part) => parseNodes(part.children || [part]));
++    };
++    helpers.set(key, { latest: [], highlightParts });
++  }
++  return helpers.get(key);
 +}
-+function limitedHighlight(lowlight) {
-+  let chars = 0;
-+  let cost = 0;
-+  let detected = 0;
-+  // the same code is highlighted again after every change: what it was is kept
-+  const before = remembered.get(lowlight) || /* @__PURE__ */ new Map();
-+  const now = /* @__PURE__ */ new Map();
-+  remembered.set(lowlight, now);
-+  const once = (key, make) => {
-+    const result = now.get(key) || before.get(key) || make();
-+    now.set(key, result);
-+    return result;
++function highlightBlock(lowlight, { language, text }, time) {
++  const start = performance.now();
++  const plain = [{ text, classes: [] }];
++  const spent = () => performance.now() - start;
++  const check = () => {
++    if (spent() >= time) throw new Error("no time left");
 +  };
-+  const plain = (text) => ({ children: [{ type: "text", value: text }] });
-+  const highlight2 = (language, text) => {
-+    const own = costOf(text, language);
-+    if (chars + text.length > MAX_CHARS || cost + own > MAX_COST) return plain(text);
-+    chars += text.length;
-+    cost += own;
-+    return once(`${language}\n${text}`, () => lowlight.highlight(language, text));
++  const highlight2 = (name) => {
++    lowlight.highlight(name, "");
++    check();
++    const whole = () => parseNodes(getHighlightNodes(lowlight.highlight(name, text)));
++    if (text.length <= PART) return whole();
++    let nodes;
++    let longest = 0;
++    for (let size = PART; size < text.length * 4; size *= 4) {
++      let last = spent();
++      const next = () => {
++        longest = Math.max(longest, spent() - last);
++        last = spent();
++        check();
++      };
++      try {
++        nodes = size < text.length ? helperOf(lowlight).highlightParts(name, text, size, next) : whole();
++      } catch (error) {
++        if (!nodes) throw error;
++        break;
++      }
++      longest = Math.max(longest, spent() - last);
++      if (spent() + longest * 64 >= time) break;
++    }
++    return nodes;
 +  };
-+  const highlightAuto = (text) => {
++  const detect = () => {
 +    const head = text.slice(0, DETECTED);
-+    if (detected + head.length + 300 > MAX_DETECTED) return plain(text);
-+    detected += head.length + 300;
-+    const found = once(`\n${head}`, () => lowlight.highlightAuto(head));
-+    if (head === text) return found;
-+    const language = found.data && found.data.language;
-+    return language ? highlight2(language, text) : plain(text);
++    let found;
++    for (const name of lowlight.listLanguages()) {
++      check();
++      if (name.startsWith(PARTS)) continue;
++      const result = lowlight.highlight(name, head);
++      if (result.data.relevance > (found ? found.data.relevance : 0)) found = result;
++    }
++    if (!found) return plain;
++    return head === text ? parseNodes(getHighlightNodes(found)) : highlight2(found.data.language);
 +  };
-+  return { highlight: highlight2, highlightAuto };
++  try {
++    return { language, text, nodes: language ? highlight2(language) : detect(), isDone: true, time: spent() };
++  } catch (error) {
++    // an error of the language is as if there was no time
++    return { language, text, nodes: plain, isDone: false, time: spent() };
++  }
++}
++// what is the same at the start and at the end of two texts, if it is most of them
++function sameEnds(a, b) {
++  const least = Math.min(a.length, b.length);
++  let start = 0;
++  while (start < least && a[start] === b[start]) start++;
++  let end = 0;
++  while (end < least - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
++  return (start + end) * 2 >= Math.max(a.length, b.length) ? { start, end } : void 0;
++}
++// the colors of code after a change, without highlighting it: what is new gets those next to it
++function keepColors(old, text, { start, end }) {
++  const nodes = [];
++  const stop = old.text.length - end;
++  let added = text.slice(start, text.length - end);
++  let from = 0;
++  for (const node of old.nodes) {
++    const to = from + node.text.length;
++    const isHere = to >= start;
++    const now = node.text.slice(0, Math.max(0, start - from)) + (isHere ? added : "") + node.text.slice(Math.max(0, stop - from));
++    if (isHere) added = "";
++    if (now) nodes.push({ text: now, classes: node.classes });
++    from = to;
++  }
++  return added ? [...nodes, { text: added, classes: [] }] : nodes;
++}
++// before: what this returned for the document before a change. Code that is the same stays as it
++// was, with or without colors, and what it took still counts
++function highlightBlocks(lowlight, blocks, before) {
++  const keyOf = ({ language, text }) => `${language}\n${text}`;
++  const known = new Map(before.map((it) => [keyOf(it), it]));
++  const out = blocks.map((block) => known.get(keyOf(block)));
++  let time = [...new Set(out)].reduce((sum, it) => sum + (it ? it.time : 0), 0);
++  let chars = out.reduce((sum, it) => sum + (it && it.isDone ? it.text.length : 0), 0);
++  blocks.forEach((block, i) => {
++    if (out[i]) return;
++    const key = keyOf(block);
++    const old = before.length === blocks.length ? before[i] : void 0;
++    const ends = old && sameEnds(old.text, block.text);
++    let made = known.get(key);
++    if (!made && ends && old.language === block.language && (!old.isDone || old.time > MAX_EDIT_TIME)) {
++      made = { ...old, ...block, nodes: keepColors(old, block.text, ends) };
++    }
++    if (!made) {
++      const isLong = chars + block.text.length > MAX_CHARS;
++      const isEdited = ends && old.isDone;
++      made = highlightBlock(lowlight, block, isLong ? 0 : Math.max(MAX_TIME - time, isEdited ? MAX_EDIT_TIME : 0));
++      if (!made.isDone && !isLong && isEdited && old.language === block.language) {
++        made = { ...made, nodes: keepColors(old, block.text, ends), isDone: true, time: MAX_EDIT_TIME + 1 };
++      }
++    }
++    if (!known.has(key)) time += made.time;
++    if (made.isDone) chars += block.text.length;
++    known.set(key, made);
++    out[i] = made;
++  });
++  return out;
 +}
  function registered(aliasOrLanguage) {
    return Boolean(highlight.getLanguage(aliasOrLanguage));
  }
-@@ -31,12 +109,19 @@ function getDecorations({
-   defaultLanguage
+@@ -28,16 +208,30 @@ function getDecorations({
+   doc,
+   name,
+   lowlight,
+-  defaultLanguage
++  defaultLanguage,
++  memory
  }) {
    const decorations = [];
-+  const limited = limitedHighlight(lowlight);
++  const shown = [];
 +  const styleOf = simplerStyles();
    findChildren(doc, (node) => node.type.name === name).forEach((block) => {
      var _a;
-     let from = block.pos + 1;
-+    const style = styleOf(block.node.textContent);
+-    let from = block.pos + 1;
++    const from = block.pos + 1;
++    const text = block.node.textContent;
++    const style = styleOf(text);
 +    if (style) {
 +      decorations.push(Decoration.inline(from, from + block.node.content.size, { style }));
 +      return;
@@ -214,7 +467,42 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..807da4219e586159068ef187bd0caa5a
      const language = block.node.attrs.language || defaultLanguage;
      const languages = lowlight.listLanguages();
 -    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(lowlight.highlight(language, block.node.textContent)) : getHighlightNodes(lowlight.highlightAuto(block.node.textContent));
-+    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(limited.highlight(language, block.node.textContent)) : getHighlightNodes(limited.highlightAuto(block.node.textContent));
-     parseNodes(nodes).forEach((node) => {
+-    parseNodes(nodes).forEach((node) => {
++    shown.push({ from, text, language: language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? language : null });
++  });
++  const helper = helperOf(lowlight);
++  // another editor may have shown the same document
++  memory.blocks = helper.latest = highlightBlocks(lowlight, shown.map(({ language, text }) => ({ language, text })), memory.blocks || helper.latest);
++  shown.forEach(({ from }, i) => {
++    memory.blocks[i].nodes.forEach((node) => {
        const to = from + node.text.length;
        if (node.classes.length) {
+         const decoration = Decoration.inline(from, to, {
+@@ -61,6 +255,7 @@ function LowlightPlugin({
+   if (!["highlight", "highlightAuto", "listLanguages"].every((api) => isFunction(lowlight[api]))) {
+     throw Error("You should provide an instance of lowlight to use the code-block-lowlight extension");
+   }
++  const memory = {};
+   const lowlightPlugin = new Plugin({
+     key: new PluginKey("lowlight"),
+     state: {
+@@ -68,7 +263,8 @@ function LowlightPlugin({
+         doc,
+         name,
+         lowlight,
+-        defaultLanguage
++        defaultLanguage,
++        memory
+       }),
+       apply: (transaction, decorationSet, oldState, newState) => {
+         const oldNodeName = oldState.selection.$head.parent.type.name;
+@@ -98,7 +294,8 @@ function LowlightPlugin({
+             doc: transaction.doc,
+             name,
+             lowlight,
+-            defaultLanguage
++            defaultLanguage,
++            memory
+           });
+         }
+         return decorationSet.map(transaction.mapping, transaction.doc);

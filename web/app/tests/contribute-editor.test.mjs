@@ -100,8 +100,9 @@ test(
     });
 
     await t.test('new flowcharts and pictures are pointed out', () => {
-      const { chart, chartChanged, formula, picture, kept } = seen.added;
-      for (const it of [chart, chartChanged, formula, picture]) {
+      const { chart, chartChanged, formula, picture, tooMuch, kept } =
+        seen.added;
+      for (const it of [chart, chartChanged, formula, picture, tooMuch]) {
         assert.equal(it.asked, false);
         assert.equal(it.sent, undefined);
       }
@@ -118,6 +119,10 @@ test(
       assert.match(
         picture.page,
         /只能保留原文里已有的图片[^]*图片：https:\/\/pic\.example\/x\.png/,
+      );
+      assert.match(
+        tooMuch.page,
+        /内容太多或太复杂，不能提交：表格里一个单元格最多跨 100 行或 100 列/,
       );
       // the text stays in the editor
       assert.match(picture.kept, /pic\.example/);
@@ -153,6 +158,14 @@ test(
 
     await t.test('the login is checked before writing starts', () => {
       assert.ok(seen.newPage.some(r => r.includes('/share/v1/node/list')));
+    });
+
+    await t.test('without a login on the site nobody contributes', () => {
+      const { noLogin, switchedOff } = seen;
+      assert.match(noLogin.page, /投稿需要先登录，这个知识库没有开启登录/);
+      assert.match(switchedOff.page, /没有开启文档贡献/);
+      for (const { editor, offered } of [noLogin, switchedOff])
+        assert.deepEqual([editor, offered], [false, false]);
     });
 
     await t.test('folders cannot be edited', () => {

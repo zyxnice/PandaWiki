@@ -809,6 +809,11 @@ func (u *AppUsecase) ShareGetWebAppInfo(ctx context.Context, kbID string, visito
 			StatsSetting:        app.Settings.StatsSetting,
 		},
 	}
+	// contributions need a login
+	if app.Settings.ContributeSettings.IsEnable && kb.AccessSettings.GetAuthType() == consts.AuthTypeNull {
+		appInfo.Settings.ContributeSettings.IsEnable = false
+		appInfo.Settings.ContributeNeedsLogin = true
+	}
 	if len(app.Settings.RecommendNodeIDs) > 0 {
 		shown, err := u.GetRecommendNodesByIds(ctx, kbID, app.Settings.RecommendNodeIDs, e)
 		if err != nil {

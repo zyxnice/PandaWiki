@@ -122,7 +122,9 @@ const DocEditor = () => {
         sx={{ height: '100vh', bgcolor: 'background.default' }}
       >
         <Typography sx={{ color: 'text.secondary' }}>
-          没有开启文档贡献
+          {kbDetail?.settings?.contribute_needs_login
+            ? '投稿需要先登录，这个知识库没有开启登录，暂时不能投稿'
+            : '没有开启文档贡献'}
         </Typography>
       </Stack>
     );

@@ -91,6 +91,8 @@ export interface KBDetail {
     contribute_settings?: {
       is_enable: boolean;
     };
+    /** 开关打开了，但知识库没有开启登录，不能投稿（此时 is_enable 是 false） */
+    contribute_needs_login?: boolean;
     web_app_landing_configs: DomainWebAppLandingConfig[];
     /** readers may send feedback on documents (off unless true) */
     document_feedback_is_enabled?: boolean;

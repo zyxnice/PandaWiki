@@ -652,6 +652,10 @@ definitions:
         allOf:
         - $ref: '#/definitions/domain.CatalogSettings'
         description: catalog settings
+      contribute_needs_login:
+        description: 'ContributeNeedsLogin: contributions are turned on, but the knowledge
+          base has no login, so nobody can contribute'
+        type: boolean
       contribute_settings:
         $ref: '#/definitions/domain.ContributeSettings'
       conversation_setting:
@@ -9171,11 +9175,13 @@ paths:
       - application/json
       description: |-
         读者提交新文档，或对已发布文档的修改建议，进入后台审核，不会直接上线。
+        必须先登录（没有登录返回 401）；没有开启登录的知识库不能投稿（返回 403）。
         知识库需开启“文档贡献”；每次提交都要验证码，每人每分钟最多 10 次。
         带 Idempotency-Key 时，同一次提交重发只存一条，返回第一次的结果，不再检查验证码和次数。
         修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。
         新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。
         正文含脚本、事件属性等有害内容时拒绝。
+        正文太大或太复杂、页面打开会卡住时也拒绝（例如单元格跨 100 行或列以上、表格合计 10000 格以上），原文已经超过的不能更多。
         图片、附件、音视频、内嵌页面、流程图、公式、站内文件和特殊样式只能保留原文里已有的，本接口不检查：前台提交前提示，后台审核页面用编辑器核对，有新增就不能采纳。
         每人每篇文档最多 3 条待审修改，最多 10 篇待审新文档，合计最多 20 条。
       parameters:

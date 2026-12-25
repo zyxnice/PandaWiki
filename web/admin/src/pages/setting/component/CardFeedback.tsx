@@ -300,9 +300,11 @@ const AIQuestion = ({
 };
 
 const DocumentContribution = ({
+  kb,
   data,
   refresh,
 }: {
+  kb: DomainKnowledgeBaseDetail;
   data: DomainAppDetailResp;
   refresh: () => void;
 }) => {
@@ -341,11 +343,14 @@ const DocumentContribution = ({
     );
   }, [data]);
 
+  const { enterprise_auth, simple_auth } = kb.access_settings || {};
+  const hasLogin = !!enterprise_auth?.enabled || !!simple_auth?.enabled;
+
   return (
     <SettingCardItem title='文档贡献' isEdit={isEdit} onSubmit={onSubmit}>
       <FormItem
         label='文档贡献'
-        tooltip='开启后，访客可以提交新文档，或对能打开的文档提交修改。提交内容在“贡献”页审核，采纳后只写入草稿'
+        tooltip='开启后，登录的读者可以提交新文档，或对能打开的文档提交修改。提交内容在“贡献”页审核，采纳后只写入草稿'
         permission={
           isFeatureImplemented('contribute')
             ? undefined
@@ -379,6 +384,16 @@ const DocumentContribution = ({
           )}
         />
       </FormItem>
+      <Box
+        sx={{
+          fontSize: 12,
+          color: hasLogin ? 'text.tertiary' : 'warning.main',
+        }}
+      >
+        {hasLogin
+          ? '读者登录后才能投稿。'
+          : '投稿必须登录：这个知识库没有开启登录，打开这个开关也不能投稿，前台不显示入口。请先在“访问控制”里开启登录。'}
+      </Box>
     </SettingCardItem>
   );
 };
@@ -490,7 +505,7 @@ const CardFeedback = ({ kb }: CardCommentProps) => {
         <DocumentFeedback data={info} refresh={getInfo} />
       )}
       {isFeatureImplemented('contribute') && (
-        <DocumentContribution data={info} refresh={getInfo} />
+        <DocumentContribution kb={kb} data={info} refresh={getInfo} />
       )}
     </Box>
   );

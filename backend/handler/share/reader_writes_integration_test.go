@@ -397,6 +397,14 @@ func TestIntegrationShareWritesOnce(t *testing.T) {
 			// visitors without a login: by browser
 			body = fmt.Sprintf(tc.field, env.node["D0"], content)
 			a, b := uuid.NewString(), uuid.NewString()
+			if name == "contribution" { // only with a login
+				rec := post(tc.target, "", a, body, solveCaptcha(t, env.cap))
+				if n := stored(tc.model, content); n != 2 || rec.Code != http.StatusForbidden {
+					t.Fatalf("visitor: %d %s, stored %d times", rec.Code, rec.Body, n)
+				}
+				env.db.Where("content = ?", content).Delete(tc.model)
+				return
+			}
 			for _, browser := range []string{a, a, b} {
 				if r := decode(t, post(tc.target, "", browser, body, solveCaptcha(t, env.cap)).Body.String()); !r.Success {
 					t.Fatalf("visitor: %+v", r)

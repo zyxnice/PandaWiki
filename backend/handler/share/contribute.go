@@ -42,7 +42,7 @@ func NewShareContributeHandler(e *echo.Echo, baseHandler *handler.BaseHandler, l
 	h := &ShareContributeHandler{BaseHandler: baseHandler, logger: logger.WithModule("handler.share.contribute"), usecase: contributeUsecase, app: app}
 	h.limit = ratelimit.NewMinuteLimiter(cache, "contribute", contributePerMinute, h.logger)
 	// nil: the submitter cannot change a contribution afterwards
-	e.POST("/share/pro/v1/contribute/submit", h.Submit, h.ShareAuthMiddleware.Authorize, h.Idem.OnceUpTo(contributeMaxRequestBytes, nil))
+	e.POST("/share/pro/v1/contribute/submit", h.Submit, h.ShareAuthMiddleware.AuthorizeReader, h.Idem.OnceUpTo(contributeMaxRequestBytes, nil))
 	return h
 }
 
@@ -50,11 +50,13 @@ func NewShareContributeHandler(e *echo.Echo, baseHandler *handler.BaseHandler, l
 //
 //	@Summary		提交文档贡献
 //	@Description	读者提交新文档，或对已发布文档的修改建议，进入后台审核，不会直接上线。
+//	@Description	必须先登录（没有登录返回 401）；没有开启登录的知识库不能投稿（返回 403）。
 //	@Description	知识库需开启“文档贡献”；每次提交都要验证码，每人每分钟最多 10 次。
 //	@Description	带 Idempotency-Key 时，同一次提交重发只存一条，返回第一次的结果，不再检查验证码和次数。
 //	@Description	修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。
 //	@Description	新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。
 //	@Description	正文含脚本、事件属性等有害内容时拒绝。
+//	@Description	正文太大或太复杂、页面打开会卡住时也拒绝（例如单元格跨 100 行或列以上、表格合计 10000 格以上），原文已经超过的不能更多。
 //	@Description	图片、附件、音视频、内嵌页面、流程图、公式、站内文件和特殊样式只能保留原文里已有的，本接口不检查：前台提交前提示，后台审核页面用编辑器核对，有新增就不能采纳。
 //	@Description	每人每篇文档最多 3 条待审修改，最多 10 篇待审新文档，合计最多 20 条。
 //	@Tags			ShareContribute

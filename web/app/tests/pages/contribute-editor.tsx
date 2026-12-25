@@ -487,6 +487,33 @@ const once = async () => {
   return { afterLoss, sent, solved: captcha.solved };
 };
 
+/** what the site shows where nobody can contribute */
+const closed = async (settings: object) => {
+  const open = kbDetail.settings;
+  kbDetail.settings = {
+    ...settings,
+    contribute_settings: { is_enable: false },
+  } as KBDetail['settings'];
+  requests = [];
+  route.params = { id: ['n1'] };
+  let stop = await show(<DocEditor />);
+  await wait(300);
+  const report = {
+    page: document.body.innerText,
+    editor: !!editorText(),
+    requests,
+    offered: true,
+  };
+  await stop();
+  stop = await show(<DocFab nodeType={2} />);
+  await wait(300);
+  report.offered = !!document.querySelector(
+    '[aria-label="创建文档"], [aria-label="编辑文档"]',
+  );
+  await stop();
+  kbDetail.settings = open;
+  return report;
+};
 const buttons = async (nodeType: number) => {
   route.params = { id: ['n1'] };
   const stop = await show(<DocFab nodeType={nodeType} />);
@@ -541,6 +568,14 @@ const FORMULA = '$$\n\\frac{a}{b}\n$$\n';
       'keys',
     ),
     picture: await change('md', ORIGINAL, write(ORIGINAL + PICTURE), 'button'),
+    tooMuch: await change(
+      'md',
+      ORIGINAL,
+      write(
+        `${ORIGINAL}\n<table><tr><td colspan="99999">x</td></tr></table>\n`,
+      ),
+      'button',
+    ),
     kept: await change(
       'md',
       CHART + PICTURE + FORMULA,
@@ -571,6 +606,8 @@ const FORMULA = '$$\n\\frac{a}{b}\n$$\n';
     content: '<p>原文</p>',
     meta: { content_type: 'html' },
   }),
+  noLogin: await closed({ contribute_needs_login: true }),
+  switchedOff: await closed({}),
   editButton: { folder: await buttons(1), document: await buttons(2) },
   once: await once(),
 }))();

@@ -17,10 +17,13 @@ import (
 	v1 "github.com/chaitin/panda-wiki/api/share/v1"
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
+	cacherepo "github.com/chaitin/panda-wiki/repo/cache"
 )
 
 // Contributions submitted by readers (handler/share/contribute.go), with
 // the real access check; see access_env_integration_test.go for the data.
+// Only signed-in readers contribute: k0 has a password here, and "reader" has
+// entered it (TestIntegrationContributeNeedsLogin has the refusals).
 
 type contributeEnv struct {
 	*accessEnv
@@ -42,7 +45,15 @@ func newContributeEnv(t *testing.T) *contributeEnv {
 		env.db.Where("kb_id IN ?", kbs).Delete(&domain.Contribute{})
 		env.db.Where("kb_id IN ?", kbs).Delete(&domain.ContributeReview{})
 	})
+	env.setAccess(env.k0, domain.AccessSettings{SimpleAuth: domain.SimpleAuth{Enabled: true, Password: "pw"}})
+	env.login("reader", env.k0.ID, 0)
 	return env
+}
+
+func (env *contributeEnv) setAccess(kb *domain.KnowledgeBase, access domain.AccessSettings) {
+	env.t.Helper()
+	env.must(env.db.Model(&domain.KnowledgeBase{}).Where("id = ?", kb.ID).Update("access_settings", access).Error)
+	env.must(cacherepo.NewKBRepo(env.rdb).DeleteKB(env.ctx, kb.ID))
 }
 
 func (env *contributeEnv) enable(kbs ...*domain.KnowledgeBase) {
@@ -130,27 +141,118 @@ func (r contributeResp) answer() string { return traceID.ReplaceAllString(r.raw,
 func TestIntegrationContributeSwitchAndCaptcha(t *testing.T) {
 	env := newContributeEnv(t)
 	req := env.edit("D0", "<p>改</p>")
-	env.refused("off by default", env.send(env.k0.ID, "", req), "没有开启文档贡献")
+	env.refused("off by default", env.send(env.k0.ID, "reader", req), "没有开启文档贡献")
 	env.enable(env.k0)
 	env.refused("other knowledge base still off", env.send(env.k1.ID, env.login("jia", env.k1.ID, env.auth["jia"]), env.edit("D", "<p>改</p>")), "没有开启文档贡献")
 
 	req.CaptchaToken = "made-up"
-	env.refused("made-up captcha", env.send(env.k0.ID, "", req), "验证码")
+	env.refused("made-up captcha", env.send(env.k0.ID, "reader", req), "验证码")
 	req.CaptchaToken = solveCaptcha(t, env.cap)
-	env.accepted("anonymous", env.send(env.k0.ID, "", req))
-	env.refused("captcha used twice", env.send(env.k0.ID, "", req), "验证码")
+	env.accepted("with the password", env.send(env.k0.ID, "reader", req))
+	env.refused("captcha used twice", env.send(env.k0.ID, "reader", req), "验证码")
 	if n := env.count(); n != 1 {
 		t.Fatalf("%d contributions", n)
 	}
-	rec := env.do(http.MethodPost, "/share/pro/v1/contribute/submit", env.k0.ID, "", `{"type":"edit","node_id":"`+env.node["D0"]+`","content":"x","content_type":"html","reason":"r"}`)
+	rec := env.do(http.MethodPost, "/share/pro/v1/contribute/submit", env.k0.ID, "reader", `{"type":"edit","node_id":"`+env.node["D0"]+`","content":"x","content_type":"html","reason":"r"}`)
 	if strings.Contains(rec.Body.String(), `"success":true`) {
 		t.Fatalf("no captcha: %s", rec.Body)
 	}
 	// visitors do not upload files for contributions
-	rec = env.do(http.MethodPost, "/share/v1/common/file/upload/url", env.k0.ID, "", `{"url":"https://example.com/a.png","captcha_token":"`+solveCaptcha(t, env.cap)+`"}`)
+	rec = env.do(http.MethodPost, "/share/v1/common/file/upload/url", env.k0.ID, "reader", `{"url":"https://example.com/a.png","captcha_token":"`+solveCaptcha(t, env.cap)+`"}`)
 	if strings.Contains(rec.Body.String(), `"success":true`) || !strings.Contains(rec.Body.String(), "暂不支持上传") {
 		t.Fatalf("upload by address: %s", rec.Body)
 	}
+}
+
+// Only signed-in readers contribute, whoever calls the interface directly and
+// whatever the switch says; nothing is stored and no captcha used up.
+func TestIntegrationContributeNeedsLogin(t *testing.T) {
+	env := newContributeEnv(t)
+	password := domain.AccessSettings{SimpleAuth: domain.SimpleAuth{Enabled: true, Password: "pw"}}
+	env.enable(env.k0, env.k1)
+	jia := env.login("jia", env.k1.ID, env.auth["jia"])
+	webInfo := func() (settings struct {
+		ContributeSettings struct {
+			IsEnable bool `json:"is_enable"`
+		} `json:"contribute_settings"`
+		NeedsLogin bool `json:"contribute_needs_login"`
+	}) {
+		t.Helper()
+		rec := env.do(http.MethodGet, "/share/v1/app/web/info", env.k0.ID, "", "")
+		var out struct {
+			Data struct {
+				Settings json.RawMessage `json:"settings"`
+			} `json:"data"`
+		}
+		env.must(json.Unmarshal(rec.Body.Bytes(), &out))
+		env.must(json.Unmarshal(out.Data.Settings, &settings))
+		return settings
+	}
+	add := func() v1.SubmitContributeReq {
+		return v1.SubmitContributeReq{Type: consts.ContributeTypeAdd, Name: "新文档", Content: "<p>新</p>"}
+	}
+	both := func(what, kbID, who, label string, status int, needle string) {
+		t.Helper()
+		for kind, req := range map[string]v1.SubmitContributeReq{"add": add(), "edit": env.edit(label, "<p>改</p>")} {
+			captcha := solveCaptcha(t, env.cap)
+			req.CaptchaToken = captcha
+			r := env.send(kbID, who, req)
+			env.refused(what+", "+kind, r, needle)
+			if r.status != status {
+				t.Errorf("%s, %s: status %d, want %d", what, kind, r.status, status)
+			}
+			if n := env.count(); n != 0 {
+				t.Fatalf("%s, %s: %d contributions", what, kind, n)
+			}
+			// refused before anything is used up
+			if !env.cap.ValidateToken(env.ctx, captcha) {
+				t.Errorf("%s, %s: the captcha is used up", what, kind)
+			}
+		}
+	}
+
+	both("enterprise login, signed out", env.k1.ID, "", "D", http.StatusUnauthorized, "请先登录")
+	both("password, signed out", env.k0.ID, "", "D0", http.StatusUnauthorized, "请先登录")
+	both("signed in to another knowledge base", env.k0.ID, jia, "D0", http.StatusUnauthorized, "请先登录")
+	if s := webInfo(); !s.ContributeSettings.IsEnable || s.NeedsLogin {
+		t.Errorf("with a login: %+v", s)
+	}
+
+	// the switch stays on when the login is turned off later
+	for what, access := range map[string]domain.AccessSettings{
+		"no login": {}, "password without one": {SimpleAuth: domain.SimpleAuth{Enabled: true}},
+	} {
+		env.setAccess(env.k0, access)
+		both(what, env.k0.ID, "", "D0", http.StatusForbidden, "没有开启登录")
+		both(what+", signed in before", env.k0.ID, "reader", "D0", http.StatusForbidden, "没有开启登录")
+		if s := webInfo(); s.ContributeSettings.IsEnable || !s.NeedsLogin {
+			t.Errorf("%s: %+v", what, s)
+		}
+	}
+	// neither does a key make a difference
+	env.setAccess(env.k0, domain.AccessSettings{})
+	for range 2 {
+		req := add()
+		req.CaptchaToken, req.Reason, req.ContentType = solveCaptcha(t, env.cap), "说明", "html"
+		b, err := json.Marshal(req)
+		env.must(err)
+		r := httptest.NewRequest(http.MethodPost, "/share/pro/v1/contribute/submit", strings.NewReader(string(b)))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-KB-ID", env.k0.ID)
+		r.Header.Set("Idempotency-Key", uuid.NewString())
+		r.AddCookie(&http.Cookie{Name: "x-pw-session-id", Value: uuid.NewString()})
+		rec := httptest.NewRecorder()
+		env.e.ServeHTTP(rec, r)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "没有开启登录") {
+			t.Errorf("with a key: %d %s", rec.Code, rec.Body)
+		}
+	}
+	if n := env.count(); n != 0 {
+		t.Fatalf("%d contributions", n)
+	}
+
+	env.setAccess(env.k0, password)
+	env.accepted("signed in", env.send(env.k0.ID, "reader", env.edit("D0", "<p>改</p>")))
 }
 
 func TestIntegrationContributeEditAccess(t *testing.T) {
@@ -187,8 +289,8 @@ func TestIntegrationContributeEditAccess(t *testing.T) {
 	if got := env.send(env.k1.ID, yi, env.edit("V", "<p>改</p>")); got.Code != domain.ErrCodePermissionDenied.Code {
 		t.Errorf("visible but not readable: %s", got.raw)
 	}
-	if got := env.send(env.k0.ID, "", env.edit("P0", "<p>改</p>")); got.Code != domain.ErrCodeNotFound.Code {
-		t.Errorf("anonymous, restricted document: %s", got.raw)
+	if got := env.send(env.k0.ID, "reader", env.edit("P0", "<p>改</p>")); got.Code != domain.ErrCodeNotFound.Code {
+		t.Errorf("with the password, restricted document: %s", got.raw)
 	}
 	env.refused("folder", env.send(env.k1.ID, jia, env.edit("F", "<p>改</p>")), "不能修改文件夹")
 	if n := env.count(); n != 0 {
@@ -267,11 +369,12 @@ func TestIntegrationContributeStored(t *testing.T) {
 		t.Fatalf("base of the change: %+v", rv)
 	}
 
-	id = env.accepted("anonymous", env.send(env.k0.ID, "", env.edit("D0", "<p>改</p>")))
+	// a password does not tell who it is: kept as the address
+	id = env.accepted("with the password", env.send(env.k0.ID, "reader", env.edit("D0", "<p>改</p>")))
 	var anon domain.Contribute
 	env.must(env.db.Where("id = ?", id).First(&anon).Error)
 	if anon.AuthId != nil || anon.RemoteIP != "203.0.113.7" {
-		t.Fatalf("anonymous submitter: %+v", anon)
+		t.Fatalf("submitter with the password: %+v", anon)
 	}
 	// nothing went into the document
 	var n domain.Node
@@ -297,33 +400,38 @@ func TestIntegrationContributeContent(t *testing.T) {
 		"too long":           {strings.Repeat("a", 1<<20+1), "1 MB"},
 		"request too large":  {strings.Repeat("a", 4<<20), "过大"},
 	} {
-		env.refused(what, env.send(env.k0.ID, "", env.edit("D0", c.body)), c.want)
+		env.refused(what, env.send(env.k0.ID, "reader", env.edit("D0", c.body)), c.want)
 	}
 	wrongType := env.edit("D0", "# x")
 	wrongType.ContentType = "md"
-	env.refused("other content type", env.send(env.k0.ID, "", wrongType), "格式")
+	env.refused("other content type", env.send(env.k0.ID, "reader", wrongType), "格式")
 	long := env.edit("D0", "<p>x</p>")
 	long.Reason = strings.Repeat("长", 501)
-	if r := env.send(env.k0.ID, "", long); r.Success {
+	if r := env.send(env.k0.ID, "reader", long); r.Success {
 		t.Errorf("long description accepted")
 	}
 	add := v1.SubmitContributeReq{Type: consts.ContributeTypeAdd, Name: strings.Repeat("长", 256), Content: "x"}
-	env.refused("long title", env.send(env.k0.ID, "", add), "标题最多")
+	env.refused("long title", env.send(env.k0.ID, "reader", add), "标题最多")
 	add.Name = " "
-	env.refused("no title", env.send(env.k0.ID, "", add), "标题不能为空")
+	env.refused("no title", env.send(env.k0.ID, "reader", add), "标题不能为空")
 	doc := func(body string) v1.SubmitContributeReq {
 		return v1.SubmitContributeReq{Type: consts.ContributeTypeAdd, Name: "新文档", Content: body, ContentType: "md"}
 	}
-	env.refused("script address in Markdown", env.send(env.k0.ID, "", doc("a\n\n[x](javascript:alert(1))")), "不允许")
+	env.refused("script address in Markdown", env.send(env.k0.ID, "reader", doc("a\n\n[x](javascript:alert(1))")), "不允许")
 	if n := env.count(); n != 0 {
 		t.Fatalf("%d contributions stored by refused submissions", n)
 	}
 	slow := doc(strings.Repeat("::: a {", (1<<20)/7))
 	slow.CaptchaToken = solveCaptcha(t, env.cap)
 	start := time.Now()
-	env.accepted("many containers", env.send(env.k0.ID, "", slow))
+	env.refused("many containers", env.send(env.k0.ID, "reader", slow), "请分成几段")
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("many containers: %s", d)
+	}
+	env.refused("a cell over many columns", env.send(env.k0.ID, "reader", env.edit("D0", image+`<table><tbody><tr><td colspan="99999"><p>x</p></td></tr></tbody></table>`)), "最多跨 100 行或 100 列")
+	env.refused("characters nobody sees", env.send(env.k0.ID, "reader", env.edit("D0", image+"<p>"+strings.Repeat("\u200b", 6000)+"</p>")), "看不见的字符")
+	if n := env.count(); n != 0 {
+		t.Fatalf("%d contributions stored by refused submissions", n)
 	}
 	for what, body := range map[string]string{
 		// only the editor knows what is shown: the page of the reviewer
@@ -336,18 +444,18 @@ func TestIntegrationContributeContent(t *testing.T) {
 		"code after a link":       "- [图片](https://a.example)：当 a < b 时用`<img src=\"https://img.example.com/a.png\">`",
 		"code in a quote":         "> 例：\n>\n> ```html\n> <iframe src=\"https://img.example.com/f\"></iframe>\n> ```",
 	} {
-		env.accepted(what, env.send(env.k0.ID, "", doc(body)))
+		env.accepted(what, env.send(env.k0.ID, "reader", doc(body)))
 	}
-	env.accepted("text around the image", env.send(env.k0.ID, "", env.edit("D0", image+`<p>补充 <a href="https://example.com">链接</a></p>`)))
+	env.accepted("text around the image", env.send(env.k0.ID, "reader", env.edit("D0", image+`<p>补充 <a href="https://example.com">链接</a></p>`)))
 }
 
 func TestIntegrationContributeLimits(t *testing.T) {
 	env := newContributeEnv(t)
 	env.enable(env.k1, env.k0)
 	for range domain.ContributeMaxPendingPerDoc {
-		env.accepted("within the limit", env.send(env.k0.ID, "", env.edit("D0", "<p>改</p>")))
+		env.accepted("within the limit", env.send(env.k0.ID, "reader", env.edit("D0", "<p>改</p>")))
 	}
-	env.refused("one more for the document", env.send(env.k0.ID, "", env.edit("D0", "<p>改</p>")), "已达上限")
+	env.refused("one more for the document", env.send(env.k0.ID, "reader", env.edit("D0", "<p>改</p>")), "已达上限")
 
 	// per minute: refused submissions count too, and per person
 	jia := env.login("jia", env.k1.ID, env.auth["jia"])
@@ -387,6 +495,9 @@ func TestIntegrationContributeSentAgain(t *testing.T) {
 		r.Header.Set("Idempotency-Key", key)
 		r.RemoteAddr = "203.0.113.7:1000"
 		r.AddCookie(&http.Cookie{Name: "x-pw-session-id", Value: browser})
+		for _, c := range env.cookies["reader"] {
+			r.AddCookie(c)
+		}
 		rec := httptest.NewRecorder()
 		env.e.ServeHTTP(rec, r)
 		out := contributeResp{raw: rec.Body.String(), status: rec.Code}

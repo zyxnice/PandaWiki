@@ -14,6 +14,7 @@ import {
   additionLabel,
   contributeAdditions,
   editPage,
+  LIMITS,
   openedIn,
   readerPage,
 } from '@panda-wiki/ui/contributeCheck';
@@ -250,6 +251,7 @@ const showAll = async (samples: Sample[], reader: boolean) => {
 };
 
 Object.assign(window, {
+  limits: LIMITS,
   check: async (samples: Sample[]) => {
     await ready;
     return samples.map(check);
@@ -258,6 +260,20 @@ Object.assign(window, {
   read: (samples: Sample[]) => showAll(samples, true),
   /** the page to edit in the console */
   edit: (samples: Sample[]) => showAll(samples, false),
+  /** how much of the code on the page of a reader has a color */
+  colors: async (samples: Sample[]) => {
+    const out: { colored: number; length: number }[] = [];
+    for (const sample of samples) {
+      const place = new Place();
+      const text = await place.show(<Reader {...sample} />);
+      out.push({
+        colored: text?.querySelectorAll('[class*="hljs-"]').length ?? 0,
+        length: text?.querySelector('code')?.textContent?.length ?? 0,
+      });
+      place.remove();
+    }
+    return out;
+  },
   /** what the links of a document are given on the page of a reader and in the editor */
   links: async (html: string) => {
     await ready;

@@ -2,16 +2,56 @@ import type { ContributeDetail } from '@/request/contribute';
 import { canApprove } from '@/utils/contribute';
 import { visible } from '@/utils/contributeSource';
 import { isMarkdown } from '@/utils/versionDiff';
-import { useTiptap } from '@ctzhian/tiptap';
-import { Box } from '@mui/material';
+import { useTiptap, type UseTiptapReturn } from '@ctzhian/tiptap';
+import { Box, Button } from '@mui/material';
 import {
   additionLabel,
   contributeAdditions,
+  ContributeLimitError,
   type ContributeAddition,
 } from '@panda-wiki/ui/contributeCheck';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 const MAX_LISTED = 50;
+
+/**
+ * 检查时页面没有反应，中途停不下来，只能在两步之间看时间：打开时只查这么久（毫秒），让审核人
+ * 能先拒绝；没查完的由审核人决定要不要接着查。一步要很久的写法，检查前就按数量拒绝了
+ */
+const FIRST_LIMIT = 3000;
+const LIMIT = 30_000;
+
+type Result = ContributeAddition[] | 'failed' | 'slow' | { tooMuch: string };
+
+/** 查一遍；没查完、查不了的都不是空数组 */
+function check(
+  editor: NonNullable<UseTiptapReturn['editor']>,
+  detail: ContributeDetail,
+  limit: number,
+): { result: Result; links: string[] } {
+  const { base_content, original_node, content, meta } = detail;
+  // 找不到投稿时的原文时和当前草稿比，草稿是后台自己的内容
+  const before =
+    detail.type === 'add'
+      ? { content: '', markdown: false }
+      : base_content !== null
+        ? { content: base_content, markdown: isMarkdown(meta.content_type) }
+        : {
+            content: original_node?.content ?? '',
+            markdown: isMarkdown(original_node?.meta.content_type),
+          };
+  const now = { content, markdown: isMarkdown(meta.content_type) };
+  try {
+    const { added, links } = contributeAdditions(editor, before, now, limit);
+    return { result: added, links };
+  } catch (error) {
+    if (error instanceof ContributeLimitError)
+      return { result: { tooMuch: error.message }, links: [] };
+    console.error(error);
+    const slow = limit < LIMIT && /timeout/.test(String(error));
+    return { result: slow ? 'slow' : 'failed', links: [] };
+  }
+}
 
 interface ContributeCheckProps {
   detail: ContributeDetail;
@@ -27,47 +67,28 @@ interface ContributeCheckProps {
  */
 const ContributeCheck = ({ detail, onPassed }: ContributeCheckProps) => {
   const { editor } = useTiptap({ editable: false });
-  const [added, setAdded] = useState<ContributeAddition[] | 'failed'>();
+  const [result, setResult] = useState<Result>();
+  const [limit, setLimit] = useState(FIRST_LIMIT);
 
-  useEffect(() => {
+  const run = useCallback(() => {
     if (!editor) return;
     let timer: ReturnType<typeof setTimeout>;
     // 长文档要查几秒，期间页面没有反应：先把对照和“正在检查”显示出来
     const frame = requestAnimationFrame(() => {
       timer = setTimeout(() => {
-        const { base_content, original_node, content, meta } = detail;
-        // 找不到投稿时的原文时和当前草稿比，草稿是后台自己的内容
-        const before =
-          detail.type === 'add'
-            ? { content: '', markdown: false }
-            : base_content !== null
-              ? {
-                  content: base_content,
-                  markdown: isMarkdown(meta.content_type),
-                }
-              : {
-                  content: original_node?.content ?? '',
-                  markdown: isMarkdown(original_node?.meta.content_type),
-                };
-        try {
-          const { added, links } = contributeAdditions(editor, before, {
-            content,
-            markdown: isMarkdown(meta.content_type),
-          });
-          setAdded(added);
-          if (added.length === 0) onPassed(links);
-        } catch (error) {
-          console.error(error);
-          setAdded('failed');
-        }
+        const { result, links } = check(editor, detail, limit);
+        setResult(result);
+        if (Array.isArray(result) && result.length === 0) onPassed(links);
       });
     });
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
     };
-  }, [editor, detail, onPassed]);
+  }, [editor, detail, limit, onPassed]);
+  useEffect(run, [run]);
 
+  const added = Array.isArray(result) ? result : undefined;
   if (added?.length === 0) return null;
   // 已处理的、原文已删除的本来就不能采纳，只说预览
   const pending = canApprove(detail);
@@ -79,16 +100,32 @@ const ContributeCheck = ({ detail, onPassed }: ContributeCheckProps) => {
         py: 1,
         borderRadius: 1,
         fontSize: 14,
-        color: added ? 'error.main' : 'text.tertiary',
+        color: result && result !== 'slow' ? 'error.main' : 'text.tertiary',
         bgcolor: 'action.hover',
         wordBreak: 'break-word',
         maxHeight: 200,
         overflow: 'auto',
       }}
     >
-      {!added ? (
+      {!result ? (
         `正在检查有没有新增图片、流程图等内容，查完才能${pending ? '采纳和' : ''}渲染预览…`
-      ) : added === 'failed' ? (
+      ) : result === 'slow' ? (
+        <>
+          内容较长或较复杂，还没检查完有没有新增图片、流程图等内容，{refused}。
+          接着检查最多约 {LIMIT / 1000} 秒，期间页面没有反应。
+          <Button
+            size='small'
+            onClick={() => {
+              setResult(undefined);
+              setLimit(LIMIT);
+            }}
+          >
+            接着检查
+          </Button>
+        </>
+      ) : 'tooMuch' in Object(result) ? (
+        `${(result as { tooMuch: string }).tooMuch}。这样的内容会让页面打开时很久没有反应，${refused}。`
+      ) : !added ? (
         `编辑器解析不了这篇内容，或者用时太长，无法确认有没有新增图片、流程图等内容，${refused}。`
       ) : (
         <>

@@ -8,6 +8,7 @@
 // original does not have must be reported, ordinary writing must not, and the
 // check itself loads nothing.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -443,17 +444,15 @@ test(
     await t.test('what cannot be read is never taken for clean', async () => {
       const [deep, ...slow] = await run('check', [
         md('> '.repeat(20_000)),
-        // brackets, paragraphs and tags each take the editor long
-        ...[
-          '[a](b'.repeat(20_000),
-          'a\n\n'.repeat(200_000),
-          '<b x=1>'.repeat(100_000),
-          '<details>'.repeat(110_000),
-        ].map(it => ({ ...md(it), limit: 1000 })),
-        // and so does what it changes once the page is open
-        ...['<p>$a$ </p>', '<h1>$a$</h1>', '<li>$a$ 😀</li>'].map(it => ({
-          ...html(it.repeat(60_000)),
+        // tags each take the editor long, and so does what it changes once
+        // the page is open: as many as the original has are read all the same
+        ...['<b x=1>'.repeat(100_000), '<details>'.repeat(110_000)].map(it => ({
+          ...md(it, it),
           limit: 1000,
+        })),
+        ...['<p>$a$ </p>', '<h1>$a$</h1>', '<li>$a$ 😀</li>'].map(it => ({
+          ...html(it.repeat(39_000), it.repeat(39_000)),
+          limit: 300,
         })),
         // nested tags take the browser itself minutes
         ...['<details>', '<ul><li><p>', '<table><tr><td>'].map(it => ({
@@ -463,24 +462,131 @@ test(
       ]);
       assert.match(deep.failed, /RangeError/);
       for (const it of slow) {
-        assert.match(it.failed, /timeout/);
+        assert.match(it.failed, /timeout|表格太大/);
         // 0.5 to 3 s here, over a minute each when nothing stops them; a slow
         // computer may take several times as long
         assert.ok(it.ms < 40_000, `${it.ms} ms`);
       }
       // read to the end, however much comes first
       const [{ failed, added }] = await run('check', [
-        md(
-          '```\na\n```\n\n'.repeat(100_000) + '![x](https://new.example/a.png)',
-        ),
+        md('a `b`\n\n'.repeat(39_000) + '![x](https://new.example/a.png)'),
       ]);
       assert.equal(failed, '');
       assert.match(added.join(), /^图片：https:\/\/new\.example\/a\.png/);
     });
 
+    await t.test('limits, the same as those of the server', async () => {
+      const { limits, cases } = JSON.parse(
+        fs.readFileSync(
+          path.join(
+            root,
+            '../../backend/usecase/testdata/contribute_limits.json',
+          ),
+          'utf8',
+        ),
+      );
+      const known = await evaluateInChrome(chrome, [
+        'window.process = { env: {} }',
+        script,
+        'window.limits',
+      ]);
+      assert.deepEqual(known, limits);
+      const text = (parts = []) =>
+        parts.map(([it, n]) => it.repeat(n)).join('');
+      const results = await run(
+        'check',
+        cases.map(it => ({
+          markdown: it.markdown,
+          before: text(it.before),
+          now: text(it.parts),
+          limit: 60_000,
+        })),
+      );
+      for (const [i, { name, refused }] of cases.entries()) {
+        const { failed, ms } = results[i];
+        if (refused)
+          assert.ok(
+            failed.startsWith(`Error: ${refused}`),
+            `${name}: ${failed}`,
+          );
+        else assert.equal(failed, '', name);
+        // 0.1 s here, minutes when it is read, shown or corrected first
+        if (refused) assert.ok(ms < 10_000, `${name}: ${ms} ms`);
+      }
+    });
+
+    await t.test('one sign, a million times', async () => {
+      // each of them stopped the editor for a minute or more, where nothing
+      // can stop it
+      const signs = [
+        '\\',
+        '`a ',
+        '``a`',
+        '[',
+        '![',
+        ':a',
+        '~a ',
+        '::: a {',
+        '$$a',
+        '<a',
+        '=',
+        'a  \n',
+      ];
+      const bodies = signs.map(it => it.repeat(2 ** 20 / it.length));
+      // the same behind what only looks like the start of code
+      bodies.push(
+        '<div>\n```\n</div>\n\n' + bodies[0],
+        '$$\n```\n$$\n\n' + bodies[1],
+        '- a\n\n      ```\n\n' + bodies[1],
+        'a\n' + '7. [[[[[[[[\n'.repeat(90_000),
+        'a\n' + '    - [[[[[[[[\n'.repeat(70_000),
+      );
+      for (const [i, { failed, ms }] of (
+        await run(
+          'check',
+          bodies.map(it => md(it)),
+        )
+      ).entries()) {
+        const on = JSON.stringify(bodies[i].slice(0, 30));
+        assert.match(failed, /^Error: 有的段落里/, on);
+        assert.ok(ms < 10_000, `${on}: ${ms} ms`);
+      }
+    });
+
+    await t.test(
+      'long code is shown without waiting for its colors',
+      async () => {
+        const block = (code, language = '') =>
+          md(`\`\`\`${language}\n${code}\`\`\`\n`);
+        const start = performance.now();
+        const shown = await run('colors', [
+          // without a language every known one is tried
+          block('const a = foo(b, 1); // 说明\n'.repeat(60)),
+          block('const a = foo(b, 1);\n'.repeat(1000), 'js'),
+          block(
+            '2026-12-01 10:00:00 INFO [main] started id=42 "ok"\n'.repeat(4000),
+          ),
+          block('a\n'.repeat(100_000)),
+          block('a'.repeat(100_000)),
+          block('abc def ghi\n'.repeat(20_000), 'c'),
+        ]);
+        assert.deepEqual(
+          shown.map(it => it.colored > 0),
+          [true, true, false, false, false, false],
+        );
+        assert.ok(
+          shown.every(it => it.length > 1000),
+          'the code is there',
+        );
+        // 3 s here; any of the last four took over a minute
+        const ms = performance.now() - start;
+        assert.ok(ms < 40_000, `${ms} ms`);
+      },
+    );
+
     await t.test('documents of the largest size', async () => {
       const section = i =>
-        `## 第 ${i} 节\n\n${`一段说明，**加粗**、\`a<b\` 和 [链接](https://a.example/${i})。`.repeat(12)}\n\n- 甲\n- 乙\n  1. 丙\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\`\`\`js\nconst a = ${i};\n\`\`\`\n\n`;
+        `## 第 ${i} 节\n\n${`一段说明，**加粗**、\`a<b\` 以及中文和 English 混排。`.repeat(12)}\n\n[链接](https://a.example/${i})\n\n- 甲\n- 乙\n  1. 丙\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\`\`\`js\nconst a = ${i};\n\`\`\`\n\n`;
       const fill = part => {
         let text = '';
         for (let i = 0; Buffer.byteLength(text) < 2 ** 20; i++) text += part(i);
@@ -491,7 +597,7 @@ test(
         html(
           fill(
             i =>
-              `<h2>第 ${i} 节</h2><p>一段 <strong>说明</strong> <a href="https://a.example/${i}">链接</a></p><ul><li><p>甲</p></li></ul>`,
+              `<h2>第 ${i} 节</h2><p>${'一段 <strong>说明</strong>，中文和 English 混排。'.repeat(12)}<a href="https://a.example/${i}">链接</a></p><ul><li><p>甲</p></li></ul>`,
           ),
         ),
       ];

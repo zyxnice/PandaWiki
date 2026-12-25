@@ -18,6 +18,9 @@ import {
   Transform,
 } from '@ctzhian/tiptap/dist/util/autoChange';
 import { isSafeLinkUrl } from '@ctzhian/tiptap/dist/util/safeUrl';
+import { measureDoc, measureSource, refuseOver, type Measure } from './limits';
+
+export { ContributeLimitError, LIMITS } from './limits';
 
 type Editor = NonNullable<UseTiptapReturn['editor']>;
 type Attrs = Record<string, unknown>;
@@ -187,8 +190,8 @@ export const editPage = (markdown: boolean) => ({
 /** 两种文档的列表项结构不同 */
 const contentType = (markdown: boolean) => (markdown ? 'markdown' : 'html');
 
-/** 正文在一个页面里打开后的内容。每次用新的编辑器实例解析，结果只由正文决定 */
-export function openedIn(
+/** 编辑器读出的文档，页面还没有改写过。每次用新的编辑器实例解析，结果只由正文决定 */
+function parsedIn(
   anyEditor: Editor,
   page: Page,
   { content, markdown }: ContributeBody,
@@ -242,6 +245,20 @@ export function openedIn(
     };
     doc = editor.schema.nodeFromJSON(manager.parse(content));
   }
+  return { editor, doc, inTime };
+}
+
+/** 正文在一个页面里打开后的内容。allow：读出来以后、改写之前调用，太多时抛出错误 */
+export function openedIn(
+  anyEditor: Editor,
+  page: Page,
+  body: ContributeBody,
+  deadline: number,
+  allow?: (doc: Editor['state']['doc']) => void,
+) {
+  const { editor, doc, inTime } = parsedIn(anyEditor, page, body, deadline);
+  // 跨很多列的单元格，修正表格的插件会逐格处理，要在它之前
+  allow?.(doc);
   // 扩展在内容变化时要做的（更新目录等）都要有视图
   editor.removeAllListeners();
   // 不会改内容的插件不用，代码高亮等很慢
@@ -412,7 +429,7 @@ function fileNames(texts: string[]) {
 /**
  * added：投稿内容里有、原文里没有的图片、流程图、公式等，按出现的顺序；空数组表示没有。
  * links：投稿内容里所有链接的地址，按浏览器实际打开的样子。
- * 投稿内容解析不了或者超时时抛出错误，不能当作没有。
+ * 投稿内容解析不了或者超时时抛出错误，不能当作没有；内容太多时抛出 ContributeLimitError。
  * @param editor 页面上任意一个编辑器实例，只用来取得编辑器的类
  * @param before 投稿时的原文；新文档为空
  * @param limit 最多用多少毫秒，期间页面没有反应；读者打开这篇文档至少也要这么久
@@ -426,8 +443,22 @@ export function contributeAdditions(
   const deadline = performance.now() + limit;
   const added = new Map<string, ContributeAddition>();
   const allLinks = new Set<string>();
+  refuseOver(measureSource(now.content, now.markdown), () =>
+    measureSource(before.content, before.markdown),
+  );
   for (const page of [readerPage, editPage]) {
-    const opened = openedIn(editor, page, now, deadline);
+    const measureOriginal = (): Partial<Measure> => {
+      if (!before.content) return {};
+      try {
+        return measureDoc(parsedIn(editor, page, before, deadline).doc);
+      } catch (error) {
+        if (/timeout/.test(String(error))) throw error;
+        return {}; // 原文本来就显示不出来
+      }
+    };
+    const opened = openedIn(editor, page, now, deadline, doc =>
+      refuseOver(measureDoc(doc), measureOriginal),
+    );
     // 页面显示、后台保存时都要转成 HTML，转不了就打不开、存不了。放进没有窗口的文档，不加载
     // 任何地址
     DOMSerializer.fromSchema(opened.schema).serializeFragment(

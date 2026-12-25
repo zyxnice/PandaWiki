@@ -119,7 +119,8 @@ func (u *ContributeUsecase) Submit(ctx context.Context, kbID string, authID uint
 
 // checkContributeBody refuses a body that no page may show, the same as every
 // body written from outside the console (CheckMCPContent); base is the
-// original, "" for a new document. What else a contribution may not add
+// original, "" for a new document. It also refuses more than the pages can
+// show in a reasonable time (checkContributeLimits). What else a contribution may not add
 // (pictures, embedded pages, flowcharts... the original does not have) depends
 // on how the editor reads the body, so it is checked with the editor itself:
 // for the visitor before submitting, and in the page of the reviewer, who
@@ -128,6 +129,9 @@ func checkContributeBody(markdown bool, base, body string) error {
 	if !markdown && !utils.IsLikelyHTML(body) {
 		// the pages would turn it into HTML as if it were Markdown
 		return &ContributeRefusal{Msg: "正文不是编辑器生成的格式，请刷新页面后重试"}
+	}
+	if err := checkContributeLimits(markdown, base, body); err != nil {
+		return err
 	}
 	findings := CheckMCPContent(markdown, base, body)
 	if len(findings) == 0 {

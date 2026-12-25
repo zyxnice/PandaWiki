@@ -261,19 +261,123 @@ const active = () => {
       }
     }
     // too long to compare: still all there, and in a reasonable time
+    let page: Awaited<ReturnType<typeof show>>;
     const huge = 'line\n'.repeat(150_000) + 'HUGE_END';
     let started = performance.now();
     const long = await show({
       meta: { emoji: '', content_type: 'md' },
       content: huge,
     });
+    const folds = () => [
+      ...document.querySelectorAll<HTMLElement>('.source .fold'),
+    ];
+    const notice = () =>
+      document.querySelector<HTMLElement>('.hidden-notice')?.innerText;
+    const unread = () => !!document.querySelector('.unread');
+    const hugeMs = performance.now() - started;
+    const first = {
+      folds: folds().length,
+      rows: document.querySelectorAll('.source .row').length,
+      notice: notice(),
+      unread: unread(),
+      end: long.text().includes('HUGE_END'),
+    };
+    folds().at(-1)!.querySelector('button')!.click();
+    await wait(300);
     out.huge = {
-      whole:
-        [...document.querySelectorAll('.source .line')].at(-1)?.textContent ===
-        huge,
-      ms: performance.now() - started,
+      ...first,
+      ms: hugeMs,
+      left: folds().length,
+      endShown: long.text().includes('HUGE_END'),
     };
     await long.done();
+
+    // what is hidden to make the dialog open quickly is never passed over in
+    // silence: said, counted, with its changes and addresses
+    const lines = Array.from({ length: 3000 }, (_, i) => `第 ${i} 行`);
+    const edited = [...lines];
+    for (const i of [10, 1200, 2900]) edited[i] += ' CHANGED';
+    edited[2500] += ' https://hidden.example/x';
+    const shownAll = await show({
+      meta: { emoji: '', content_type: 'md' },
+      content: edited.join('\n'),
+      original_node: { ...base.original_node!, content: lines.join('\n') },
+    });
+    const paged = {
+      first: shownAll.text().includes('第 10 行 CHANGED'),
+      second: shownAll.text().includes('第 1200 行 CHANGED'),
+      third: shownAll.text().includes('第 2900 行 CHANGED'),
+      notice: notice(),
+      folds: folds().map(it => it.innerText.replace(/\s+/g, ' ')),
+      addresses: document.querySelector<HTMLElement>('.addresses')?.innerText,
+      unread: unread(),
+      complete: false,
+      stillUnread: true,
+    };
+    while (folds().length) {
+      folds()[0].querySelector('button')!.click();
+      await wait(100);
+    }
+    paged.complete = column('last') === edited.join('\n');
+    paged.stillUnread = unread() || !!notice();
+    out.paged = paged;
+    await shownAll.done();
+
+    // whatever is sent, the review opens and can be rejected at once
+    const filled = (unit: string, bytes = 1 << 20) =>
+      unit.repeat(bytes / new TextEncoder().encode(unit).length);
+    const heavy: Record<string, [md: boolean, content: string]> = {
+      'one unseen character': [false, `<p>${filled('\u200b')}</p>`],
+      'control characters': [false, `<p>${filled('\x7f', 300_000)}</p>`],
+      'unseen characters': [false, `<p>${filled('\u200b\u200c\u2060')}</p>`],
+      'unseen and seen ones': [false, `<p>${filled('a\u200b')}</p>`],
+      'marks as text': [false, `<p>${filled('⟦a')}</p>`],
+      'two scripts': [false, `<p>${filled('中a')}</p>`],
+      'cells over many columns': [
+        false,
+        `<table><tbody><tr>${'<td colspan="99999"><p>x</p></td>'.repeat(150)}</tr></tbody></table>`,
+      ],
+      'cells over many rows': [
+        false,
+        `<table><tbody>${'<tr><td colspan="100" rowspan="100"><p>x</p></td></tr>'.repeat(300)}</tbody></table>`,
+      ],
+      addresses: [true, filled('a@a.')],
+      'different addresses': [
+        true,
+        Array.from({ length: 60_000 }, (_, i) => `//a${i}.cn\n`).join(''),
+      ],
+      backslashes: [true, filled('\\')],
+      backticks: [true, filled('`a ')],
+      'lines of tables': [true, filled('|a|\n')],
+      tags: [true, filled('<b>x</b>')],
+      'empty lines': [true, filled('\n')],
+    };
+    out.heavy = {};
+    for (const [name, [md, content]] of Object.entries(heavy)) {
+      let blocked = 0;
+      const start = performance.now();
+      let last = start;
+      const tick = setInterval(() => {
+        const now = performance.now();
+        blocked = Math.max(blocked, now - last);
+        last = now;
+      }, 10);
+      page = await show({
+        meta: { emoji: '', content_type: md ? 'md' : 'html' },
+        content,
+      });
+      const opened = performance.now() - start;
+      await click('拒绝');
+      (out.heavy as Record<string, unknown>)[name] = {
+        opened,
+        blocked,
+        rejecting: document.querySelectorAll('.MuiDialog-root').length === 2,
+        approve: !buttons('采纳')[0].disabled,
+        preview: !buttons('渲染预览')[0].disabled,
+      };
+      clearInterval(tick);
+      await page.done();
+    }
     started = performance.now();
     newAddresses('', 'https://a.example/&amp;x '.repeat(40_000));
     newAddresses('', 'https://a.example/'.repeat(55_000));
@@ -296,6 +400,12 @@ const active = () => {
     started = performance.now();
     const word = await show({ content: `<p>${'a'.repeat(1 << 20)}</p>` });
     out.wordMs = performance.now() - started;
+    // cut into lines and pages, nothing left out
+    while (folds().length) {
+      folds()[0].querySelector('button')!.click();
+      await wait(20);
+    }
+    out.wordShown = column('last').replace(/<\/?p>/g, '').length;
     await word.done();
 
     // addresses of other sites, however they are written
@@ -331,7 +441,6 @@ const active = () => {
       ]),
     );
     // in the dialog, also those a browser puts together from several parts
-    let page: Awaited<ReturnType<typeof show>>;
     out.listed = [];
     for (const [type, content] of [
       ['html', '<p>x</p><!-- https://listed.example/x -->'],

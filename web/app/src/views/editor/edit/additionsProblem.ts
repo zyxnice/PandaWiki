@@ -2,6 +2,7 @@ import type { UseTiptapReturn } from '@ctzhian/tiptap';
 import {
   additionLabel,
   contributeAdditions,
+  ContributeLimitError,
 } from '@panda-wiki/ui/contributeCheck';
 
 const LISTED = 3;
@@ -47,6 +48,8 @@ export function additionsProblem(
         (markdown ? '。如果是代码示例，请放进 ``` 代码块' : ''),
     };
   } catch (error) {
+    if (error instanceof ContributeLimitError)
+      return { refused: `内容太多或太复杂，不能提交：${error.message}` };
     console.error(error);
     return {
       warning:

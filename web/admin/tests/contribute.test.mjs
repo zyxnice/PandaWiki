@@ -149,6 +149,62 @@ test('characters that cannot be seen are written out', () => {
   )) {
     assert.match(visible(`a${c}b`), /^a⟦U\+[0-9A-F]{4,6}⟧b$/u);
   }
+  // many in a row: how many, not each of them
+  assert.equal(visible('a\u200b\u200b\u200bb'), 'a⟦U+200B × 3⟧b');
+  assert.equal(visible('\u200b\x7f\x7f'), '⟦U+200B⟧⟦U+007F × 2⟧');
+  assert.equal(visible('\u200b'.repeat(340_000)), '⟦U+200B × 340000⟧');
+  const mixed = visible('\u200b\u200c'.repeat(1000));
+  assert.ok(mixed.length < 300, mixed);
+  assert.match(mixed, /后面还有 1980 个看不见的字符/);
+});
+
+test('the source in parts: nothing lost, long lines cut', () => {
+  const { diffLines, sourceLines, sourcePages, pagesShownFirst } = source;
+  const pagesOf = (a, b) =>
+    sourcePages(diffLines(sourceLines(a), sourceLines(b)));
+  /** one side put together, and what of it is marked */
+  const side = (pages, key) => {
+    let [text, marked] = ['', ''];
+    for (const row of pages.flatMap(it => it.rows)) {
+      if (!row[key]) continue;
+      if (text && row[key].no) text += '\n';
+      for (const [part, mark] of row[key].parts) {
+        text += part;
+        if (mark) marked += part;
+      }
+    }
+    return { text, marked };
+  };
+  const [head, tail] = ['头中a'.repeat(3000), '😀尾b'.repeat(2000)];
+  const a = `${head}OLD${tail}\nx\n` + 'y\n'.repeat(2000);
+  const b =
+    `${head}${'NEW'.repeat(900)}${tail}\nx\n` + 'y\n'.repeat(2000) + 'z';
+  const pages = pagesOf(a, b);
+  assert.deepEqual(side(pages, 'old'), { text: a, marked: 'OLD' });
+  assert.deepEqual(side(pages, 'now').text, b);
+  assert.match(side(pages, 'now').marked, /^(NEW){900}/);
+  for (const { rows, chars } of pages) {
+    assert.ok(rows.length <= 400 && chars < 55_000);
+    for (const row of rows)
+      for (const line of [row.old, row.now])
+        assert.ok(
+          (line?.parts ?? []).reduce((n, [it]) => n + it.length, 0) <= 1100,
+        );
+  }
+  assert.equal(
+    pages.reduce((n, it) => n + it.chars, 0) >= a.length + b.length - 5000,
+    true,
+  );
+  // the beginning and the first two changes
+  const changed = pages.map((it, i) => [it.changed, i]).filter(([n]) => n);
+  assert.deepEqual(
+    [...pagesShownFirst(pages)].sort((x, y) => x - y),
+    [...new Set([0, ...changed.slice(0, 2).map(([, i]) => i)])],
+  );
+  // a mark for unseen characters is never cut
+  const unseen = pagesOf('', 'a\u200bb\u200b'.repeat(3000));
+  for (const { now } of unseen.flatMap(it => it.rows))
+    assert.doesNotMatch(now.parts[0][0].replace(/⟦U\+200B⟧/g, ''), /[⟦⟧]/);
 });
 
 test('the page and the switch are open to document managers', async () => {
@@ -198,12 +254,45 @@ test(
       );
       assert.ok(rows > 5, `${name}: ${rows} rows`);
     }
-    assert.ok(out.huge.whole, 'a very long document is shown completely');
-    assert.ok(out.huge.ms < 20_000, `very long document: ${out.huge.ms} ms`);
+    const { huge, paged } = out;
+    assert.ok(huge.ms < 20_000, `very long document: ${huge.ms} ms`);
+    assert.ok(huge.rows < 2000, `${huge.rows} rows at first`);
+    assert.ok(huge.folds > 100 && huge.left === huge.folds - 1);
+    assert.match(huge.notice, new RegExp(`还有 ${huge.folds} 处没有显示`));
+    assert.equal(huge.unread, true, 'said next to the button to approve');
+    assert.deepEqual([huge.end, huge.endShown], [false, true]);
+
+    assert.deepEqual(
+      [paged.first, paged.second, paged.third],
+      [true, true, false],
+      'the first changes are shown, not all',
+    );
+    assert.match(paged.notice, /还有 \d+ 处没有显示.*2 行有改动.*按全部内容/);
+    assert.equal(
+      paged.folds.filter(it => /有改动/.test(it) && !/没有改动/.test(it))
+        .length,
+      2,
+    );
+    assert.ok(paged.folds.some(it => /没有改动/.test(it)));
+    assert.match(paged.addresses, /https:\/\/hidden\.example\/x/);
+    assert.equal(paged.unread, true);
+    assert.equal(paged.complete, true, 'every line once opened');
+    assert.equal(paged.stillUnread, false);
+
+    assert.equal(Object.keys(out.heavy).length, 15);
+    for (const [name, seen] of Object.entries(out.heavy)) {
+      // 0.1 to 3 s here, over 15 s or minutes when it is read or laid out
+      assert.ok(seen.opened < 12_000, `${name}: opened in ${seen.opened} ms`);
+      assert.ok(seen.blocked < 10_000, `${name}: ${seen.blocked} ms blocked`);
+      assert.equal(seen.rejecting, true, `${name}: can be rejected`);
+      if (!/empty|different|lines of/.test(name))
+        assert.deepEqual([seen.approve, seen.preview], [false, false], name);
+    }
     assert.ok(out.addressesMs < 20_000, `addresses: ${out.addressesMs} ms`);
     assert.equal(out.words.length, 9);
     for (const { word, ms } of out.words)
       assert.ok(ms < 3000, `a long word of ${word}: ${ms} ms`);
+    assert.equal(out.wordShown, 1 << 20);
     assert.ok(out.wordMs < 20_000, `one long word: ${out.wordMs} ms`);
 
     const found = out.addresses;

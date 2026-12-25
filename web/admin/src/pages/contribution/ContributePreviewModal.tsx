@@ -60,8 +60,9 @@ const ContributePreviewModal = ({
   const [failed, setFailed] = useState(false);
   const [preview, setPreview] = useState(false);
   const [side, setSide] = useState<ContributeSide>();
-  // “原文对照”显示过的内容的版本
-  const [shownVersion, setShownVersion] = useState('');
+  // “原文对照”显示过的内容的版本，以及还有没有没显示的部分
+  const [shown, setShown] = useState({ version: '', hidden: false });
+  const shownVersion = shown.version;
   // 查过没有新增图片、流程图等的内容，和其中链接的地址
   const [checked, setChecked] = useState<{
     detail: ContributeDetail;
@@ -81,7 +82,7 @@ const ContributePreviewModal = ({
     setFailed(false);
     setDetail(null);
     setPreview(false);
-    setShownVersion('');
+    setShown({ version: '', hidden: false });
     setChecked(null);
     try {
       const res = await getContributeDetail({ kb_id, id });
@@ -129,7 +130,11 @@ const ContributePreviewModal = ({
   };
 
   const onShown = useCallback(
-    () => setShownVersion(detail?.content_version ?? ''),
+    (state: { hidden: boolean } | null) =>
+      setShown({
+        version: state ? (detail?.content_version ?? '') : '',
+        hidden: !!state?.hidden,
+      }),
     [detail],
   );
   const onPassed = useCallback(
@@ -196,10 +201,19 @@ const ContributePreviewModal = ({
             direction='row'
             gap={1}
             justifyContent='flex-end'
+            alignItems='center'
             sx={{ p: 3, pt: 1 }}
           >
             {detail?.status === 'pending' ? (
               <>
+                {shown.hidden && canApprove(detail) && (
+                  <Box
+                    className='unread'
+                    sx={{ fontSize: 13, color: 'warning.main' }}
+                  >
+                    原文对照里还有没显示的内容，采纳前请点开查看
+                  </Box>
+                )}
                 <Button
                   size='small'
                   variant='outlined'
@@ -378,6 +392,11 @@ const ContributePreviewModal = ({
           {detail?.conflict && (
             <Box sx={{ mb: 1, color: 'error.main' }}>
               当前草稿和提交时依据的发布版本不同，采纳后当前草稿会被提交的内容整篇替换。
+            </Box>
+          )}
+          {shown.hidden && (
+            <Box sx={{ mb: 1, color: 'warning.main' }}>
+              原文对照里还有没显示的内容。
             </Box>
           )}
           只更新正文草稿，不会发布；被替换的草稿会存入草稿记录，可以还原。

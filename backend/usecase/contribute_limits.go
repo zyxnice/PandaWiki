@@ -38,6 +38,7 @@ const (
 	limBlocks    = "blocks"
 	limParts     = "parts"
 	limObjects   = "objects"
+	limFlows     = "flows" // the sources of all flowcharts together
 	limDepth     = "depth"
 )
 
@@ -83,6 +84,7 @@ const (
 	maxContributeBlocks    = 4000
 	maxContributeParts     = 1500
 	maxContributeObjects   = 300
+	maxContributeFlows     = 10_000
 	maxContributeDepth     = 100
 )
 
@@ -125,6 +127,9 @@ var contributeLimits = []contributeLimit{
 	}},
 	{limObjects, maxContributeObjects, false, func(a contributeAmount) string {
 		return fmt.Sprintf("图片、公式、附件、流程图、分栏等太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeObjects)
+	}},
+	{limFlows, maxContributeFlows, false, func(a contributeAmount) string {
+		return fmt.Sprintf("流程图的源代码太多：共 %d 字，最多 %d 字，请减少流程图，或者拆成多篇", a.n, maxContributeFlows)
 	}},
 	{limDepth, maxContributeDepth, false, func(a contributeAmount) string {
 		return fmt.Sprintf("嵌套太深：有 %d 层，引用、列表、表格等最多套 %d 层，请减少层数", a.n, maxContributeDepth)
@@ -818,6 +823,7 @@ func scanContributeHTML(body string, m contributeMeasure) {
 				}
 			case tag == "div" && kind == "flow":
 				paragraphs.check(attrs["data-code"], kindCode, "流程图", "")
+				m.add(limFlows, utf16Length(attrs["data-code"]))
 			case kind == "inline-math", kind == "block-math":
 				shown, label = attrs["data-latex"], "公式"
 			case kind == "emoji":
@@ -863,7 +869,7 @@ var (
 // starts with a tag is HTML up to the next blank line.
 func scanContributeMarkdown(source string, m contributeMeasure) {
 	paragraphs := paragraphLengths{m: m}
-	fence := ""
+	fence, language := "", ""
 	var text, tables strings.Builder // all of it outside code; without `code` as well
 	var lines []string               // of the paragraph or code being read
 	columns, count := 0, 0           // of the table being read, 0 outside of one; tables
@@ -874,7 +880,11 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 	end := func() {
 		switch {
 		case fence != "":
-			paragraphs.add(strings.Join(lines, "\n"), kindCode, "", "")
+			code := strings.Join(lines, "\n")
+			paragraphs.add(code, kindCode, "", "")
+			if language == "mermaid" {
+				m.add(limFlows, utf16Length(code))
+			}
 		case len(lines) > 0 && !inHTML:
 			paragraphs.addMarkdown(strings.Join(lines, "\n"), "")
 			m.add(limBlocks, 1)
@@ -911,7 +921,8 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 		if mark != "" && (mark[0] != '`' || !strings.Contains(rest, "`")) {
 			endOfBlock()
 			fence = mark
-			paragraphs.addOther(strings.TrimSpace(rest), "代码语言")
+			language = strings.TrimSpace(rest)
+			paragraphs.addOther(language, "代码语言")
 			m.add(limParts, 1)
 			m.add(limBlocks, 1)
 			tables.WriteByte('\n')

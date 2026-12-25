@@ -10,7 +10,8 @@
     "blocks": 4000,
     "parts": 1500,
     "objects": 300,
-    "depth": 100
+    "depth": 100,
+    "flows": 10000
   },
   "cases": [
     {
@@ -1882,7 +1883,7 @@
         ["<div data-type=\"flow\" data-code=\"graph TD", 1],
         [
           "&#10;  A1[开始处理一条记录] -->|检查通过| B1[写入数据库并通知负责人]",
-          400
+          190
         ],
         ["\"></div>", 1]
       ],
@@ -1905,7 +1906,7 @@
         ["```mermaid\ngraph TD\n", 1],
         [
           "  A1[开始处理一条记录] -->|检查通过| B1[写入数据库并通知负责人]\n",
-          400
+          190
         ],
         ["```\n\n$$\n\\begin{aligned}\n", 1],
         ["a_{11}x_1 + a_{12}x_2 &= \\frac{b_1}{2} \\\\\n", 45],
@@ -1941,6 +1942,70 @@
         ["<p><a href=\"https://a.example/\" title=\"", 1],
         ["一段话", 700],
         ["\"></a></p>", 1]
+      ]
+    },
+    {
+      "name": "flowchart of the original, twice",
+      "markdown": false,
+      "parts": [
+        ["<div data-type=\"flow\" data-code=\"graph TD", 1],
+        ["&#10;  A1[开始] --> B1[结束]", 250],
+        ["\"></div>", 1],
+        ["<div data-type=\"flow\" data-code=\"graph TD", 1],
+        ["&#10;  A1[开始] --> B1[结束]", 250],
+        ["\"></div>", 1]
+      ],
+      "refused": "流程图的源代码太多：共 1",
+      "before": [
+        ["<div data-type=\"flow\" data-code=\"graph TD", 1],
+        ["&#10;  A1[开始] --> B1[结束]", 250],
+        ["\"></div>", 1]
+      ]
+    },
+    {
+      "name": "flowcharts of the original that are more",
+      "markdown": false,
+      "parts": [
+        ["<p>改</p>", 1],
+        ["<div data-type=\"flow\" data-code=\"graph TD", 1],
+        ["&#10;  A1[开始] --> B1[结束]", 250],
+        ["\"></div>", 1],
+        ["<div data-type=\"flow\" data-code=\"graph TD", 1],
+        ["&#10;  A1[开始] --> B1[结束]", 250],
+        ["\"></div>", 1],
+        ["<div data-type=\"flow\" data-code=\"graph TD", 1],
+        ["&#10;  A1[开始] --> B1[结束]", 250],
+        ["\"></div>", 1]
+      ],
+      "refused": "",
+      "before": [
+        ["<div data-type=\"flow\" data-code=\"graph TD", 1],
+        ["&#10;  A1[开始] --> B1[结束]", 250],
+        ["\"></div>", 1],
+        ["<div data-type=\"flow\" data-code=\"graph TD", 1],
+        ["&#10;  A1[开始] --> B1[结束]", 250],
+        ["\"></div>", 1],
+        ["<div data-type=\"flow\" data-code=\"graph TD", 1],
+        ["&#10;  A1[开始] --> B1[结束]", 250],
+        ["\"></div>", 1]
+      ]
+    },
+    {
+      "name": "md flowchart of the original, twice",
+      "markdown": true,
+      "parts": [
+        ["```mermaid\ngraph TD\n", 1],
+        ["  A1[开始] --> B1[结束]\n", 250],
+        ["```\n\n", 1],
+        ["```mermaid\ngraph TD\n", 1],
+        ["  A1[开始] --> B1[结束]\n", 250],
+        ["```\n\n", 1]
+      ],
+      "refused": "流程图的源代码太多：共 1",
+      "before": [
+        ["```mermaid\ngraph TD\n", 1],
+        ["  A1[开始] --> B1[结束]\n", 250],
+        ["```\n\n", 1]
       ]
     }
   ]

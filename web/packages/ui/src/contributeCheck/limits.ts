@@ -50,6 +50,8 @@ export const LIMITS = {
   parts: 1500,
   /** 图片、公式、附件、流程图、分栏等，只能是原文里有的，但可以重复很多次 */
   objects: 300,
+  /** 所有流程图的源代码一共的字数：新的不能加，但原文里很大的一张重复几次，每次都要重新画 */
+  flows: 10_000,
   /** 引用、列表、表格等一层套一层的层数 */
   depth: 100,
 };
@@ -105,6 +107,8 @@ const MESSAGES: {
     `标题、链接和代码块太多：共 ${it.n} 个，最多 ${LIMITS.parts} 个，请拆成多篇`,
   objects: it =>
     `图片、公式、附件、流程图、分栏等太多：共 ${it.n} 个，最多 ${LIMITS.objects} 个，请拆成多篇`,
+  flows: it =>
+    `流程图的源代码太多：共 ${it.n} 字，最多 ${LIMITS.flows} 字，请减少流程图，或者拆成多篇`,
   depth: it =>
     `嵌套太深：有 ${it.n} 层，引用、列表、表格等最多套 ${LIMITS.depth} 层，请减少层数`,
 };
@@ -452,7 +456,7 @@ const rowOf = (table: number, row: number) =>
 
 /** 编辑器读出的文档有多少内容 */
 export function measureDoc(doc: DocNode, markdown: boolean): Measure {
-  let [blocks, parts, objects, depth, tables] = [0, 0, 0, 0, 0];
+  let [blocks, parts, objects, flows, depth, tables] = [0, 0, 0, 0, 0, 0];
   const columns: Amount = { n: 0 };
   const paragraphs = new Paragraphs();
   const addOther = ([attr, text]: string[]) =>
@@ -492,6 +496,7 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
     if (PARTS.has(name)) parts++;
     else if (name === 'flipGrid' || (node.isLeaf && !TEXT_TYPES.has(name)))
       objects++;
+    if (name === 'flow') flows += String(node.attrs.code ?? '').length;
     const table = name === 'table' && ++tables;
     if (table) {
       const n = columnsOf(node);
@@ -527,6 +532,7 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
     blocks: { n: blocks },
     parts: { n: parts },
     objects: { n: objects },
+    flows: { n: flows },
     depth: { n: depth },
   };
 }

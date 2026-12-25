@@ -14,6 +14,7 @@ import {
 } from '@ctzhian/tiptap/dist/extension/node/Link';
 import YoutubeExtension from '@ctzhian/tiptap/dist/extension/node/Youtube';
 import { isSafeLinkUrl } from '@ctzhian/tiptap/dist/util/safeUrl';
+import { Box } from '@mui/material';
 import { useState } from 'react';
 
 type Attrs = Record<string, unknown>;
@@ -100,7 +101,10 @@ interface ContributePreviewProps {
 
 const ContributePreview = (props: ContributePreviewProps) => (
   <FallbackToSource source={props.content}>
-    <Preview {...props} />
+    {/* 和读者页、编辑页一样换行；不然表格里很长的泰文、老挝文要好几秒才能排好 */}
+    <Box sx={{ wordBreak: 'break-all' }}>
+      <Preview {...props} />
+    </Box>
   </FallbackToSource>
 );
 

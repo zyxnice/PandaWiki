@@ -160,9 +160,13 @@ window.Image = class {
   }
 } as unknown as typeof Image;
 const pictures = async () => {
-  for (const it of unloaded) it.onerror?.();
-  unloaded.clear();
-  for (let i = 0; i < 2; i++) await frame();
+  // on a slow machine some only appear now
+  do {
+    for (const it of unloaded) it.onerror?.();
+    unloaded.clear();
+    await wait(50);
+    for (let i = 0; i < 2; i++) await frame();
+  } while (unloaded.size > 0);
 };
 
 /** the page of a reader */

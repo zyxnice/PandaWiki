@@ -302,7 +302,10 @@ function scanMarkdown(source: string): Measure {
     if (columns > 0) {
       end();
       cells += columns;
-    } else if (lines.at(-1)?.includes('|') && DELIMITERS.test(body)) {
+    } else if (
+      lines[lines.length - 1]?.includes('|') &&
+      DELIMITERS.test(body)
+    ) {
       columns = body
         .trim()
         .replace(/^\||\|$/g, '')

@@ -4,8 +4,8 @@
 // without the icon of the site they name (both would load from other sites),
 // flowcharts have their code next to them (a drawn one can show something
 // else than it says; new ones are refused before a preview, so what they load
-// is what the original loads, as with pictures), and nothing is
-// folded.
+// is what the original loads, as with pictures) and large ones are drawn
+// without a click, and nothing is folded.
 import { FallbackToSource } from '@/components/VersionDiff';
 import type { DrawResult } from '@/utils/drawTime';
 import { Editor, getExtensions, useTiptap } from '@ctzhian/tiptap';
@@ -115,7 +115,8 @@ const previewExtensions = (baseUrl: string, markdown: boolean) =>
     extensions: [
       InlineLinkExtension.extend(drawn(link) as never),
       BlockLinkExtension.extend(drawn(a => ['p', link(a)]) as never),
-      FlowExtension({}).extend(flow as never),
+      // a large one without a click as well: how long it takes is what is asked
+      FlowExtension({ drawLarge: true }).extend(flow as never),
       IframeExtension({}).extend(page as never),
       YoutubeExtension().extend(page as never),
       DetailsExtension.extend({

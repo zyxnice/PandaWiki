@@ -3319,7 +3319,7 @@
                         "bearerAuth": []
                     }
                 ],
-                "description": "这个知识库全部读者的只读 MCP 密钥，有效的在前，再按创建时间从新到旧；不返回密钥本身。active 是未吊销且未过期的数量。需要登录后台并有完全控制权限，不接受 API Token。",
+                "description": "这个知识库全部读者的只读 MCP 密钥，有效的在前，再按创建时间从新到旧；不返回密钥本身。active 是未吊销且未过期的数量。member_inactive 表示上次检查时这位成员已离职、停用或不在允许范围内，没有检查过时为 false。需要登录后台并有完全控制权限，不接受 API Token。",
                 "produces": [
                     "application/json"
                 ],
@@ -7230,7 +7230,7 @@
         },
         "/share/v1/mcp/key": {
             "get": {
-                "description": "当前登录的读者在这个知识库的只读 MCP 密钥，有效的在前，最多 50 把，不返回密钥本身。enabled 为 false 时不能新建和使用，已有的仍可吊销。",
+                "description": "当前登录的读者在这个知识库的只读 MCP 密钥，有效的在前，最多 50 把，不返回密钥本身。enabled 为 false 时不能新建和使用，已有的仍可吊销。host_served 为 false 时，当前域名的 /mcp 不接受密钥，要用知识库设置里的网址。",
                 "produces": [
                     "application/json"
                 ],
@@ -10471,6 +10471,10 @@
                 "last_used_ip": {
                     "type": "string"
                 },
+                "member_inactive": {
+                    "description": "MemberInactive: when last checked, the member behind an active key had\nleft the company, was disabled or was not allowed any more; only in the\nlist of the console. false when there was no check.",
+                    "type": "boolean"
+                },
                 "name": {
                     "description": "Name: what the reader called it, e.g. \"办公电脑\"",
                     "type": "string"
@@ -10523,6 +10527,10 @@
                     "description": "Enabled: keys can be created and used now",
                     "type": "boolean"
                 },
+                "host_served": {
+                    "description": "HostServed: /mcp accepts keys on the host of this request; if not, use\nthe address in the settings of the knowledge base",
+                    "type": "boolean"
+                },
                 "keys": {
                     "type": "array",
                     "items": {
@@ -10569,6 +10577,10 @@
                 },
                 "last_used_ip": {
                     "type": "string"
+                },
+                "member_inactive": {
+                    "description": "MemberInactive: when last checked, the member behind an active key had\nleft the company, was disabled or was not allowed any more; only in the\nlist of the console. false when there was no check.",
+                    "type": "boolean"
                 },
                 "name": {
                     "description": "Name: what the reader called it, e.g. \"办公电脑\"",

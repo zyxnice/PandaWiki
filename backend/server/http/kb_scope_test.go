@@ -214,7 +214,7 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewFileAccessHandler(e, base, logger, auth, nil)
 	v1.NewCrawlerHandler(e, base, auth, logger, &config.Config{}, nil, nil)
 	v1.NewMCPTokenHandler(e, base, logger, auth, nil)
-	v1.NewMCPReaderHandler(e, base, logger, auth, nil)
+	v1.NewMCPReaderHandler(e, base, logger, auth, nil, nil)
 	v1.NewAuthGroupHandler(e, base, logger, auth, nil)
 	v1.NewContributeHandler(e, base, logger, auth, nil)
 	v1.NewDocFeedbackHandler(e, base, logger, auth, nil)

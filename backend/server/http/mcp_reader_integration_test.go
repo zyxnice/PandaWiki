@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,8 @@ import (
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	v1 "github.com/chaitin/panda-wiki/handler/v1"
+	"github.com/chaitin/panda-wiki/pkg/wecomauth"
+	"github.com/chaitin/panda-wiki/pkg/wecomauth/wecomtest"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
 	"github.com/chaitin/panda-wiki/usecase"
 )
@@ -26,7 +29,15 @@ func TestIntegrationMCPReaderConsole(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.MCP.ReaderEnabled = true
 	uc := usecase.NewMCPReaderUsecase(pgrepo.NewMCPReaderRepo(env.db, env.logger), pgrepo.NewKnowledgeBaseRepository(env.db, env.cfg, env.logger, nil), cfg, env.logger)
-	v1.NewMCPReaderHandler(env.e, env.base, env.logger, env.auth, uc)
+	corp := wecomtest.New()
+	corp.Update(func(c *wecomtest.Corp) {
+		c.Members["jia"] = &wecomtest.Member{Name: "jia", Status: 2, Departments: []int64{1}}
+	})
+	srv := httptest.NewServer(corp)
+	t.Cleanup(srv.Close)
+	wecom := usecase.NewWecomAuthUsecaseWith(config.WecomConfig{CorpID: "ww1", AgentID: "1", Secret: "s", CallbackBaseURL: "https://wiki.it.example"},
+		wecomauth.New("ww1", "1", "s", srv.URL, srv.Client()), nil, nil, nil, nil, env.logger)
+	v1.NewMCPReaderHandler(env.e, env.base, env.logger, env.auth, uc, wecom)
 	A, B := env.kbA, env.kbB
 	t.Cleanup(func() {
 		for _, m := range []any{&domain.MCPReaderToken{}, &domain.MCPReaderSetting{}, &domain.Auth{}} {
@@ -91,6 +102,17 @@ func TestIntegrationMCPReaderConsole(t *testing.T) {
 		t.Fatalf("keys: %+v", l)
 	}
 
+	// jia left the company, which is not known before the next check
+	if l := list(); l.Data[0].MemberInactive || l.Data[1].MemberInactive {
+		t.Fatalf("inactive without a check: %+v", l)
+	}
+	if wecom.SessionMemberAllowed(t.Context(), "jia") {
+		t.Fatal("jia is still allowed")
+	}
+	if l := list(); l.Data[0].MemberInactive || !l.Data[1].MemberInactive {
+		t.Fatalf("after the check of jia: %+v", l)
+	}
+
 	valid := func(kb string, k *domain.MCPReaderKeyCreateResp) bool {
 		_, err := uc.Authenticate(t.Context(), kb, "it.example.com", k.Token)
 		return err == nil
@@ -104,7 +126,7 @@ func TestIntegrationMCPReaderConsole(t *testing.T) {
 	if r := revoke("/keys/revoke", k1.ID); !r.Success || valid(A, k1) || !valid(A, k2) {
 		t.Fatalf("revoke one: %s", r.Body)
 	}
-	if l := list(); l.Active != 1 || l.Data[1].ID != k1.ID || l.Data[1].Status != domain.MCPTokenStatusRevoked {
+	if l := list(); l.Active != 1 || l.Data[1].ID != k1.ID || l.Data[1].MemberInactive || l.Data[1].Status != domain.MCPTokenStatusRevoked {
 		t.Fatalf("after revoking one: %+v", l)
 	}
 	if r := revoke("/keys/revoke_all", ""); !r.Success || valid(A, k2) || !valid(B, inB) {

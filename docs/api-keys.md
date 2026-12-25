@@ -1,12 +1,13 @@
 # 问答机器人 API 和后台 API Token
 
-一个知识库有三种密钥，用途不同，服务端不接受混用：
+一个知识库有四种密钥，用途不同，服务端不接受混用：
 
 | 密钥 | 开头 | 用途 | 在哪里管理 |
 | --- | --- | --- | --- |
 | 问答机器人密钥 | `pwqa_` | 外部程序向 AI 提问，只能得到回答 | 设置 → AI 机器人 → 问答机器人 API（完全控制） |
 | API Token | `pwapi_` | 脚本调用后台接口，管理本知识库的文档和设置 | 设置 → 访问控制 → API Token（完全控制） |
 | MCP 密钥 | `pwmcp_` | 个人用 Claude Code、Codex 等以自己的身份维护文档，见 [mcp-usage.md](mcp-usage.md) | 左下角「我的 MCP 密钥」 |
+| 读者 MCP 密钥 | `pwread_` | 读者用 Claude Code、Codex 等搜索和阅读自己有权看的已发布文档，见 [mcp-reader.md](mcp-reader.md) | 前台右上角「连接 AI 工具」；管理员在 设置 → MCP 设置 |
 
 密钥只放在环境变量或密钥管理工具里，不要写进代码仓库、命令行或日志。下文用 `https://wiki.example.com` 代表知识库前台域名，`https://wiki-admin.example.com` 代表后台域名。
 
@@ -38,7 +39,7 @@ curl https://wiki.example.com/share/v1/chat/completions \
 | 状态码 | `code` | 含义 |
 | --- | --- | --- |
 | 400 | `null`、`context_length_exceeded`、`content_filter` | 请求内容不对、问题太长、问题包含敏感词 |
-| 401 | `invalid_api_key` | 缺少密钥、密钥不对，或用了另外两种密钥 |
+| 401 | `invalid_api_key` | 缺少密钥、密钥不对，或用了其他种类的密钥 |
 | 403 | `api_disabled` | 没有启用，或前台设为禁止访问 |
 | 408、413 | `timeout`、`request_too_large` | 请求体没有及时发完、太大 |
 | 429 | `rate_limit_exceeded` | 超出限制，按 `Retry-After`（秒）等待后重试 |

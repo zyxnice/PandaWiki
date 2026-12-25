@@ -1,6 +1,8 @@
 package usecase
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/chaitin/panda-wiki/domain"
@@ -32,5 +34,13 @@ func TestServesHost(t *testing.T) {
 	}
 	if !servesHost(&domain.AccessSettings{Hosts: []string{"10.0.0.1"}}, "10.0.0.1:80") {
 		t.Error("an address")
+	}
+}
+
+// Every page of a site asks this: switched off for the deployment it must not
+// cost a query (there is no database here to ask).
+func TestMCPReaderOpenServiceOffAsksNothing(t *testing.T) {
+	if err := (&MCPReaderUsecase{}).Open(context.Background(), "kb"); !errors.Is(err, domain.ErrMCPReaderOff) {
+		t.Fatal(err)
 	}
 }

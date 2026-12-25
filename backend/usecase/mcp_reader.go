@@ -86,15 +86,25 @@ func (u *MCPReaderUsecase) usable(access *domain.AccessSettings, enabled bool) e
 
 // Open is usable for kbID.
 func (u *MCPReaderUsecase) Open(ctx context.Context, kbID string) error {
+	if !u.service {
+		return domain.ErrMCPReaderOff // asked on every page: no query
+	}
+	_, err := u.open(ctx, kbID)
+	return err
+}
+
+// open is Open that also returns the login settings, unless they could not be
+// read.
+func (u *MCPReaderUsecase) open(ctx context.Context, kbID string) (*domain.AccessSettings, error) {
 	kb, err := u.kbs.GetKnowledgeBaseByID(ctx, kbID)
 	if err != nil {
-		return fmt.Errorf("get knowledge base: %w", err)
+		return nil, fmt.Errorf("get knowledge base: %w", err)
 	}
 	enabled, err := u.repo.Enabled(ctx, kbID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return u.usable(&kb.AccessSettings, enabled)
+	return &kb.AccessSettings, u.usable(&kb.AccessSettings, enabled)
 }
 
 // Create makes a key for a signed-in reader. The returned Token is the only
@@ -147,9 +157,9 @@ func (u *MCPReaderUsecase) withStatus(items []*domain.MCPReaderTokenItem, now ti
 }
 
 // Keys lists the keys of reader, also while the service is off: they can
-// still be revoked.
-func (u *MCPReaderUsecase) Keys(ctx context.Context, reader domain.MCPReader) (*domain.MCPReaderKeysResp, error) {
-	err := u.Open(ctx, reader.KBID)
+// still be revoked. host is the Host the reader's browser asked for.
+func (u *MCPReaderUsecase) Keys(ctx context.Context, reader domain.MCPReader, host string) (*domain.MCPReaderKeysResp, error) {
+	access, err := u.open(ctx, reader.KBID)
 	if err != nil && !errors.Is(err, domain.ErrMCPReaderOff) {
 		return nil, err
 	}
@@ -159,7 +169,7 @@ func (u *MCPReaderUsecase) Keys(ctx context.Context, reader domain.MCPReader) (*
 		return nil, listErr
 	}
 	u.withStatus(items, now)
-	return &domain.MCPReaderKeysResp{Enabled: err == nil, Keys: items}, nil
+	return &domain.MCPReaderKeysResp{Enabled: err == nil, HostServed: servesHost(access, host), Keys: items}, nil
 }
 
 // Revoke revokes one of reader's own keys.

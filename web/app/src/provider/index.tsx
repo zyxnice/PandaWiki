@@ -23,7 +23,10 @@ import {
 } from '@/utils/tree';
 
 interface StoreContextType {
-  authInfo?: GithubComChaitinPandaWikiProApiShareV1AuthInfoResp;
+  authInfo?: GithubComChaitinPandaWikiProApiShareV1AuthInfoResp & {
+    /** 读者现在可以领取只读 MCP 密钥（生成的类型里没有） */
+    mcp_reader_enabled?: boolean;
+  };
   widget?: WidgetInfo;
   kbDetail?: KBDetail;
   catalogShow?: boolean;

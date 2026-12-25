@@ -20,6 +20,7 @@ const NOTE = {
   FILEINPUT: '点击隐藏的文件选择框，不涉及地址。',
   COPY_READ:
     '复制时读取当前页面地址，附在复制内容后面（写入剪贴板，不写入页面）。',
+  RELOAD: '重新打开当前页面，地址不变。',
   NAV_FIXED: '跳到固定的站内页面。',
   UNUSED_MD:
     '旧的 Markdown 组件，目前没有地方引用；允许原始 HTML，随后由 rehype-sanitize 清理。',
@@ -243,6 +244,17 @@ export const APP_SINKS = [
     'components/markdown2/thinkingRenderer.tsx',
     'const html = container.innerHTML;',
     NOTE.MD2_READ,
+  ],
+  [
+    'components/readerMcp/ReaderMcpDialog.tsx',
+    '? readerMcpUrl(window.location.origin, data.host_served, kbDetail?.base_url)',
+    NOTE.READLOC,
+  ],
+  ['components/readerMcp/ReaderMcpDialog.tsx', 'action={', NOTE.TYPE],
+  [
+    'components/readerMcp/ReaderMcpDialog.tsx',
+    "<Button size='small' onClick={() => window.location.reload()}>",
+    NOTE.RELOAD,
   ],
   [
     'components/sourceCodeLink/index.tsx',

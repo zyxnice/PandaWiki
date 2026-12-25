@@ -47,6 +47,9 @@ type AuthInfoResp struct {
 	Username  string `json:"username"`
 	AvatarURL string `json:"avatar_url"`
 	Email     string `json:"email"`
+	// MCPReaderEnabled: this reader can create keys for the read-only MCP
+	// service now; the page shows the way there only then
+	MCPReaderEnabled bool `json:"mcp_reader_enabled"`
 }
 
 // ShareWecomAuthHandler serves WeCom (企业微信) login for knowledge bases and
@@ -57,6 +60,7 @@ type ShareWecomAuthHandler struct {
 	*handler.BaseHandler
 	logger  *log.Logger
 	usecase *usecase.WecomAuthUsecase
+	mcp     *usecase.MCPReaderUsecase
 	// secure marks cookies Secure when the callback origin is https
 	secure bool
 }
@@ -66,12 +70,14 @@ func NewShareWecomAuthHandler(
 	baseHandler *handler.BaseHandler,
 	logger *log.Logger,
 	wecomUsecase *usecase.WecomAuthUsecase,
+	mcp *usecase.MCPReaderUsecase,
 	cfg *config.Config,
 ) *ShareWecomAuthHandler {
 	h := &ShareWecomAuthHandler{
 		BaseHandler: baseHandler,
 		logger:      logger.WithModule("handler.share.wecom_auth"),
 		usecase:     wecomUsecase,
+		mcp:         mcp,
 		secure:      strings.HasPrefix(cfg.Wecom.CallbackBaseURL, "https://"),
 	}
 
@@ -139,11 +145,16 @@ func (h *ShareWecomAuthHandler) AuthInfo(c echo.Context) error {
 	if err != nil {
 		return h.NewResponseWithData(c, nil)
 	}
+	err = h.mcp.Open(c.Request().Context(), kbID)
+	if err != nil && !errors.Is(err, domain.ErrMCPReaderOff) {
+		h.logger.Error("read mcp reader setting failed", log.String("kb_id", kbID), log.Error(err))
+	}
 	return h.NewResponseWithData(c, AuthInfoResp{
-		ID:        auth.ID,
-		Username:  auth.UserInfo.Username,
-		AvatarURL: auth.UserInfo.AvatarUrl,
-		Email:     auth.UserInfo.Email,
+		ID:               auth.ID,
+		Username:         auth.UserInfo.Username,
+		AvatarURL:        auth.UserInfo.AvatarUrl,
+		Email:            auth.UserInfo.Email,
+		MCPReaderEnabled: err == nil,
 	})
 }
 

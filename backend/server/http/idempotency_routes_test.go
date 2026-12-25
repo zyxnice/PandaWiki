@@ -169,7 +169,7 @@ func writeRoutes(t *testing.T) map[string]bool {
 	share.NewShareMCPReaderHandler(e, base, logger, nil)
 	share.NewShareStatHandler(base, e, nil, logger)
 	share.NewShareWechatHandler(e, base, logger, nil, nil, nil, nil, nil)
-	share.NewShareWecomAuthHandler(e, base, logger, nil, cfg)
+	share.NewShareWecomAuthHandler(e, base, logger, nil, nil, cfg)
 
 	// nothing in the source is missing above
 	registered, anyMethod := 0, map[string]bool{}

@@ -61,6 +61,7 @@ func newReaderKeyEnv(t *testing.T) *readerKeyEnv {
 	cfg.MCP.ReaderEnabled = true
 	env.uc = usecase.NewMCPReaderUsecase(pgrepo.NewMCPReaderRepo(db, logs), pgrepo.NewKnowledgeBaseRepository(db, env.cfg, logs, env.rag), cfg, logs)
 	NewShareMCPReaderHandler(env.e, env.base, logs, env.uc)
+	NewShareWecomAuthHandler(env.e, env.base, logs, env.wecom, env.uc, cfg)
 	kbs := []string{env.k1.ID, env.k2.ID, env.k0.ID}
 	t.Cleanup(func() {
 		env.db.Where("kb_id IN ?", kbs).Delete(&domain.MCPReaderToken{})
@@ -324,6 +325,54 @@ func TestIntegrationMCPReaderKeyWho(t *testing.T) {
 	if l := env.keys(env.k1, "bing"); len(l.Keys) != 0 {
 		t.Errorf("the next owner of the id sees %+v", l.Keys)
 	}
+}
+
+// TestIntegrationMCPReaderEntry: the site shows the way to the keys only to a
+// reader who can create one now, and the address only where it works.
+func TestIntegrationMCPReaderEntry(t *testing.T) {
+	env := newReaderKeyEnv(t)
+	shown := func(what, who string, want string) {
+		t.Helper()
+		var info map[string]any
+		r := env.send("GET", "/share/pro/v1/auth/info", env.k1, who, "")
+		if !r.Success {
+			t.Errorf("%s: %s", what, r.raw)
+		}
+		_ = json.Unmarshal(r.Data, &info) // no data when not signed in
+		if got := fmt.Sprint(info["mcp_reader_enabled"]); got != want {
+			t.Errorf("%s: %s, want %s: %s", what, got, want, r.raw)
+		}
+	}
+	env.login("password", env.k1.ID, 0)
+	env.login("github", env.k1.ID, env.auth["yi"])
+	shown("signed in", "jia", "true")
+	for _, who := range []string{"", "password", "github", "jia2"} {
+		shown("not signed in here with WeCom: "+who, who, "<nil>")
+	}
+	env.on(env.k1, false)
+	shown("switched off", "jia", "false")
+	env.on(env.k1, true)
+	env.access(env.k1, func(s *domain.AccessSettings) { s.SourceType = consts.SourceTypeGitHub })
+	shown("another login", "jia", "false")
+	env.access(env.k1, func(s *domain.AccessSettings) { s.SourceType = consts.SourceTypeWeCom })
+	shown("on again", "jia", "true")
+	env.must(env.db.Migrator().RenameTable("mcp_reader_settings", "mcp_reader_settings_gone"))
+	t.Cleanup(func() { _ = env.db.Migrator().RenameTable("mcp_reader_settings_gone", "mcp_reader_settings") })
+	shown("the switch cannot be read", "jia", "false")
+	env.must(env.db.Migrator().RenameTable("mcp_reader_settings_gone", "mcp_reader_settings"))
+
+	served := func(want bool, header ...string) {
+		t.Helper()
+		var l domain.MCPReaderKeysResp
+		r := env.send("GET", readerKeyPath, env.k1, "jia", "", header...)
+		if env.must(json.Unmarshal(r.Data, &l)); !l.Enabled || l.HostServed != want {
+			t.Errorf("%v: %s, want host_served %v", header, r.raw, want)
+		}
+	}
+	served(true)
+	served(true, "X-Forwarded-Host", env.k1.AccessSettings.Hosts[0]+":8443")
+	// Caddy sends domains of nobody to the first knowledge base
+	served(false, "X-Forwarded-Host", "login.example.com")
 }
 
 // TestIntegrationMCPReaderKeyUse: where and when a key is accepted.

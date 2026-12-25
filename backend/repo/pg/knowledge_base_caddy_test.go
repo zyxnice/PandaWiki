@@ -19,7 +19,7 @@ import (
 
 // captureCaddyLoad serves a fake Caddy admin API on a unix socket and returns
 // the JSON body POSTed to /load.
-func captureCaddyLoad(t *testing.T, cfg *config.Config) string {
+func captureCaddyLoad(t *testing.T, cfg *config.Config, baseURL ...string) string {
 	t.Helper()
 	// short path: unix socket paths are limited to ~104 bytes on macOS
 	dir, err := os.MkdirTemp("", "cdy")
@@ -45,6 +45,7 @@ func captureCaddyLoad(t *testing.T, cfg *config.Config) string {
 	kb := &domain.KnowledgeBaseListItem{ID: "kb1"}
 	kb.AccessSettings.Hosts = []string{"wiki.example.com"}
 	kb.AccessSettings.Ports = []int{80}
+	kb.AccessSettings.BaseURL = strings.Join(baseURL, "")
 	if err := r.SyncKBAccessSettingsToCaddy(context.Background(), []*domain.KnowledgeBaseListItem{kb}); err != nil {
 		t.Fatal(err)
 	}

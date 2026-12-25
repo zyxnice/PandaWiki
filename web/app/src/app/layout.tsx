@@ -1,5 +1,6 @@
 import CopyProtection from '@/components/copyProtection';
 import ErrorComponent from '@/components/error';
+import { ReaderMcpProvider } from '@/components/readerMcp';
 import WaterMarkProvider from '@/components/watermark/WaterMarkProvider';
 import StoreProvider from '@/provider';
 import { ThemeStoreProvider } from '@/provider/themeStore';
@@ -127,7 +128,11 @@ const Layout = async ({
                 }}
                 id='app-theme-root'
               >
-                {error ? <ErrorComponent error={error} /> : children}
+                {error ? (
+                  <ErrorComponent error={error} />
+                ) : (
+                  <ReaderMcpProvider>{children}</ReaderMcpProvider>
+                )}
               </Box>
               <WaterMarkProvider />
               <CopyProtection />

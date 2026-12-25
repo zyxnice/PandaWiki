@@ -96,13 +96,20 @@ type MCPReaderTokenItem struct {
 	ReaderName string `json:"reader_name" gorm:"column:reader_name"`
 	// Status: active, expired or revoked at the time of the list
 	Status MCPTokenStatus `json:"status" gorm:"-"`
+	// MemberInactive: when last checked, the member behind an active key had
+	// left the company, was disabled or was not allowed any more; only in the
+	// list of the console. false when there was no check.
+	MemberInactive bool `json:"member_inactive" gorm:"-"`
 }
 
 // MCPReaderKeysResp is what a reader sees of their keys.
 type MCPReaderKeysResp struct {
 	// Enabled: keys can be created and used now
-	Enabled bool                  `json:"enabled"`
-	Keys    []*MCPReaderTokenItem `json:"keys"`
+	Enabled bool `json:"enabled"`
+	// HostServed: /mcp accepts keys on the host of this request; if not, use
+	// the address in the settings of the knowledge base
+	HostServed bool                  `json:"host_served"`
+	Keys       []*MCPReaderTokenItem `json:"keys"`
 }
 
 // MCPReaderKeyCreateReq creates a key for the signed-in reader.

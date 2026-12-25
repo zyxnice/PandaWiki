@@ -285,7 +285,7 @@ test('the address readers connect to', { skip }, async () => {
     [{ hosts: ['*'], ports: [80] }, ''],
     [{ hosts: ['*.example.com'], ssl_ports: [443] }, ''],
     [{ hosts: ['a.example.com'] }, ''],
-    [{ base_url: 'https://main.example.com/a*b' }, ''],
+    [{ base_url: 'https://main.example.com/a//b' }, ''],
     [{}, ''],
   ]) {
     s.access = access;

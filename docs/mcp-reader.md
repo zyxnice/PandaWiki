@@ -89,7 +89,7 @@ codex mcp add pandawiki-read-a1b2c3 --url 'https://wiki.example.com/mcp' --beare
 - api 先更新，再更新后台和前台。
 - 总开关 `MCP_READER_ENABLED`、并发数 `MCP_READER_MAX_CONCURRENCY` 见 [deploy/ack/README.md](../deploy/ack/README.md)。总开关关闭时 `/mcp` 返回 404，前台不显示入口。
 - 外层还有网关或负载均衡时，要让 `POST /mcp` 转到 Caddy，并保留 `Authorization` 和 `Host` 头。`Host` 必须是「门户网站」里填写的域名。
-- 知识库的「网址绝对路径前缀」带路径时（如 `https://www.example.com/docs`），地址是 `https://www.example.com/docs/mcp`。外层网关去不去掉 `/docs` 都可以。路径里有 `*` 或 `[` 时不支持，页面会提示还没有可用的地址。
+- 知识库的「网址绝对路径前缀」带路径时（如 `https://www.example.com/docs`），地址是 `https://www.example.com/docs/mcp`。外层网关去不去掉 `/docs` 都可以。
 - 知识库只有 http 时能用，但密钥和文档内容在网络上不加密，建议先配置 https。
 - 在「自定义代码」里加的统计或客服脚本能读取整个页面。密钥默认不显示在页面上，只有浏览器不允许复制时才会显示出来；仍然只应加可信的脚本。
 

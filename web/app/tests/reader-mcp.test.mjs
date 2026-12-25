@@ -505,7 +505,7 @@ test('the address: path, port, http, several domains', { skip }, async () => {
   for (const [baseUrl, served] of [
     ['', false],
     ['/docs', false],
-    ['https://main.example.com/a*b', true],
+    ['https://main.example.com/a//b', true],
   ]) {
     s.served = served;
     await visit({ baseUrl });

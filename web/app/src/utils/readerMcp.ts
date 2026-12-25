@@ -10,7 +10,7 @@ export type AiTool = 'claude' | 'codex';
 export type AiToolOS = 'unix' | 'windows';
 
 // 后端 repo/pg/caddy_reader_mcp.go 只给这样的路径转发 <路径>/mcp
-const FORWARDED_PATH = /^(\/[\]\w.~!$&'()+,;=:@%-]+)*$/;
+const FORWARDED_PATH = /^(\/[[\]\w.~!$&'()*+,;=:@%-]+)*$/;
 
 /**
  * 读者的 AI 工具要连接的地址，没有能用的返回 ''。

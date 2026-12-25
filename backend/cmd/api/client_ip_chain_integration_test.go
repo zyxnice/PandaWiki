@@ -498,6 +498,7 @@ func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
 	sites["trailing.example.com"], belowBase["trailing.example.com"] = " https://trailing.example.com/chat/ ", []string{"/chat"}
 	sites["unencoded.example.com"], belowBase["unencoded.example.com"] = "https://unencoded.example.com/文档/node", []string{chinese + "/node"}
 	sites["other.example.com"], belowBase["other.example.com"] = "https://other.example.com/a b", []string{"/a%20b"}
+	sites["special.example.com"], belowBase["special.example.com"] = "https://special.example.com/a.*[1]", []string{"/a.*[1]"}
 	sites["path-only.example.com"], belowBase["path-only.example.com"] = "/chat", []string{"/chat"}
 	// nothing that Caddy may refuse, and all other sites with it
 	odd := []string{`https://a.example/{http.request.host}/"'\chat`, "/{http.request.host}", "https://a.example:x/chat", "a.example:8080/chat", "chat?x", "https://a.example/%zz"}

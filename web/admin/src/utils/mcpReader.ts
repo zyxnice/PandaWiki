@@ -4,7 +4,7 @@ import type { MCPReaderKey, MCPReaderSetting } from '@/request/mcpReader';
 import type { DomainAccessSettings } from '@/request/types';
 
 // repo/pg/caddy_reader_mcp.go of the backend forwards <path>/mcp for these
-const FORWARDED_PATH = /^(\/[\]\w.~!$&'()+,;=:@%-]+)*$/;
+const FORWARDED_PATH = /^(\/[[\]\w.~!$&'()*+,;=:@%-]+)*$/;
 
 /** where the site is served by its hosts and ports, '' without a real host */
 const siteOf = ({ hosts, ports, ssl_ports }: DomainAccessSettings): string => {

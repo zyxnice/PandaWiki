@@ -378,7 +378,7 @@ var mdSiteLink = regexp.MustCompile(`(?m)(?:\]\(\s*<?|^[ >]*\[[^\]\n]+\]:[ \t]*<
 // Limits for Markdown documents, for the same time and memory as those for HTML
 // (see store/rag/html_limits.go). Marks are links, backticks and tags of code.
 const (
-	maxMarkdownBytes = 6 << 20
+	maxMarkdownBytes = 3 << 20
 	maxMarkdownMarks = 300_000
 )
 

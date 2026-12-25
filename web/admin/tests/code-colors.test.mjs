@@ -254,6 +254,100 @@ for (const build of Object.keys(builds)) {
       assert.ok(schema && colors({ ...slow, state })[0] > 0);
     });
 
+    await t.test('code in code does not add up', () => {
+      // a class for every level was megabytes for one line, and the page
+      // took minutes; the length of all classes tells, whatever the computer
+      const lines = unit => (unit.repeat(1900 / unit.length) + '\n').repeat(3);
+      const nested = {
+        rust: 'a0/*/*/*',
+        python: 'f"{',
+        js: '`${',
+        bash: '"$(',
+        ruby: '"#{',
+        swift: '"\\(',
+        kotlin: '"${',
+        scss: 'a{',
+        xml: '<a b="',
+        markdown: '> *_',
+      };
+      for (const [language, unit] of Object.entries(nested)) {
+        const text = lines(unit);
+        const it = open(build, [[text, language]], { cost: () => 0 });
+        const names = pieces(it, 0).map(([, name]) => name);
+        for (const name of names) {
+          const all = name.split(' ');
+          assert.equal(new Set(all).size, all.length, `${language}: ${name}`);
+        }
+        const length = names.join('').length;
+        assert.ok(length < 40 * text.length, `${language}: ${length} letters`);
+      }
+      // two languages, or two kinds of code, in turns
+      const lowlight = createLowlight(all);
+      const kinds = Array.from({ length: 80 }, (_, i) => `kind${i}`);
+      lowlight.register('deep', () => {
+        const inside = [...kinds]
+          .reverse()
+          .reduce(
+            (contains, scope) => [{ scope, begin: /\(/, end: /\)/, contains }],
+            [],
+          );
+        return { contains: inside };
+      });
+      const deep = 'a('.repeat(80) + 'x' + ')b'.repeat(80);
+      const shown = pieces(open(build, [[deep, 'deep']], { lowlight }), 0);
+      assert.equal(shown.map(([text]) => text).join(''), deep.slice(1, -1));
+      const levels = shown.map(([, name]) => name.split(' ').length);
+      // what is deeper than 50 has the color of that level, in one piece
+      assert.equal(Math.max(...levels), 50);
+      assert.equal(levels.filter(n => n === 50).length, 1);
+      assert.match(shown[49][1], /^hljs-kind0 .*hljs-kind49$/);
+      assert.match(shown[49][0], /^\(a\(.*x.*\)b\)$/);
+    });
+
+    await t.test(
+      'there are not more colored pieces than a page can show',
+      () => {
+        // as dense as code gets: a document of the largest size has all colors
+        const dense = i => `a${i}=[${'1,"b",'.repeat(150)}2];\n`;
+        const large = Array.from({ length: 140 }, (_, i) => [dense(i), 'js']);
+        assert.ok(large.map(([text]) => text).join('').length > 125_000);
+        const whole = colors(open(build, large, { cost: () => 0 }));
+        assert.ok(
+          whole.every(n => n > 300),
+          `${whole}`,
+        );
+        const sum = list => list.reduce((a, b) => a + b, 0);
+        assert.ok(sum(whole) > 40_000);
+        // more than that: the rest is shown without, also the same code again
+        const sums = i => `a${i}=${'1+'.repeat(300)}1;\n`;
+        for (const text of [sums, () => sums(0)]) {
+          const blocks = Array.from({ length: 360 }, (_, i) => [text(i), 'js']);
+          const it = open(build, blocks, { cost: () => 0 });
+          const shown = colors(it);
+          const first = shown.indexOf(0);
+          assert.ok(first > 300 && first < 350, `${first}`);
+          assert.ok(sum(shown) <= 100_000 && sum(shown) > 99_000);
+          // and an edit does not move that
+          assert.deepEqual(
+            colors(type(it, 0, ' ', 2)).map(n => n > 0),
+            shown.map(n => n > 0),
+          );
+        }
+        // long names of classes count as well
+        const lowlight = createLowlight(all);
+        const scope = 'k'.repeat(995);
+        lowlight.register('long', () => ({
+          contains: [{ scope, begin: /x/ }],
+        }));
+        const long = Array.from({ length: 50 }, (_, i) => [
+          'x '.repeat(100) + i,
+          'long',
+        ]);
+        const shown = colors(open(build, long, { lowlight }));
+        assert.deepEqual(shown, [...Array(40).fill(100), ...Array(10).fill(0)]);
+      },
+    );
+
     await t.test('long code is highlighted in parts as at once', () => {
       const jsx = `export const A = () => {\n  /* ${'a\n'.repeat(700)} */\n  return (\n    <>\n${'      <Row\n        name="x"\n        n={1}>\n        <b>t</b>\n      </Row>\n'.repeat(60)}    </>\n  );\n};\n`;
       const plain = createLowlight(all).highlight('js', jsx);

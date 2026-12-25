@@ -16,7 +16,7 @@ import (
 // the parser and the converter need time and memory out of proportion for some
 // structures. The costs are estimated before each step, at most in proportion
 // to the length of the document. A conversion within the limits takes less
-// than 2 seconds and 200 MB (html_limits_test.go), and documents of any usual
+// than 2 seconds and 200 MB (html_limits_cost_test.go), and documents of any usual
 // kind are far below them.
 const (
 	// elements inside each other, as for contributions
@@ -30,9 +30,9 @@ const (
 	maxHTMLTableColumns = 1000
 	maxHTMLTableCells   = 100_000
 	// bytes written, counting again what each element around them copies
-	maxHTMLWork = 100 << 20
+	maxHTMLWork = 64 << 20
 	// steps of what is compared with everything else in its paragraph
-	maxHTMLPairs = 1 << 29
+	maxHTMLPairs = 1 << 28
 )
 
 // ErrTooComplex says that a document is not converted because of its structure.
@@ -212,7 +212,7 @@ func canParse(body string) bool {
 	z := html.NewTokenizer(strings.NewReader(body))
 	var open openTags
 	svg, raw := false, false // seen an SVG; the last tag was one of rawTags
-	memory := 24 * len(body)
+	memory := 32 * len(body)
 	for {
 		kind := z.Next()
 		switch kind {

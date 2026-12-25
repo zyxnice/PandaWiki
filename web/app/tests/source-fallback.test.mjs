@@ -25,7 +25,7 @@ const STUBS = {
   '@/provider': from('useStore'),
   '@/utils': from('copyText'),
   'next/navigation': from('usePathname', 'useParams', 'useSearchParams'),
-  '@/request/ShareNode': from('getShareV1NodeDetail'),
+  '@/request/ShareNode': from('getShareV1NodeDetail', 'getShareV1NodeList'),
   '..': from('useWrapContext'),
   './DocAnchor': nothing,
   './DocContent': `export { DocContent as default } from './source-fallback-stubs';`,

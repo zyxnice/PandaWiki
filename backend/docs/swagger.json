@@ -615,6 +615,203 @@
                 }
             }
         },
+        "/api/pro/v1/contribute/audit": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "通过或拒绝一条待审核的贡献，只生效一次。通过必须带上审核人看到的 content_version，和库里的不一致时拒绝；\n通过只写草稿，不发布：\n新增类在 parent_id 文件夹（或 nav_id 栏目的顶层）创建草稿文档，权限按目录继承；\n修改类替换原文草稿的正文，被替换的草稿存入草稿记录。base_version 是审核人看到的草稿版本，\n草稿已不是这个版本时返回 40009（data=domain.NodeDraftConflict）；草稿和提交时依据的发布版本不同时需要\noverwrite=true 才会覆盖。拒绝可以带理由。需要知识库文档管理权限。\n本接口不检查正文是否新增了图片、内嵌页面、流程图等：后台审核页面用编辑器核对，有新增就不能通过；直接调用时要自己核对。\n正文里的站内文件按草稿登记；审核人不为投稿里的链接担保，属于其他知识库的文件不会因此能打开。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contribute"
+                ],
+                "summary": "审核贡献",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "16 到 64 位字母、数字、_ 或 -：1 小时内用同一个值再次提交相同内容，返回第一次的结果，不会重复创建；写入的文档已被删除时提示已处理，见 docs/adr/ADR-0001-idempotency-key.md",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
+                        "description": "decision",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.ContributeAuditReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.ContributeAuditResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/contribute/detail": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "一条贡献的正文；修改类同时返回原文当前的草稿、提交时依据的发布版本，以及两者是否不同（conflict：提交后改过，或提交前就有未发布的草稿）。需要知识库文档管理权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contribute"
+                ],
+                "summary": "获取贡献详情",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.ContributeDetailResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/pro/v1/contribute/list": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "读者提交的新文档和修改建议，按提交时间倒序分页（每页最多 100 条），可按状态、文档标题和提交人姓名筛选，不含正文。提交人只返回显示名称。需要知识库文档管理权限。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contribute"
+                ],
+                "summary": "获取贡献列表",
+                "parameters": [
+                    {
+                        "maxLength": 255,
+                        "type": "string",
+                        "description": "AuthName: part of the submitter's name",
+                        "name": "auth_name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "maxLength": 255,
+                        "type": "string",
+                        "description": "NodeName: part of the title of the contribution or of the document",
+                        "name": "node_name",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "name": "page",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "name": "per_page",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "pending",
+                            "approved",
+                            "rejected"
+                        ],
+                        "type": "string",
+                        "x-enum-varnames": [
+                            "ContributeStatusPending",
+                            "ContributeStatusApproved",
+                            "ContributeStatusRejected"
+                        ],
+                        "description": "Status: pending, approved or rejected; empty for all",
+                        "name": "status",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.ContributeListResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/api/pro/v1/document/feedback": {
             "delete": {
                 "security": [
@@ -1476,7 +1673,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_chaitin_panda-wiki_api_auth_v1.AuthSetReq"
+                            "$ref": "#/definitions/v1.AuthSetReq"
                         }
                     }
                 ],
@@ -5787,6 +5984,65 @@
                 }
             }
         },
+        "/share/pro/v1/contribute/submit": {
+            "post": {
+                "description": "读者提交新文档，或对已发布文档的修改建议，进入后台审核，不会直接上线。\n必须先登录（没有登录返回 401）；没有开启登录的知识库不能投稿（返回 403）。\n知识库需开启“文档贡献”；每次提交都要验证码，每人每分钟最多 10 次。\n带 Idempotency-Key 时，同一次提交重发只存一条，返回第一次的结果，不再检查验证码和次数。\n修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。\n新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。\n正文含脚本、事件属性等有害内容时拒绝。\n正文太长、页面打开会卡住时也拒绝（例如整篇超过 14 万字、一段或表格的一格超过 2000 字、表格超过 100 列）；原文已经超过的，总数可以多出上限的 5%，太长的段落只能改少量字。\n图片、附件、音视频、内嵌页面、流程图、公式、站内文件和特殊样式只能保留原文里已有的，本接口不检查：前台提交前提示，后台审核页面用编辑器核对，有新增就不能采纳。\n每人每篇文档最多 3 条待审修改，最多 10 篇待审新文档，合计最多 20 条。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ShareContribute"
+                ],
+                "summary": "提交文档贡献",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "kb id",
+                        "name": "X-KB-ID",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "16 到 64 位字母、数字、_ 或 -：1 小时内同一浏览器（没有浏览器标识 x-pw-session-id 时不生效）用同一个值再次提交相同内容，返回第一次的结果，不会重复提交，见 docs/adr/ADR-0001-idempotency-key.md",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
+                        "description": "contribution",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/v1.SubmitContributeReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/v1.SubmitContributeResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
         "/share/pro/v1/document/feedback": {
             "post": {
                 "description": "读者对一篇已发布文档提交意见（内容有误、看不懂等）。知识库开启“文档反馈”且读者能打开这篇文档时才接受；每位读者每分钟最多 10 次，需要人机验证。内容按纯文本保存，不支持图片。",
@@ -6059,7 +6315,7 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/github_com_chaitin_panda-wiki_api_share_v1.AuthGitHubReq"
+                            "$ref": "#/definitions/v1.AuthGitHubReq"
                         }
                     }
                 ],
@@ -6075,7 +6331,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/github_com_chaitin_panda-wiki_api_share_v1.AuthGitHubResp"
+                                            "$ref": "#/definitions/v1.AuthGitHubResp"
                                         }
                                     }
                                 }
@@ -6643,7 +6899,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/github_com_chaitin_panda-wiki_api_share_v1.FileUploadResp"
+                                            "$ref": "#/definitions/v1.FileUploadResp"
                                         }
                                     }
                                 }
@@ -6655,7 +6911,7 @@
         },
         "/share/v1/common/file/upload/url": {
             "post": {
-                "description": "前台用户上传文件,目前只支持图片文件上传",
+                "description": "已停用，一律拒绝。只有文档贡献编辑页用过这个接口，而贡献暂不支持上传文件，也不能引用原文里没有的站内文件",
                 "consumes": [
                     "application/json"
                 ],
@@ -7081,6 +7337,30 @@
                 "AuthTypeNull",
                 "AuthTypeSimple",
                 "AuthTypeEnterprise"
+            ]
+        },
+        "consts.ContributeStatus": {
+            "type": "string",
+            "enum": [
+                "pending",
+                "approved",
+                "rejected"
+            ],
+            "x-enum-varnames": [
+                "ContributeStatusPending",
+                "ContributeStatusApproved",
+                "ContributeStatusRejected"
+            ]
+        },
+        "consts.ContributeType": {
+            "type": "string",
+            "enum": [
+                "add",
+                "edit"
+            ],
+            "x-enum-varnames": [
+                "ContributeTypeAdd",
+                "ContributeTypeEdit"
             ]
         },
         "consts.CopySetting": {
@@ -7886,6 +8166,10 @@
                         }
                     ]
                 },
+                "contribute_needs_login": {
+                    "description": "ContributeNeedsLogin: contributions are turned on, but the knowledge base has no login, so nobody can contribute",
+                    "type": "boolean"
+                },
                 "contribute_settings": {
                     "$ref": "#/definitions/domain.ContributeSettings"
                 },
@@ -8597,7 +8881,7 @@
                     "description": "status : -1 reject 0 pending 1 accept",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus"
+                            "$ref": "#/definitions/domain.CommentStatus"
                         }
                     ]
                 }
@@ -8631,7 +8915,7 @@
                     ],
                     "allOf": [
                         {
-                            "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus"
+                            "$ref": "#/definitions/domain.CommentStatus"
                         }
                     ]
                 }
@@ -8671,6 +8955,20 @@
                     "type": "string"
                 }
             }
+        },
+        "domain.CommentStatus": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+                -1,
+                0,
+                1
+            ],
+            "x-enum-varnames": [
+                "CommentStatusReject",
+                "CommentStatusPending",
+                "CommentStatusAccepted"
+            ]
         },
         "domain.CompleteReq": {
             "type": "object",
@@ -8731,7 +9029,7 @@
             "type": "object",
             "properties": {
                 "user_info": {
-                    "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.UserInfo"
+                    "$ref": "#/definitions/domain.UserInfo"
                 }
             }
         },
@@ -10327,14 +10625,42 @@
                 "admin",
                 "mcp",
                 "restore",
+                "contribution",
                 "import"
             ],
             "x-enum-varnames": [
                 "NodeDraftSourceAdmin",
                 "NodeDraftSourceMCP",
                 "NodeDraftSourceRestore",
+                "NodeDraftSourceContribution",
                 "NodeDraftSourceImport"
             ]
+        },
+        "domain.NodeGroupDetail": {
+            "type": "object",
+            "properties": {
+                "auth_group_id": {
+                    "type": "integer"
+                },
+                "auth_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "perm": {
+                    "$ref": "#/definitions/consts.NodePermName"
+                }
+            }
         },
         "domain.NodeListItemResp": {
             "type": "object",
@@ -11619,6 +11945,33 @@
                 }
             }
         },
+        "domain.UserInfo": {
+            "type": "object",
+            "properties": {
+                "auth_user_id": {
+                    "type": "integer"
+                },
+                "avatar": {
+                    "description": "avatar",
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "from": {
+                    "$ref": "#/definitions/domain.MessageFrom"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "real_name": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.WeChatAppAdvancedSetting": {
             "type": "object",
             "properties": {
@@ -11902,7 +12255,7 @@
                 "auths": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_chaitin_panda-wiki_api_auth_v1.AuthItem"
+                        "$ref": "#/definitions/v1.AuthItem"
                     }
                 },
                 "client_id": {
@@ -11916,74 +12269,6 @@
                 },
                 "source_type": {
                     "$ref": "#/definitions/consts.SourceType"
-                }
-            }
-        },
-        "github_com_chaitin_panda-wiki_api_auth_v1.AuthItem": {
-            "type": "object",
-            "properties": {
-                "account": {
-                    "description": "Account: the WeCom userid; \"\" for other login sources",
-                    "type": "string"
-                },
-                "avatar_url": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "ip": {
-                    "type": "string"
-                },
-                "last_login_time": {
-                    "type": "string"
-                },
-                "never_logged_in": {
-                    "description": "NeverLoggedIn: created by the WeCom department sync, its owner has not\nsigned in yet; LastLoginTime then says nothing",
-                    "type": "boolean"
-                },
-                "out_of_sync": {
-                    "description": "OutOfSync: in none of the synced departments (left the corp, disabled,\nor outside the visible range of the app); always false while the\nWeCom department sync is off",
-                    "type": "boolean"
-                },
-                "source_type": {
-                    "$ref": "#/definitions/consts.SourceType"
-                },
-                "username": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_chaitin_panda-wiki_api_auth_v1.AuthSetReq": {
-            "type": "object",
-            "required": [
-                "source_type"
-            ],
-            "properties": {
-                "client_id": {
-                    "type": "string"
-                },
-                "client_secret": {
-                    "type": "string"
-                },
-                "kb_id": {
-                    "type": "string"
-                },
-                "proxy": {
-                    "type": "string"
-                },
-                "source_type": {
-                    "enum": [
-                        "github"
-                    ],
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/consts.SourceType"
-                        }
-                    ]
                 }
             }
         },
@@ -12029,33 +12314,6 @@
                 },
                 "source_type": {
                     "$ref": "#/definitions/consts.SourceType"
-                }
-            }
-        },
-        "github_com_chaitin_panda-wiki_api_share_v1.AuthGitHubReq": {
-            "type": "object",
-            "properties": {
-                "kb_id": {
-                    "type": "string"
-                },
-                "redirect_url": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_chaitin_panda-wiki_api_share_v1.AuthGitHubResp": {
-            "type": "object",
-            "properties": {
-                "url": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_chaitin_panda-wiki_api_share_v1.FileUploadResp": {
-            "type": "object",
-            "properties": {
-                "key": {
-                    "type": "string"
                 }
             }
         },
@@ -12119,20 +12377,6 @@
                     "type": "string"
                 }
             }
-        },
-        "github_com_chaitin_panda-wiki_domain.CommentStatus": {
-            "type": "integer",
-            "format": "int32",
-            "enum": [
-                -1,
-                0,
-                1
-            ],
-            "x-enum-varnames": [
-                "CommentStatusReject",
-                "CommentStatusPending",
-                "CommentStatusAccepted"
-            ]
         },
         "github_com_chaitin_panda-wiki_domain.ModelListItem": {
             "type": "object",
@@ -12215,59 +12459,6 @@
                 "ModelProviderBrandBaiZhiCloud",
                 "ModelProviderBaiZhiCloudModelStore"
             ]
-        },
-        "github_com_chaitin_panda-wiki_domain.NodeGroupDetail": {
-            "type": "object",
-            "properties": {
-                "auth_group_id": {
-                    "type": "integer"
-                },
-                "auth_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
-                },
-                "kb_id": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "node_id": {
-                    "type": "string"
-                },
-                "perm": {
-                    "$ref": "#/definitions/consts.NodePermName"
-                }
-            }
-        },
-        "github_com_chaitin_panda-wiki_domain.UserInfo": {
-            "type": "object",
-            "properties": {
-                "auth_user_id": {
-                    "type": "integer"
-                },
-                "avatar": {
-                    "description": "avatar",
-                    "type": "string"
-                },
-                "email": {
-                    "type": "string"
-                },
-                "from": {
-                    "$ref": "#/definitions/domain.MessageFrom"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "real_name": {
-                    "type": "string"
-                },
-                "user_id": {
-                    "type": "string"
-                }
-            }
         },
         "gocap.ChallengeData": {
             "type": "object",
@@ -12484,6 +12675,25 @@
                 }
             }
         },
+        "v1.AuthGitHubReq": {
+            "type": "object",
+            "properties": {
+                "kb_id": {
+                    "type": "string"
+                },
+                "redirect_url": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.AuthGitHubResp": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
         "v1.AuthGroupCreateReq": {
             "type": "object",
             "required": [
@@ -12544,7 +12754,7 @@
                     "description": "Auths: the direct members; only for callers with full control of the\nknowledge base (others get the count only)",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_chaitin_panda-wiki_api_auth_v1.AuthItem"
+                        "$ref": "#/definitions/v1.AuthItem"
                     }
                 },
                 "bots": {
@@ -12980,6 +13190,44 @@
                 }
             }
         },
+        "v1.AuthItem": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "description": "Account: the WeCom userid; \"\" for other login sources",
+                    "type": "string"
+                },
+                "avatar_url": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "ip": {
+                    "type": "string"
+                },
+                "last_login_time": {
+                    "type": "string"
+                },
+                "never_logged_in": {
+                    "description": "NeverLoggedIn: created by the WeCom department sync, its owner has not\nsigned in yet; LastLoginTime then says nothing",
+                    "type": "boolean"
+                },
+                "out_of_sync": {
+                    "description": "OutOfSync: in none of the synced departments (left the corp, disabled,\nor outside the visible range of the app); always false while the\nWeCom department sync is off",
+                    "type": "boolean"
+                },
+                "source_type": {
+                    "$ref": "#/definitions/consts.SourceType"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
         "v1.AuthLoginSimpleReq": {
             "type": "object",
             "required": [
@@ -12988,6 +13236,36 @@
             "properties": {
                 "password": {
                     "type": "string"
+                }
+            }
+        },
+        "v1.AuthSetReq": {
+            "type": "object",
+            "required": [
+                "source_type"
+            ],
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "client_secret": {
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "proxy": {
+                    "type": "string"
+                },
+                "source_type": {
+                    "enum": [
+                        "github"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.SourceType"
+                        }
+                    ]
                 }
             }
         },
@@ -13004,6 +13282,322 @@
                     "type": "integer"
                 }
             }
+        },
+        "v1.ContributeAuditReq": {
+            "type": "object",
+            "required": [
+                "id",
+                "kb_id",
+                "status"
+            ],
+            "properties": {
+                "audit_reason": {
+                    "description": "AuditReason: optional reason of a rejection, at most 500 characters",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "base_version": {
+                    "description": "BaseVersion: original_node.version of the draft the reviewer was shown\n(required to approve a change); refused with code 40009 when the draft\nchanged since",
+                    "type": "string"
+                },
+                "content_version": {
+                    "description": "ContentVersion: content_version of the submission the reviewer was\nshown (required to approve); refused when it is not the stored one",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "nav_id": {
+                    "type": "string"
+                },
+                "overwrite": {
+                    "description": "Overwrite: the reviewer saw the conflict and replaces the current draft",
+                    "type": "boolean"
+                },
+                "parent_id": {
+                    "description": "ParentID, NavID: where an approved new document goes: a folder, or the\ntop level of a nav when ParentID is empty",
+                    "type": "string"
+                },
+                "status": {
+                    "enum": [
+                        "approved",
+                        "rejected"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeStatus"
+                        }
+                    ]
+                }
+            }
+        },
+        "v1.ContributeAuditResp": {
+            "type": "object",
+            "properties": {
+                "node_id": {
+                    "description": "NodeID: the document whose draft was written, \"\" for a rejection",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.ContributeDetailResp": {
+            "type": "object",
+            "properties": {
+                "audit_account": {
+                    "description": "AuditAccount: account of the reviewer, \"\" while pending or when the\naccount no longer exists",
+                    "type": "string"
+                },
+                "audit_reason": {
+                    "description": "AuditReason: why it was rejected, \"\" when not given",
+                    "type": "string"
+                },
+                "audit_time": {
+                    "description": "null while pending",
+                    "type": "string"
+                },
+                "auth_name": {
+                    "type": "string"
+                },
+                "base_content": {
+                    "description": "BaseContent: the published body the change was written against, null\nwhen unknown",
+                    "type": "string"
+                },
+                "conflict": {
+                    "description": "Conflict: the current draft is not the published body the change was\nwritten against (changed since, or there was an unpublished draft\nalready); approving needs overwrite",
+                    "type": "boolean"
+                },
+                "content": {
+                    "description": "Content: the submitted body",
+                    "type": "string"
+                },
+                "content_version": {
+                    "description": "ContentVersion: version of the submitted title, body and content type,\nto send back with the approval",
+                    "type": "string"
+                },
+                "contribute_name": {
+                    "description": "ContributeName: title of the new document, or of the document when the\nchange was submitted",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "meta": {
+                    "$ref": "#/definitions/v1.ContributeMeta"
+                },
+                "node_deleted": {
+                    "description": "NodeDeleted: NodeID is set but the document no longer exists",
+                    "type": "boolean"
+                },
+                "node_id": {
+                    "description": "NodeID: the document changed or, once a new document is approved, created\n(\"\" before that)",
+                    "type": "string"
+                },
+                "node_name": {
+                    "description": "NodeName: its current title, \"\" when NodeDeleted",
+                    "type": "string"
+                },
+                "original_node": {
+                    "description": "OriginalNode: the document's current draft (edit); null for a new\ndocument and when the document was deleted",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.ContributeOriginalNode"
+                        }
+                    ]
+                },
+                "parent": {
+                    "description": "Parent: the folder the submitter chose for a new document; null for\nthe top level and for a change",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.ContributeParent"
+                        }
+                    ]
+                },
+                "reason": {
+                    "description": "Reason: the submitter's description",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "pending, approved, rejected",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeStatus"
+                        }
+                    ]
+                },
+                "submitter": {
+                    "description": "Submitter, AuthName: AuthName is \"\" unless Submitter is member",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.ContributeSubmitter"
+                        }
+                    ]
+                },
+                "type": {
+                    "description": "add: new document, edit: change of a document",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeType"
+                        }
+                    ]
+                }
+            }
+        },
+        "v1.ContributeItem": {
+            "type": "object",
+            "properties": {
+                "audit_account": {
+                    "description": "AuditAccount: account of the reviewer, \"\" while pending or when the\naccount no longer exists",
+                    "type": "string"
+                },
+                "audit_reason": {
+                    "description": "AuditReason: why it was rejected, \"\" when not given",
+                    "type": "string"
+                },
+                "audit_time": {
+                    "description": "null while pending",
+                    "type": "string"
+                },
+                "auth_name": {
+                    "type": "string"
+                },
+                "contribute_name": {
+                    "description": "ContributeName: title of the new document, or of the document when the\nchange was submitted",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "meta": {
+                    "$ref": "#/definitions/v1.ContributeMeta"
+                },
+                "node_deleted": {
+                    "description": "NodeDeleted: NodeID is set but the document no longer exists",
+                    "type": "boolean"
+                },
+                "node_id": {
+                    "description": "NodeID: the document changed or, once a new document is approved, created\n(\"\" before that)",
+                    "type": "string"
+                },
+                "node_name": {
+                    "description": "NodeName: its current title, \"\" when NodeDeleted",
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "Reason: the submitter's description",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "pending, approved, rejected",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeStatus"
+                        }
+                    ]
+                },
+                "submitter": {
+                    "description": "Submitter, AuthName: AuthName is \"\" unless Submitter is member",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/v1.ContributeSubmitter"
+                        }
+                    ]
+                },
+                "type": {
+                    "description": "add: new document, edit: change of a document",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeType"
+                        }
+                    ]
+                }
+            }
+        },
+        "v1.ContributeListResp": {
+            "type": "object",
+            "properties": {
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/v1.ContributeItem"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "v1.ContributeMeta": {
+            "type": "object",
+            "properties": {
+                "content_type": {
+                    "description": "html or md",
+                    "type": "string"
+                },
+                "emoji": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.ContributeOriginalNode": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "meta": {
+                    "$ref": "#/definitions/v1.ContributeMeta"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "version": {
+                    "description": "Version: draft version, to send as base_version with the approval",
+                    "type": "string"
+                }
+            }
+        },
+        "v1.ContributeParent": {
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name, NavID: \"\" when Deleted",
+                    "type": "string"
+                },
+                "nav_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "v1.ContributeSubmitter": {
+            "type": "string",
+            "enum": [
+                "anonymous",
+                "member",
+                "left"
+            ],
+            "x-enum-varnames": [
+                "ContributeSubmitterAnonymous",
+                "ContributeSubmitterMember",
+                "ContributeSubmitterLeft"
+            ]
         },
         "v1.ConversationListItems": {
             "type": "object",
@@ -13205,6 +13799,14 @@
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "v1.FileUploadResp": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
                 }
             }
         },
@@ -13623,7 +14225,7 @@
                     "description": "可被问答",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail"
+                        "$ref": "#/definitions/domain.NodeGroupDetail"
                     }
                 },
                 "id": {
@@ -13656,14 +14258,14 @@
                     "description": "导航内可见",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail"
+                        "$ref": "#/definitions/domain.NodeGroupDetail"
                     }
                 },
                 "visitable_groups": {
                     "description": "可被访问",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail"
+                        "$ref": "#/definitions/domain.NodeGroupDetail"
                     }
                 }
             }
@@ -13903,6 +14505,79 @@
                 "session_count": {
                     "description": "访问用户数，按小时去重后相加，没有数据时为 null",
                     "type": "integer"
+                }
+            }
+        },
+        "v1.SubmitContributeReq": {
+            "type": "object",
+            "required": [
+                "captcha_token",
+                "content",
+                "content_type",
+                "reason",
+                "type"
+            ],
+            "properties": {
+                "base_release_id": {
+                    "type": "string",
+                    "maxLength": 191
+                },
+                "captcha_token": {
+                    "type": "string"
+                },
+                "content": {
+                    "description": "Content: at most 1 MiB. Images, attachments, audio, video, embedded\npages and uploaded files may only be ones the original already has;\nstyles are limited to colours, fonts, sizes, alignment and indentation",
+                    "type": "string"
+                },
+                "content_type": {
+                    "type": "string",
+                    "enum": [
+                        "html",
+                        "md"
+                    ]
+                },
+                "emoji": {
+                    "type": "string",
+                    "maxLength": 32
+                },
+                "name": {
+                    "description": "Name, Emoji: title (at most 255 characters) and icon of a new document;\nignored for a change, which only replaces the body",
+                    "type": "string"
+                },
+                "node_id": {
+                    "description": "NodeID, BaseReleaseID: the document to change and the published\nversion it was read in (id of the document detail); edit only",
+                    "type": "string",
+                    "maxLength": 191
+                },
+                "parent_id": {
+                    "description": "ParentID: folder for a new document, \"\" for the top level; add only",
+                    "type": "string",
+                    "maxLength": 191
+                },
+                "reason": {
+                    "description": "Reason: description for the reviewer, at most 500 characters",
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "type": {
+                    "enum": [
+                        "add",
+                        "edit"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/consts.ContributeType"
+                        }
+                    ]
+                }
+            }
+        },
+        "v1.SubmitContributeResp": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "id of the contribution",
+                    "type": "string"
                 }
             }
         },

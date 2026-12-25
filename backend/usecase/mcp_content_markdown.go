@@ -437,13 +437,14 @@ func mdBadDest(dest string) string {
 //   - no line since the last blank line (or trusted block) could start a
 //     block that marked reads on over a fence: none starts with "<" or
 //     "[" (an HTML block or a reference definition the CommonMark parser
-//     may not see);
+//     may not see), also before a blank line right after the name of a tag;
 //   - every earlier line that could open or close a fence at the top level
 //     (starting with ``` or ~~~ after at most 3 spaces) belongs to a
 //     trusted block (a ``` or ~~~ in a list or quote does not matter: a
 //     line starting with ``` ends lists and quotes in both parsers);
-//   - no HTML block that runs over blank lines is open (as marked reads
-//     them, mdHTMLBlockEnd), no ::: container is open, no $$ formula
+//   - no fence stands behind a formula or container on its line
+//     (mdFenceInLine), no HTML block that runs over blank lines is open (as
+//     marked reads them, mdHTMLBlockEnd), no ::: container is open, no $$ formula
 //     opened before it ends inside it, and no reference definition before
 //     it may run over its line (mdRefDefOpen).
 func mdTrustedFences(src string, starts []int, fences map[int]int) []mdRegion {
@@ -454,6 +455,7 @@ func mdTrustedFences(src string, starts []int, fences map[int]int) []mdRegion {
 		htmlEnd    string // end of an open HTML block
 		lastDollar = -1   // the last "$" read
 		risky      bool   // a line since the last blank line starts with "<" or "["
+		name       bool   // the line before is only the name of a tag, whose block goes on over a blank line
 	)
 	line := func(k int) string { return mdLine(src, starts, k) }
 	for k := 0; k < len(starts); k++ {
@@ -474,9 +476,10 @@ func mdTrustedFences(src string, starts []int, fences map[int]int) []mdRegion {
 		}
 		// any other line: read for what could swallow a later block
 		if strings.Trim(l, " \t") == "" && htmlEnd == "" {
-			risky = false
+			risky, name = name, false
 			continue
 		}
+		name = mdTagName.MatchString(l)
 		if t := strings.TrimLeft(l, " "); len(l)-len(t) <= 3 {
 			if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
 				stray = true
@@ -485,7 +488,7 @@ func mdTrustedFences(src string, starts []int, fences map[int]int) []mdRegion {
 				risky = true
 			}
 		}
-		if mdRefDefOpen(line, len(starts), k) {
+		if mdRefDefOpen(line, len(starts), k) || mdFenceInLine.MatchString(l) {
 			stray = true
 		}
 		var after bool
@@ -501,6 +504,12 @@ func mdTrustedFences(src string, starts []int, fences map[int]int) []mdRegion {
 	}
 	return trusted
 }
+
+var mdTagName = regexp.MustCompile(`^ {0,3}</?[A-Za-z][A-Za-z0-9]*[ \t]*$`)
+
+// mdFenceInLine: a fence right after a $$ formula or a ::: container that
+// ends on the same line, where the editor starts a new block
+var mdFenceInLine = regexp.MustCompile("(?:\\$\\$|:::)[ \t]*(?:```|~~~)")
 
 // mdLine: line k (without its line break) of src, whose lines start at
 // starts.
@@ -523,7 +532,8 @@ func mdLineStarts(src string) []int {
 }
 
 // mdFenceOpen: the fence ("```", "~~~~"...) if l opens a fenced code block
-// at the start of the line, "" otherwise.
+// at the start of the line, "" otherwise. (With a "$$" on the line the editor
+// may read it as text, up to a formula.)
 func mdFenceOpen(l string) string {
 	if l == "" || (l[0] != '`' && l[0] != '~') {
 		return ""
@@ -532,7 +542,7 @@ func mdFenceOpen(l string) string {
 	for n < len(l) && l[n] == l[0] {
 		n++
 	}
-	if n < 3 || (l[0] == '`' && strings.IndexByte(l[n:], '`') >= 0) {
+	if n < 3 || (l[0] == '`' && strings.IndexByte(l[n:], '`') >= 0) || strings.Contains(l, "$$") {
 		return ""
 	}
 	return l[:n]

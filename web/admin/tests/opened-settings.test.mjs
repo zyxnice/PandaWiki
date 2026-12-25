@@ -56,6 +56,18 @@ test(
   },
 );
 
+test('文档贡献：没有开启登录时说明不能投稿', { skip }, async () => {
+  const { open, password, enterprise } = (await run()).contributions;
+  assert.match(
+    open,
+    /投稿必须登录：这个知识库没有开启登录[^]*请先在“访问控制”里开启登录/,
+  );
+  for (const page of [password, enterprise]) {
+    assert.match(page, /读者登录后才能投稿/);
+    assert.doesNotMatch(page, /没有开启登录/);
+  }
+});
+
 test('企业微信机器人的高级配置', { skip }, async () => {
   assert.deepEqual((await savedApp('wecomBot')).wechat_app_advanced_setting, {
     text_response_enable: true,

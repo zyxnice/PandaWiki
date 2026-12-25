@@ -579,6 +579,8 @@ type AppSettingsResp struct {
 	WatermarkSetting   consts.WatermarkSetting `json:"watermark_setting"`
 	CopySetting        consts.CopySetting      `json:"copy_setting"`
 	ContributeSettings ContributeSettings      `json:"contribute_settings"`
+	// ContributeNeedsLogin: contributions are turned on, but the knowledge base has no login, so nobody can contribute
+	ContributeNeedsLogin bool `json:"contribute_needs_login,omitempty"`
 
 	// OpenAI API settings
 	OpenAIAPIBotSettings OpenAIAPIBotSettings `json:"openai_api_bot_settings"`

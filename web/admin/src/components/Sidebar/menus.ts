@@ -41,7 +41,10 @@ export const MENUS = [
     pathname: 'contribution',
     icon: IconGongxian,
     show: true,
-    perms: [ConstsUserKBPermission.UserKBPermissionFullControl],
+    perms: [
+      ConstsUserKBPermission.UserKBPermissionFullControl,
+      ConstsUserKBPermission.UserKBPermissionDocManage,
+    ],
   },
   {
     label: '问答',

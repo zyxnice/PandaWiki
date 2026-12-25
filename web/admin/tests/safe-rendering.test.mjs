@@ -267,10 +267,12 @@ test('attachment view: no preview, open or download for other addresses; notice 
   assert.ok(!editable(View, good, block).includes(ATTACHMENT_NOTICE));
 });
 
-test('link view drops javascript:/data: links', async () => {
+test('link view shows only the text of javascript:/data: links', async () => {
   const View = (await load('extension/component/Link/index.js')).default;
   for (const bad of [DATA_URL, JS_URL]) {
-    assert.equal(readonly(View, { href: bad, title: 'x', type: 'block' }), '');
+    const html = readonly(View, { href: bad, title: 'x', type: 'block' });
+    assert.match(html, /^<span [^<>]*>x<\/span>$/);
+    assert.doesNotMatch(html, /href|javascript:|data:/);
   }
   assert.match(
     readonly(View, {
@@ -288,7 +290,7 @@ test('links and downloads opened from script are checked too', () => {
   // package is listed in tests/render-sinks-tiptap.mjs.)
   assert.match(
     read('extension/node/Link/helpers/clickHandler.js'),
-    /if \(link && href && isSafeLinkUrl\(href\)\) \{\s*window\.open\(href, target\);/,
+    /if \(link && href && isSafeLinkUrl\(href\)\) \{\s*(?:\/\/.*\s*)?window\.open\(href, target, 'noopener'\);/,
   );
   assert.match(
     read('extension/component/Video/index.js'),

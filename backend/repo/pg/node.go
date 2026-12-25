@@ -33,6 +33,13 @@ func NewNodeRepository(db *pg.DB, logger *log.Logger) *NodeRepository {
 }
 
 func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, userId string) (string, error) {
+	return r.createNode(ctx, req, userId, fileWriterFromCtx(ctx, userId), nil)
+}
+
+// createNode creates a node by userId; writer is who vouches for the files it
+// links to. first (optional) runs at the start of the same transaction with
+// the id of the new node.
+func (r *NodeRepository) createNode(ctx context.Context, req *domain.CreateNodeReq, userId string, writer domain.FileWriter, first func(tx *gorm.DB, nodeID string) error) (string, error) {
 	nodeID, err := uuid.NewV7()
 	if err != nil {
 		return "", err
@@ -40,6 +47,11 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 	nodeIDStr := nodeID.String()
 	fileKeys := domain.ExtractFileKeys(req.Content)
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if first != nil {
+			if err := first(tx, nodeIDStr); err != nil {
+				return err
+			}
+		}
 		// Always the tree lock first (lock order: knowledge base, then
 		// nodes). The parent cannot be deleted or moved, nor the
 		// permissions the new node takes changed, between their read and
@@ -183,7 +195,7 @@ func (r *NodeRepository) Create(ctx context.Context, req *domain.CreateNodeReq, 
 		if err := tx.Create(node).Error; err != nil {
 			return err
 		}
-		if err := saveDraftFilesTx(tx, req.KBID, nodeIDStr, fileKeys, "", fileWriterFromCtx(ctx, userId)); err != nil {
+		if err := saveDraftFilesTx(tx, req.KBID, nodeIDStr, fileKeys, "", writer); err != nil {
 			return err
 		}
 		if err := replaceNodeGrantsTx(tx, []string{nodeIDStr}, func(string) domain.NodeACL { return acl }); err != nil {

@@ -1,14 +1,12 @@
 package share
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
 
 	v1 "github.com/chaitin/panda-wiki/api/share/v1"
-	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/handler"
 	"github.com/chaitin/panda-wiki/log"
@@ -138,11 +136,11 @@ func (h *ShareCommonHandler) registerUpload(c echo.Context, kbID, key string) er
 	return h.fileAccess.RegisterUpload(c.Request().Context(), key, kbID, domain.FileOwnerVisitor, uploader)
 }
 
-// FileUploadByUrl 通过url上传文件
+// FileUploadByUrl 通过url上传文件（已停用）
 //
 //	@Tags			ShareFile
 //	@Summary		文件上传
-//	@Description	前台用户上传文件,目前只支持图片文件上传
+//	@Description	已停用，一律拒绝。只有文档贡献编辑页用过这个接口，而贡献暂不支持上传文件，也不能引用原文里没有的站内文件
 //	@ID				share-FileUploadByUrl
 //	@Accept			json
 //	@Produce		json
@@ -150,46 +148,5 @@ func (h *ShareCommonHandler) registerUpload(c echo.Context, kbID, key string) er
 //	@Success		200		{object}	domain.Response{data=v1.ShareFileUploadUrlResp}
 //	@Router			/share/v1/common/file/upload/url [post]
 func (h *ShareCommonHandler) FileUploadByUrl(c echo.Context) error {
-	ctx := c.Request().Context()
-
-	var req v1.ShareFileUploadUrlReq
-	if err := c.Bind(&req); err != nil {
-		return h.NewResponseWithError(c, "invalid request parameters", err)
-	}
-
-	if err := c.Validate(req); err != nil {
-		return h.NewResponseWithError(c, "validate request body failed", err)
-	}
-
-	kbID := c.Request().Header.Get("X-KB-ID")
-	if kbID == "" {
-		return h.NewResponseWithError(c, "kb_id is required", nil)
-	}
-	req.KbId = kbID
-
-	appCtx := context.WithValue(ctx, consts.ContextKeyEdition, consts.GetLicenseEdition(c))
-	appInfo, err := h.appUsecase.GetAppDetailByKBIDAndAppType(appCtx, kbID, domain.AppTypeWeb)
-	if err != nil {
-		return h.NewResponseWithError(c, "failed to get document contribution settings", err)
-	}
-	if !appInfo.Settings.ContributeSettings.IsEnable {
-		return h.NewResponseWithError(c, "document contribution is not enabled", nil)
-	}
-
-	// validate captcha token
-	if !h.Captcha.ValidateToken(ctx, req.CaptchaToken) {
-		return h.NewResponseWithError(c, "failed to validate captcha token", nil)
-	}
-
-	key, err := h.fileUsecase.UploadFileByUrl(ctx, req.KbId, req.Url)
-	if err != nil {
-		return h.NewResponseWithError(c, "upload failed", err)
-	}
-	if err := h.registerUpload(c, req.KbId, key); err != nil {
-		return h.NewResponseWithError(c, "upload failed", err)
-	}
-
-	return h.NewResponseWithData(c, v1.ShareFileUploadUrlResp{
-		Key: key,
-	})
+	return h.NewResponseWithError(c, "文档贡献暂不支持上传文件", nil)
 }

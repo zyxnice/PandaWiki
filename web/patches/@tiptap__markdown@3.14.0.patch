@@ -1,11 +1,13 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c68055def5e43 100644
+index f1d1de07875ac295b5ac7cca501d98c88d27fda9..29e5ddae805e94611f048fc197189570f0fe51f5 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -93,6 +93,116 @@ function assumeContentType(content, contentType) {
+@@ -93,6 +93,357 @@ function assumeContentType(content, contentType) {
    return contentType;
  }
  
++// PandaWiki patch: a copy of what was read, as those who get it may change it
++var copyOf = (it) => Array.isArray(it) ? it.map(copyOf) : it && Object.getPrototypeOf(it) === Object.prototype ? Object.fromEntries(Object.entries(it).map(([key, value]) => [key, copyOf(value)])) : it;
 +// PandaWiki patch: a text ending with a backslash, which would escape the Markdown written after it
 +var endsWithBackslash = (text) => /(?:^|[^\\])(?:\\\\)*\\$/.test(text);
 +
@@ -50,7 +52,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
 +  return lines.join("") + src.slice(at);
 +}
 +// PandaWiki patch: reads the ::: block src starts with, see above
-+function readAlert(src, read) {
++function readAlert(src, read, hasOtherEnd) {
 +  const result = read(src);
 +  if (!result) {
 +    return result;
@@ -61,7 +63,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
 +  }
 +  const raw = withoutNextLine(result.raw);
 +  if (/```|~~~/.test(raw)) {
-+    const hidden = hideInCode(src);
++    const hidden = hasOtherEnd ? hideInCode(src) : src;
 +    const whole = hidden !== src && read(hidden);
 +    if (whole) {
 +      return { ...whole, raw: showInCode(withoutNextLine(whole.raw)) };
@@ -78,26 +80,165 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
 +  }
 +  return { ...result, raw };
 +}
++// PandaWiki patch: as much of src as the ::: or $$ block it starts with can need, "" when it has no
++// end. Each block read everything below several times, mostly to find that there is none. The :::
++// and ``` lines of a long text are looked up once, and counted as @tiptap/core does (its
++// blockPattern) and as hideInCode does, for each width readBlock tries: a ::: line counts when it
++// is not indented by more
++var COLONS = /^( {0,6}):::([\w-]*)(\s.*)?/;
++var marks = { text: null, lines: [], last: -1, hides: 0 };
++function marksOf(src) {
++  if (marks.text === src) {
++    return marks;
++  }
++  const found = { text: src, lines: [], last: -1, hides: 0 };
++  for (const { index } of src.matchAll(/^ {0,6}:::/gm)) {
++    const [all, indent, name, more = ""] = src.slice(index, lineEnd(src, lineEnd(src, index))).match(COLONS);
++    const isLine = index === 0 || src[index - 1] === "\n";
++    if (isLine || indent === "") {
++      const step = name ? 1 : -1;
++      found.lines.push({ at: index, indent: indent.length, end: index + all.length, step, level: more.endsWith(":::") ? 0 : step, nextIsColons: /\n *:::$/.test(more), isLine, hidden: 0 });
++    }
++    if (isLine && !name) {
++      found.last = index;
++    }
++  }
++  for (const { index } of src.matchAll(/```|~~~/g)) {
++    const at = src.lastIndexOf("\n", index) + 1;
++    const line = src.slice(at, lineEnd(src, at));
++    const before = found.lines[found.lines.length - 1];
++    if (!before || before.at !== at || !before.isFence) {
++      const [, sign] = line.match(FENCE_REGEX) || [];
++      const [, end] = line.match(/^\s*(`{3,}|~{3,})\s*$/) || [];
++      if (sign || end) {
++        found.lines.push({ at, isFence: true, sign, end });
++      }
++    }
++  }
++  found.lines.sort((a, b) => a.at - b.at);
++  if (src === text) {
++    marks = found;
++  }
++  return found;
++}
++// the first of the lines from `at` on
++function firstFrom(lines, at) {
++  let first = 0;
++  for (let until = lines.length; first < until; ) {
++    const middle = first + until >> 1;
++    if (lines[middle].at < at) {
++      first = middle + 1;
++    } else {
++      until = middle;
++    }
++  }
++  return first;
++}
++// marks the ::: lines hideInCode hides in the block above the line `first`; gives the end of the
++// last code
++function markHidden(found, first, width) {
++  const { lines } = found;
++  found.hides += 1;
++  let code = null;
++  let end = 0;
++  let level = 1;
++  for (let i = first; i < lines.length && (code || level > 0); i += 1) {
++    const line = lines[i];
++    if (line.isFence) {
++      if (!code) {
++        code = line.sign ? { from: i, sign: line.sign, hasOpening: false } : null;
++      } else if (line.end && line.end.startsWith(code.sign)) {
++        for (let k = code.from; k < i && !code.hasOpening; k += 1) {
++          if (lines[k].isLine && lines[k].indent <= width) {
++            lines[k].hidden = found.hides;
++          }
++        }
++        code = null;
++        end = line.at;
++      }
++    } else if (line.isLine && line.indent <= width) {
++      if (code) {
++        code.hasOpening = code.hasOpening || line.step > 0;
++      } else {
++        level += line.step;
++      }
++    }
++  }
++  return end;
++}
++// where the ::: block above the line `first` ends, or -1
++function endOfAlert(lines, first, width, hides) {
++  let level = 1;
++  let at = 0;
++  for (let i = first; i < lines.length; i += 1) {
++    const line = lines[i];
++    if (!line.isFence && line.at >= at && line.indent <= width && line.hidden !== hides) {
++      const next = line.nextIsColons && lines[i + 1];
++      level += next && next.hidden === hides ? line.step : line.level;
++      at = line.end;
++      if (level === 0) {
++        return at;
++      }
++    }
++  }
++  return -1;
++}
++var lineEnd = (src, at) => src.indexOf("\n", at) + 1 || src.length;
++function partsOfBlock(src) {
++  // "$$" and ":::youtube {...} :::" end the same way for each width
++  const single = src.match(/^ {0,3}(?:\$\$[^$]+\$\$|:::youtube\s+\{[^}]*\}\s*:::(?:\n|$))/);
++  if (single) {
++    const part = src.slice(0, lineEnd(src, single[0].length));
++    return () => part;
++  }
++  const opening = src.match(/^ {0,3}:::(?!youtube(?![\w-]))[\w-]+(?:\s+\{[^}]*\})?\s*\n/);
++  if (!opening) {
++    return () => "";
++  }
++  // one inside another block does not replace what is known of the text around it
++  const from = src.length < 2e3 ? 0 : placeOf(src);
++  const found = marksOf(src.length < 2e3 ? src : text);
++  // text, unless it ends on a line of its own
++  if (found.last <= from && !/^ {0,3}:::[\w-]+\s+\{[^}]*\}\s*:::(?:\n|$)/.test(src)) {
++    return () => "";
++  }
++  const first = firstFrom(found.lines, from + opening[0].length);
++  return (width) => {
++    const end = endOfAlert(found.lines, first, width, -1);
++    if (end === -1) {
++      return "";
++    }
++    const part = src.slice(0, lineEnd(src, end - from));
++    if (!/```|~~~/.test(part)) {
++      return part;
++    }
++    // a ::: line in code does not end the block, when there is another end
++    const code = markHidden(found, firstFrom(found.lines, from + lineEnd(src, 0)), width);
++    const other = endOfAlert(found.lines, first, width, found.hides);
++    return other === -1 ? { part } : src.slice(0, lineEnd(src, Math.max(end, other, code) - from));
++  };
++}
 +// PandaWiki patch: reads a ::: or $$ block as `read` does, and also one with its lines indented by
 +// up to 3 spaces (4 spaces or a tab below "- text"), or those after the first ("- :::alert")
 +function readBlock(src, read) {
 +  const [, indent, sign] = src.match(/^( {0,3})(:::|\$\$)/);
-+  // text, unless it ends on a line below or is a block without content, which ends with the
-+  // attributes: ":::youtube {...} :::"
-+  if (sign === ":::" && !/^ {0,3}:::[\w-]+\s+\{[^}]*\}\s*:::(?:\n|$)/.test(src) && !/\n {0,6}:::(?![\w-])/.test(src)) {
-+    return void 0;
-+  }
-+  const readPlain = sign === ":::" ? (text) => readAlert(text, read) : read;
-+  const result = indent ? void 0 : readPlain(src);
++  const partOf = partsOfBlock(src);
++  const readPlain = (text2, hasOtherEnd) => sign === ":::" ? readAlert(text2, read, hasOtherEnd) : read(text2);
++  const plain = indent ? "" : partOf(0);
++  const result = plain && readPlain(plain.part || plain, !plain.part);
 +  if (result) {
 +    return result;
 +  }
-+  const lines = src.split("\n");
-+  const next = lines.slice(1).find((line) => line.trim() !== "") || "";
 +  const own = indent.length;
-+  for (const width of /* @__PURE__ */ new Set([own, Math.min(next.search(/[^ ]|$/), own + 3)])) {
++  const [, next] = src.slice(lineEnd(src, 0)).match(/^(?:[^\S\n]*\n)*( *)/);
++  for (const width of /* @__PURE__ */ new Set([own, Math.min(next.length, own + 3)])) {
++    const part = width > 0 ? partOf(width) : "";
++    if (!part) {
++      continue;
++    }
++    const lines = (part.part || part).split("\n");
 +    const cut = lines.map((line, i) => Math.min(line.search(/[^ ]|$/), i === 0 ? own : width));
-+    const found = width > 0 && readPlain(lines.map((line, i) => line.slice(cut[i])).join("\n"));
++    const found = readPlain(lines.map((line, i) => line.slice(cut[i])).join("\n"), !part.part);
 +    // an alert needs content: without any it stays text. A video has no `tokens`
 +    if (found && (sign !== ":::" || !found.tokens || found.tokens.length > 0)) {
 +      // as many characters of src
@@ -115,11 +256,111 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
 +  }
 +  return void 0;
 +}
++// PandaWiki patch: where the next ::: or $$ block starts is asked once per paragraph, for each kind
++// of block, and each time everything below was searched again: thousands of short blocks took
++// seconds. A long text is searched once; below the place it was searched from, only the first
++// line of what is left can give another answer
++var text = "";
++var rest = "";
++// where src is in it: often the same text further down
++function placeOf(src) {
++  if (src !== rest) {
++    if (src.length > text.length || text.slice(text.length - src.length) !== src) {
++      text = src;
++    }
++    rest = src;
++  }
++  return text.length - src.length;
++}
++function searchOnce(search) {
++  let searched = "";
++  let from = 0;
++  let next = 0;
++  return (src) => {
++    if (src.length < 2e3) {
++      return search(src);
++    }
++    const at = placeOf(src);
++    if (searched !== text || at < from || next <= at) {
++      const index = search(src);
++      searched = text;
++      from = at;
++      next = index === -1 ? Infinity : at + index;
++      return index;
++    }
++    const inLine = search(src.slice(0, src.indexOf("\n") + 1 || src.length));
++    return inLine !== -1 || next === Infinity ? inLine : next - at;
++  };
++}
++// PandaWiki patch: a text inside a list item, quote or ::: block is read only once. Such a text is
++// often read, dropped and read again as part of another one: by marked (a quote with a line
++// without ">" below), by readAlert and readBlock above, and for an item that only seemed to start
++// with a block (leadingBlocks in @tiptap/extension-list). Each level read the ones inside it
++// twice, so 18 nested tasks took seconds. Now the second time gives the first result, unless a
++// link definition ("[a]: b") was found meanwhile, which may change it
++function readOnce(lexer) {
++  if (Object.prototype.hasOwnProperty.call(lexer, "blockTokens")) {
++    return;
++  }
++  const read = lexer.blockTokens;
++  const known = /* @__PURE__ */ new Map();
++  // only the tokens themselves are changed by who asked for them, not what is in them
++  const copy = (tokens) => tokens.map((token) => ({ ...token }));
++  // marked adds a line to the text above it and to the last one in the queue, taking that for the
++  // same. After a result that was dropped it is not: then this one, which belongs to nothing
++  const noText = () => ({ src: "", tokens: [] });
++  lexer.blockTokens = (src, tokens = [], isInQuote = false) => {
++    if (tokens.length > 0) {
++      return read.call(lexer, src, tokens, isInQuote);
++    }
++    const { state, inlineQueue } = lexer;
++    const kind = `${state.top} ${isInQuote}`;
++    if (!known.has(kind)) {
++      known.set(kind, /* @__PURE__ */ new Map());
++    }
++    const definitions = Object.keys(lexer.tokens.links).length;
++    const found = known.get(kind).get(src);
++    if (found && found.definitions === definitions) {
++      copy(found.tokens).forEach((token) => tokens.push(token));
++      // the formatting of the texts is read at the end, from the queue, where they already are; only
++      // the last one may still get the lines below, so it is there on its own
++      if (found.lastText !== void 0) {
++        inlineQueue.push({ src: found.lastText, tokens: tokens[tokens.length - 1].tokens = [] });
++      } else if (found.hasTexts) {
++        inlineQueue.push(noText());
++      }
++      // as after reading it
++      state.top = true;
++      state.blockSource = found.blockSource || state.blockSource;
++      return tokens;
++    }
++    const { blockSource } = state;
++    const { length } = inlineQueue;
++    state.blockSource = "";
++    read.call(lexer, src, tokens, isInQuote);
++    const last = tokens[tokens.length - 1];
++    const queued = inlineQueue[inlineQueue.length - 1];
++    const hasTexts = inlineQueue.length > length;
++    const lastText = hasTexts && last && queued.tokens === last.tokens ? queued.src : void 0;
++    if (hasTexts && lastText === void 0) {
++      inlineQueue.push(noText());
++    }
++    known.get(kind).set(src, {
++      definitions,
++      tokens: copy(tokens),
++      hasTexts,
++      lastText,
++      blockSource: state.blockSource
++    });
++    state.blockSource = state.blockSource || blockSource;
++    return tokens;
++  };
++}
 +
  // src/MarkdownManager.ts
  var MarkdownManager = class {
    /**
-@@ -107,8 +217,11 @@ var MarkdownManager = class {
+@@ -107,8 +458,11 @@ var MarkdownManager = class {
      this.extensions = [];
      this.lastParseResult = null;
      var _a, _b, _c, _d, _e;
@@ -133,7 +374,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
      this.indentStyle = (_c = (_b = options == null ? void 0 : options.indentation) == null ? void 0 : _b.style) != null ? _c : "space";
      this.indentSize = (_e = (_d = options == null ? void 0 : options.indentation) == null ? void 0 : _d.size) != null ? _e : 2;
      this.baseExtensions = (options == null ? void 0 : options.extensions) || [];
-@@ -122,7 +235,7 @@ var MarkdownManager = class {
+@@ -122,7 +476,7 @@ var MarkdownManager = class {
        const flattened = _core.flattenExtensions.call(void 0, options.extensions);
        flattened.forEach((ext) => this.registerExtension(ext, false));
      }
@@ -142,7 +383,15 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
    }
    /** Returns the underlying marked instance. */
    get instance() {
-@@ -176,7 +289,7 @@ var MarkdownManager = class {
+@@ -146,6 +500,7 @@ var MarkdownManager = class {
+    * extension config (using the same resolution used across the codebase).
+    */
+   registerExtension(extension, recreateLexer = true) {
++    this.lastRead = null;
+     var _a, _b;
+     this.extensions.push(extension);
+     const name = extension.name;
+@@ -176,7 +531,7 @@ var MarkdownManager = class {
      if (tokenizer && this.hasMarked()) {
        this.registerTokenizer(tokenizer);
        if (recreateLexer) {
@@ -151,7 +400,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
        }
      }
    }
-@@ -198,6 +311,24 @@ var MarkdownManager = class {
+@@ -198,6 +553,25 @@ var MarkdownManager = class {
        inlineTokens: tokenizeInline,
        blockTokens: tokenizeBlock
      };
@@ -161,6 +410,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
 +    // before this patch, so paragraphs inside the block stay paragraphs (not raw text) when the
 +    // block sits in a list item.
 +    const runningLexerHelper = (lexer) => ({
++      state: lexer.state,
 +      inlineTokens: (src) => lexer.inlineTokens(src),
 +      blockTokens: (hidden) => {
 +        const src = showInCode(hidden);
@@ -176,7 +426,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
      let startCb;
      if (!start) {
        startCb = (src) => {
-@@ -211,12 +342,28 @@ var MarkdownManager = class {
+@@ -211,12 +585,31 @@ var MarkdownManager = class {
      } else {
        startCb = typeof start === "function" ? start : (src) => src.indexOf(start);
      }
@@ -191,24 +441,45 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
 -      start: startCb,
 -      tokenizer: (src, tokens) => {
 -        const result = tokenize(src, tokens, helper);
-+      start: opening ? (src) => {
++      start: opening ? searchOnce((src) => {
 +        // src is the block without its first character: a line does not start there
 +        const first = startCb(src);
 +        const index = first === 0 && opening !== "$$" ? startCb(src.slice(1)) + 1 || -1 : first;
 +        const below = src.search(isIndentedBelow);
 +        return below === -1 || index !== -1 && index <= below ? index : below + 1;
-+      } : startCb,
++      }) : startCb,
 +      // PandaWiki patch: tokenize with the lexer marked is running (`this.lexer`), as upstream
 +      // @tiptap/markdown 3.35 does, not this manager's own one. Nested block tokens queue their
 +      // inline content on the running lexer; with the other lexer, two paragraphs merging in a
 +      // list item (e.g. "1. $$" followed by more lines) made marked throw.
 +      tokenizer(src, tokens) {
++        if (this && this.lexer) {
++          readOnce(this.lexer);
++        }
 +        const read = (text) => tokenize(text, tokens, this && this.lexer ? runningLexerHelper(this.lexer) : helper);
 +        const result = opening && isOpening.test(src) ? readBlock(src, read) : read(src);
          if (result && result.type) {
            return {
              ...result,
-@@ -351,6 +498,7 @@ var MarkdownManager = class {
+@@ -278,11 +671,14 @@ var MarkdownManager = class {
+     if (!this.hasMarked()) {
+       throw new Error("No marked instance available for parsing");
+     }
+-    const tokens = this.markedInstance.lexer(markdown);
+-    const content = this.parseTokens(tokens);
++    // PandaWiki patch: the page of a reader reads the same text twice while it opens
++    if (!this.lastRead || this.lastRead.markdown !== markdown) {
++      const tokens = this.markedInstance.lexer(markdown);
++      this.lastRead = { markdown, content: this.parseTokens(tokens) };
++    }
+     return {
+       type: "doc",
+-      content
++      content: copyOf(this.lastRead.content)
+     };
+   }
+   /**
+@@ -351,6 +747,7 @@ var MarkdownManager = class {
          const firstLineMatch = lines[0].match(/^\s*[-+*]\s+\[([ xX])\]\s+(.*)$/);
          const mainContent = firstLineMatch ? firstLineMatch[2] : "";
          let nestedTokens = [];
@@ -216,7 +487,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
          if (lines.length > 1) {
            const nestedRaw = lines.slice(1).join("\n");
            if (nestedRaw.trim()) {
-@@ -365,7 +513,13 @@ var MarkdownManager = class {
+@@ -365,7 +762,13 @@ var MarkdownManager = class {
                  return line.slice(minIndent);
                });
                const nestedContent = trimmedLines.join("\n").trim();
@@ -231,7 +502,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
                  nestedTokens = this.markedInstance.lexer(`${nestedContent}
  `);
                }
-@@ -380,6 +534,7 @@ var MarkdownManager = class {
+@@ -380,6 +783,7 @@ var MarkdownManager = class {
            checked: checked != null ? checked : false,
            text: mainContent,
            tokens: this.lexer.inlineTokens(mainContent),
@@ -239,7 +510,21 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
            nestedTokens
          };
        }
-@@ -678,7 +833,15 @@ var MarkdownManager = class {
+@@ -645,7 +1049,12 @@ var MarkdownManager = class {
+       return null;
+     }
+     try {
+-      const parsed = _core.generateJSON.call(void 0, html, this.baseExtensions);
++      // PandaWiki patch: generateJSON(html, this.baseExtensions) made the schema anew for every tag, some
++      // 2 ms each: a table with a thousand <br> took seconds to open
++      if (!this.htmlSchema || this.htmlSchema.extensions !== this.baseExtensions) {
++        this.htmlSchema = { extensions: this.baseExtensions, schema: _core.getSchema.call(void 0, this.baseExtensions) };
++      }
++      const parsed = _core.createNodeFromContent.call(void 0, html, this.htmlSchema.schema, { slice: false }).toJSON();
+       if (parsed.type === "doc" && parsed.content) {
+         if (token.block) {
+           return parsed.content;
+@@ -678,7 +1087,15 @@ var MarkdownManager = class {
          if (!Array.isArray(nodes) && nodes.content) {
            return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
          }
@@ -256,7 +541,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
        },
        indent: (content) => {
          return this.indentString + content;
-@@ -714,6 +877,22 @@ var MarkdownManager = class {
+@@ -714,6 +1131,22 @@ var MarkdownManager = class {
    renderNodesWithMarkBoundaries(nodes, parentNode, separator = "", level = 0) {
      const result = [];
      const activeMarks = /* @__PURE__ */ new Map();
@@ -279,7 +564,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
      nodes.forEach((node, i) => {
        const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
        if (!node.type) {
-@@ -721,6 +900,11 @@ var MarkdownManager = class {
+@@ -721,6 +1154,11 @@ var MarkdownManager = class {
        }
        if (node.type === "text") {
          let textContent = node.text || "";
@@ -291,7 +576,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
          const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
          const marksToClose = findMarksToClose(activeMarks, currentMarks);
          const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
-@@ -766,18 +950,22 @@ var MarkdownManager = class {
+@@ -766,18 +1204,22 @@ var MarkdownManager = class {
            const mark = activeMarks.get(markType);
            const closeMarkdown = this.getMarkClosing(markType, mark);
            if (closeMarkdown) {
@@ -317,22 +602,31 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6715538e3f8de7484b64a890044c6805
      });
      return result.join(separator);
 diff --git a/dist/index.js b/dist/index.js
-index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0d3e67e04 100644
+index 9e6f25f86ade5ddbd7462084e97390ac0e110797..70279141abe80d9661cfe1e9bafccc699a98a13e 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -10,7 +10,7 @@ import {
-   generateJSON,
-   getExtensionField
+@@ -6,11 +6,12 @@ import {
+ 
+ // src/MarkdownManager.ts
+ import {
++  createNodeFromContent,
+   flattenExtensions,
+-  generateJSON,
+-  getExtensionField
++  getExtensionField,
++  getSchema
  } from "@tiptap/core";
 -import { marked } from "marked";
 +import { Marked } from "marked";
  
  // src/utils.ts
  function wrapInMarkdownBlock(prefix, content) {
-@@ -93,6 +93,116 @@ function assumeContentType(content, contentType) {
+@@ -93,6 +94,357 @@ function assumeContentType(content, contentType) {
    return contentType;
  }
  
++// PandaWiki patch: a copy of what was read, as those who get it may change it
++var copyOf = (it) => Array.isArray(it) ? it.map(copyOf) : it && Object.getPrototypeOf(it) === Object.prototype ? Object.fromEntries(Object.entries(it).map(([key, value]) => [key, copyOf(value)])) : it;
 +// PandaWiki patch: a text ending with a backslash, which would escape the Markdown written after it
 +var endsWithBackslash = (text) => /(?:^|[^\\])(?:\\\\)*\\$/.test(text);
 +
@@ -377,7 +671,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
 +  return lines.join("") + src.slice(at);
 +}
 +// PandaWiki patch: reads the ::: block src starts with, see above
-+function readAlert(src, read) {
++function readAlert(src, read, hasOtherEnd) {
 +  const result = read(src);
 +  if (!result) {
 +    return result;
@@ -388,7 +682,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
 +  }
 +  const raw = withoutNextLine(result.raw);
 +  if (/```|~~~/.test(raw)) {
-+    const hidden = hideInCode(src);
++    const hidden = hasOtherEnd ? hideInCode(src) : src;
 +    const whole = hidden !== src && read(hidden);
 +    if (whole) {
 +      return { ...whole, raw: showInCode(withoutNextLine(whole.raw)) };
@@ -405,26 +699,165 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
 +  }
 +  return { ...result, raw };
 +}
++// PandaWiki patch: as much of src as the ::: or $$ block it starts with can need, "" when it has no
++// end. Each block read everything below several times, mostly to find that there is none. The :::
++// and ``` lines of a long text are looked up once, and counted as @tiptap/core does (its
++// blockPattern) and as hideInCode does, for each width readBlock tries: a ::: line counts when it
++// is not indented by more
++var COLONS = /^( {0,6}):::([\w-]*)(\s.*)?/;
++var marks = { text: null, lines: [], last: -1, hides: 0 };
++function marksOf(src) {
++  if (marks.text === src) {
++    return marks;
++  }
++  const found = { text: src, lines: [], last: -1, hides: 0 };
++  for (const { index } of src.matchAll(/^ {0,6}:::/gm)) {
++    const [all, indent, name, more = ""] = src.slice(index, lineEnd(src, lineEnd(src, index))).match(COLONS);
++    const isLine = index === 0 || src[index - 1] === "\n";
++    if (isLine || indent === "") {
++      const step = name ? 1 : -1;
++      found.lines.push({ at: index, indent: indent.length, end: index + all.length, step, level: more.endsWith(":::") ? 0 : step, nextIsColons: /\n *:::$/.test(more), isLine, hidden: 0 });
++    }
++    if (isLine && !name) {
++      found.last = index;
++    }
++  }
++  for (const { index } of src.matchAll(/```|~~~/g)) {
++    const at = src.lastIndexOf("\n", index) + 1;
++    const line = src.slice(at, lineEnd(src, at));
++    const before = found.lines[found.lines.length - 1];
++    if (!before || before.at !== at || !before.isFence) {
++      const [, sign] = line.match(FENCE_REGEX) || [];
++      const [, end] = line.match(/^\s*(`{3,}|~{3,})\s*$/) || [];
++      if (sign || end) {
++        found.lines.push({ at, isFence: true, sign, end });
++      }
++    }
++  }
++  found.lines.sort((a, b) => a.at - b.at);
++  if (src === text) {
++    marks = found;
++  }
++  return found;
++}
++// the first of the lines from `at` on
++function firstFrom(lines, at) {
++  let first = 0;
++  for (let until = lines.length; first < until; ) {
++    const middle = first + until >> 1;
++    if (lines[middle].at < at) {
++      first = middle + 1;
++    } else {
++      until = middle;
++    }
++  }
++  return first;
++}
++// marks the ::: lines hideInCode hides in the block above the line `first`; gives the end of the
++// last code
++function markHidden(found, first, width) {
++  const { lines } = found;
++  found.hides += 1;
++  let code = null;
++  let end = 0;
++  let level = 1;
++  for (let i = first; i < lines.length && (code || level > 0); i += 1) {
++    const line = lines[i];
++    if (line.isFence) {
++      if (!code) {
++        code = line.sign ? { from: i, sign: line.sign, hasOpening: false } : null;
++      } else if (line.end && line.end.startsWith(code.sign)) {
++        for (let k = code.from; k < i && !code.hasOpening; k += 1) {
++          if (lines[k].isLine && lines[k].indent <= width) {
++            lines[k].hidden = found.hides;
++          }
++        }
++        code = null;
++        end = line.at;
++      }
++    } else if (line.isLine && line.indent <= width) {
++      if (code) {
++        code.hasOpening = code.hasOpening || line.step > 0;
++      } else {
++        level += line.step;
++      }
++    }
++  }
++  return end;
++}
++// where the ::: block above the line `first` ends, or -1
++function endOfAlert(lines, first, width, hides) {
++  let level = 1;
++  let at = 0;
++  for (let i = first; i < lines.length; i += 1) {
++    const line = lines[i];
++    if (!line.isFence && line.at >= at && line.indent <= width && line.hidden !== hides) {
++      const next = line.nextIsColons && lines[i + 1];
++      level += next && next.hidden === hides ? line.step : line.level;
++      at = line.end;
++      if (level === 0) {
++        return at;
++      }
++    }
++  }
++  return -1;
++}
++var lineEnd = (src, at) => src.indexOf("\n", at) + 1 || src.length;
++function partsOfBlock(src) {
++  // "$$" and ":::youtube {...} :::" end the same way for each width
++  const single = src.match(/^ {0,3}(?:\$\$[^$]+\$\$|:::youtube\s+\{[^}]*\}\s*:::(?:\n|$))/);
++  if (single) {
++    const part = src.slice(0, lineEnd(src, single[0].length));
++    return () => part;
++  }
++  const opening = src.match(/^ {0,3}:::(?!youtube(?![\w-]))[\w-]+(?:\s+\{[^}]*\})?\s*\n/);
++  if (!opening) {
++    return () => "";
++  }
++  // one inside another block does not replace what is known of the text around it
++  const from = src.length < 2e3 ? 0 : placeOf(src);
++  const found = marksOf(src.length < 2e3 ? src : text);
++  // text, unless it ends on a line of its own
++  if (found.last <= from && !/^ {0,3}:::[\w-]+\s+\{[^}]*\}\s*:::(?:\n|$)/.test(src)) {
++    return () => "";
++  }
++  const first = firstFrom(found.lines, from + opening[0].length);
++  return (width) => {
++    const end = endOfAlert(found.lines, first, width, -1);
++    if (end === -1) {
++      return "";
++    }
++    const part = src.slice(0, lineEnd(src, end - from));
++    if (!/```|~~~/.test(part)) {
++      return part;
++    }
++    // a ::: line in code does not end the block, when there is another end
++    const code = markHidden(found, firstFrom(found.lines, from + lineEnd(src, 0)), width);
++    const other = endOfAlert(found.lines, first, width, found.hides);
++    return other === -1 ? { part } : src.slice(0, lineEnd(src, Math.max(end, other, code) - from));
++  };
++}
 +// PandaWiki patch: reads a ::: or $$ block as `read` does, and also one with its lines indented by
 +// up to 3 spaces (4 spaces or a tab below "- text"), or those after the first ("- :::alert")
 +function readBlock(src, read) {
 +  const [, indent, sign] = src.match(/^( {0,3})(:::|\$\$)/);
-+  // text, unless it ends on a line below or is a block without content, which ends with the
-+  // attributes: ":::youtube {...} :::"
-+  if (sign === ":::" && !/^ {0,3}:::[\w-]+\s+\{[^}]*\}\s*:::(?:\n|$)/.test(src) && !/\n {0,6}:::(?![\w-])/.test(src)) {
-+    return void 0;
-+  }
-+  const readPlain = sign === ":::" ? (text) => readAlert(text, read) : read;
-+  const result = indent ? void 0 : readPlain(src);
++  const partOf = partsOfBlock(src);
++  const readPlain = (text2, hasOtherEnd) => sign === ":::" ? readAlert(text2, read, hasOtherEnd) : read(text2);
++  const plain = indent ? "" : partOf(0);
++  const result = plain && readPlain(plain.part || plain, !plain.part);
 +  if (result) {
 +    return result;
 +  }
-+  const lines = src.split("\n");
-+  const next = lines.slice(1).find((line) => line.trim() !== "") || "";
 +  const own = indent.length;
-+  for (const width of /* @__PURE__ */ new Set([own, Math.min(next.search(/[^ ]|$/), own + 3)])) {
++  const [, next] = src.slice(lineEnd(src, 0)).match(/^(?:[^\S\n]*\n)*( *)/);
++  for (const width of /* @__PURE__ */ new Set([own, Math.min(next.length, own + 3)])) {
++    const part = width > 0 ? partOf(width) : "";
++    if (!part) {
++      continue;
++    }
++    const lines = (part.part || part).split("\n");
 +    const cut = lines.map((line, i) => Math.min(line.search(/[^ ]|$/), i === 0 ? own : width));
-+    const found = width > 0 && readPlain(lines.map((line, i) => line.slice(cut[i])).join("\n"));
++    const found = readPlain(lines.map((line, i) => line.slice(cut[i])).join("\n"), !part.part);
 +    // an alert needs content: without any it stays text. A video has no `tokens`
 +    if (found && (sign !== ":::" || !found.tokens || found.tokens.length > 0)) {
 +      // as many characters of src
@@ -442,11 +875,111 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
 +  }
 +  return void 0;
 +}
++// PandaWiki patch: where the next ::: or $$ block starts is asked once per paragraph, for each kind
++// of block, and each time everything below was searched again: thousands of short blocks took
++// seconds. A long text is searched once; below the place it was searched from, only the first
++// line of what is left can give another answer
++var text = "";
++var rest = "";
++// where src is in it: often the same text further down
++function placeOf(src) {
++  if (src !== rest) {
++    if (src.length > text.length || text.slice(text.length - src.length) !== src) {
++      text = src;
++    }
++    rest = src;
++  }
++  return text.length - src.length;
++}
++function searchOnce(search) {
++  let searched = "";
++  let from = 0;
++  let next = 0;
++  return (src) => {
++    if (src.length < 2e3) {
++      return search(src);
++    }
++    const at = placeOf(src);
++    if (searched !== text || at < from || next <= at) {
++      const index = search(src);
++      searched = text;
++      from = at;
++      next = index === -1 ? Infinity : at + index;
++      return index;
++    }
++    const inLine = search(src.slice(0, src.indexOf("\n") + 1 || src.length));
++    return inLine !== -1 || next === Infinity ? inLine : next - at;
++  };
++}
++// PandaWiki patch: a text inside a list item, quote or ::: block is read only once. Such a text is
++// often read, dropped and read again as part of another one: by marked (a quote with a line
++// without ">" below), by readAlert and readBlock above, and for an item that only seemed to start
++// with a block (leadingBlocks in @tiptap/extension-list). Each level read the ones inside it
++// twice, so 18 nested tasks took seconds. Now the second time gives the first result, unless a
++// link definition ("[a]: b") was found meanwhile, which may change it
++function readOnce(lexer) {
++  if (Object.prototype.hasOwnProperty.call(lexer, "blockTokens")) {
++    return;
++  }
++  const read = lexer.blockTokens;
++  const known = /* @__PURE__ */ new Map();
++  // only the tokens themselves are changed by who asked for them, not what is in them
++  const copy = (tokens) => tokens.map((token) => ({ ...token }));
++  // marked adds a line to the text above it and to the last one in the queue, taking that for the
++  // same. After a result that was dropped it is not: then this one, which belongs to nothing
++  const noText = () => ({ src: "", tokens: [] });
++  lexer.blockTokens = (src, tokens = [], isInQuote = false) => {
++    if (tokens.length > 0) {
++      return read.call(lexer, src, tokens, isInQuote);
++    }
++    const { state, inlineQueue } = lexer;
++    const kind = `${state.top} ${isInQuote}`;
++    if (!known.has(kind)) {
++      known.set(kind, /* @__PURE__ */ new Map());
++    }
++    const definitions = Object.keys(lexer.tokens.links).length;
++    const found = known.get(kind).get(src);
++    if (found && found.definitions === definitions) {
++      copy(found.tokens).forEach((token) => tokens.push(token));
++      // the formatting of the texts is read at the end, from the queue, where they already are; only
++      // the last one may still get the lines below, so it is there on its own
++      if (found.lastText !== void 0) {
++        inlineQueue.push({ src: found.lastText, tokens: tokens[tokens.length - 1].tokens = [] });
++      } else if (found.hasTexts) {
++        inlineQueue.push(noText());
++      }
++      // as after reading it
++      state.top = true;
++      state.blockSource = found.blockSource || state.blockSource;
++      return tokens;
++    }
++    const { blockSource } = state;
++    const { length } = inlineQueue;
++    state.blockSource = "";
++    read.call(lexer, src, tokens, isInQuote);
++    const last = tokens[tokens.length - 1];
++    const queued = inlineQueue[inlineQueue.length - 1];
++    const hasTexts = inlineQueue.length > length;
++    const lastText = hasTexts && last && queued.tokens === last.tokens ? queued.src : void 0;
++    if (hasTexts && lastText === void 0) {
++      inlineQueue.push(noText());
++    }
++    known.get(kind).set(src, {
++      definitions,
++      tokens: copy(tokens),
++      hasTexts,
++      lastText,
++      blockSource: state.blockSource
++    });
++    state.blockSource = state.blockSource || blockSource;
++    return tokens;
++  };
++}
 +
  // src/MarkdownManager.ts
  var MarkdownManager = class {
    /**
-@@ -107,8 +217,11 @@ var MarkdownManager = class {
+@@ -107,8 +459,11 @@ var MarkdownManager = class {
      this.extensions = [];
      this.lastParseResult = null;
      var _a, _b, _c, _d, _e;
@@ -460,7 +993,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
      this.indentStyle = (_c = (_b = options == null ? void 0 : options.indentation) == null ? void 0 : _b.style) != null ? _c : "space";
      this.indentSize = (_e = (_d = options == null ? void 0 : options.indentation) == null ? void 0 : _d.size) != null ? _e : 2;
      this.baseExtensions = (options == null ? void 0 : options.extensions) || [];
-@@ -122,7 +235,7 @@ var MarkdownManager = class {
+@@ -122,7 +477,7 @@ var MarkdownManager = class {
        const flattened = flattenExtensions(options.extensions);
        flattened.forEach((ext) => this.registerExtension(ext, false));
      }
@@ -469,7 +1002,15 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
    }
    /** Returns the underlying marked instance. */
    get instance() {
-@@ -176,7 +289,7 @@ var MarkdownManager = class {
+@@ -146,6 +501,7 @@ var MarkdownManager = class {
+    * extension config (using the same resolution used across the codebase).
+    */
+   registerExtension(extension, recreateLexer = true) {
++    this.lastRead = null;
+     var _a, _b;
+     this.extensions.push(extension);
+     const name = extension.name;
+@@ -176,7 +532,7 @@ var MarkdownManager = class {
      if (tokenizer && this.hasMarked()) {
        this.registerTokenizer(tokenizer);
        if (recreateLexer) {
@@ -478,7 +1019,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
        }
      }
    }
-@@ -198,6 +311,24 @@ var MarkdownManager = class {
+@@ -198,6 +554,25 @@ var MarkdownManager = class {
        inlineTokens: tokenizeInline,
        blockTokens: tokenizeBlock
      };
@@ -488,6 +1029,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
 +    // before this patch, so paragraphs inside the block stay paragraphs (not raw text) when the
 +    // block sits in a list item.
 +    const runningLexerHelper = (lexer) => ({
++      state: lexer.state,
 +      inlineTokens: (src) => lexer.inlineTokens(src),
 +      blockTokens: (hidden) => {
 +        const src = showInCode(hidden);
@@ -503,7 +1045,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
      let startCb;
      if (!start) {
        startCb = (src) => {
-@@ -211,12 +342,28 @@ var MarkdownManager = class {
+@@ -211,12 +586,31 @@ var MarkdownManager = class {
      } else {
        startCb = typeof start === "function" ? start : (src) => src.indexOf(start);
      }
@@ -518,24 +1060,45 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
 -      start: startCb,
 -      tokenizer: (src, tokens) => {
 -        const result = tokenize(src, tokens, helper);
-+      start: opening ? (src) => {
++      start: opening ? searchOnce((src) => {
 +        // src is the block without its first character: a line does not start there
 +        const first = startCb(src);
 +        const index = first === 0 && opening !== "$$" ? startCb(src.slice(1)) + 1 || -1 : first;
 +        const below = src.search(isIndentedBelow);
 +        return below === -1 || index !== -1 && index <= below ? index : below + 1;
-+      } : startCb,
++      }) : startCb,
 +      // PandaWiki patch: tokenize with the lexer marked is running (`this.lexer`), as upstream
 +      // @tiptap/markdown 3.35 does, not this manager's own one. Nested block tokens queue their
 +      // inline content on the running lexer; with the other lexer, two paragraphs merging in a
 +      // list item (e.g. "1. $$" followed by more lines) made marked throw.
 +      tokenizer(src, tokens) {
++        if (this && this.lexer) {
++          readOnce(this.lexer);
++        }
 +        const read = (text) => tokenize(text, tokens, this && this.lexer ? runningLexerHelper(this.lexer) : helper);
 +        const result = opening && isOpening.test(src) ? readBlock(src, read) : read(src);
          if (result && result.type) {
            return {
              ...result,
-@@ -351,6 +498,7 @@ var MarkdownManager = class {
+@@ -278,11 +672,14 @@ var MarkdownManager = class {
+     if (!this.hasMarked()) {
+       throw new Error("No marked instance available for parsing");
+     }
+-    const tokens = this.markedInstance.lexer(markdown);
+-    const content = this.parseTokens(tokens);
++    // PandaWiki patch: the page of a reader reads the same text twice while it opens
++    if (!this.lastRead || this.lastRead.markdown !== markdown) {
++      const tokens = this.markedInstance.lexer(markdown);
++      this.lastRead = { markdown, content: this.parseTokens(tokens) };
++    }
+     return {
+       type: "doc",
+-      content
++      content: copyOf(this.lastRead.content)
+     };
+   }
+   /**
+@@ -351,6 +748,7 @@ var MarkdownManager = class {
          const firstLineMatch = lines[0].match(/^\s*[-+*]\s+\[([ xX])\]\s+(.*)$/);
          const mainContent = firstLineMatch ? firstLineMatch[2] : "";
          let nestedTokens = [];
@@ -543,7 +1106,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
          if (lines.length > 1) {
            const nestedRaw = lines.slice(1).join("\n");
            if (nestedRaw.trim()) {
-@@ -365,7 +513,13 @@ var MarkdownManager = class {
+@@ -365,7 +763,13 @@ var MarkdownManager = class {
                  return line.slice(minIndent);
                });
                const nestedContent = trimmedLines.join("\n").trim();
@@ -558,7 +1121,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
                  nestedTokens = this.markedInstance.lexer(`${nestedContent}
  `);
                }
-@@ -380,6 +534,7 @@ var MarkdownManager = class {
+@@ -380,6 +784,7 @@ var MarkdownManager = class {
            checked: checked != null ? checked : false,
            text: mainContent,
            tokens: this.lexer.inlineTokens(mainContent),
@@ -566,7 +1129,21 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
            nestedTokens
          };
        }
-@@ -678,7 +833,15 @@ var MarkdownManager = class {
+@@ -645,7 +1050,12 @@ var MarkdownManager = class {
+       return null;
+     }
+     try {
+-      const parsed = generateJSON(html, this.baseExtensions);
++      // PandaWiki patch: generateJSON(html, this.baseExtensions) made the schema anew for every tag, some
++      // 2 ms each: a table with a thousand <br> took seconds to open
++      if (!this.htmlSchema || this.htmlSchema.extensions !== this.baseExtensions) {
++        this.htmlSchema = { extensions: this.baseExtensions, schema: getSchema(this.baseExtensions) };
++      }
++      const parsed = createNodeFromContent(html, this.htmlSchema.schema, { slice: false }).toJSON();
+       if (parsed.type === "doc" && parsed.content) {
+         if (token.block) {
+           return parsed.content;
+@@ -678,7 +1088,15 @@ var MarkdownManager = class {
          if (!Array.isArray(nodes) && nodes.content) {
            return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
          }
@@ -583,7 +1160,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
        },
        indent: (content) => {
          return this.indentString + content;
-@@ -714,6 +877,22 @@ var MarkdownManager = class {
+@@ -714,6 +1132,22 @@ var MarkdownManager = class {
    renderNodesWithMarkBoundaries(nodes, parentNode, separator = "", level = 0) {
      const result = [];
      const activeMarks = /* @__PURE__ */ new Map();
@@ -606,7 +1183,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
      nodes.forEach((node, i) => {
        const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
        if (!node.type) {
-@@ -721,6 +900,11 @@ var MarkdownManager = class {
+@@ -721,6 +1155,11 @@ var MarkdownManager = class {
        }
        if (node.type === "text") {
          let textContent = node.text || "";
@@ -618,7 +1195,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..c4a0f8fdf2b9a634373f87e9feb310e0
          const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
          const marksToClose = findMarksToClose(activeMarks, currentMarks);
          const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
-@@ -766,18 +950,22 @@ var MarkdownManager = class {
+@@ -766,18 +1205,22 @@ var MarkdownManager = class {
            const mark = activeMarks.get(markType);
            const closeMarkdown = this.getMarkClosing(markType, mark);
            if (closeMarkdown) {

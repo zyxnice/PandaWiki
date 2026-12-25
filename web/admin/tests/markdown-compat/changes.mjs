@@ -59,6 +59,8 @@ const NUMBERS_BY_MARKED =
   'main 把圆点下面缩进 4 格的编号列表里的链接、图片、粗体显示成 Markdown 原文；现在照常显示';
 const ALERT_CODE_COLONS =
   'main 把提示块的代码里单独一行的 ::: 当成提示块的结束，代码丢失，后面多出 :::；现在仍是代码';
+const CODE_DOLLARS =
+  'main 打开 0.1 秒后把行内代码里的 $…$ 换成公式（`$HOME:$PATH` 变成公式和 PATH），导出时也写成公式；现在行内代码按原样显示和导出，普通文字里的 $…$ 仍换成公式（html/text-dollars 和 main 一样）';
 const FOUR_BLOCK =
   'main 把圆点、任务下面用 4 格或制表符缩进的提示块、公式显示成 ::: 和 $$ 原文；现在按块显示';
 const EIGHT_CODE =
@@ -377,6 +379,10 @@ export const CHANGED = {
   'md/list-rule-bullet':
     'main 导出成 “- ---”，读回时第一项变成列表外面的一条分隔线；现在写成 “- ***”，读回相同',
   'md/bullet-math': BLOCK_INDENT,
+  'md/code-dollars': CODE_DOLLARS,
+  'html/code-dollars': CODE_DOLLARS,
+  // the text next to the code still is one
+  'md/text-dollars': CODE_DOLLARS,
   'md/bullet-alert-2': BLOCK_INDENT,
   'md/list-fence-bullet': BLOCK_INDENT,
   'md/list-table-bullet': BLOCK_INDENT,

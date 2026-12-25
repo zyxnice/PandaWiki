@@ -47,6 +47,8 @@ const (
 	NodeDraftSourceMCP NodeDraftSource = "mcp"
 	// NodeDraftSourceRestore: a draft snapshot was restored
 	NodeDraftSourceRestore NodeDraftSource = "restore"
+	// NodeDraftSourceContribution: a reader's change was approved
+	NodeDraftSourceContribution NodeDraftSource = "contribution"
 	// NodeDraftSourceImport: the document was created with a body in the
 	// admin console (imported files and pages). Only the source of a draft's
 	// content, never of a write that replaces one.
@@ -55,7 +57,7 @@ const (
 
 func (s NodeDraftSource) Valid() bool {
 	switch s {
-	case NodeDraftSourceAdmin, NodeDraftSourceMCP, NodeDraftSourceRestore:
+	case NodeDraftSourceAdmin, NodeDraftSourceMCP, NodeDraftSourceRestore, NodeDraftSourceContribution:
 		return true
 	}
 	return false

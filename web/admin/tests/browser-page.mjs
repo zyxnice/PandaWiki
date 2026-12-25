@@ -18,16 +18,22 @@ const marked = ['@ctzhian/tiptap', '@tiptap/markdown', 'marked'].reduce(
  * @param name file in tests/pages/, e.g. 'version-diff.tsx'
  * @param stubs import path (as written in a file of src/) to the source of
  *   the module used instead
+ * @param dir package the page belongs to (the reader app has pages too)
+ * @param alias more modules to replace everywhere: name -> file
  */
-export async function bundlePage(name, stubs = {}) {
+export async function bundlePage(
+  name,
+  stubs = {},
+  { dir = root, alias = {} } = {},
+) {
   const { outputFiles } = await esbuild.build({
-    entryPoints: [path.join(root, 'tests/pages', name)],
+    entryPoints: [path.join(dir, 'tests/pages', name)],
     bundle: true,
     write: false,
     format: 'iife',
     platform: 'browser',
     jsx: 'automatic',
-    alias: { '@': path.join(root, 'src'), marked },
+    alias: { '@': path.join(dir, 'src'), marked, ...alias },
     define: {
       'process.env.NODE_ENV': '"production"',
       'import.meta.env': '{}',
@@ -38,7 +44,7 @@ export async function bundlePage(name, stubs = {}) {
         setup(build) {
           build.onResolve({ filter: /.*/ }, ({ path: to, importer }) =>
             Object.hasOwn(stubs, to) &&
-            importer.startsWith(path.join(root, 'src'))
+            importer.startsWith(path.join(dir, 'src'))
               ? { path: to, namespace: 'stub' }
               : undefined,
           );

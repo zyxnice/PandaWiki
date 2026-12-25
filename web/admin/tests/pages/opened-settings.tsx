@@ -144,6 +144,16 @@ const run = async () => {
     await save();
   });
 
+  // contributions need a login, whatever the switch says
+  settings = { contribute_settings: { is_enable: true } };
+  const contribution = async (access: object) =>
+    (await use(<CardFeedback kb={kb(access)} />, async () => text())).seen;
+  const contributions = {
+    open: await contribution({}),
+    password: await contribution({ simple_auth: { enabled: true } }),
+    enterprise: await contribution({ enterprise_auth: { enabled: true } }),
+  };
+
   settings = {
     wechat_app_is_enabled: true,
     wechat_app_agent_id: '1',
@@ -296,6 +306,7 @@ const run = async () => {
   return {
     widget,
     disclaimer,
+    contributions,
     wecomBot,
     wecomService,
     unavailable,

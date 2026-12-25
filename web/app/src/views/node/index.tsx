@@ -10,6 +10,7 @@ import { getDocContentSx } from '@/utils/getDocContentSx';
 import { useStore } from '@/provider';
 import { TocList, useTiptap } from '@ctzhian/tiptap';
 import { Box } from '@mui/material';
+import { readerPage } from '@panda-wiki/ui/contributeCheck';
 import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import DocAnchor from './DocAnchor';
@@ -35,9 +36,8 @@ const Doc = ({
   // 中抛出，交给外层 SourceFallback 按纯文本显示原文
   const [renderError, setRenderError] = useState<unknown>(null);
   const editorRef = useTiptap({
+    ...readerPage(isMarkdown),
     content: node?.content || '',
-    editable: false,
-    contentType: isMarkdown ? 'markdown' : 'html',
     immediatelyRender: false,
     baseUrl: baseUrl,
     onTocUpdate: (toc: TocList) => {
@@ -118,7 +118,7 @@ const Doc = ({
             />
           )}
           {!mobile && <DocAnchor headings={headings} />}
-          <DocFab />
+          <DocFab nodeType={node?.type} />
           {!mobile && <ScrollToTopFab />}
         </>
       )}

@@ -16,6 +16,8 @@ type Win = typeof window & {
   markdownCompat: (part?: number, parts?: number) => Promise<unknown>;
   markdownSamples: Record<string, string>;
   readTime: (markdown: string) => Promise<number>;
+  /** how many characters are read in all, the nested ones at each level again, and the result */
+  readWork: (markdown: string) => Promise<{ work: number; doc: string }>;
   /** how long (ms) editors opened now take for the same document */
   timeNow: () => Promise<number>;
 };
@@ -80,6 +82,8 @@ export const MD_SAMPLES: Record<string, string> = {
   'code-fence': '```js\nconst a = 1;\n```\n',
   'table-pipe':
     '| 命令 | 说明 |\n| - | - |\n| ps \\| grep x | 尾 |\n| `a \\| b` **c \\| d** [e \\| f](/x) | 尾 |\n',
+  'code-dollars': '写 `$HOME:$PATH`、**`$x$`**\n\n| `$x$` |\n|---|\n| a |\n',
+  'text-dollars': '价格 <b>$x$</b>，`$y$` 和 $z$\n',
   'code-tilde': '~~~js\nconst a = 1;\n~~~\n',
   'code-tilde-quoted': '> ~~~\n> a\n>\n> ```\n> ~~~\n\n后文\n',
   blockquote: '> 引用\n>\n> - 列表\n',
@@ -590,6 +594,9 @@ export const HTML_SAMPLES: Record<string, string> = {
     '<p><a href="/static-file/a.zip" download="a$$b.zip">a$$b.zip</a></p>',
   'code-with-fence': '<pre><code>```\nx\n```</code></pre><p>后文</p>',
   // only a line of its own with backticks ends a code block
+  'code-dollars':
+    '<p>写 <code>$HOME:$PATH</code>、<b><code>$x$</code></b></p><pre><code>$x$</code></pre>',
+  'text-dollars': '<p>a $x$ b</p><h2><b>$y$</b></h2>',
   'code-with-inline-fence':
     '<pre><code>a = "```"\n```js\n    ```\nb</code></pre><p>后文</p>',
   'code-with-long-fence':
@@ -642,7 +649,8 @@ const frame = () => new Promise(r => requestAnimationFrame(() => r(null)));
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 // let the editor settle before reading it: heading ids are added in the next
 // animation frame, images load (or fail) later and update the document
-const settle = async () => {
+// (and text in dollars becomes a formula 100 ms after the editor is there)
+const settle = async (content: string) => {
   await frame();
   await frame();
   const images = [...document.images].filter(img => !img.complete);
@@ -659,7 +667,7 @@ const settle = async () => {
     wait(2000),
   ]);
   await frame();
-  await wait(50);
+  await wait(content.includes('$') ? 200 : 50);
 };
 
 // the document as one line: type{attrs}(children), text as "text"[marks];
@@ -707,7 +715,7 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   const result: Record<string, unknown> = {};
   try {
     const first = await create(content, contentType);
-    await settle();
+    await settle(content);
     result.doc = sig(first.ref.editor!.getJSON() as Json);
     result.valid = valid(first.ref);
     result.shown = shown(first.ref);
@@ -715,7 +723,7 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
     result.markdown = markdown;
     first.unmount();
     const again = await create(markdown, 'markdown');
-    await settle();
+    await settle(markdown);
     result.reopened = sig(again.ref.editor!.getJSON() as Json);
     result.reopenedMarkdown = again.ref.getMarkdown();
     again.unmount();
@@ -748,7 +756,7 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
     let error: string | undefined;
     try {
       preview.ref.setContent(content, 'markdown');
-      await settle();
+      await settle('');
     } catch (e) {
       error = String((e as Error)?.message || e);
     }
@@ -773,6 +781,32 @@ const open = async (content: string, contentType: 'markdown' | 'html') => {
   const ms = performance.now() - from;
   unmount();
   return ms;
+};
+// the same on every computer, unlike the time
+(window as Win).readWork = async markdown => {
+  const { ref, unmount } = await create('', 'markdown');
+  const { markdown: reader } = ref.editor as unknown as {
+    markdown: {
+      parse: (markdown: string) => unknown;
+      instance: { Lexer: { prototype: Record<string, unknown> } };
+    };
+  };
+  const lexer = reader.instance.Lexer.prototype;
+  const { blockTokens, inlineTokens } = lexer;
+  let work = 0;
+  const counted = (read: unknown) =>
+    function (this: unknown, src: string, ...rest: unknown[]) {
+      work += src.length;
+      return (read as (...args: unknown[]) => unknown).call(this, src, ...rest);
+    };
+  try {
+    lexer.blockTokens = counted(blockTokens);
+    lexer.inlineTokens = counted(inlineTokens);
+    return { doc: JSON.stringify(reader.parse(markdown)), work };
+  } finally {
+    Object.assign(lexer, { blockTokens, inlineTokens });
+    unmount();
+  }
 };
 // the same document in five new editors, the shortest time
 (window as Win).timeNow = async () => {

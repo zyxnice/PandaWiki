@@ -15,11 +15,22 @@ import { useEffect, useMemo, useState } from 'react';
 
 interface DocDeleteProps {
   open: boolean;
+  loading?: boolean;
+  /** 打开时先选中的栏目和目录（提交人的选择），不存在时选第一个栏目的根路径 */
+  defaultNavId?: string;
+  defaultParentId?: string;
   onClose: () => void;
   onOk: (params: { nav_id: string; parent_id: string }) => void;
 }
 
-const DocModal = ({ open, onClose, onOk }: DocDeleteProps) => {
+const DocModal = ({
+  open,
+  loading,
+  defaultNavId,
+  defaultParentId,
+  onClose,
+  onOk,
+}: DocDeleteProps) => {
   const { kb_id } = useAppSelector(state => state.config);
   const [groups, setGroups] = useState<
     GithubComChaitinPandaWikiApiNodeV1NodeListGroupNavResp[]
@@ -43,7 +54,11 @@ const DocModal = ({ open, onClose, onOk }: DocDeleteProps) => {
       getApiV1NodeListGroupNav({ kb_id }).then(res => {
         const list = res || [];
         setGroups(list);
-        const firstNavId = list[0]?.nav_id || null;
+        const firstNavId =
+          list.find(nav => !!defaultNavId && nav.nav_id === defaultNavId)
+            ?.nav_id ||
+          list[0]?.nav_id ||
+          null;
         setSelectedNavId(firstNavId);
       });
     }
@@ -64,8 +79,13 @@ const DocModal = ({ open, onClose, onOk }: DocDeleteProps) => {
     } else {
       setTree([]);
     }
-    setFolderIds(['root']);
-  }, [currentNavFolders]);
+    setFolderIds(
+      defaultParentId &&
+        currentNavFolders.some(item => item.id === defaultParentId)
+        ? [defaultParentId]
+        : ['root'],
+    );
+  }, [currentNavFolders, defaultParentId]);
 
   return (
     <Modal
@@ -74,6 +94,7 @@ const DocModal = ({ open, onClose, onOk }: DocDeleteProps) => {
       open={open}
       onCancel={onClose}
       onOk={handleOk}
+      okButtonProps={{ loading }}
     >
       <Stack direction='row' gap={2} sx={{ minHeight: 320 }}>
         <Card sx={{ width: 220, minWidth: 220 }}>

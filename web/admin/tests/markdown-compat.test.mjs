@@ -166,6 +166,136 @@ test('Markdown: long lists are read in linear time', { skip }, async () => {
   assert.ok(tabs.times < 8, `tabs: ${JSON.stringify(tabs)} ms`);
 });
 
+// Blocks in blocks that are read, dropped and read again as something else, once
+// more at each level: 2 ** n times the work for n levels, seconds for 18 of
+// them. Counted in characters, so it does not depend on the computer. Each
+// level adds its own text and indentation to be read at every level around it,
+// hence up to about 16 times the work for twice the levels; it was 100 to 260.
+test(
+  'Markdown: nested blocks are not read again at each level',
+  { skip },
+  async () => {
+    const below = (text, indent) => text.replaceAll('\n', `\n${indent}`);
+    const code = '\n```\n:::\n```';
+    const shapes = {
+      // looks like a block, but a video without an address is text
+      taskItem: it => `- [ ] ${below(`:::youtube\n:::\n${it}`, '  ')}`,
+      'taskItem, with ::: below': it =>
+        `- [ ] ${below(`:::youtube\n${it}\n:::`, '  ')}`,
+      listItem: it => `1. ${below(`:::youtube\n${it}\n:::`, '   ')}`,
+      // a line without ">" may belong to the innermost quote
+      blockquote: it => `> ${below(it, '> ')}\nb`,
+      // the ":::" in the code is not the end
+      alert: it => `:::alert\n- a\n  ${below(it, '  ')}${code}\n:::`,
+    };
+    const nested = (shape, n) =>
+      Array.from({ length: n }).reduce(shape, '**z**');
+    const page = await bundlePage('markdown-compat.tsx');
+    for (const [name, shape] of Object.entries(shapes)) {
+      const [short, long] = await evaluateInChrome(
+        chrome,
+        [
+          page,
+          `(async () => {
+          const texts = ${JSON.stringify([nested(shape, 8), nested(shape, 16)])};
+          return [await readWork(texts[0]), await readWork(texts[1])];
+        })()`,
+        ],
+        options,
+      );
+      const times = long.work / short.work;
+      assert.ok(times < 32, `${name}: ${short.work}, ${long.work} characters`);
+      // and all of it is there, down to the formatting of the innermost text
+      const type = name.split(',')[0];
+      assert.ok(long.doc.split(`"type":"${type}"`).length > 16, name);
+      assert.equal(long.doc.split('"text":"z"').length, 2, name);
+      assert.equal(long.doc.split('"type":"bold"').length, 2, name);
+    }
+  },
+);
+
+// The second list or quote is first read as part of the ":::" lines above it,
+// which turn out to be text: what is then known about it must stay its own.
+test('Markdown: nested blocks keep their text', { skip }, async () => {
+  const texts = {
+    '* :::details\n  :::alert \n   $$\n>  1. - :::excalidraw\n\n   :::':
+      ':::excalidraw',
+    ':::detailsSummary\n:::alert\n  - [x]  :::youtube\n   **b**\n   </details>\n :::':
+      'b',
+  };
+  const docs = await evaluateInChrome(
+    chrome,
+    [
+      await bundlePage('markdown-compat.tsx'),
+      `(async () => {
+        const docs = [];
+        for (const text of ${JSON.stringify(Object.keys(texts))})
+          docs.push((await readWork(text)).doc);
+        return docs;
+      })()`,
+    ],
+    options,
+  );
+  Object.values(texts).forEach((text, i) =>
+    assert.equal(docs[i].split(`"text":"${text}"`).length, 2, docs[i]),
+  );
+});
+
+// The document did not open: marked does not know "1. " with nothing after the
+// space, which the editor reads as an item. As in CommonMark the line below
+// belongs to nothing in the quote.
+test(
+  'Markdown: an empty item at the end of a quote, a numbered line in $$',
+  { skip },
+  async () => {
+    const shapes = {
+      '>1. \n后': 'blockquote(orderedList(listItem)) paragraph(后)',
+      '> 10. \n后\n后 **b**':
+        'blockquote(orderedList(listItem)) paragraph(后\n后 b)',
+      '> a\n> 1. \n> 2. \n后\n> b':
+        'blockquote(paragraph(a) orderedList(listItem listItem)) paragraph(后) blockquote(paragraph(b))',
+      '> > 1. \n后':
+        'blockquote(blockquote(orderedList(listItem))) paragraph(后)',
+      '- > 1. \n后':
+        'bulletList(listItem(blockquote(orderedList(listItem)) paragraph(后)))',
+      '> 1. \n- 后':
+        'blockquote(orderedList(listItem)) bulletList(listItem(paragraph(后)))',
+      '> 1. \n\n后': 'blockquote(orderedList(listItem)) paragraph(后)',
+      // nor did a list whose first item starts a $$ block with a numbered
+      // line in it: it is text, as it is where the item starts with text
+      '1. $$\n   2. x\n   $$\n\n后':
+        'orderedList(listItem(paragraph($$) orderedList(listItem(paragraph(x) paragraph($$))))) paragraph(后)',
+      '1. \n - 甲\n    $$\n 1. 乙\n $$':
+        'orderedList(listItem(paragraph bulletList(listItem(paragraph(甲\n$$))) orderedList(listItem(paragraph(乙) paragraph($$)))))',
+      // read before as well
+      '> - [ ] \n后': 'blockquote(taskList(taskItem(paragraph)) paragraph(后))',
+      '> - \n后': 'blockquote(paragraph(- \n后))',
+      '> 1. a\n后': 'blockquote(orderedList(listItem(paragraph(a\n后))))',
+    };
+    const docs = await evaluateInChrome(
+      chrome,
+      [
+        await bundlePage('markdown-compat.tsx'),
+        `(async () => {
+        const docs = [];
+        for (const text of ${JSON.stringify(Object.keys(shapes))})
+          docs.push(JSON.parse((await readWork(text)).doc));
+        return docs;
+      })()`,
+      ],
+      options,
+    );
+    const shape = ({ type, text, content = [] }) => {
+      if (type === 'text') return text;
+      const inside = content.map(shape).join(type === 'paragraph' ? '' : ' ');
+      return type === 'doc' || !inside ? inside || type : `${type}(${inside})`;
+    };
+    Object.entries(shapes).forEach(([text, expected], i) =>
+      assert.equal(shape(docs[i]), expected, text),
+    );
+  },
+);
+
 // "Maximum call stack size exceeded" before, which fails the evaluation
 test('Markdown: a thousand lists or quotes in one line', { skip }, async () => {
   const deep = ['1. ', '- ', '> ', '1) ', '- > '].map(

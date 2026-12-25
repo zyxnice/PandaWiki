@@ -126,7 +126,7 @@ func newMCPServer(docs *usecase.MCPDocUsecase, logger *log.Logger, readOnly bool
 
 	s.AddTool(mcp.NewTool("list_drafts",
 		mcp.WithDescription("列出一篇文档的草稿记录（每次覆盖草稿前自动保存的旧草稿），从新到旧，不含正文，每页最多 50 条。每篇保留最近 50 份、30 天。"+
-			"editor、edited_at、content_source 是这份内容自己的编辑人、保存时间和来源（admin 后台编辑，mcp，restore 恢复，import 导入），为空表示没有记录；replaced_by、created_at、source 是后来替换它的那次操作的人、时间和方式。"+
+			"editor、edited_at、content_source 是这份内容自己的编辑人、保存时间和来源（admin 后台编辑，mcp，restore 恢复，import 导入，contribution 采纳读者的贡献），为空表示没有记录；replaced_by、created_at、source 是后来替换它的那次操作的人、时间和方式。"+
 			"draft_id 用于 restore_draft。"+toolScopeNote),
 		mcp.WithString("doc_id", mcp.Required(), mcp.Description("文档 id")),
 		mcp.WithNumber("limit", mcp.Description("每页条数，默认 20，最多 50"), mcp.Min(1), mcp.Max(50)),

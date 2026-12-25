@@ -65,7 +65,7 @@ type idempotencyLimits struct {
 	// web pages know (MAX_CHARS and MAX_READER_CHARS in writeGuard.ts).
 	// Protection keeps the body in memory until the request is done, and
 	// anyone may send one to the web app, whose protected routes take short
-	// texts only.
+	// texts only, except for a contributed document (OnceUpTo).
 	body, readerBody int64
 	// answers remembered per console account (and as many for all of its API
 	// tokens), for all readers of a knowledge base who have no account, and
@@ -102,7 +102,8 @@ type idempotencyRecord struct {
 	quota string
 	done  chan struct{}
 	// what was submitted, while under way: those who wait for the answer
-	// share it instead of keeping their own, up to limits.body each
+	// share it instead of keeping their own, up to limits.body each; nil
+	// where nobody needs it again (no Unchanged)
 	request []byte
 
 	status      int
@@ -140,6 +141,12 @@ type Unchanged func(c echo.Context, created string) (bool, error)
 // created something: created is what Unchanged finds it by, e.g. its id.
 func SetCreated(c echo.Context, created string) { c.Set(ctxKeyCreated, created) }
 
+// DoNotRemember is called by the handler of a protected route before a
+// refusal that is about this moment, not about what was submitted (too many
+// requests, a captcha that has expired): the next try is decided anew
+// instead of being refused from memory.
+func DoNotRemember(c echo.Context) { c.Set(CtxKeyUnexpectedError, true) }
+
 // IsRetry tells whether the caller says that c is another try of what was
 // submitted before: a button "try again" for just that one, with a key of its
 // own. An Unchanged of a route that knows it then only looks whether what was
@@ -161,13 +168,22 @@ func IsRetry(c echo.Context) bool { return c.Request().Header.Get(HeaderIdempote
 // (what it did first may be changed before it is done); nil for what the
 // caller cannot change afterwards.
 func (m *Idempotency) Once(unchanged Unchanged) echo.MiddlewareFunc {
+	return m.OnceUpTo(0, unchanged)
+}
+
+// OnceUpTo is Once for a route on which readers of the web app submit a whole
+// document: their requests are protected up to readerBody bytes, 0 for the
+// usual limit. The handler refuses longer ones: they are carried out
+// unprotected.
+func (m *Idempotency) OnceUpTo(readerBody int64, unchanged Unchanged) echo.MiddlewareFunc {
 	// a method value: the same function on every route, see the test above
-	return onceRoute{m, unchanged}.handle
+	return onceRoute{m, unchanged, readerBody}.handle
 }
 
 type onceRoute struct {
-	m         *Idempotency
-	unchanged Unchanged
+	m          *Idempotency
+	unchanged  Unchanged
+	readerBody int64 // see OnceUpTo
 }
 
 func (o onceRoute) handle(next echo.HandlerFunc) echo.HandlerFunc {
@@ -187,6 +203,9 @@ func (o onceRoute) handle(next echo.HandlerFunc) echo.HandlerFunc {
 		limit := m.limits.body
 		if domain.GetAuthInfoFromCtx(c.Request().Context()) == nil {
 			limit = m.limits.readerBody
+			if o.readerBody > 0 {
+				limit = o.readerBody
+			}
 		}
 		body, ok, err := idempotencyBody(c.Request(), limit)
 		if err != nil {
@@ -206,7 +225,10 @@ func (o onceRoute) handle(next echo.HandlerFunc) echo.HandlerFunc {
 			m.mu.Lock()
 			rec, again := m.records[id]
 			if !again {
-				rec = &idempotencyRecord{id: id, quota: quota, done: make(chan struct{}), request: body}
+				rec = &idempotencyRecord{id: id, quota: quota, done: make(chan struct{})}
+				if o.unchanged != nil {
+					rec.request = body
+				}
 				m.records[id] = rec
 			}
 			shared := rec.request
@@ -215,7 +237,9 @@ func (o onceRoute) handle(next echo.HandlerFunc) echo.HandlerFunc {
 				return m.run(c, rec, next)
 			}
 
-			if bytes.Equal(shared, body) { // not with another captcha
+			if o.unchanged == nil {
+				body = nil // not needed again: the answer is the first one's
+			} else if bytes.Equal(shared, body) { // not with another captcha
 				body = shared
 			}
 			r.Body = http.NoBody // see idempotencyRecord.request

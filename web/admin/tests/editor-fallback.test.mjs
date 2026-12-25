@@ -35,7 +35,7 @@ test(
       { path: '/doc/editor/1' },
     );
     for (const [id, text] of [
-      ['broken-md', '> 1. \nBROKEN_MD_TEXT'],
+      ['broken-md', '> '.repeat(10000) + '1\nBROKEN_MD_TEXT'],
       ['broken-html', '<p>FORCE_PARSE_FAIL BROKEN_HTML_TEXT</p>'],
     ]) {
       const { shown, saves, confirmClose, switched, error } = r[id];

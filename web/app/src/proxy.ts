@@ -240,5 +240,9 @@ export const config = {
     '/:basePath/node/:path*',
     '/node',
     '/:basePath/node',
+    '/editor',
+    '/:basePath/editor',
+    '/editor/:path*',
+    '/:basePath/editor/:path*',
   ],
 };

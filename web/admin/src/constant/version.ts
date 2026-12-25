@@ -304,6 +304,8 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
   'trafficAnalysis',
   // 我的 MCP 密钥（后端总开关 MCP_ENABLED 关闭时入口仍会隐藏）
   'mcpToken',
+  // 文档贡献：前台提交、后台审核（每个知识库的开关默认关闭）
+  'contribute',
   // 文档评论审核：开关、待审状态、通过和拒绝
   'commentAudit',
   // 文档反馈（读者对文档提的意见，不是 AI 回答的评价）
@@ -334,8 +336,8 @@ export const IMPLEMENTED_FEATURES: ReadonlyArray<
  * - authGroupSync：认证设置里的“企业微信部门”（部门同步为访客用户组）。
  * - fileAccess：安全设置里的“附件访问控制”。默认关闭，按知识库开启。
  * - aiDisclaimer：反馈设置里的“免责声明”。
- * - contribute：侧边栏的“贡献”和反馈设置里的“文档贡献”。还没有做完，不在清单里，
- *   所以不显示；加进清单就会出现。
+ * - contribute：侧边栏的“贡献”和反馈设置里的“文档贡献”。默认关闭，按知识库开启。
+ *   商业版从专业版起提供，但不在上面的版本功能表里，所以也放在这里。
  * - githubLogin：认证方式里的 GitHub（钉钉、飞书、OAuth、CAS、LDAP 登录没有
  *   实现，不在这里，也不显示）。
  *

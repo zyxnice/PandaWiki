@@ -201,6 +201,15 @@ for (const ex of examples) samples.add(ex);
 for (const p of payloads) {
   samples.add(p);
   for (const f of codeForms) samples.add(f(p));
+  // the first fence opens after the end of a formula or container on its
+  // line, so the payload stands between two blocks
+  for (const o of ['$$x$$', '$$\nx\n$$', ':::alert\na\n:::'])
+    samples.add(`${o}\`\`\`js\nfoo\n\`\`\`\n${p}\n\`\`\``);
+  // a formula begins on the line of the fence
+  samples.add(`a\n~~~$$\n${p}\n~~~`);
+  // a blank line right after the name of a tag does not end its block
+  for (const o of ['<div', '</div', '- <div', '> <div', 'a\n<iframe'])
+    samples.add(`${o}\n\n\`\`\`\n>\n${p}\n\`\`\``);
 }
 
 // 2. a construct opening before the code and closing inside it:

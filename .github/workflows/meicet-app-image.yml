@@ -20,6 +20,8 @@ on:
       - 'web/package.json'
       - 'web/pnpm-lock.yaml'
       - 'web/pnpm-workspace.yaml'
+      # the limits of contributions, the same as those of the server
+      - 'backend/usecase/testdata/contribute_limits.json'
       - '.github/workflows/meicet-app-image.yml'
     tags:
       - 'meicet-v*'
@@ -33,6 +35,8 @@ on:
       - 'web/package.json'
       - 'web/pnpm-lock.yaml'
       - 'web/pnpm-workspace.yaml'
+      # the limits of contributions, the same as those of the server
+      - 'backend/usecase/testdata/contribute_limits.json'
       - '.github/workflows/meicet-app-image.yml'
   workflow_dispatch:
 
@@ -67,13 +71,14 @@ jobs:
 
       - name: Lint changed app files
         working-directory: web/app
-        # src/provider, src/views/feedback and src/views/h5Chat have upstream
-        # eslint errors, and web/packages is outside this eslint config:
-        # prettier only.
+        # src/provider, src/views/feedback, src/views/h5Chat and
+        # src/views/editor (except Toolbar.tsx and additionsProblem.ts) have
+        # upstream eslint errors, and web/packages is outside this eslint
+        # config: prettier only.
         run: |
-          files="next.config.ts src/app/global-error.tsx src/app/layout.tsx src/components/footer/index.tsx src/components/sourceCodeLink/index.tsx src/utils/sourceCodeUrl.ts src/views/widget/index.tsx tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs src/utils/watermark.ts src/utils/copyProtection.ts src/hooks/useCopyProtection.ts src/components/copyProtection/index.tsx src/components/watermark/WaterMarkProvider.tsx tests/watermark.test.mjs tests/copy-protection.test.mjs src/utils/answerDisclaimer.ts tests/answer-disclaimer.test.mjs src/request/writeGuard.ts tests/write-guard.test.mjs src/components/sourceFallback/index.tsx tests/browser-page.mjs tests/source-fallback.test.mjs tests/pages/source-fallback.tsx tests/pages/source-fallback-stubs.tsx tests/markdown-contribution.test.mjs tests/pages/markdown-contribution.tsx tests/no-prefetch.test.mjs tests/qa-modal.test.mjs tests/pages/qa-modal.tsx src/utils/searchResults.ts src/components/QaModal/SearchDocContent.tsx src/views/widget/SearchDocContent.tsx tests/search-empty.test.mjs"
+          files="next.config.ts src/app/global-error.tsx src/app/layout.tsx src/components/footer/index.tsx src/components/sourceCodeLink/index.tsx src/utils/sourceCodeUrl.ts src/views/widget/index.tsx tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs src/utils/watermark.ts src/utils/copyProtection.ts src/hooks/useCopyProtection.ts src/components/copyProtection/index.tsx src/components/watermark/WaterMarkProvider.tsx tests/watermark.test.mjs tests/copy-protection.test.mjs src/utils/answerDisclaimer.ts tests/answer-disclaimer.test.mjs src/request/writeGuard.ts tests/write-guard.test.mjs src/components/sourceFallback/index.tsx tests/browser-page.mjs tests/source-fallback.test.mjs tests/pages/source-fallback.tsx tests/pages/source-fallback-stubs.tsx src/utils/contribute.ts src/request/contribute.ts tests/contribute.test.mjs src/views/editor/edit/Toolbar.tsx src/components/docFab/index.tsx tests/contribute-editor.test.mjs tests/pages/contribute-editor.tsx tests/pages/contribute-editor-stubs.ts src/views/editor/edit/additionsProblem.ts tests/contribute-check.test.mjs tests/contribute-check-samples.mjs tests/pages/contribute-check.tsx tests/markdown-contribution.test.mjs tests/pages/markdown-contribution.tsx tests/no-prefetch.test.mjs tests/qa-modal.test.mjs tests/pages/qa-modal.tsx src/utils/searchResults.ts src/components/QaModal/SearchDocContent.tsx src/views/widget/SearchDocContent.tsx tests/search-empty.test.mjs"
           pnpm exec eslint $files
-          pnpm exec prettier --check $files src/provider/index.tsx src/views/feedback/index.tsx src/views/h5Chat/index.tsx ../packages/ui/src/footer/index.tsx ../packages/ui/src/welcomeFooter/index.tsx ../packages/ui/src/enterAfterDialog/index.tsx
+          pnpm exec prettier --check $files src/provider/index.tsx src/views/feedback/index.tsx src/views/h5Chat/index.tsx src/views/editor/index.tsx src/views/editor/edit/index.tsx src/views/editor/edit/Wrap.tsx src/views/editor/edit/ConfirmModal.tsx ../packages/ui/src/footer/index.tsx ../packages/ui/src/welcomeFooter/index.tsx ../packages/ui/src/contributeCheck/index.tsx ../packages/ui/src/contributeCheck/limits.ts ../packages/ui/src/enterAfterDialog/index.tsx
 
       - name: Build app (next build, includes the TypeScript check)
         working-directory: web/app
@@ -83,7 +88,7 @@ jobs:
 
       - name: No external reporting in the build output, SOURCE_CODE_URL check
         working-directory: web/app
-        run: node --test tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs tests/watermark.test.mjs tests/copy-protection.test.mjs tests/safe-rendering.test.mjs tests/login-redirect.test.mjs tests/render-sinks.test.mjs tests/flow-chart-browser.test.mjs tests/doc-feedback.test.mjs tests/error-title.test.mjs tests/search-empty.test.mjs tests/answer-disclaimer.test.mjs tests/source-fallback.test.mjs tests/markdown-contribution.test.mjs tests/write-guard.test.mjs tests/no-prefetch.test.mjs tests/qa-modal.test.mjs ../admin/tests/write-requests.test.mjs
+        run: node --test tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs tests/watermark.test.mjs tests/copy-protection.test.mjs tests/safe-rendering.test.mjs tests/login-redirect.test.mjs tests/render-sinks.test.mjs tests/flow-chart-browser.test.mjs tests/doc-feedback.test.mjs tests/error-title.test.mjs tests/search-empty.test.mjs tests/answer-disclaimer.test.mjs tests/source-fallback.test.mjs tests/markdown-contribution.test.mjs tests/write-guard.test.mjs tests/no-prefetch.test.mjs tests/qa-modal.test.mjs ../admin/tests/write-requests.test.mjs tests/contribute.test.mjs tests/contribute-editor.test.mjs tests/contribute-check.test.mjs
 
       - name: Image name
         id: image

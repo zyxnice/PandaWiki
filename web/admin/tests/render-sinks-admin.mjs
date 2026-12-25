@@ -40,6 +40,8 @@ const NOTE = {
   NAV_LOGIN: '登录失效时跳到站内登录页，redirect 是编码后的当前地址。',
   LINKFIX:
     '文本处理：把文档里的链接补成完整地址，只改字符串；结果作为文档内容保存，显示时按文档内容检查。',
+  ENTITIES:
+    '还原实体：写进不在页面上的 textarea，里面只会是文字，不建立元素、不加载、不执行。',
   MAPSCRIPT:
     '加载地图数据脚本：只由 MapChart 调用，地址是站内固定路径（basename + 固定文件名）。',
 };
@@ -274,11 +276,6 @@ export const ADMIN_SINKS = [
     'pages/401/index.tsx',
     "<StyledImage src={NoPermissionImg} alt='no-permission' />",
     NOTE.STATIC_IMG,
-  ],
-  [
-    'pages/contribution/index.tsx',
-    '<img src={record?.avatar || Logo} width={16} />',
-    NOTE.IMG,
   ],
   ['pages/conversation/Detail.tsx', 'src={item.favicon}', NOTE.IMG],
   ['pages/conversation/Detail.tsx', 'href={item.url}', NOTE.AI_SOURCE],
@@ -644,6 +641,11 @@ export const ADMIN_SINKS = [
     'utils/authRedirect.ts',
     "window.location.href = window.__BASENAME__ + '/login';",
     NOTE.NAV_FIXED,
+  ],
+  [
+    'utils/contributeSource.ts',
+    'entities.innerHTML = text.replace(',
+    NOTE.ENTITIES,
   ],
   [
     'utils/draftBackup.ts',

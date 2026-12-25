@@ -42,11 +42,84 @@ index 154417d787dc71c65458d9b45903289828868e30..929eb8769a6571f787a402db22876c8f
    useEffect(function () {
      if (!editorRef.editor) return;
      editorRef.editor.commands.showStructuredDiff(oldHtml, newHtml);
+diff --git a/dist/EditorMarkdown/Toolbar.d.ts b/dist/EditorMarkdown/Toolbar.d.ts
+index cbe91ece2e928e1efd11a58724a334f31449708e..0c6632b3cd147d08c4fbd2746cee33804c105519 100644
+--- a/dist/EditorMarkdown/Toolbar.d.ts
++++ b/dist/EditorMarkdown/Toolbar.d.ts
+@@ -4,6 +4,8 @@ interface EditorMarkdownToolbarProps {
+     aceEditorRef: React.RefObject<AceEditor>;
+     isExpend?: boolean;
+     onFileUpload: (file: File, expectedType?: 'image' | 'video' | 'audio' | 'attachment') => void;
++    /** 不显示的按钮和菜单项，用它们的 id 或 key（PandaWiki 补丁） */
++    hiddenTools?: string[];
+ }
+-declare const EditorMarkdownToolbar: ({ aceEditorRef, isExpend, onFileUpload }: EditorMarkdownToolbarProps) => React.JSX.Element;
++declare const EditorMarkdownToolbar: ({ aceEditorRef, isExpend, onFileUpload, hiddenTools }: EditorMarkdownToolbarProps) => React.JSX.Element;
+ export default EditorMarkdownToolbar;
+diff --git a/dist/EditorMarkdown/Toolbar.js b/dist/EditorMarkdown/Toolbar.js
+index 871489ca960a694ffd12b6d96d1a5140ff49e50a..2124d5e613f5a1eeb64334816666031b91a7ef2b 100644
+--- a/dist/EditorMarkdown/Toolbar.js
++++ b/dist/EditorMarkdown/Toolbar.js
+@@ -14,7 +14,10 @@ import { insertBlockTool, insertHeadingTool, insertInlineTool } from "./util";
+ var EditorMarkdownToolbar = function EditorMarkdownToolbar(_ref) {
+   var aceEditorRef = _ref.aceEditorRef,
+     isExpend = _ref.isExpend,
+-    onFileUpload = _ref.onFileUpload;
++    onFileUpload = _ref.onFileUpload,
++    // PandaWiki 补丁：不能用的按钮和菜单项可以不显示
++    _ref$hiddenTools = _ref.hiddenTools,
++    hiddenTools = _ref$hiddenTools === void 0 ? [] : _ref$hiddenTools;
+   var imageInputRef = React.useRef(null);
+   var videoInputRef = React.useRef(null);
+   var audioInputRef = React.useRef(null);
+@@ -389,7 +392,9 @@ var EditorMarkdownToolbar = function EditorMarkdownToolbar(_ref) {
+         right: ']()'
+       });
+     }
+-  }]);
++  }]).filter(function (it) {
++    return !hiddenTools.includes(it.id);
++  });
+   return /*#__PURE__*/React.createElement(Stack, {
+     direction: 'row',
+     alignItems: 'center'
+@@ -765,7 +770,9 @@ var EditorMarkdownToolbar = function EditorMarkdownToolbar(_ref) {
+           wrap: true
+         });
+       }
+-    }]
++    }].filter(function (it) {
++      return !hiddenTools.includes(it.key);
++    })
+   }), /*#__PURE__*/React.createElement(Divider, {
+     sx: {
+       mx: 0.5,
+diff --git a/dist/EditorMarkdown/index.d.ts b/dist/EditorMarkdown/index.d.ts
+index 91deb0060bf77fdabb23cd79630a99beefb59c6c..74d3df98679a7bb7539935bb78163db50d78f798 100644
+--- a/dist/EditorMarkdown/index.d.ts
++++ b/dist/EditorMarkdown/index.d.ts
+@@ -21,6 +21,8 @@ interface EditorMarkdownProps {
+     defaultDisplayMode?: DisplayMode;
+     splitMode?: boolean;
+     showToolbar?: boolean;
++    /** 工具栏里不显示的按钮和菜单项，用它们的 id 或 key（PandaWiki 补丁） */
++    hiddenTools?: string[];
+     showLineNumbers?: boolean;
+     onAceChange?: (value: string) => void;
+     onTiptapChange?: (value: string) => void;
 diff --git a/dist/EditorMarkdown/index.js b/dist/EditorMarkdown/index.js
-index 664f38226860cacb7306b121f446d281899433a0..ec1264f28909b10fbd7d8f2988de55eb04a2c8e1 100644
+index 664f38226860cacb7306b121f446d281899433a0..f8fae80dbe987323c920c5c6b3429d2aa46753bd 100644
 --- a/dist/EditorMarkdown/index.js
 +++ b/dist/EditorMarkdown/index.js
-@@ -76,15 +76,55 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+@@ -45,6 +45,7 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+     defaultDisplayMode = _ref$defaultDisplayMo === void 0 ? 'edit' : _ref$defaultDisplayMo,
+     _ref$showToolbar = _ref.showToolbar,
+     showToolbar = _ref$showToolbar === void 0 ? true : _ref$showToolbar,
++    hiddenTools = _ref.hiddenTools,
+     _ref$showLineNumbers = _ref.showLineNumbers,
+     showLineNumbers = _ref$showLineNumbers === void 0 ? true : _ref$showLineNumbers;
+   var theme = useTheme();
+@@ -76,15 +77,55 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
    var EditorHeight = useMemo(function () {
      return isExpend ? 'calc(100vh - 45px)' : height;
    }, [isExpend, height]);
@@ -108,7 +181,7 @@ index 664f38226860cacb7306b121f446d281899433a0..ec1264f28909b10fbd7d8f2988de55eb
    var handleFileUpload = /*#__PURE__*/function () {
      var _ref2 = _asyncToGenerator( /*#__PURE__*/_regeneratorRuntime().mark(function _callee(file, expectedType) {
        var url, content;
-@@ -375,11 +415,15 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+@@ -375,11 +416,15 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
      var textarea = (_aceEditor$textInput = aceEditor.textInput) === null || _aceEditor$textInput === void 0 ? void 0 : _aceEditor$textInput.getElement();
      if (!textarea) return;
      var handleCompositionStart = function handleCompositionStart() {
@@ -124,7 +197,17 @@ index 664f38226860cacb7306b121f446d281899433a0..ec1264f28909b10fbd7d8f2988de55eb
        setTimeout(function () {
          return setIsComposing(false);
        }, 0);
-@@ -521,7 +565,7 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+@@ -430,7 +475,8 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
+   }, /*#__PURE__*/React.createElement(EditorMarkdownToolbar, {
+     isExpend: isExpend,
+     aceEditorRef: aceEditorRef,
+-    onFileUpload: handleFileUpload
++    onFileUpload: handleFileUpload,
++    hiddenTools: hiddenTools
+   }), /*#__PURE__*/React.createElement(Stack, {
+     direction: 'row',
+     alignItems: 'center',
+@@ -521,7 +567,7 @@ var EditorMarkdown = /*#__PURE__*/forwardRef(function (_ref, ref) {
      ref: aceEditorRef,
      mode: "markdown",
      theme: "github",
@@ -370,8 +453,54 @@ index fc27d548fc26f7465c9311926f411fb5b1ec7eb2..6f3ca1152f10a6d82c412894b1eb6a3f
        if (!ctx) {
          resolve('');
          return;
+diff --git a/dist/extension/component/Link/Insert.js b/dist/extension/component/Link/Insert.js
+index 09610727a8f4b82579f4663b957a90e541c452bc..0c8c69c006d47758d45f71a1c822839e4f6be0af 100644
+--- a/dist/extension/component/Link/Insert.js
++++ b/dist/extension/component/Link/Insert.js
+@@ -73,7 +73,7 @@ var InsertLink = function InsertLink(_ref) {
+     }
+   }, []);
+   return /*#__PURE__*/React.createElement(NodeViewWrapper, {
+-    className: "link-wrapper ".concat(attrs.class),
++    className: "link-wrapper",
+     as: 'span'
+   }, /*#__PURE__*/React.createElement(Box, {
+     id: "insert-link-box",
+diff --git a/dist/extension/component/Link/LinkContent.js b/dist/extension/component/Link/LinkContent.js
+index a920722191b2305b89cab8768a699ba362691c82..eb28d1aa21a1a4589a5b0c5b90156da42f228c8f 100644
+--- a/dist/extension/component/Link/LinkContent.js
++++ b/dist/extension/component/Link/LinkContent.js
+@@ -16,6 +16,10 @@ export var LinkContent = function LinkContent(_ref) {
+     favicon = attrs.href ? new URL(attrs.href).origin + '/favicon.ico' : '';
+   } catch (err) {}
+ 
++  // 打开的页面拿不到这个页面（PandaWiki 补丁）：rel、target 来自文档内容，写 rel="opener" 或具名窗口时
++  // 对方能把读者原来的标签页换成别的网址
++  var rel = "noopener ".concat(editable ? 'noreferrer' : attrs.rel || '').trim();
++
+   // 编辑模式和只读模式的样式差异
+   var blockStyles = editable ? {
+     display: 'flex',
+@@ -69,7 +73,7 @@ export var LinkContent = function LinkContent(_ref) {
+     component: "a",
+     href: attrs.href,
+     target: attrs.target,
+-    rel: editable ? attrs.target === '_blank' ? 'noopener noreferrer' : undefined : attrs.rel
++    rel: rel
+   }, !editable && {
+     'data-title': attrs.title,
+     'data-type': attrs.type
+@@ -117,7 +121,7 @@ export var LinkContent = function LinkContent(_ref) {
+     component: "a",
+     href: attrs.href,
+     target: attrs.target,
+-    rel: editable ? attrs.target === '_blank' ? 'noopener noreferrer' : undefined : attrs.rel
++    rel: rel
+   }, !editable && {
+     'data-title': attrs.title,
+     'data-type': attrs.type
 diff --git a/dist/extension/component/Link/index.js b/dist/extension/component/Link/index.js
-index 70a06316fc1294a11ff90472b939805479de1017..c768d3021766eca79056f8a0ec1b4ee7af99e9d2 100644
+index 70a06316fc1294a11ff90472b939805479de1017..d8a0fab43ef3d6fa973bf639a34d1f6382fe3cb6 100644
 --- a/dist/extension/component/Link/index.js
 +++ b/dist/extension/component/Link/index.js
 @@ -17,6 +17,7 @@ import { NodeViewWrapper } from "@tiptap/react";
@@ -391,6 +520,52 @@ index 70a06316fc1294a11ff90472b939805479de1017..c768d3021766eca79056f8a0ec1b4ee7
    var _useState = useState(attrs.title || ''),
      _useState2 = _slicedToArray(_useState, 2),
      title = _useState2[0],
+@@ -73,7 +74,6 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+             href: attrs.href,
+             type: newType,
+             target: attrs.target,
+-            class: attrs.class,
+             rel: attrs.rel
+           }
+         }).run();
+@@ -182,7 +182,6 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+                 href: attrs.href,
+                 type: 'block',
+                 target: attrs.target,
+-                class: attrs.class,
+                 rel: attrs.rel
+               }
+             }).run();
+@@ -206,7 +205,6 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+             href: href,
+             type: type,
+             target: target,
+-            class: attrs.class,
+             rel: attrs.rel
+           }
+         }).run();
+@@ -258,7 +256,11 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+     };
+   }(), [attrs.href]);
+   if (!attrs.href && !editor.isEditable) {
+-    return null;
++    // ftp、file 这类不给点的地址，文字照常显示（PandaWiki 补丁）
++    return node.attrs.href ? /*#__PURE__*/React.createElement(NodeViewWrapper, {
++      as: 'span',
++      className: "link-wrapper"
++    }, node.attrs.title || node.attrs.href) : null;
+   }
+   if (!editor.isEditable) {
+     return /*#__PURE__*/React.createElement(NodeViewWrapper, {
+@@ -278,7 +280,7 @@ var LinkViewWrapper = function LinkViewWrapper(_ref) {
+     });
+   }
+   return /*#__PURE__*/React.createElement(NodeViewWrapper, _extends({
+-    className: "link-wrapper ".concat(attrs.class, " ").concat(attrs.type === 'block' ? 'block-link-wrapper' : '', " ").concat(selected ? 'ProseMirror-selectednode' : ''),
++    className: "link-wrapper ".concat(attrs.type === 'block' ? 'block-link-wrapper' : '', " ").concat(selected ? 'ProseMirror-selectednode' : ''),
+     as: attrs.type === 'block' ? 'div' : 'span'
+   }, attrs.type === 'block' ? {
+     'data-drag-handle': true
 diff --git a/dist/extension/component/TableExtendButton/index.js b/dist/extension/component/TableExtendButton/index.js
 index a1284392c102b49a7f06bd52c3835b390e89ca58..0f6245abd6f069f82a7e629189fa3b8cbccc808f 100644
 --- a/dist/extension/component/TableExtendButton/index.js
@@ -884,7 +1059,7 @@ index 0a2f06131c1efcb6da3175fdd4f32b5d0aabc82b..45dc7f0117492bf29f2e611d5c9e087c
        var _this$parent;
        return _objectSpread(_objectSpread({}, (_this$parent = this.parent) === null || _this$parent === void 0 ? void 0 : _this$parent.call(this)), {}, {
 diff --git a/dist/extension/node/Link/helpers/clickHandler.js b/dist/extension/node/Link/helpers/clickHandler.js
-index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf9a5b198c 100644
+index 0c97304bef909bcedfa6916b68192d700704cc93..af3bd0284fb6a7596abde908f69ced27bdee3f1b 100644
 --- a/dist/extension/node/Link/helpers/clickHandler.js
 +++ b/dist/extension/node/Link/helpers/clickHandler.js
 @@ -1,5 +1,6 @@
@@ -894,17 +1069,20 @@ index 0c97304bef909bcedfa6916b68192d700704cc93..8f2ff7c07a7edc5660337ba04c93cebf
  export function clickHandler(options) {
    return new Plugin({
      key: new PluginKey('handleClickLink'),
-@@ -35,7 +36,7 @@ export function clickHandler(options) {
+@@ -35,8 +36,9 @@ export function clickHandler(options) {
          if (options.enableClickSelection) {
            options.editor.commands.selectNodeForward();
          }
 -        if (link && href) {
+-          window.open(href, target);
 +        if (link && href && isSafeLinkUrl(href)) {
-           window.open(href, target);
++          // 打开的页面拿不到编辑页（PandaWiki 补丁）
++          window.open(href, target, 'noopener');
            return true;
          }
+         return false;
 diff --git a/dist/extension/node/Link/index.js b/dist/extension/node/Link/index.js
-index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c655e8673fb 100644
+index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..1a395d7070f6aa2a5a63a915895364aabbc0a931 100644
 --- a/dist/extension/node/Link/index.js
 +++ b/dist/extension/node/Link/index.js
 @@ -14,6 +14,7 @@ import { autolink } from "./helpers/autolink";
@@ -915,7 +1093,34 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
  
  // export const pasteRegex =
  //   /https?:\/\/(?:www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z]{2,}\b(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)(?:[-a-zA-Z0-9@:%._+~#=?!&/]*)/gi
-@@ -318,6 +319,8 @@ export var InlineLinkExtension = Node.create({
+@@ -121,17 +122,7 @@ export var InlineLinkExtension = Node.create({
+           };
+         }
+       },
+-      class: {
+-        default: this.options.HTMLAttributes.class,
+-        parseHTML: function parseHTML(element) {
+-          return element.getAttribute('class');
+-        },
+-        renderHTML: function renderHTML(attributes) {
+-          return {
+-            class: attributes.class
+-          };
+-        }
+-      },
++      // 不认 class（PandaWiki 补丁）：和本页的样式重名时，链接会盖住页面
+       title: {
+         default: this.options.HTMLAttributes.title,
+         parseHTML: function parseHTML(element) {
+@@ -211,7 +202,6 @@ export var InlineLinkExtension = Node.create({
+         return {
+           href: href,
+           target: element.getAttribute('target') || _this.options.HTMLAttributes.target,
+-          class: element.getAttribute('class') || _this.options.HTMLAttributes.class,
+           rel: element.getAttribute('rel'),
+           title: element.textContent || element.getAttribute('title'),
+           type: element.getAttribute('type') || 'icon',
+@@ -318,6 +308,8 @@ export var InlineLinkExtension = Node.create({
                var href = link.getAttribute('href');
                if (href && downloadAttr !== null) {
                  event.preventDefault();
@@ -924,7 +1129,7 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
                  var downloadLink = document.createElement('a');
                  downloadLink.href = href;
                  downloadLink.download = downloadAttr === '' ? href.split('/').pop() || 'download' : downloadAttr;
-@@ -381,7 +384,7 @@ export var InlineLinkExtension = Node.create({
+@@ -381,7 +373,7 @@ export var InlineLinkExtension = Node.create({
    },
    markdownTokenName: 'link',
    parseMarkdown: function parseMarkdown(token, helpers) {
@@ -933,7 +1138,7 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
      return helpers.createNode('inlineLink', {
        href: token.href || '',
        title: text,
-@@ -389,11 +392,11 @@ export var InlineLinkExtension = Node.create({
+@@ -389,11 +381,11 @@ export var InlineLinkExtension = Node.create({
        target: '_blank'
      }, text ? [helpers.createTextNode(text)] : []);
    },
@@ -947,7 +1152,7 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
    },
    addNodeView: function addNodeView() {
      return ReactNodeViewRenderer(LinkViewWrapper);
-@@ -420,12 +423,19 @@ export var BlockLinkExtension = Node.create({
+@@ -420,12 +412,19 @@ export var BlockLinkExtension = Node.create({
        href: {
          default: null,
          parseHTML: function parseHTML(element) {
@@ -968,7 +1173,36 @@ index 87b0cec53325df11ea79bc70953f8a1a018ffcc8..636ef15134143598612eb8e010890c65
            return {
              href: attributes.href
            };
-@@ -538,6 +548,11 @@ export var BlockLinkExtension = Node.create({
+@@ -445,20 +444,6 @@ export var BlockLinkExtension = Node.create({
+           };
+         }
+       },
+-      class: {
+-        default: this.options.HTMLAttributes.class,
+-        parseHTML: function parseHTML(element) {
+-          return element.getAttribute('class');
+-        },
+-        renderHTML: function renderHTML(attributes) {
+-          if (!attributes.class) {
+-            return {};
+-          }
+-          return {
+-            class: attributes.class
+-          };
+-        }
+-      },
+       title: {
+         default: null,
+         parseHTML: function parseHTML(element) {
+@@ -529,7 +514,6 @@ export var BlockLinkExtension = Node.create({
+         return {
+           href: dom.getAttribute('href') || '',
+           target: dom.getAttribute('target') || _this7.options.HTMLAttributes.target,
+-          class: dom.getAttribute('class') || _this7.options.HTMLAttributes.class,
+           title: dom.textContent || dom.getAttribute('title') || '',
+           rel: dom.getAttribute('rel') || '',
+           type: dom.getAttribute('type') || 'block',
+@@ -538,6 +522,11 @@ export var BlockLinkExtension = Node.create({
        }
      }];
    },
@@ -1037,60 +1271,110 @@ index 1b2294e55560d189a878bc57142fb39a52b0dded..b5413718ee82a691b4f6804e2fb28ed4
        var _this = this;
        return function (_ref2) {
 diff --git a/dist/extension/node/TableOfContents/index.js b/dist/extension/node/TableOfContents/index.js
-index 5fe870faad4ef02227c42cdeba11a93a45a4ca61..b0b4244ae62ecba60a330faba3000a71e66aa568 100644
+index 5fe870faad4ef02227c42cdeba11a93a45a4ca61..147fe9f5ace3e6596765f7a321cb1dbf24c170b0 100644
 --- a/dist/extension/node/TableOfContents/index.js
 +++ b/dist/extension/node/TableOfContents/index.js
-@@ -275,7 +275,6 @@ export var TableOfContentsExtension = Extension.create({
+@@ -147,6 +147,41 @@ var setTocData = function setTocData(options) {
+     onUpdate(anchors, isInitialCreation);
+   }
+ };
++/**
++ * PandaWiki 补丁：由 onCreate 里的代码单独成函数，投稿检查也用它，得到和页面打开后一样的内容。
++ * 按当前内容给还没有 id 的标题生成 id。某个标题所在的块不合结构时跳过这个标题，不让未捕获的
++ * 错误打断后面的目录更新
++ */
++export function assignHeadingIds(editor, options) {
++  var anchorTypes = (options === null || options === void 0 ? void 0 : options.anchorTypes) || ['heading'];
++  var getId = (options === null || options === void 0 ? void 0 : options.getId) || function () {
++    return uuidv4();
++  };
++  var existingIds = new Set();
++  var tr = editor.state.tr;
++  editor.state.doc.descendants(function (node, pos) {
++    var nodeId = node.attrs.id;
++    if (!anchorTypes.includes(node.type.name) || node.textContent.length === 0) {
++      return;
++    }
++    if (nodeId === null || nodeId === undefined || existingIds.has(nodeId)) {
++      try {
++        tr.setNodeMarkup(pos, undefined, _objectSpread(_objectSpread({}, node.attrs), {}, {
++          id: getId(node.textContent)
++        }));
++      } catch (e) {
++        console.warn('[TableOfContents] heading id skipped', e);
++      }
++    }
++    existingIds.add(nodeId);
++  });
++  // 文档不合结构时，提交时别的插件（如末尾补空段落）也可能抛错：同样不打断目录初始化
++  try {
++    editor.view.dispatch(tr);
++  } catch (e) {
++    console.warn('[TableOfContents] heading ids not applied', e);
++  }
++}
+ export var TableOfContentsExtension = Extension.create({
+   name: 'tableOfContents',
+   addStorage: function addStorage() {
+@@ -275,35 +310,15 @@ export var TableOfContentsExtension = Extension.create({
    },
    onCreate: function onCreate() {
      var _this3 = this;
 -    var tr = this.editor.state.tr;
-     var existingIds = [];
+-    var existingIds = [];
      if (this.options.scrollParent && typeof this.options.scrollParent !== 'function') {
        console.warn("[Tiptap Table of Contents Deprecation Notice]: The 'scrollParent' option must now be provided as a callback function that returns the 'scrollParent' element. The ability to pass this option directly will be deprecated in future releases.");
-@@ -283,6 +282,10 @@ export var TableOfContentsExtension = Extension.create({
+     }
  
      // 异步处理初始 ID 分配，避免与初始输入竞争
      requestAnimationFrame(function () {
-+      // PandaWiki 补丁：编辑器可能已销毁，内容也可能已被替换；按当前内容生成事务。某个标题所在的
-+      // 块不合结构时跳过这个标题，不让未捕获的错误打断后面的目录更新
-+      if (_this3.editor.isDestroyed) return;
-+      var tr = _this3.editor.state.tr;
-       _this3.editor.state.doc.descendants(function (node, pos) {
-         var _this3$options$anchor;
-         var nodeId = node.attrs.id;
-@@ -297,13 +300,22 @@ export var TableOfContentsExtension = Extension.create({
-           } else {
-             id = uuidv4();
-           }
+-      _this3.editor.state.doc.descendants(function (node, pos) {
+-        var _this3$options$anchor;
+-        var nodeId = node.attrs.id;
+-        var isValidType = (_this3$options$anchor = _this3.options.anchorTypes) === null || _this3$options$anchor === void 0 ? void 0 : _this3$options$anchor.includes(node.type.name);
+-        if (!isValidType || node.textContent.length === 0) {
+-          return;
+-        }
+-        if (nodeId === null || nodeId === undefined || existingIds.includes(nodeId)) {
+-          var id = '';
+-          if (_this3.options.getId) {
+-            id = _this3.options.getId(node.textContent);
+-          } else {
+-            id = uuidv4();
+-          }
 -          tr.setNodeMarkup(pos, undefined, _objectSpread(_objectSpread({}, node.attrs), {}, {
 -            id: id
 -          }));
-+          try {
-+            tr.setNodeMarkup(pos, undefined, _objectSpread(_objectSpread({}, node.attrs), {}, {
-+              id: id
-+            }));
-+          } catch (e) {
-+            console.warn('[TableOfContents] heading id skipped', e);
-+          }
-         }
-         existingIds.push(nodeId);
-       });
+-        }
+-        existingIds.push(nodeId);
+-      });
 -      _this3.editor.view.dispatch(tr);
-+      // 文档不合结构时，提交时别的插件（如末尾补空段落）也可能抛错：同样不打断目录初始化
-+      try {
-+        _this3.editor.view.dispatch(tr);
-+      } catch (e) {
-+        console.warn('[TableOfContents] heading ids not applied', e);
-+      }
++      // PandaWiki 补丁：编辑器可能已销毁，内容也可能已被替换
++      if (_this3.editor.isDestroyed) return;
++      assignHeadingIds(_this3.editor, _this3.options);
  
        // 延迟初始化 TOC 数据
        setTimeout(function () {
 diff --git a/dist/extension/node/TableOfContents/plugin.js b/dist/extension/node/TableOfContents/plugin.js
-index 98d94b92b6f7ec248507bf1c0fd48c4a9df0fcd7..8ab2a3f89ce6a5edae825ceee48ba84aff5c62f4 100644
+index 98d94b92b6f7ec248507bf1c0fd48c4a9df0fcd7..27a77b1fe1aab39328ac9ca6be72a70ee026a32e 100644
 --- a/dist/extension/node/TableOfContents/plugin.js
 +++ b/dist/extension/node/TableOfContents/plugin.js
-@@ -44,10 +44,15 @@ export var TableOfContentsPlugin = function TableOfContentsPlugin(_ref) {
+@@ -31,25 +31,30 @@ export var TableOfContentsPlugin = function TableOfContentsPlugin(_ref) {
+       if (transactions.some(function (transaction) {
+         return transaction.docChanged;
+       }) && !oldState.doc.eq(newState.doc)) {
+-        var existingIds = [];
++        var existingIds = new Set();
+         newState.doc.descendants(function (node, pos) {
+           var nodeId = node.attrs.id;
+           if (!anchorTypes.includes(node.type.name) || node.textContent.length === 0) {
+             return;
+           }
+-          if (nodeId === null || nodeId === undefined || existingIds.includes(nodeId)) {
++          if (nodeId === null || nodeId === undefined || existingIds.has(nodeId)) {
+             var id = '';
+             if (getId) {
+               id = getId(node.textContent);
              } else {
                id = uuidv4();
              }
@@ -1108,8 +1392,11 @@ index 98d94b92b6f7ec248507bf1c0fd48c4a9df0fcd7..8ab2a3f89ce6a5edae825ceee48ba84a
 +              console.warn('[TableOfContents] heading id skipped', e);
 +            }
            }
-           existingIds.push(nodeId);
+-          existingIds.push(nodeId);
++          existingIds.add(nodeId);
          });
+       }
+       return modified ? tr : null;
 diff --git a/dist/extension/node/Video.js b/dist/extension/node/Video.js
 index 9fbbf35bc3c507207f518a650325d1fcb2cce477..51d27aedbee6595e8f3d952385d2ee535f5e4c34 100644
 --- a/dist/extension/node/Video.js
@@ -1156,6 +1443,34 @@ index da629e239ec649a97f6b3e38668457759d7dd278..9f8806a072d7299d0922f9c375840618
      onError: onError,
      baseUrl: baseUrl,
      onUpload: handleUpload,
+diff --git a/dist/util/autoChange.d.ts b/dist/util/autoChange.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca634adad4d1a7198ac13622e0f901f80bc6ad49
+--- /dev/null
++++ b/dist/util/autoChange.d.ts
+@@ -0,0 +1,9 @@
++import type { Editor } from '@tiptap/core';
++export { migrateMathStrings } from '@tiptap/extension-mathematics';
++export { DOMSerializer } from '@tiptap/pm/model';
++export { EditorState } from '@tiptap/pm/state';
++export { Transform } from '@tiptap/pm/transform';
++export declare function assignHeadingIds(editor: Editor, options?: {
++    anchorTypes?: string[];
++    getId?: (textContent: string) => string;
++}): void;
+diff --git a/dist/util/autoChange.js b/dist/util/autoChange.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..13e12dc1a0fe74cc10ef92f02fe9bbcb4498a372
+--- /dev/null
++++ b/dist/util/autoChange.js
+@@ -0,0 +1,7 @@
++// PandaWiki 补丁：编辑器创建后会自动改写正文的两个函数（页面分别在下一帧和 100 毫秒后执行），
++// 以及投稿检查不创建视图而得到同样内容所需的类
++export { migrateMathStrings } from '@tiptap/extension-mathematics';
++export { DOMSerializer } from '@tiptap/pm/model';
++export { EditorState } from '@tiptap/pm/state';
++export { Transform } from '@tiptap/pm/transform';
++export { assignHeadingIds } from "../extension/node/TableOfContents";
 diff --git a/dist/util/safeUrl.d.ts b/dist/util/safeUrl.d.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..15220c736b02ac7871ae50bfe2c00c39e6d52bdc

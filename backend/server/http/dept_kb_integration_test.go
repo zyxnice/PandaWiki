@@ -1081,6 +1081,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewAuthGroupSyncHandler(e, base, env.logger, env.auth, nil)
 	v1.NewDocFeedbackHandler(e, base, env.logger, env.auth, nil)
 	v1.NewQASettingHandler(e, base, env.logger, env.auth, nil)
+	v1.NewContributeHandler(e, base, env.logger, env.auth, nil)
 	v1.NewAPITokenHandler(e, base, env.logger, env.auth, nil)
 
 	kbBody := `{"kb_id":"` + A + `"}`
@@ -1181,6 +1182,9 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"POST", "/api/pro/v1/block", kbBody, needFull},
 		{"GET", "/api/pro/v1/prompt" + q, "", needFull},
 		{"PUT", "/api/pro/v1/prompt", kbBody, needFull},
+		{"GET", "/api/pro/v1/contribute/list" + q, "", needDoc},
+		{"GET", "/api/pro/v1/contribute/detail" + q + "&id=x", "", needDoc},
+		{"POST", "/api/pro/v1/contribute/audit", kbBody, needDoc},
 		{"GET", "/api/v1/user", "", needLogin},
 		{"GET", "/api/v1/user/list", "", needAdmin},
 		{"POST", "/api/v1/user/create", "{}", needAdmin},

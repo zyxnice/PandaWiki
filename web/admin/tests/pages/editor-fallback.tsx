@@ -27,8 +27,8 @@ const win = window as Win;
 docs['broken-md'] = {
   id: 'broken-md',
   name: 'MD 文档',
-  // a list in a quote the Markdown reader cannot read
-  content: '> 1. \nBROKEN_MD_TEXT',
+  // quotes nested too deep for the Markdown reader
+  content: '> '.repeat(10000) + '1\nBROKEN_MD_TEXT',
   meta: { content_type: 'md' },
 };
 docs['broken-html'] = {
@@ -76,6 +76,12 @@ const Switcher = () => {
 };
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/** waits for something to happen, much longer than it takes even on a slow computer */
+async function until(done: () => boolean) {
+  const end = performance.now() + 30_000;
+  while (!done() && performance.now() < end) await sleep(50);
+}
 
 const saves = () =>
   requests
@@ -173,6 +179,14 @@ async function open(id: string) {
       </ThemeProvider>
     </Provider>,
   );
+  // the text to compare with is taken 300 ms after the editor is there: what is
+  // inserted before, not typed, would count as part of it
+  await until(
+    () =>
+      !!state.error ||
+      !!el.querySelector('.ProseMirror, pre') ||
+      !!document.querySelector('[role="dialog"]'),
+  );
   await sleep(1500);
   return { el, state, close: () => (root.unmount(), el.remove()) };
 }
@@ -213,10 +227,12 @@ async function open(id: string) {
           bubbles: true,
         }),
       );
-      await sleep(500);
+      await until(() => saves().length > before);
+      await sleep(500); // no second one
       steps.key = saves().slice(before);
       ed.commands.insertContent(' EDIT_HIDDEN');
       setHidden(true);
+      await until(() => saves().length > before + 1);
       await sleep(500);
       setHidden(false);
       steps.hidden = saves().slice(before);
@@ -226,6 +242,7 @@ async function open(id: string) {
       steps.confirmClose = unload.defaultPrevented;
       steps.closeSaves = saves().slice(before);
       win.switchTo!('other');
+      await until(() => saves().length > before + 2);
       await sleep(1500);
       steps.switched = saves().slice(before);
       out.good = { shown, steps, after: view(el), error: state.error };

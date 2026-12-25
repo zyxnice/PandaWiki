@@ -46,9 +46,10 @@ window.addEventListener('unhandledrejection', e =>
 // markers of anything in a document that would run: none may
 (window as unknown as { marker: number }).marker = 0;
 
-// a document whose Markdown the editor cannot read (the lazy continuation of
-// a list in a quote), with an image that must stay text
-const BROKEN_MD = '> 1. \nSECRET_TEXT <img src=x onerror="window.marker=1">';
+// a document whose Markdown the editor cannot read (quotes nested too deep),
+// with an image that must stay text
+const BROKEN_MD =
+  '> '.repeat(10000) + '1\nSECRET_TEXT <img src=x onerror="window.marker=1">';
 const BROKEN_HTML = `<p>${FAIL_MARK} SECRET_TEXT</p><img src=x onerror="window.marker=2">`;
 
 // an emoji in the text after a block in a list item, and an image paragraph

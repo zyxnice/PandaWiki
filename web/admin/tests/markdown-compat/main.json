@@ -126,6 +126,48 @@
    "reopenedMarkdown": "\n| 命令  | 说明     |\n| --- | ------ |\n| ps  | grep x |\n| `a  | b` **c |\n\n\n",
    "uncaught": []
   },
+  "code-dollars": {
+   "doc": "doc(paragraph{\"indent\":0}(\"写 \" inlineMath{\"indent\":0,\"latex\":\"HOME:\"} \"PATH\"[code] \"、\" inlineMath{\"indent\":0,\"latex\":\"x\"}) table{\"indent\":0}(tableRow(tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(inlineMath{\"indent\":0,\"latex\":\"x\"}))) tableRow(tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"a\")))) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "写 HOME:PATH、x\n\n\nx\n\n\n\n\n\na\n\n\n",
+    "tags": {
+     "img": 2,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 1,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "写 $HOME:$`PATH`、$x$\n\n\n| $x$ |\n| --- |\n| a   |\n\n\n",
+   "reopened": "doc(paragraph{\"indent\":0}(\"写 \" inlineMath{\"indent\":0,\"latex\":\"HOME:\"} \"PATH\"[code] \"、\" inlineMath{\"indent\":0,\"latex\":\"x\"}) table{\"indent\":0}(tableRow(tableHeader{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(inlineMath{\"indent\":0,\"latex\":\"x\"}))) tableRow(tableCell{\"colspan\":1,\"rowspan\":1}(paragraph{\"indent\":0}(\"a\")))) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "写 $HOME:$`PATH`、$x$\n\n\n| $x$ |\n| --- |\n| a   |\n\n\n",
+   "uncaught": []
+  },
+  "text-dollars": {
+   "doc": "doc(paragraph{\"indent\":0}(\"价格 \" inlineMath{\"indent\":0,\"latex\":\"x\"} \"，\" inlineMath{\"indent\":0,\"latex\":\"y\"} \" 和 \" inlineMath{\"indent\":0,\"latex\":\"z\"}))",
+   "valid": true,
+   "shown": {
+    "text": "价格 x，y 和 z\n",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "价格 $x$，$y$ 和 $z$",
+   "reopened": "doc(paragraph{\"indent\":0}(\"价格 \" inlineMath{\"indent\":0,\"latex\":\"x\"} \"，\" inlineMath{\"indent\":0,\"latex\":\"y\"} \" 和 \" inlineMath{\"indent\":0,\"latex\":\"z\"}))",
+   "reopenedMarkdown": "价格 $x$，$y$ 和 $z$",
+   "uncaught": []
+  },
   "code-tilde": {
    "doc": "doc(paragraph{\"indent\":0})",
    "valid": true,
@@ -5774,6 +5816,48 @@
    "reopenedMarkdown": "```\n\n```\n\nx\n\n```\n\n```\n\n后文",
    "uncaught": []
   },
+  "code-dollars": {
+   "doc": "doc(paragraph{\"indent\":0}(\"写 \" inlineMath{\"indent\":0,\"latex\":\"HOME:\"} \"PATH\"[code] \"、\" inlineMath{\"indent\":0,\"latex\":\"x\"}) codeBlock{\"indent\":0}(\"$x$\") paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "写 HOME:PATH、x\n\n\n代码块\nAuto\n​\n复制\n$x$\n\n\n",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 1,
+     "a": 0
+    }
+   },
+   "markdown": "写 $HOME:$`PATH`、$x$\n\n```\n$x$\n```\n\n",
+   "reopened": "doc(paragraph{\"indent\":0}(\"写 \" inlineMath{\"indent\":0,\"latex\":\"HOME:\"} \"PATH\"[code] \"、\" inlineMath{\"indent\":0,\"latex\":\"x\"}) codeBlock{\"indent\":0}(\"$x$\") paragraph{\"indent\":0})",
+   "reopenedMarkdown": "写 $HOME:$`PATH`、$x$\n\n```\n$x$\n```\n\n",
+   "uncaught": []
+  },
+  "text-dollars": {
+   "doc": "doc(paragraph{\"indent\":0}(\"a \" inlineMath{\"indent\":0,\"latex\":\"x\"} \" b\") heading{\"id\":\"ID\",\"indent\":0,\"level\":2}(inlineMath{\"indent\":0,\"latex\":\"y\"}) paragraph{\"indent\":0})",
+   "valid": true,
+   "shown": {
+    "text": "a x b\n\ny\n\n\n\n",
+    "tags": {
+     "img": 1,
+     "video": 0,
+     "audio": 0,
+     "iframe": 0,
+     "li": 0,
+     "table": 0,
+     "pre": 0,
+     "a": 0
+    }
+   },
+   "markdown": "a $x$ b\n\n## $y$\n\n",
+   "reopened": "doc(paragraph{\"indent\":0}(\"a \" inlineMath{\"indent\":0,\"latex\":\"x\"} \" b\") heading{\"indent\":0,\"level\":2}(inlineMath{\"indent\":0,\"latex\":\"y\"}) paragraph{\"indent\":0})",
+   "reopenedMarkdown": "a $x$ b\n\n## $y$\n\n",
+   "uncaught": []
+  },
   "code-with-inline-fence": {
    "doc": "doc(codeBlock{\"indent\":0}(\"a = \\\"```\\\"\\n```js\\n    ```\\nb\") paragraph{\"indent\":0}(\"后文\"))",
    "valid": true,
@@ -6054,6 +6138,14 @@
   "table-pipe": {
    "uncaught": [],
    "text": "命令\n\n\t\n\n说明\n\n\n\n\nps | grep x\n\n\t\n\n尾\n\n\n\n\na | b c | d \ne | f\n\n\n\n\t\n\n尾\n\n\n"
+  },
+  "code-dollars": {
+   "uncaught": [],
+   "text": "写 $HOME:$PATH、$x$\n\n$x$\n\n\n\n\na\n\n\n"
+  },
+  "text-dollars": {
+   "uncaught": [],
+   "text": "价格 $x$，$y$ 和 z\n"
   },
   "code-tilde": {
    "uncaught": [],

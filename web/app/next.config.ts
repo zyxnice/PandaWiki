@@ -72,6 +72,11 @@ const nextConfig: NextConfig = {
         ],
       );
     }
+    // 知识库地址带路径时，页面按 /wiki/cap@0.0.6/... 加载验证码文件
+    rewritesPath.push({
+      source: '/:basePath/cap@0.0.6/:path*',
+      destination: '/cap@0.0.6/:path*',
+    });
     return rewritesPath;
   },
 };

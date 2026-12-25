@@ -335,7 +335,7 @@ export const TIPTAP_SINKS = [
   ],
   [
     'extension/node/Link/helpers/clickHandler.js',
-    'window.open(href, target);',
+    "window.open(href, target, 'noopener');",
     NOTE.DL_CHECK,
   ],
   [

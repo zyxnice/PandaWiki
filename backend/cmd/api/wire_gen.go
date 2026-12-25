@@ -155,6 +155,9 @@ func createApp() (*App, error) {
 	mcpTokenHandler := v1.NewMCPTokenHandler(echo, baseHandler, logger, authMiddleware, mcpTokenUsecase)
 	authGroupUsecase := usecase.NewAuthGroupUsecase(authRepo, nodeUsecase, logger)
 	authGroupHandler := v1.NewAuthGroupHandler(echo, baseHandler, logger, authMiddleware, authGroupUsecase)
+	contributeRepo := pg2.NewContributeRepo(db, nodeRepository, logger)
+	contributeUsecase := usecase.NewContributeUsecase(contributeRepo, nodeRepository, nodeUsecase, shareAccessUsecase, logger)
+	contributeHandler := v1.NewContributeHandler(echo, baseHandler, logger, authMiddleware, contributeUsecase)
 	qaSettingUsecase := usecase.NewQASettingUsecase(knowledgeBaseRepository, blockWordRepo, promptRepo, logger)
 	qaSettingHandler := v1.NewQASettingHandler(echo, baseHandler, logger, authMiddleware, qaSettingUsecase)
 	wecomDeptSyncRepo := pg2.NewWecomDeptSyncRepo(db, logger)
@@ -186,6 +189,7 @@ func createApp() (*App, error) {
 		WecomLoginHandler:    wecomLoginHandler,
 		MCPTokenHandler:      mcpTokenHandler,
 		AuthGroupHandler:     authGroupHandler,
+		ContributeHandler:    contributeHandler,
 		QASettingHandler:     qaSettingHandler,
 		AuthGroupSyncHandler: authGroupSyncHandler,
 		MCPHandler:           mcpHandler,
@@ -212,6 +216,7 @@ func createApp() (*App, error) {
 	openapiV1Handler := share.NewOpenapiV1Handler(echo, baseHandler, logger, authUsecase, appUsecase)
 	shareCommonHandler := share.NewShareCommonHandler(echo, baseHandler, logger, fileUsecase, appUsecase, fileAccessUsecase)
 	shareWecomAuthHandler := share.NewShareWecomAuthHandler(echo, baseHandler, logger, wecomAuthUsecase, configConfig)
+	shareContributeHandler := share.NewShareContributeHandler(echo, baseHandler, logger, contributeUsecase, appUsecase, cacheCache)
 	shareDocFeedbackHandler := share.NewShareDocFeedbackHandler(echo, baseHandler, logger, documentFeedbackUsecase, appUsecase, cacheCache)
 	shareHandler := &share.ShareHandler{
 		ShareNodeHandler:         shareNodeHandler,
@@ -228,6 +233,7 @@ func createApp() (*App, error) {
 		OpenapiV1Handler:         openapiV1Handler,
 		ShareCommonHandler:       shareCommonHandler,
 		ShareWecomAuthHandler:    shareWecomAuthHandler,
+		ShareContributeHandler:   shareContributeHandler,
 		ShareDocFeedbackHandler:  shareDocFeedbackHandler,
 	}
 	mcpRepository := pg2.NewMCPRepository(db, logger)

@@ -29,6 +29,7 @@ import {
   IconZiti,
 } from '@panda-wiki/icons';
 import IconPageview1 from '@panda-wiki/icons/IconPageview1';
+import { editPage } from '@panda-wiki/ui/contributeCheck';
 import dayjs from 'dayjs';
 import { debounce } from 'lodash-es';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -256,12 +257,10 @@ const Wrap = ({
   };
 
   const editorRef = useTiptap({
-    editable: !isMarkdown,
-    contentType: isMarkdown ? 'markdown' : 'html',
+    ...editPage(isMarkdown),
     immediatelyRender: true,
     content: defaultDetail.content,
     baseUrl: window.__BASENAME__ || '',
-    exclude: ['invisibleCharacters', 'youtube', 'mention'],
     onCreate: ({ editor: tiptapEditor }) => {
       const characterCount = (
         tiptapEditor.storage as any

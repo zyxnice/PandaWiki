@@ -4,7 +4,7 @@
 // the editor's own diff (EditorDiff).
 import { Editor, EditorDiff, useTiptap } from '@ctzhian/tiptap';
 import { Box } from '@mui/material';
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import ReactDiffViewer from 'react-diff-viewer';
 import SourceFallback from '@/components/SourceFallback';
 import { diffUnavailableReason, isMarkdown } from '@/utils/versionDiff';
@@ -21,6 +21,25 @@ const noticeSx = {
 
 // shown when a version cannot be displayed: its text follows
 const UNREADABLE_NOTICE = '这个版本含有无法按格式显示的内容，下面显示原文';
+
+/** SourceFallback with the notice of a version, for contribution previews. */
+export const FallbackToSource = ({
+  source,
+  onFailed,
+  children,
+}: {
+  source: string;
+  onFailed?: () => void;
+  children: ReactNode;
+}) => (
+  <SourceFallback
+    source={source}
+    notice={UNREADABLE_NOTICE}
+    onFailed={onFailed}
+  >
+    {children}
+  </SourceFallback>
+);
 
 /** One version, read-only. */
 const VersionContent = ({

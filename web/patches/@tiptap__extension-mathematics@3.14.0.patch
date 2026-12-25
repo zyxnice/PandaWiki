@@ -1,0 +1,30 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index a9edd3702673bb77a1cd50bb568c5c8a370dafe3..3700e6a6f8e9b4b199792b0d0ee7fe2e7dd65bb7 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -398,6 +398,10 @@ function createMathMigrateTransaction(editor, tr, regex = mathMigrationRegex) {
+     if (!node.isText || !node.text || !node.text.includes("$")) {
+       return;
+     }
++    // PandaWiki 补丁：行内代码按原样显示，里面的 $…$ 不是公式
++    if (node.marks.some((mark) => mark.type.spec.code)) {
++      return;
++    }
+     const { text } = node;
+     const match = node.text.match(regex);
+     if (!match) {
+diff --git a/dist/index.js b/dist/index.js
+index bec385e5ee709e2895e8d4e0dd62ab48cdb336e4..e6ea6fec46a9e0d07d6cc247c4367d2f05b538fb 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -356,6 +356,10 @@ function createMathMigrateTransaction(editor, tr, regex = mathMigrationRegex) {
+     if (!node.isText || !node.text || !node.text.includes("$")) {
+       return;
+     }
++    // PandaWiki 补丁：行内代码按原样显示，里面的 $…$ 不是公式
++    if (node.marks.some((mark) => mark.type.spec.code)) {
++      return;
++    }
+     const { text } = node;
+     const match = node.text.match(regex);
+     if (!match) {

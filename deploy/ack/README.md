@@ -96,6 +96,7 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - 执行记录在 `pw_schema_migrations` 表里。MySQL 的 DDL 不能回滚，中途失败的迁移下次启动时从头重跑，已经生效的语句会跳过。DDL 等元数据锁最多 30 秒，不会长时间排队。
    - 迁移完成后会按迁移文件逐项核对实际表结构：每一列的类型、长度、是否可空、`utf8mb4_bin` 排序规则、生成列表达式，以及主键、唯一键、普通索引和外键。手工建过或改过的表、半途补的表，只要有一处不一致就拒绝启动，并列出差异。
    - `000002` 只新建 `conversation_message_sources`（每条新回答用到了哪些文档，包括从送进模型的历史回答继承来的，以及当时是否给过模型标题和链接，用于按当前权限复核历史回答），不改旧表、不补录旧数据。回退时先换回旧镜像（旧镜像不读这张表），需要时再手工执行 `backend/store/pg/migration_mysql_down/000002_create_conversation_message_sources.sql`（删表并删掉 `pw_schema_migrations` 里版本 2 的记录）。
+   - `000007` 只新建 `contribute_reviews`（读者投稿的审核信息：目标目录、依据的发布版本、拒绝理由、待审名额），不改旧表；投稿正文存在原有的 `contributes` 表。它比 `000009`～`000011` 晚加进来，已经执行到 `000011` 的库升级时会补跑（按编号逐个记录，不是只看最大的编号）。旧镜像不读这张表，回退不需要处理；需要时再手工执行 `backend/store/pg/migration_mysql_down/000007_create_contribute_reviews.sql`，注意删表后待审投稿的目标目录、依据版本和以往的拒绝理由就没有了。
    - `000009` 只新建 `api_token_uses`（API Token 最近一次使用的时间和来源地址），不改旧表。回退到旧镜像不需要先处理这张表；新建的 API Token 在旧镜像上一律返回 401。**回退前先在后台关闭问答机器人 API**：旧镜像仍认现有密钥，没有新加的限制，后台也关不掉（两点都见 [docs/api-keys.md](../../docs/api-keys.md)）。需要时再手工执行 `backend/store/pg/migration_mysql_down/000009_create_api_token_uses.sql`。
    - `000011` 只新建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`），不改旧表，旧镜像不读这些表。表里只存对象路径的哈希，不存链接。
 6. **对实例的影响**：
@@ -332,8 +333,8 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 
 ## 9. 已知限制和注意事项
 
-1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有其中的 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权、贡献审核等）。下面这些同前缀的接口由本仓库自己实现，可以正常使用：企业微信登录（`/share/pro/v1/auth/wecom|info|logout` 和回调，见第 12 节）、评论审核（`/api/pro/v1/comment_moderate`）、文档反馈（`/share/pro/v1/document/feedback`、`/api/pro/v1/document/list|feedback`）、发布历史（`/api/pro/v1/node/release/*`）、访客用户组和部门同步（`/api/pro/v1/auth/group/*`）、敏感词和自定义提示词（`/api/pro/v1/block`、`/api/pro/v1/prompt`）、API Token（`/api/pro/v1/token/*`）；以 `backend/handler` 里注册的路由为准。官方前端调用没有实现的接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
-   - **后台不再有「专业版可用」「商业版可用」这类标记**：本仓库有完整代码的功能直接能用，包括 AI 问答免责声明（前台、网页挂件、企业微信机器人各有自己的）、企业微信机器人的问答返回类型、提示词、评价开关、微信客服机器人的转人工关键词、GitHub 登录、问答机器人 API、API Token、附件访问控制；没有实现或还没做完的（钉钉、飞书、OAuth、CAS、LDAP 登录，文档投稿等）不显示入口，以前存下的配置保留在数据库里。开关和理由见 `backend/domain/license.go` 的 `baseEditionLimitationDefault` 和 `web/admin/src/constant/version.ts` 的 `IMPLEMENTED_FEATURES`。
+1. **社区版 vs 官方镜像**：官方 api/consumer 镜像是用闭源的 `backend/pro` 子模块（PandaWikiPro）构建的。我们构建的是开源版，没有其中的 `/api/pro/v1/*`、`/share/pro/v1/*` 接口（授权等）。下面这些同前缀的接口由本仓库自己实现，可以正常使用：企业微信登录（`/share/pro/v1/auth/wecom|info|logout` 和回调，见第 12 节）、评论审核（`/api/pro/v1/comment_moderate`）、文档反馈（`/share/pro/v1/document/feedback`、`/api/pro/v1/document/list|feedback`）、文档贡献（`/share/pro/v1/contribute/submit`、`/api/pro/v1/contribute/list|detail|audit`，默认关闭）、发布历史（`/api/pro/v1/node/release/*`）、访客用户组和部门同步（`/api/pro/v1/auth/group/*`）、敏感词和自定义提示词（`/api/pro/v1/block`、`/api/pro/v1/prompt`）、API Token（`/api/pro/v1/token/*`）；以 `backend/handler` 里注册的路由为准。官方前端调用没有实现的接口会拿到 404，对应功能用不了或者报错。上线前请在后台把常用页面点一遍，确认能接受。
+   - **后台不再有「专业版可用」「商业版可用」这类标记**：本仓库有完整代码的功能直接能用，包括 AI 问答免责声明（前台、网页挂件、企业微信机器人各有自己的）、企业微信机器人的问答返回类型、提示词、评价开关、微信客服机器人的转人工关键词、GitHub 登录、问答机器人 API、API Token、附件访问控制、文档贡献；没有实现的（钉钉、飞书、OAuth、CAS、LDAP 登录等）不显示入口，以前存下的配置保留在数据库里。开关和理由见 `backend/domain/license.go` 的 `baseEditionLimitationDefault` 和 `web/admin/src/constant/version.ts` 的 `IMPLEMENTED_FEATURES`。
    - **上游署名始终保留**：「本网站由 PandaWiki 提供技术支持」和页脚的 PandaWiki 信息没有设置入口，也不能通过接口隐藏或替换。
    - **GitHub 登录**：任何 GitHub 用户都能登录，要限制就用访客用户组和文档权限。GitHub OAuth App 的回调地址填 `<知识库访问地址>/share/v1/openapi/github/callback`；api 要能访问 `github.com` 和 `api.github.com`（可以在后台填代理）。知识库要有固定的域名：监听方式里的域名只填了 `*`、也没填网址绝对路径前缀时，登录会被拒绝。知识库改成别的登录方式后，留着的 GitHub 配置不再放行任何人。
 2. **api 只能单副本**：api 只会把配置推给自己 Pod 里的 Caddy；后台登录和前台分享页的验证码题目存在进程内存里，多副本时大约一半的验证会失败。所以 `panda-wiki-api` 保持 1 副本（Recreate 策略），更新时后台和前台都会有短暂中断（admin nginx 也在这个 Pod 里）。
@@ -376,8 +377,8 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - 对查到的每个知识库二选一：把「文档评论」设为「禁用」（新旧版本都不再返回评论，评论保留）；或者删除这些评论（不能恢复）。处理完再换镜像。
    - 再次升级后，评论仍按原来的状态显示或隐藏，可以重新启用「文档评论」。如果回退期间「文档评论」「评论审核」都还开着，这期间的新评论在旧版本里直接显示，再次升级后变回待审核。
    - 文档反馈不受影响：旧版本不读 `document_feedbacks` 表，数据保留；这两个功能都没有新的数据库迁移。
-5. **`DB_DRIVER=postgres` 的环境换回旧镜像前，要先改迁移版本号**（本清单用 MySQL，不需要这一步，直接换镜像）：PostgreSQL 的迁移工具遇到旧镜像里没有的版本会拒绝启动，日志是 `migrate db failed: no migration found for version 50`。
-   - 先停掉新版本的 api 和 consumer（它们一启动又会升上去），再执行 `UPDATE schema_migrations SET version = 48;`，然后启动旧版本。填旧版本 `backend/store/pg/migration/` 里最大的编号：没有附件访问控制和问答机器人 API 改动、但有部门同步的版本是 48，更早的按实际填（例如 44）。
+5. **`DB_DRIVER=postgres` 的环境换回旧镜像前，要先改迁移版本号**（本清单用 MySQL，不需要这一步，直接换镜像）：PostgreSQL 的迁移工具遇到旧镜像里没有的版本会拒绝启动，日志是 `migrate db failed: no migration found for version 52`。
+   - 先停掉新版本的 api 和 consumer（它们一启动又会升上去），再执行 `UPDATE schema_migrations SET version = 50;`，然后启动旧版本。填旧版本 `backend/store/pg/migration/` 里最大的编号：只是没有文档贡献的版本是 50；没有附件访问控制和问答机器人 API 改动、但有部门同步的版本是 48，更早的按实际填（例如 44）。
    - 只改版本号，不删表：44 之后的迁移只新建表，旧版本不读。再次升级时迁移会重跑一遍，已经建好的表和数据保留。
 6. **附件访问控制**（升级后默认关闭，行为不变）：
    - 需要 `S3_EXTERNAL=true`（附件由 api 转发，本目录的默认配置），并且 `UPSTREAM_STATIC_FILE` 和 `UPSTREAM_API` 相同。
@@ -395,12 +396,23 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - 路由：Caddy 的 `/static-file/*` 转发时多带站点所属的知识库（`X-KB-ID`，覆盖客户端自带的），api 启动时自动下发。这条路径由 Caddy 直接转给 api，不带第 6 节的标记，也不需要：附件权限只看站点和登录，访客地址按第 6 节表里「直接转给 api 的路径」得到。后台 nginx 的 `/static-file/` 清掉 `X-KB-ID`（`nginx-configmap.yaml`；`api.yaml` 的 `panda-wiki/nginx-conf-rev` 已改成 3，`kubectl apply -k` 会带着重建 Pod）。`/share/v1/chat/completions` 和 `/api/pro/v1/token/*` 走原有的转发规则，域名、端口、ALB 都不用改。自己另外维护 nginx 的，要照样加上 `/static-file/` 的 `proxy_set_header X-KB-ID "";`。
    - 数据库：启动时自动执行，只新建表，不改旧表。两种数据库的编号和顺序不一样：
      - MySQL（本清单）：`000009` 建 `api_token_uses`（API Token 最近使用记录），`000011` 建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`）。升级后可以用只读账号核对：`SELECT version, applied_at FROM pw_schema_migrations WHERE version IN (9, 11) LIMIT 100;`，应该有两行。
-     - `DB_DRIVER=postgres`：`000049` 建附件访问控制的 4 张表，`000050` 建 `api_token_uses`。升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 50 和 false。
+     - `DB_DRIVER=postgres`：`000049` 建附件访问控制的 4 张表，`000050` 建 `api_token_uses`。升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 50 和 false（带文档贡献的版本是 52，见第 8 条）。
      - 从更早的镜像升级时，中间缺的迁移会一起补上，不用逐个版本升。
    - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k deploy/ack`；app（前台）没有因为这几项功能改动，可以不换；同一批里文档解析和导出的修复、企业微信机器人回答页的免责声明也改了前台，要让前台一起生效，就把 app 换成同一个提交构建的镜像（第 9 节第 3 条）。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度（登记完就不再显示）。以前的版本发布失败过的知识库，再发布一次（第 9 节第 4 条）。
    - 默认关闭时：附件照常凭链接打开，响应头不变，api 每 2 秒最多查一次各知识库的模式，不按附件查库；这次查询超过 0.1 秒没有结果，就按上次的结果放行，所以数据库卡住或连接池占满时附件也照常打开；保存、发布文档和上传文件时，在原来的事务里顺带登记附件归属；consumer 在后台分批登记历史内容，见第 6 条。
    - 已经在用的问答机器人 API（以前就启用的知识库）：密钥不变，继续可用，但开始执行每个知识库每分钟 60 次、同时 5 个等限制，出错时返回对应的状态码而不再一律是 400，答案里不再有思考内容。旧的 API Token 继续可用，但不能再用来管理成员、用户组和 Token。见 [docs/api-keys.md](../../docs/api-keys.md)。
    - 回退：先在后台关闭问答机器人 API（见第 4 节第 5 条 `000009` 的说明），并按第 4 条处理未通过的评论（回退到没有评论审核的版本时），再把 api、consumer、admin 一起换回旧镜像，`nginx-configmap.yaml` 也换回旧版本（不换也能用）。表不用删。`DB_DRIVER=postgres` 时先做第 5 条。附件访问控制按第 6 条。
+
+8. **文档贡献**（登录的读者在前台提交新文档或修改建议，后台审核；每个知识库默认关闭）：
+   - 配置：没有新增的环境变量、ConfigMap 和 Secret 项。升级后侧边栏出现「贡献」，「设置 → 反馈设置 → 文档贡献」可以按知识库打开；不打开时，前台没有入口，提交接口一律拒绝。
+   - 必须先登录：知识库要先在「访问控制」里开启登录（企业微信、GitHub 或访问密码）。没有开启登录的，开关打开也不能投稿，前台不显示入口，直接打开投稿页会说明原因；以前打开过开关、后来关掉登录的也一样。接口对没有登录的请求返回 401，对没有开启登录的知识库返回 403，不写任何数据。用访问密码登录的分不出是谁，审核页显示「匿名用户」，次数按 IP 算。以前已经收到的匿名投稿照常查看、拒绝和采纳。
+   - 内容上限：太长的内容会让页面卡住，不能提交，也不能采纳，提示会写明是哪一项、在第几段或表格的第几行、怎么改。整篇最多 14 万字并且不超过 240 KB（包括标签和 Markdown 符号）；一段最多 2000 字，表格的一格、代码块和流程图里的一行也是，段落里链接的文字、图片说明、公式等显示出来的都算在这一段里；单独成块的链接、附件名、公式、音频和代码块的标题等，每个最多 2000 字；Markdown 里链接和图片的地址不算在一段里，每个最多 2000 字，源代码一行最多 2 万字，代码块除外；阿拉伯文、俄文这类靠空格分词的文字，连续 100 个字母要有空格；表格最多 100 列；段落、列表项和单元格合计最多 4000 个；标题、链接、代码块和提示块合计最多 1500 个，没写完的 Markdown 链接也算；图片、公式、附件、分栏和它的每一列、单独成块的链接等合计最多 300 个；流程图和公式的源代码合计最多 1 万字；鼠标移上去有提示的文字合计最多 500 小段，中间夹着粗体等格式时，一处会算成好几小段；最多嵌套 100 层。修改已有文档时，原文本来就超过的，总数可以再多出上限的 5%；原文里太长的段落可以保留，一共只能改上限的 5%（100 字），不能换成别的，代码行和正文分开比。只管投稿，后台保存和 MCP 写入不受影响。
+   - 采纳前必须看一次「渲染预览」：没看过时「采纳」不能点，旁边会说明。预览按读者页的方式打开，并量从开始到公式、流程图、代码颜色和提示全部画完用了多久，图片、音视频的联网加载不算；超过 5 秒、出错或没有画完都不能采纳，请拒绝，并请提交人拆分或简化。原文本来就要这么久的，修改投稿也不能采纳，由维护人在后台直接改。量的时候页面切到后台，回来会重新量；投稿或草稿有变化、重新打开审核窗口，都要重新看一次。预览时页面卡死，可以关掉标签页重新打开，不看预览也能拒绝。预览和读者页的差别：内嵌页面只显示地址，链接不显示网站图标，流程图旁边多显示源代码，折叠的内容全部展开。
+   - 很长的代码只有一部分有颜色：所有显示文档的页面都一样，不同语言的规则相同。一篇文档识别语言和上色一共最多用约 1.2 秒，代码合计最多 30 万字，有颜色的小段合计最多 10 万个，超过后剩下的代码块照常显示，只是不上色，否则页面会卡住几十秒。一般的文档用不完：没有写语言、每段 1000 字的代码大约 80 段以内都有颜色，写了语言的多得多；电脑慢时会少一些。给代码写上语言最省时间。一层套一层的代码，超过 50 层的部分沿用第 50 层的颜色。没有写语言的长代码按开头 1000 字识别语言。编辑时只重新处理改过的那一块；这一块上色要 0.2 秒以上时，编辑期间沿用原来的颜色，重新打开时重新上色。另外，代码里阿拉伯文、蒙古文这类连写的长行很多时，超过的代码块不自动换行，左右滚动看；从右往左的文字和其他文字来回交替超过 1 万次的代码块，全部按从左到右显示。
+   - 数据库：只新建表 `contribute_reviews`，不改旧表。MySQL 是 `000007`（见第 4 节第 5 条），升级后可以用只读账号核对：`SELECT version, applied_at FROM pw_schema_migrations WHERE version = 7 LIMIT 100;`，应该有一行，时间是这次升级。`DB_DRIVER=postgres` 是 `000052`，升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 52 和 false。
+   - 升级：api、consumer、admin、app 用同一个提交构建的镜像一起换，前台的编辑页也改了。先换 api，再换 admin 和 app。
+   - 采纳投稿只写草稿，和别的草稿一样登记附件、保留被替换的草稿，发布仍由有权限的人在后台点「发布」。审核人不为投稿里的链接担保：其他知识库的文件不会因为采纳而在本知识库能打开，系统管理员采纳也一样。
+   - 回退：换旧镜像就行，表和投稿都保留，但旧镜像的后台不显示「贡献」和这个开关，前台只要开着就仍有编辑入口，提交时才报错（接口返回 404）。所以换镜像前先把「文档贡献」关掉；待审的投稿重新升级后继续审核。已经采纳的草稿和草稿记录是普通数据，旧镜像照常使用，只是草稿记录的来源显示为 `contribution`。`DB_DRIVER=postgres` 时先做第 5 条。
 
 ## 12. 企业微信单点登录（可选）
 

@@ -1,0 +1,700 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 9924615f750bbbcaff486aa3f01ceabdae704aef..c1b8464e6958745bd859feedb9554b4e8b2a7233 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -43,20 +43,270 @@ var import_core = require("@tiptap/core");
+ var import_state = require("@tiptap/pm/state");
+ var import_view = require("@tiptap/pm/view");
+ var import_core2 = __toESM(require("highlight.js/lib/core"), 1);
+-function parseNodes(nodes, className = []) {
+-  return nodes.flatMap((node) => {
+-    const classes = [...className, ...node.properties ? node.properties.className : []];
+-    if (node.children) {
+-      return parseNodes(node.children, classes);
++// PandaWiki patch: each class once, however many levels have it, and at most MAX_LEVELS levels: what
++// is deeper has the color of that level. Otherwise a line of comments in comments, or of strings in
++// code in strings, has megabytes of classes
++var MAX_LEVELS = 50;
++function parseNodes(nodes) {
++  const out = [];
++  // what is left to go through, the next one last
++  const left = [];
++  const add = (children, classes, level) => {
++    for (let i = children.length - 1; i >= 0; i--) left.push({ node: children[i], classes, level });
++  };
++  add(nodes, [], 0);
++  while (left.length) {
++    const { node, classes, level } = left.pop();
++    const own = level < MAX_LEVELS && node.properties ? node.properties.className : [];
++    const added = own.filter((name, i) => !classes.includes(name) && own.indexOf(name) === i);
++    const all = added.length ? [...classes, ...added] : classes;
++    const last = out[out.length - 1];
++    if (node.children) add(node.children, all, level + 1);
++    else if (last && last.classes === all) last.text += node.value;
++    else out.push({ text: node.value, classes: all });
++  }
++  return out;
++}
++function getHighlightNodes(result) {
++  return result.value || result.children || [];
++}
++// PandaWiki patch: what the browser takes seconds to lay out is shown without colors and in a
++// simpler way. A line with many letters that join or combine is shaped again for each line it is
++// wrapped to: with too many long ones in a document, the block is not wrapped, but scrolls. And
++// where the text turns from right-to-left to left-to-right and back very often, all of it is shown
++// from left to right
++var MAX_JOINED = 1e7;
++var MAX_TURNS = 1e4;
++var RIGHT_TO_LEFT = "\\u0590-\\u08ff\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufb1d-\\ufdff\\ufe70-\\ufefc\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}";
++var JOINED = new RegExp(`[${RIGHT_TO_LEFT}\\u1800-\\u18af\\p{M}]`, "gu");
++var MONGOLIAN = /[\u1800-\u18af]/g;
++var TURNS = new RegExp(`[${RIGHT_TO_LEFT}]+`, "gu");
++var NO_DIRECTION = new RegExp(`[^\\p{L}\\p{N}${RIGHT_TO_LEFT}]+`, "gu");
++var countOf = (text, signs) => (text.match(signs) || []).length;
++function simplerStyles() {
++  let joined = 0;
++  return (text) => {
++    if (text.search(JOINED) === -1) {
++      return "";
+     }
+-    return {
+-      text: node.value,
+-      classes
++    const own = text.split("\n").reduce((sum, line) => sum + (countOf(line, JOINED) + 3 * countOf(line, MONGOLIAN)) * line.length, 0);
++    const isWide = joined + own > MAX_JOINED;
++    joined += isWide ? 0 : own;
++    const turns = countOf(text.replace(NO_DIRECTION, ""), TURNS);
++    return [
++      isWide && "display: block; overflow-x: auto; white-space: pre",
++      turns > MAX_TURNS && "direction: ltr; unicode-bidi: bidi-override"
++    ].filter(Boolean).join("; ");
++  };
++}
++// PandaWiki patch: how much time goes into the colors of a document, both to find out the language
++// of code that has none and to highlight it. What is left when it is used up is shown without
++// colors. How long some code takes cannot be told from its length: a line may take a second. So it
++// is measured, after every language tried and after every part of about a thousand characters, and
++// whenever the languages of code inside of other code are tried: <script> in <script> takes three
++// times as long for every two more levels. The
++// colors of all of it at once are a little better (of JSX, or of a language in another): the parts
++// get larger as long as none of them can take more than what is left, with the time growing with
++// the cube of the length
++var MAX_TIME = 1200;
++var MAX_CHARS = 3e5;
++var DETECTED = 1e3;
++var PART = 1e3;
++// code that takes longer keeps its colors while it is edited, instead of being highlighted again
++var MAX_EDIT_TIME = 200;
++var PARTS = "pandawiki-parts";
++// up to an empty line, the end of a line, or if it is a long one where a word ends
++var partOf = (size) => new RegExp(`[^]{${size / 2},${size - 1}}\\n(?=\\n)|[^]{0,${size - 1}}\\n|[^]{0,${size - 1}}[\\s,;(){}]|[^]{0,${size - 2}}[^\\ud800-\\udbff]|[^]`);
++var helpers = /* @__PURE__ */ new WeakMap();
++function helperOf(lowlight) {
++  // every editor gets a copy of the options, of one lowlight
++  const key = lowlight.highlight;
++  if (!helpers.has(key)) {
++    const parts = /* @__PURE__ */ new Map();
++    // a language made of parts in the real one, each goes on where the last one ended
++    const highlightParts = (language, text, size, check) => {
++      if (!parts.has(size)) {
++        const it = { part: { begin: partOf(size), "on:begin": () => it.check() } };
++        parts.set(size, it);
++        lowlight.register(`${PARTS}-${size}`, (hljs) => {
++          it.nameOf = (name) => hljs.listLanguages().find((other) => hljs.getLanguage(other) === hljs.getLanguage(name));
++          return { contains: [it.part] };
++        });
++        lowlight.highlight(`${PARTS}-${size}`, "");
++      }
++      const it = parts.get(size);
++      it.part.subLanguage = it.nameOf(language);
++      it.check = check;
++      // (a class for the language is around each part)
++      return getHighlightNodes(lowlight.highlight(`${PARTS}-${size}`, text)).flatMap((part) => parseNodes(part.children || [part]));
+     };
++    const helper = { latest: [], highlightParts, check: null, isStopped: false };
++    lowlight.register(`${PARTS}-watch`, (hljs) => {
++      // this is read before a language is tried for code inside of other code, and nothing else can
++      // stop there. An error is not passed on, but what is around goes on: see isStopped
++      for (const name of hljs.listLanguages()) {
++        const language = hljs.getLanguage(name);
++        const { disableAutodetect } = language;
++        Object.defineProperty(language, "disableAutodetect", {
++          configurable: true,
++          enumerable: true,
++          get() {
++            if (!helper.check) return disableAutodetect;
++            try {
++              helper.check();
++            } catch (error) {
++              helper.isStopped = true;
++              throw error;
++            }
++            return disableAutodetect;
++          }
++        });
++      }
++      return { contains: [] };
++    });
++    helpers.set(key, helper);
++  }
++  return helpers.get(key);
++}
++function highlightBlock(lowlight, { language, text }, time) {
++  const start = performance.now();
++  const plain = [{ text, classes: [] }];
++  const spent = () => performance.now() - start;
++  const check = () => {
++    if (spent() >= time) throw new Error("no time left");
++  };
++  const helper = helperOf(lowlight);
++  // not taken if it was stopped somewhere inside
++  const untilStopped = (highlight3) => {
++    helper.isStopped = false;
++    helper.check = check;
++    try {
++      const result = highlight3();
++      if (helper.isStopped) check();
++      return result;
++    } finally {
++      helper.check = null;
++    }
++  };
++  const highlight2 = (name) => {
++    lowlight.highlight(name, "");
++    check();
++    const whole = () => parseNodes(getHighlightNodes(untilStopped(() => lowlight.highlight(name, text))));
++    if (text.length <= PART) return whole();
++    let nodes;
++    let longest = 0;
++    for (let size = PART; size < text.length * 4; size *= 4) {
++      let last = spent();
++      const next = () => {
++        longest = Math.max(longest, spent() - last);
++        last = spent();
++        check();
++      };
++      try {
++        nodes = size < text.length ? untilStopped(() => helper.highlightParts(name, text, size, next)) : whole();
++      } catch (error) {
++        if (!nodes) throw error;
++        break;
++      }
++      longest = Math.max(longest, spent() - last);
++      if (spent() + longest * 64 >= time) break;
++    }
++    return nodes;
++  };
++  const detect = () => {
++    const head = text.slice(0, DETECTED);
++    let found;
++    for (const name of lowlight.listLanguages()) {
++      check();
++      if (name.startsWith(PARTS)) continue;
++      const result = untilStopped(() => lowlight.highlight(name, head));
++      if (result.data.relevance > (found ? found.data.relevance : 0)) found = result;
++    }
++    if (!found) return plain;
++    return head === text ? parseNodes(getHighlightNodes(found)) : highlight2(found.data.language);
++  };
++  try {
++    return { language, text, nodes: language ? highlight2(language) : detect(), isDone: true, time: spent() };
++  } catch (error) {
++    // an error of the language is as if there was no time
++    return { language, text, nodes: plain, isDone: false, time: spent() };
++  }
++}
++// what is the same at the start and at the end of two texts, if it is most of them
++function sameEnds(a, b) {
++  const least = Math.min(a.length, b.length);
++  let start = 0;
++  while (start < least && a[start] === b[start]) start++;
++  let end = 0;
++  while (end < least - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
++  return (start + end) * 2 >= Math.max(a.length, b.length) ? { start, end } : void 0;
++}
++// the colors of code after a change, without highlighting it: what is new gets those next to it
++function keepColors(old, text, { start, end }) {
++  const nodes = [];
++  const stop = old.text.length - end;
++  let added = text.slice(start, text.length - end);
++  let from = 0;
++  for (const node of old.nodes) {
++    const to = from + node.text.length;
++    const isHere = to >= start;
++    const now = node.text.slice(0, Math.max(0, start - from)) + (isHere ? added : "") + node.text.slice(Math.max(0, stop - from));
++    if (isHere) added = "";
++    if (now) nodes.push({ text: now, classes: node.classes });
++    from = to;
++  }
++  return added ? [...nodes, { text: added, classes: [] }] : nodes;
++}
++// before: what this returned for the document before a change. Code that is the same stays as it
++// was, with or without colors, and what it took still counts. isEdited: it was shown by the same
++// editor. Another one gets no colors from before a change (isKept), see below
++function highlightBlocks(lowlight, blocks, before, isEdited) {
++  const keyOf = ({ language, text }) => `${language}\n${text}`;
++  const known = new Map(before.map((it) => [keyOf(it), it]));
++  const out = blocks.map((block) => known.get(keyOf(block)));
++  let time = [...new Set(out)].reduce((sum, it) => sum + (it ? it.time : 0), 0);
++  let chars = out.reduce((sum, it) => sum + (it && it.isDone ? it.text.length : 0), 0);
++  blocks.forEach((block, i) => {
++    if (out[i]) return;
++    const key = keyOf(block);
++    const old = isEdited && before.length === blocks.length ? before[i] : void 0;
++    const ends = old && sameEnds(old.text, block.text);
++    let made = known.get(key);
++    if (!made && ends && old.language === block.language && (!old.isDone || old.time > MAX_EDIT_TIME)) {
++      made = { ...old, ...block, nodes: keepColors(old, block.text, ends), isKept: true };
++    }
++    if (!made) {
++      const isLong = chars + block.text.length > MAX_CHARS;
++      const isChanged = ends && old.isDone;
++      made = highlightBlock(lowlight, block, isLong ? 0 : Math.max(MAX_TIME - time, isChanged ? MAX_EDIT_TIME : 0));
++      if (!made.isDone && !isLong && isChanged && old.language === block.language) {
++        made = { ...made, nodes: keepColors(old, block.text, ends), isDone: true, time: MAX_EDIT_TIME + 1, isKept: true };
++      }
++    }
++    if (!known.has(key)) time += made.time;
++    if (made.isDone) chars += block.text.length;
++    known.set(key, made);
++    out[i] = made;
+   });
++  return out;
+ }
+-function getHighlightNodes(result) {
+-  return result.value || result.children || [];
++// the colors to show: every colored piece is an element of the page, and the page is slow with too
++// many of them. A large document, 140,000 letters of code, has about 13,000 of them with 200,000
++// letters of classes, and 70,000 if all of it is numbers and strings. Code that would make it more
++// than this is shown without colors, which stay in the memory
++var MAX_PIECES = 1e5;
++var MAX_CLASSES = 4e6;
++function withinLimits(blocks) {
++  let pieces = 0;
++  let classes = 0;
++  return blocks.map(({ nodes }) => {
++    const colored = nodes.filter((node) => node.classes.length);
++    const length = colored.reduce((sum, node) => sum + node.classes.join(" ").length, 0);
++    if (pieces + colored.length > MAX_PIECES || classes + length > MAX_CLASSES) return [];
++    pieces += colored.length;
++    classes += length;
++    return nodes;
++  });
+ }
+ function registered(aliasOrLanguage) {
+   return Boolean(import_core2.default.getLanguage(aliasOrLanguage));
+@@ -65,16 +315,32 @@ function getDecorations({
+   doc,
+   name,
+   lowlight,
+-  defaultLanguage
++  defaultLanguage,
++  memory
+ }) {
+   const decorations = [];
++  const shown = [];
++  const styleOf = simplerStyles();
+   (0, import_core.findChildren)(doc, (node) => node.type.name === name).forEach((block) => {
+     var _a;
+-    let from = block.pos + 1;
++    const from = block.pos + 1;
++    const text = block.node.textContent;
++    const style = styleOf(text);
++    if (style) {
++      decorations.push(Decoration.inline(from, from + block.node.content.size, { style }));
++      return;
++    }
+     const language = block.node.attrs.language || defaultLanguage;
+     const languages = lowlight.listLanguages();
+-    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(lowlight.highlight(language, block.node.textContent)) : getHighlightNodes(lowlight.highlightAuto(block.node.textContent));
+-    parseNodes(nodes).forEach((node) => {
++    shown.push({ from, text, language: language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? language : null });
++  });
++  const helper = helperOf(lowlight);
++  // another editor may have shown the same document
++  memory.blocks = highlightBlocks(lowlight, shown.map(({ language, text }) => ({ language, text })), memory.blocks || helper.latest, !!memory.blocks);
++  helper.latest = memory.blocks.filter((it) => !it.isKept);
++  const colors = withinLimits(memory.blocks);
++  shown.forEach(({ from }, i) => {
++    colors[i].forEach((node) => {
+       const to = from + node.text.length;
+       if (node.classes.length) {
+         const decoration = import_view.Decoration.inline(from, to, {
+@@ -98,6 +364,7 @@ function LowlightPlugin({
+   if (!["highlight", "highlightAuto", "listLanguages"].every((api) => isFunction(lowlight[api]))) {
+     throw Error("You should provide an instance of lowlight to use the code-block-lowlight extension");
+   }
++  const memory = {};
+   const lowlightPlugin = new import_state.Plugin({
+     key: new import_state.PluginKey("lowlight"),
+     state: {
+@@ -105,7 +372,8 @@ function LowlightPlugin({
+         doc,
+         name,
+         lowlight,
+-        defaultLanguage
++        defaultLanguage,
++        memory
+       }),
+       apply: (transaction, decorationSet, oldState, newState) => {
+         const oldNodeName = oldState.selection.$head.parent.type.name;
+@@ -135,7 +403,8 @@ function LowlightPlugin({
+             doc: transaction.doc,
+             name,
+             lowlight,
+-            defaultLanguage
++            defaultLanguage,
++            memory
+           });
+         }
+         return decorationSet.map(transaction.mapping, transaction.doc);
+diff --git a/dist/index.js b/dist/index.js
+index 438b0f26c55dec531d7cd08f6c76af35247b0b73..78e8d127912eaaba31efc31c57ec60adcca9e237 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -6,20 +6,270 @@ import { findChildren } from "@tiptap/core";
+ import { Plugin, PluginKey } from "@tiptap/pm/state";
+ import { Decoration, DecorationSet } from "@tiptap/pm/view";
+ import highlight from "highlight.js/lib/core";
+-function parseNodes(nodes, className = []) {
+-  return nodes.flatMap((node) => {
+-    const classes = [...className, ...node.properties ? node.properties.className : []];
+-    if (node.children) {
+-      return parseNodes(node.children, classes);
++// PandaWiki patch: each class once, however many levels have it, and at most MAX_LEVELS levels: what
++// is deeper has the color of that level. Otherwise a line of comments in comments, or of strings in
++// code in strings, has megabytes of classes
++var MAX_LEVELS = 50;
++function parseNodes(nodes) {
++  const out = [];
++  // what is left to go through, the next one last
++  const left = [];
++  const add = (children, classes, level) => {
++    for (let i = children.length - 1; i >= 0; i--) left.push({ node: children[i], classes, level });
++  };
++  add(nodes, [], 0);
++  while (left.length) {
++    const { node, classes, level } = left.pop();
++    const own = level < MAX_LEVELS && node.properties ? node.properties.className : [];
++    const added = own.filter((name, i) => !classes.includes(name) && own.indexOf(name) === i);
++    const all = added.length ? [...classes, ...added] : classes;
++    const last = out[out.length - 1];
++    if (node.children) add(node.children, all, level + 1);
++    else if (last && last.classes === all) last.text += node.value;
++    else out.push({ text: node.value, classes: all });
++  }
++  return out;
++}
++function getHighlightNodes(result) {
++  return result.value || result.children || [];
++}
++// PandaWiki patch: what the browser takes seconds to lay out is shown without colors and in a
++// simpler way. A line with many letters that join or combine is shaped again for each line it is
++// wrapped to: with too many long ones in a document, the block is not wrapped, but scrolls. And
++// where the text turns from right-to-left to left-to-right and back very often, all of it is shown
++// from left to right
++var MAX_JOINED = 1e7;
++var MAX_TURNS = 1e4;
++var RIGHT_TO_LEFT = "\\u0590-\\u08ff\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufb1d-\\ufdff\\ufe70-\\ufefc\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}";
++var JOINED = new RegExp(`[${RIGHT_TO_LEFT}\\u1800-\\u18af\\p{M}]`, "gu");
++var MONGOLIAN = /[\u1800-\u18af]/g;
++var TURNS = new RegExp(`[${RIGHT_TO_LEFT}]+`, "gu");
++var NO_DIRECTION = new RegExp(`[^\\p{L}\\p{N}${RIGHT_TO_LEFT}]+`, "gu");
++var countOf = (text, signs) => (text.match(signs) || []).length;
++function simplerStyles() {
++  let joined = 0;
++  return (text) => {
++    if (text.search(JOINED) === -1) {
++      return "";
+     }
+-    return {
+-      text: node.value,
+-      classes
++    const own = text.split("\n").reduce((sum, line) => sum + (countOf(line, JOINED) + 3 * countOf(line, MONGOLIAN)) * line.length, 0);
++    const isWide = joined + own > MAX_JOINED;
++    joined += isWide ? 0 : own;
++    const turns = countOf(text.replace(NO_DIRECTION, ""), TURNS);
++    return [
++      isWide && "display: block; overflow-x: auto; white-space: pre",
++      turns > MAX_TURNS && "direction: ltr; unicode-bidi: bidi-override"
++    ].filter(Boolean).join("; ");
++  };
++}
++// PandaWiki patch: how much time goes into the colors of a document, both to find out the language
++// of code that has none and to highlight it. What is left when it is used up is shown without
++// colors. How long some code takes cannot be told from its length: a line may take a second. So it
++// is measured, after every language tried and after every part of about a thousand characters, and
++// whenever the languages of code inside of other code are tried: <script> in <script> takes three
++// times as long for every two more levels. The
++// colors of all of it at once are a little better (of JSX, or of a language in another): the parts
++// get larger as long as none of them can take more than what is left, with the time growing with
++// the cube of the length
++var MAX_TIME = 1200;
++var MAX_CHARS = 3e5;
++var DETECTED = 1e3;
++var PART = 1e3;
++// code that takes longer keeps its colors while it is edited, instead of being highlighted again
++var MAX_EDIT_TIME = 200;
++var PARTS = "pandawiki-parts";
++// up to an empty line, the end of a line, or if it is a long one where a word ends
++var partOf = (size) => new RegExp(`[^]{${size / 2},${size - 1}}\\n(?=\\n)|[^]{0,${size - 1}}\\n|[^]{0,${size - 1}}[\\s,;(){}]|[^]{0,${size - 2}}[^\\ud800-\\udbff]|[^]`);
++var helpers = /* @__PURE__ */ new WeakMap();
++function helperOf(lowlight) {
++  // every editor gets a copy of the options, of one lowlight
++  const key = lowlight.highlight;
++  if (!helpers.has(key)) {
++    const parts = /* @__PURE__ */ new Map();
++    // a language made of parts in the real one, each goes on where the last one ended
++    const highlightParts = (language, text, size, check) => {
++      if (!parts.has(size)) {
++        const it = { part: { begin: partOf(size), "on:begin": () => it.check() } };
++        parts.set(size, it);
++        lowlight.register(`${PARTS}-${size}`, (hljs) => {
++          it.nameOf = (name) => hljs.listLanguages().find((other) => hljs.getLanguage(other) === hljs.getLanguage(name));
++          return { contains: [it.part] };
++        });
++        lowlight.highlight(`${PARTS}-${size}`, "");
++      }
++      const it = parts.get(size);
++      it.part.subLanguage = it.nameOf(language);
++      it.check = check;
++      // (a class for the language is around each part)
++      return getHighlightNodes(lowlight.highlight(`${PARTS}-${size}`, text)).flatMap((part) => parseNodes(part.children || [part]));
+     };
++    const helper = { latest: [], highlightParts, check: null, isStopped: false };
++    lowlight.register(`${PARTS}-watch`, (hljs) => {
++      // this is read before a language is tried for code inside of other code, and nothing else can
++      // stop there. An error is not passed on, but what is around goes on: see isStopped
++      for (const name of hljs.listLanguages()) {
++        const language = hljs.getLanguage(name);
++        const { disableAutodetect } = language;
++        Object.defineProperty(language, "disableAutodetect", {
++          configurable: true,
++          enumerable: true,
++          get() {
++            if (!helper.check) return disableAutodetect;
++            try {
++              helper.check();
++            } catch (error) {
++              helper.isStopped = true;
++              throw error;
++            }
++            return disableAutodetect;
++          }
++        });
++      }
++      return { contains: [] };
++    });
++    helpers.set(key, helper);
++  }
++  return helpers.get(key);
++}
++function highlightBlock(lowlight, { language, text }, time) {
++  const start = performance.now();
++  const plain = [{ text, classes: [] }];
++  const spent = () => performance.now() - start;
++  const check = () => {
++    if (spent() >= time) throw new Error("no time left");
++  };
++  const helper = helperOf(lowlight);
++  // not taken if it was stopped somewhere inside
++  const untilStopped = (highlight3) => {
++    helper.isStopped = false;
++    helper.check = check;
++    try {
++      const result = highlight3();
++      if (helper.isStopped) check();
++      return result;
++    } finally {
++      helper.check = null;
++    }
++  };
++  const highlight2 = (name) => {
++    lowlight.highlight(name, "");
++    check();
++    const whole = () => parseNodes(getHighlightNodes(untilStopped(() => lowlight.highlight(name, text))));
++    if (text.length <= PART) return whole();
++    let nodes;
++    let longest = 0;
++    for (let size = PART; size < text.length * 4; size *= 4) {
++      let last = spent();
++      const next = () => {
++        longest = Math.max(longest, spent() - last);
++        last = spent();
++        check();
++      };
++      try {
++        nodes = size < text.length ? untilStopped(() => helper.highlightParts(name, text, size, next)) : whole();
++      } catch (error) {
++        if (!nodes) throw error;
++        break;
++      }
++      longest = Math.max(longest, spent() - last);
++      if (spent() + longest * 64 >= time) break;
++    }
++    return nodes;
++  };
++  const detect = () => {
++    const head = text.slice(0, DETECTED);
++    let found;
++    for (const name of lowlight.listLanguages()) {
++      check();
++      if (name.startsWith(PARTS)) continue;
++      const result = untilStopped(() => lowlight.highlight(name, head));
++      if (result.data.relevance > (found ? found.data.relevance : 0)) found = result;
++    }
++    if (!found) return plain;
++    return head === text ? parseNodes(getHighlightNodes(found)) : highlight2(found.data.language);
++  };
++  try {
++    return { language, text, nodes: language ? highlight2(language) : detect(), isDone: true, time: spent() };
++  } catch (error) {
++    // an error of the language is as if there was no time
++    return { language, text, nodes: plain, isDone: false, time: spent() };
++  }
++}
++// what is the same at the start and at the end of two texts, if it is most of them
++function sameEnds(a, b) {
++  const least = Math.min(a.length, b.length);
++  let start = 0;
++  while (start < least && a[start] === b[start]) start++;
++  let end = 0;
++  while (end < least - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
++  return (start + end) * 2 >= Math.max(a.length, b.length) ? { start, end } : void 0;
++}
++// the colors of code after a change, without highlighting it: what is new gets those next to it
++function keepColors(old, text, { start, end }) {
++  const nodes = [];
++  const stop = old.text.length - end;
++  let added = text.slice(start, text.length - end);
++  let from = 0;
++  for (const node of old.nodes) {
++    const to = from + node.text.length;
++    const isHere = to >= start;
++    const now = node.text.slice(0, Math.max(0, start - from)) + (isHere ? added : "") + node.text.slice(Math.max(0, stop - from));
++    if (isHere) added = "";
++    if (now) nodes.push({ text: now, classes: node.classes });
++    from = to;
++  }
++  return added ? [...nodes, { text: added, classes: [] }] : nodes;
++}
++// before: what this returned for the document before a change. Code that is the same stays as it
++// was, with or without colors, and what it took still counts. isEdited: it was shown by the same
++// editor. Another one gets no colors from before a change (isKept), see below
++function highlightBlocks(lowlight, blocks, before, isEdited) {
++  const keyOf = ({ language, text }) => `${language}\n${text}`;
++  const known = new Map(before.map((it) => [keyOf(it), it]));
++  const out = blocks.map((block) => known.get(keyOf(block)));
++  let time = [...new Set(out)].reduce((sum, it) => sum + (it ? it.time : 0), 0);
++  let chars = out.reduce((sum, it) => sum + (it && it.isDone ? it.text.length : 0), 0);
++  blocks.forEach((block, i) => {
++    if (out[i]) return;
++    const key = keyOf(block);
++    const old = isEdited && before.length === blocks.length ? before[i] : void 0;
++    const ends = old && sameEnds(old.text, block.text);
++    let made = known.get(key);
++    if (!made && ends && old.language === block.language && (!old.isDone || old.time > MAX_EDIT_TIME)) {
++      made = { ...old, ...block, nodes: keepColors(old, block.text, ends), isKept: true };
++    }
++    if (!made) {
++      const isLong = chars + block.text.length > MAX_CHARS;
++      const isChanged = ends && old.isDone;
++      made = highlightBlock(lowlight, block, isLong ? 0 : Math.max(MAX_TIME - time, isChanged ? MAX_EDIT_TIME : 0));
++      if (!made.isDone && !isLong && isChanged && old.language === block.language) {
++        made = { ...made, nodes: keepColors(old, block.text, ends), isDone: true, time: MAX_EDIT_TIME + 1, isKept: true };
++      }
++    }
++    if (!known.has(key)) time += made.time;
++    if (made.isDone) chars += block.text.length;
++    known.set(key, made);
++    out[i] = made;
+   });
++  return out;
+ }
+-function getHighlightNodes(result) {
+-  return result.value || result.children || [];
++// the colors to show: every colored piece is an element of the page, and the page is slow with too
++// many of them. A large document, 140,000 letters of code, has about 13,000 of them with 200,000
++// letters of classes, and 70,000 if all of it is numbers and strings. Code that would make it more
++// than this is shown without colors, which stay in the memory
++var MAX_PIECES = 1e5;
++var MAX_CLASSES = 4e6;
++function withinLimits(blocks) {
++  let pieces = 0;
++  let classes = 0;
++  return blocks.map(({ nodes }) => {
++    const colored = nodes.filter((node) => node.classes.length);
++    const length = colored.reduce((sum, node) => sum + node.classes.join(" ").length, 0);
++    if (pieces + colored.length > MAX_PIECES || classes + length > MAX_CLASSES) return [];
++    pieces += colored.length;
++    classes += length;
++    return nodes;
++  });
+ }
+ function registered(aliasOrLanguage) {
+   return Boolean(highlight.getLanguage(aliasOrLanguage));
+@@ -28,16 +278,32 @@ function getDecorations({
+   doc,
+   name,
+   lowlight,
+-  defaultLanguage
++  defaultLanguage,
++  memory
+ }) {
+   const decorations = [];
++  const shown = [];
++  const styleOf = simplerStyles();
+   findChildren(doc, (node) => node.type.name === name).forEach((block) => {
+     var _a;
+-    let from = block.pos + 1;
++    const from = block.pos + 1;
++    const text = block.node.textContent;
++    const style = styleOf(text);
++    if (style) {
++      decorations.push(Decoration.inline(from, from + block.node.content.size, { style }));
++      return;
++    }
+     const language = block.node.attrs.language || defaultLanguage;
+     const languages = lowlight.listLanguages();
+-    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(lowlight.highlight(language, block.node.textContent)) : getHighlightNodes(lowlight.highlightAuto(block.node.textContent));
+-    parseNodes(nodes).forEach((node) => {
++    shown.push({ from, text, language: language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? language : null });
++  });
++  const helper = helperOf(lowlight);
++  // another editor may have shown the same document
++  memory.blocks = highlightBlocks(lowlight, shown.map(({ language, text }) => ({ language, text })), memory.blocks || helper.latest, !!memory.blocks);
++  helper.latest = memory.blocks.filter((it) => !it.isKept);
++  const colors = withinLimits(memory.blocks);
++  shown.forEach(({ from }, i) => {
++    colors[i].forEach((node) => {
+       const to = from + node.text.length;
+       if (node.classes.length) {
+         const decoration = Decoration.inline(from, to, {
+@@ -61,6 +327,7 @@ function LowlightPlugin({
+   if (!["highlight", "highlightAuto", "listLanguages"].every((api) => isFunction(lowlight[api]))) {
+     throw Error("You should provide an instance of lowlight to use the code-block-lowlight extension");
+   }
++  const memory = {};
+   const lowlightPlugin = new Plugin({
+     key: new PluginKey("lowlight"),
+     state: {
+@@ -68,7 +335,8 @@ function LowlightPlugin({
+         doc,
+         name,
+         lowlight,
+-        defaultLanguage
++        defaultLanguage,
++        memory
+       }),
+       apply: (transaction, decorationSet, oldState, newState) => {
+         const oldNodeName = oldState.selection.$head.parent.type.name;
+@@ -98,7 +366,8 @@ function LowlightPlugin({
+             doc: transaction.doc,
+             name,
+             lowlight,
+-            defaultLanguage
++            defaultLanguage,
++            memory
+           });
+         }
+         return decorationSet.map(transaction.mapping, transaction.doc);

@@ -83,6 +83,36 @@ func (h *ShareAuthMiddleware) Authorize(next echo.HandlerFunc) echo.HandlerFunc 
 	}
 }
 
+// AuthorizeReader is Authorize for what only a signed-in reader may do: it
+// also refuses every request of a knowledge base without a login, where
+// Authorize lets everybody in. A knowledge base with a shared password counts
+// as one with a login, although its readers cannot be told apart
+// (domain.GetAuthID is 0 for them).
+func (h *ShareAuthMiddleware) AuthorizeReader(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		status, userID := h.checkSession(c, true)
+		if status == http.StatusForbidden {
+			return c.JSON(http.StatusForbidden, domain.PWResponse{Message: "access is forbidden"})
+		}
+		kb, err := h.kbUsecase.GetKnowledgeBase(c.Request().Context(), c.Request().Header.Get("X-KB-ID"))
+		if err != nil {
+			// (logged by checkSession)
+			return c.JSON(http.StatusUnauthorized, domain.PWResponse{Message: "请先登录"})
+		}
+		if kb.AccessSettings.GetAuthType() == consts.AuthTypeNull {
+			// not 401: there is no login page to go to
+			return c.JSON(http.StatusForbidden, domain.PWResponse{Message: "请先登录：这个知识库没有开启登录，暂时不能投稿"})
+		}
+		if status != http.StatusOK {
+			return c.JSON(http.StatusUnauthorized, domain.PWResponse{Message: "请先登录"})
+		}
+		if userID != 0 {
+			c.Set("user_id", userID)
+		}
+		return next(c)
+	}
+}
+
 // OptionalAuthorize runs the same checks as Authorize but never rejects:
 // a request that would get 401 or 403 continues as signed out
 // (domain.SetShareSignedOut), so pages every visitor needs (such as the

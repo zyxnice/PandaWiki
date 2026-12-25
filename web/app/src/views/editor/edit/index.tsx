@@ -1,8 +1,8 @@
 'use client';
-import { getShareV1NodeDetail } from '@/request/ShareNode';
+import { getShareV1NodeDetail, getShareV1NodeList } from '@/request/ShareNode';
 import { V1NodeDetailResp } from '@/request/types';
 import SourceFallback from '@/components/sourceFallback';
-import { Box } from '@mui/material';
+import { Box, Stack } from '@mui/material';
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useWrapContext } from '..';
@@ -44,9 +44,26 @@ const Edit = () => {
     if (id) {
       getDetail();
     } else {
-      setLoading(false);
+      // 新建不用读原文，先取一次目录：需要登录的站点在动笔之前就去登录
+      getShareV1NodeList({ isAlert: false })
+        .catch(() => {})
+        .finally(() => setLoading(false));
     }
   }, [id]);
+
+  if (id && !loading && detail?.type !== 2) {
+    return (
+      <Stack
+        alignItems='center'
+        justifyContent='center'
+        sx={{ height: '100vh', color: 'text.secondary' }}
+      >
+        {detail?.type === 1
+          ? '这是文件夹，只能修改文档'
+          : '文档不存在，或没有访问权限'}
+      </Stack>
+    );
+  }
 
   return (
     <Box

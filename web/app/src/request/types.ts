@@ -411,6 +411,8 @@ export interface DomainAppSettingsResp {
   btns?: unknown[];
   /** catalog settings */
   catalog_settings?: DomainCatalogSettings;
+  /** ContributeNeedsLogin: contributions are turned on, but the knowledge base has no login, so nobody can contribute */
+  contribute_needs_login?: boolean;
   contribute_settings?: DomainContributeSettings;
   conversation_setting?: DomainConversationSetting;
   copy_setting?: ConstsCopySetting;

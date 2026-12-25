@@ -120,7 +120,11 @@ export const getStoredNodeDraft = async (target: {
 };
 
 /** the kind of write that replaced a draft */
-export type DraftSnapshotSource = 'admin' | 'mcp' | 'restore';
+export type DraftSnapshotSource =
+  | 'admin'
+  | 'mcp'
+  | 'restore'
+  | 'contribution';
 /** the kind of write that wrote a draft; '' when not recorded */
 export type DraftContentSource = DraftSnapshotSource | 'import' | '';
 
@@ -220,5 +224,6 @@ export const DRAFT_SOURCE_LABEL: Record<
   admin: '后台编辑',
   mcp: 'MCP',
   restore: '恢复',
+  contribution: '采纳贡献',
   import: '导入',
 };

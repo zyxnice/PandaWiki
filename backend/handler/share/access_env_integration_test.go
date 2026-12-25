@@ -659,6 +659,8 @@ func (env *accessEnv) wire() {
 	NewShareConversationHandler(base, e, env.convUC, logger)
 	env.chatH = NewShareChatHandler(e, base, logger, env.appUC, chatUC, nil, env.convUC, modelUC, rdb, cfg, files)
 	NewShareWechatHandler(e, base, logger, env.appUC, env.convUC, nil, nil, nil)
+	NewShareContributeHandler(e, base, logger, usecase.NewContributeUsecase(pgrepo.NewContributeRepo(db, nodeRepo, logger), nodeRepo, nodeUC, access, logger), env.appUC, rdb)
+	NewShareCommonHandler(e, base, logger, nil, env.appUC, files)
 	env.e = e
 }
 

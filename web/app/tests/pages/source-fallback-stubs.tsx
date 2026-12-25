@@ -8,16 +8,23 @@ export const FAIL_MARK = 'FORCE_PARSE_FAIL';
 
 type Detail = {
   id: string;
+  /** a document: the contribution editor does not open folders */
+  type: 2;
   content: string;
   meta: { content_type: 'md' | 'html' };
 };
-let detail: Detail = { id: '', content: '', meta: { content_type: 'html' } };
+let detail: Detail = {
+  id: '',
+  type: 2,
+  content: '',
+  meta: { content_type: 'html' },
+};
 // the route parameters stay the same object while the page shows one
 // document, as with Next.js (the contribution editor reloads when they change)
 let params = { id: [''] };
 /** the document the stubbed request and route return */
-export const setDetail = (value: Detail) => {
-  detail = value;
+export const setDetail = (value: Omit<Detail, 'type'>) => {
+  detail = { ...value, type: 2 };
   params = { id: [value.id] };
 };
 
@@ -45,6 +52,7 @@ export const useSearchParams = () => new URLSearchParams();
 
 // @/request/ShareNode
 export const getShareV1NodeDetail = () => Promise.resolve({ ...detail });
+export const getShareV1NodeList = () => Promise.resolve([]);
 
 // '..' in views/editor/edit
 export const useWrapContext = () => ({

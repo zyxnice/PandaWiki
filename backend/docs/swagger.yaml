@@ -64,6 +64,24 @@ definitions:
     - AuthTypeNull
     - AuthTypeSimple
     - AuthTypeEnterprise
+  consts.ContributeStatus:
+    enum:
+    - pending
+    - approved
+    - rejected
+    type: string
+    x-enum-varnames:
+    - ContributeStatusPending
+    - ContributeStatusApproved
+    - ContributeStatusRejected
+  consts.ContributeType:
+    enum:
+    - add
+    - edit
+    type: string
+    x-enum-varnames:
+    - ContributeTypeAdd
+    - ContributeTypeEdit
   consts.CopySetting:
     enum:
     - ""
@@ -634,6 +652,10 @@ definitions:
         allOf:
         - $ref: '#/definitions/domain.CatalogSettings'
         description: catalog settings
+      contribute_needs_login:
+        description: 'ContributeNeedsLogin: contributions are turned on, but the knowledge
+          base has no login, so nobody can contribute'
+        type: boolean
       contribute_settings:
         $ref: '#/definitions/domain.ContributeSettings'
       conversation_setting:
@@ -1102,7 +1124,7 @@ definitions:
         type: string
       status:
         allOf:
-        - $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus'
+        - $ref: '#/definitions/domain.CommentStatus'
         description: 'status : -1 reject 0 pending 1 accept'
     type: object
   domain.CommentModerateListReq:
@@ -1118,7 +1140,7 @@ definitions:
         type: string
       status:
         allOf:
-        - $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.CommentStatus'
+        - $ref: '#/definitions/domain.CommentStatus'
         description: 'Status: 1 approve (shown to readers), -1 reject (hidden)'
         enum:
         - 1
@@ -1152,6 +1174,17 @@ definitions:
     - node_id
     - pic_urls
     type: object
+  domain.CommentStatus:
+    enum:
+    - -1
+    - 0
+    - 1
+    format: int32
+    type: integer
+    x-enum-varnames:
+    - CommentStatusReject
+    - CommentStatusPending
+    - CommentStatusAccepted
   domain.CompleteReq:
     properties:
       prefix:
@@ -1191,7 +1224,7 @@ definitions:
   domain.ConversationInfo:
     properties:
       user_info:
-        $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.UserInfo'
+        $ref: '#/definitions/domain.UserInfo'
     type: object
   domain.ConversationListItem:
     properties:
@@ -2314,13 +2347,32 @@ definitions:
     - admin
     - mcp
     - restore
+    - contribution
     - import
     type: string
     x-enum-varnames:
     - NodeDraftSourceAdmin
     - NodeDraftSourceMCP
     - NodeDraftSourceRestore
+    - NodeDraftSourceContribution
     - NodeDraftSourceImport
+  domain.NodeGroupDetail:
+    properties:
+      auth_group_id:
+        type: integer
+      auth_ids:
+        items:
+          type: integer
+        type: array
+      kb_id:
+        type: string
+      name:
+        type: string
+      node_id:
+        type: string
+      perm:
+        $ref: '#/definitions/consts.NodePermName'
+    type: object
   domain.NodeListItemResp:
     properties:
       content_type:
@@ -3209,6 +3261,24 @@ definitions:
     required:
     - url
     type: object
+  domain.UserInfo:
+    properties:
+      auth_user_id:
+        type: integer
+      avatar:
+        description: avatar
+        type: string
+      email:
+        type: string
+      from:
+        $ref: '#/definitions/domain.MessageFrom'
+      name:
+        type: string
+      real_name:
+        type: string
+      user_id:
+        type: string
+    type: object
   domain.WeChatAppAdvancedSetting:
     properties:
       disclaimer_content:
@@ -3395,7 +3465,7 @@ definitions:
     properties:
       auths:
         items:
-          $ref: '#/definitions/github_com_chaitin_panda-wiki_api_auth_v1.AuthItem'
+          $ref: '#/definitions/v1.AuthItem'
         type: array
       client_id:
         type: string
@@ -3405,55 +3475,6 @@ definitions:
         type: string
       source_type:
         $ref: '#/definitions/consts.SourceType'
-    type: object
-  github_com_chaitin_panda-wiki_api_auth_v1.AuthItem:
-    properties:
-      account:
-        description: 'Account: the WeCom userid; "" for other login sources'
-        type: string
-      avatar_url:
-        type: string
-      created_at:
-        type: string
-      id:
-        type: integer
-      ip:
-        type: string
-      last_login_time:
-        type: string
-      never_logged_in:
-        description: |-
-          NeverLoggedIn: created by the WeCom department sync, its owner has not
-          signed in yet; LastLoginTime then says nothing
-        type: boolean
-      out_of_sync:
-        description: |-
-          OutOfSync: in none of the synced departments (left the corp, disabled,
-          or outside the visible range of the app); always false while the
-          WeCom department sync is off
-        type: boolean
-      source_type:
-        $ref: '#/definitions/consts.SourceType'
-      username:
-        type: string
-    type: object
-  github_com_chaitin_panda-wiki_api_auth_v1.AuthSetReq:
-    properties:
-      client_id:
-        type: string
-      client_secret:
-        type: string
-      kb_id:
-        type: string
-      proxy:
-        type: string
-      source_type:
-        allOf:
-        - $ref: '#/definitions/consts.SourceType'
-        enum:
-        - github
-    required:
-    - source_type
     type: object
   github_com_chaitin_panda-wiki_api_node_v1.NodeListGroupNavResp:
     properties:
@@ -3484,23 +3505,6 @@ definitions:
         $ref: '#/definitions/consts.LicenseEdition'
       source_type:
         $ref: '#/definitions/consts.SourceType'
-    type: object
-  github_com_chaitin_panda-wiki_api_share_v1.AuthGitHubReq:
-    properties:
-      kb_id:
-        type: string
-      redirect_url:
-        type: string
-    type: object
-  github_com_chaitin_panda-wiki_api_share_v1.AuthGitHubResp:
-    properties:
-      url:
-        type: string
-    type: object
-  github_com_chaitin_panda-wiki_api_share_v1.FileUploadResp:
-    properties:
-      key:
-        type: string
     type: object
   github_com_chaitin_panda-wiki_api_share_v1.GitHubCallbackResp:
     type: object
@@ -3543,17 +3547,6 @@ definitions:
       error:
         type: string
     type: object
-  github_com_chaitin_panda-wiki_domain.CommentStatus:
-    enum:
-    - -1
-    - 0
-    - 1
-    format: int32
-    type: integer
-    x-enum-varnames:
-    - CommentStatusReject
-    - CommentStatusPending
-    - CommentStatusAccepted
   github_com_chaitin_panda-wiki_domain.ModelListItem:
     properties:
       api_header:
@@ -3609,41 +3602,6 @@ definitions:
     x-enum-varnames:
     - ModelProviderBrandBaiZhiCloud
     - ModelProviderBaiZhiCloudModelStore
-  github_com_chaitin_panda-wiki_domain.NodeGroupDetail:
-    properties:
-      auth_group_id:
-        type: integer
-      auth_ids:
-        items:
-          type: integer
-        type: array
-      kb_id:
-        type: string
-      name:
-        type: string
-      node_id:
-        type: string
-      perm:
-        $ref: '#/definitions/consts.NodePermName'
-    type: object
-  github_com_chaitin_panda-wiki_domain.UserInfo:
-    properties:
-      auth_user_id:
-        type: integer
-      avatar:
-        description: avatar
-        type: string
-      email:
-        type: string
-      from:
-        $ref: '#/definitions/domain.MessageFrom'
-      name:
-        type: string
-      real_name:
-        type: string
-      user_id:
-        type: string
-    type: object
   gocap.ChallengeData:
     properties:
       challenge:
@@ -3799,6 +3757,18 @@ definitions:
     - id
     - kb_id
     type: object
+  v1.AuthGitHubReq:
+    properties:
+      kb_id:
+        type: string
+      redirect_url:
+        type: string
+    type: object
+  v1.AuthGitHubResp:
+    properties:
+      url:
+        type: string
+    type: object
   v1.AuthGroupCreateReq:
     properties:
       ids:
@@ -3851,7 +3821,7 @@ definitions:
           Auths: the direct members; only for callers with full control of the
           knowledge base (others get the count only)
         items:
-          $ref: '#/definitions/github_com_chaitin_panda-wiki_api_auth_v1.AuthItem'
+          $ref: '#/definitions/v1.AuthItem'
         type: array
       bots:
         description: |-
@@ -4195,12 +4165,61 @@ definitions:
     - id
     - kb_id
     type: object
+  v1.AuthItem:
+    properties:
+      account:
+        description: 'Account: the WeCom userid; "" for other login sources'
+        type: string
+      avatar_url:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: integer
+      ip:
+        type: string
+      last_login_time:
+        type: string
+      never_logged_in:
+        description: |-
+          NeverLoggedIn: created by the WeCom department sync, its owner has not
+          signed in yet; LastLoginTime then says nothing
+        type: boolean
+      out_of_sync:
+        description: |-
+          OutOfSync: in none of the synced departments (left the corp, disabled,
+          or outside the visible range of the app); always false while the
+          WeCom department sync is off
+        type: boolean
+      source_type:
+        $ref: '#/definitions/consts.SourceType'
+      username:
+        type: string
+    type: object
   v1.AuthLoginSimpleReq:
     properties:
       password:
         type: string
     required:
     - password
+    type: object
+  v1.AuthSetReq:
+    properties:
+      client_id:
+        type: string
+      client_secret:
+        type: string
+      kb_id:
+        type: string
+      proxy:
+        type: string
+      source_type:
+        allOf:
+        - $ref: '#/definitions/consts.SourceType'
+        enum:
+        - github
+    required:
+    - source_type
     type: object
   v1.CommentLists:
     properties:
@@ -4211,6 +4230,245 @@ definitions:
       total:
         type: integer
     type: object
+  v1.ContributeAuditReq:
+    properties:
+      audit_reason:
+        description: 'AuditReason: optional reason of a rejection, at most 500 characters'
+        maxLength: 500
+        type: string
+      base_version:
+        description: |-
+          BaseVersion: original_node.version of the draft the reviewer was shown
+          (required to approve a change); refused with code 40009 when the draft
+          changed since
+        type: string
+      content_version:
+        description: |-
+          ContentVersion: content_version of the submission the reviewer was
+          shown (required to approve); refused when it is not the stored one
+        type: string
+      id:
+        type: string
+      kb_id:
+        type: string
+      nav_id:
+        type: string
+      overwrite:
+        description: 'Overwrite: the reviewer saw the conflict and replaces the current
+          draft'
+        type: boolean
+      parent_id:
+        description: |-
+          ParentID, NavID: where an approved new document goes: a folder, or the
+          top level of a nav when ParentID is empty
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/consts.ContributeStatus'
+        enum:
+        - approved
+        - rejected
+    required:
+    - id
+    - kb_id
+    - status
+    type: object
+  v1.ContributeAuditResp:
+    properties:
+      node_id:
+        description: 'NodeID: the document whose draft was written, "" for a rejection'
+        type: string
+    type: object
+  v1.ContributeDetailResp:
+    properties:
+      audit_account:
+        description: |-
+          AuditAccount: account of the reviewer, "" while pending or when the
+          account no longer exists
+        type: string
+      audit_reason:
+        description: 'AuditReason: why it was rejected, "" when not given'
+        type: string
+      audit_time:
+        description: null while pending
+        type: string
+      auth_name:
+        type: string
+      base_content:
+        description: |-
+          BaseContent: the published body the change was written against, null
+          when unknown
+        type: string
+      conflict:
+        description: |-
+          Conflict: the current draft is not the published body the change was
+          written against (changed since, or there was an unpublished draft
+          already); approving needs overwrite
+        type: boolean
+      content:
+        description: 'Content: the submitted body'
+        type: string
+      content_version:
+        description: |-
+          ContentVersion: version of the submitted title, body and content type,
+          to send back with the approval
+        type: string
+      contribute_name:
+        description: |-
+          ContributeName: title of the new document, or of the document when the
+          change was submitted
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      meta:
+        $ref: '#/definitions/v1.ContributeMeta'
+      node_deleted:
+        description: 'NodeDeleted: NodeID is set but the document no longer exists'
+        type: boolean
+      node_id:
+        description: |-
+          NodeID: the document changed or, once a new document is approved, created
+          ("" before that)
+        type: string
+      node_name:
+        description: 'NodeName: its current title, "" when NodeDeleted'
+        type: string
+      original_node:
+        allOf:
+        - $ref: '#/definitions/v1.ContributeOriginalNode'
+        description: |-
+          OriginalNode: the document's current draft (edit); null for a new
+          document and when the document was deleted
+      parent:
+        allOf:
+        - $ref: '#/definitions/v1.ContributeParent'
+        description: |-
+          Parent: the folder the submitter chose for a new document; null for
+          the top level and for a change
+      reason:
+        description: 'Reason: the submitter''s description'
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/consts.ContributeStatus'
+        description: pending, approved, rejected
+      submitter:
+        allOf:
+        - $ref: '#/definitions/v1.ContributeSubmitter'
+        description: 'Submitter, AuthName: AuthName is "" unless Submitter is member'
+      type:
+        allOf:
+        - $ref: '#/definitions/consts.ContributeType'
+        description: 'add: new document, edit: change of a document'
+    type: object
+  v1.ContributeItem:
+    properties:
+      audit_account:
+        description: |-
+          AuditAccount: account of the reviewer, "" while pending or when the
+          account no longer exists
+        type: string
+      audit_reason:
+        description: 'AuditReason: why it was rejected, "" when not given'
+        type: string
+      audit_time:
+        description: null while pending
+        type: string
+      auth_name:
+        type: string
+      contribute_name:
+        description: |-
+          ContributeName: title of the new document, or of the document when the
+          change was submitted
+        type: string
+      created_at:
+        type: string
+      id:
+        type: string
+      meta:
+        $ref: '#/definitions/v1.ContributeMeta'
+      node_deleted:
+        description: 'NodeDeleted: NodeID is set but the document no longer exists'
+        type: boolean
+      node_id:
+        description: |-
+          NodeID: the document changed or, once a new document is approved, created
+          ("" before that)
+        type: string
+      node_name:
+        description: 'NodeName: its current title, "" when NodeDeleted'
+        type: string
+      reason:
+        description: 'Reason: the submitter''s description'
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/consts.ContributeStatus'
+        description: pending, approved, rejected
+      submitter:
+        allOf:
+        - $ref: '#/definitions/v1.ContributeSubmitter'
+        description: 'Submitter, AuthName: AuthName is "" unless Submitter is member'
+      type:
+        allOf:
+        - $ref: '#/definitions/consts.ContributeType'
+        description: 'add: new document, edit: change of a document'
+    type: object
+  v1.ContributeListResp:
+    properties:
+      list:
+        items:
+          $ref: '#/definitions/v1.ContributeItem'
+        type: array
+      total:
+        type: integer
+    type: object
+  v1.ContributeMeta:
+    properties:
+      content_type:
+        description: html or md
+        type: string
+      emoji:
+        type: string
+    type: object
+  v1.ContributeOriginalNode:
+    properties:
+      content:
+        type: string
+      id:
+        type: string
+      meta:
+        $ref: '#/definitions/v1.ContributeMeta'
+      name:
+        type: string
+      version:
+        description: 'Version: draft version, to send as base_version with the approval'
+        type: string
+    type: object
+  v1.ContributeParent:
+    properties:
+      deleted:
+        type: boolean
+      id:
+        type: string
+      name:
+        description: 'Name, NavID: "" when Deleted'
+        type: string
+      nav_id:
+        type: string
+    type: object
+  v1.ContributeSubmitter:
+    enum:
+    - anonymous
+    - member
+    - left
+    type: string
+    x-enum-varnames:
+    - ContributeSubmitterAnonymous
+    - ContributeSubmitterMember
+    - ContributeSubmitterLeft
   v1.ConversationListItems:
     properties:
       data:
@@ -4342,6 +4600,11 @@ definitions:
         type: array
       total:
         type: integer
+    type: object
+  v1.FileUploadResp:
+    properties:
+      key:
+        type: string
     type: object
   v1.KBUserInviteReq:
     properties:
@@ -4653,7 +4916,7 @@ definitions:
       answerable_groups:
         description: 可被问答
         items:
-          $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail'
+          $ref: '#/definitions/domain.NodeGroupDetail'
         type: array
       id:
         type: string
@@ -4681,12 +4944,12 @@ definitions:
       visible_groups:
         description: 导航内可见
         items:
-          $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail'
+          $ref: '#/definitions/domain.NodeGroupDetail'
         type: array
       visitable_groups:
         description: 可被访问
         items:
-          $ref: '#/definitions/github_com_chaitin_panda-wiki_domain.NodeGroupDetail'
+          $ref: '#/definitions/domain.NodeGroupDetail'
         type: array
     type: object
   v1.NodePermissionSource:
@@ -4848,6 +5111,66 @@ definitions:
       session_count:
         description: 访问用户数，按小时去重后相加，没有数据时为 null
         type: integer
+    type: object
+  v1.SubmitContributeReq:
+    properties:
+      base_release_id:
+        maxLength: 191
+        type: string
+      captcha_token:
+        type: string
+      content:
+        description: |-
+          Content: at most 1 MiB. Images, attachments, audio, video, embedded
+          pages and uploaded files may only be ones the original already has;
+          styles are limited to colours, fonts, sizes, alignment and indentation
+        type: string
+      content_type:
+        enum:
+        - html
+        - md
+        type: string
+      emoji:
+        maxLength: 32
+        type: string
+      name:
+        description: |-
+          Name, Emoji: title (at most 255 characters) and icon of a new document;
+          ignored for a change, which only replaces the body
+        type: string
+      node_id:
+        description: |-
+          NodeID, BaseReleaseID: the document to change and the published
+          version it was read in (id of the document detail); edit only
+        maxLength: 191
+        type: string
+      parent_id:
+        description: 'ParentID: folder for a new document, "" for the top level; add
+          only'
+        maxLength: 191
+        type: string
+      reason:
+        description: 'Reason: description for the reviewer, at most 500 characters'
+        maxLength: 500
+        type: string
+      type:
+        allOf:
+        - $ref: '#/definitions/consts.ContributeType'
+        enum:
+        - add
+        - edit
+    required:
+    - captcha_token
+    - content
+    - content_type
+    - reason
+    - type
+    type: object
+  v1.SubmitContributeResp:
+    properties:
+      id:
+        description: id of the contribution
+        type: string
     type: object
   v1.UpdateNodeDetailResp:
     properties:
@@ -5471,6 +5794,134 @@ paths:
       summary: 批量审核评论
       tags:
       - comment
+  /api/pro/v1/contribute/audit:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        通过或拒绝一条待审核的贡献，只生效一次。通过必须带上审核人看到的 content_version，和库里的不一致时拒绝；
+        通过只写草稿，不发布：
+        新增类在 parent_id 文件夹（或 nav_id 栏目的顶层）创建草稿文档，权限按目录继承；
+        修改类替换原文草稿的正文，被替换的草稿存入草稿记录。base_version 是审核人看到的草稿版本，
+        草稿已不是这个版本时返回 40009（data=domain.NodeDraftConflict）；草稿和提交时依据的发布版本不同时需要
+        overwrite=true 才会覆盖。拒绝可以带理由。需要知识库文档管理权限。
+        本接口不检查正文是否新增了图片、内嵌页面、流程图等：后台审核页面用编辑器核对，有新增就不能通过；直接调用时要自己核对。
+        正文里的站内文件按草稿登记；审核人不为投稿里的链接担保，属于其他知识库的文件不会因此能打开。
+      parameters:
+      - description: 16 到 64 位字母、数字、_ 或 -：1 小时内用同一个值再次提交相同内容，返回第一次的结果，不会重复创建；写入的文档已被删除时提示已处理，见
+          docs/adr/ADR-0001-idempotency-key.md
+        in: header
+        name: Idempotency-Key
+        type: string
+      - description: decision
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.ContributeAuditReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.ContributeAuditResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 审核贡献
+      tags:
+      - Contribute
+  /api/pro/v1/contribute/detail:
+    get:
+      description: 一条贡献的正文；修改类同时返回原文当前的草稿、提交时依据的发布版本，以及两者是否不同（conflict：提交后改过，或提交前就有未发布的草稿）。需要知识库文档管理权限。
+      parameters:
+      - in: query
+        name: id
+        required: true
+        type: string
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.ContributeDetailResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 获取贡献详情
+      tags:
+      - Contribute
+  /api/pro/v1/contribute/list:
+    get:
+      description: 读者提交的新文档和修改建议，按提交时间倒序分页（每页最多 100 条），可按状态、文档标题和提交人姓名筛选，不含正文。提交人只返回显示名称。需要知识库文档管理权限。
+      parameters:
+      - description: 'AuthName: part of the submitter''s name'
+        in: query
+        maxLength: 255
+        name: auth_name
+        type: string
+      - in: query
+        name: kb_id
+        required: true
+        type: string
+      - description: 'NodeName: part of the title of the contribution or of the document'
+        in: query
+        maxLength: 255
+        name: node_name
+        type: string
+      - in: query
+        minimum: 1
+        name: page
+        required: true
+        type: integer
+      - in: query
+        minimum: 1
+        name: per_page
+        required: true
+        type: integer
+      - description: 'Status: pending, approved or rejected; empty for all'
+        enum:
+        - pending
+        - approved
+        - rejected
+        in: query
+        name: status
+        type: string
+        x-enum-varnames:
+        - ContributeStatusPending
+        - ContributeStatusApproved
+        - ContributeStatusRejected
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.ContributeListResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 获取贡献列表
+      tags:
+      - Contribute
   /api/pro/v1/document/feedback:
     delete:
       description: 一次最多 100 条（ids=1&ids=2）。有任何一条不属于 kb_id（或已被删除）时整批不删。需要知识库数据运营权限。
@@ -6012,7 +6463,7 @@ paths:
         name: param
         required: true
         schema:
-          $ref: '#/definitions/github_com_chaitin_panda-wiki_api_auth_v1.AuthSetReq'
+          $ref: '#/definitions/v1.AuthSetReq'
       produces:
       - application/json
       responses:
@@ -8718,6 +9169,53 @@ paths:
       summary: WecomShareTicket
       tags:
       - share_auth
+  /share/pro/v1/contribute/submit:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        读者提交新文档，或对已发布文档的修改建议，进入后台审核，不会直接上线。
+        必须先登录（没有登录返回 401）；没有开启登录的知识库不能投稿（返回 403）。
+        知识库需开启“文档贡献”；每次提交都要验证码，每人每分钟最多 10 次。
+        带 Idempotency-Key 时，同一次提交重发只存一条，返回第一次的结果，不再检查验证码和次数。
+        修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。
+        新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。
+        正文含脚本、事件属性等有害内容时拒绝。
+        正文太长、页面打开会卡住时也拒绝（例如整篇超过 14 万字、一段或表格的一格超过 2000 字、表格超过 100 列）；原文已经超过的，总数可以多出上限的 5%，太长的段落只能改少量字。
+        图片、附件、音视频、内嵌页面、流程图、公式、站内文件和特殊样式只能保留原文里已有的，本接口不检查：前台提交前提示，后台审核页面用编辑器核对，有新增就不能采纳。
+        每人每篇文档最多 3 条待审修改，最多 10 篇待审新文档，合计最多 20 条。
+      parameters:
+      - description: kb id
+        in: header
+        name: X-KB-ID
+        required: true
+        type: string
+      - description: 16 到 64 位字母、数字、_ 或 -：1 小时内同一浏览器（没有浏览器标识 x-pw-session-id 时不生效）用同一个值再次提交相同内容，返回第一次的结果，不会重复提交，见
+          docs/adr/ADR-0001-idempotency-key.md
+        in: header
+        name: Idempotency-Key
+        type: string
+      - description: contribution
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/v1.SubmitContributeReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/v1.SubmitContributeResp'
+              type: object
+      summary: 提交文档贡献
+      tags:
+      - ShareContribute
   /share/pro/v1/document/feedback:
     post:
       consumes:
@@ -8889,7 +9387,7 @@ paths:
         name: param
         required: true
         schema:
-          $ref: '#/definitions/github_com_chaitin_panda-wiki_api_share_v1.AuthGitHubReq'
+          $ref: '#/definitions/v1.AuthGitHubReq'
       produces:
       - application/json
       responses:
@@ -8900,7 +9398,7 @@ paths:
             - $ref: '#/definitions/domain.PWResponse'
             - properties:
                 data:
-                  $ref: '#/definitions/github_com_chaitin_panda-wiki_api_share_v1.AuthGitHubResp'
+                  $ref: '#/definitions/v1.AuthGitHubResp'
               type: object
       summary: GitHub登录
       tags:
@@ -9264,7 +9762,7 @@ paths:
             - $ref: '#/definitions/domain.Response'
             - properties:
                 data:
-                  $ref: '#/definitions/github_com_chaitin_panda-wiki_api_share_v1.FileUploadResp'
+                  $ref: '#/definitions/v1.FileUploadResp'
               type: object
       summary: 文件上传
       tags:
@@ -9273,7 +9771,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: 前台用户上传文件,目前只支持图片文件上传
+      description: 已停用，一律拒绝。只有文档贡献编辑页用过这个接口，而贡献暂不支持上传文件，也不能引用原文里没有的站内文件
       operationId: share-FileUploadByUrl
       parameters:
       - description: body

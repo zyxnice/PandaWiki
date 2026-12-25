@@ -1,0 +1,124 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 9924615f750bbbcaff486aa3f01ceabdae704aef..26f62e46e0dfaa4eb1725fb7a36b00cf8f8b9ba8 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -58,6 +58,42 @@ function parseNodes(nodes, className = []) {
+ function getHighlightNodes(result) {
+   return result.value || result.children || [];
+ }
++// PandaWiki patch: how much of a document is highlighted. Most languages need a time that grows with
++// the square of the length of a line, or of words without punctuation, and without a language every
++// one of about 190 is tried: a log of 30 KB took a minute. What is over is shown without colors.
++var MAX_CHARS = 8e4;
++var MAX_COST = 2e7;
++var DETECTED = 1e3;
++var COMMON = /^(?:xml|html|bash|sh|shell|c|cpp|csharp|css|markdown|md|diff|ruby|go|graphql|ini|toml|java|javascript|js|jsx|json|kotlin|less|lua|makefile|perl|objectivec|php|plaintext|text|txt|python|py|r|rust|scss|sql|swift|typescript|ts|tsx|yaml|yml)$/i;
++function costOf(text) {
++  let cost = (text.split("<").length - 1) ** 2;
++  for (const run of text.match(/[\w\s]+/g) || []) cost += run.length ** 2;
++  for (const line of text.split("\n")) cost += line.length ** 2;
++  return cost;
++}
++function limitedHighlight(lowlight) {
++  let chars = 0;
++  let cost = 0;
++  const allowed = (text, weight) => {
++    if (chars + (text.length + 50) * weight > MAX_CHARS) return false;
++    const own = costOf(text) * weight;
++    if (cost + own > MAX_COST) return false;
++    chars += (text.length + 50) * weight;
++    cost += own;
++    return true;
++  };
++  const plain = (text) => ({ children: [{ type: "text", value: text }] });
++  const highlight2 = (language, text) => allowed(text, COMMON.test(language) ? 1 : 2.7) ? lowlight.highlight(language, text) : plain(text);
++  const highlightAuto = (text) => {
++    const head = text.slice(0, DETECTED);
++    if (!allowed(head, 4)) return plain(text);
++    const found = lowlight.highlightAuto(head);
++    const language = found.data && found.data.language;
++    if (head === text) return found;
++    return language ? highlight2(language, text) : plain(text);
++  };
++  return { highlight: highlight2, highlightAuto };
++}
+ function registered(aliasOrLanguage) {
+   return Boolean(import_core2.default.getLanguage(aliasOrLanguage));
+ }
+@@ -68,12 +104,13 @@ function getDecorations({
+   defaultLanguage
+ }) {
+   const decorations = [];
++  const limited = limitedHighlight(lowlight);
+   (0, import_core.findChildren)(doc, (node) => node.type.name === name).forEach((block) => {
+     var _a;
+     let from = block.pos + 1;
+     const language = block.node.attrs.language || defaultLanguage;
+     const languages = lowlight.listLanguages();
+-    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(lowlight.highlight(language, block.node.textContent)) : getHighlightNodes(lowlight.highlightAuto(block.node.textContent));
++    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(limited.highlight(language, block.node.textContent)) : getHighlightNodes(limited.highlightAuto(block.node.textContent));
+     parseNodes(nodes).forEach((node) => {
+       const to = from + node.text.length;
+       if (node.classes.length) {
+diff --git a/dist/index.js b/dist/index.js
+index 438b0f26c55dec531d7cd08f6c76af35247b0b73..e971b33002acece95a7da0c9b38e7370a7ba5e44 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -21,6 +21,42 @@ function parseNodes(nodes, className = []) {
+ function getHighlightNodes(result) {
+   return result.value || result.children || [];
+ }
++// PandaWiki patch: how much of a document is highlighted. Most languages need a time that grows with
++// the square of the length of a line, or of words without punctuation, and without a language every
++// one of about 190 is tried: a log of 30 KB took a minute. What is over is shown without colors.
++var MAX_CHARS = 8e4;
++var MAX_COST = 2e7;
++var DETECTED = 1e3;
++var COMMON = /^(?:xml|html|bash|sh|shell|c|cpp|csharp|css|markdown|md|diff|ruby|go|graphql|ini|toml|java|javascript|js|jsx|json|kotlin|less|lua|makefile|perl|objectivec|php|plaintext|text|txt|python|py|r|rust|scss|sql|swift|typescript|ts|tsx|yaml|yml)$/i;
++function costOf(text) {
++  let cost = (text.split("<").length - 1) ** 2;
++  for (const run of text.match(/[\w\s]+/g) || []) cost += run.length ** 2;
++  for (const line of text.split("\n")) cost += line.length ** 2;
++  return cost;
++}
++function limitedHighlight(lowlight) {
++  let chars = 0;
++  let cost = 0;
++  const allowed = (text, weight) => {
++    if (chars + (text.length + 50) * weight > MAX_CHARS) return false;
++    const own = costOf(text) * weight;
++    if (cost + own > MAX_COST) return false;
++    chars += (text.length + 50) * weight;
++    cost += own;
++    return true;
++  };
++  const plain = (text) => ({ children: [{ type: "text", value: text }] });
++  const highlight2 = (language, text) => allowed(text, COMMON.test(language) ? 1 : 2.7) ? lowlight.highlight(language, text) : plain(text);
++  const highlightAuto = (text) => {
++    const head = text.slice(0, DETECTED);
++    if (!allowed(head, 4)) return plain(text);
++    const found = lowlight.highlightAuto(head);
++    const language = found.data && found.data.language;
++    if (head === text) return found;
++    return language ? highlight2(language, text) : plain(text);
++  };
++  return { highlight: highlight2, highlightAuto };
++}
+ function registered(aliasOrLanguage) {
+   return Boolean(highlight.getLanguage(aliasOrLanguage));
+ }
+@@ -31,12 +67,13 @@ function getDecorations({
+   defaultLanguage
+ }) {
+   const decorations = [];
++  const limited = limitedHighlight(lowlight);
+   findChildren(doc, (node) => node.type.name === name).forEach((block) => {
+     var _a;
+     let from = block.pos + 1;
+     const language = block.node.attrs.language || defaultLanguage;
+     const languages = lowlight.listLanguages();
+-    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(lowlight.highlight(language, block.node.textContent)) : getHighlightNodes(lowlight.highlightAuto(block.node.textContent));
++    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(limited.highlight(language, block.node.textContent)) : getHighlightNodes(limited.highlightAuto(block.node.textContent));
+     parseNodes(nodes).forEach((node) => {
+       const to = from + node.text.length;
+       if (node.classes.length) {

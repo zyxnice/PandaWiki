@@ -6,6 +6,7 @@ packages:
 patchedDependencies:
   '@ctzhian/tiptap@3.0.4': patches/@ctzhian__tiptap@3.0.4.patch
   '@tiptap/markdown@3.14.0': patches/@tiptap__markdown@3.14.0.patch
+  '@tiptap/extension-code-block-lowlight@3.14.0': patches/@tiptap__extension-code-block-lowlight@3.14.0.patch
   '@tiptap/extension-list@3.14.0': patches/@tiptap__extension-list@3.14.0.patch
   '@tiptap/extension-mathematics@3.14.0': patches/@tiptap__extension-mathematics@3.14.0.patch
   marked@15.0.12: patches/marked@15.0.12.patch

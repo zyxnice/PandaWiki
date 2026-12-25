@@ -48,10 +48,16 @@ export const LIMITS = {
   blocks: 4000,
   /** 标题、链接、代码块 */
   parts: 1500,
-  /** 图片、公式、附件、流程图、分栏等，只能是原文里有的，但可以重复很多次 */
+  /**
+   * 图片、公式、附件、流程图、分栏等，只能是原文里有的，但可以重复很多次；还有单独成块的链接，
+   * 每个的排版都比一段文字慢得多
+   */
   objects: 300,
-  /** 所有流程图的源代码一共的字数：新的不能加，但原文里很大的一张重复几次，每次都要重新画 */
-  flows: 10_000,
+  /**
+   * 所有流程图和公式的源代码一共的字数：新的不能加，但原文里很大的一个可以重复很多次，每次都要
+   * 重新画
+   */
+  drawn: 10_000,
   /** 引用、列表、表格等一层套一层的层数 */
   depth: 100,
 };
@@ -106,9 +112,9 @@ const MESSAGES: {
   parts: it =>
     `标题、链接和代码块太多：共 ${it.n} 个，最多 ${LIMITS.parts} 个，请拆成多篇`,
   objects: it =>
-    `图片、公式、附件、流程图、分栏等太多：共 ${it.n} 个，最多 ${LIMITS.objects} 个，请拆成多篇`,
-  flows: it =>
-    `流程图的源代码太多：共 ${it.n} 字，最多 ${LIMITS.flows} 字，请减少流程图，或者拆成多篇`,
+    `图片、公式、附件、流程图、分栏、单独成块的链接等太多：共 ${it.n} 个，最多 ${LIMITS.objects} 个，请拆成多篇`,
+  drawn: it =>
+    `流程图和公式的源代码太多：共 ${it.n} 字，最多 ${LIMITS.drawn} 字，请减少一些，或者拆成多篇`,
   depth: it =>
     `嵌套太深：有 ${it.n} 层，引用、列表、表格等最多套 ${LIMITS.depth} 层，请减少层数`,
 };
@@ -446,6 +452,7 @@ const shownIn = ({ type: { name }, attrs }: Typed) =>
     .map(([attr, value]) => [`${name}.${attr}`, String(value)]);
 
 const TEXT_TYPES = new Set(['text', 'hardBreak', 'emoji', 'horizontalRule']);
+const DRAWN = new Set(['flow', 'inlineMath', 'blockMath']);
 const PARTS = new Set(['heading', 'inlineLink', 'blockLink', 'codeBlock']);
 
 /** 没写完、没成为链接的 [a](b 也按链接算：Markdown 每次打开都要从它读到一段的末尾 */
@@ -456,7 +463,7 @@ const rowOf = (table: number, row: number) =>
 
 /** 编辑器读出的文档有多少内容 */
 export function measureDoc(doc: DocNode, markdown: boolean): Measure {
-  let [blocks, parts, objects, flows, depth, tables] = [0, 0, 0, 0, 0, 0];
+  let [blocks, parts, objects, drawn, depth, tables] = [0, 0, 0, 0, 0, 0];
   const columns: Amount = { n: 0 };
   const paragraphs = new Paragraphs();
   const addOther = ([attr, text]: string[]) =>
@@ -494,9 +501,13 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
     const { name } = node.type;
     depth = Math.max(depth, level);
     if (PARTS.has(name)) parts++;
-    else if (name === 'flipGrid' || (node.isLeaf && !TEXT_TYPES.has(name)))
+    if (
+      name === 'flipGrid' ||
+      (node.isLeaf && !TEXT_TYPES.has(name) && name !== 'inlineLink')
+    )
       objects++;
-    if (name === 'flow') flows += String(node.attrs.code ?? '').length;
+    if (DRAWN.has(name))
+      drawn += String(node.attrs.code ?? node.attrs.latex ?? '').length;
     const table = name === 'table' && ++tables;
     if (table) {
       const n = columnsOf(node);
@@ -532,7 +543,7 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
     blocks: { n: blocks },
     parts: { n: parts },
     objects: { n: objects },
-    flows: { n: flows },
+    drawn: { n: drawn },
     depth: { n: depth },
   };
 }

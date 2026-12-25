@@ -11,7 +11,7 @@
     "parts": 1500,
     "objects": 300,
     "depth": 100,
-    "flows": 10000
+    "drawn": 10000
   },
   "cases": [
     {
@@ -1955,7 +1955,7 @@
         ["&#10;  A1[开始] --> B1[结束]", 250],
         ["\"></div>", 1]
       ],
-      "refused": "流程图的源代码太多：共 1",
+      "refused": "流程图和公式的源代码太多：共 1",
       "before": [
         ["<div data-type=\"flow\" data-code=\"graph TD", 1],
         ["&#10;  A1[开始] --> B1[结束]", 250],
@@ -2001,12 +2001,102 @@
         ["  A1[开始] --> B1[结束]\n", 250],
         ["```\n\n", 1]
       ],
-      "refused": "流程图的源代码太多：共 1",
+      "refused": "流程图和公式的源代码太多：共 1",
       "before": [
         ["```mermaid\ngraph TD\n", 1],
         ["  A1[开始] --> B1[结束]\n", 250],
         ["```\n\n", 1]
       ]
+    },
+    {
+      "name": "formula of the original, many times",
+      "markdown": false,
+      "parts": [
+        ["<div data-type=\"block-math\" data-latex=\"", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\"></div><p>设<span data-type=\"inline-math\" data-latex=\"", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\"></span></p>", 1],
+        ["<div data-type=\"block-math\" data-latex=\"", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\"></div><p>设<span data-type=\"inline-math\" data-latex=\"", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\"></span></p>", 1],
+        ["<div data-type=\"block-math\" data-latex=\"", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\"></div><p>设<span data-type=\"inline-math\" data-latex=\"", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\"></span></p>", 1]
+      ],
+      "refused": "流程图和公式的源代码太多：共 1",
+      "before": [
+        ["<div data-type=\"block-math\" data-latex=\"", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\"></div><p>设<span data-type=\"inline-math\" data-latex=\"", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\"></span></p>", 1]
+      ]
+    },
+    {
+      "name": "md formula of the original, many times",
+      "markdown": true,
+      "parts": [
+        ["$$\n", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\n$$\n\n", 1],
+        ["$$\n", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\n$$\n\n", 1],
+        ["$$\n", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\n$$\n\n", 1],
+        ["$$\n", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\n$$\n\n", 1],
+        ["$$\n", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\n$$\n\n", 1],
+        ["$$\n", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\n$$\n\n", 1]
+      ],
+      "refused": "流程图和公式的源代码太多：共 1",
+      "before": [
+        ["$$\n", 1],
+        ["a_{11}x_1 + a_{12}x_2 = b ", 70],
+        ["\n$$\n\n", 1]
+      ],
+      "only_read": true
+    },
+    {
+      "name": "usual formulas",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>设<span data-type=\"inline-math\" data-latex=\"\\sum_{i=1}^n x_i = 1\"></span></p>",
+          290
+        ]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "many links on lines of their own",
+      "markdown": false,
+      "parts": [
+        ["<a type=\"block\" href=\"https://a.example/\">链接</a>", 301]
+      ],
+      "refused": "图片、公式、附件、流程图、分栏、单独成块的链接等太多：共 301 个"
+    },
+    {
+      "name": "usual links on lines of their own",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>说明</p><a type=\"block\" href=\"https://a.example/\">链接</a>",
+          300
+        ]
+      ],
+      "refused": ""
     }
   ]
 }

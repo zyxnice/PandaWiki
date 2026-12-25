@@ -38,7 +38,7 @@ const (
 	limBlocks    = "blocks"
 	limParts     = "parts"
 	limObjects   = "objects"
-	limFlows     = "flows" // the sources of all flowcharts together
+	limDrawn     = "drawn" // the sources of all flowcharts and formulas together
 	limDepth     = "depth"
 )
 
@@ -84,7 +84,7 @@ const (
 	maxContributeBlocks    = 4000
 	maxContributeParts     = 1500
 	maxContributeObjects   = 300
-	maxContributeFlows     = 10_000
+	maxContributeDrawn     = 10_000
 	maxContributeDepth     = 100
 )
 
@@ -126,10 +126,10 @@ var contributeLimits = []contributeLimit{
 		return fmt.Sprintf("标题、链接和代码块太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeParts)
 	}},
 	{limObjects, maxContributeObjects, false, func(a contributeAmount) string {
-		return fmt.Sprintf("图片、公式、附件、流程图、分栏等太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeObjects)
+		return fmt.Sprintf("图片、公式、附件、流程图、分栏、单独成块的链接等太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeObjects)
 	}},
-	{limFlows, maxContributeFlows, false, func(a contributeAmount) string {
-		return fmt.Sprintf("流程图的源代码太多：共 %d 字，最多 %d 字，请减少流程图，或者拆成多篇", a.n, maxContributeFlows)
+	{limDrawn, maxContributeDrawn, false, func(a contributeAmount) string {
+		return fmt.Sprintf("流程图和公式的源代码太多：共 %d 字，最多 %d 字，请减少一些，或者拆成多篇", a.n, maxContributeDrawn)
 	}},
 	{limDepth, maxContributeDepth, false, func(a contributeAmount) string {
 		return fmt.Sprintf("嵌套太深：有 %d 层，引用、列表、表格等最多套 %d 层，请减少层数", a.n, maxContributeDepth)
@@ -739,6 +739,7 @@ func scanContributeHTML(body string, m contributeMeasure) {
 				closeLink()
 				link.open(attrs)
 				if link.block {
+					m.add(limObjects, 1)
 					end()
 				}
 			case link.on && blockTags[tag]:
@@ -823,9 +824,10 @@ func scanContributeHTML(body string, m contributeMeasure) {
 				}
 			case tag == "div" && kind == "flow":
 				paragraphs.check(attrs["data-code"], kindCode, "流程图", "")
-				m.add(limFlows, utf16Length(attrs["data-code"]))
+				m.add(limDrawn, utf16Length(attrs["data-code"]))
 			case kind == "inline-math", kind == "block-math":
 				shown, label = attrs["data-latex"], "公式"
+				m.add(limDrawn, utf16Length(shown))
 			case kind == "emoji":
 				shown = attrs["data-name"]
 			case kind == "upload-progress", kind == "inline-upload-progress":
@@ -883,7 +885,7 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 			code := strings.Join(lines, "\n")
 			paragraphs.add(code, kindCode, "", "")
 			if language == "mermaid" {
-				m.add(limFlows, utf16Length(code))
+				m.add(limDrawn, utf16Length(code))
 			}
 		case len(lines) > 0 && !inHTML:
 			paragraphs.addMarkdown(strings.Join(lines, "\n"), "")

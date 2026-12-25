@@ -1,8 +1,8 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 9924615f750bbbcaff486aa3f01ceabdae704aef..4e6010230cf5d03707b4ec5d3b24846df6a75809 100644
+index 9924615f750bbbcaff486aa3f01ceabdae704aef..8b06d0bc8b8c56ab90d264a71ff07ffab9453a0c 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -58,6 +58,63 @@ function parseNodes(nodes, className = []) {
+@@ -58,6 +58,84 @@ function parseNodes(nodes, className = []) {
  function getHighlightNodes(result) {
    return result.value || result.children || [];
  }
@@ -13,14 +13,35 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..4e6010230cf5d03707b4ec5d3b24846d
 +var MAX_COST = 4e8; // about a second
 +var MAX_DETECTED = 2e5;
 +var DETECTED = 1e3;
-+// PandaWiki patch: where the text turns from right-to-left to left-to-right and back tens of
-+// thousands of times, the browser takes seconds to lay out one block. Such a block is shown from
-+// left to right only. No code people write is like that
++// PandaWiki patch: what the browser takes seconds to lay out is shown without colors and in a
++// simpler way. A line with many letters that join or combine is shaped again for each line it is
++// wrapped to: with too many long ones in a document, the block is not wrapped, but scrolls. And
++// where the text turns from right-to-left to left-to-right and back very often, all of it is shown
++// from left to right
++var MAX_JOINED = 1e7;
 +var MAX_TURNS = 1e4;
 +var RIGHT_TO_LEFT = "\\u0590-\\u08ff\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufb1d-\\ufdff\\ufe70-\\ufefc\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}";
++var JOINED = new RegExp(`[${RIGHT_TO_LEFT}\\u1800-\\u18af\\p{M}]`, "gu");
++var MONGOLIAN = /[\u1800-\u18af]/g;
 +var TURNS = new RegExp(`[${RIGHT_TO_LEFT}]+`, "gu");
 +var NO_DIRECTION = new RegExp(`[^\\p{L}\\p{N}${RIGHT_TO_LEFT}]+`, "gu");
-+var turnsTooOften = (text) => text.search(TURNS) !== -1 && (text.replace(NO_DIRECTION, "").match(TURNS) || []).length > MAX_TURNS;
++var countOf = (text, signs) => (text.match(signs) || []).length;
++function simplerStyles() {
++  let joined = 0;
++  return (text) => {
++    if (text.search(JOINED) === -1) {
++      return "";
++    }
++    const own = text.split("\n").reduce((sum, line) => sum + (countOf(line, JOINED) + 3 * countOf(line, MONGOLIAN)) * line.length, 0);
++    const isWide = joined + own > MAX_JOINED;
++    joined += isWide ? 0 : own;
++    const turns = countOf(text.replace(NO_DIRECTION, ""), TURNS);
++    return [
++      isWide && "display: block; overflow-x: auto; white-space: pre",
++      turns > MAX_TURNS && "direction: ltr; unicode-bidi: bidi-override"
++    ].filter(Boolean).join("; ");
++  };
++}
 +var remembered = /* @__PURE__ */ new WeakMap();
 +function costOf(text, language) {
 +  const count = (sign) => text.split(sign).length - 1;
@@ -66,16 +87,18 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..4e6010230cf5d03707b4ec5d3b24846d
  function registered(aliasOrLanguage) {
    return Boolean(import_core2.default.getLanguage(aliasOrLanguage));
  }
-@@ -68,12 +125,17 @@ function getDecorations({
+@@ -68,12 +146,19 @@ function getDecorations({
    defaultLanguage
  }) {
    const decorations = [];
 +  const limited = limitedHighlight(lowlight);
++  const styleOf = simplerStyles();
    (0, import_core.findChildren)(doc, (node) => node.type.name === name).forEach((block) => {
      var _a;
      let from = block.pos + 1;
-+    if (turnsTooOften(block.node.textContent)) {
-+      decorations.push(Decoration.inline(from, from + block.node.content.size, { style: "direction: ltr; unicode-bidi: bidi-override" }));
++    const style = styleOf(block.node.textContent);
++    if (style) {
++      decorations.push(Decoration.inline(from, from + block.node.content.size, { style }));
 +      return;
 +    }
      const language = block.node.attrs.language || defaultLanguage;
@@ -86,10 +109,10 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..4e6010230cf5d03707b4ec5d3b24846d
        const to = from + node.text.length;
        if (node.classes.length) {
 diff --git a/dist/index.js b/dist/index.js
-index 438b0f26c55dec531d7cd08f6c76af35247b0b73..f411c3f68d28980a8ff1021456f43674e4f529c8 100644
+index 438b0f26c55dec531d7cd08f6c76af35247b0b73..807da4219e586159068ef187bd0caa5af9919a47 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -21,6 +21,63 @@ function parseNodes(nodes, className = []) {
+@@ -21,6 +21,84 @@ function parseNodes(nodes, className = []) {
  function getHighlightNodes(result) {
    return result.value || result.children || [];
  }
@@ -100,14 +123,35 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..f411c3f68d28980a8ff1021456f43674
 +var MAX_COST = 4e8; // about a second
 +var MAX_DETECTED = 2e5;
 +var DETECTED = 1e3;
-+// PandaWiki patch: where the text turns from right-to-left to left-to-right and back tens of
-+// thousands of times, the browser takes seconds to lay out one block. Such a block is shown from
-+// left to right only. No code people write is like that
++// PandaWiki patch: what the browser takes seconds to lay out is shown without colors and in a
++// simpler way. A line with many letters that join or combine is shaped again for each line it is
++// wrapped to: with too many long ones in a document, the block is not wrapped, but scrolls. And
++// where the text turns from right-to-left to left-to-right and back very often, all of it is shown
++// from left to right
++var MAX_JOINED = 1e7;
 +var MAX_TURNS = 1e4;
 +var RIGHT_TO_LEFT = "\\u0590-\\u08ff\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufb1d-\\ufdff\\ufe70-\\ufefc\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}";
++var JOINED = new RegExp(`[${RIGHT_TO_LEFT}\\u1800-\\u18af\\p{M}]`, "gu");
++var MONGOLIAN = /[\u1800-\u18af]/g;
 +var TURNS = new RegExp(`[${RIGHT_TO_LEFT}]+`, "gu");
 +var NO_DIRECTION = new RegExp(`[^\\p{L}\\p{N}${RIGHT_TO_LEFT}]+`, "gu");
-+var turnsTooOften = (text) => text.search(TURNS) !== -1 && (text.replace(NO_DIRECTION, "").match(TURNS) || []).length > MAX_TURNS;
++var countOf = (text, signs) => (text.match(signs) || []).length;
++function simplerStyles() {
++  let joined = 0;
++  return (text) => {
++    if (text.search(JOINED) === -1) {
++      return "";
++    }
++    const own = text.split("\n").reduce((sum, line) => sum + (countOf(line, JOINED) + 3 * countOf(line, MONGOLIAN)) * line.length, 0);
++    const isWide = joined + own > MAX_JOINED;
++    joined += isWide ? 0 : own;
++    const turns = countOf(text.replace(NO_DIRECTION, ""), TURNS);
++    return [
++      isWide && "display: block; overflow-x: auto; white-space: pre",
++      turns > MAX_TURNS && "direction: ltr; unicode-bidi: bidi-override"
++    ].filter(Boolean).join("; ");
++  };
++}
 +var remembered = /* @__PURE__ */ new WeakMap();
 +function costOf(text, language) {
 +  const count = (sign) => text.split(sign).length - 1;
@@ -153,16 +197,18 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..f411c3f68d28980a8ff1021456f43674
  function registered(aliasOrLanguage) {
    return Boolean(highlight.getLanguage(aliasOrLanguage));
  }
-@@ -31,12 +88,17 @@ function getDecorations({
+@@ -31,12 +109,19 @@ function getDecorations({
    defaultLanguage
  }) {
    const decorations = [];
 +  const limited = limitedHighlight(lowlight);
++  const styleOf = simplerStyles();
    findChildren(doc, (node) => node.type.name === name).forEach((block) => {
      var _a;
      let from = block.pos + 1;
-+    if (turnsTooOften(block.node.textContent)) {
-+      decorations.push(Decoration.inline(from, from + block.node.content.size, { style: "direction: ltr; unicode-bidi: bidi-override" }));
++    const style = styleOf(block.node.textContent);
++    if (style) {
++      decorations.push(Decoration.inline(from, from + block.node.content.size, { style }));
 +      return;
 +    }
      const language = block.node.attrs.language || defaultLanguage;

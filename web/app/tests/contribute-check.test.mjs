@@ -631,18 +631,23 @@ test(
           [40, 80, 100, 1, 1],
         );
 
-        // text of both directions, one letter each, took 6 s to lay out
-        const [turning, comments] = await run('colors', [
+        // text of both directions, one letter each, took 6 s to lay out; long
+        // lines of letters that join 9 s, in one block or in several
+        const joined = `${'\u182e'.repeat(98)} `.repeat(20) + '\n';
+        const [turning, long, several, comments] = await run('colors', [
           block(`${'aא'.repeat(500)}\n`.repeat(120), 'js'),
+          block(joined.repeat(40)),
+          md(`\`\`\`\n${joined.repeat(5)}\`\`\`\n\n`.repeat(8)),
           block(
             'const a = foo(b, 1); // שלום עולם, مرحبا\n'.repeat(1500),
             'js',
           ),
         ]);
         assert.deepEqual([turning.oneWay, turning.length], [true, 120_119]);
+        assert.deepEqual([long.scrolls, several.scrolls], [true, true]);
         assert.deepEqual(
-          [comments.oneWay, comments.colored > 0],
-          [false, true],
+          [comments.oneWay, comments.scrolls, comments.colored > 0],
+          [false, false, true],
         );
       },
     );

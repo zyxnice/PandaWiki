@@ -271,6 +271,7 @@ Object.assign(window, {
       blocks: number;
       length: number;
       oneWay: boolean;
+      scrolls: boolean;
     }[] = [];
     for (const sample of samples) {
       const place = new Place();
@@ -284,6 +285,8 @@ Object.assign(window, {
         length: text?.querySelector('code')?.textContent?.length ?? 0,
         // shown from left to right only
         oneWay: !!text?.querySelector('pre [style*="bidi-override"]'),
+        // not wrapped
+        scrolls: !!text?.querySelector('pre [style*="overflow-x: auto"]'),
       });
       place.remove();
     }

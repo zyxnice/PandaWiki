@@ -564,6 +564,23 @@ test(
       assert.ok(ms < 20_000, `${ms} ms`); // 1 s here, 80 s before
     });
 
+    await t.test('many ::: blocks in Markdown', async () => {
+      // each of them, and each paragraph, read everything below it
+      const lines = count => `${'a\n'.repeat(900)}\n`.repeat(count);
+      const samples = [
+        // starts that share one end
+        ':::alert\n\n'.repeat(3500) + lines(55) + '\n:::\n',
+        // only code has what looks like the end
+        ':::alert\n```\n:::\n```\na\n\n'.repeat(1400) + lines(50),
+        ':::info\n@:@:@:@:@:@:@:@:@:@:\n:::\n\n'.repeat(3900),
+      ].map(it => ({ ...md(it), limit: 60_000 }));
+      const results = await Promise.all(samples.map(it => run('check', [it])));
+      const ms = results.map(([it]) => Math.round(it.ms));
+      t.diagnostic(`::: blocks: ${ms} ms`);
+      for (const [{ failed }] of results) assert.equal(failed, '');
+      assert.ok(Math.max(...ms) < 10_000, `${ms} ms`); // 2 s here, 20 s before
+    });
+
     await t.test(
       'long code is shown without waiting for its colors',
       async () => {

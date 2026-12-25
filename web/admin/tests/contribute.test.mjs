@@ -413,6 +413,21 @@ test(
     assert.equal(unreadable.dialogs, 1);
     assert.match(unreadable.said, /解析不了这篇内容.*不能采纳/);
 
+    const waiting = { approve: false, preview: false, reject: true, goOn: 1 };
+    const stopped = { ...waiting, goOn: 0 };
+    for (const { first } of out.slow) {
+      const { said, ...buttons } = first;
+      assert.deepEqual(buttons, waiting);
+      assert.match(said, /还没检查完有没有新增图片.*不能采纳，也不能渲染预览/);
+    }
+    const [{ then: again }, { then: done }] = out.slow;
+    assert.match(again.said, /用时太长/);
+    assert.deepEqual({ ...again, said: '' }, { ...stopped, said: '' });
+    assert.deepEqual(
+      { ...done },
+      { approve: true, preview: true, reject: true, goOn: 0 },
+    );
+
     assert.deepEqual(out.others.rejected, { preview: true });
     for (const name of ['rejected picture', 'picture, original deleted']) {
       assert.equal(out.others[name].preview, false, name);

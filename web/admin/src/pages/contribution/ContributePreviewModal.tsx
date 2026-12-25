@@ -130,10 +130,10 @@ const ContributePreviewModal = ({
   };
 
   const onShown = useCallback(
-    (state: { hidden: boolean } | null) =>
+    ({ ready, hidden }: { ready: boolean; hidden: boolean }) =>
       setShown({
-        version: state ? (detail?.content_version ?? '') : '',
-        hidden: !!state?.hidden,
+        version: ready ? (detail?.content_version ?? '') : '',
+        hidden,
       }),
     [detail],
   );

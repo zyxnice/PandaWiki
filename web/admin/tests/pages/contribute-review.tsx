@@ -617,6 +617,35 @@ const active = () => {
       await page.done();
     }
 
+    // not checked to the end: never taken for clean, the reviewer decides
+    // whether to go on (the clock runs 40 s ahead at every look)
+    const clock = performance.now.bind(performance);
+    let ahead = 0;
+    const slowly = () => {
+      performance.now = () => clock() + (ahead += 40_000);
+    };
+    const normally = () => {
+      performance.now = clock;
+    };
+    const state = () => ({
+      approve: !buttons('采纳')[0].disabled,
+      preview: !buttons('渲染预览')[0].disabled,
+      reject: !buttons('拒绝')[0].disabled,
+      goOn: buttons('接着检查').length,
+      said: page.text().match(/^.*(?:还没检查完|用时太长).*$/m)?.[0],
+    });
+    out.slow = [];
+    for (const goOn of [slowly, normally]) {
+      slowly();
+      page = await show({});
+      const first = state();
+      goOn();
+      await click('接着检查');
+      (out.slow as unknown[]).push({ first, then: state() });
+      normally();
+      await page.done();
+    }
+
     // what cannot be approved (any more) is checked before a preview as well
     const others: Record<string, Partial<ContributeDetail>> = {
       rejected: { status: 'rejected' },

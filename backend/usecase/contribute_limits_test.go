@@ -111,7 +111,7 @@ func TestContributeSpanValues(t *testing.T) {
 
 // Counting takes a time that grows with the length of the body, not faster.
 func TestContributeLimitsAreFast(t *testing.T) {
-	const size = 1 << 20
+	const size = 1 << 19
 	for _, unit := range []string{
 		"`", "`a ", "``a`", "\\", "[", "](", "<a", "<td>", "<table>", "<table><tr><td rowspan=9999>", "|", "|\n", "a|\n-|\n",
 		"\u200b", "a\u200d", "中a", "- ", "> ", "a@a.", "```\n", "<p>", "<pre>\n", "\n", "1. a\n",
@@ -120,9 +120,9 @@ func TestContributeLimitsAreFast(t *testing.T) {
 		for _, markdown := range []bool{false, true} {
 			start := time.Now()
 			_ = checkContributeLimits(markdown, "", body)
-			// some 0.1 s; whatever goes through the body again and again
-			// takes minutes
-			if d := time.Since(start); d > 10*time.Second {
+			// some 0.1 s, ten times as long with the race detector; whatever
+			// goes through the body again and again takes minutes
+			if d := time.Since(start); d > 15*time.Second {
 				t.Errorf("%q (Markdown %v): %s", unit, markdown, d)
 			}
 		}

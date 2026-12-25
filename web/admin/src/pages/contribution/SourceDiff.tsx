@@ -157,10 +157,9 @@ interface SourceDiffProps {
   /** 编辑器从提交内容里读出的链接地址；还没查完时没有 */
   links?: string[];
   /**
-   * 显示出来、外部地址也查完之后调用，点开更多内容后再次调用；hidden：还有没显示的内容。
-   * 要重新查找外部地址时先用 null 调用
+   * 显示出来之后调用，有变化时再次调用。ready：外部地址也查完了；hidden：还有没显示的内容
    */
-  onShown: (state: { hidden: boolean } | null) => void;
+  onShown: (state: { ready: boolean; hidden: boolean }) => void;
 }
 
 /**
@@ -203,10 +202,10 @@ const SourceDiff = ({ old, now, links, onShown }: SourceDiffProps) => {
     setAsked({ pages, shown: new Set([...shown, i]) });
   const hidden = pages.filter((_, i) => !shown.has(i));
   const isHidden = hidden.length > 0;
-  const found = !!addresses;
+  const ready = !!addresses;
   useEffect(
-    () => onShown(found ? { hidden: isHidden } : null),
-    [onShown, found, isHidden],
+    () => onShown({ ready, hidden: isHidden }),
+    [onShown, ready, isHidden],
   );
   /** 有多少内容、有没有改动 */
   const amount = (parts: SourcePage[]) => {

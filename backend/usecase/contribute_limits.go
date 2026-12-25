@@ -422,9 +422,13 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 		inList, inHTML, raw = false, false, false
 	}
 	for _, line := range strings.Split(cmLineEnds.Replace(source), "\n") {
+		// (expressions are only used on the few lines that may match: a body
+		// has up to a million lines)
 		mark, rest := "", ""
-		if f := cmFence.FindStringSubmatch(line); f != nil {
-			mark, rest = f[1], f[2]
+		if strings.Contains(line, "```") || strings.Contains(line, "~~~") {
+			if f := cmFence.FindStringSubmatch(line); f != nil {
+				mark, rest = f[1], f[2]
+			}
 		}
 		if fence != "" {
 			if strings.HasPrefix(mark, fence) && strings.TrimSpace(rest) == "" && (unsure || cmTopFence.MatchString(line)) {
@@ -450,50 +454,62 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 			tables.WriteByte('\n')
 			continue
 		}
-		quoted := line[len(cmQuote.FindString(line)):]
-		body := line[len(cmPrefix.FindString(line)):]
+		start := firstSign(line)
+		quoted, body := line, line
+		if start == '>' {
+			quoted = line[len(cmQuote.FindString(line)):]
+		}
+		if isMark(start) || line != "" && (line[0] == ' ' || line[0] == '\t') {
+			body = line[len(cmPrefix.FindString(line)):]
+		}
 		if strings.TrimSpace(quoted) == "" {
 			endOfBlock()
 			continue
 		}
 		// after an ordinary paragraph an item is one unless it is indented by
 		// 4 or does not start with 1
-		if item := cmItem.FindStringSubmatch(quoted); item != nil {
+		var item []string
+		if isMark(firstSign(quoted)) {
+			item = cmItem.FindStringSubmatch(quoted)
+		}
+		if item != nil {
 			number, err := strconv.Atoi(item[2])
 			if lines == 0 || inList || len(item[1]) < 4 && !strings.Contains(item[1], "\t") && (err != nil || number == 1) {
 				endOfBlock()
 				inList = true
 			}
 		}
-		if cmHeading.MatchString(body) {
+		first := firstSign(body)
+		if first == '#' && cmHeading.MatchString(body) {
 			m[limHeadings]++
 			if cmTopHash.MatchString(quoted) {
 				endOfBlock()
 			}
-		} else if previous != "" && cmUnderline.MatchString(body) {
+		} else if previous != "" && (first == '=' || first == '-') && cmUnderline.MatchString(body) {
 			m[limHeadings]++
 		}
 		if columns > 0 {
 			endOfParagraph()
 			m[limCells] += columns
 			m[limBlocks] += columns
-		} else if strings.Contains(previous, "|") && cmDelimiter.MatchString(body) {
+		} else if strings.Contains(previous, "|") && strings.Contains(body, "-") && cmDelimiter.MatchString(body) {
 			inner := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(body), "|"), "|")
 			columns = float64(strings.Count(inner, "|") + 1)
 			m.atLeast(limColumns, columns)
 			m[limCells] += columns // the row of titles
 		}
-		unsure = unsure || cmSpanning.MatchString(line)
+		unsure = unsure || strings.ContainsAny(line, `<$\:`) && cmSpanning.MatchString(line)
 		if lines == 0 {
-			inHTML, raw = cmHTMLBlock.MatchString(body), strings.HasPrefix(body, "<")
+			raw = strings.HasPrefix(body, "<")
+			inHTML = raw && cmHTMLBlock.MatchString(body)
 		}
 		seen := body
 		if !raw {
 			seen = withoutCodeSpans(body)
 		}
-		if !inHTML {
+		if !inHTML && strings.Contains(seen, "<") {
 			m[limTags] += float64(len(cmTag.FindAllStringIndex(seen, -1)))
-		} else if lines == 0 {
+		} else if inHTML && lines == 0 {
 			m[limTags]++
 		}
 		lines++
@@ -517,11 +533,30 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 	}
 }
 
+// firstSign is the first character of a line that is not blank, 0 when there
+// is none.
+func firstSign(line string) byte {
+	for i := 0; i < len(line); i++ {
+		if line[i] != ' ' && line[i] != '\t' {
+			return line[i]
+		}
+	}
+	return 0
+}
+
+// isMark: whether a quote or an item may start with c.
+func isMark(c byte) bool {
+	return c == '>' || c == '-' || c == '*' || c == '+' || c >= '0' && c <= '9'
+}
+
 var codeMarks = regexp.MustCompile("`+")
 
 // withoutCodeSpans leaves out the `code` that starts and ends in a line (a
 // ` after a backslash does not start one).
 func withoutCodeSpans(line string) string {
+	if !strings.Contains(line, "`") {
+		return line
+	}
 	runs := codeMarks.FindAllStringIndex(line, -1)
 	// for every run of `, the next one of the same length
 	next := make([]int, len(runs))

@@ -14,7 +14,9 @@ import {
   additionLabel,
   contributeAdditions,
   editPage,
+  isListed,
   LIMITS,
+  measureDoc,
   openedIn,
   readerPage,
 } from '@panda-wiki/ui/contributeCheck';
@@ -259,6 +261,63 @@ Object.assign(window, {
   check: async (samples: Sample[]) => {
     await ready;
     return samples.map(check);
+  },
+  /**
+   * The attributes of all nodes and marks of the editor of each page that
+   * limits.ts does not know, and whether it counts what is in such a one.
+   */
+  unlisted: async () => {
+    await ready;
+    const unknown = new Set<string>();
+    let all = 0;
+    let counted: unknown;
+    for (const page of [readerPage, editPage])
+      for (const markdown of [false, true]) {
+        const body = { content: 'a', markdown };
+        const { schema } = openedIn(editor!, page, body, Infinity);
+        for (const types of [schema.nodes, schema.marks])
+          for (const [type, { spec }] of Object.entries(types))
+            for (const attr of Object.keys(spec.attrs ?? {})) {
+              all++;
+              if (!isListed(type, attr)) unknown.add(`${type}.${attr}`);
+            }
+        // as if they had just been added
+        const text = 'a'.repeat(1500);
+        const leaf = (
+          type: string,
+          attrs: Record<string, unknown>,
+          isInline: boolean,
+        ): Parameters<typeof measureDoc>[0] => ({
+          type: { name: type },
+          attrs,
+          marks: [{ type: { name: 'newMark' }, attrs: { note: text } }],
+          isTextblock: false,
+          isInline,
+          isLeaf: true,
+          childCount: 0,
+          child: () => null as never,
+        });
+        const block = (
+          name: string,
+          children: Parameters<typeof measureDoc>[0][],
+        ) => ({
+          ...leaf(name, {}, false),
+          marks: [],
+          isTextblock: name === 'paragraph',
+          isLeaf: false,
+          childCount: children.length,
+          child: (i: number) => children[i],
+        });
+        const found = measureDoc(
+          block('doc', [
+            block('paragraph', [leaf('newInline', { label: text }, true)]),
+            leaf('newBlock', { label: text + text }, false),
+          ]),
+          markdown,
+        );
+        counted = found.paragraph?.map(it => it.size);
+      }
+    return { all, unknown: [...unknown], counted };
   },
   /** the page of a reader */
   read: (samples: Sample[]) => showAll(samples, true),

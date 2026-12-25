@@ -1445,6 +1445,503 @@
         ["一二 | 三四\n", 300]
       ],
       "refused": "第 "
+    },
+    {
+      "name": "link of several paragraphs",
+      "markdown": false,
+      "parts": [
+        ["<p>说明</p><a href=\"https://a.example/\"><p>", 1],
+        ["一段话", 300],
+        ["</p><p>", 1],
+        ["一段话", 300],
+        ["</p><div>", 1],
+        ["一段话", 300],
+        ["</div></a>", 1]
+      ],
+      "refused": "第 2 段（开头是“一段话一段话"
+    },
+    {
+      "name": "several links of several paragraphs",
+      "markdown": false,
+      "parts": [
+        [
+          "<a href=\"https://a.example/\"><p>一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话</p><p>一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话一段话</p></a><p>说明</p>",
+          10
+        ]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "text of a link",
+      "markdown": false,
+      "parts": [
+        ["<p><a href=\"https://a.example/\">", 1],
+        ["一段话", 700],
+        ["</a></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“一段话一段话"
+    },
+    {
+      "name": "title of a link",
+      "markdown": false,
+      "parts": [
+        ["<p>见<a href=\"https://a.example/\" title=\"", 1],
+        ["一段话", 700],
+        ["\"></a></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“见一段话一段话"
+    },
+    {
+      "name": "text around a link",
+      "markdown": false,
+      "parts": [
+        ["<p>", 1],
+        ["一段话", 300],
+        ["<a href=\"https://a.example/\">", 1],
+        ["一段话", 300],
+        ["</a>", 1],
+        ["一段话", 300],
+        ["</p>", 1]
+      ],
+      "refused": "第 1 段（开头是“一段话"
+    },
+    {
+      "name": "address of a link without text",
+      "markdown": false,
+      "parts": [
+        ["<p>见<a href=\"https://a.example/", 1],
+        ["一段话", 700],
+        ["\"></a></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“见https://a.example/"
+    },
+    {
+      "name": "letters without a space in a link",
+      "markdown": false,
+      "parts": [
+        ["<p>a ", 1],
+        ["ب", 60],
+        ["<a href=\"https://a.example/\">", 1],
+        ["ب", 60],
+        ["</a> b</p>", 1]
+      ],
+      "refused": "第 1 段（开头是“ببب"
+    },
+    {
+      "name": "link on its own line of several paragraphs",
+      "markdown": false,
+      "parts": [
+        ["<a href=\"https://a.example/\" type=\"block\"><p>", 1],
+        ["一段话", 300],
+        ["</p><p>", 1],
+        ["一段话", 300],
+        ["</p><p>", 1],
+        ["一段话", 300],
+        ["</p></a>", 1]
+      ],
+      "refused": "链接的文字（开头是“一段话一段话"
+    },
+    {
+      "name": "title of a link on its own line",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>说明</p><a href=\"https://a.example/\" type=\"block\" title=\"",
+          1
+        ],
+        ["一段话", 700],
+        ["\"></a>", 1]
+      ],
+      "refused": "链接的文字（开头是“一段话一段话"
+    },
+    {
+      "name": "address of a link on its own line",
+      "markdown": false,
+      "parts": [
+        ["<a type=\"block\" href=\"https://a.example/", 1],
+        ["一段话", 700],
+        ["\">链接</a>", 1]
+      ],
+      "refused": "链接的地址（开头是“https://a.example/"
+    },
+    {
+      "name": "link with a picture and paragraphs",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>说明</p><a href=\"https://a.example/\"><img src=\"/static-file/a.png\"><p>",
+          1
+        ],
+        ["一段话", 500],
+        ["</p><p>", 1],
+        ["一段话", 500],
+        ["</p></a>", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "file to download",
+      "markdown": false,
+      "parts": [
+        ["<p><a href=\"/static-file/a.pdf\" download=\"a.pdf\">", 1],
+        ["一段话", 700],
+        ["</a></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“一段话一段话"
+    },
+    {
+      "name": "file to download on its own line",
+      "markdown": false,
+      "parts": [
+        [
+          "<a href=\"/static-file/a.pdf\" type=\"block\" download=\"a.pdf\"><p>",
+          1
+        ],
+        ["一段话", 700],
+        ["</p></a>", 1]
+      ],
+      "refused": "附件名（开头是“一段话一段话"
+    },
+    {
+      "name": "file in a paragraph",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>附件：<span data-tag=\"attachment\" data-url=\"/static-file/a.pdf\" data-title=\"",
+          1
+        ],
+        ["一段话", 700],
+        ["\"></span></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“附件：一段话"
+    },
+    {
+      "name": "file",
+      "markdown": false,
+      "parts": [
+        [
+          "<div data-tag=\"attachment\" data-url=\"/static-file/a.pdf\" data-title=\"",
+          1
+        ],
+        ["一段话", 700],
+        ["\"></div>", 1]
+      ],
+      "refused": "附件名（开头是“一段话一段话"
+    },
+    {
+      "name": "size of a file",
+      "markdown": false,
+      "parts": [
+        [
+          "<div data-tag=\"attachment\" data-url=\"/static-file/a.pdf\" data-title=\"a.pdf\" data-size=\"",
+          1
+        ],
+        ["一段话", 700],
+        ["\"></div>", 1]
+      ],
+      "refused": "附件大小（开头是“一段话一段话"
+    },
+    {
+      "name": "text in place of a picture",
+      "markdown": false,
+      "parts": [
+        ["<p><img src=\"/static-file/a.png\" alt=\"", 1],
+        ["一段话", 700],
+        ["\"></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“一段话一段话"
+    },
+    {
+      "name": "title of a picture",
+      "markdown": false,
+      "parts": [
+        ["<p>图：<img src=\"/static-file/a.png\" title=\"", 1],
+        ["一段话", 700],
+        ["\"></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“图："
+    },
+    {
+      "name": "title of a recording",
+      "markdown": false,
+      "parts": [
+        ["<audio src=\"/static-file/a.mp3\" title=\"", 1],
+        ["一段话", 700],
+        ["\"></audio>", 1]
+      ],
+      "refused": "音频标题（开头是“一段话一段话"
+    },
+    {
+      "name": "title of code",
+      "markdown": false,
+      "parts": [
+        ["<pre data-title=\"", 1],
+        ["一段话", 700],
+        ["\"><code>a = 1</code></pre>", 1]
+      ],
+      "refused": "代码块标题（开头是“一段话一段话"
+    },
+    {
+      "name": "language of code",
+      "markdown": false,
+      "parts": [
+        ["<pre><code class=\"language-", 1],
+        ["一段话", 700],
+        ["\">a = 1</code></pre>", 1]
+      ],
+      "refused": "代码语言（开头是“一段话一段话"
+    },
+    {
+      "name": "line of a flowchart",
+      "markdown": false,
+      "parts": [
+        ["<div data-type=\"flow\" data-code=\"graph TD&#10;A[", 1],
+        ["一段话", 700],
+        ["]\"></div>", 1]
+      ],
+      "refused": "流程图代码里有一行（开头是“A[一段话"
+    },
+    {
+      "name": "formula",
+      "markdown": false,
+      "parts": [
+        ["<div data-type=\"block-math\" data-latex=\"", 1],
+        ["一段话", 700],
+        ["\"></div>", 1]
+      ],
+      "refused": "公式（开头是“一段话一段话"
+    },
+    {
+      "name": "formula in a paragraph",
+      "markdown": false,
+      "parts": [
+        ["<p>设<span data-type=\"inline-math\" data-latex=\"", 1],
+        ["一段话", 700],
+        ["\"></span></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“设一段话"
+    },
+    {
+      "name": "emoji that is not known",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-type=\"emoji\" data-name=\"", 1],
+        ["一段话", 700],
+        ["\"></span></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“一段话一段话"
+    },
+    {
+      "name": "address of an embedded page",
+      "markdown": false,
+      "parts": [
+        ["<iframe src=\"https://a.example/?q=", 1],
+        ["一段话", 700],
+        ["\"></iframe>", 1]
+      ],
+      "refused": "内嵌页面的地址（开头是“https://a.example/?q"
+    },
+    {
+      "name": "tip of a word",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-tooltip=\"", 1],
+        ["一段话", 700],
+        ["\">词</span></p>", 1]
+      ],
+      "refused": "文字的提示（开头是“一段话一段话"
+    },
+    {
+      "name": "file being uploaded",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-type=\"inline-upload-progress\" data-file-name=\"", 1],
+        ["一段话", 700],
+        ["\"></span></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“一段话一段话"
+    },
+    {
+      "name": "md title of a picture",
+      "markdown": true,
+      "parts": [
+        ["![图](/static-file/a.png \"", 1],
+        ["一段话", 700],
+        ["\")", 1]
+      ],
+      "refused": "第 1 段（开头是“![图](/static-file/"
+    },
+    {
+      "name": "md language of code",
+      "markdown": true,
+      "parts": [
+        ["```", 1],
+        ["一段话", 700],
+        ["\na = 1\n```\n", 1]
+      ],
+      "refused": "代码语言（开头是“一段话一段话"
+    },
+    {
+      "name": "md line of a flowchart",
+      "markdown": true,
+      "parts": [
+        ["```mermaid\ngraph TD\nA[", 1],
+        ["一段话", 700],
+        ["]\n```\n", 1]
+      ],
+      "refused": "第 1 段代码里有一行（开头是“A[一段话"
+    },
+    {
+      "name": "md link of several paragraphs",
+      "markdown": true,
+      "parts": [
+        ["<a href=\"https://a.example/\"><p>", 1],
+        ["一段话", 300],
+        ["</p><p>", 1],
+        ["一段话", 300],
+        ["</p><p>", 1],
+        ["一段话", 300],
+        ["</p></a>\n", 1]
+      ],
+      "refused": "第 1 段（开头是“一段话",
+      "only_read": true
+    },
+    {
+      "name": "md title of a link in HTML",
+      "markdown": true,
+      "parts": [
+        ["<a href=\"https://a.example/\" title=\"", 1],
+        ["一段话", 700],
+        ["\"></a>\n", 1]
+      ],
+      "refused": "第 1 段（开头是“一段话一段话",
+      "only_read": true
+    },
+    {
+      "name": "md link on its own line",
+      "markdown": true,
+      "parts": [
+        ["<a href=\"https://a.example/\" type=\"block\">", 1],
+        ["一段话", 700],
+        ["</a>\n", 1]
+      ],
+      "refused": "第 1 段（开头是“https://a.example/",
+      "only_read": true
+    },
+    {
+      "name": "md file on its own line",
+      "markdown": true,
+      "parts": [
+        [
+          "<a href=\"/static-file/a.pdf\" type=\"block\" download=\"a.pdf\">",
+          1
+        ],
+        ["一段话", 700],
+        ["</a>\n", 1]
+      ],
+      "refused": "第 1 段（开头是“一段话一段话",
+      "only_read": true
+    },
+    {
+      "name": "md tip of a word",
+      "markdown": true,
+      "parts": [
+        ["<span data-tooltip=\"", 1],
+        ["一段话", 700],
+        ["\">词</span>\n", 1]
+      ],
+      "refused": "文字的提示（开头是“一段话一段话",
+      "only_read": true
+    },
+    {
+      "name": "md title of a recording",
+      "markdown": true,
+      "parts": [
+        ["<audio src=\"/static-file/a.mp3\" title=\"", 1],
+        ["一段话", 700],
+        ["\"></audio>\n", 1]
+      ],
+      "refused": "第 1 段（开头是“一段话一段话",
+      "only_read": true
+    },
+    {
+      "name": "usual links, files, pictures and formulas",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>见<a href=\"https://a.example/\">文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，</a>，附件<span data-tag=\"attachment\" data-url=\"/static-file/a.pdf\" data-size=\"12\" data-title=\"文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，.pdf\"></span>，设<span data-type=\"inline-math\" data-latex=\"\\sum_{i=1}^n x_i\"></span>，图<img src=\"/static-file/a.png\" alt=\"文件和链接的名称，中文和 English 混排，\" title=\"文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，\"><span data-type=\"emoji\" data-name=\"smile\">😄</span></p><a href=\"https://a.example/\" type=\"block\" title=\"文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，\"></a><div data-tag=\"attachment\" data-url=\"/static-file/a.pdf\" data-title=\"文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，文件和链接的名称，中文和 English 混排，.pdf\"></div><pre data-title=\"文件和链接的名称，中文和 English 混排，\"><code class=\"language-js\">a = 1</code></pre>",
+          20
+        ]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "usual flowcharts",
+      "markdown": false,
+      "parts": [
+        ["<div data-type=\"flow\" data-code=\"graph TD", 1],
+        [
+          "&#10;  A1[开始处理一条记录] -->|检查通过| B1[写入数据库并通知负责人]",
+          400
+        ],
+        ["\"></div>", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "usual long formula",
+      "markdown": false,
+      "parts": [
+        ["<div data-type=\"block-math\" data-latex=\"\\begin{aligned}", 1],
+        ["a_{11}x_1 + a_{12}x_2 &= \\frac{b_1}{2} \\\\ ", 45],
+        ["\\end{aligned}\"></div>", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "md usual flowchart and formula",
+      "markdown": true,
+      "parts": [
+        ["```mermaid\ngraph TD\n", 1],
+        [
+          "  A1[开始处理一条记录] -->|检查通过| B1[写入数据库并通知负责人]\n",
+          400
+        ],
+        ["```\n\n$$\n\\begin{aligned}\n", 1],
+        ["a_{11}x_1 + a_{12}x_2 &= \\frac{b_1}{2} \\\\\n", 45],
+        ["\\end{aligned}\n$$\n", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "long flowchart of the original",
+      "markdown": false,
+      "parts": [
+        ["<p>改</p><div data-type=\"flow\" data-code=\"graph TD&#10;A[", 1],
+        ["一段话", 700],
+        ["]\"></div>", 1]
+      ],
+      "refused": "",
+      "before": [
+        ["<div data-type=\"flow\" data-code=\"graph TD&#10;A[", 1],
+        ["一段话", 700],
+        ["]\"></div>", 1]
+      ]
+    },
+    {
+      "name": "title of a link instead of another",
+      "markdown": false,
+      "parts": [
+        ["<p><a href=\"https://a.example/\" title=\"", 1],
+        ["其他内容", 700],
+        ["\"></a></p>", 1]
+      ],
+      "refused": "第 1 段（开头是“其他内容",
+      "before": [
+        ["<p><a href=\"https://a.example/\" title=\"", 1],
+        ["一段话", 700],
+        ["\"></a></p>", 1]
+      ]
     }
   ]
 }

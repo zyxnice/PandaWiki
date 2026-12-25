@@ -63,6 +63,7 @@ const (
 	kindText contributeKind = iota
 	kindCell
 	kindCode
+	kindOther // not in a paragraph: the name of a file, a title...
 )
 
 // contributeLong is a single one; n is its length.
@@ -99,6 +100,8 @@ var contributeLimits = []contributeLimit{
 			how = "一格最多 %d 字，请精简，或者拆成几行"
 		case kindCode:
 			how = "代码一行最多 %d 字，请换行"
+		case kindOther:
+			how = "最多 %d 字，请精简"
 		}
 		return fmt.Sprintf("%s太长：有 %d 字，"+how, a.where, a.n, maxContributeParagraph)
 	}},
@@ -337,7 +340,16 @@ type paragraphLengths struct {
 // message has the start of if it is not the text.
 func (p *paragraphLengths) add(text string, kind contributeKind, cell, shown string) {
 	p.count++
-	place := p.place(cell)
+	p.check(text, kind, p.place(cell), shown)
+}
+
+// addOther is for text that is not in a paragraph; label is what the message
+// calls it.
+func (p *paragraphLengths) addOther(text, label string) {
+	p.check(text, kindOther, label, "")
+}
+
+func (p *paragraphLengths) check(text string, kind contributeKind, place, shown string) {
 	lines := []string{text}
 	if kind == kindCode {
 		lines = strings.Split(text, "\n")
@@ -540,6 +552,60 @@ func init() {
 	}
 }
 
+// linkText is a link while it is being read. The editor makes one text of all
+// there is between <a> and </a>, also of several paragraphs, and shows an
+// attribute if there is none.
+type linkText struct {
+	on    bool
+	block bool // on a line of its own
+	file  bool // to download
+	text  strings.Builder
+	attrs map[string]string
+	// elements that were opened inside
+	blocks, others int
+}
+
+// open: whether <a attrs> is a link for the editor.
+func (l *linkText) open(attrs map[string]string) {
+	_, file := attrs["download"]
+	block := attrs["type"] == "block"
+	*l = linkText{on: file || block || strings.TrimSpace(attrs["href"]) != "", block: block, file: file, attrs: attrs}
+}
+
+// more is what is shown besides the text.
+func (l *linkText) more() string {
+	text := l.text.String()
+	if l.file {
+		if name := firstOf(l.attrs["data-title"], l.attrs["title"], l.attrs["aria-label"]); name != text {
+			return name
+		}
+		return ""
+	}
+	if text != "" {
+		return ""
+	}
+	return firstOf(l.attrs["title"], l.attrs["href"])
+}
+
+func firstOf(texts ...string) string {
+	for _, text := range texts {
+		if text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// languageOf is the xy of class="language-xy".
+func languageOf(class string) string {
+	for _, name := range strings.Fields(class) {
+		if language, ok := strings.CutPrefix(name, "language-"); ok {
+			return language
+		}
+	}
+	return ""
+}
+
 func scanContributeHTML(body string, m contributeMeasure) {
 	z := xhtml.NewTokenizer(strings.NewReader(body))
 	var tables []*tableShape
@@ -549,6 +615,10 @@ func scanContributeHTML(body string, m contributeMeasure) {
 	var opened, inCell, pre bool
 	var text strings.Builder
 	depth, count := 0, 0
+	var link linkText
+	// inside of a formula, a file or the like the editor reads nothing: the
+	// tag it is written with, how many of them are open
+	atom, atoms := "", 0
 	end := func() {
 		written := strings.TrimSpace(text.String()) != ""
 		if (opened || written) && !inCell { // cells are counted by the table
@@ -569,22 +639,68 @@ func scanContributeHTML(body string, m contributeMeasure) {
 		opened = false
 		text.Reset()
 	}
+	closeLink := func() {
+		if !link.on {
+			return
+		}
+		link.on = false
+		text.WriteString(link.more())
+		if !link.block {
+			return
+		}
+		label := "链接的文字"
+		if link.file {
+			label = "附件名"
+		} else {
+			paragraphs.addOther(link.attrs["href"], "链接的地址")
+		}
+		paragraphs.addOther(text.String(), label)
+		if !inCell {
+			m.add(limBlocks, 1)
+		}
+		opened, inCell = false, false
+		text.Reset()
+	}
 	for {
 		tt := z.Next()
 		switch tt {
 		case xhtml.ErrorToken:
+			closeLink()
 			end()
 			for _, t := range tables { // not closed
 				t.measure(m)
 			}
 			return
 		case xhtml.TextToken:
-			text.Write(z.Text())
+			if atom != "" {
+				continue
+			}
+			t := z.Text()
+			text.Write(t)
+			if link.on {
+				link.text.Write(t)
+			}
 		case xhtml.EndTagToken:
 			name, _ := z.TagName()
 			tag := string(name)
-			if blockTags[tag] {
+			if tag == atom {
+				if atoms--; atoms == 0 {
+					atom = ""
+				}
+			}
+			switch {
+			case tag == "a":
+				closeLink()
+			case link.on && blockTags[tag] && link.blocks > 0:
+				link.blocks--
+			case blockTags[tag]:
+				closeLink() // the element around it ends
 				end()
+				if atom == "span" {
+					atom = ""
+				}
+			case link.on:
+				link.others = max(0, link.others-1)
 			}
 			if !unclosedTags[tag] {
 				depth = max(0, depth-1)
@@ -610,8 +726,24 @@ func scanContributeHTML(body string, m contributeMeasure) {
 					attrs[string(k)] = string(v)
 				}
 			}
-			if blockTags[tag] {
+			if tag == atom {
+				atoms++
+			}
+			switch {
+			case tag == "a" && !pre:
+				closeLink()
+				link.open(attrs)
+				if link.block {
+					end()
+				}
+			case link.on && blockTags[tag]:
+				link.blocks++
+			case blockTags[tag]:
 				end()
+			case link.on && tag == "img" && !link.block && !link.file && link.blocks+link.others == 0:
+				link.on = false // the picture is shown, and the text as usual
+			case link.on && !unclosedTags[tag]:
+				link.others++
 			}
 			if !unclosedTags[tag] {
 				depth++
@@ -639,7 +771,12 @@ func scanContributeHTML(body string, m contributeMeasure) {
 				opened = true
 			case "pre":
 				m.add(limParts, 1)
-				opened, pre = true, true
+				opened, pre = true, !link.on
+				paragraphs.addOther(attrs["data-title"], "代码块标题")
+			case "code":
+				if pre {
+					paragraphs.addOther(languageOf(attrs["class"]), "代码语言")
+				}
 			case "p", "summary":
 				opened = true
 			case "hr":
@@ -647,13 +784,56 @@ func scanContributeHTML(body string, m contributeMeasure) {
 			case "a":
 				m.add(limParts, 1)
 			case "br":
-				text.WriteByte(' ')
+				if !link.on {
+					text.WriteByte(' ')
+				}
 			case "img", "video", "audio", "iframe":
 				m.add(limObjects, 1)
+				switch {
+				case tag == "img" && !link.on && !pre && atom == "":
+					text.WriteString(attrs["alt"] + " " + attrs["title"])
+				case tag == "audio":
+					paragraphs.addOther(attrs["title"], "音频标题")
+				case tag == "iframe":
+					paragraphs.addOther(firstOf(attrs["src"], attrs["data-unsupported-src"]), "内嵌页面的地址")
+				}
 			}
 			switch attrs["data-type"] {
 			case "flip-grid", "flow", "inline-math", "block-math", "inline-attachment", "block-attachment":
 				m.add(limObjects, 1)
+			}
+			if link.on || pre || atom != "" || tt == xhtml.SelfClosingTagToken && unclosedTags[tag] {
+				continue
+			}
+			if tag == "span" {
+				paragraphs.addOther(attrs["data-tooltip"], "文字的提示")
+			}
+			// what is not in a paragraph, and what is part of one
+			shown, label, isAtom := "", "", true
+			switch kind := attrs["data-type"]; {
+			case attrs["data-tag"] == "attachment":
+				shown, label = firstOf(attrs["data-title"], attrs["title"], attrs["aria-label"]), "附件名"
+				if tag == "div" {
+					paragraphs.addOther(attrs["data-size"], "附件大小")
+				}
+			case tag == "div" && kind == "flow":
+				paragraphs.check(attrs["data-code"], kindCode, "流程图", "")
+			case kind == "inline-math", kind == "block-math":
+				shown, label = attrs["data-latex"], "公式"
+			case kind == "emoji":
+				shown = attrs["data-name"]
+			case kind == "upload-progress", kind == "inline-upload-progress":
+				shown, label = attrs["data-file-name"], "文件名"
+			default:
+				isAtom = false
+			}
+			if isAtom && (tag == "span" || tag == "div") {
+				atom, atoms = tag, 1
+				if tag == "span" {
+					text.WriteString(shown)
+				} else {
+					paragraphs.addOther(shown, label)
+				}
 			}
 		}
 	}
@@ -731,6 +911,7 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 		if mark != "" && (mark[0] != '`' || !strings.Contains(rest, "`")) {
 			endOfBlock()
 			fence = mark
+			paragraphs.addOther(strings.TrimSpace(rest), "代码语言")
 			m.add(limParts, 1)
 			m.add(limBlocks, 1)
 			tables.WriteByte('\n')

@@ -513,6 +513,18 @@ test(
       assert.deepEqual(wrong, []);
     });
 
+    await t.test('every text the editor shows is counted', async () => {
+      const { all, unknown, counted } = await evaluateInChrome(chrome, [
+        'window.process = { env: {} }',
+        script,
+        'unlisted()',
+      ]);
+      assert.ok(all > 300, `${all} attributes`);
+      // new ones count until they are in one of the lists of limits.ts
+      assert.deepEqual(unknown, [], 'is it shown as text? see limits.ts');
+      assert.deepEqual(counted, [3000, 3000]);
+    });
+
     await t.test('one sign, as often as allowed', async () => {
       // a million of them stopped the editor for a minute or more, where
       // nothing can stop it

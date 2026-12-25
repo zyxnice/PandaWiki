@@ -8,9 +8,12 @@
  * 这里按编辑器读出的文档数，是准的；提交接口（backend/usecase/contribute_limits.go）没有编辑器，
  * 按源代码估算。两边的上限要一致，用同一批样例测试（backend/usecase/testdata/contribute_limits.json）。
  */
-interface DocNode {
+interface Typed {
   type: { name: string };
   attrs: Record<string, unknown>;
+}
+interface DocNode extends Typed {
+  marks: readonly Typed[];
   text?: string;
   isTextblock: boolean;
   isInline: boolean;
@@ -25,8 +28,9 @@ export const LIMITS = {
   /** 整篇源代码的 UTF-8 字节数。排版慢的文字每个占 2 到 3 个字节 */
   bytes: 240 * 1024,
   /**
-   * 一段的字数；标题、列表项、单元格也是段，代码块里每一行算一段。Markdown 里链接和图片的地址
-   * 不算，另有上限
+   * 一段的字数；标题、列表项、单元格也是段，代码块里每一行算一段。显示出来的都算，包括链接的
+   * 文字、图片说明、公式等（SHOWN）；单独成块的各算一段。Markdown 里链接和图片的地址不算，另有
+   * 上限
    */
   paragraph: 2000,
   /**
@@ -65,7 +69,7 @@ interface Amount {
 interface Long {
   size: number;
   text: string;
-  kind: 'text' | 'cell' | 'code';
+  kind: 'text' | 'cell' | 'code' | 'other';
   where: string;
 }
 export type Measure = Partial<
@@ -85,6 +89,7 @@ const MESSAGES: {
       text: `一段最多 ${LIMITS.paragraph} 字，请分成几段`,
       cell: `一格最多 ${LIMITS.paragraph} 字，请精简，或者拆成几行`,
       code: `代码一行最多 ${LIMITS.paragraph} 字，请换行`,
+      other: `最多 ${LIMITS.paragraph} 字，请精简`,
     }[it.kind],
   word: it =>
     `${it.where}有连续 ${it.size} 个字母没有空格，最多 ${LIMITS.word} 个，请加上空格或分开写`,
@@ -254,7 +259,13 @@ class Paragraphs {
    */
   add(text: string, kind: Long['kind'], cell = '', shown = '') {
     this.count++;
-    const place = cell || `第 ${this.count} 段`;
+    this.check(text, kind, cell || `第 ${this.count} 段`, shown);
+  }
+  /** 不在段落里的文字，比如附件名；流程图是代码。label 是给人看的名称 */
+  addOther(text: string, label: string, kind: Long['kind'] = 'other') {
+    this.check(text, kind, label);
+  }
+  private check(text: string, kind: Long['kind'], place: string, shown = '') {
     for (const line of kind === 'code' ? text.split('\n') : [text]) {
       this.over('paragraph', line.length, line, kind, place, shown);
       for (const [word] of line.matchAll(LONG_WORD))
@@ -344,6 +355,92 @@ function columnsOf(table: DocNode) {
   return columns;
 }
 
+const names = (list: Record<string, string>) =>
+  new Set(
+    Object.entries(list).flatMap(([type, attrs]) =>
+      attrs.split(' ').map(attr => `${type}.${attr}`),
+    ),
+  );
+
+const CELL =
+  'colspan rowspan colwidth bgcolor verticalAlign fontSize fontWeight';
+const LINK = 'target rel type download';
+const PLAYER = 'src poster controls autoplay loop muted';
+const UPLOAD = 'fileType progress tempId';
+/**
+ * 节点和标记里不会当作文字显示的属性：地址、编号、颜色、尺寸等；* 是所有类型。不在这里的都按
+ * 显示的文字算长度，新增的节点忘了登记时不会漏掉
+ */
+const NOT_SHOWN = names({
+  '*': 'indent textAlign',
+  heading: 'id level',
+  orderedList: 'start type',
+  taskItem: 'checked',
+  alert: 'id variant type',
+  details: 'open',
+  flipGridColumn: 'width',
+  tableHeader: CELL,
+  tableCell: CELL,
+  inlineLink: LINK,
+  blockLink: LINK,
+  image: 'src width height',
+  inlineAttachment: 'url size type',
+  blockAttachment: 'url view height type',
+  flow: 'class width align',
+  iframe: 'class width height type align',
+  youtube: 'start width height',
+  video: `${PLAYER} width align`,
+  audio: PLAYER,
+  uploadProgress: UPLOAD,
+  inlineUploadProgress: UPLOAD,
+  textStyle:
+    'backgroundColor color fontFamily fontSize lineHeight verticalAlign',
+  highlight: 'color',
+});
+
+/** 会当作文字显示的，审核预览、编辑页、读者页有一处显示就算；值是提示里的名称 */
+const SHOWN: Record<string, string> = {
+  'inlineLink.title': '链接的文字',
+  'inlineLink.href': '链接的地址', // 没有文字时
+  'blockLink.title': '链接的文字',
+  'blockLink.href': '链接的地址',
+  'emoji.name': '表情', // 认不出来时
+  'image.alt': '图片说明', // 图片打不开时
+  'image.title': '图片说明',
+  'inlineAttachment.title': '附件名',
+  'blockAttachment.title': '附件名',
+  'blockAttachment.size': '附件大小',
+  'audio.title': '音频标题',
+  'codeBlock.title': '代码块标题',
+  'codeBlock.language': '代码语言',
+  'flow.code': '流程图',
+  'inlineMath.latex': '公式', // 写错时显示源代码
+  'blockMath.latex': '公式',
+  'iframe.src': '内嵌页面的地址', // 预览时
+  'youtube.src': '内嵌页面的地址',
+  'uploadProgress.fileName': '文件名',
+  'inlineUploadProgress.fileName': '文件名',
+  'tooltip.tooltip': '文字的提示', // 鼠标移上去时
+};
+
+/** 有没有登记过一个属性会不会显示；测试检查编辑器所有的属性都登记过 */
+export const isListed = (type: string, attr: string) =>
+  `${type}.${attr}` in SHOWN || isNotShown(type, attr);
+const isNotShown = (type: string, attr: string) =>
+  NOT_SHOWN.has(`${type}.${attr}`) || NOT_SHOWN.has(`*.${attr}`);
+
+/** 一个节点或标记的属性里会显示的文字：[属性, 文字] */
+const shownIn = ({ type: { name }, attrs }: Typed) =>
+  Object.entries(attrs)
+    .filter(
+      ([attr, value]) =>
+        (value ?? '') !== '' &&
+        typeof value !== 'boolean' &&
+        !isNotShown(name, attr) &&
+        !(name === 'inlineLink' && attr === 'href' && attrs.title),
+    )
+    .map(([attr, value]) => [`${name}.${attr}`, String(value)]);
+
 const TEXT_TYPES = new Set(['text', 'hardBreak', 'emoji', 'horizontalRule']);
 const PARTS = new Set(['heading', 'inlineLink', 'blockLink', 'codeBlock']);
 
@@ -358,6 +455,37 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
   let [blocks, parts, objects, depth, tables] = [0, 0, 0, 0, 0];
   const columns: Amount = { n: 0 };
   const paragraphs = new Paragraphs();
+  const addOther = ([attr, text]: string[]) =>
+    paragraphs.addOther(
+      text,
+      SHOWN[attr] ?? '一处内容',
+      attr === 'flow.code' ? 'code' : 'other',
+    );
+  /** 一段的全部文字，包括里面的链接、公式等 */
+  const textOf = (block: DocNode) => {
+    let text = '';
+    let last: string[] = [];
+    for (let i = 0; i < block.childCount; i++) {
+      const it = block.child(i);
+      // 一个标记里的文字可以分成几个节点，只算一次
+      const marked: string[] = [];
+      for (const [attr, value] of it.marks.flatMap(shownIn)) {
+        marked.push(attr + value);
+        if (last.includes(attr + value)) continue;
+        // 提示不在这一段里面，是单独显示的
+        if (attr === 'tooltip.tooltip') addOther([attr, value]);
+        else text += value;
+      }
+      last = marked;
+      text +=
+        it.text ??
+        (shownIn(it)
+          .map(([, value]) => value)
+          .join(' ') ||
+          ' ');
+    }
+    return text;
+  };
   const visit = (node: DocNode, level: number, cell: string) => {
     const { name } = node.type;
     depth = Math.max(depth, level);
@@ -374,13 +502,13 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
       }
     }
     if (node.isTextblock) {
-      let text = '';
-      for (let i = 0; i < node.childCount; i++)
-        text += node.child(i).text ?? ' ';
+      const text = textOf(node);
       const code = name === 'codeBlock';
       if (markdown && !code) parts += openLinks(text);
       paragraphs.add(text, code ? 'code' : cell ? 'cell' : 'text', cell);
     }
+    // 段落里面的已经算在那一段里
+    if (!node.isInline) shownIn(node).forEach(addOther);
     // 单元格里的第一段已经按格数过
     if (node.isTextblock || (node.isLeaf && !node.isInline)) blocks++;
     for (let i = 0; i < node.childCount; i++) {

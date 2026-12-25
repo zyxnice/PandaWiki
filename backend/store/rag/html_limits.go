@@ -29,7 +29,7 @@ const (
 	// open elements the parser looks at, for all tags
 	maxHTMLSteps = 1 << 25
 	// bytes it copies to join texts with tags between them that it ignores
-	maxHTMLJoined = 8 << 30
+	maxHTMLJoined = 4 << 30
 	// a table with its merged cells taken apart
 	maxHTMLTableColumns = 1000
 	maxHTMLTableCells   = 100_000

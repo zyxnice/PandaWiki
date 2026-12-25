@@ -598,7 +598,7 @@ test(
         // only code has what looks like the end
         ':::alert\n```\n:::\n```\na\n\n'.repeat(1400) + lines(50),
         ':::info\n@:@:@:@:@:@:@:@:@:@:\n:::\n\n'.repeat(3900),
-      ].map(it => ({ ...md(it), limit: 60_000 }));
+      ].map(it => ({ ...md(it, it), limit: 60_000 })); // more than is allowed
       const results = await Promise.all(samples.map(it => run('check', [it])));
       const ms = results.map(([it]) => Math.round(it.ms));
       t.diagnostic(`::: blocks: ${ms} ms`);

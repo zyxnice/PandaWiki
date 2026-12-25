@@ -493,6 +493,8 @@ test(
       'slow, rejected': [{ ...target, status: 'rejected', audit_reason: '' }],
       'not as slow': { approve: true, reject: true },
       'left before the end': { ...no, said: FIRST },
+      'chart missing': { ...drawing, chart: false },
+      'chart there': { approve: true, reject: true, chart: true },
       failed: {
         ...no,
         said: '渲染预览出错或没有画完，不能采纳',

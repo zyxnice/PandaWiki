@@ -126,10 +126,10 @@ var contributeLimits = []contributeLimit{
 		return fmt.Sprintf("段落、列表项和单元格太多：共 %d 个，最多 %d 个（合并的单元格按展开后算），请拆成多篇", a.n, maxContributeBlocks)
 	}},
 	{limParts, maxContributeParts, false, func(a contributeAmount) string {
-		return fmt.Sprintf("标题、链接、代码块、提示块和分栏的列太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeParts)
+		return fmt.Sprintf("标题、链接、代码块和提示块太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeParts)
 	}},
 	{limObjects, maxContributeObjects, false, func(a contributeAmount) string {
-		return fmt.Sprintf("图片、公式、附件、流程图、分栏、单独成块的链接等太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeObjects)
+		return fmt.Sprintf("图片、公式、附件、流程图、分栏和它的列、单独成块的链接等太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeObjects)
 	}},
 	{limDrawn, maxContributeDrawn, false, func(a contributeAmount) string {
 		return fmt.Sprintf("流程图和公式的源代码太多：共 %d 字，最多 %d 字，请减少一些，或者拆成多篇", a.n, maxContributeDrawn)
@@ -831,9 +831,7 @@ func scanContributeHTML(body string, m contributeMeasure) {
 				}
 			}
 			switch attrs["data-type"] {
-			case "flip-grid-column":
-				m.add(limParts, 1)
-			case "flip-grid", "flow", "inline-math", "block-math", "inline-attachment", "block-attachment":
+			case "flip-grid", "flip-grid-column", "flow", "inline-math", "block-math", "inline-attachment", "block-attachment":
 				m.add(limObjects, 1)
 			}
 			if attrs["data-node"] == "alert" {

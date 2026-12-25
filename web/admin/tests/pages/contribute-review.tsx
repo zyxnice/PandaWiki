@@ -701,6 +701,7 @@ const active = () => {
     // the second time it would be faster, for a reader it is the first
     await click('原文对照');
     await draw();
+    await wait(900);
     drawn['slow, again'] = outcome();
     normally();
     await click('拒绝');
@@ -719,6 +720,23 @@ const active = () => {
     await between(() => void 0);
     await click('原文对照');
     drawn['left before the end'] = outcome();
+    await page.done();
+
+    // a flowchart that comes later than everything else
+    const chartOnly = '<div data-type="flow" data-code="graph TD;A-->B"></div>';
+    const { requestAnimationFrame: nextFrame } = window;
+    page = await show({ content: chartOnly, base_content: chartOnly });
+    window.requestAnimationFrame = callback =>
+      /renderMermaid\(/.test(String(callback))
+        ? (setTimeout(callback, 1500) as unknown as number)
+        : nextFrame(callback);
+    const hasChart = () => !!document.querySelector('.flow svg');
+    await between(() => void 0);
+    await wait(900);
+    drawn['chart missing'] = { ...outcome(), chart: hasChart() };
+    await draw();
+    drawn['chart there'] = { ...outcome(), chart: hasChart() };
+    window.requestAnimationFrame = nextFrame;
     await page.done();
 
     const { MutationObserver: Observer } = window;

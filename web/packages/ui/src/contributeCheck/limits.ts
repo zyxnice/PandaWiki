@@ -46,11 +46,11 @@ export const LIMITS = {
   columns: 100,
   /** 段落、标题、列表项，加上单元格（合并的按展开后算） */
   blocks: 4000,
-  /** 标题、链接、代码块、提示块、分栏的列 */
+  /** 标题、链接、代码块、提示块 */
   parts: 1500,
   /**
-   * 图片、公式、附件、流程图、分栏等，只能是原文里有的，但可以重复很多次；还有单独成块的链接，
-   * 每个的排版都比一段文字慢得多
+   * 图片、公式、附件、流程图等，只能是原文里有的，但可以重复很多次；还有单独成块的链接、分栏和它的
+   * 每一列，每个都比一段文字慢得多，分栏套分栏时更慢
    */
   objects: 300,
   /**
@@ -115,9 +115,9 @@ const MESSAGES: {
   blocks: it =>
     `段落、列表项和单元格太多：共 ${it.n} 个，最多 ${LIMITS.blocks} 个（合并的单元格按展开后算），请拆成多篇`,
   parts: it =>
-    `标题、链接、代码块、提示块和分栏的列太多：共 ${it.n} 个，最多 ${LIMITS.parts} 个，请拆成多篇`,
+    `标题、链接、代码块和提示块太多：共 ${it.n} 个，最多 ${LIMITS.parts} 个，请拆成多篇`,
   objects: it =>
-    `图片、公式、附件、流程图、分栏、单独成块的链接等太多：共 ${it.n} 个，最多 ${LIMITS.objects} 个，请拆成多篇`,
+    `图片、公式、附件、流程图、分栏和它的列、单独成块的链接等太多：共 ${it.n} 个，最多 ${LIMITS.objects} 个，请拆成多篇`,
   drawn: it =>
     `流程图和公式的源代码太多：共 ${it.n} 字，最多 ${LIMITS.drawn} 字，请减少一些，或者拆成多篇`,
   tips: it =>
@@ -475,7 +475,7 @@ export const COMPONENTS: Record<
   inlineLink: 'parts',
   blockLink: 'parts', // 也算在 objects 里
   alert: 'parts',
-  flipGridColumn: 'parts',
+  flipGridColumn: 'objects',
   flipGrid: 'objects',
   image: 'objects',
   video: 'objects',

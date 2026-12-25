@@ -930,7 +930,73 @@ func (failingSearch) QueryRecords(_ context.Context, req *rag.QueryRecordsReques
 	if strings.HasPrefix(req.Query, "panic") {
 		panic("retrieval of " + req.Query)
 	}
-	return "", nil, fmt.Errorf("bad request: %q", req.Query)
+	body, _ := json.Marshal(req.Query)
+	return "", nil, fmt.Errorf("API error (status 400): bad request: %s", body)
+}
+
+// duringSearch does something between the retrieval and the answer.
+type duringSearch struct {
+	rag.RAGService
+	do func()
+}
+
+func (s duringSearch) QueryRecords(ctx context.Context, req *rag.QueryRecordsRequest) (string, []*domain.NodeContentChunk, error) {
+	query, chunks, err := s.RAGService.QueryRecords(ctx, req)
+	s.do()
+	return query, chunks, err
+}
+
+// TestIntegrationReaderMCPAccessDuringSearch: what is closed to the reader
+// while a search runs is not in its answer.
+func TestIntegrationReaderMCPAccessDuringSearch(t *testing.T) {
+	env := newReaderMCP(t)
+	doc := env.put(domain.NodeTypeDocument, "", "组内文档", "只给一个组看", perms(pPartial, pPartial, pPartial), "be")
+	closed := env.put(domain.NodeTypeDocument, "", "不给 AI 用", "只在网页上看", perms(pOpen, pOpen, pOpen))
+	do := func() {}
+	e := env.again(env.chatWith(duringSearch{env.rag, func() { do() }}), env.wecom)
+	search := func() string {
+		env.mr.FlushAll()
+		return env.toolAt(e, env.k1, env.key["jia"], "search_docs", map[string]any{"query": "看", "limit": 10}).text
+	}
+	if s := search(); !strings.Contains(s, doc) || !strings.Contains(s, closed) {
+		t.Fatalf("setup: %s", s)
+	}
+	do = func() {
+		env.groupOf("be", "both")
+		env.allow(closed, perms(pOpen, pOpen, pClosed))
+	}
+	if s := search(); strings.Contains(s, doc) || strings.Contains(s, closed) || !strings.Contains(s, `"items"`) {
+		t.Errorf("found after it was closed: %s", s)
+	}
+}
+
+// TestIntegrationReaderMCPContent: a document keeps its meaning, what Markdown
+// cannot say is named, and one that is too complex is not converted.
+func TestIntegrationReaderMCPContent(t *testing.T) {
+	env := newReaderMCP(t)
+	all := perms(pOpen, pOpen, pOpen)
+	id := env.put(domain.NodeTypeDocument, "", "额度", `<p>容量 10<sup>6</sup> 次；额度 <s>1000 元</s> 2000 元 <span style="color: rgb(255, 0, 0);">不含税</span></p>`+
+		`<table><tbody><tr><th><p>费用</p></th><th><p>可报销</p></th><th><p>备注</p></th></tr><tr><td><p>酒水</p></td><td><p></p></td><td><ul><li><p>甲</p></li><li><p>乙</p></li></ul></td></tr></tbody></table>`, all)
+	const want = "容量 10<sup>6</sup> 次；额度 ~~1000 元~~ 2000 元 不含税\n\n| 费用 | 可报销 | 备注 |\n| --- | --- | --- |\n| 酒水 |  | - 甲<br>- 乙 |"
+	text, cursor := "", ""
+	for { // in parts
+		part := got[usecase.MCPReaderReadResp](env, env.tool("jia", "read_doc", map[string]any{"id": id, "cursor": cursor, "max_chars": 7}))
+		if !strings.Contains(part.LossNote, "文字颜色") {
+			t.Fatalf("no note: %+v", part)
+		}
+		text += part.Content
+		if cursor = part.NextCursor; cursor == "" {
+			break
+		}
+	}
+	if text != want {
+		t.Errorf("read:\n%s\nwant:\n%s", text, want)
+	}
+	id = env.put(domain.NodeTypeDocument, "", "表格", `<table><tbody><tr><td colspan="3000" rowspan="3000"><p>x</p></td></tr></tbody></table>`, all)
+	start := time.Now()
+	if r := env.read("jia", id); !r.refused || !strings.Contains(r.text, "请在网页上查看") || !strings.Contains(r.text, "/node/"+id) || time.Since(start) > 2*time.Second {
+		t.Errorf("a complex document: %s", r.text)
+	}
 }
 
 // TestIntegrationReaderMCPSecrets: keys, what was searched for, titles and
@@ -992,6 +1058,11 @@ func TestIntegrationReaderMCPSecrets(t *testing.T) {
 		if !r.refused || strings.Contains(r.text, word) || len(id) != 8 || !strings.Contains(env.logged.String(), "error_id="+id) {
 			t.Errorf("retrieval fails: %s", r.raw)
 		}
+	}
+	// also when the service writes it another way
+	env.toolAt(broken, env.k1, key, "search_docs", map[string]any{"query": `离职 "补偿"`})
+	if s := env.logged.String(); !strings.Contains(s, "search: get records from raglite failed, status 400") || strings.Contains(s, "补偿") || strings.Contains(s, "bad request") {
+		t.Errorf("the log of a failed retrieval: %s", s)
 	}
 	rows, audit := env.audited()
 	if len(rows) < 6 || !strings.Contains(strings.Join(rows, "\n"), "search_docs error server_error") {
@@ -1086,12 +1157,18 @@ func TestIntegrationReaderMCPBuiltinSearch(t *testing.T) {
 	closed := env.document(env.k1, "报销标准", "差旅报销的内部标准。", perms(pOpen, pOpen, pClosed), false)
 	env.index(r, env.k1, open)
 	env.index(r, env.k1, closed)
+	complex := env.document(env.k1, "补贴标准", strings.Repeat("<ul><li>", 300)+"<p>高温补贴每月发放。</p>"+strings.Repeat("</li></ul>", 300), perms(pOpen, pOpen, pOpen), false)
+	env.index(r, env.k1, complex) // by its text
 	chat := env.chatWith(r)
 	e := env.again(chat, env.wecom)
 	resp, err := chat.Search(env.ctx, &domain.ChatSearchReq{KBID: env.k1.ID, Message: "差旅报销", AuthUserID: env.auth["jia"]})
 	env.must(err)
 	found := got[usecase.MCPReaderSearchResp](env, env.toolAt(e, env.k1, env.key["jia"], "search_docs", map[string]any{"query": "差旅报销"})).Items
-	if len(resp.NodeResult) != 1 || len(found) != 1 || found[0].ID != open || found[0].Match != resp.NodeResult[0].Match || found[0].Match == "" || !strings.Contains(found[0].Snippet, "提交申请单") {
+	if len(resp.NodeResult) != 2 || len(found) != 2 || found[0].ID != open || found[0].Match != resp.NodeResult[0].Match || found[0].Match == "" || !strings.Contains(found[0].Snippet, "提交申请单") {
 		t.Fatalf("found %+v, on the site %+v", found, resp.NodeResult)
+	}
+	found = got[usecase.MCPReaderSearchResp](env, env.toolAt(e, env.k1, env.key["jia"], "search_docs", map[string]any{"query": "高温补贴"})).Items
+	if len(found) == 0 || found[0].ID != complex || !strings.Contains(found[0].Snippet, "每月发放") {
+		t.Errorf("a complex document: found %+v", found)
 	}
 }

@@ -226,7 +226,7 @@ func (h *ReaderHandler) newServer() *server.MCPServer {
 	}) (any, error) {
 		return h.tools.ListDocs(ctx, c, a.ParentID, a.Cursor)
 	}))
-	s.AddTool(tool("read_doc", "读取一篇已发布文档的正文（Markdown）。文档较长时分段返回：有 next_cursor 表示还有下一段，把它原样作为 cursor 再调用一次。",
+	s.AddTool(tool("read_doc", "读取一篇已发布文档的正文（Markdown）。文档较长时分段返回：有 next_cursor 表示还有下一段，把它原样作为 cursor 再调用一次。loss_note 说明原文里哪些内容没有转换出来。",
 		mcp.WithString("id", mcp.Required(), mcp.Description("文档 id，来自 search_docs 或 list_docs")),
 		mcp.WithString("cursor", mcp.Description("读下一段：上一段返回的 next_cursor")),
 		mcp.WithNumber("max_chars", mcp.Description("这一段最多多少个字符，默认 20000，最多 40000"), mcp.Min(1), mcp.Max(40000)),

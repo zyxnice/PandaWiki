@@ -437,6 +437,13 @@ func TestMCPReadMarkdownView(t *testing.T) {
 	if r.Version != env.version() {
 		t.Fatal("version of the view, not of the stored body")
 	}
+	env = newMCPDocEnv(strings.Repeat("<ul><li>a", 200) + strings.Repeat("</li></ul>", 200))
+	env.nodes.node.Meta.ContentType = domain.ContentTypeHTML
+	_, err = env.uc.ReadDoc(context.Background(), env.caller, &domain.MCPReadDocReq{DocID: "d1", View: "markdown"})
+	wantToolError(t, err, domain.MCPAuditReasonTooLarge, "不带 view")
+	if r, err := env.uc.ReadDoc(context.Background(), env.caller, &domain.MCPReadDocReq{DocID: "d1"}); err != nil || r.View != "raw" {
+		t.Fatalf("the source: %v", err)
+	}
 }
 
 // Refusals of a known token are recorded once a minute per token and

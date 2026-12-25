@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,6 +19,8 @@ import (
 	"github.com/chaitin/panda-wiki/pkg/ratelimit"
 	"github.com/chaitin/panda-wiki/repo/pg"
 	"github.com/chaitin/panda-wiki/store/cache"
+	"github.com/chaitin/panda-wiki/store/rag"
+	"github.com/chaitin/panda-wiki/utils"
 )
 
 const (
@@ -249,7 +252,7 @@ func (u *MCPReaderDocUsecase) SearchDocs(ctx context.Context, c *domain.MCPReade
 	found, err := u.chat.searchDocs(ctx, &domain.ChatSearchReq{KBID: c.KBID, Message: query, AuthUserID: c.AuthID})
 	if err != nil {
 		// logged: some services repeat what they were asked in their errors
-		return nil, errors.New("search: " + strings.ReplaceAll(err.Error(), query, "***"))
+		return nil, errors.New("search: " + utils.ErrorSummary(err))
 	}
 	found = found[:min(len(found), pageSize(limit, mcpReaderSearchDefault, searchMaxDocs))]
 	ids := make([]string, 0, len(found))
@@ -258,21 +261,24 @@ func (u *MCPReaderDocUsecase) SearchDocs(ctx context.Context, c *domain.MCPReade
 	}
 	published, err := u.repo.GetNodeReleaseParentsByIDs(ctx, c.KBID, ids)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("search: get published documents: %w", err)
 	}
 	e, err := u.evaluator(ctx, c)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("search: check access: %w", err)
 	}
 	entries, err := u.catalog(ctx, c, e)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("search: get catalog: %w", err)
 	}
 	resp = &MCPReaderSearchResp{Items: []MCPReaderSearchItem{}, Notice: MCPUntrustedNotice}
 	for _, n := range found {
 		p, ok := published[n.NodeID]
 		if !ok {
 			continue // unpublished while searching
+		}
+		if a := e.Access(n.NodeID, p.Permissions); !a.Visitable || !a.Answerable {
+			continue // closed to the reader while searching
 		}
 		it := MCPReaderSearchItem{ID: n.NodeID, Title: p.Name, URL: nodeURL(c, n.NodeID), Match: n.Match}
 		if x := entries[n.NodeID]; x != nil {
@@ -316,7 +322,9 @@ type MCPReaderReadResp struct {
 	// NextCursor: "" at the end of the document
 	NextCursor string `json:"next_cursor,omitempty"`
 	FilesNote  string `json:"files_note,omitempty"`
-	Notice     string `json:"notice"`
+	// LossNote: what of the document is not in the Markdown
+	LossNote string `json:"loss_note,omitempty"`
+	Notice   string `json:"notice"`
 }
 
 // mcpReadCursor is where to go on in which text of a document.
@@ -371,7 +379,10 @@ func (u *MCPReaderDocUsecase) ReadDoc(ctx context.Context, c *domain.MCPReaderCa
 	if err != nil {
 		return nil, err
 	}
-	md, err := u.md.convert(node.Content, node.Meta.ContentType, c.BaseURL)
+	md, lost, err := u.md.convert(ctx, node.Content, node.Meta.ContentType, c.BaseURL)
+	if errors.Is(err, rag.ErrTooComplex) {
+		return nil, refuse(domain.MCPAuditReasonTooLarge, "这篇文档结构太复杂，请在网页上查看：%s", nodeURL(c, id))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -387,6 +398,9 @@ func (u *MCPReaderDocUsecase) ReadDoc(ctx context.Context, c *domain.MCPReaderCa
 		resp.NextCursor = encodeCursor(mcpReadCursor{Text: text, Offset: end})
 	}
 	resp.Content = string(runes[from.Offset:end])
+	if len(lost) > 0 {
+		resp.LossNote = "这篇文档有 Markdown 表达不了的内容：" + strings.Join(lost, "、") + "。它们可能有含义，要看原样请打开网页。"
+	}
 	if strings.Contains(resp.Content, "/static-file/") {
 		resp.FilesNote = "图片和附件需要在已登录的浏览器里打开，AI 工具看不到图片里的内容。"
 	}

@@ -449,16 +449,21 @@ func TestTagsFilterWithAuthority(t *testing.T) {
 // repeatingModels fail and, like some services, repeat what they were sent.
 type repeatingModels struct{ mockEmbedder }
 
+func (m *repeatingModels) fail(sent ...any) error {
+	b, _ := json.Marshal(sent)
+	return fmt.Errorf("status code: 422, message: invalid input: %s", b)
+}
+
 func (m *repeatingModels) Embed(_ context.Context, texts []string) ([][]float32, error) {
-	return nil, fmt.Errorf("invalid input: %s", texts)
+	return nil, m.fail(texts)
 }
 
 func (m *repeatingModels) Rerank(_ context.Context, query string, docs []string) ([]float64, error) {
-	return nil, fmt.Errorf("invalid input: %s %s", query, docs)
+	return nil, m.fail(query, docs)
 }
 
-// What was searched for and the texts of documents are not logged when a model
-// service fails.
+// What a model service answers is not logged when it fails: it may repeat what
+// was searched for and the texts of documents.
 func TestSearchTextNotLogged(t *testing.T) {
 	models := &mockModels{emb: &mockEmbedder{dim: 64, key: "k"}}
 	e := newTestEngine(newMemStore(), models)
@@ -467,16 +472,18 @@ func TestSearchTextNotLogged(t *testing.T) {
 	e.log = slog.New(slog.NewTextHandler(&logs, nil))
 	failing := &repeatingModels{mockEmbedder{dim: 64, key: "k"}}
 	models.emb, models.rr = failing, failing
-	const query = "出差报销怎么申请"
+	const query = `出差报销 "怎么" 申请`
 	_, found, err := e.Search(context.Background(), SearchRequest{DatasetID: ds, Query: query, MaxPerDoc: 1})
 	if err != nil || len(found) < 2 {
 		t.Fatalf("found %d: %v", len(found), err)
 	}
 	s := logs.String()
-	if !strings.Contains(s, "rerank failed") || !strings.Contains(s, "embedding the query failed") || !strings.Contains(s, "invalid input") {
-		t.Fatalf("logged: %s", s)
-	}
-	if strings.Contains(s, query) || strings.Contains(s, found[0].Content) {
+	if !strings.Contains(s, "rerank failed") || !strings.Contains(s, "embedding the query failed") || strings.Count(s, "status 422") != 2 {
 		t.Errorf("logged: %s", s)
+	}
+	for _, text := range []string{"invalid input", "怎么", "申请", found[0].Content} {
+		if strings.Contains(s, text) {
+			t.Errorf("logged %q: %s", text, s)
+		}
 	}
 }

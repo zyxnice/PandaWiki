@@ -77,6 +77,12 @@ const Switcher = () => {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+/** waits for something to happen, much longer than it takes even on a slow computer */
+async function until(done: () => boolean) {
+  const end = performance.now() + 30_000;
+  while (!done() && performance.now() < end) await sleep(50);
+}
+
 const saves = () =>
   requests
     .filter(r => r.method === 'PUT' && r.url === '/api/v1/node/detail')
@@ -213,10 +219,12 @@ async function open(id: string) {
           bubbles: true,
         }),
       );
-      await sleep(500);
+      await until(() => saves().length > before);
+      await sleep(500); // no second one
       steps.key = saves().slice(before);
       ed.commands.insertContent(' EDIT_HIDDEN');
       setHidden(true);
+      await until(() => saves().length > before + 1);
       await sleep(500);
       setHidden(false);
       steps.hidden = saves().slice(before);
@@ -226,6 +234,7 @@ async function open(id: string) {
       steps.confirmClose = unload.defaultPrevented;
       steps.closeSaves = saves().slice(before);
       win.switchTo!('other');
+      await until(() => saves().length > before + 2);
       await sleep(1500);
       steps.switched = saves().slice(before);
       out.good = { shown, steps, after: view(el), error: state.error };

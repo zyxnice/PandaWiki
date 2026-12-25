@@ -1,24 +1,306 @@
 {
   "limits": {
-    "hidden": 5000,
-    "span": 100,
-    "columns": 300,
-    "cells": 10000,
-    "headings": 1500,
-    "links": 3000,
-    "codeBlocks": 1500,
-    "grids": 300,
-    "flowcharts": 100,
-    "objects": 500,
-    "blocks": 40000,
-    "mixed": 1000000000,
-    "inline": 1000000000,
-    "emphasis": 16000000,
-    "brackets": 1000000,
-    "syntax": 1000000000,
-    "tags": 1000
+    "length": 140000,
+    "bytes": 245760,
+    "paragraph": 2000,
+    "word": 100,
+    "columns": 100,
+    "blocks": 4000,
+    "parts": 1500,
+    "objects": 300,
+    "depth": 100
   },
   "cases": [
+    {
+      "name": "at the length",
+      "markdown": false,
+      "parts": [
+        ["<p>", 1],
+        ["a", 1990],
+        ["</p>", 1],
+        [
+          "<p>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p>",
+          69
+        ]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "length",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p>",
+          140
+        ]
+      ],
+      "refused": "正文太长：共 140980 字"
+    },
+    {
+      "name": "length, Markdown",
+      "markdown": true,
+      "parts": [
+        [
+          "一行说明 and more. 一行说明 and more. 一行说明 and more. 一行说明 and more. \n\n",
+          2270
+        ]
+      ],
+      "refused": "正文太长：共 140740 字"
+    },
+    {
+      "name": "bytes",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一</p>",
+          82
+        ]
+      ],
+      "refused": "正文太长：共 241 KB"
+    },
+    {
+      "name": "long ordinary text",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。一段说明，中文和 English 混排。</p>",
+          190
+        ]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "paragraph",
+      "markdown": false,
+      "parts": [
+        ["<p>说明</p><p>", 1],
+        ["一段话", 667],
+        ["</p>", 1]
+      ],
+      "refused": "第 2 段（开头是“一段话一段话一段话一段话一段话一段话一段”）太长：有 2001 字"
+    },
+    {
+      "name": "paragraph of pieces",
+      "markdown": false,
+      "parts": [
+        ["<p>", 1],
+        ["<strong>a</strong>b<br>", 667],
+        ["</p>", 1]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph of any letters",
+      "markdown": false,
+      "parts": [
+        ["<p>", 1],
+        ["กא", 1001],
+        ["</p>", 1]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph in a cell",
+      "markdown": false,
+      "parts": [
+        ["<table><tbody><tr><td><p>", 1],
+        ["中a", 1001],
+        ["</p></td></tr></tbody></table>", 1]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph in a list",
+      "markdown": false,
+      "parts": [
+        ["<ul><li><p>a</p></li><li><p>", 1],
+        ["中a", 1001],
+        ["</p></li></ul>", 1]
+      ],
+      "refused": "第 2 段（开头是“"
+    },
+    {
+      "name": "heading",
+      "markdown": false,
+      "parts": [
+        ["<h2>", 1],
+        ["中", 2001],
+        ["</h2>", 1]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph, Markdown",
+      "markdown": true,
+      "parts": [
+        ["# 标题\n\n正文\n\n", 1],
+        ["一段话。", 501]
+      ],
+      "refused": "第 3 段（开头是“一段话。一段话。一段话。一段话。一段话。”）太长"
+    },
+    {
+      "name": "paragraph of lines, Markdown",
+      "markdown": true,
+      "parts": [["一行话\n", 1000]],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph in a quote, Markdown",
+      "markdown": true,
+      "parts": [["> 一行话\n", 1000]],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph of stars",
+      "markdown": true,
+      "parts": [
+        ["*a ", 1],
+        ["*a ", 701]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph of backslashes",
+      "markdown": true,
+      "parts": [
+        ["\\", 1],
+        ["\\", 2101]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph of backticks",
+      "markdown": true,
+      "parts": [
+        ["`a ", 1],
+        ["`a ", 701]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph of brackets",
+      "markdown": true,
+      "parts": [
+        ["[", 1],
+        ["[", 2101]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph of open links",
+      "markdown": true,
+      "parts": [
+        ["[a](b", 1],
+        ["[a](b", 421]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph of tags",
+      "markdown": true,
+      "parts": [
+        ["x<b>x</b>", 1],
+        ["<b>x</b>", 263]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "paragraph of colons",
+      "markdown": true,
+      "parts": [
+        [":a", 1],
+        [":a", 1051]
+      ],
+      "refused": "第 1 段（开头是“"
+    },
+    {
+      "name": "line of code",
+      "markdown": false,
+      "parts": [
+        ["<pre><code>短的一行\n", 1],
+        ["a = 1; ", 286],
+        ["</code></pre>", 1]
+      ],
+      "refused": "第 1 段代码里有一行（开头是“a = 1; a = 1; a = 1;"
+    },
+    {
+      "name": "line of code, Markdown",
+      "markdown": true,
+      "parts": [
+        ["说明\n\n```js\nx\n", 1],
+        ["a = 1; ", 286],
+        ["\n```\n", 1]
+      ],
+      "refused": "第 2 段代码里有一行（开头是“"
+    },
+    {
+      "name": "long code",
+      "markdown": false,
+      "parts": [
+        ["<pre><code>", 1],
+        ["const a = \"中文\"; // 说明\n", 2500],
+        ["</code></pre>", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "letters without a space",
+      "markdown": false,
+      "parts": [
+        ["<p>a ", 1],
+        ["ب", 101],
+        [" b</p>", 1]
+      ],
+      "refused": "第 1 段（开头是“بببببببببببببببببببب”）有连续 101 个字母没有空格"
+    },
+    {
+      "name": "letters without a space in code",
+      "markdown": true,
+      "parts": [
+        ["```\n", 1],
+        ["क्षि", 30],
+        ["\n```\n", 1]
+      ],
+      "refused": "第 1 段代码里有一行（开头是“"
+    },
+    {
+      "name": "words",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>مرحبا بكم في هذا الدليل. यह एक दस्तावेज़ है। Привет, это описание. مرحبا بكم في هذا الدليل. यह एक दस्तावेज़ है। Привет, это описание. مرحبا بكم في هذا الدليل. यह एक दस्तावेज़ है। Привет, это описание. مرحبا بكم في هذا الدليل. यह एक दस्तावेज़ है। Привет, это описание. مرحبا بكم في هذا الدليل. यह एक दस्तावेज़ है। Привет, это описание. </p>",
+          60
+        ]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "scripts without spaces",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>ภาษาไทยไม่มีช่องว่างระหว่างคำภาษาไทยไม่มีช่องว่างระหว่างคำภาษาไทยไม่มีช่องว่างระหว่างคำภาษาไทยไม่มีช่องว่างระหว่างคำภาษาไทยไม่มีช่องว่างระหว่างคำภาษาไทยไม่มีช่องว่างระหว่างคำภาษาไทยไม่มีช่องว่างระหว่างคำภาษาไทยไม่มีช่องว่างระหว่างคำภาษาไทยไม่มีช่องว่างระหว่างคำภาษาไทยไม่มีช่องว่างระหว่างคำ</p><p>中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어中文没有空格日本語も同じ한국어</p><p>a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4</p>",
+          10
+        ]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "unseen characters",
+      "markdown": false,
+      "parts": [
+        ["<p>", 1],
+        ["​", 2001],
+        ["</p>", 1]
+      ],
+      "refused": "第 1 段"
+    },
+    {
+      "name": "emoji and joined letters",
+      "markdown": false,
+      "parts": [["<p>👩‍💻 ❤️‍🔥 می‌خواهم 中文 全角　空格</p>", 1700]],
+      "refused": ""
+    },
     {
       "name": "wide cell",
       "markdown": false,
@@ -28,18 +310,7 @@
           1
         ]
       ],
-      "refused": "\u8868\u683c\u91cc\u4e00\u4e2a\u5355\u5143\u683c\u6700\u591a\u8de8"
-    },
-    {
-      "name": "high cell",
-      "markdown": false,
-      "parts": [
-        [
-          "<table><tbody><tr><td rowspan=\"99999\"><p>x</p></td></tr><tr><td><p>x</p></td></tr></tbody></table>",
-          1
-        ]
-      ],
-      "refused": "\u8868\u683c\u91cc\u4e00\u4e2a\u5355\u5143\u683c\u6700\u591a\u8de8"
+      "refused": "第 1 张表格太宽"
     },
     {
       "name": "wide cells",
@@ -49,7 +320,7 @@
         ["<td colspan=\"99999\"><p>x</p></td>", 50],
         ["</tr></tbody></table>", 1]
       ],
-      "refused": "\u8868\u683c\u91cc\u4e00\u4e2a\u5355\u5143\u683c\u6700\u591a\u8de8"
+      "refused": "第 1 张表格太宽"
     },
     {
       "name": "width written otherwise",
@@ -60,7 +331,7 @@
           1
         ]
       ],
-      "refused": "\u8868\u683c\u91cc\u4e00\u4e2a\u5355\u5143\u683c\u6700\u591a\u8de8"
+      "refused": "第 1 张表格太宽"
     },
     {
       "name": "list of widths",
@@ -70,47 +341,48 @@
         [",1", 100],
         ["\"><p>x</p></td></tr></tbody></table>", 1]
       ],
-      "refused": "\u8868\u683c\u91cc\u4e00\u4e2a\u5355\u5143\u683c\u6700\u591a\u8de8"
-    },
-    {
-      "name": "columns of a row",
-      "markdown": false,
-      "parts": [
-        ["<table><tbody><tr>", 1],
-        ["<td colspan=\"100\"><p>x</p></td>", 4],
-        ["</tr></tbody></table>", 1]
-      ],
-      "refused": "\u8868\u683c\u4e00\u884c\u5408\u8ba1\u6700\u591a"
+      "refused": "第 1 张表格太宽"
     },
     {
       "name": "columns reaching down",
       "markdown": false,
       "parts": [
         ["<table><tbody>", 1],
-        ["<tr><td colspan=\"100\" rowspan=\"100\"><p>x</p></td></tr>", 4],
+        ["<tr><td colspan=\"40\" rowspan=\"100\"><p>x</p></td></tr>", 4],
         ["</tbody></table>", 1]
       ],
-      "refused": "\u8868\u683c\u4e00\u884c\u5408\u8ba1\u6700\u591a"
+      "refused": "第 1 张表格太宽"
+    },
+    {
+      "name": "high cell",
+      "markdown": false,
+      "parts": [
+        [
+          "<table><tbody><tr><td rowspan=\"99999\"><p>x</p></td></tr><tr><td><p>x</p></td></tr></tbody></table>",
+          1
+        ]
+      ],
+      "refused": ""
     },
     {
       "name": "cells",
       "markdown": false,
       "parts": [
         ["<table><tbody>", 1],
-        ["<tr><td colspan=\"100\"><p>x</p></td></tr>", 101],
+        ["<tr><td colspan=\"100\"><p>x</p></td></tr>", 41],
         ["</tbody></table>", 1]
       ],
-      "refused": "\u8868\u683c\u592a\u5927"
+      "refused": "段落、列表项和单元格太多"
     },
     {
       "name": "cells reaching down",
       "markdown": false,
       "parts": [
         ["<table><tbody>", 1],
-        ["<tr><td colspan=\"100\" rowspan=\"2\"><p>x</p></td></tr>", 51],
+        ["<tr><td colspan=\"50\" rowspan=\"2\"><p>x</p></td></tr>", 41],
         ["</tbody></table>", 1]
       ],
-      "refused": "\u8868\u683c\u592a\u5927"
+      "refused": "段落、列表项和单元格太多"
     },
     {
       "name": "cells of many tables",
@@ -118,10 +390,10 @@
       "parts": [
         [
           "<table><tbody><tr><td colspan=\"100\"><p>x</p></td></tr><tr><td><p>x</p></td></tr></tbody></table><p>x</p>",
-          51
+          20
         ]
       ],
-      "refused": "\u8868\u683c\u592a\u5927"
+      "refused": "段落、列表项和单元格太多"
     },
     {
       "name": "merged cells",
@@ -131,7 +403,7 @@
           "<table><tbody><tr><td colspan=\"3\" rowspan=\"2\"><p>x</p></td><td><p>x</p></td></tr><tr><td colwidth=\"120\"><p>x</p></td></tr></tbody></table>",
           1
         ],
-        ["<p>\u8868\u683c\u540e\u9762\u7684\u8bf4\u660e</p>", 3]
+        ["<p>表格后面的说明</p>", 3]
       ],
       "refused": ""
     },
@@ -141,7 +413,7 @@
       "parts": [
         ["<table><tbody>", 1],
         [
-          "<tr><td colspan=\"2\"><p>\u9879\u76ee</p></td><td><p>\u6570\u503c</p></td><td><p>1</p></td></tr>",
+          "<tr><td colspan=\"2\"><p>项目</p></td><td><p>数值</p></td><td><p>1</p></td></tr>",
           500
         ],
         ["</tbody></table>", 1]
@@ -149,28 +421,10 @@
       "refused": ""
     },
     {
-      "name": "headings",
-      "markdown": false,
-      "parts": [["<h2>a</h2>", 1501]],
-      "refused": "\u6807\u9898\u8d85\u8fc7"
-    },
-    {
-      "name": "links",
-      "markdown": false,
-      "parts": [["<p><a href=\"https://a.example/\">a</a></p>", 3001]],
-      "refused": "\u94fe\u63a5\u8d85\u8fc7"
-    },
-    {
-      "name": "blocks of code",
-      "markdown": false,
-      "parts": [["<pre><code>a</code></pre>", 1501]],
-      "refused": "\u4ee3\u7801\u5757\u8d85\u8fc7"
-    },
-    {
       "name": "paragraphs",
       "markdown": false,
-      "parts": [["<p>x</p>", 40001]],
-      "refused": "\u6bb5\u843d\u548c\u5217\u8868\u9879\u8d85\u8fc7"
+      "parts": [["<p>x</p>", 4001]],
+      "refused": "段落、列表项和单元格太多"
     },
     {
       "name": "list",
@@ -183,84 +437,44 @@
       "refused": ""
     },
     {
-      "name": "long mixed paragraph",
-      "markdown": false,
-      "parts": [
-        ["<p>", 1],
-        ["\u4e2da", 20000],
-        ["</p>", 1]
-      ],
-      "refused": "\u6709\u7684\u6bb5\u843d\u592a\u957f"
-    },
-    {
-      "name": "long mixed text in paragraphs",
+      "name": "headings, links and code",
       "markdown": false,
       "parts": [
         [
-          "<p>\u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English \u4e2d\u6587 and English </p>",
-          1000
+          "<h2>a</h2><p><a href=\"https://a.example/\">a</a></p><pre><code>a</code></pre>",
+          501
         ]
       ],
-      "refused": ""
+      "refused": "标题、链接和代码块太多"
     },
     {
-      "name": "long word",
+      "name": "nested",
+      "markdown": false,
+      "parts": [
+        ["<blockquote>", 101],
+        ["<p>a</p>", 1],
+        ["</blockquote>", 101]
+      ],
+      "refused": "嵌套太深"
+    },
+    {
+      "name": "nested tags",
       "markdown": false,
       "parts": [
         ["<p>", 1],
-        ["a", 500000],
+        ["<b>", 101],
+        ["a", 1],
+        ["</b>", 101],
         ["</p>", 1]
       ],
-      "refused": ""
+      "refused": "嵌套太深"
     },
     {
-      "name": "bold everywhere",
+      "name": "nested list",
       "markdown": false,
       "parts": [
-        ["<p>", 1],
-        ["<strong>a</strong>b", 20000],
-        ["</p>", 1]
-      ],
-      "refused": "\u6709\u7684\u6bb5\u843d\u91cc\u7c97\u4f53"
-    },
-    {
-      "name": "line breaks",
-      "markdown": false,
-      "parts": [
-        ["<p>", 1],
-        ["a<br>", 20000],
-        ["</p>", 1]
-      ],
-      "refused": "\u6709\u7684\u6bb5\u843d\u91cc\u7c97\u4f53"
-    },
-    {
-      "name": "unseen characters",
-      "markdown": false,
-      "parts": [
-        ["<p>", 1],
-        ["\u200b", 5001],
-        ["</p>", 1]
-      ],
-      "refused": "\u6b63\u6587\u91cc\u770b\u4e0d\u89c1\u7684\u5b57\u7b26\u8d85\u8fc7"
-    },
-    {
-      "name": "control characters",
-      "markdown": false,
-      "parts": [
-        ["<p>", 1],
-        ["a\u007f", 5001],
-        ["</p>", 1]
-      ],
-      "refused": "\u6b63\u6587\u91cc\u770b\u4e0d\u89c1\u7684\u5b57\u7b26\u8d85\u8fc7"
-    },
-    {
-      "name": "emoji and joined letters",
-      "markdown": false,
-      "parts": [
-        [
-          "<p>\ud83d\udc69\u200d\ud83d\udcbb \u2764\ufe0f\u200d\ud83d\udd25 \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \u4e2d\u6587\u00a0\u5168\u89d2\u3000\u7a7a\u683c</p>",
-          3000
-        ]
+        ["<ul><li><p>a</p>", 20],
+        ["</li></ul>", 20]
       ],
       "refused": ""
     },
@@ -269,59 +483,46 @@
       "markdown": true,
       "parts": [
         ["|", 1],
-        ["a|", 301],
+        ["a|", 101],
         ["\n|", 1],
-        ["-|", 301],
+        ["-|", 101],
         ["\n|b|\n", 1]
       ],
-      "refused": "\u8868\u683c\u4e00\u884c\u5408\u8ba1\u6700\u591a"
+      "refused": "第 1 张表格太宽"
     },
     {
       "name": "md table filled up",
       "markdown": true,
       "parts": [
         ["|", 1],
-        ["a|", 200],
+        ["a|", 100],
         ["\n|", 1],
-        ["-|", 200],
+        ["-|", 100],
         ["\n", 1],
-        ["|\n", 60]
+        ["|\n", 40]
       ],
-      "refused": "\u8868\u683c\u592a\u5927"
+      "refused": "段落、列表项和单元格太多"
     },
     {
       "name": "md tables",
       "markdown": true,
-      "parts": [["a|b|c|d\n-|-|-|-\n1|2|3|4\n\n", 1300]],
-      "refused": "\u8868\u683c\u592a\u5927"
+      "parts": [["a|b|c|d\n-|-|-|-\n1|2|3|4\n\n", 501]],
+      "refused": "段落、列表项和单元格太多"
     },
     {
       "name": "md HTML table",
       "markdown": true,
       "parts": [
-        [
-          "\u6b63\u6587\n\n<table><tr><td colspan=\"99999\">x</td></tr></table>\n",
-          1
-        ]
+        ["正文\n\n<table><tr><td colspan=\"99999\">x</td></tr></table>\n", 1]
       ],
-      "refused": "\u8868\u683c\u91cc\u4e00\u4e2a\u5355\u5143\u683c\u6700\u591a\u8de8"
-    },
-    {
-      "name": "md HTML table, columns",
-      "markdown": true,
-      "parts": [
-        ["<table><tr>", 1],
-        ["<td colspan=\"100\">x</td>", 4],
-        ["</tr></table>\n", 1]
-      ],
-      "refused": "\u8868\u683c\u4e00\u884c\u5408\u8ba1\u6700\u591a"
+      "refused": "第 1 张表格太宽"
     },
     {
       "name": "md HTML table in code",
       "markdown": true,
       "parts": [
         [
-          "\u7528 `<td colspan=\"99999\">`\uff1a\n\n```html\n<table><tr><td colspan=\"99999\">x</td></tr></table>\n```\n",
+          "用 `<td colspan=\"99999\">`：\n\n```html\n<table><tr><td colspan=\"99999\">x</td></tr></table>\n```\n",
           1
         ]
       ],
@@ -332,191 +533,325 @@
       "markdown": true,
       "parts": [
         [
-          "| \u540d\u79f0 | \u8bf4\u660e |\n|:--|--:|\n| **a** | `b` |\n| c | [d](https://a.example/) |\n\n",
+          "| 名称 | 说明 |\n|:--|--:|\n| **a** | `b` |\n| c | [d](https://a.example/) |\n\n",
           100
         ]
       ],
       "refused": ""
     },
     {
+      "name": "md table of 300 rows with line breaks",
+      "markdown": true,
+      "parts": [
+        ["| 名称 | 说明 | 三 | 四 |\n|---|---|---|---|\n", 1],
+        ["| 甲<br>乙 | a<br>b | 1<br>2 | 3<br>4 |\n", 300]
+      ],
+      "refused": ""
+    },
+    {
       "name": "md headings",
       "markdown": true,
-      "parts": [["## a\n\nb\n\n", 1501]],
-      "refused": "\u6807\u9898\u8d85\u8fc7"
+      "parts": [["## a\n\n", 1501]],
+      "refused": "标题、链接和代码块太多"
     },
     {
       "name": "md headings underlined",
       "markdown": true,
       "parts": [["a\n---\n\n", 1501]],
-      "refused": "\u6807\u9898\u8d85\u8fc7"
+      "refused": "标题、链接和代码块太多"
     },
     {
       "name": "md links",
       "markdown": true,
-      "parts": [["[a](b)\n\n", 3001]],
-      "refused": "\u94fe\u63a5\u8d85\u8fc7"
+      "parts": [["[a](b)\n\n", 1501]],
+      "refused": "标题、链接和代码块太多"
     },
     {
       "name": "md addresses",
       "markdown": true,
-      "parts": [["\u89c1 https://a.example/ \u3002\n\n", 3001]],
-      "refused": "\u94fe\u63a5\u8d85\u8fc7"
+      "parts": [["https://a.example/\n\n", 1600]],
+      "refused": "标题、链接和代码块太多"
     },
     {
       "name": "md blocks of code",
       "markdown": true,
       "parts": [["```\na\n```\n", 1501]],
-      "refused": "\u4ee3\u7801\u5757\u8d85\u8fc7"
+      "refused": "标题、链接和代码块太多"
     },
     {
       "name": "md items",
       "markdown": true,
-      "parts": [["- a\n", 40001]],
-      "refused": "\u6bb5\u843d\u548c\u5217\u8868\u9879\u8d85\u8fc7"
-    },
-    {
-      "name": "md backslashes",
-      "markdown": true,
-      "parts": [["\\", 40000]],
-      "refused": "\u6709\u7684\u6bb5\u843d\u91cc \\ ` [ : \u7b49\u7b26\u53f7\u592a\u591a"
-    },
-    {
-      "name": "md backticks",
-      "markdown": true,
-      "parts": [["`a ", 40000]],
-      "refused": "\u6709\u7684\u6bb5\u843d\u91cc \\ ` [ : \u7b49\u7b26\u53f7\u592a\u591a"
-    },
-    {
-      "name": "md brackets",
-      "markdown": true,
-      "parts": [["[", 40000]],
-      "refused": "\u6709\u7684\u6bb5\u843d\u91cc \\ ` [ : \u7b49\u7b26\u53f7\u592a\u591a"
-    },
-    {
-      "name": "md lines of one paragraph",
-      "markdown": true,
-      "parts": [
-        ["a\n", 1],
-        ["2. [[[[\n", 10000]
-      ],
-      "refused": "\u6709\u7684\u6bb5\u843d\u91cc \\ ` [ : \u7b49\u7b26\u53f7\u592a\u591a"
-    },
-    {
-      "name": "md stars",
-      "markdown": true,
-      "parts": [["*a ", 5000]],
-      "refused": "\u6709\u7684\u6bb5\u843d\u91cc * \u6216 _ \u592a\u591a"
-    },
-    {
-      "name": "md links of one paragraph",
-      "markdown": true,
-      "parts": [["[a](b", 1200]],
-      "refused": "\u6709\u7684\u6bb5\u843d\u91cc\u94fe\u63a5\u592a\u591a"
-    },
-    {
-      "name": "md tags",
-      "markdown": true,
-      "parts": [["<b>x</b>", 501]],
-      "refused": "HTML \u6807\u7b7e\u8d85\u8fc7"
-    },
-    {
-      "name": "md signs in code",
-      "markdown": true,
-      "parts": [
-        ["\u8bf4\u660e\n\n```js\n", 1],
-        ["a_b = [\\*c*\\];\n", 1500],
-        ["```\n\n\u7ed3\u675f\n", 1]
-      ],
-      "refused": ""
-    },
-    {
-      "name": "md signs, not in code",
-      "markdown": true,
-      "parts": [
-        ["<div>\n```\n</div>\n\n", 1],
-        ["`a ", 40000]
-      ],
-      "refused": "\u6709\u7684\u6bb5\u843d\u91cc \\ ` [ : \u7b49\u7b26\u53f7\u592a\u591a"
+      "parts": [["- a\n", 4001]],
+      "refused": "段落、列表项和单元格太多"
     },
     {
       "name": "md signs in paragraphs",
       "markdown": true,
       "parts": [
-        [
-          "\u4e00\u6bb5 **\u7c97\u4f53**\u3001`\u4ee3\u7801`\u3001[\u94fe\u63a5][a] \u548c a_b_c\uff1a\u8bf4\u660e\u3002\n\n",
-          3000
-        ]
+        ["一段 **粗体**、`代码`、[链接][a] 和 a_b_c：说明。\n\n", 2500]
       ],
       "refused": ""
     },
     {
-      "name": "md long mixed code",
+      "name": "log in code",
       "markdown": true,
       "parts": [
         ["```\n", 1],
-        ["\u4e2da b c d\n", 20000],
-        ["```\n", 1]
+        [
+          "2026-12-01 10:00:00.123 INFO [w-1] task_id=a_b_c step=copy_file ok \"path/to_f\" cost=12ms\n",
+          1500
+        ],
+        ["```\n\n结束\n", 1]
       ],
       "refused": ""
+    },
+    {
+      "name": "log after a tip in code",
+      "markdown": true,
+      "parts": [
+        [":::tip\n说明\n:::\n\n```\n", 1],
+        [
+          "2026-12-01 10:00:00.123 INFO [w-1] task_id=a_b_c step=copy_file ok \"path/to_f\" cost=12ms\n",
+          1500
+        ],
+        ["```\n\n结束\n", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "log right after a tip in code",
+      "markdown": true,
+      "parts": [
+        [":::tip\n说明\n:::\n```\n", 1],
+        [
+          "2026-12-01 10:00:00.123 INFO [w-1] task_id=a_b_c step=copy_file ok \"path/to_f\" cost=12ms\n",
+          1500
+        ],
+        ["```\n\n结束\n", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "log after a comment in code",
+      "markdown": true,
+      "parts": [
+        ["<!-- 注释 -->\n\n```\n", 1],
+        [
+          "2026-12-01 10:00:00.123 INFO [w-1] task_id=a_b_c step=copy_file ok \"path/to_f\" cost=12ms\n",
+          1500
+        ],
+        ["```\n\n结束\n", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "log after --- in code",
+      "markdown": true,
+      "parts": [
+        ["---\ntitle: a\n---\n\n```log\n", 1],
+        [
+          "2026-12-01 10:00:00.123 INFO [w-1] task_id=a_b_c step=copy_file ok \"path/to_f\" cost=12ms\n",
+          1500
+        ],
+        ["```\n\n结束\n", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "log after a rule in code",
+      "markdown": true,
+      "parts": [
+        ["---\n\n~~~\n", 1],
+        [
+          "2026-12-01 10:00:00.123 INFO [w-1] task_id=a_b_c step=copy_file ok \"path/to_f\" cost=12ms\n",
+          1500
+        ],
+        ["~~~\n\n结束\n", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "log in the code of a list",
+      "markdown": true,
+      "parts": [
+        ["1. 步骤\n\n   ```\n", 1],
+        [
+          "   2026-12-01 10:00:00.123 INFO [w-1] task_id=a_b_c step=copy_file ok \"path/to_f\" cost=12ms\n",
+          1480
+        ],
+        ["   ```\n\n2. 结束\n", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "log not in code",
+      "markdown": true,
+      "parts": [
+        [
+          "2026-12-01 10:00:00.123 INFO [worker-1] task_id=a_b_c step_name=copy_file status=ok \"path/to_file\" cost=12ms\n",
+          100
+        ]
+      ],
+      "refused": "第 1 段"
     },
     {
       "name": "as many as the original",
       "markdown": false,
       "parts": [
-        ["<p>\u6539</p>", 1],
+        ["<p>改</p>", 1],
         ["<h2>a</h2>", 1600]
       ],
-      "before": [["<h2>a</h2>", 1600]],
-      "refused": ""
+      "refused": "",
+      "before": [["<h2>a</h2>", 1600]]
     },
     {
-      "name": "fewer than the original",
+      "name": "a few more than the original",
       "markdown": false,
-      "parts": [["<h2>a</h2>", 1550]],
-      "before": [["<h2>a</h2>", 1600]],
-      "refused": ""
+      "parts": [["<h2>a</h2>", 1670]],
+      "refused": "",
+      "before": [["<h2>a</h2>", 1600]]
     },
     {
       "name": "more than the original",
       "markdown": false,
-      "parts": [["<h2>a</h2>", 1601]],
-      "before": [["<h2>a</h2>", 1600]],
-      "refused": "\u6807\u9898\u8d85\u8fc7"
+      "parts": [["<h2>a</h2>", 1680]],
+      "refused": "标题、链接和代码块太多",
+      "before": [["<h2>a</h2>", 1600]]
+    },
+    {
+      "name": "over, the original is not",
+      "markdown": false,
+      "parts": [["<h2>a</h2>", 1501]],
+      "refused": "标题、链接和代码块太多",
+      "before": [["<h2>a</h2>", 1499]]
+    },
+    {
+      "name": "some words in a long paragraph",
+      "markdown": false,
+      "parts": [
+        ["<p>改了几个字，", 1],
+        ["一段话", 2000],
+        ["</p>", 1]
+      ],
+      "refused": "",
+      "before": [
+        ["<p>", 1],
+        ["一段话", 2000],
+        ["</p>", 1]
+      ]
+    },
+    {
+      "name": "second long paragraph",
+      "markdown": false,
+      "parts": [
+        ["<p>", 1],
+        ["一段话", 2000],
+        ["</p><p>", 1],
+        ["一段话", 2000],
+        ["</p>", 1]
+      ],
+      "refused": "第 1 段",
+      "before": [
+        ["<p>", 1],
+        ["一段话", 2000],
+        ["</p>", 1]
+      ]
+    },
+    {
+      "name": "another sign in a long log",
+      "markdown": true,
+      "parts": [
+        ["a_b ", 2000],
+        ["_", 1]
+      ],
+      "refused": "",
+      "before": [["a_b ", 2000]]
     },
     {
       "name": "wide cell of the original",
       "markdown": false,
       "parts": [
-        ["<p>\u6539</p>", 1],
+        ["<p>改</p>", 1],
         [
           "<table><tbody><tr><td colspan=\"150\"><p>x</p></td></tr></tbody></table>",
           1
         ]
       ],
+      "refused": "",
       "before": [
         [
           "<table><tbody><tr><td colspan=\"150\"><p>x</p></td></tr></tbody></table>",
           1
         ]
-      ],
-      "refused": ""
+      ]
     },
     {
-      "name": "wider cell than the original",
+      "name": "long original, some words",
+      "markdown": false,
+      "parts": [
+        ["<p>改了几个字</p>", 1],
+        [
+          "<p>一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. </p>",
+          500
+        ]
+      ],
+      "refused": "",
+      "before": [
+        [
+          "<p>一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. </p>",
+          500
+        ]
+      ]
+    },
+    {
+      "name": "long original, replaced",
       "markdown": false,
       "parts": [
         [
-          "<table><tbody><tr><td colspan=\"151\"><p>x</p></td></tr></tbody></table>",
-          1
+          "<p>其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! 其他内容 and more! </p>",
+          500
         ]
       ],
+      "refused": "原文已经太长",
       "before": [
         [
-          "<table><tbody><tr><td colspan=\"150\"><p>x</p></td></tr></tbody></table>",
-          1
+          "<p>一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. </p>",
+          500
+        ]
+      ]
+    },
+    {
+      "name": "long original, longer",
+      "markdown": false,
+      "parts": [
+        [
+          "<p>一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. </p>",
+          560
         ]
       ],
-      "refused": "\u8868\u683c\u91cc\u4e00\u4e2a\u5355\u5143\u683c\u6700\u591a\u8de8"
+      "refused": "正文太长：共 ",
+      "before": [
+        [
+          "<p>一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. 一段说明 and more. </p>",
+          500
+        ]
+      ]
+    },
+    {
+      "name": "md addresses in text",
+      "markdown": true,
+      "parts": [["见 https://a.example/ 的说明。\n\n", 1600]],
+      "refused": ""
+    },
+    {
+      "name": "md links defined elsewhere",
+      "markdown": true,
+      "parts": [
+        ["[a]: https://a.example/\n\n", 1],
+        ["见 [a]\n\n", 1600]
+      ],
+      "refused": "标题、链接和代码块太多",
+      "only_read": true
     }
   ]
 }

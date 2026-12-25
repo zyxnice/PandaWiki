@@ -262,12 +262,16 @@ Object.assign(window, {
   edit: (samples: Sample[]) => showAll(samples, false),
   /** how much of the code on the page of a reader has a color */
   colors: async (samples: Sample[]) => {
-    const out: { colored: number; length: number }[] = [];
+    const out: { colored: number; blocks: number; length: number }[] = [];
     for (const sample of samples) {
       const place = new Place();
       const text = await place.show(<Reader {...sample} />);
       out.push({
         colored: text?.querySelectorAll('[class*="hljs-"]').length ?? 0,
+        // blocks of code that have some
+        blocks: [...(text?.querySelectorAll('pre') ?? [])].filter(it =>
+          it.querySelector('[class*="hljs-"]'),
+        ).length,
         length: text?.querySelector('code')?.textContent?.length ?? 0,
       });
       place.remove();

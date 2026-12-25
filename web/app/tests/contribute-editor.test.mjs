@@ -122,7 +122,7 @@ test(
       );
       assert.match(
         tooMuch.page,
-        /内容太多或太复杂，不能提交：表格里一个单元格最多跨 100 行或 100 列/,
+        /内容太多或太复杂，不能提交：第 1 张表格太宽：有 \d+ 列，最多 100 列/,
       );
       // the text stays in the editor
       assert.match(picture.kept, /pic\.example/);

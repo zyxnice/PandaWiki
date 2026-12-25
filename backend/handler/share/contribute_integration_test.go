@@ -421,15 +421,15 @@ func TestIntegrationContributeContent(t *testing.T) {
 	if n := env.count(); n != 0 {
 		t.Fatalf("%d contributions stored by refused submissions", n)
 	}
-	slow := doc(strings.Repeat("::: a {", (1<<20)/7))
+	slow := doc(strings.Repeat("::: a {", 20_000))
 	slow.CaptchaToken = solveCaptcha(t, env.cap)
 	start := time.Now()
-	env.refused("many containers", env.send(env.k0.ID, "reader", slow), "请分成几段")
+	env.refused("many containers", env.send(env.k0.ID, "reader", slow), "一段最多 2000 字")
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("many containers: %s", d)
 	}
-	env.refused("a cell over many columns", env.send(env.k0.ID, "reader", env.edit("D0", image+`<table><tbody><tr><td colspan="99999"><p>x</p></td></tr></tbody></table>`)), "最多跨 100 行或 100 列")
-	env.refused("characters nobody sees", env.send(env.k0.ID, "reader", env.edit("D0", image+"<p>"+strings.Repeat("\u200b", 6000)+"</p>")), "看不见的字符")
+	env.refused("a cell over many columns", env.send(env.k0.ID, "reader", env.edit("D0", image+`<table><tbody><tr><td colspan="99999"><p>x</p></td></tr></tbody></table>`)), "最多 100 列")
+	env.refused("characters nobody sees", env.send(env.k0.ID, "reader", env.edit("D0", image+"<p>"+strings.Repeat("\u200b", 6000)+"</p>")), "一段最多 2000 字")
 	if n := env.count(); n != 0 {
 		t.Fatalf("%d contributions stored by refused submissions", n)
 	}
@@ -512,7 +512,7 @@ func TestIntegrationContributeSentAgain(t *testing.T) {
 	}
 
 	// longer than what other forms of readers are protected for
-	long := "<p>" + strings.Repeat("正文", 100<<10) + "</p>"
+	long := strings.Repeat("<p>"+strings.Repeat("正文", 1000)+"</p>", 40)
 	req := v1.SubmitContributeReq{Type: consts.ContributeTypeAdd, Name: "长文档", Content: long, CaptchaToken: solveCaptcha(t, env.cap)}
 	key := uuid.NewString()
 	first, replayed := send(key, req)

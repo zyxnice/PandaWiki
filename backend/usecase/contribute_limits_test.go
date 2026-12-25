@@ -3,6 +3,7 @@ package usecase
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -36,18 +37,19 @@ func TestContributeLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	var file struct {
-		Limits map[string]float64
+		Limits map[string]int
 		Cases  []struct {
 			Name          string
 			Markdown      bool
 			Parts, Before limitBody
 			Refused       string
+			OnlyRead      bool `json:"only_read"`
 		}
 	}
 	if err := json.Unmarshal(b, &file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file.Limits) != len(contributeLimits) || len(file.Cases) < 50 {
+	if len(file.Limits) != len(contributeLimits) || len(file.Cases) < 70 {
 		t.Fatalf("%d limits, %d cases", len(file.Limits), len(file.Cases))
 	}
 	for _, l := range contributeLimits {
@@ -58,6 +60,10 @@ func TestContributeLimits(t *testing.T) {
 	for _, c := range file.Cases {
 		body := c.Parts.String()
 		err := checkContributeBody(c.Markdown, c.Before.String(), body)
+		if c.OnlyRead {
+			// only the editor tells: accepted here, and not possible to approve
+			c.Refused = ""
+		}
 		if c.Refused == "" {
 			if err != nil {
 				t.Errorf("%s: %v", c.Name, err)
@@ -71,7 +77,7 @@ func TestContributeLimits(t *testing.T) {
 		// what administrators save and what MCP writes is as before: none of
 		// these is harmful content
 		for _, f := range CheckMCPContent(c.Markdown, c.Before.String(), body) {
-			if strings.Contains(f.String(), "最多") || strings.Contains(f.String(), "请分成几段") {
+			if strings.Contains(f.String(), "最多") {
 				t.Errorf("%s: limited outside of contributions: %s", c.Name, f)
 			}
 		}
@@ -80,7 +86,7 @@ func TestContributeLimits(t *testing.T) {
 
 // Numbers a page reads otherwise than as decimal digits.
 func TestContributeSpanValues(t *testing.T) {
-	for value, want := range map[string]float64{
+	for value, want := range map[string]int{
 		"": 1, "0": 1, "-5": 1, "x": 1, "2": 2, " 7 ": 7, "12px": 12, "1e3": 1000, "0x64": 100, "NaN": 1,
 	} {
 		if got := spanOf(value); got != want {
@@ -96,11 +102,11 @@ func TestContributeSpanValues(t *testing.T) {
 	for _, body := range []string{
 		`<table><tr><td colspan="&#57;999">x</td></tr></table>`,
 		`<table><tr><td COLSPAN='999'>x`,
-		`<table><td rowspan=999>x`,
+		`<table><td colspan=999>x`,
 		`<table><tr><td><table><tr><th colspan="999">x</th></tr></table></td></tr></table>`,
 		`<table><tr><td colspan="999" colspan="1">x</td></tr></table>`,
 	} {
-		if err := checkContributeLimits(false, "", body); err == nil {
+		if err := checkContributeLimits(false, "", body); err == nil || !strings.Contains(err.Error(), "列") {
 			t.Errorf("accepted: %s", body)
 		}
 		if err := checkContributeLimits(true, "", "a\n\n"+body+"\n"); err == nil {
@@ -109,17 +115,42 @@ func TestContributeSpanValues(t *testing.T) {
 	}
 }
 
+// An original that is too long can be changed, not replaced.
+func TestContributeLongOriginal(t *testing.T) {
+	line := "一段说明，中文和 English 混排。"
+	var old strings.Builder
+	for i := range 20_000 {
+		fmt.Fprintf(&old, "%d %s\n\n", i, line)
+	}
+	base := old.String()
+	for name, c := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"a few words in many places": {strings.ReplaceAll(base, "99 一段", "99 这一段"), true},
+		"shorter":                    {base[:len(base)/2], true},
+		"different lines":            {strings.ReplaceAll(base, "一段", "这段"), false},
+		"much longer":                {base + strings.Repeat("新的一段内容。\n\n", 2000), false},
+	} {
+		err := checkContributeLimits(true, base, c.body)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // Counting takes a time that grows with the length of the body, not faster.
 func TestContributeLimitsAreFast(t *testing.T) {
-	const size = 1 << 19
+	const size = 1 << 17
 	for _, unit := range []string{
 		"`", "`a ", "``a`", "\\", "[", "](", "<a", "<td>", "<table>", "<table><tr><td rowspan=9999>", "|", "|\n", "a|\n-|\n",
-		"\u200b", "a\u200d", "中a", "- ", "> ", "a@a.", "```\n", "<p>", "<pre>\n", "\n", "1. a\n",
+		"\u200b", "a\u200d", "中a", "ب", "ب ", "\xff", "- ", "> ", "a@a.", "```\n", "<p>", "<pre>\n", "\n", "1. a\n",
 	} {
 		body := strings.Repeat(unit, size/len(unit))
 		for _, markdown := range []bool{false, true} {
 			start := time.Now()
-			_ = checkContributeLimits(markdown, "", body)
+			// the original is counted as well
+			_ = checkContributeLimits(markdown, body, body+"x")
 			// some 0.1 s, ten times as long with the race detector; whatever
 			// goes through the body again and again takes minutes
 			if d := time.Since(start); d > 15*time.Second {

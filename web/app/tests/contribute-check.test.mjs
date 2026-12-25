@@ -456,20 +456,21 @@ test(
         })),
         // nested tags take the browser itself minutes
         ...['<details>', '<ul><li><p>', '<table><tr><td>'].map(it => ({
-          ...html('<p>x</p>' + it.repeat(1_000_000 / it.length)),
+          // (the original, longer than a contribution may be otherwise)
+          ...html(it.repeat(1_000_000 / it.length), it.repeat(1e6 / it.length)),
           limit: 1000,
         })),
       ]);
       assert.match(deep.failed, /RangeError/);
       for (const it of slow) {
-        assert.match(it.failed, /timeout|表格太大/);
+        assert.match(it.failed, /timeout/);
         // 0.5 to 3 s here, over a minute each when nothing stops them; a slow
         // computer may take several times as long
         assert.ok(it.ms < 40_000, `${it.ms} ms`);
       }
       // read to the end, however much comes first
       const [{ failed, added }] = await run('check', [
-        md('a `b`\n\n'.repeat(39_000) + '![x](https://new.example/a.png)'),
+        md('a `b`\n\n'.repeat(3900) + '![x](https://new.example/a.png)'),
       ]);
       assert.equal(failed, '');
       assert.match(added.join(), /^图片：https:\/\/new\.example\/a\.png/);
@@ -502,22 +503,19 @@ test(
           limit: 60_000,
         })),
       );
-      for (const [i, { name, refused }] of cases.entries()) {
+      const wrong = cases.flatMap(({ name, refused }, i) => {
         const { failed, ms } = results[i];
-        if (refused)
-          assert.ok(
-            failed.startsWith(`Error: ${refused}`),
-            `${name}: ${failed}`,
-          );
-        else assert.equal(failed, '', name);
+        if (refused ? !failed.startsWith(`Error: ${refused}`) : failed)
+          return [`${name}: ${failed || 'accepted'}`];
         // 0.1 s here, minutes when it is read, shown or corrected first
-        if (refused) assert.ok(ms < 10_000, `${name}: ${ms} ms`);
-      }
+        return refused && ms > 10_000 ? [`${name}: ${ms} ms`] : [];
+      });
+      assert.deepEqual(wrong, []);
     });
 
-    await t.test('one sign, a million times', async () => {
-      // each of them stopped the editor for a minute or more, where nothing
-      // can stop it
+    await t.test('one sign, as often as allowed', async () => {
+      // a million of them stopped the editor for a minute or more, where
+      // nothing can stop it
       const signs = [
         '\\',
         '`a ',
@@ -532,14 +530,16 @@ test(
         '=',
         'a  \n',
       ];
-      const bodies = signs.map(it => it.repeat(2 ** 20 / it.length));
-      // the same behind what only looks like the start of code
+      const bodies = signs.map(it => it.repeat(135_000 / it.length));
+      const paragraphs = bodies.length;
+      // the same behind what only looks like the start of code, or of another
+      // paragraph: read as one after all, but there is not enough of it
       bodies.push(
         '<div>\n```\n</div>\n\n' + bodies[0],
         '$$\n```\n$$\n\n' + bodies[1],
         '- a\n\n      ```\n\n' + bodies[1],
-        'a\n' + '7. [[[[[[[[\n'.repeat(90_000),
-        'a\n' + '    - [[[[[[[[\n'.repeat(70_000),
+        'a\n' + '7. [[[[[[[[\n'.repeat(9000),
+        'a\n' + '    - [[[[[[[[\n'.repeat(8000),
       );
       for (const [i, { failed, ms }] of (
         await run(
@@ -548,9 +548,20 @@ test(
         )
       ).entries()) {
         const on = JSON.stringify(bodies[i].slice(0, 30));
-        assert.match(failed, /^Error: 有的段落里/, on);
+        if (i < paragraphs)
+          assert.match(failed, /^Error: 第 1 段.*一段最多 2000 字/, on);
+        else assert.notEqual(failed, '', on);
         assert.ok(ms < 10_000, `${on}: ${ms} ms`);
       }
+    });
+
+    await t.test('many tags in Markdown', async () => {
+      // each of them took 2 ms, whatever it was
+      const [{ failed, ms }] = await run('check', [
+        md(`${'<b>粗</b>和<br>'.repeat(100)}\n\n`.repeat(65)),
+      ]);
+      assert.equal(failed, '');
+      assert.ok(ms < 20_000, `${ms} ms`); // 1 s here, 80 s before
     });
 
     await t.test(
@@ -572,7 +583,7 @@ test(
         ]);
         assert.deepEqual(
           shown.map(it => it.colored > 0),
-          [true, true, false, false, false, false],
+          [true, true, true, false, false, false],
         );
         assert.ok(
           shown.every(it => it.length > 1000),
@@ -581,6 +592,27 @@ test(
         // 3 s here; any of the last four took over a minute
         const ms = performance.now() - start;
         assert.ok(ms < 40_000, `${ms} ms`);
+
+        // as many as people write all keep their colors
+        const js = 'const value = await load(name, 1); // 说明\n';
+        const blocks = (count, code, language = '') =>
+          md(
+            Array.from(
+              { length: count },
+              (_, i) => `\`\`\`${language}\nlet a${i} = 1;\n${code}\`\`\`\n\n`,
+            ).join(''),
+          );
+        const kept = await run('colors', [
+          blocks(40, js.repeat(25)),
+          blocks(80, js.repeat(7)),
+          blocks(100, js.repeat(25), 'js'),
+          blocks(1, '    proxy_set_header Host $host;\n'.repeat(1060), 'nginx'),
+          blocks(1, js.repeat(3300), 'js'),
+        ]);
+        assert.deepEqual(
+          kept.map(it => it.blocks),
+          [40, 80, 100, 1, 1],
+        );
       },
     );
 
@@ -589,7 +621,7 @@ test(
         `## 第 ${i} 节\n\n${`一段说明，**加粗**、\`a<b\` 以及中文和 English 混排。`.repeat(12)}\n\n[链接](https://a.example/${i})\n\n- 甲\n- 乙\n  1. 丙\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\`\`\`js\nconst a = ${i};\n\`\`\`\n\n`;
       const fill = part => {
         let text = '';
-        for (let i = 0; Buffer.byteLength(text) < 2 ** 20; i++) text += part(i);
+        for (let i = 0; text.length < 135_000; i++) text += part(i);
         return text;
       };
       const big = [
@@ -604,7 +636,7 @@ test(
       const results = await Promise.all(big.map(it => run('check', [it])));
       for (const [i, [{ failed, added, ms }]] of results.entries()) {
         t.diagnostic(
-          `1 MB of ${i ? 'HTML' : 'Markdown'}: ${Math.round(ms)} ms`,
+          `the longest ${i ? 'HTML' : 'Markdown'}: ${Math.round(ms)} ms`,
         );
         assert.deepEqual({ failed, added }, { failed: '', added: [] });
       }

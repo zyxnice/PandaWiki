@@ -18,7 +18,13 @@ import {
   Transform,
 } from '@ctzhian/tiptap/dist/util/autoChange';
 import { isSafeLinkUrl } from '@ctzhian/tiptap/dist/util/safeUrl';
-import { measureDoc, measureSource, refuseOver, type Measure } from './limits';
+import {
+  measureDoc,
+  measureSource,
+  refuseLong,
+  refuseOver,
+  type Measure,
+} from './limits';
 
 export { ContributeLimitError, LIMITS } from './limits';
 
@@ -443,11 +449,12 @@ export function contributeAdditions(
   const deadline = performance.now() + limit;
   const added = new Map<string, ContributeAddition>();
   const allLinks = new Set<string>();
+  refuseLong(now.content, before.content);
   refuseOver(measureSource(now.content, now.markdown), () =>
     measureSource(before.content, before.markdown),
   );
   for (const page of [readerPage, editPage]) {
-    const measureOriginal = (): Partial<Measure> => {
+    const measureOriginal = (): Measure => {
       if (!before.content) return {};
       try {
         return measureDoc(parsedIn(editor, page, before, deadline).doc);

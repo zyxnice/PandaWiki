@@ -299,11 +299,329 @@ index c8b0acbe6f39a30d49a8c7bceedf821987be8a58..28052b941d46164bd806cddb18272ec4
        var link = document.createElement('a');
        link.href = attrs.src;
        link.download = attrs.src.split('/').pop() || 'audio.mp3';
+diff --git a/dist/extension/component/Flow/FlowDiagram.d.ts b/dist/extension/component/Flow/FlowDiagram.d.ts
+index c1c87dd92ed675f9ec2b4d81381470a8812c9ce3..a353c090cb0a54d0903bc04bff5fc00a0ba9f71f 100644
+--- a/dist/extension/component/Flow/FlowDiagram.d.ts
++++ b/dist/extension/component/Flow/FlowDiagram.d.ts
+@@ -2,6 +2,7 @@ import React from "react";
+ interface FlowDiagramProps {
+     code: string;
+     onError?: (error: Error) => void;
++    drawLarge?: boolean;
+ }
+ declare const FlowDiagram: React.FC<FlowDiagramProps>;
+ export default FlowDiagram;
+diff --git a/dist/extension/component/Flow/FlowDiagram.js b/dist/extension/component/Flow/FlowDiagram.js
+index 07debbbe8be8d3fe5989f7b931d37bc42bbb177b..b2d86d8ae10a62995a139aa48fe18102053f2dad 100644
+--- a/dist/extension/component/Flow/FlowDiagram.js
++++ b/dist/extension/component/Flow/FlowDiagram.js
+@@ -1,18 +1,29 @@
+ import { Box } from "@mui/material";
+ import React from "react";
++import LargeFlow from "./LargeFlow";
+ import { useMermaidRender } from "./useMermaidRender";
+ var FlowDiagram = function FlowDiagram(_ref) {
+   var code = _ref.code,
+-    onError = _ref.onError;
++    onError = _ref.onError,
++    drawLarge = _ref.drawLarge;
+   var _useMermaidRender = useMermaidRender({
+       code: code,
+       onError: onError,
+       showLoading: true,
+-      idPrefix: 'mermaid'
++      idPrefix: 'mermaid',
++      drawLarge: drawLarge
+     }),
+     svgContent = _useMermaidRender.svgContent,
+     error = _useMermaidRender.error,
+-    loading = _useMermaidRender.loading;
++    loading = _useMermaidRender.loading,
++    large = _useMermaidRender.large;
++  if (large) {
++    return /*#__PURE__*/React.createElement(LargeFlow, {
++    code: code,
++    isDrawing: large.isDrawing,
++    onDraw: large.onDraw
++  });
++  }
+   return /*#__PURE__*/React.createElement(Box, {
+     sx: {
+       width: '100%',
+diff --git a/dist/extension/component/Flow/LargeFlow.d.ts b/dist/extension/component/Flow/LargeFlow.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9d54aca9c29f243046e72be3f94a534ee37436b7
+--- /dev/null
++++ b/dist/extension/component/Flow/LargeFlow.d.ts
+@@ -0,0 +1,9 @@
++import React from "react";
++interface LargeFlowProps {
++    code: string;
++    isDrawing: boolean;
++    onDraw: () => void;
++}
++/** 太大的图：源代码和“点击显示”（PandaWiki 补丁） */
++declare const LargeFlow: ({ code, isDrawing, onDraw }: LargeFlowProps) => React.JSX.Element;
++export default LargeFlow;
+diff --git a/dist/extension/component/Flow/LargeFlow.js b/dist/extension/component/Flow/LargeFlow.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..34d98c009a875c0865cbada114c86215aabb7b04
+--- /dev/null
++++ b/dist/extension/component/Flow/LargeFlow.js
+@@ -0,0 +1,38 @@
++// PandaWiki 补丁：太大的图先显示源代码，点了再画
++import { Box, Button } from "@mui/material";
++import React from "react";
++var LargeFlow = function LargeFlow(_ref) {
++  var code = _ref.code,
++    isDrawing = _ref.isDrawing,
++    onDraw = _ref.onDraw;
++  return /*#__PURE__*/React.createElement(Box, {
++    sx: {
++      width: '100%',
++      p: 2,
++      textAlign: 'left'
++    }
++  }, /*#__PURE__*/React.createElement(Button, {
++    size: "small",
++    variant: "outlined",
++    disabled: isDrawing,
++    onClick: onDraw,
++    sx: {
++      userSelect: 'none'
++    }
++  }, isDrawing ? '正在画，页面会有一会儿没有反应' : '这张图比较大，点击显示'), /*#__PURE__*/React.createElement(Box, {
++    component: "pre",
++    sx: {
++      m: 0,
++      mt: 1.5,
++      p: 0,
++      maxHeight: 300,
++      overflow: 'auto',
++      background: 'none',
++      color: 'text.secondary',
++      fontSize: '13px',
++      whiteSpace: 'pre-wrap',
++      wordBreak: 'break-word'
++    }
++  }, code));
++};
++export default LargeFlow;
+diff --git a/dist/extension/component/Flow/Readonly.d.ts b/dist/extension/component/Flow/Readonly.d.ts
+index 64da7765b3ed26be73c5d0c2598fbb309d505e62..53dba906b916d412e87511cf955e778ccb8d3024 100644
+--- a/dist/extension/component/Flow/Readonly.d.ts
++++ b/dist/extension/component/Flow/Readonly.d.ts
+@@ -3,6 +3,7 @@ import { FlowAttributes } from ".";
+ interface ReadonlyFlowProps {
+     attrs: FlowAttributes;
+     onError?: (error: Error) => void;
++    drawLarge?: boolean;
+ }
+-declare const ReadonlyFlow: ({ attrs, onError }: ReadonlyFlowProps) => React.JSX.Element | null;
++declare const ReadonlyFlow: ({ attrs, onError, drawLarge }: ReadonlyFlowProps) => React.JSX.Element | null;
+ export default ReadonlyFlow;
+diff --git a/dist/extension/component/Flow/Readonly.js b/dist/extension/component/Flow/Readonly.js
+index 0bd721c22a4779c190fbbae5626f027da04e0fbe..9a1a42cc30aac8d8dd63d14e759064804cc72cdd 100644
+--- a/dist/extension/component/Flow/Readonly.js
++++ b/dist/extension/component/Flow/Readonly.js
+@@ -1,18 +1,22 @@
+ import { Box } from "@mui/material";
+ import { NodeViewWrapper } from "@tiptap/react";
+ import React from "react";
++import LargeFlow from "./LargeFlow";
+ import { useMermaidRender } from "./useMermaidRender";
+ var ReadonlyFlow = function ReadonlyFlow(_ref) {
+   var attrs = _ref.attrs,
+-    onError = _ref.onError;
++    onError = _ref.onError,
++    drawLarge = _ref.drawLarge;
+   var _useMermaidRender = useMermaidRender({
+       code: attrs.code,
+       onError: onError,
+       showLoading: false,
+-      idPrefix: 'mermaid-readonly'
++      idPrefix: 'mermaid-readonly',
++      drawLarge: drawLarge
+     }),
+     svgContent = _useMermaidRender.svgContent,
+-    error = _useMermaidRender.error;
++    error = _useMermaidRender.error,
++    large = _useMermaidRender.large;
+   if (!attrs.code || attrs.code.trim() === '') {
+     return null;
+   }
+@@ -43,7 +47,11 @@ var ReadonlyFlow = function ReadonlyFlow(_ref) {
+       bgcolor: 'background.default',
+       borderRadius: 'var(--mui-shape-borderRadius)'
+     }
+-  }, error && /*#__PURE__*/React.createElement(Box, {
++  }, large && /*#__PURE__*/React.createElement(LargeFlow, {
++    code: attrs.code,
++    isDrawing: large.isDrawing,
++    onDraw: large.onDraw
++  }), error && /*#__PURE__*/React.createElement(Box, {
+     sx: {
+       color: 'error.main',
+       padding: '20px',
+diff --git a/dist/extension/component/Flow/index.d.ts b/dist/extension/component/Flow/index.d.ts
+index 04ccfdb5a4630a15d0a7bfd0700e62f2f1fdf876..c73522490110744584403f12200636c9b532c049 100644
+--- a/dist/extension/component/Flow/index.d.ts
++++ b/dist/extension/component/Flow/index.d.ts
+@@ -6,5 +6,7 @@ export interface FlowAttributes {
+     width?: string | number;
+     align?: 'left' | 'center' | 'right' | null;
+ }
+-declare const FlowViewWrapper: React.FC<NodeViewProps & EditorFnProps>;
++declare const FlowViewWrapper: React.FC<NodeViewProps & EditorFnProps & {
++    drawLarge?: boolean;
++}>;
+ export default FlowViewWrapper;
+diff --git a/dist/extension/component/Flow/index.js b/dist/extension/component/Flow/index.js
+index c8f04219a5c9634109a6c0fa7228cf21399922cf..7cc47b3cfd9913eae23525d20d68ff8e6ca254fb 100644
+--- a/dist/extension/component/Flow/index.js
++++ b/dist/extension/component/Flow/index.js
+@@ -21,7 +21,8 @@ var FlowViewWrapper = function FlowViewWrapper(_ref) {
+     _updateAttributes = _ref.updateAttributes,
+     deleteNode = _ref.deleteNode,
+     selected = _ref.selected,
+-    onError = _ref.onError;
++    onError = _ref.onError,
++    drawLarge = _ref.drawLarge;
+   var attrs = node.attrs;
+   var theme = useTheme();
+   var _useState = useState(false),
+@@ -139,7 +140,8 @@ var FlowViewWrapper = function FlowViewWrapper(_ref) {
+   if (!editor.isEditable) {
+     return /*#__PURE__*/React.createElement(ReadonlyFlow, {
+       attrs: attrs,
+-      onError: onError
++      onError: onError,
++      drawLarge: drawLarge
+     });
+   }
+   if (!attrs.code || attrs.code.trim() === '') {
+@@ -322,7 +324,8 @@ var FlowViewWrapper = function FlowViewWrapper(_ref) {
+   }, /*#__PURE__*/React.createElement(FlowDiagram, {
+     key: attrs.code,
+     code: attrs.code,
+-    onError: onError
++    onError: onError,
++    drawLarge: drawLarge
+   })), (isHovering || isDragging) && !isEditing && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Box, {
+     onMouseDown: function onMouseDown(e) {
+       return handleMouseDown(e, 'top-left');
+diff --git a/dist/extension/component/Flow/useMermaidRender.d.ts b/dist/extension/component/Flow/useMermaidRender.d.ts
+index 25da18083f41f2e17f185e5399cc111db0d3212c..6d56ee54bf41d28f0e1ca7531b0fd853aad3a468 100644
+--- a/dist/extension/component/Flow/useMermaidRender.d.ts
++++ b/dist/extension/component/Flow/useMermaidRender.d.ts
+@@ -3,14 +3,20 @@ interface UseMermaidRenderOptions {
+     onError?: (error: Error) => void;
+     showLoading?: boolean;
+     idPrefix?: string;
++    /** 太大的图也自动画（PandaWiki 补丁） */
++    drawLarge?: boolean;
+ }
+ interface UseMermaidRenderReturn {
+     svgContent: string;
+     error: string | null;
+     loading: boolean;
++    large: {
++        isDrawing: boolean;
++        onDraw: () => void;
++    } | null;
+ }
+ /**
+  * 自定义 Hook：处理 Mermaid 流程图渲染
+  */
+-export declare const useMermaidRender: ({ code, onError, showLoading, idPrefix, }: UseMermaidRenderOptions) => UseMermaidRenderReturn;
++export declare const useMermaidRender: ({ code, onError, showLoading, idPrefix, drawLarge, }: UseMermaidRenderOptions) => UseMermaidRenderReturn;
+ export {};
+diff --git a/dist/extension/component/Flow/useMermaidRender.js b/dist/extension/component/Flow/useMermaidRender.js
+index f790805cef147ce6dd32e84bbb6501a18c99467d..823098f0784ba51d33a57964c78bcac2a8b0dd91 100644
+--- a/dist/extension/component/Flow/useMermaidRender.js
++++ b/dist/extension/component/Flow/useMermaidRender.js
+@@ -9,8 +9,8 @@ function _arrayLikeToArray(arr, len) { if (len == null || len > arr.length) len
+ function _iterableToArrayLimit(r, l) { var t = null == r ? null : "undefined" != typeof Symbol && r[Symbol.iterator] || r["@@iterator"]; if (null != t) { var e, n, i, u, a = [], f = !0, o = !1; try { if (i = (t = t.call(r)).next, 0 === l) { if (Object(t) !== t) return; f = !1; } else for (; !(f = (e = i.call(t)).done) && (a.push(e.value), a.length !== l); f = !0); } catch (r) { o = !0, n = r; } finally { try { if (!f && null != t.return && (u = t.return(), Object(u) !== u)) return; } finally { if (o) throw n; } } return a; } }
+ function _arrayWithHoles(arr) { if (Array.isArray(arr)) return arr; }
+ import mermaid from 'mermaid';
+-import { useEffect, useRef, useState } from 'react';
+-import { extractSvgFromResult, generateMermaidId, initMermaid } from "./utils";
++import { useEffect, useMemo, useRef, useState } from 'react';
++import { extractSvgFromResult, generateMermaidId, initMermaid, isLargeFlow } from "./utils";
+ /**
+  * 自定义 Hook：处理 Mermaid 流程图渲染
+  */
+@@ -20,7 +20,8 @@ export var useMermaidRender = function useMermaidRender(_ref) {
+     _ref$showLoading = _ref.showLoading,
+     showLoading = _ref$showLoading === void 0 ? true : _ref$showLoading,
+     _ref$idPrefix = _ref.idPrefix,
+-    idPrefix = _ref$idPrefix === void 0 ? 'mermaid' : _ref$idPrefix;
++    idPrefix = _ref$idPrefix === void 0 ? 'mermaid' : _ref$idPrefix,
++    drawLarge = _ref.drawLarge;
+   var _useState = useState(''),
+     _useState2 = _slicedToArray(_useState, 2),
+     svgContent = _useState2[0],
+@@ -33,10 +34,19 @@ export var useMermaidRender = function useMermaidRender(_ref) {
+     _useState6 = _slicedToArray(_useState5, 2),
+     loading = _useState6[0],
+     setLoading = _useState6[1];
++  // PandaWiki 补丁：太大的图点了才画，记下点的是哪一份代码
++  var isLarge = useMemo(function () {
++    return !drawLarge && isLargeFlow(code);
++  }, [code, drawLarge]);
++  var _useState7 = useState(null),
++    _useState8 = _slicedToArray(_useState7, 2),
++    askedCode = _useState8[0],
++    setAskedCode = _useState8[1];
++  var isHeld = isLarge && askedCode !== code;
+   var renderIdRef = useRef(null);
+   var rafIdRef = useRef(null);
+   useEffect(function () {
+-    if (!code || !code.trim()) {
++    if (!code || !code.trim() || isHeld) {
+       setLoading(false);
+       setSvgContent('');
+       setError(null);
+@@ -117,7 +127,12 @@ export var useMermaidRender = function useMermaidRender(_ref) {
+ 
+     // 使用 requestAnimationFrame 确保 DOM 已准备好
+     rafIdRef.current = requestAnimationFrame(function () {
+-      if (!isCancelled) {
++      if (isLarge) {
++        // 先让“正在画”显示出来，画的时候页面不动
++        setTimeout(function () {
++          if (!isCancelled) renderMermaid();
++        });
++      } else if (!isCancelled) {
+         renderMermaid();
+       }
+     });
+@@ -129,10 +144,17 @@ export var useMermaidRender = function useMermaidRender(_ref) {
+       }
+       renderIdRef.current = null;
+     };
+-  }, [code, onError, showLoading, idPrefix]);
++  }, [code, onError, showLoading, idPrefix, isLarge, isHeld]);
+   return {
+     svgContent: svgContent,
+     error: error,
+-    loading: loading
++    loading: loading,
++    // 太大、还没有画出来的图：显示 LargeFlow
++    large: isLarge && !svgContent && !error ? {
++      isDrawing: !isHeld,
++      onDraw: function onDraw() {
++        return setAskedCode(code);
++      }
++    } : null
+   };
+ };
+\ No newline at end of file
 diff --git a/dist/extension/component/Flow/utils.d.ts b/dist/extension/component/Flow/utils.d.ts
-index 8c1c70b18026f0d98698bec7478a530f504546dd..37573022a5ac202d30b41a0eabfb7ccf37244c44 100644
+index 8c1c70b18026f0d98698bec7478a530f504546dd..e8109d8ef84396f14bbab3be26be3eeec6b0013d 100644
 --- a/dist/extension/component/Flow/utils.d.ts
 +++ b/dist/extension/component/Flow/utils.d.ts
-@@ -16,3 +16,7 @@ export declare const generateMermaidId: (prefix?: string) => string;
+@@ -16,3 +16,15 @@ export declare const generateMermaidId: (prefix?: string) => string;
   * 从 mermaid 渲染结果中提取 SVG
   */
  export declare const extractSvgFromResult: (result: any) => string;
@@ -311,8 +629,16 @@ index 8c1c70b18026f0d98698bec7478a530f504546dd..37573022a5ac202d30b41a0eabfb7ccf
 + * 用 DOMPurify 按流程图需要的白名单清理 mermaid 渲染结果（PandaWiki 补丁）
 + */
 +export declare const sanitizeMermaidSvg: (svg: string) => string;
++/** 图超过多大时要点一下才画（PandaWiki 补丁） */
++export declare const LARGE_FLOW: {
++    mindmap: number;
++    other: number;
++    line: number;
++    length: number;
++};
++export declare const isLargeFlow: (code: string) => boolean;
 diff --git a/dist/extension/component/Flow/utils.js b/dist/extension/component/Flow/utils.js
-index c7ac08d7a7c790235c85cb7b3765b806669395eb..9ec628fa7de95b76c4efd1e0c8e81ac03f5a4bf9 100644
+index c7ac08d7a7c790235c85cb7b3765b806669395eb..cf4f9147e8c8fcc41c2d61bd8b2f221d601bcf3d 100644
 --- a/dist/extension/component/Flow/utils.js
 +++ b/dist/extension/component/Flow/utils.js
 @@ -6,6 +6,7 @@ function _toPropertyKey(t) { var i = _toPrimitive(t, "string"); return "symbol"
@@ -352,11 +678,13 @@ index c7ac08d7a7c790235c85cb7b3765b806669395eb..9ec628fa7de95b76c4efd1e0c8e81ac0
      });
      mermaid.initialize(_mergedConfig);
      globalMermaidConfig = _mergedConfig;
-@@ -65,5 +69,34 @@ export var generateMermaidId = function generateMermaidId() {
+@@ -65,5 +69,66 @@ export var generateMermaidId = function generateMermaidId() {
   * 从 mermaid 渲染结果中提取 SVG
   */
  export var extractSvgFromResult = function extractSvgFromResult(result) {
 -  return result.svg || result.svgCode || '';
+-};
+\ No newline at end of file
 +  return sanitizeMermaidSvg(result.svg || result.svgCode || '');
 +};
 +
@@ -387,8 +715,39 @@ index c7ac08d7a7c790235c85cb7b3765b806669395eb..9ec628fa7de95b76c4efd1e0c8e81ac0
 +  if (!mermaidSvgPurifier) mermaidSvgPurifier = DOMPurify(window);
 +  if (!mermaidSvgPurifier.isSupported) return '';
 +  return mermaidSvgPurifier.sanitize(svg, MERMAID_SVG_PURIFY_CONFIG);
- };
-\ No newline at end of file
++};
++
++/**
++ * PandaWiki 补丁：画图时页面没有反应，图越大越久，超过这里的规模要点一下才画。按实测定的，没超过时最慢的
++ * 一类图约 1 秒（Apple M 系列电脑）。思维导图的用时大约是节点数的平方，1000 个节点要 20 秒左右，所以单独
++ * 算；一行文字太长时，有的图只有几行也要很久。
++ */
++export var LARGE_FLOW = {
++  mindmap: 200,
++  other: 500,
++  line: 1000,
++  // mermaid 自己的上限，再长就不画了
++  length: 50000
++};
++/**
++ * 图是不是太大，不自动画。规模是行数（一行一个节点、消息、任务等，分号也算换行，空行和注释不算），或者
++ * 连线数（一行可以连着写很多个节点），取大的那个。
++ */
++export var isLargeFlow = function isLargeFlow(code) {
++  if (!code) return false;
++  if (code.length > LARGE_FLOW.length) return true;
++  var lines = code.replace(/%%\{[^]{0,5000}?\}%%/g, '').split(/[\r\n]+/).filter(function (line) {
++    return line.trim() && !/^\s*%%/.test(line);
++  });
++  if (lines.some(function (line) {
++    return line.length > LARGE_FLOW.line;
++  })) return true;
++  var text = lines.join('\n');
++  // #35; 和 &amp; 是一个字，不是换行；第一行是图的种类
++  var statements = text.replace(/[#&]\w+;/g, '').split(/[\n;]/).length - 1;
++  var links = (text.match(/--+[>xo-]|==+[>=xo]|\.-+[>xo]?|~~~|\s&\s/g) || []).length;
++  return Math.max(statements, links) > (/^\s*mindmap\b/m.test(text) ? LARGE_FLOW.mindmap : LARGE_FLOW.other);
++};
 diff --git a/dist/extension/component/Iframe/index.js b/dist/extension/component/Iframe/index.js
 index 3aa861a55c5e3db1ca9eff2076cd0bcf038c3e2a..f600eed55f8a94136f9944e65213821fb140b361 100644
 --- a/dist/extension/component/Iframe/index.js
@@ -957,6 +1316,35 @@ index ca63a9b00cb9aa2cd5c3426b1aa959e58cfc2ec4..88ecd4d03f60b3b89150194dd24e9864
      onUpload?: UploadFunction;
 -}) => import("@tiptap/core").Extension<Omit<import("@tiptap/extension-file-handler").FileHandlePluginOptions, "editor" | "key">, any>;
 +}) => import("@tiptap/core").Extension<Omit<import("@tiptap/extension-file-handler").FileHandlePluginOptions, "key" | "editor">, any>;
+diff --git a/dist/extension/node/Flow/index.d.ts b/dist/extension/node/Flow/index.d.ts
+index d2eb48ebc383c6620948329b4c614a6d6bb0e260..f3e843d7e4ee1d3a4ca384fd64552940fe96dcb0 100644
+--- a/dist/extension/node/Flow/index.d.ts
++++ b/dist/extension/node/Flow/index.d.ts
+@@ -17,6 +17,10 @@ export type FlowExtensionProps = EditorFnProps & {
+      * Mermaid 配置选项
+      */
+     mermaidOptions?: MermaidConfig;
++    /**
++     * 太大的图也直接画，不用点（PandaWiki 补丁）
++     */
++    drawLarge?: boolean;
+ };
+ export declare const FlowExtension: (props: FlowExtensionProps) => Node<any, any>;
+ export default FlowExtension;
+diff --git a/dist/extension/node/Flow/index.js b/dist/extension/node/Flow/index.js
+index 4496c7dc54e1bb32ccb921d0debb79d074c2de29..57d06ba2c2daa2a6f00c9b2e5b4816c2724432f6 100644
+--- a/dist/extension/node/Flow/index.js
++++ b/dist/extension/node/Flow/index.js
+@@ -134,7 +134,8 @@ export var FlowExtension = function FlowExtension(props) {
+     addNodeView: function addNodeView() {
+       return ReactNodeViewRenderer(function (renderProps) {
+         return FlowViewWrapper(_objectSpread(_objectSpread({}, renderProps), {}, {
+-          onError: props.onError
++          onError: props.onError,
++          drawLarge: props.drawLarge
+         }));
+       });
+     }
 diff --git a/dist/extension/node/Iframe.js b/dist/extension/node/Iframe.js
 index d879af221211095f1d67df6dcb4e67d1a12bca59..61b2b2058b6d97aa98137ee41beb9ef120b1661a 100644
 --- a/dist/extension/node/Iframe.js

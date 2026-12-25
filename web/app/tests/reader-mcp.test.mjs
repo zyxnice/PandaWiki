@@ -4,6 +4,7 @@
 // the commands. Run with: node --test tests/reader-mcp.test.mjs (needs Chrome
 // or Chromium; CHROME_BIN picks one). SHOTS=<dir> keeps pictures.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { bundlePage } from './browser-page.mjs';
@@ -16,7 +17,8 @@ const KB = 'a1b2c3d4-0000-4000-8000-000000000001';
 const SECRET = 'pwread_AbCd1234THE-REST-OF-THE-KEY_0123456789';
 const READER = { id: 1, username: '张三', mcp_reader_enabled: true };
 
-let script;
+/** the files of the page by name: the dialog has its own, as in the app */
+let files;
 let site;
 let page;
 /** the site: its keys, how it answers, what it was asked */
@@ -53,6 +55,19 @@ const refuse = (res, message, status) =>
 
 function api(req, res, body) {
   const path = req.url.replace(/^\/docs/, '');
+  const file = files[path.slice(1)];
+  if (file) {
+    const dialog = path.startsWith('/ReaderMcpDialog');
+    if (dialog) s.dialogAsked++;
+    const send = () => {
+      res.writeHead(dialog && s.dialogGone ? 404 : 200, {
+        'Content-Type': 'text/javascript',
+        'Cache-Control': 'no-store',
+      });
+      res.end(file);
+    };
+    return setTimeout(send, dialog ? s.dialogDelay : 0);
+  }
   if (!path.startsWith('/share/v1/mcp/key')) {
     res.writeHead(404);
     return res.end();
@@ -64,6 +79,10 @@ function api(req, res, body) {
   if (special === 'bad gateway') {
     res.writeHead(502, { 'Content-Type': 'text/html' });
     return res.end('<html>Bad Gateway</html>');
+  }
+  if (special === 'a web page' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end('<html>Welcome</html>');
   }
   if (Array.isArray(special)) return refuse(res, ...special);
   if (req.method === 'GET')
@@ -84,6 +103,10 @@ function api(req, res, body) {
     s.keys = [made, ...s.keys];
   }
   if (s.down) return req.socket.destroy();
+  if (special === 'a web page') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end('<html>Welcome</html>');
+  }
   if (special === 'late') {
     res.writeHead(504, { 'Content-Type': 'text/html' });
     return res.end('<html>Gateway Timeout</html>');
@@ -150,24 +173,35 @@ const nowhere = async what => {
 
 before(async () => {
   if (skip) return;
-  script = await bundlePage('reader-mcp.tsx', {
-    '../QaModal': 'export default () => null;',
-    // the header comes with everything else of its package
-    'swiper/css': '',
-    'swiper/css/pagination': '',
-    '@/provider': `
+  files = await bundlePage(
+    'reader-mcp.tsx',
+    {
+      // the layout of the documents without what does not matter here
+      '@/components/emptyDocPlaceholder': 'export default () => null;',
+      '@/components/footer': 'export const FooterProvider = () => null;',
+      '@/hooks/useSyncNavByDocId': 'export const useSyncNavByDocId = () => {};',
+      '@/views/node/Catalog': 'export default () => null;',
+      '@/views/node/CatalogH5': 'export default () => null;',
+      '@/views/node/NavBar': 'export default () => null;',
+      '../QaModal': 'export default () => null;',
+      // the header comes with everything else of its package
+      'swiper/css': '',
+      'swiper/css/pagination': '',
+      '@/provider': `
       import { createContext, useContext } from 'react';
       export const StoreContext = createContext({});
       export const useStore = () => useContext(StoreContext);`,
-    '@/utils/getServerHeader':
-      'export const getServerHeader = 0, getServerPathname = 0, getServerSearch = 0, getServerBasePath = 0;',
-    'next/navigation': 'export const redirect = () => {};',
-    'next/dynamic': `
-      import { lazy, Suspense } from 'react';
-      export default load => { const It = lazy(load); return p => <Suspense><It {...p} /></Suspense>; };`,
-  });
+      '@/utils/getServerHeader':
+        'export const getServerHeader = 0, getServerPathname = 0, getServerSearch = 0, getServerBasePath = 0;',
+      'next/navigation': 'export const redirect = () => {};',
+    },
+    true,
+  );
   // Next.js fills in process.env
-  site = await serveSite(() => `process = { env: {} };${script}`, api);
+  site = await serveSite(
+    () => `process = { env: {} }; import('/reader-mcp.js')`,
+    api,
+  );
   page = await openChrome(chrome);
 });
 after(async () => {
@@ -183,6 +217,9 @@ beforeEach(() => {
     answers: [],
     asked: [],
     delay: 0,
+    dialogAsked: 0,
+    dialogDelay: 0,
+    dialogGone: false,
     down: false,
   };
 });
@@ -293,6 +330,86 @@ test('closing without having saved asks first', { skip }, async () => {
   await nowhere('closed');
 });
 
+test(
+  'the key stays when the width of the window changes the layout',
+  { skip },
+  async () => {
+    // the app has the dialog above the layouts, as the page of this test
+    assert.match(
+      fs.readFileSync(
+        new URL('../src/app/layout.tsx', import.meta.url),
+        'utf8',
+      ),
+      /<ReaderMcpProvider>\{children\}<\/ReaderMcpProvider>/,
+    );
+    for (const over of [{ doc: true }, { welcome: true }]) {
+      const what = JSON.stringify(over);
+      s.keys = [];
+      s.made.clear();
+      await visit(over, { width: 1440 });
+      await created();
+      await page.click('Codex');
+      await page.click('Windows');
+      for (const width of [1000, 1440, 500, 1210, 1190]) {
+        await page.resize(width);
+        const now = await text();
+        assert.match(now, /密钥只显示这一次，请现在保存。/, `${what} ${width}`);
+        assert.match(now, /pwread_••••••••/, `${what} ${width}`);
+        assert.match(now, /codex mcp add/, `${what} ${width}`);
+        assert.match(now, /SetEnvironmentVariable/, `${what} ${width}`);
+        assert.equal(await dialogs(), 1);
+      }
+      await page.click('复制密钥');
+      assert.deepEqual(await page.until('copied.length && copied'), [SECRET]);
+      await page.click('关闭');
+      await seen('确定已经保存了吗？');
+      await page.resize(1440);
+      await page.click('已保存，关闭');
+      await page.until('!document.querySelector("[role$=dialog]")');
+      await nowhere(`closed, ${what}`);
+      await page.resize(1000);
+      await nowhere(`closed and another width, ${what}`);
+      assert.equal(await dialogs(), 0);
+      // the button of the new layout opens it again, with the list
+      await page.click('连接 AI 工具');
+      await seen('办公电脑');
+      await nowhere(`opened again, ${what}`);
+      assert.equal(s.made.size, 1);
+    }
+  },
+);
+
+test('opening takes long, or fails', { skip }, async () => {
+  s.dialogDelay = 700;
+  await visit({ doc: true }, {}, false);
+  const opening = `!!document.querySelector('[aria-busy=true] [aria-label=正在打开]')`;
+  assert.equal(await page.run(opening), false);
+  await page.click('连接 AI 工具', 2);
+  await page.until(opening);
+  await page.click('连接 AI 工具');
+  await seen('我的密钥');
+  assert.equal(await dialogs(), 1);
+  assert.equal(await page.run(opening), false);
+  await page.click('关闭');
+  await page.until('!document.querySelector("[role$=dialog]")');
+  assert.equal(s.dialogAsked, 1);
+
+  s.dialogGone = true;
+  await visit({ doc: true }, {}, false);
+  await page.click('连接 AI 工具');
+  await seen('没有打开，请刷新页面再试');
+  // the rest of the page is as before
+  assert.match(await text(), /员工手册[^]*正文/);
+  assert.equal(await page.run(opening), false);
+  await page.click('连接 AI 工具', 2);
+  assert.ok(await button('退出登录'));
+  assert.equal(await dialogs(), 0);
+  assert.deepEqual(
+    page.logged.filter(it => it.startsWith('uncaught')),
+    [],
+  );
+});
+
 test('the key is shown only when it cannot be copied', { skip }, async () => {
   await visit();
   await created();
@@ -377,6 +494,21 @@ test(
     await seen('密钥只显示这一次');
     assert.equal(s.made.size, 1);
     await seen('上次其实已经提交成功，这次没有重复创建');
+
+    // answered, but not by the service: a proxy sent a page of its own
+    s.keys = [];
+    await visit();
+    s.answers = ['a web page'];
+    await newKey('第三台');
+    await seen('没有收到服务器的回应，密钥可能已经创建。');
+    await seen('第三台');
+    await page.click('刷新列表');
+    s.answers = ['a web page'];
+    await visit({}, {}, false);
+    await page.click('连接 AI 工具');
+    await seen('没有读到密钥，请稍后重新读取。');
+    await page.click('重新读取');
+    await seen('第三台');
 
     // the network is gone, and stays away: what happened to the key counts
     await visit();

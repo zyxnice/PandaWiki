@@ -17,6 +17,8 @@ func TestReaderMCPRouteBelowBasePath(t *testing.T) {
 		"https://a.example/docs": "^/docs/mcp$", "https://a.example:8443/docs/kb/": "^/docs/kb/mcp$", "https://a.example/文档": "^/文档/mcp$", "https://a.example/%E6%96%87": "^/文/mcp$",
 		// means only itself
 		"https://a.example/a.*": `^/a\.\*/mcp$`, "https://a.example/a[1]": `^/a\[1\]/mcp$`,
+		// as it is requested: https://a.example/docs/mcp
+		"https://a.example/x/../docs": "^/docs/mcp$", "https://a.example/./docs/kb/.": "^/docs/kb/mcp$", "https://a.example/x/%2E%2e/docs": "^/docs/mcp$", "/x/../docs": "^/docs/mcp$", "https://a.example/docs/..": "",
 		// nothing that a request can have
 		"https://a.example/a//b": "", "/%zz": "",
 	} {

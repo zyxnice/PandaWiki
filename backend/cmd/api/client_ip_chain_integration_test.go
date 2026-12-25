@@ -498,6 +498,7 @@ func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
 	sites["trailing.example.com"], belowBase["trailing.example.com"] = " https://trailing.example.com/chat/ ", []string{"/chat"}
 	sites["unencoded.example.com"], belowBase["unencoded.example.com"] = "https://unencoded.example.com/文档/node", []string{chinese + "/node"}
 	sites["other.example.com"], belowBase["other.example.com"] = "https://other.example.com/a b", []string{"/a%20b"}
+	sites["dots.example.com"] = "https://dots.example.com/x/../docs"
 	sites["special.example.com"] = "https://special.example.com/a.*[1]"
 	sites["path-only.example.com"], belowBase["path-only.example.com"] = "/chat", []string{"/chat"}
 	// nothing that Caddy may refuse, and all other sites with it
@@ -569,6 +570,13 @@ func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
 	// characters that mean more to a matcher mean only themselves
 	check("special.example.com", "", "/a.*[1]/mcp", "/mcp")
 	check("special.example.com", consts.ProxyMarkFrontEndOnly, "/abc1/mcp", "/a.*[1]/mcp/x")
+
+	// the address shown is https://dots.example.com/docs/mcp
+	check("dots.example.com", "", "/docs/mcp", "/mcp")
+	check("dots.example.com", consts.ProxyMarkFrontEndOnly, "/docs/mcp/x", "/docs/node")
+	if got := apiPath("dots.example.com", "/docs/mcp"); got != "dots.example.com /mcp" {
+		t.Errorf("the api gets %q", got)
+	}
 
 	// The front end takes the base path off first: what is left counts.
 	for host, bases := range belowBase {

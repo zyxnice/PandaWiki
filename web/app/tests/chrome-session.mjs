@@ -168,6 +168,20 @@ export async function openChrome(chrome) {
       await page('Page.navigate', { url });
       await until("document.querySelector('#root')?.childElementCount", url);
     },
+    /** the window gets another size, the page stays */
+    async resize(width, height = 900) {
+      await page('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await until(`innerWidth === ${width}`);
+      // until it is laid out
+      await run(
+        'new Promise(r => requestAnimationFrame(() => setTimeout(r, 200)))',
+      );
+    },
     /** clicks the button (or field) with this name; times: 2 is a double click */
     async click(name, times = 1) {
       const at = await until(

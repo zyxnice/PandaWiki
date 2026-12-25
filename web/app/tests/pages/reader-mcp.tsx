@@ -1,9 +1,11 @@
 // Page for tests/reader-mcp.test.mjs: the header of the site with its real
 // "连接 AI 工具", for the reader and the knowledge base given in the address.
+import NodeClientLayout from '@/app/(pages)/(doc)/node/NodeClientLayout';
 import Header, { WelcomeHeader } from '@/components/header';
+import { ReaderMcpProvider } from '@/components/readerMcp';
 import { StoreContext } from '@/provider';
 import { ThemeStoreProvider } from '@/provider/themeStore';
-import { Box } from '@mui/material';
+import { Box, useMediaQuery } from '@mui/material';
 import { createRoot } from 'react-dom/client';
 
 const asked = JSON.parse(decodeURIComponent(location.hash.slice(1)) || '{}');
@@ -27,12 +29,14 @@ Object.defineProperty(navigator, 'clipboard', {
 });
 document.execCommand = () => false;
 
+// asked.doc: the layout of the documents, which is another one below 1200px
 const Site = asked.welcome ? WelcomeHeader : Header;
-createRoot(document.getElementById('root')!).render(
-  <ThemeStoreProvider themeMode={asked.dark ? 'dark' : 'light'}>
+const Page = () => {
+  const narrow = useMediaQuery('(max-width: 1199.95px)', { noSsr: true });
+  return (
     <StoreContext.Provider
       value={{
-        mobile: innerWidth < 600,
+        mobile: asked.doc ? narrow : innerWidth < 600,
         authInfo: asked.authInfo,
         kbDetail: {
           base_url: asked.baseUrl,
@@ -47,8 +51,15 @@ createRoot(document.getElementById('root')!).render(
           color: 'text.primary',
         }}
       >
-        <Site />
+        <ReaderMcpProvider>
+          {asked.doc ? <NodeClientLayout>正文</NodeClientLayout> : <Site />}
+        </ReaderMcpProvider>
       </Box>
     </StoreContext.Provider>
+  );
+};
+createRoot(document.getElementById('root')!).render(
+  <ThemeStoreProvider themeMode={asked.dark ? 'dark' : 'light'}>
+    <Page />
   </ThemeStoreProvider>,
 );

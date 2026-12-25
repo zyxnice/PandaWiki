@@ -164,14 +164,16 @@ const ReaderMcpDialog = ({ onClose }: { onClose: () => void }) => {
 
   const load = useCallback(
     () =>
-      getReaderKeys().then(
-        res => setData(res ?? null),
-        err => {
+      getReaderKeys()
+        .then(res => {
+          if (!res) throw new Error('no list in the answer');
+          setData(res);
+        })
+        .catch(err => {
           setData(null);
           // 前面的操作失败的原因更要紧
           setError(before => before || readerMcpError(err, NOT_READ));
-        },
-      ),
+        }),
     [],
   );
   useEffect(() => {
@@ -214,6 +216,8 @@ const ReaderMcpDialog = ({ onClose }: { onClose: () => void }) => {
         name: name.trim(),
         expires_in_days: days,
       });
+      // 例如中间的网关回了一个网页：密钥可能已经创建，但拿不到了
+      if (!key?.token) throw new Error('no key in the answer');
       setCreated(key);
       setCreating(false);
       setName('');

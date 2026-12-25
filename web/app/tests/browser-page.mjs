@@ -15,8 +15,10 @@ const esbuild = createRequire(adminRequire.resolve('vite'))('esbuild');
  * @param name file in tests/pages/
  * @param stubs import path (as written in a file of the app) to the source
  *   of the module used instead
+ * @param split what is imported when needed stays in files of its own: returns
+ *   all files by name, to load as modules; the first is the page
  */
-export async function bundlePage(name, stubs = {}) {
+export async function bundlePage(name, stubs = {}, split = false) {
   const filter = new RegExp(
     `^(${Object.keys(stubs)
       .map(s => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
@@ -26,7 +28,9 @@ export async function bundlePage(name, stubs = {}) {
     entryPoints: [path.join(root, 'tests/pages', name)],
     bundle: true,
     write: false,
-    format: 'iife',
+    ...(split
+      ? { format: 'esm', splitting: true, outdir: '/' }
+      : { format: 'iife' }),
     platform: 'browser',
     jsx: 'automatic',
     alias: { '@': path.join(root, 'src') },
@@ -71,5 +75,9 @@ export async function bundlePage(name, stubs = {}) {
       '.ttf': 'empty',
     },
   });
+  if (split)
+    return Object.fromEntries(
+      outputFiles.map(it => [path.basename(it.path), it.text]),
+    );
   return outputFiles[0].text;
 }

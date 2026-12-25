@@ -2,6 +2,7 @@ package pg
 
 import (
 	"net/url"
+	"path"
 	"regexp"
 
 	"github.com/chaitin/panda-wiki/domain"
@@ -11,11 +12,15 @@ import (
 // of the base_url of a knowledge base works whether or not the proxy in front
 // takes the base path off. nil without a base path.
 //
-// Caddy matches the decoded path. Its plain path matcher would take a base
+// Caddy matches the decoded path, with "." and ".." resolved as browsers and
+// AI tools do before they send it. Its plain path matcher would take a base
 // path with "%" for the start of the path only, and "*" for a wildcard.
 func readerMCPRoute(kb *domain.KnowledgeBaseListItem, api string) map[string]any {
 	base, err := url.PathUnescape(frontEndBasePath(kb.AccessSettings.BaseURL))
 	if base == "" || err != nil {
+		return nil
+	}
+	if base = path.Clean(base); base == "/" {
 		return nil
 	}
 	return map[string]any{

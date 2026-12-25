@@ -1,8 +1,8 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 9924615f750bbbcaff486aa3f01ceabdae704aef..cb9f4cdd878c15199ab50afd9c6bd4537047de10 100644
+index 9924615f750bbbcaff486aa3f01ceabdae704aef..4e6010230cf5d03707b4ec5d3b24846df6a75809 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -58,6 +58,55 @@ function parseNodes(nodes, className = []) {
+@@ -58,6 +58,63 @@ function parseNodes(nodes, className = []) {
  function getHighlightNodes(result) {
    return result.value || result.children || [];
  }
@@ -13,6 +13,14 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..cb9f4cdd878c15199ab50afd9c6bd453
 +var MAX_COST = 4e8; // about a second
 +var MAX_DETECTED = 2e5;
 +var DETECTED = 1e3;
++// PandaWiki patch: where the text turns from right-to-left to left-to-right and back tens of
++// thousands of times, the browser takes seconds to lay out one block. Such a block is shown from
++// left to right only. No code people write is like that
++var MAX_TURNS = 1e4;
++var RIGHT_TO_LEFT = "\\u0590-\\u08ff\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufb1d-\\ufdff\\ufe70-\\ufefc\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}";
++var TURNS = new RegExp(`[${RIGHT_TO_LEFT}]+`, "gu");
++var NO_DIRECTION = new RegExp(`[^\\p{L}\\p{N}${RIGHT_TO_LEFT}]+`, "gu");
++var turnsTooOften = (text) => text.search(TURNS) !== -1 && (text.replace(NO_DIRECTION, "").match(TURNS) || []).length > MAX_TURNS;
 +var remembered = /* @__PURE__ */ new WeakMap();
 +function costOf(text, language) {
 +  const count = (sign) => text.split(sign).length - 1;
@@ -58,7 +66,7 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..cb9f4cdd878c15199ab50afd9c6bd453
  function registered(aliasOrLanguage) {
    return Boolean(import_core2.default.getLanguage(aliasOrLanguage));
  }
-@@ -68,12 +117,13 @@ function getDecorations({
+@@ -68,12 +125,17 @@ function getDecorations({
    defaultLanguage
  }) {
    const decorations = [];
@@ -66,6 +74,10 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..cb9f4cdd878c15199ab50afd9c6bd453
    (0, import_core.findChildren)(doc, (node) => node.type.name === name).forEach((block) => {
      var _a;
      let from = block.pos + 1;
++    if (turnsTooOften(block.node.textContent)) {
++      decorations.push(Decoration.inline(from, from + block.node.content.size, { style: "direction: ltr; unicode-bidi: bidi-override" }));
++      return;
++    }
      const language = block.node.attrs.language || defaultLanguage;
      const languages = lowlight.listLanguages();
 -    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(lowlight.highlight(language, block.node.textContent)) : getHighlightNodes(lowlight.highlightAuto(block.node.textContent));
@@ -74,10 +86,10 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..cb9f4cdd878c15199ab50afd9c6bd453
        const to = from + node.text.length;
        if (node.classes.length) {
 diff --git a/dist/index.js b/dist/index.js
-index 438b0f26c55dec531d7cd08f6c76af35247b0b73..a9520150db9d4f436131587672869b05c90945ac 100644
+index 438b0f26c55dec531d7cd08f6c76af35247b0b73..f411c3f68d28980a8ff1021456f43674e4f529c8 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -21,6 +21,55 @@ function parseNodes(nodes, className = []) {
+@@ -21,6 +21,63 @@ function parseNodes(nodes, className = []) {
  function getHighlightNodes(result) {
    return result.value || result.children || [];
  }
@@ -88,6 +100,14 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..a9520150db9d4f436131587672869b05
 +var MAX_COST = 4e8; // about a second
 +var MAX_DETECTED = 2e5;
 +var DETECTED = 1e3;
++// PandaWiki patch: where the text turns from right-to-left to left-to-right and back tens of
++// thousands of times, the browser takes seconds to lay out one block. Such a block is shown from
++// left to right only. No code people write is like that
++var MAX_TURNS = 1e4;
++var RIGHT_TO_LEFT = "\\u0590-\\u08ff\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufb1d-\\ufdff\\ufe70-\\ufefc\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}";
++var TURNS = new RegExp(`[${RIGHT_TO_LEFT}]+`, "gu");
++var NO_DIRECTION = new RegExp(`[^\\p{L}\\p{N}${RIGHT_TO_LEFT}]+`, "gu");
++var turnsTooOften = (text) => text.search(TURNS) !== -1 && (text.replace(NO_DIRECTION, "").match(TURNS) || []).length > MAX_TURNS;
 +var remembered = /* @__PURE__ */ new WeakMap();
 +function costOf(text, language) {
 +  const count = (sign) => text.split(sign).length - 1;
@@ -133,7 +153,7 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..a9520150db9d4f436131587672869b05
  function registered(aliasOrLanguage) {
    return Boolean(highlight.getLanguage(aliasOrLanguage));
  }
-@@ -31,12 +80,13 @@ function getDecorations({
+@@ -31,12 +88,17 @@ function getDecorations({
    defaultLanguage
  }) {
    const decorations = [];
@@ -141,6 +161,10 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..a9520150db9d4f436131587672869b05
    findChildren(doc, (node) => node.type.name === name).forEach((block) => {
      var _a;
      let from = block.pos + 1;
++    if (turnsTooOften(block.node.textContent)) {
++      decorations.push(Decoration.inline(from, from + block.node.content.size, { style: "direction: ltr; unicode-bidi: bidi-override" }));
++      return;
++    }
      const language = block.node.attrs.language || defaultLanguage;
      const languages = lowlight.listLanguages();
 -    const nodes = language && (languages.includes(language) || registered(language) || ((_a = lowlight.registered) == null ? void 0 : _a.call(lowlight, language))) ? getHighlightNodes(lowlight.highlight(language, block.node.textContent)) : getHighlightNodes(lowlight.highlightAuto(block.node.textContent));

@@ -630,6 +630,20 @@ test(
           kept.map(it => it.blocks),
           [40, 80, 100, 1, 1],
         );
+
+        // text of both directions, one letter each, took 6 s to lay out
+        const [turning, comments] = await run('colors', [
+          block(`${'aא'.repeat(500)}\n`.repeat(120), 'js'),
+          block(
+            'const a = foo(b, 1); // שלום עולם, مرحبا\n'.repeat(1500),
+            'js',
+          ),
+        ]);
+        assert.deepEqual([turning.oneWay, turning.length], [true, 120_119]);
+        assert.deepEqual(
+          [comments.oneWay, comments.colored > 0],
+          [false, true],
+        );
       },
     );
 

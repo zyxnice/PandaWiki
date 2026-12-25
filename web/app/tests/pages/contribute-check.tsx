@@ -266,7 +266,12 @@ Object.assign(window, {
   edit: (samples: Sample[]) => showAll(samples, false),
   /** how much of the code on the page of a reader has a color */
   colors: async (samples: Sample[]) => {
-    const out: { colored: number; blocks: number; length: number }[] = [];
+    const out: {
+      colored: number;
+      blocks: number;
+      length: number;
+      oneWay: boolean;
+    }[] = [];
     for (const sample of samples) {
       const place = new Place();
       const text = await place.show(<Reader {...sample} />);
@@ -277,6 +282,8 @@ Object.assign(window, {
           it.querySelector('[class*="hljs-"]'),
         ).length,
         length: text?.querySelector('code')?.textContent?.length ?? 0,
+        // shown from left to right only
+        oneWay: !!text?.querySelector('pre [style*="bidi-override"]'),
       });
       place.remove();
     }

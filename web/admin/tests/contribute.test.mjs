@@ -454,6 +454,7 @@ test(
           framed: true,
           drawn: 0,
           unfolded: true,
+          breaks: 'break-all',
           loads: [],
           approve: true,
         },

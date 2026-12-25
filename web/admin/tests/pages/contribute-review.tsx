@@ -748,6 +748,8 @@ const active = () => {
           '.ProseMirror svg, .ProseMirror img[src], .ProseMirror iframe, svg[id^="mermaid"]',
         ).length,
         unfolded: !!folded && folded.getBoundingClientRect().height > 10,
+        // as on the page of a reader
+        breaks: !!folded && getComputedStyle(folded).wordBreak,
         loads: [...inSource, ...loads.splice(0)],
       };
       // looking at the preview does not take the approval away

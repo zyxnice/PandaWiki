@@ -157,13 +157,21 @@ const start = async (over: Record<string, Reply> = {}, id?: string) => {
   return show(<DocEditor />);
 };
 
+/** a click right after the page appears may come too early on a slow computer */
+const openMenu = async (button: Element) => {
+  for (let i = 0; i < 5 && !popovers().includes('表格'); i++) {
+    click(button);
+    for (let j = 0; j < 60 && !popovers().includes('表格'); j++) await wait(50);
+  }
+  await until('insert menu', () => popovers().includes('表格'));
+};
+
 /** a new document: what can be inserted, from every place that offers it */
 const menus = async () => {
   const stop = await start();
   await until('editor', () => editorText()?.isContentEditable);
   const buttons = labelled('插入').filter(el => el.tagName === 'BUTTON');
-  click(buttons[0]);
-  await until('insert menu', () => popovers().includes('表格'));
+  await openMenu(buttons[0]);
   const insert = popovers();
   click(document.querySelector('.MuiBackdrop-root')!);
   await until('menu closed', () => !popovers().includes('表格'));
@@ -229,8 +237,7 @@ const markdown = async () => {
   const insertButton = (await until('toolbar', () =>
     labelled('插入').find(el => el.tagName === 'BUTTON'),
   )) as Element;
-  click(insertButton);
-  await until('insert menu', () => popovers().includes('表格'));
+  await openMenu(insertButton);
   const insert = popovers();
   click(document.querySelector('.MuiBackdrop-root')!);
   await until('menu closed', () => !popovers().includes('表格'));

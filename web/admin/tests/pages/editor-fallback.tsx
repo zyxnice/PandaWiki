@@ -179,6 +179,14 @@ async function open(id: string) {
       </ThemeProvider>
     </Provider>,
   );
+  // the text to compare with is taken 300 ms after the editor is there: what is
+  // inserted before, not typed, would count as part of it
+  await until(
+    () =>
+      !!state.error ||
+      !!el.querySelector('.ProseMirror, pre') ||
+      !!document.querySelector('[role="dialog"]'),
+  );
   await sleep(1500);
   return { el, state, close: () => (root.unmount(), el.remove()) };
 }

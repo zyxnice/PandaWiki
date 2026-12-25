@@ -1,12 +1,16 @@
 package rag
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/log"
 	raglite "github.com/chaitin/raglite-go-sdk"
 )
 
@@ -58,5 +62,27 @@ func TestGetDefaultEmbeddingModel(t *testing.T) {
 				t.Fatalf("unexpected model: %+v", m)
 			}
 		})
+	}
+}
+
+// What was searched for is logged for debugging only.
+func TestQueryRecordsLog(t *testing.T) {
+	const query = "机密词"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{"query":"` + query + `","results":[]}}`))
+	}))
+	defer server.Close()
+	client, err := raglite.NewClient(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	s := &CTRAG{client: client, logger: &log.Logger{Logger: slog.New(slog.NewTextHandler(&logs, nil))}}
+	if q, _, err := s.QueryRecords(context.Background(), &QueryRecordsRequest{DatasetID: "ds", Query: query}); err != nil || q != query {
+		t.Fatalf("%q %v", q, err)
+	}
+	if !strings.Contains(logs.String(), "retrieve chunks result") || strings.Contains(logs.String(), query) {
+		t.Errorf("logged: %s", &logs)
 	}
 }

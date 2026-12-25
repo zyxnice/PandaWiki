@@ -1,6 +1,6 @@
 # 用 Claude Code / Codex 维护知识库草稿（MCP 服务）
 
-后台域名上的 `/api/mcp` 是一个 MCP 服务（Streamable HTTP，无状态，只接受 POST），员工用自己的「MCP 密钥」从 Claude Code、Codex 等客户端读写**一个**知识库的文档草稿。上游商业版在知识库前台域名上的 `/mcp`（给读者用的只读检索）是另一套功能，本仓库没有实现。
+后台域名上的 `/api/mcp` 是一个 MCP 服务（Streamable HTTP，无状态，只接受 POST），员工用自己的「MCP 密钥」从 Claude Code、Codex 等客户端读写**一个**知识库的文档草稿。知识库前台域名上的 `/mcp` 是给读者用的只读服务，密钥、权限和名额都分开，两种密钥不能互换；领取密钥的页面还没有做，这里不介绍。
 
 下文用 `https://wiki-admin.example.com` 代表后台域名。
 

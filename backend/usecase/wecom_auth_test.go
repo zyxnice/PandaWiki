@@ -498,6 +498,44 @@ func TestWecomSessionMemberRecheck(t *testing.T) {
 	}
 }
 
+// Readers' MCP keys: like the login of a site, but without WeCom a member
+// checked before is let in for an hour only, and nobody after a restart.
+func TestWecomMCPReaderAllowed(t *testing.T) {
+	cfg := testWecomConfig()
+	cfg.AllowedUserIDs = []string{"zhangsan", "lisi"}
+	u, api, _ := newTestWecomUsecase(t, cfg)
+	now := time.Now()
+	u.now = func() time.Time { return now }
+	want := func(what string, u *WecomAuthUsecase, id string, want bool, wantErr error) {
+		t.Helper()
+		if ok, err := u.MCPReaderAllowed(context.Background(), id); ok != want || !errors.Is(err, wantErr) {
+			t.Errorf("%s: %v %v", what, ok, err)
+		}
+	}
+	want("allowed", u, "zhangsan", true, nil)
+	want("allowed", u, "lisi", true, nil)
+	want("no member", u, "ghost", false, nil)
+	want("nobody", u, "", false, nil)
+	api.users["lisi"].Status = 5
+	now = now.Add(wecomMemberRecheck + time.Second)
+	want("left", u, "lisi", false, nil)
+
+	want("checked just now", u, "zhangsan", true, nil)
+	api.down = true
+	now = now.Add(59 * time.Minute)
+	want("59 minutes without WeCom", u, "zhangsan", true, nil)
+	want("left before", u, "lisi", false, ErrWecomUnavailable)
+	want("never checked", u, "boss", false, ErrWecomUnavailable)
+	now = now.Add(2 * time.Minute)
+	want("61 minutes without WeCom", u, "zhangsan", false, ErrWecomUnavailable)
+	if !u.SessionMemberAllowed(context.Background(), "zhangsan") {
+		t.Error("the site's own login is trusted for a day")
+	}
+	restarted, api2, _ := newTestWecomUsecase(t, cfg)
+	api2.down = true
+	want("restarted without WeCom", restarted, "zhangsan", false, ErrWecomUnavailable)
+}
+
 // Allow-list changes apply after an api restart (fresh in-memory cache).
 func TestWecomSessionRecheckAfterAllowListChange(t *testing.T) {
 	cfg := testWecomConfig()

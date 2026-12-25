@@ -2,8 +2,10 @@ package usecase
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -31,12 +33,24 @@ const (
 	mcpReaderListLimit = 50
 )
 
+var mcpReaderKeyLen = len(MCPReaderKeyPrefix) + base64.RawURLEncoding.EncodedLen(mcpTokenSecretBytes)
+
 // mcpReaderKeyDays: how long a key may be valid; the last one by default.
 var mcpReaderKeyDays = []int{30, 60, 90}
 
 // ErrMCPReaderRefused: the bearer is no key that may be used on this
 // knowledge base. The reason is logged, not returned.
 var ErrMCPReaderRefused = errors.New("mcp reader key refused")
+
+// MCPReaderKeyError is ErrMCPReaderRefused or domain.ErrMCPReaderOff for a key
+// that exists: whose it is and why (for the audit log).
+type MCPReaderKeyError struct {
+	Err     error
+	Refusal domain.MCPKeyRefusal
+}
+
+func (e *MCPReaderKeyError) Error() string { return e.Err.Error() + ": " + e.Refusal.Reason }
+func (e *MCPReaderKeyError) Unwrap() error { return e.Err }
 
 // IsMCPReaderKey reports whether s looks like a reader's key (by its prefix).
 func IsMCPReaderKey(s string) bool { return strings.HasPrefix(s, MCPReaderKeyPrefix) }
@@ -150,7 +164,7 @@ func (u *MCPReaderUsecase) Keys(ctx context.Context, reader domain.MCPReader) (*
 
 // Revoke revokes one of reader's own keys.
 func (u *MCPReaderUsecase) Revoke(ctx context.Context, reader domain.MCPReader, id string) error {
-	by := fmt.Sprintf("auth:%d", reader.AuthID)
+	by := domain.MCPReaderActor(reader.AuthID)
 	if err := u.repo.RevokeOwn(ctx, reader, id, by, u.now()); err != nil {
 		return err
 	}
@@ -228,15 +242,16 @@ func (u *MCPReaderUsecase) RevokeAll(ctx context.Context, kbID, by string) error
 	return nil
 }
 
-// Authenticate returns the key raw stands for if it may be used on kbID now:
-// it belongs to kbID, is neither revoked nor expired, and the visitor identity
-// it was made for still belongs to the same person. Otherwise
-// ErrMCPReaderRefused, the same for every reason; domain.ErrMCPReaderOff for
-// such a key while the knowledge base does not offer the service. Other errors
-// mean the check could not be made. Whether the member is still active in
-// WeCom is for the caller to check.
-func (u *MCPReaderUsecase) Authenticate(ctx context.Context, kbID, raw string) (*domain.MCPReaderToken, error) {
-	if !IsMCPReaderKey(raw) {
+// Authenticate returns the key raw stands for if it may be used now on the
+// site host (a Host header) of kbID: it belongs to kbID, which has that host,
+// is neither revoked nor expired, and the visitor identity it was made for
+// still belongs to the same person. Otherwise ErrMCPReaderRefused, the same for
+// every reason; domain.ErrMCPReaderOff for such a key while the knowledge base
+// does not offer the service (MCPReaderKeyError in both cases, when the key
+// exists). Other errors mean the check could not be made. Whether the member is
+// still active in WeCom is for the caller to check.
+func (u *MCPReaderUsecase) Authenticate(ctx context.Context, kbID, host, raw string) (*domain.MCPReaderAuthRow, error) {
+	if !IsMCPReaderKey(raw) || len(raw) != mcpReaderKeyLen {
 		return nil, ErrMCPReaderRefused
 	}
 	row, err := u.repo.GetAuthRow(ctx, hashMCPToken(raw))
@@ -246,14 +261,61 @@ func (u *MCPReaderUsecase) Authenticate(ctx context.Context, kbID, raw string) (
 	if row == nil {
 		return nil, ErrMCPReaderRefused
 	}
-	status := row.Status(u.now())
-	if row.KBID != kbID || status != domain.MCPTokenStatusActive || !row.ReaderFound || row.Access == nil {
-		u.logger.Info("mcp reader key refused", log.String("id", row.ID), log.String("kb_id", row.KBID), log.String("asked_kb_id", kbID),
-			log.String("status", string(status)), log.Any("reader_found", row.ReaderFound))
-		return nil, ErrMCPReaderRefused
+	err = ErrMCPReaderRefused
+	var reason string
+	switch status := row.Status(u.now()); {
+	case status == domain.MCPTokenStatusRevoked:
+		reason = domain.MCPAuditReasonTokenRevoked
+	case status != domain.MCPTokenStatusActive:
+		reason = domain.MCPAuditReasonTokenExpired
+	case !row.ReaderFound:
+		reason = domain.MCPAuditReasonAccountInactive
+	case row.Access == nil:
+		reason = domain.MCPAuditReasonKBDeleted
+	case row.KBID != kbID || !servesHost(row.Access, host):
+		reason = domain.MCPAuditReasonOtherKB
+	default:
+		if err = u.usable(row.Access, row.Enabled); err == nil {
+			return row, nil
+		}
+		reason = domain.MCPAuditReasonServiceOff
 	}
-	if err := u.usable(row.Access, row.Enabled); err != nil {
-		return nil, err
+	u.logger.Info("mcp reader key refused", log.String("id", row.ID), log.String("kb_id", row.KBID), log.String("asked_kb_id", kbID), log.String("reason", reason))
+	return nil, &MCPReaderKeyError{Err: err, Refusal: domain.MCPKeyRefusal{TokenID: row.ID, UserID: row.Actor(), KBID: row.KBID, Reason: reason}}
+}
+
+// servesHost reports whether hostport is a host of the knowledge base with the
+// login settings s. Caddy sends hosts nobody has to some knowledge base.
+func servesHost(s *domain.AccessSettings, hostport string) bool {
+	host := func(hostport string) string {
+		u := url.URL{Host: hostport}
+		return strings.ToLower(u.Hostname())
 	}
-	return &row.MCPReaderToken, nil
+	asked := host(hostport)
+	if asked == "" {
+		return false
+	}
+	if base, err := url.Parse(s.BaseURL); err == nil && host(base.Host) == asked {
+		return true
+	}
+	return slices.ContainsFunc(s.Hosts, func(h string) bool {
+		if h == "*" || host(h) == asked {
+			return true
+		}
+		// "*.example.com": one label, as Caddy matches it
+		_, parent, ok := strings.Cut(asked, ".")
+		return ok && strings.EqualFold(h, "*."+parent)
+	})
+}
+
+// Touch records that t was used from ip, at most once a minute, like
+// MCPTokenUsecase.Touch.
+func (u *MCPReaderUsecase) Touch(ctx context.Context, t *domain.MCPReaderToken, ip string) {
+	now := u.now()
+	if t.LastUsedAt != nil && now.Sub(*t.LastUsedAt) < mcpTokenTouchInterval {
+		return
+	}
+	if _, err := u.repo.TouchLastUsed(ctx, t.ID, ip, now, now.Add(-mcpTokenTouchInterval)); err != nil {
+		u.logger.Warn("record mcp reader key use failed", log.String("id", t.ID), log.Error(err))
+	}
 }

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -42,6 +43,12 @@ type MCPReaderToken struct {
 	CreatedAt  time.Time  `json:"created_at" gorm:"column:created_at"`
 }
 
+// MCPReaderActor names a reader in revoked_by and in the MCP audit log.
+func MCPReaderActor(authID uint) string { return fmt.Sprintf("auth:%d", authID) }
+
+// Actor: see MCPReaderActor.
+func (t *MCPReaderToken) Actor() string { return MCPReaderActor(t.AuthID) }
+
 func (MCPReaderToken) TableName() string { return "mcp_reader_tokens" }
 
 // Status of the key at now. An active key can still be refused, see
@@ -71,6 +78,15 @@ type MCPReaderAuthRow struct {
 	Enabled bool
 	// Access: login settings of the knowledge base; nil once it was deleted
 	Access *AccessSettings
+}
+
+// MCPReaderCaller is who makes a call of the readers' MCP service. UserID is
+// MCPReaderActor(AuthID).
+type MCPReaderCaller struct {
+	MCPCaller
+	AuthID uint
+	// BaseURL: address of the knowledge base's site, for links
+	BaseURL string
 }
 
 // MCPReaderTokenItem is a key as listed (never with the key itself).

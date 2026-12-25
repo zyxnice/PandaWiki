@@ -582,6 +582,21 @@ func fuse(cands []*candidate, haveVector bool) {
 	})
 }
 
+// without is err for the log, without the texts sent to a model service: some
+// repeat them in their errors.
+func without(err error, texts ...string) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	for _, t := range texts {
+		if t != "" {
+			msg = strings.ReplaceAll(msg, t, "***")
+		}
+	}
+	return msg
+}
+
 func (e *Engine) rerank(ctx context.Context, query string, cands []*candidate, docs map[string]DocRecord) []*candidate {
 	if len(cands) < 2 {
 		return cands
@@ -604,7 +619,7 @@ func (e *Engine) rerank(ctx context.Context, query string, cands []*candidate, d
 	defer cancel()
 	scores, err := rr.Rerank(rctx, query, texts)
 	if err != nil || len(scores) != n {
-		e.log.Warn("rerank failed, using fused order", "error", err)
+		e.log.Warn("rerank failed, using fused order", "error", without(err, append(texts, query)...))
 		return cands
 	}
 	head := cands[:n]
@@ -633,7 +648,7 @@ func (e *Engine) queryVector(ctx context.Context, idx *datasetIndex, query strin
 	defer cancel()
 	vecs, err := emb.Embed(qctx, []string{query})
 	if err != nil || len(vecs) != 1 {
-		e.log.Warn("embedding the query failed, keyword search only", "error", err)
+		e.log.Warn("embedding the query failed, keyword search only", "error", without(err, query))
 		return nil
 	}
 	v := vecs[0]

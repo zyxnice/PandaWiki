@@ -1,9 +1,11 @@
 package builtin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -441,5 +443,40 @@ func TestTagsFilterWithAuthority(t *testing.T) {
 	e.SetAuthority(staticAuthority{acl: DocACL{Groups: []int{3}}})
 	if _, rs, _ := e.Search(ctx, SearchRequest{DatasetID: ds, Query: "部署步骤", Access: Access{Groups: []int{4}, Tags: []string{"dev"}}}); len(rs) != 0 {
 		t.Fatalf("authority groups ignored: %v", docsOf(rs))
+	}
+}
+
+// repeatingModels fail and, like some services, repeat what they were sent.
+type repeatingModels struct{ mockEmbedder }
+
+func (m *repeatingModels) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	return nil, fmt.Errorf("invalid input: %s", texts)
+}
+
+func (m *repeatingModels) Rerank(_ context.Context, query string, docs []string) ([]float64, error) {
+	return nil, fmt.Errorf("invalid input: %s %s", query, docs)
+}
+
+// What was searched for and the texts of documents are not logged when a model
+// service fails.
+func TestSearchTextNotLogged(t *testing.T) {
+	models := &mockModels{emb: &mockEmbedder{dim: 64, key: "k"}}
+	e := newTestEngine(newMemStore(), models)
+	ds := indexQA(t, e, loadQA(t))
+	var logs bytes.Buffer
+	e.log = slog.New(slog.NewTextHandler(&logs, nil))
+	failing := &repeatingModels{mockEmbedder{dim: 64, key: "k"}}
+	models.emb, models.rr = failing, failing
+	const query = "出差报销怎么申请"
+	_, found, err := e.Search(context.Background(), SearchRequest{DatasetID: ds, Query: query, MaxPerDoc: 1})
+	if err != nil || len(found) < 2 {
+		t.Fatalf("found %d: %v", len(found), err)
+	}
+	s := logs.String()
+	if !strings.Contains(s, "rerank failed") || !strings.Contains(s, "embedding the query failed") || !strings.Contains(s, "invalid input") {
+		t.Fatalf("logged: %s", s)
+	}
+	if strings.Contains(s, query) || strings.Contains(s, found[0].Content) {
+		t.Errorf("logged: %s", s)
 	}
 }

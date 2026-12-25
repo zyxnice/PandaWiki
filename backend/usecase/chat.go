@@ -464,6 +464,27 @@ const searchMaxDocs = 10
 // each document is listed once, and documents the asker may not open
 // neither take a place nor show in any other way.
 func (u *ChatUsecase) Search(ctx context.Context, req *domain.ChatSearchReq) (*domain.ChatSearchResp, error) {
+	nodes, err := u.searchDocs(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	resp := domain.ChatSearchResp{}
+	for _, node := range nodes {
+		chunkResult := domain.NodeContentChunkSSE{
+			NodeID:        node.NodeID,
+			Name:          node.NodeName,
+			Summary:       node.NodeSummary,
+			Emoji:         node.NodeEmoji,
+			NodePathNames: node.NodePathNames,
+			Match:         node.Match,
+		}
+		resp.NodeResult = append(resp.NodeResult, chunkResult)
+	}
+	return &resp, nil
+}
+
+// searchDocs finds the documents of Search, with the parts that matched.
+func (u *ChatUsecase) searchDocs(ctx context.Context, req *domain.ChatSearchReq) ([]*domain.RankedNodeChunks, error) {
 	scope := u.access.AnswerScope(req.KBID, domain.ShareVisitor{AuthID: req.AuthUserID})
 	groupIds, err := scope.GroupIDs(ctx)
 	if err != nil {
@@ -489,25 +510,17 @@ func (u *ChatUsecase) Search(ctx context.Context, req *domain.ChatSearchReq) (*d
 		return nil, err
 	}
 
-	resp := domain.ChatSearchResp{}
+	var found []*domain.RankedNodeChunks
 	listed := make(map[string]bool)
 	for _, node := range rankedNodes {
 		if node.HideSource || listed[node.NodeID] { // not visitable; another version of the same document
 			continue
 		}
-		if len(resp.NodeResult) == searchMaxDocs {
+		if len(found) == searchMaxDocs {
 			break
 		}
 		listed[node.NodeID] = true
-		chunkResult := domain.NodeContentChunkSSE{
-			NodeID:        node.NodeID,
-			Name:          node.NodeName,
-			Summary:       node.NodeSummary,
-			Emoji:         node.NodeEmoji,
-			NodePathNames: node.NodePathNames,
-			Match:         node.Match,
-		}
-		resp.NodeResult = append(resp.NodeResult, chunkResult)
+		found = append(found, node)
 	}
-	return &resp, nil
+	return found, nil
 }

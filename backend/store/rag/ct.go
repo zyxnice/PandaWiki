@@ -82,7 +82,8 @@ func (s *CTRAG) QueryRecords(ctx context.Context, req *QueryRecordsRequest) (str
 	if err != nil {
 		return "", nil, err
 	}
-	s.logger.Info("retrieve chunks result", log.Int("chunks count", len(res.Results)), log.String("query", res.Query))
+	s.logger.Info("retrieve chunks result", log.Int("chunks count", len(res.Results)))
+	s.logger.Debug("retrieve chunks query", log.String("query", res.Query))
 	nodeChunks := make([]*domain.NodeContentChunk, len(res.Results))
 	for i, chunk := range res.Results {
 		nodeChunks[i] = &domain.NodeContentChunk{

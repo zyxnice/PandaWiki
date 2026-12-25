@@ -36,6 +36,12 @@ func TestReadOnly(t *testing.T) {
 		{http.MethodPut, "/api/v1/file/access", http.StatusServiceUnavailable},
 		{http.MethodGet, "/api/v1/file/access", http.StatusOK},
 		{http.MethodPost, "/share/v1/chat/message", http.StatusOK},
+		// to switch readers' MCP off (on is refused by the handler)
+		{http.MethodPut, "/api/v1/mcp_reader/setting", http.StatusOK},
+		{http.MethodPost, "/api/v1/mcp_reader/keys/revoke", http.StatusOK},
+		{http.MethodPost, "/api/v1/mcp_reader/keys/revoke_all", http.StatusOK},
+		{http.MethodPost, "/api/v1/mcp_reader/keys/other", http.StatusServiceUnavailable},
+		{http.MethodPost, "/api/v1/mcp_token/revoke", http.StatusServiceUnavailable},
 	} {
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))

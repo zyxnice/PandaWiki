@@ -167,6 +167,56 @@ func (l *MCPLimiter) AllowWrite(ctx context.Context, tokenID string) (MCPDecisio
 	return MCPDecision{Allowed: true}, nil
 }
 
+// Limits of the readers' MCP service (POST /mcp), per calendar minute and day.
+// They count people, not keys.
+const (
+	mcpReaderCallsPerMinute      = 60
+	mcpReaderCallsPerDay         = 2000
+	mcpReaderSearchesPerMinute   = 20
+	mcpReaderKBSearchesPerMinute = 120 // of a knowledge base: searches cost model calls
+	mcpReaderBadKeysPerMinute    = 30  // per client address
+)
+
+// AllowReaderCall counts one request of a reader (their visitor identity).
+// This and the other limits of the readers' service let the request through
+// when Redis fails: the service only reads.
+func (l *MCPLimiter) AllowReaderCall(ctx context.Context, reader string) MCPDecision {
+	if d := l.allowMinute(ctx, "mcp_read:call:"+reader, mcpReaderCallsPerMinute); !d.Allowed {
+		return d
+	}
+	now := l.now()
+	return l.allow(ctx, "mcp_read:day:"+reader+":"+now.Format("20060102"), mcpReaderCallsPerDay, 25*time.Hour, untilNextDay(now))
+}
+
+// AllowReaderSearch counts one search of a reader of kbID.
+func (l *MCPLimiter) AllowReaderSearch(ctx context.Context, reader, kbID string) MCPDecision {
+	if d := l.allowMinute(ctx, "mcp_read:search:"+reader, mcpReaderSearchesPerMinute); !d.Allowed {
+		return d
+	}
+	return l.allowMinute(ctx, "mcp_read:kb_search:"+kbID, mcpReaderKBSearchesPerMinute)
+}
+
+// AllowBadReaderKey counts one request from ip with a key that is not valid.
+func (l *MCPLimiter) AllowBadReaderKey(ctx context.Context, ip string) MCPDecision {
+	return l.allowMinute(ctx, "mcp_read:bad_key:"+ip, mcpReaderBadKeysPerMinute)
+}
+
+func (l *MCPLimiter) allowMinute(ctx context.Context, key string, limit int64) MCPDecision {
+	now := l.now()
+	return l.allow(ctx, fmt.Sprintf("%s:%d", key, now.Unix()/60), limit, 2*time.Minute, untilNextMinute(now))
+}
+
+func (l *MCPLimiter) allow(ctx context.Context, key string, limit int64, ttl, retryAfter time.Duration) MCPDecision {
+	n, err := l.hit(ctx, key, ttl)
+	if err != nil {
+		l.logger.Warn("mcp reader limiter unavailable, request allowed", log.Error(err))
+	}
+	if err == nil && n > limit {
+		return MCPDecision{RetryAfter: retryAfter}
+	}
+	return MCPDecision{Allowed: true}
+}
+
 func untilNextMinute(now time.Time) time.Duration {
 	next := now.Truncate(time.Minute).Add(time.Minute)
 	return roundUpSecond(next.Sub(now))

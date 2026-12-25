@@ -173,8 +173,11 @@ func (r *MCPTokenRepo) Revoke(ctx context.Context, id, ownerID, kbID, by string,
 // last use was recorded at or after notBefore (another request or process
 // recorded it meanwhile). It reports whether the row was written.
 func (r *MCPTokenRepo) TouchLastUsed(ctx context.Context, id, ip string, now, notBefore time.Time) (bool, error) {
-	res := r.db.WithContext(ctx).Model(&domain.MCPToken{}).
-		Where("id = ? AND (last_used_at IS NULL OR last_used_at < ?)", id, notBefore).
+	return touchMCPKey(r.db.WithContext(ctx).Model(&domain.MCPToken{}), id, ip, now, notBefore)
+}
+
+func touchMCPKey(keys *gorm.DB, id, ip string, now, notBefore time.Time) (bool, error) {
+	res := keys.Where("id = ? AND (last_used_at IS NULL OR last_used_at < ?)", id, notBefore).
 		Updates(map[string]any{"last_used_at": now, "last_used_ip": ip})
 	if res.Error != nil {
 		return false, fmt.Errorf("touch mcp token: %w", res.Error)

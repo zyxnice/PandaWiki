@@ -55,7 +55,7 @@ func TestIntegrationMCPReaderConsole(t *testing.T) {
 	}
 	for _, kb := range []string{A, B} {
 		env.must(env.db.Model(&domain.KnowledgeBase{}).Where("id = ?", kb).Update("access_settings",
-			domain.AccessSettings{EnterpriseAuth: domain.EnterpriseAuth{Enabled: true}, SourceType: consts.SourceTypeWeCom}).Error)
+			domain.AccessSettings{Hosts: []string{"it.example.com"}, EnterpriseAuth: domain.EnterpriseAuth{Enabled: true}, SourceType: consts.SourceTypeWeCom}).Error)
 	}
 	if r := put(""); r.Success {
 		t.Fatalf("without a value: %s", r.Body)
@@ -92,7 +92,7 @@ func TestIntegrationMCPReaderConsole(t *testing.T) {
 	}
 
 	valid := func(kb string, k *domain.MCPReaderKeyCreateResp) bool {
-		_, err := uc.Authenticate(t.Context(), kb, k.Token)
+		_, err := uc.Authenticate(t.Context(), kb, "it.example.com", k.Token)
 		return err == nil
 	}
 	revoke := func(path, id string) deptResp {
@@ -118,10 +118,27 @@ func TestIntegrationMCPReaderConsole(t *testing.T) {
 		t.Fatalf("console with a reader's key: %d %s", r.Code, r.Body)
 	}
 	maintainer := env.mustCreate(roleFull, A, consts.UserKBPermissionDocManage)
-	if _, err := uc.Authenticate(t.Context(), A, maintainer.Token); err == nil {
+	if _, err := uc.Authenticate(t.Context(), A, "it.example.com", maintainer.Token); err == nil {
 		t.Fatal("a maintainer's key accepted as a reader's")
 	}
+
+	// READONLY: keys can be revoked and the switch turned off, not on
+	t.Setenv("READONLY", "1")
+	k3, k4 := newKey(A, "jia"), newKey(A, "yi")
+	if r := revoke("/keys/revoke", k3.ID); !r.Success || valid(A, k3) || !valid(A, k4) {
+		t.Fatalf("revoke one while read-only: %s", r.Body)
+	}
+	if r := revoke("/keys/revoke_all", ""); !r.Success || valid(A, k4) {
+		t.Fatalf("revoke all while read-only: %s", r.Body)
+	}
 	if r := put(`,"enabled":false`); !r.Success || setting().Enabled {
-		t.Fatalf("switch off: %s", r.Body)
+		t.Fatalf("switch off while read-only: %s", r.Body)
+	}
+	if r := put(`,"enabled":true`); r.Code != http.StatusServiceUnavailable || !strings.Contains(r.Message, "维护") || setting().Enabled {
+		t.Fatalf("switch on while read-only: %d %s", r.Code, r.Body)
+	}
+	t.Setenv("READONLY", "")
+	if r := put(`,"enabled":true`); !r.Success || !setting().Enabled {
+		t.Fatalf("switch on again: %s", r.Body)
 	}
 }

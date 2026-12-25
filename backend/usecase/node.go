@@ -258,15 +258,14 @@ func (u *NodeUsecase) GetShareNodeDetail(ctx context.Context, kbID, nodeId, form
 	}
 	// the live permissions first, and the body only for who may open it: the
 	// time an answer takes must not tell a hidden document from a missing one
-	perms, err := u.nodeRepo.GetNodeReleaseParentsByIDs(ctx, kbID, []string{nodeId})
+	p, access, err := u.shareNodeAccess(ctx, kbID, nodeId, e)
 	if err != nil {
 		return nil, nil, err
 	}
-	p, ok := perms[nodeId]
-	if !ok {
+	if p == nil {
 		return nil, &domain.ErrCodeNotFound, nil
 	}
-	if access := e.Access(nodeId, p.Permissions); !access.Visitable {
+	if !access.Visitable {
 		if !access.Visible {
 			return nil, &domain.ErrCodeNotFound, nil
 		}
@@ -298,6 +297,20 @@ func (u *NodeUsecase) GetShareNodeDetail(ctx context.Context, kbID, nodeId, form
 		return nil, nil, err
 	}
 	return node, nil, nil
+}
+
+// shareNodeAccess returns the published node id of kbID (nil when there is
+// none) and what the visitor of evaluator e may do with it.
+func (u *NodeUsecase) shareNodeAccess(ctx context.Context, kbID, id string, e *NodeAccessEvaluator) (*domain.ShareNodeParent, domain.NodeAccess, error) {
+	nodes, err := u.nodeRepo.GetNodeReleaseParentsByIDs(ctx, kbID, []string{id})
+	if err != nil {
+		return nil, domain.NodeAccess{}, err
+	}
+	p, ok := nodes[id]
+	if !ok {
+		return nil, domain.NodeAccess{}, nil
+	}
+	return &p, e.Access(id, p.Permissions), nil
 }
 
 // fillShareNodeDetail adds the accounts, the page views and, unless format
@@ -560,13 +573,16 @@ func (u *NodeUsecase) convertMDToHTML(mdStr string) string {
 // (authId: enterprise-login user, 0 without one): nodes the visitor may see,
 // with the summary cleared where the visitor may not open the node.
 func (u *NodeUsecase) GetShareNodeList(ctx context.Context, kbId string, authId uint) ([]*shareV1.NodeListGroupNavResp, error) {
-
-	nodes, err := u.nodeRepo.GetNodeReleaseListByKBID(ctx, kbId)
+	e, err := u.access.Evaluator(ctx, kbId, domain.ShareVisitor{AuthID: authId})
 	if err != nil {
 		return nil, err
 	}
+	return u.shareNodeList(ctx, kbId, e)
+}
 
-	e, err := u.access.Evaluator(ctx, kbId, domain.ShareVisitor{AuthID: authId})
+// shareNodeList: GetShareNodeList for the visitor of evaluator e.
+func (u *NodeUsecase) shareNodeList(ctx context.Context, kbId string, e *NodeAccessEvaluator) ([]*shareV1.NodeListGroupNavResp, error) {
+	nodes, err := u.nodeRepo.GetNodeReleaseListByKBID(ctx, kbId)
 	if err != nil {
 		return nil, err
 	}

@@ -11,7 +11,7 @@ func TestMCPDefaults(t *testing.T) {
 	if err := overrideWithEnv(c); err != nil {
 		t.Fatal(err)
 	}
-	if !c.MCP.Enabled || !c.MCP.ReaderEnabled || len(c.MCP.AllowedHosts) != 0 || len(c.MCP.AllowedOrigins) != 0 || c.MCP.MaxConcurrent != 3 {
+	if !c.MCP.Enabled || !c.MCP.ReaderEnabled || len(c.MCP.AllowedHosts) != 0 || len(c.MCP.AllowedOrigins) != 0 || c.MCP.MaxConcurrent != 3 || c.MCP.ReaderMaxConcurrent != 3 {
 		t.Fatalf("defaults: %+v", c.MCP)
 	}
 }
@@ -22,17 +22,18 @@ func TestMCPEnv(t *testing.T) {
 	t.Setenv("MCP_ALLOWED_HOSTS", " Wiki.Example.com , wiki.example.com:8443")
 	t.Setenv("MCP_ALLOWED_ORIGINS", "https://Tools.example.com/")
 	t.Setenv("MCP_MAX_CONCURRENCY", "5")
+	t.Setenv("MCP_READER_MAX_CONCURRENCY", "7")
 	c := &Config{}
 	if err := overrideWithEnv(c); err != nil {
 		t.Fatal(err)
 	}
 	if c.MCP.Enabled || c.MCP.ReaderEnabled || !slices.Equal(c.MCP.AllowedHosts, []string{"wiki.example.com", "wiki.example.com:8443"}) ||
-		!slices.Equal(c.MCP.AllowedOrigins, []string{"https://tools.example.com"}) || c.MCP.MaxConcurrent != 5 {
+		!slices.Equal(c.MCP.AllowedOrigins, []string{"https://tools.example.com"}) || c.MCP.MaxConcurrent != 5 || c.MCP.ReaderMaxConcurrent != 7 {
 		t.Fatalf("env: %+v", c.MCP)
 	}
 }
 
-// With MySQL and a bounded pool, MCP takes at most 3/10 of the pool.
+// With MySQL and a bounded pool, each MCP service takes at most 3/10 of the pool.
 func TestMCPConcurrencyFollowsPool(t *testing.T) {
 	for open, want := range map[string]int{"10": 3, "20": 6, "2": 1} {
 		t.Setenv("DB_DRIVER", "mysql")
@@ -43,8 +44,8 @@ func TestMCPConcurrencyFollowsPool(t *testing.T) {
 		if err := overrideWithEnv(c); err != nil {
 			t.Fatal(err)
 		}
-		if c.MCP.MaxConcurrent != want {
-			t.Fatalf("pool %s: %d, want %d", open, c.MCP.MaxConcurrent, want)
+		if c.MCP.MaxConcurrent != want || c.MCP.ReaderMaxConcurrent != want {
+			t.Fatalf("pool %s: %+v, want %d", open, c.MCP, want)
 		}
 	}
 }

@@ -25,12 +25,18 @@ const UNREADABLE_NOTICE = '这个版本含有无法按格式显示的内容，�
 /** SourceFallback with the notice of a version, for contribution previews. */
 export const FallbackToSource = ({
   source,
+  onFailed,
   children,
 }: {
   source: string;
+  onFailed?: () => void;
   children: ReactNode;
 }) => (
-  <SourceFallback source={source} notice={UNREADABLE_NOTICE}>
+  <SourceFallback
+    source={source}
+    notice={UNREADABLE_NOTICE}
+    onFailed={onFailed}
+  >
     {children}
   </SourceFallback>
 );

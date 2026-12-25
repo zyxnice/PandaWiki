@@ -108,6 +108,17 @@ const click = async (text: string) => {
   button.click();
   await wait(400);
 };
+const notDrawn = () =>
+  document.querySelector<HTMLElement>('.not-drawn')?.innerText;
+/** opens the preview and waits for what comes out of it */
+const draw = async () => {
+  const button = buttons('渲染预览').at(-1)!;
+  if (button.disabled) return;
+  button.click();
+  const until = Date.now() + 15_000;
+  do await wait(20);
+  while (/正在渲染/.test(notDrawn() ?? '') && Date.now() < until);
+};
 /** what of a page may still run when it is clicked or loaded */
 const active = () => {
   const found: string[] = [];
@@ -460,6 +471,11 @@ const active = () => {
     // an ordinary change: the shown version goes with the approval; two
     // clicks send one request
     page = await show({});
+    out.first = {
+      approve: !buttons('采纳')[0].disabled,
+      said: notDrawn(),
+    };
+    await draw();
     await click('采纳');
     const ok = buttons('采纳').at(-1)!;
     ok.click();
@@ -481,6 +497,7 @@ const active = () => {
       await click(view);
       compared.push(column('first') + column('last'));
     }
+    await draw();
     await click('采纳');
     const beforeConfirm = sent.length;
     await click('覆盖草稿');
@@ -497,13 +514,21 @@ const active = () => {
       };
       return { success: false, code: 40009, message: 'c', data: {} };
     };
+    await draw();
     await click('采纳');
     await click('采纳');
     await wait(500);
+    const loadedAgain = {
+      text: page.text(),
+      preview: !buttons('渲染预览')[0].disabled,
+      approve: !buttons('采纳')[0].disabled,
+      said: notDrawn(),
+    };
+    await draw();
     out.changed = {
       sent,
-      text: page.text(),
-      checkedAgain: !buttons('采纳')[0].disabled,
+      ...loadedAgain,
+      drawnAgain: !buttons('采纳')[0].disabled,
       ...page.state,
     };
     answer = () => ({ success: true, data: {} });
@@ -536,6 +561,7 @@ const active = () => {
       base_content: null,
       parent: { id: 'f1', name: '目录甲', nav_id: 'nav2', deleted: false },
     });
+    await draw();
     await click('采纳');
     await wait(400);
     // the default label: no locale is set up here
@@ -605,10 +631,13 @@ const active = () => {
       page = await show(detail);
       seen.disconnect();
       const button = buttons('采纳')[0];
+      const early = !button.disabled;
+      await draw();
       button.click();
       await wait(100);
       (out.checks as Record<string, unknown>)[name] = {
         waited: waiting.length > 0 && !waiting.includes(false),
+        early,
         approve: !button.disabled,
         preview: !buttons('渲染预览')[0].disabled,
         dialogs: document.querySelectorAll('.MuiDialog-root').length,
@@ -645,6 +674,97 @@ const active = () => {
       normally();
       await page.done();
     }
+
+    // how long the preview takes decides: whether it is slow, does not work
+    // or was in the background, where the browser draws nothing
+    const outcome = () => ({
+      approve: !buttons('采纳')[0].disabled,
+      reject: !buttons('拒绝')[0].disabled,
+      said: notDrawn(),
+    });
+    const between = async (change: () => void) => {
+      buttons('渲染预览').at(-1)!.click();
+      await wait(100);
+      change();
+    };
+    const drawn: Record<string, unknown> = {};
+    out.drawn = drawn;
+    const jump = (ms: number) => {
+      const now = performance.now;
+      performance.now = () => now.call(performance) + ms;
+    };
+    page = await show({});
+    await between(() => jump(5100));
+    drawn.meanwhile = outcome();
+    await draw();
+    drawn.slow = outcome();
+    // the second time it would be faster, for a reader it is the first
+    await click('原文对照');
+    await draw();
+    drawn['slow, again'] = outcome();
+    normally();
+    await click('拒绝');
+    await click('拒绝');
+    drawn['slow, rejected'] = sent;
+    await page.done();
+
+    page = await show({});
+    await between(() => jump(4000));
+    await draw();
+    drawn['not as slow'] = outcome();
+    normally();
+    await page.done();
+
+    page = await show({});
+    await between(() => void 0);
+    await click('原文对照');
+    drawn['left before the end'] = outcome();
+    await page.done();
+
+    const { MutationObserver: Observer } = window;
+    page = await show({});
+    window.MutationObserver = class {
+      constructor() {
+        throw new Error('broken');
+      }
+    } as unknown as typeof MutationObserver;
+    await draw();
+    window.MutationObserver = Observer;
+    drawn.failed = { ...outcome(), text: page.text().includes('NEW_END') };
+    await page.done();
+
+    let isAway = false;
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      get: () => isAway,
+    });
+    const hide = (value: boolean) => {
+      isAway = value;
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    page = await show({});
+    await between(() => {
+      hide(true);
+      jump(60_000);
+    });
+    await wait(700);
+    drawn.hidden = outcome();
+    hide(false);
+    await wait(50);
+    await draw();
+    drawn['shown again'] = outcome();
+    // and once it is drawn it stays
+    const place = document.querySelector('.ProseMirror');
+    hide(true);
+    hide(false);
+    await wait(50);
+    drawn['hidden later'] = {
+      ...outcome(),
+      same: !!place && place === document.querySelector('.ProseMirror'),
+    };
+    delete (document as { hidden?: unknown }).hidden;
+    normally();
+    await page.done();
 
     // what cannot be approved (any more) is checked before a preview as well
     const others: Record<string, Partial<ContributeDetail>> = {
@@ -730,8 +850,10 @@ const active = () => {
         base_content: content,
       });
       const inSource = loads.splice(0);
-      await click('渲染预览');
-      await wait(800);
+      await draw();
+      // at once: approving waits until the flowchart is there
+      const charts = document.querySelectorAll('.flow svg g').length;
+      await wait(300);
       const text = page.text();
       const folded = [...document.querySelectorAll('.ProseMirror p')].find(
         el => el.textContent === 'FOLDED',
@@ -744,13 +866,15 @@ const active = () => {
         flow: text.includes(flow) && text.includes('流程图源代码'),
         frames: text.split('内嵌页面（预览时不加载）').length - 1,
         framed: text.includes('https://frame.example/x'),
+        chart: charts > 0,
         drawn: document.querySelectorAll(
-          '.ProseMirror svg, .ProseMirror img[src], .ProseMirror iframe, svg[id^="mermaid"]',
+          '.ProseMirror img[src], .ProseMirror iframe',
         ).length,
         unfolded: !!folded && folded.getBoundingClientRect().height > 10,
         // as on the page of a reader
         breaks: !!folded && getComputedStyle(folded).wordBreak,
-        loads: [...inSource, ...loads.splice(0)],
+        inSource,
+        loads: [...new Set(loads.splice(0))],
       };
       // looking at the preview does not take the approval away
       (out.preview as Record<string, Record<string, unknown>>)[type].approve =

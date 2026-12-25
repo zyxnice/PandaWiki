@@ -17,6 +17,7 @@ import {
   submitterName,
   type ContributeSide,
 } from '@/utils/contribute';
+import type { DrawResult } from '@/utils/drawTime';
 import { visible } from '@/utils/contributeSource';
 import { isMarkdown } from '@/utils/versionDiff';
 import { message, Modal } from '@ctzhian/ui';
@@ -47,7 +48,8 @@ const sourceTitle = (title: string, contentType?: string) =>
  * 一条贡献的查看和审核。默认显示“原文对照”：旧内容和提交内容的源代码，只作为
  * 文本显示。只有在这里显示过、并且查过没有新增图片和流程图等（ContributeCheck）的
  * 内容才能采纳：采纳时带上它的版本，后端核对。
- * “渲染预览”只供参考，也要查过以后才能看：它会加载正文里的图片。
+ * “渲染预览”也要查过以后才能看：它会加载正文里的图片。采纳前必须看过一次，并且在 5 秒内
+ * 全部画完：数量和字数的上限漏掉的写法，在这里拦住。页面因此卡死时，重新打开还能直接拒绝。
  */
 const ContributePreviewModal = ({
   open,
@@ -68,6 +70,11 @@ const ContributePreviewModal = ({
     detail: ContributeDetail;
     links: string[];
   } | null>(null);
+  // 渲染预览画完没有
+  const [drawn, setDrawn] = useState<{
+    detail: ContributeDetail;
+    result: DrawResult;
+  } | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [docModalOpen, setDocModalOpen] = useState(false);
@@ -84,6 +91,7 @@ const ContributePreviewModal = ({
     setPreview(false);
     setShown({ version: '', hidden: false });
     setChecked(null);
+    setDrawn(null);
     try {
       const res = await getContributeDetail({ kb_id, id });
       setDetail(res);
@@ -142,6 +150,29 @@ const ContributePreviewModal = ({
     [detail],
   );
   const passed = checked?.detail === detail ? checked : null;
+  const onDrawn = useCallback(
+    (result: DrawResult) =>
+      detail &&
+      setDrawn(last =>
+        // 太慢的，再看一次也不改：第二次用上了前一次的结果，读者是第一次打开
+        last?.detail === detail && last.result === 'slow'
+          ? last
+          : { detail, result },
+      ),
+    [detail],
+  );
+  const result = drawn?.detail === detail ? drawn?.result : undefined;
+  /** 查过没有问题以后，还差什么才能采纳 */
+  const notDrawn =
+    result === 'slow'
+      ? '这篇内容打开太慢，不能采纳，请拒绝，并请提交人拆分或简化'
+      : result === 'failed'
+        ? '渲染预览出错或没有画完，不能采纳'
+        : result === 'done'
+          ? ''
+          : preview
+            ? '正在渲染预览，全部画完才能采纳'
+            : '采纳前请先看一次渲染预览';
 
   const approveChange = () =>
     audit(
@@ -214,6 +245,17 @@ const ContributePreviewModal = ({
                     原文对照里还有没显示的内容，采纳前请点开查看
                   </Box>
                 )}
+                {notDrawn && passed && canApprove(detail) && (
+                  <Box
+                    className='not-drawn'
+                    sx={{
+                      fontSize: 13,
+                      color: result ? 'error.main' : 'warning.main',
+                    }}
+                  >
+                    {notDrawn}
+                  </Box>
+                )}
                 <Button
                   size='small'
                   variant='outlined'
@@ -225,7 +267,12 @@ const ContributePreviewModal = ({
                 <Button
                   size='small'
                   variant='contained'
-                  disabled={!canApprove(detail) || !shownVersion || !passed}
+                  disabled={
+                    !canApprove(detail) ||
+                    !shownVersion ||
+                    !passed ||
+                    !!notDrawn
+                  }
                   onClick={() =>
                     detail.type === 'add'
                       ? setDocModalOpen(true)
@@ -347,6 +394,7 @@ const ContributePreviewModal = ({
                   <ContributePreview
                     content={detail.content}
                     markdown={isMarkdown(detail.meta.content_type)}
+                    onDrawn={onDrawn}
                   />
                 </Box>
               ) : (

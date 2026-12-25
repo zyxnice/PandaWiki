@@ -29,6 +29,8 @@ interface SourceFallbackProps {
    * when they save on the way out even if nobody edited (a restored backup)
    */
   shownAfter?: number;
+  /** the children failed, the text is shown instead */
+  onFailed?: () => void;
   /** around the notice and the text */
   sx?: SxProps<Theme>;
   children: ReactNode;
@@ -70,6 +72,7 @@ class SourceFallback extends Component<
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error('content could not be displayed', error, info.componentStack);
+    this.props.onFailed?.();
   }
 
   render() {

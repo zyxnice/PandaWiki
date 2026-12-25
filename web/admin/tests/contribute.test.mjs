@@ -50,6 +50,51 @@ const detail = over => ({
   ...over,
 });
 
+test('drawing: the time it takes, without waiting for the network', async () => {
+  const { DrawMeter, DRAW_LIMIT } = await vite.ssrLoadModule(
+    '/src/utils/drawTime.ts',
+  );
+  assert.equal(DRAW_LIMIT, 5000);
+  /** frames: [ms since the one before, changed, waiting for a flowchart] */
+  const run = frames => {
+    const meter = new DrawMeter(1000);
+    let now = 1000;
+    for (const [ms, changed = false, waiting = false] of frames) {
+      const result = meter.frame((now += ms), changed, waiting);
+      if (result) return { result, used: meter.used, at: now - 1000 };
+    }
+    return { used: meter.used };
+  };
+  const quiet = (n, waiting) => Array(n).fill([16, false, waiting]);
+
+  // done after half a second without anything new
+  assert.deepEqual(run([[300, true], ...quiet(40)]), {
+    result: 'done',
+    used: 300,
+    at: 300 + 32 * 16,
+  });
+  // formulas come 0.1 s later and count, with the time before them
+  const formulas = [[300, true], ...quiet(6), [200, true], ...quiet(40)];
+  assert.equal(run(formulas).used, 300 + 96 + 200);
+  // pictures that arrive later: only what the page does with them
+  const pictures = Array(20).fill([[60, true], ...quiet(20)]);
+  assert.deepEqual(run([[300, true], ...quiet(20), ...pictures.flat()]), {
+    used: 300 + 20 * 60,
+  });
+  // one long frame, or many short ones
+  assert.equal(run([[5001]]).result, 'slow');
+  assert.equal(run([[5000], ...quiet(40)]).result, 'done');
+  assert.equal(run(Array(400).fill([16, true])).result, 'slow');
+  assert.equal(run(Array(200).fill([51])).result, 'slow');
+  // a flowchart that is not there yet: not done, and at some time given up
+  assert.equal(run([[300, true], ...quiet(1000, true)]).result, undefined);
+  assert.equal(
+    run([[300, true], ...quiet(1000, true), [20, true], ...quiet(40)]).result,
+    'done',
+  );
+  assert.equal(run([[300, true], ...quiet(3000, true)]).result, 'failed');
+});
+
 test('submitter: a name, or why there is none', () => {
   const name = (submitter, auth_name) =>
     c.submitterName({ submitter, auth_name });
@@ -330,7 +375,9 @@ test(
     for (const it of out.listed)
       assert.match(it ?? '', /https:\/\/listed\.example\/x/);
 
+    const FIRST = '采纳前请先看一次渲染预览';
     const target = { kb_id: 'kb1', id: 'c1' };
+    assert.deepEqual(out.first, { approve: false, said: FIRST });
     assert.deepEqual(out.approve, {
       sent: [
         {
@@ -364,7 +411,11 @@ test(
     assert.equal(out.changed.sent.length, 1);
     assert.equal(out.changed.closed, 0);
     assert.match(out.changed.text, /和提交时依据的发布版本不同/);
-    assert.equal(out.changed.checkedAgain, true);
+    // loaded again: the preview has to be looked at again as well
+    assert.equal(out.changed.preview, true);
+    assert.equal(out.changed.approve, false);
+    assert.equal(out.changed.said, FIRST);
+    assert.equal(out.changed.drawnAgain, true);
 
     assert.match(out.deleted.text, /原文已被删除/);
     assert.equal(out.deleted.approveDisabled, true);
@@ -399,6 +450,7 @@ test(
         'picture in a new document': /1 处是新增的，不能采纳/,
       }[name];
       assert.equal(seen.waited, true, `${name}: not before the check`);
+      assert.equal(seen.early, false, `${name}: not before the preview`);
       assert.equal(seen.approve, !added, name);
       // a preview would load the picture
       assert.equal(seen.preview, !added, name);
@@ -425,8 +477,31 @@ test(
     assert.deepEqual({ ...again, said: '' }, { ...stopped, said: '' });
     assert.deepEqual(
       { ...done },
-      { approve: true, preview: true, reject: true, goOn: 0 },
+      { approve: false, preview: true, reject: true, goOn: 0 },
     );
+
+    const no = { approve: false, reject: true };
+    const drawing = { ...no, said: '正在渲染预览，全部画完才能采纳' };
+    const slow = {
+      ...no,
+      said: '这篇内容打开太慢，不能采纳，请拒绝，并请提交人拆分或简化',
+    };
+    assert.deepEqual(out.drawn, {
+      meanwhile: drawing,
+      slow,
+      'slow, again': slow,
+      'slow, rejected': [{ ...target, status: 'rejected', audit_reason: '' }],
+      'not as slow': { approve: true, reject: true },
+      'left before the end': { ...no, said: FIRST },
+      failed: {
+        ...no,
+        said: '渲染预览出错或没有画完，不能采纳',
+        text: true,
+      },
+      hidden: drawing,
+      'shown again': { approve: true, reject: true },
+      'hidden later': { approve: true, reject: true, same: true },
+    });
 
     assert.deepEqual(out.others.rejected, { preview: true });
     for (const name of ['rejected picture', 'picture, original deleted']) {
@@ -450,12 +525,15 @@ test(
         {
           links: true,
           flow: true,
+          chart: true,
           frames: type === 'md' ? 2 : 1,
           framed: true,
           drawn: 0,
           unfolded: true,
           breaks: 'break-all',
-          loads: [],
+          inSource: [],
+          // of the flowchart, which the original has as well
+          loads: ['https://chart.example/x.png'],
           approve: true,
         },
         type,

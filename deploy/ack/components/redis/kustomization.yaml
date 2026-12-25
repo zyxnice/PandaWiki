@@ -1,6 +1,6 @@
 # Optional in-cluster Redis (README 13). Off by default: the base uses an
 # external Redis (REDIS_ADDR in configmap.yaml). Enable by listing
-# components/redis under `components:` in ../../kustomization.yaml.
+# this directory under `components:` in your overlay (README 13).
 #
 # Cache only: no disk (emptyDir, no RDB/AOF), ClusterIP only, password from
 # the Secret's REDIS_PASSWORD, ~256Mi. A restart logs every wiki visitor out

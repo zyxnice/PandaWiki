@@ -1,4 +1,7 @@
 # ALB Ingress (ACK ALB Ingress Controller).
+# - The hosts are EXAMPLES (wiki.example.com, wiki-admin.example.com): override
+#   host and tls of both Ingresses in your overlay (README 5). Left as they
+#   are, requests for your own domains match no rule.
 # - ingressClassName: use the IngressClass bound to the EXISTING ALB instance
 #   (its AlbConfig). "alb" below is a placeholder.
 # - TLS: hosts listed under spec.tls make the controller auto-discover the
@@ -19,11 +22,11 @@ spec:
   ingressClassName: alb # CHANGE_ME: IngressClass of the existing ALB
   tls:
     - hosts:
-        - wiki.meiquc.cn
+        - wiki.example.com # EXAMPLE
         # - wiki2.example.com # one entry per extra knowledge base host
   rules:
     # Public wiki -> Caddy sidecar (routes /share, /static-file, app, ...)
-    - host: wiki.meiquc.cn
+    - host: wiki.example.com # EXAMPLE
       http:
         paths:
           - path: /
@@ -69,9 +72,9 @@ spec:
   ingressClassName: alb # CHANGE_ME
   tls:
     - hosts:
-        - wiki-admin.meiquc.cn # CHANGE_ME: confirm admin host
+        - wiki-admin.example.com # EXAMPLE
   rules:
-    - host: wiki-admin.meiquc.cn
+    - host: wiki-admin.example.com # EXAMPLE
       http:
         paths:
           - path: /

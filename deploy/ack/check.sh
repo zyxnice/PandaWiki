@@ -16,19 +16,15 @@ proxies() {
     | sed 's/ #.*//' | tr -d "\"' \n"
 }
 
-# README, comments and this script show example values, never those of the
-# environment the manifests are filled in for
-awk '/^ *- host:/{print $3}' "$here/ingress.yaml" | sed -E 's/^[^.]+\.(.+\..+)$/\1/' > "$work/own"
-{ proxies "$here/configmap.yaml" | tr ',' '\n'; echo
-  grep -oE 'cidr: *[0-9.]+' "$here/networkpolicy.yaml" | sed 's/cidr: *//'
-} | awk -F. 'NF > 1 {print; print $1"."$2".*"}' >> "$work/own"
-grep -vE '(^|\.)example\.(com|org|net)$|^(192\.0\.2|198\.51\.100|203\.0\.113)\.|^(192\.0|198\.51|203\.0)\.\*$|^0\.0\.' "$work/own" | sort -u > "$work/own.real" || true
-{ cat "$here/README.md" "$here/check.sh"
-  find "$here" -name '*.yaml' -exec grep -hoE '(^|[[:space:]])#.*' {} +
-} > "$work/prose"
-if [ -s "$work/own.real" ] && grep -nF -f "$work/own.real" "$work/prose" >&2; then
-  fail docs "README.md or a comment names a real host or address, use an example value"
-fi
+# hosts, console and callback address, trusted proxies and ipBlocks of the
+# rendered manifests $1
+values() {
+  awk '/^ *(- )?(host|cidr): / || /^  WECOM_(ADMIN_CONSOLE|CALLBACK_BASE)_URL: / {print $NF}
+    /^ *(- )?hosts:$/ {h=1; next}
+    h && /^ *- [^ ]+$/ {print $2; next}
+    {h=0}' "$1"
+  proxies "$1" | tr ',' '\n'; echo
+}
 
 for variant in base redis; do
   dir="$work/$variant"
@@ -39,6 +35,12 @@ for variant in base redis; do
   fi
   out="$work/$variant.yaml"
   kustomize build "$dir" > "$out"
+  # example values only (example.com, RFC 5737): an environment's own belong in
+  # its overlay (README 5). What was found is not printed, the logs are public.
+  values "$out" | tr -d "\"'" | awk NF > "$work/values"
+  if grep -qvE '(^|[./])example\.(com|org|net)(:[0-9]+)?/?$|^(192\.0\.2|198\.51\.100|203\.0\.113)\.[0-9]+(/(2[4-9]|3[0-2]))?$' "$work/values"; then
+    fail "$variant" "a host, address, trusted proxy or ipBlock is not an example value: put your own in an overlay"
+  fi
   kubeconform -strict -summary -ignore-missing-schemas "$out"
 
   # only Caddy and the admin nginx are NodePort
@@ -55,7 +57,7 @@ for variant in base redis; do
   tp=$(proxies "$out")
   [ -n "$tp" ] || fail "$variant" "TRUSTED_PROXY_CIDRS empty"
   # single addresses only: a range would trust pods or nodes as well
-  case "${tp//\/32/}" in */*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses: $tp";; esac
+  case "${tp//\/32/}" in */*|*CHANGE_ME*) fail "$variant" "TRUSTED_PROXY_CIDRS must list only the ALB addresses";; esac
   # requests come back from the front end through the panda-wiki-api Service;
   # only the api process that configured this Caddy accepts its proxy mark, so
   # there must never be two of them (README 6)

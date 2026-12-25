@@ -2,11 +2,11 @@
 
 目标：把 PandaWiki 部署到 ACK，对外域名 `wiki.example.com`。用户上传的文件存阿里云 OSS（私有桶），业务数据、文档分片和向量都存公司现有的 MySQL（只用自己的库），缓存复用公司现有的 Redis。检索用本仓库内置的检索组件（第 14 节），不再部署闭源的 raglite、Qdrant 和集群内 PostgreSQL。**整套清单没有 PVC，不需要云盘**。集群内 Redis（第 13 节）是可选的 kustomize component，默认不启用。
 
-本目录是 Kustomize 清单，直接用 `kubectl apply -k deploy/ack` 部署。所有 `CHANGE_ME` 都要替换。
+本目录是 Kustomize 清单，在自己的 overlay 里引用它、填上自己的值再部署（第 5 节）。所有 `CHANGE_ME` 和示例值都要覆盖。
 
-> 本文里的 `*.example.com`、`192.0.2.*`、`198.51.100.*` 都是示例，照着做时换成自己的域名和地址。清单里有几处不是 `CHANGE_ME`、而是维护者自己环境的值，部署前同样要改成自己的：`ingress.yaml` 的两个域名（`host` 和 `tls.hosts`）、`configmap.yaml` 的 `TRUSTED_PROXY_CIDRS` 和 `WECOM_ADMIN_CONSOLE_URL`、`networkpolicy.yaml` 的 ALB 网段（两个 `ipBlock`）。
+> 本文里的 `*.example.com`、`192.0.2.*`、`198.51.100.*` 都是示例，照着做时换成自己的域名和地址。清单里除了 `CHANGE_ME`，还有几处示例值（标着 `EXAMPLE`），不能直接用，部署前要在自己的 overlay 里覆盖：`ingress.yaml` 的两个域名（`host` 和 `tls.hosts`）、`configmap.yaml` 的 `TRUSTED_PROXY_CIDRS`、`networkpolicy.yaml` 的 ALB 网段（两个 `ipBlock`）；`WECOM_ADMIN_CONSOLE_URL` 默认留空，也要填。漏了不会放宽访问：可信代理里没有真实的机器，访客地址全部显示成 ALB 的地址；网络策略不放行 ALB；自己的域名匹配不到 Ingress；后台没有企业微信登录。
 
-> 不要把真实密钥提交进仓库。`secret.yaml` 已加入 `.gitignore`。
+> 不要把真实密钥提交进仓库：overlay 和里面的 `secret.yaml` 都放在仓库外面（第 5 节）。
 
 ## 1. 组件与版本
 
@@ -141,19 +141,23 @@ PandaWiki 的缓存默认复用公司现有的 Redis，集群里不再部署 Red
 ## 5. 部署步骤
 
 ```bash
-# 1) 填配置
-cp deploy/ack/secret.example.yaml deploy/ack/secret.yaml   # 填真实值，不要提交
-vi deploy/ack/configmap.yaml          # OSS endpoint/region/bucket、REDIS_*、【必填】TRUSTED_PROXY_CIDRS；DB_*、RAG_* 一般不用改
-vi deploy/ack/kustomization.yaml      # 镜像 digest，ACR 地址；要用集群内 Redis 时打开 components
-vi deploy/ack/ingress.yaml            # IngressClass、admin 域名（来源 IP 白名单可选，见第 6 节）
-vi deploy/ack/networkpolicy.yaml      # 【必做】CHANGE_ME_VPC_CIDR 换成 ALB 所在网段
+# 都在仓库根目录执行。overlay 放在仓库外面，和仓库目录并排，不要提交到公开仓库
+# 1) 填配置：不要改本目录
+mkdir -p ../my-overlay                                      # 按下面的例子写 ../my-overlay/kustomization.yaml
+cp deploy/ack/secret.example.yaml ../my-overlay/secret.yaml # 填真实值
 
-# 2) 部署
+# 2) 查漏：列出没填的项，只显示行号和键名（- 是渲染结果），全部填好时没有输出
+kubectl kustomize ../my-overlay | awk '
+  !/^ *#/ && /CHANGE_ME|<[^>]+>|example\.com|192\.0\.2\.|198\.51\.100\./ {
+    print FILENAME ":" FNR ": " (match($0, /^ *(- )?[A-Za-z0-9_.-]+:( |$)/) ? substr($0, 1, RLENGTH) : "（列表里的一项）")
+  }' - ../my-overlay/secret.yaml
+
+# 3) 部署
 kubectl apply -f deploy/ack/namespace.yaml
-kubectl apply -f deploy/ack/secret.yaml
-kubectl apply -k deploy/ack
+kubectl apply -f ../my-overlay/secret.yaml
+kubectl apply -k ../my-overlay
 
-# 3) 观察
+# 4) 观察
 kubectl -n panda-wiki get pods -w
 kubectl -n panda-wiki logs deploy/panda-wiki-api -c api
 kubectl -n panda-wiki logs deploy/panda-wiki-api -c caddy
@@ -161,12 +165,61 @@ kubectl -n panda-wiki logs deploy/panda-wiki-api -c nginx   # admin console (sam
 kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 ```
 
+**查漏查不出来的，要人工核对**：`ingressClassName`（默认 `alb`）、OSS 地域（`S3_ENDPOINT`、`S3_REGION`，默认杭州）、`WECOM_ADMIN_CONSOLE_URL`（默认留空）。它们的默认值看不出有没有填。
+
+overlay 的例子（`../my-overlay/kustomization.yaml`；仓库目录不叫 `PandaWiki` 时，`resources` 的路径跟着改；尖括号里换成自己的值）：
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: panda-wiki
+resources:
+  - ../PandaWiki/deploy/ack
+# images: 换镜像仓库或版本时加上，name 写本目录 kustomization.yaml 里的 newName
+patches:
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: panda-wiki-config
+      data:
+        TRUSTED_PROXY_CIDRS: "<ALB 地址 1>,<ALB 地址 2>" # 必填，只填 ALB 的内网地址
+        S3_ENDPOINT: "s3.oss-<地域>-internal.aliyuncs.com"
+        S3_REGION: "<地域>"
+        S3_BUCKET: "<桶名>"
+        REDIS_ADDR: "<Redis 内网地址>:6379"
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: panda-wiki-wecom
+      data:
+        WECOM_ADMIN_CONSOLE_URL: "https://<后台域名>"
+  # Ingress 和 NetworkPolicy 的列表要用 JSON patch 按位置替换
+  - target: {kind: Ingress, name: panda-wiki}
+    patch: |-
+      - {op: replace, path: /spec/ingressClassName, value: "<IngressClass>"}
+      - {op: replace, path: /spec/tls/0/hosts/0, value: "<前台域名>"}
+      - {op: replace, path: /spec/rules/0/host, value: "<前台域名>"}
+  - target: {kind: Ingress, name: panda-wiki-admin}
+    patch: |-
+      - {op: replace, path: /spec/ingressClassName, value: "<IngressClass>"}
+      - {op: replace, path: /spec/tls/0/hosts/0, value: "<后台域名>"}
+      - {op: replace, path: /spec/rules/0/host, value: "<后台域名>"}
+  - target: {kind: NetworkPolicy, name: allow-api}
+    patch: |-
+      - {op: replace, path: /spec/ingress/0/from/0/ipBlock/cidr, value: "<ALB 网段 1>"}
+      - {op: replace, path: /spec/ingress/0/from/1/ipBlock/cidr, value: "<ALB 网段 2>"}
+```
+
+**后面各节说在 `configmap.yaml`、`ingress.yaml`、`kustomization.yaml` 等文件里改、加或打开的，都写在自己的 overlay 里**（给列表加一项用 JSON patch 的 `op: add`，路径以 `/-` 结尾）。不要直接部署 `deploy/ack` 本目录：它会用示例值覆盖线上的配置，网站会打不开。
+
 **必做的安全步骤**（不做的话部署会失败，或者后台有被撞库、客户端地址被伪造的风险）：
 
 1. **后台管理员强密码**：后台（admin）**对公网开放**，默认不限制来源 IP（第 6 节）。Secret 里的 `ADMIN_PASSWORD` 必须是长随机密码（`openssl rand -base64 24`），不要用任何能猜到的密码；之后在后台新建的管理员账号同样要用强密码。
 2. **NetworkPolicy**：`networkpolicy.yaml` 对整个 namespace 默认拒绝入站，只放行组件间必要的流量（ALB 只能访问 Caddy(80) 和 admin nginx(8080)，minio 只对 crawler 开放，nats 只对 api/consumer/crawler 开放，可选的 redis 只对 api/consumer 开放，app 只能出站访问 api 和 DNS）。**但公司 ACK 用的是 Flannel，Flannel 不执行 NetworkPolicy，这些对象在当前集群上不生效**，只在换成 Terway（开启 NetworkPolicy）或 Calico 后才起作用。所以不能依赖它做隔离：前台 Sentry 改用 app Pod 的 `hostAliases` 拦截（第 9 节第 3 条）。ALB 的来源网段要改成自己的 ALB 所在的 vSwitch（例如 `192.0.2.0/24`、`198.51.100.0/24`）。
 3. **NodePort 不能对公网放行**：`panda-wiki-caddy` 和 `panda-wiki-nginx` 是 NodePort，节点上的端口（30000–32767）任何能连到节点的人都能直接访问、绕过 ALB。在 ACK 节点的**安全组**里，NodePort 端口范围只允许 **ALB 所在 vSwitch 网段**访问，不要放行 `0.0.0.0/0`，也不要放行办公网或其他 VPC 网段。否则外部可以不经过 ALB 直接打到后台（绕过 ALB 的 TLS 和访问控制）。它伪造的 `X-Forwarded-For` 不起作用（只有 ALB 的地址是可信代理），但这个口子仍然要关。
-4. **`TRUSTED_PROXY_CIDRS`**（configmap）：**只填 ALB 的内网地址**，例如 `192.0.2.11,192.0.2.12,198.51.100.11,198.51.100.12`（在 ALB 控制台看自己的，configmap 里现有的值要改掉）。Caddy 和 admin nginx 都和 api 在同一个 Pod，经回环地址转发，回环始终可信，所以**不需要、也不要**填 Pod 网段或节点所在的 vSwitch：填了之后集群里任何 Pod、任何节点都能伪造客户端地址。前台程序（`panda-wiki-app`）转来的请求也不靠地址信任，靠 Caddy 加的标记（`PROXY_MARK_ENABLED`，configmap 里已经开启，第 6 节）。为什么这样取值见第 6 节「真实地址不能伪造」。
+4. **`TRUSTED_PROXY_CIDRS`**（configmap）：**只填 ALB 的内网地址**，例如 `192.0.2.11,192.0.2.12,198.51.100.11,198.51.100.12`（在 ALB 控制台看自己的，configmap 里的是示例值，在 overlay 里覆盖）。Caddy 和 admin nginx 都和 api 在同一个 Pod，经回环地址转发，回环始终可信，所以**不需要、也不要**填 Pod 网段或节点所在的 vSwitch：填了之后集群里任何 Pod、任何节点都能伪造客户端地址。前台程序（`panda-wiki-app`）转来的请求也不靠地址信任，靠 Caddy 加的标记（`PROXY_MARK_ENABLED`，configmap 里已经开启，第 6 节）。为什么这样取值见第 6 节「真实地址不能伪造」。
    - `DB_DRIVER=mysql`（也就是本部署）下留空时 **api 拒绝启动**；格式写错同样启动失败。
    - **ALB 的地址会变**（扩容、重建）。在 ALB 控制台看到地址变了，要同时改这里和每个知识库「访问设置」里的可信代理，然后重启 api。漏改时 api 每 10 分钟最多打一条告警 `request came through a proxy but its client address is private`，这时所有用户会共用 ALB 的地址计数（登录不会被锁，见第 6 节；前台问答限流会被大家共享）。告警里的 `proxy_mark` 帮助判断原因：
      - `valid`：`x_forwarded_for` 里有访客地址时，是这里的 ALB 地址没填全，把里面那个没列出的内网地址加上；只有一个 ALB 地址时，是知识库的可信代理没填（或没填全）；
@@ -222,11 +275,11 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
      - 只有 api 推送 Caddy 配置，consumer 和 migrate 不推送。api 必须是单副本（第 9 节第 2 条）：前台程序经 Service 转回来的请求要落到推送配置的那个 api，标记才对得上。
      - **升级**：
        1. 在 `kustomization.yaml` 里把 api 和 consumer 换成包含这个功能的构建（合并进 main 之后 CI 推送的 digest；`sha-c1f08d6` 还没有这个功能，它不认识 `PROXY_MARK_ENABLED`，带着这个配置运行也没有影响）。前台镜像不用换。
-       2. 确认 configmap 里有 `PROXY_MARK_ENABLED: "true"`（本目录已经写好；自己另外维护 configmap 的要手工加），`app.yaml` 里的 `hostAliases` 还在，然后 `kubectl apply -k deploy/ack`。
+       2. 确认 configmap 里有 `PROXY_MARK_ENABLED: "true"`（本目录已经写好；自己另外维护 configmap 的要手工加），`app.yaml` 里的 `hostAliases` 还在，然后 `kubectl apply -k ../my-overlay`。
        3. 按第 7 节第 17 条检查。
-       - 漏加开关时表现和升级前一样，告警里是 `proxy_mark=off`。只改 configmap 不会重启 Pod：补上之后要 `kubectl apply -k deploy/ack`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。以前已经记下的地址不会改。
-     - **回退**到没有这个功能的版本：把 api 和 consumer 换回旧镜像再 `kubectl apply -k deploy/ack`，对这个功能不用做任何清理，前台镜像不用换（换旧镜像前要做的其他事见第 11 节）。旧程序启动时推送自己的配置，不带标记和日志过滤，收到同名头也不理会，也不认识 `PROXY_MARK_ENABLED`（可以留在 configmap 里）。之后再升级，直接换回新镜像即可。
-     - **只关掉这个功能**：把 configmap 里的开关改成 `"false"`，`kubectl apply -k deploy/ack`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。只用于临时处理，不要提交进仓库：`check.sh` 要求它是 `"true"`。
+       - 漏加开关时表现和升级前一样，告警里是 `proxy_mark=off`。只改 configmap 不会重启 Pod：补上之后要 `kubectl apply -k ../my-overlay`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。以前已经记下的地址不会改。
+     - **回退**到没有这个功能的版本：把 api 和 consumer 换回旧镜像再 `kubectl apply -k ../my-overlay`，对这个功能不用做任何清理，前台镜像不用换（换旧镜像前要做的其他事见第 11 节）。旧程序启动时推送自己的配置，不带标记和日志过滤，收到同名头也不理会，也不认识 `PROXY_MARK_ENABLED`（可以留在 configmap 里）。之后再升级，直接换回新镜像即可。
+     - **只关掉这个功能**：把 configmap 里的开关改成 `"false"`，`kubectl apply -k ../my-overlay`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。只用于临时处理，处理完改回 `"true"`。
      - 回退或关掉之后，表现回到原来的样子：经过前台程序的请求都记成 F，统计里地区是「保留地址」，前台限流由所有访客共用，告警重新出现。
      - docker-compose 等其他部署默认不开，升级后表现和原来一样：官方前台镜像在那里能连上 `sentry.baizhi.cloud`，开了会把标记发出去。要打开，先把前台换成自建镜像，或者给官方前台容器加 `extra_hosts: ["sentry.baizhi.cloud:127.0.0.1"]`，再给 api 设 `PROXY_MARK_ENABLED=true`。打开后，经过前台程序的请求得到 Caddy 看到的客户端地址；直接转给 api 的请求不受影响，外层还有代理时仍然要填 `TRUSTED_PROXY_CIDRS`。api 和 consumer 要一起升级，旧的 consumer 启动时如果连得上 Caddy，会推送不带标记的配置。
 
@@ -298,7 +351,7 @@ kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 | `RAG_SEARCH_CONCURRENCY` | `4` | 同默认 | 每个 api 进程同时进行的检索数，超出的最多等 3 秒，然后返回「检索请求过多，请稍后再试」 |
 | `RAG_MAX_INDEX_CHUNKS` | `500000` | 同默认 | api 内存索引的分片上限（1024 维约 2 KB/片），到 70% 时日志告警，超过时该知识库拒绝加载并报错，不会撑爆内存反复重启；调大时同时调大 api 内存上限 |
 | `RAG_RECONCILE_INTERVAL_MINUTES` | `30` | 同默认 | consumer 按知识库数据对账检索表的间隔（残留分片清理不跟这个间隔，固定是启动时一次、之后每天一次） |
-| `TRUSTED_PROXY_CIDRS` | 空（只信任回环） | ALB 的 4 个地址，见第 5 节必做第 4 条 | 可信代理（地址或网段），逗号分隔；写错时启动失败；`DB_DRIVER=mysql` 时留空也启动失败（只有本机代理时填 `127.0.0.1/32`） |
+| `TRUSTED_PROXY_CIDRS` | 空（只信任回环） | 示例值，要覆盖成 ALB 的地址，见第 5 节必做第 4 条 | 可信代理（地址或网段），逗号分隔；写错时启动失败；`DB_DRIVER=mysql` 时留空也启动失败（只有本机代理时填 `127.0.0.1/32`） |
 | `PROXY_MARK_ENABLED` | `false` | `true` | Caddy 给经前台程序转到 api 的请求加标记，api 据此得到真实访客地址（第 6 节「标记」）。两种前台镜像都可以；用官方镜像时，要像 `app.yaml` 那样把 `sentry.baizhi.cloud` 指到 `127.0.0.1`，否则请求头会随错误报告发到外面 |
 | `ADMIN_PASSWORD_LOGIN` | `true` | `true`（不要关：企业微信故障时靠本地管理员登录） | `false` 关闭后台账号密码登录；企业微信后台登录没配全时拒绝启动（第 6 节） |
 | `SHARE_CHAT_RATE_PER_MIN` | `120` | 同默认 | 前台问答和搜索每个客户端地址每分钟的请求数（IPv6 按 /64），`0` 关闭 |
@@ -398,7 +451,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
      - MySQL（本清单）：`000009` 建 `api_token_uses`（API Token 最近使用记录），`000011` 建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`）。升级后可以用只读账号核对：`SELECT version, applied_at FROM pw_schema_migrations WHERE version IN (9, 11) LIMIT 100;`，应该有两行。
      - `DB_DRIVER=postgres`：`000049` 建附件访问控制的 4 张表，`000050` 建 `api_token_uses`。升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 50 和 false（带文档贡献的版本是 52，见第 8 条）。
      - 从更早的镜像升级时，中间缺的迁移会一起补上，不用逐个版本升。
-   - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k deploy/ack`；app（前台）没有因为这几项功能改动，可以不换；同一批里文档解析和导出的修复、企业微信机器人回答页的免责声明也改了前台，要让前台一起生效，就把 app 换成同一个提交构建的镜像（第 9 节第 3 条）。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度（登记完就不再显示）。以前的版本发布失败过的知识库，再发布一次（第 9 节第 4 条）。
+   - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k ../my-overlay`；app（前台）没有因为这几项功能改动，可以不换；同一批里文档解析和导出的修复、企业微信机器人回答页的免责声明也改了前台，要让前台一起生效，就把 app 换成同一个提交构建的镜像（第 9 节第 3 条）。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度（登记完就不再显示）。以前的版本发布失败过的知识库，再发布一次（第 9 节第 4 条）。
    - 默认关闭时：附件照常凭链接打开，响应头不变，api 每 2 秒最多查一次各知识库的模式，不按附件查库；这次查询超过 0.1 秒没有结果，就按上次的结果放行，所以数据库卡住或连接池占满时附件也照常打开；保存、发布文档和上传文件时，在原来的事务里顺带登记附件归属；consumer 在后台分批登记历史内容，见第 6 条。
    - 已经在用的问答机器人 API（以前就启用的知识库）：密钥不变，继续可用，但开始执行每个知识库每分钟 60 次、同时 5 个等限制，出错时返回对应的状态码而不再一律是 400，答案里不再有思考内容。旧的 API Token 继续可用，但不能再用来管理成员、用户组和 Token。见 [docs/api-keys.md](../../docs/api-keys.md)。
    - 回退：先在后台关闭问答机器人 API（见第 4 节第 5 条 `000009` 的说明），并按第 4 条处理未通过的评论（回退到没有评论审核的版本时），再把 api、consumer、admin 一起换回旧镜像，`nginx-configmap.yaml` 也换回旧版本（不换也能用）。表不用删。`DB_DRIVER=postgres` 时先做第 5 条。附件访问控制按第 6 条。
@@ -407,7 +460,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - 配置：没有新增的环境变量、ConfigMap 和 Secret 项。升级后侧边栏出现「贡献」，「设置 → 反馈设置 → 文档贡献」可以按知识库打开；不打开时，前台没有入口，提交接口一律拒绝。
    - 必须先登录：知识库要先在「访问控制」里开启登录（企业微信、GitHub 或访问密码）。没有开启登录的，开关打开也不能投稿，前台不显示入口，直接打开投稿页会说明原因；以前打开过开关、后来关掉登录的也一样。接口对没有登录的请求返回 401，对没有开启登录的知识库返回 403，不写任何数据。用访问密码登录的分不出是谁，审核页显示「匿名用户」，次数按 IP 算。以前已经收到的匿名投稿照常查看、拒绝和采纳。
    - 内容上限：太长的内容会让页面卡住，不能提交，也不能采纳，提示会写明是哪一项、在第几段或表格的第几行、怎么改。整篇最多 14 万字并且不超过 240 KB（包括标签和 Markdown 符号）；一段最多 2000 字，表格的一格、代码块和流程图里的一行也是，段落里链接的文字、图片说明、公式等显示出来的都算在这一段里；单独成块的链接、附件名、公式、音频和代码块的标题等，每个最多 2000 字；Markdown 里链接和图片的地址不算在一段里，每个最多 2000 字，源代码一行最多 2 万字，代码块除外；阿拉伯文、俄文这类靠空格分词的文字，连续 100 个字母要有空格；表格最多 100 列；段落、列表项和单元格合计最多 4000 个；标题、链接、代码块和提示块合计最多 1500 个，没写完的 Markdown 链接也算；图片、公式、附件、分栏和它的每一列、单独成块的链接等合计最多 300 个；流程图和公式的源代码合计最多 1 万字；鼠标移上去有提示的文字合计最多 500 小段，中间夹着粗体等格式时，一处会算成好几小段；最多嵌套 100 层。修改已有文档时，原文本来就超过的，总数可以再多出上限的 5%；原文里太长的段落可以保留，一共只能改上限的 5%（100 字），不能换成别的，代码行和正文分开比。只管投稿，后台保存和 MCP 写入不受影响。
-   - 采纳前必须看一次「渲染预览」：没看过时「采纳」不能点，旁边会说明。预览按读者页的方式打开，并量从开始到公式、流程图、代码颜色和提示全部画完用了多久，图片、音视频的联网加载不算；超过 5 秒、出错或没有画完都不能采纳，请拒绝，并请提交人拆分或简化。原文本来就要这么久的，修改投稿也不能采纳，由维护人在后台直接改。量的时候页面切到后台，回来会重新量；投稿或草稿有变化、重新打开审核窗口，都要重新看一次。预览时页面卡死，可以关掉标签页重新打开，不看预览也能拒绝。预览和读者页的差别：内嵌页面只显示地址，链接不显示网站图标，流程图旁边多显示源代码，折叠的内容全部展开。
+   - 采纳前必须看一次「渲染预览」：没看过时「采纳」不能点，旁边会说明。预览按读者页的方式打开，并量从开始到公式、流程图、代码颜色和提示全部画完用了多久，图片、音视频的联网加载不算；超过 5 秒、出错或没有画完都不能采纳，请拒绝，并请提交人拆分或简化。原文本来就要这么久的，修改投稿也不能采纳，由维护人在后台直接改。量的时候页面切到后台，回来会重新量；投稿或草稿有变化、重新打开审核窗口，都要重新看一次。预览时页面卡死，可以关掉标签页重新打开，不看预览也能拒绝。预览和读者页的差别：内嵌页面只显示地址，链接不显示网站图标，流程图旁边多显示源代码，折叠的内容全部展开。这一步只由后台页面把关，直接调用采纳接口时服务端不检查。
    - 很长的代码只有一部分有颜色：所有显示文档的页面都一样，不同语言的规则相同。一篇文档识别语言和上色一共最多用约 1.2 秒，代码合计最多 30 万字，有颜色的小段合计最多 10 万个，超过后剩下的代码块照常显示，只是不上色，否则页面会卡住几十秒。一般的文档用不完：没有写语言、每段 1000 字的代码大约 80 段以内都有颜色，写了语言的多得多；电脑慢时会少一些。给代码写上语言最省时间。一层套一层的代码，超过 50 层的部分沿用第 50 层的颜色。没有写语言的长代码按开头 1000 字识别语言。编辑时只重新处理改过的那一块；这一块上色要 0.2 秒以上时，编辑期间沿用原来的颜色，重新打开时重新上色。另外，代码里阿拉伯文、蒙古文这类连写的长行很多时，超过的代码块不自动换行，左右滚动看；从右往左的文字和其他文字来回交替超过 1 万次的代码块，全部按从左到右显示。
    - 数据库：只新建表 `contribute_reviews`，不改旧表。MySQL 是 `000007`（见第 4 节第 5 条），升级后可以用只读账号核对：`SELECT version, applied_at FROM pw_schema_migrations WHERE version = 7 LIMIT 100;`，应该有一行，时间是这次升级。`DB_DRIVER=postgres` 是 `000052`，升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 52 和 false。
    - 升级：api、consumer、admin、app 用同一个提交构建的镜像一起换，前台的编辑页也改了。先换 api，再换 admin 和 app。
@@ -436,16 +489,16 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 ### 12.2 把配置放进集群
 
 ```bash
-# 1) Secret：只放 WECOM_SECRET。编辑 deploy/ack/secret.yaml（已 gitignore，不要提交）
+# 1) Secret：只放 WECOM_SECRET。编辑 ../my-overlay/secret.yaml（在仓库外面，不要提交）
 #    在 stringData 里加一行：  WECOM_SECRET: "<应用 Secret>"
-kubectl apply -f deploy/ack/secret.yaml
+kubectl apply -f ../my-overlay/secret.yaml
 
-# 2) 非敏感配置：deploy/ack/configmap.yaml 里的 panda-wiki-wecom
+# 2) 非敏感配置：写在 overlay 里名为 panda-wiki-wecom 的 ConfigMap 补丁里（第 5 节的例子）
 #    WECOM_CORP_ID=<企业ID>  WECOM_AGENT_ID=<AgentId>
 #    WECOM_CALLBACK_BASE_URL=https://wiki.example.com（默认留空；和上面两项、Secret 一起填）
 #    WECOM_ADMIN_USERIDS=<能登录后台的人的 userid，逗号分隔>
 #    （可选）WECOM_ALLOWED_USERIDS / WECOM_ALLOWED_DEPARTMENTS
-kubectl apply -k deploy/ack
+kubectl apply -k ../my-overlay
 kubectl -n panda-wiki rollout restart deploy/panda-wiki-api   # ConfigMap/Secret 改动要重启才生效
 
 # 3) 确认已启用（日志里有 "wecom sso enabled"，不会打印 Secret）
@@ -462,7 +515,7 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
 | `WECOM_AGENT_ID` | 自建应用 AgentId |
 | `WECOM_SECRET` | 自建应用 Secret，**只放在 Secret 里** |
 | `WECOM_CALLBACK_BASE_URL` | 默认留空。启用时填 `https://wiki.example.com`，必须和可信域名、授权回调域一致；和 `WECOM_CORP_ID`、`WECOM_AGENT_ID`、`WECOM_SECRET` 一起填 |
-| `WECOM_ADMIN_CONSOLE_URL` | 管理后台地址，例如 `https://wiki-admin.example.com`。后台登录完成后跳回这里 |
+| `WECOM_ADMIN_CONSOLE_URL` | 默认留空，后台就没有企业微信登录。填管理后台地址，例如 `https://wiki-admin.example.com`。后台登录完成后跳回这里 |
 | `WECOM_ADMIN_USERIDS` | **谁是管理员**：能用企业微信登录后台的成员 userid（通讯录成员详情里的「账号」，不区分大小写），逗号分隔。留空时后台不显示企业微信登录 |
 | `WECOM_ALLOWED_USERIDS` | 前台白名单：允许访问知识库的 userid |
 | `WECOM_ALLOWED_DEPARTMENTS` | 前台白名单：允许访问知识库的部门 ID，**包含所有子部门** |
@@ -527,11 +580,15 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
 
 ## 13. 可选：集群内 Redis（`components/redis`）
 
-默认用 4.1 节的外部 Redis。要改用集群内 Redis，在 `kustomization.yaml` 里打开：
+默认用 4.1 节的外部 Redis。要改用集群内 Redis，在 overlay 的 `kustomization.yaml` 里加上下面几行，并去掉补丁里的 `REDIS_ADDR`、`REDIS_DB`、`REDIS_USERNAME`（补丁在后面生效，会盖掉它）：
 
 ```yaml
 components:
-  - components/redis
+  - ../PandaWiki/deploy/ack/components/redis
+images: # 和本目录 kustomization.yaml 里的 panda-wiki-redis 一样
+  - name: panda-wiki-redis
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-redis
+    digest: sha256:b690d5915b09ce92aefb968503f4a6590d17afaa8d7856d4fc9549d96543adaf
 ```
 
 它会部署一个只做缓存的 Redis：`panda-wiki-redis` Deployment，emptyDir（**不挂云盘，不开 RDB/AOF**），Service 只有 ClusterIP，密码取 Secret 的 `REDIS_PASSWORD`（请用 `openssl rand -hex 24` 生成强密码），容器内存上限 256Mi（`maxmemory 200mb`，`volatile-lru` 只淘汰有过期时间的 key，不会淘汰 cookie 密钥和知识库缓存）。同时把 configmap 里的 `REDIS_ADDR` 改成 `panda-wiki-redis:6379`、`REDIS_DB` 改成 `0`、`REDIS_USERNAME` 清空；`REDIS_KEY_PREFIX` 保持 `pandawiki:`，不影响使用。

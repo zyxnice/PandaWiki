@@ -1101,7 +1101,8 @@ func (r *NodeRepository) GetRecommendNodeListByParentIDs(ctx context.Context, kb
 	return nodesMap, nil
 }
 
-// GetNodeReleaseListByKBID get node list by kb id
+// GetNodeReleaseListByKBID returns the published nodes of kbID as its latest
+// release has them; only the order and the permissions are the live ones.
 func (r *NodeRepository) GetNodeReleaseListByKBID(ctx context.Context, kbID string) ([]*domain.ShareNodeListItemResp, error) {
 	// get kb release
 	var kbRelease *domain.KBRelease
@@ -1124,7 +1125,7 @@ func (r *NodeRepository) GetNodeReleaseListByKBID(ctx context.Context, kbID stri
 		Where("kb_release_node_releases.kb_id = ?", kbID).
 		Where("kb_release_node_releases.release_id = ?", kbRelease.ID).
 		Where(r.db.JSONText("nodes.permissions", "visible")+" != ?", consts.NodeAccessPermClosed).
-		Select("node_releases.node_id as id, node_releases.name, node_releases.type, node_releases.parent_id, nodes.position, " + r.db.JSONText("node_releases.meta", "emoji") + " as emoji, node_releases.updated_at, nodes.permissions, nodes.meta, kb_release_node_releases.nav_id")
+		Select("node_releases.node_id as id, node_releases.name, node_releases.type, node_releases.parent_id, nodes.position, " + r.db.JSONText("node_releases.meta", "emoji") + " as emoji, node_releases.updated_at, nodes.permissions, node_releases.meta, kb_release_node_releases.nav_id")
 
 	if err := qs.Find(&nodes).Error; err != nil {
 		return nil, err

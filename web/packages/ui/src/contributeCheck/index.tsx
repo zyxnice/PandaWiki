@@ -457,14 +457,17 @@ export function contributeAdditions(
     const measureOriginal = (): Measure => {
       if (!before.content) return {};
       try {
-        return measureDoc(parsedIn(editor, page, before, deadline).doc);
+        return measureDoc(
+          parsedIn(editor, page, before, deadline).doc,
+          before.markdown,
+        );
       } catch (error) {
         if (/timeout/.test(String(error))) throw error;
         return {}; // 原文本来就显示不出来
       }
     };
     const opened = openedIn(editor, page, now, deadline, doc =>
-      refuseOver(measureDoc(doc), measureOriginal),
+      refuseOver(measureDoc(doc, now.markdown), measureOriginal),
     );
     // 页面显示、后台保存时都要转成 HTML，转不了就打不开、存不了。放进没有窗口的文档，不加载
     // 任何地址

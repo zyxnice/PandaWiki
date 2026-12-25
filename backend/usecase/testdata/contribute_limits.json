@@ -567,6 +567,31 @@
       "refused": "标题、链接和代码块太多"
     },
     {
+      "name": "md links not finished",
+      "markdown": true,
+      "parts": [["[a](b [a](b\n\n", 751]],
+      "refused": "标题、链接和代码块太多"
+    },
+    {
+      "name": "md links not finished, in code",
+      "markdown": true,
+      "parts": [
+        ["```\n", 1],
+        ["[a](b [a](b\n\n", 751],
+        ["```\n", 1]
+      ]
+    },
+    {
+      "name": "md links not finished, code or not",
+      "markdown": true,
+      "parts": [
+        ["文字\n<div>\n```\n\n", 1],
+        ["[a](b [a](b\n\n", 751]
+      ],
+      "refused": "标题、链接和代码块太多",
+      "only_read": true
+    },
+    {
       "name": "md addresses",
       "markdown": true,
       "parts": [["https://a.example/\n\n", 1600]],

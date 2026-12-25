@@ -204,8 +204,11 @@ function columnsOf(table: DocNode) {
 const TEXT_TYPES = new Set(['text', 'hardBreak', 'emoji', 'horizontalRule']);
 const PARTS = new Set(['heading', 'inlineLink', 'blockLink', 'codeBlock']);
 
+/** 没写完、没成为链接的 [a](b 也按链接算：Markdown 每次打开都要从它读到一段的末尾 */
+const openLinks = (text: string) => text.split('](').length - 1;
+
 /** 编辑器读出的文档有多少内容 */
-export function measureDoc(doc: DocNode): Measure {
+export function measureDoc(doc: DocNode, markdown: boolean): Measure {
   let [blocks, parts, objects, depth, tables] = [0, 0, 0, 0, 0];
   const columns: Amount = { n: 0 };
   const paragraphs = new Paragraphs();
@@ -229,6 +232,7 @@ export function measureDoc(doc: DocNode): Measure {
       for (let i = 0; i < node.childCount; i++)
         text += node.child(i).text ?? ' ';
       const code = name === 'codeBlock';
+      if (markdown && !code) parts += openLinks(text);
       paragraphs.add(code ? text.split('\n') : [text], code);
     }
     // 单元格里的第一段已经按格数过
@@ -268,10 +272,13 @@ function scanMarkdown(source: string): Measure {
   let lines: string[] = [];
   let columns = 0;
   const wide: Amount = { n: 0 };
-  let [cells, tables] = [0, 0];
+  let [cells, tables, links] = [0, 0, 0];
   const end = () => {
-    if (lines.length > 0)
-      paragraphs.add(fence ? lines : [lines.join('\n')], !!fence);
+    if (lines.length > 0) {
+      const text = lines.join('\n');
+      if (!fence) links += openLinks(text);
+      paragraphs.add(fence ? lines : [text], !!fence);
+    }
     lines = [];
   };
   const isHTML = () => /^<(?:!|[^>]*>)/.test(lines[0] ?? '');
@@ -320,7 +327,12 @@ function scanMarkdown(source: string): Measure {
     lines.push(body);
   }
   if (!isHTML()) end();
-  return { ...paragraphs.found, columns: wide, blocks: { n: cells } };
+  return {
+    ...paragraphs.found,
+    columns: wide,
+    blocks: { n: cells },
+    parts: { n: links },
+  };
 }
 
 const TAG = /<(\/?)([a-z][^\s/>'"<]*)(?:"[^"]*"|'[^']*'|[^'"<>])*>/gi;

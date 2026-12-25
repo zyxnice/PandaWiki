@@ -132,7 +132,7 @@ for (const build of Object.keys(builds)) {
     await t.test('finding out the language stops when it is used up', () => {
       const blocks = Array.from({ length: 100 }, (_, i) => [code(i)]);
       const { it, ms } = spent(() =>
-        open(build, blocks, { cost: () => 100 / LANGUAGES }),
+        open(build, blocks, { cost: () => 99 / LANGUAGES }),
       );
       const shown = colors(it);
       assert.equal(
@@ -252,6 +252,35 @@ for (const build of Object.keys(builds)) {
         slow.state.tr.replaceWith(0, slow.state.doc.content.size, other),
       );
       assert.ok(schema && colors({ ...slow, state })[0] > 0);
+    });
+
+    await t.test('trying languages inside of others stops as well', () => {
+      // each look at the clock takes 1 ms. Without a stop there are three
+      // times as many for every two more of these: it would never end
+      let looks = 0;
+      performance.now = () => (looks++, clock++);
+      const scripts = '<script>1'.repeat(40);
+      for (const [text, language] of [
+        [scripts, 'xml'],
+        [scripts.repeat(30), 'xml'], // in parts
+        [scripts], // and to find out the language
+        ['html`' + scripts, 'js'],
+      ]) {
+        looks = 0;
+        const it = open(build, [
+          [text, language],
+          [code(1), 'js'],
+        ]);
+        assert.ok(looks > 1000 && looks < 3000, `${looks} looks`);
+        assert.deepEqual(colors(it), [0, 0]);
+      }
+      // a few levels are no problem, and neither is what comes after them
+      const it = open(build, [
+        ['<script>1'.repeat(4), 'xml'],
+        [code(1), 'js'],
+      ]);
+      assert.ok(colors(it).every(n => n > 0));
+      performance.now = () => clock;
     });
 
     await t.test('code in code does not add up', () => {

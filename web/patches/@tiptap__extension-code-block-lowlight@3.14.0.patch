@@ -1,8 +1,8 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9dee192c8 100644
+index 9924615f750bbbcaff486aa3f01ceabdae704aef..c1b8464e6958745bd859feedb9554b4e8b2a7233 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -43,20 +43,231 @@ var import_core = require("@tiptap/core");
+@@ -43,20 +43,270 @@ var import_core = require("@tiptap/core");
  var import_state = require("@tiptap/pm/state");
  var import_view = require("@tiptap/pm/view");
  var import_core2 = __toESM(require("highlight.js/lib/core"), 1);
@@ -73,7 +73,9 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9
 +// PandaWiki patch: how much time goes into the colors of a document, both to find out the language
 +// of code that has none and to highlight it. What is left when it is used up is shown without
 +// colors. How long some code takes cannot be told from its length: a line may take a second. So it
-+// is measured, after every language tried and after every part of about a thousand characters. The
++// is measured, after every language tried and after every part of about a thousand characters, and
++// whenever the languages of code inside of other code are tried: <script> in <script> takes three
++// times as long for every two more levels. The
 +// colors of all of it at once are a little better (of JSX, or of a language in another): the parts
 +// get larger as long as none of them can take more than what is left, with the time growing with
 +// the cube of the length
@@ -109,7 +111,31 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9
 +      // (a class for the language is around each part)
 +      return getHighlightNodes(lowlight.highlight(`${PARTS}-${size}`, text)).flatMap((part) => parseNodes(part.children || [part]));
      };
-+    helpers.set(key, { latest: [], highlightParts });
++    const helper = { latest: [], highlightParts, check: null, isStopped: false };
++    lowlight.register(`${PARTS}-watch`, (hljs) => {
++      // this is read before a language is tried for code inside of other code, and nothing else can
++      // stop there. An error is not passed on, but what is around goes on: see isStopped
++      for (const name of hljs.listLanguages()) {
++        const language = hljs.getLanguage(name);
++        const { disableAutodetect } = language;
++        Object.defineProperty(language, "disableAutodetect", {
++          configurable: true,
++          enumerable: true,
++          get() {
++            if (!helper.check) return disableAutodetect;
++            try {
++              helper.check();
++            } catch (error) {
++              helper.isStopped = true;
++              throw error;
++            }
++            return disableAutodetect;
++          }
++        });
++      }
++      return { contains: [] };
++    });
++    helpers.set(key, helper);
 +  }
 +  return helpers.get(key);
 +}
@@ -120,10 +146,23 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9
 +  const check = () => {
 +    if (spent() >= time) throw new Error("no time left");
 +  };
++  const helper = helperOf(lowlight);
++  // not taken if it was stopped somewhere inside
++  const untilStopped = (highlight3) => {
++    helper.isStopped = false;
++    helper.check = check;
++    try {
++      const result = highlight3();
++      if (helper.isStopped) check();
++      return result;
++    } finally {
++      helper.check = null;
++    }
++  };
 +  const highlight2 = (name) => {
 +    lowlight.highlight(name, "");
 +    check();
-+    const whole = () => parseNodes(getHighlightNodes(lowlight.highlight(name, text)));
++    const whole = () => parseNodes(getHighlightNodes(untilStopped(() => lowlight.highlight(name, text))));
 +    if (text.length <= PART) return whole();
 +    let nodes;
 +    let longest = 0;
@@ -135,7 +174,7 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9
 +        check();
 +      };
 +      try {
-+        nodes = size < text.length ? helperOf(lowlight).highlightParts(name, text, size, next) : whole();
++        nodes = size < text.length ? untilStopped(() => helper.highlightParts(name, text, size, next)) : whole();
 +      } catch (error) {
 +        if (!nodes) throw error;
 +        break;
@@ -151,7 +190,7 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9
 +    for (const name of lowlight.listLanguages()) {
 +      check();
 +      if (name.startsWith(PARTS)) continue;
-+      const result = lowlight.highlight(name, head);
++      const result = untilStopped(() => lowlight.highlight(name, head));
 +      if (result.data.relevance > (found ? found.data.relevance : 0)) found = result;
 +    }
 +    if (!found) return plain;
@@ -244,7 +283,7 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9
  }
  function registered(aliasOrLanguage) {
    return Boolean(import_core2.default.getLanguage(aliasOrLanguage));
-@@ -65,16 +276,32 @@ function getDecorations({
+@@ -65,16 +315,32 @@ function getDecorations({
    doc,
    name,
    lowlight,
@@ -281,7 +320,7 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9
        const to = from + node.text.length;
        if (node.classes.length) {
          const decoration = import_view.Decoration.inline(from, to, {
-@@ -98,6 +325,7 @@ function LowlightPlugin({
+@@ -98,6 +364,7 @@ function LowlightPlugin({
    if (!["highlight", "highlightAuto", "listLanguages"].every((api) => isFunction(lowlight[api]))) {
      throw Error("You should provide an instance of lowlight to use the code-block-lowlight extension");
    }
@@ -289,7 +328,7 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9
    const lowlightPlugin = new import_state.Plugin({
      key: new import_state.PluginKey("lowlight"),
      state: {
-@@ -105,7 +333,8 @@ function LowlightPlugin({
+@@ -105,7 +372,8 @@ function LowlightPlugin({
          doc,
          name,
          lowlight,
@@ -299,7 +338,7 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9
        }),
        apply: (transaction, decorationSet, oldState, newState) => {
          const oldNodeName = oldState.selection.$head.parent.type.name;
-@@ -135,7 +364,8 @@ function LowlightPlugin({
+@@ -135,7 +403,8 @@ function LowlightPlugin({
              doc: transaction.doc,
              name,
              lowlight,
@@ -310,10 +349,10 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..c7c564607449d0892e2de925428bf8c9
          }
          return decorationSet.map(transaction.mapping, transaction.doc);
 diff --git a/dist/index.js b/dist/index.js
-index 438b0f26c55dec531d7cd08f6c76af35247b0b73..bff99c5f67a18d37e9efeb3100d1a37f065f1a42 100644
+index 438b0f26c55dec531d7cd08f6c76af35247b0b73..78e8d127912eaaba31efc31c57ec60adcca9e237 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -6,20 +6,231 @@ import { findChildren } from "@tiptap/core";
+@@ -6,20 +6,270 @@ import { findChildren } from "@tiptap/core";
  import { Plugin, PluginKey } from "@tiptap/pm/state";
  import { Decoration, DecorationSet } from "@tiptap/pm/view";
  import highlight from "highlight.js/lib/core";
@@ -384,7 +423,9 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..bff99c5f67a18d37e9efeb3100d1a37f
 +// PandaWiki patch: how much time goes into the colors of a document, both to find out the language
 +// of code that has none and to highlight it. What is left when it is used up is shown without
 +// colors. How long some code takes cannot be told from its length: a line may take a second. So it
-+// is measured, after every language tried and after every part of about a thousand characters. The
++// is measured, after every language tried and after every part of about a thousand characters, and
++// whenever the languages of code inside of other code are tried: <script> in <script> takes three
++// times as long for every two more levels. The
 +// colors of all of it at once are a little better (of JSX, or of a language in another): the parts
 +// get larger as long as none of them can take more than what is left, with the time growing with
 +// the cube of the length
@@ -420,7 +461,31 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..bff99c5f67a18d37e9efeb3100d1a37f
 +      // (a class for the language is around each part)
 +      return getHighlightNodes(lowlight.highlight(`${PARTS}-${size}`, text)).flatMap((part) => parseNodes(part.children || [part]));
      };
-+    helpers.set(key, { latest: [], highlightParts });
++    const helper = { latest: [], highlightParts, check: null, isStopped: false };
++    lowlight.register(`${PARTS}-watch`, (hljs) => {
++      // this is read before a language is tried for code inside of other code, and nothing else can
++      // stop there. An error is not passed on, but what is around goes on: see isStopped
++      for (const name of hljs.listLanguages()) {
++        const language = hljs.getLanguage(name);
++        const { disableAutodetect } = language;
++        Object.defineProperty(language, "disableAutodetect", {
++          configurable: true,
++          enumerable: true,
++          get() {
++            if (!helper.check) return disableAutodetect;
++            try {
++              helper.check();
++            } catch (error) {
++              helper.isStopped = true;
++              throw error;
++            }
++            return disableAutodetect;
++          }
++        });
++      }
++      return { contains: [] };
++    });
++    helpers.set(key, helper);
 +  }
 +  return helpers.get(key);
 +}
@@ -431,10 +496,23 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..bff99c5f67a18d37e9efeb3100d1a37f
 +  const check = () => {
 +    if (spent() >= time) throw new Error("no time left");
 +  };
++  const helper = helperOf(lowlight);
++  // not taken if it was stopped somewhere inside
++  const untilStopped = (highlight3) => {
++    helper.isStopped = false;
++    helper.check = check;
++    try {
++      const result = highlight3();
++      if (helper.isStopped) check();
++      return result;
++    } finally {
++      helper.check = null;
++    }
++  };
 +  const highlight2 = (name) => {
 +    lowlight.highlight(name, "");
 +    check();
-+    const whole = () => parseNodes(getHighlightNodes(lowlight.highlight(name, text)));
++    const whole = () => parseNodes(getHighlightNodes(untilStopped(() => lowlight.highlight(name, text))));
 +    if (text.length <= PART) return whole();
 +    let nodes;
 +    let longest = 0;
@@ -446,7 +524,7 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..bff99c5f67a18d37e9efeb3100d1a37f
 +        check();
 +      };
 +      try {
-+        nodes = size < text.length ? helperOf(lowlight).highlightParts(name, text, size, next) : whole();
++        nodes = size < text.length ? untilStopped(() => helper.highlightParts(name, text, size, next)) : whole();
 +      } catch (error) {
 +        if (!nodes) throw error;
 +        break;
@@ -462,7 +540,7 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..bff99c5f67a18d37e9efeb3100d1a37f
 +    for (const name of lowlight.listLanguages()) {
 +      check();
 +      if (name.startsWith(PARTS)) continue;
-+      const result = lowlight.highlight(name, head);
++      const result = untilStopped(() => lowlight.highlight(name, head));
 +      if (result.data.relevance > (found ? found.data.relevance : 0)) found = result;
 +    }
 +    if (!found) return plain;
@@ -555,7 +633,7 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..bff99c5f67a18d37e9efeb3100d1a37f
  }
  function registered(aliasOrLanguage) {
    return Boolean(highlight.getLanguage(aliasOrLanguage));
-@@ -28,16 +239,32 @@ function getDecorations({
+@@ -28,16 +278,32 @@ function getDecorations({
    doc,
    name,
    lowlight,
@@ -592,7 +670,7 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..bff99c5f67a18d37e9efeb3100d1a37f
        const to = from + node.text.length;
        if (node.classes.length) {
          const decoration = Decoration.inline(from, to, {
-@@ -61,6 +288,7 @@ function LowlightPlugin({
+@@ -61,6 +327,7 @@ function LowlightPlugin({
    if (!["highlight", "highlightAuto", "listLanguages"].every((api) => isFunction(lowlight[api]))) {
      throw Error("You should provide an instance of lowlight to use the code-block-lowlight extension");
    }
@@ -600,7 +678,7 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..bff99c5f67a18d37e9efeb3100d1a37f
    const lowlightPlugin = new Plugin({
      key: new PluginKey("lowlight"),
      state: {
-@@ -68,7 +296,8 @@ function LowlightPlugin({
+@@ -68,7 +335,8 @@ function LowlightPlugin({
          doc,
          name,
          lowlight,
@@ -610,7 +688,7 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..bff99c5f67a18d37e9efeb3100d1a37f
        }),
        apply: (transaction, decorationSet, oldState, newState) => {
          const oldNodeName = oldState.selection.$head.parent.type.name;
-@@ -98,7 +327,8 @@ function LowlightPlugin({
+@@ -98,7 +366,8 @@ function LowlightPlugin({
              doc: transaction.doc,
              name,
              lowlight,

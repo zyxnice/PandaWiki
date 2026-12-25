@@ -2,17 +2,22 @@ package usecase
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/store/rag"
 )
+
+const readerSite = "https://w.example.com"
 
 // TestMCPReaderMarkdownEditor converts what the editor of the console really
 // saves: testdata/mcp_reader_editor.json holds editor.getHTML() of
-// @ctzhian/tiptap 3.0.4 (with our patches) after its own commands made each
-// element.
+// @ctzhian/tiptap 3.0.4 (with our patches) for documents with each of its
+// nodes and marks, alone and inside each other. What each becomes, after its
+// name and what it says is missing, is in mcp_reader_editor.txt.
 func TestMCPReaderMarkdownEditor(t *testing.T) {
 	raw, err := os.ReadFile("testdata/mcp_reader_editor.json")
 	if err != nil {
@@ -22,58 +27,96 @@ func TestMCPReaderMarkdownEditor(t *testing.T) {
 	if err := json.Unmarshal(raw, &samples); err != nil {
 		t.Fatal(err)
 	}
-	const site = "https://wiki.example.com"
-	want := map[string]string{
-		"math": "勾股定理 $a^2+b^2=c^2 < 9$ 成立。\n\n$$\n\\int_0^1 x\\,dx = \\frac{1}{2} \\text{且 } a<b\n$$",
-		"attachments": `报销单见 [附件：报销单\[2026\].xlsx](` + site + "/static-file/kb/a%20b.xlsx) 。\n\n" +
-			"[附件：制度.pdf](" + site + "/static-file/kb/guide.pdf)",
-		"media": "[视频](" + site + "/static-file/kb/v.mp4)\n\n[音频：录音](" + site + "/static-file/kb/a.mp3)\n\n" +
-			"[内嵌网页](https://player.example.com/embed/1?a=1&b=2)\n\n![流程截图](" + site + "/static-file/kb/p.png)",
-		"tasks": `- [ ] 看 [报销制度](` + site + `/node/1 "报销制度")$n+1$` + "\n- [x] 第二项\n\n  - [ ] **子任务**\n- [ ] 附\n\n" +
-			"  [附件：模板.docx](" + site + "/static-file/kb/t.docx)",
-		"alert":  `> 注意 [制度](` + site + `/node/2 "制度")` + "\n>\n> - 第一条",
-		"flow":   "```mermaid\ngraph TD\n  A[开始] -->|\"是\"| B{通过?}\n  B --> C\n```",
-		"table":  "| 项目 | 额度       | 说明  |\n|----|----------|-----|\n| 交通 | 100\\|200 | 第一行 |\n| 住宿 | 住宿       | x   |",
-		"other":  "## 标题\n\n折叠标题\n\n折叠内容正文**粗体**\n\n```go\nfmt.Println(\"<a>\")\n// 第二行\n```\n\n左栏\n\n右栏",
-		"inline": "H2O :smile: 下划线`a_b*c`  \n换行 5 * 3 &lt;x&gt; \\[y]\n\n* * *",
-		"links":  `普通 [链接](` + site + `/x "链接")` + "\n\n[行内卡片](https://a.example.com/ \"行内卡片\")\n\n[链接卡片](https://b.example.com/ \"链接卡片\")",
+	if raw, err = os.ReadFile("testdata/mcp_reader_editor.txt"); err != nil {
+		t.Fatal(err)
 	}
 	conv := newMCPReaderMarkdown()
-	for name, body := range samples {
-		got, err := conv.convert(body, domain.ContentTypeHTML, site+"/")
+	sections := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n######## ")
+	for _, s := range sections[1:] {
+		head, want, _ := strings.Cut(s, "\n")
+		name, wantLost, _ := strings.Cut(head, " | ")
+		got, lost, err := conv.convert(samples[name], domain.ContentTypeHTML, readerSite+"/")
 		if err != nil {
 			t.Fatal(err)
 		}
+		// (editors remove spaces at the end of a line; two are a line break)
 		lines := strings.Split(got, "\n")
-		for i := range lines {
-			if !strings.HasSuffix(lines[i], "  ") || strings.TrimSpace(lines[i]) == "" { // (a line break)
-				lines[i] = strings.TrimRight(lines[i], " ")
+		for i, l := range lines {
+			trimmed := strings.TrimRight(l, " ")
+			if strings.HasSuffix(l, "  ") && strings.Trim(l, " >") != "" {
+				trimmed += "␠␠"
 			}
+			lines[i] = trimmed
 		}
-		if got = strings.Join(lines, "\n"); got != want[name] {
-			t.Errorf("%s:\n%s\nwant:\n%s", name, got, want[name])
+		if got = strings.Join(lines, "\n"); got != want || strings.Join(lost, "、") != wantLost {
+			t.Errorf("%s (missing %q):\n%s\nwant (missing %q):\n%s", name, lost, got, wantLost, want)
 		}
 	}
-	if len(samples) != len(want) {
-		t.Errorf("%d samples, %d checked", len(samples), len(want))
+	if len(sections)-1 != len(samples) {
+		t.Errorf("%d samples, %d checked", len(samples), len(sections)-1)
 	}
 }
 
 func TestMCPReaderMarkdownOther(t *testing.T) {
 	conv := newMCPReaderMarkdown()
-	for _, c := range []struct{ name, contentType, body, want string }{
-		{"in a table", "", `<table><tbody><tr><th><p>公式</p></th><th><p>附件</p></th></tr><tr><td><p><span data-type="inline-math" data-latex="|x|"></span></p></td>` +
+	long := strings.Repeat("长", 3000)
+	for _, c := range []struct{ name, body, want string }{
+		{"in a table", `<table><tbody><tr><th><p>公式</p></th><th><p>附件</p></th></tr><tr><td><p><span data-type="inline-math" data-latex="|x|"></span></p></td>` +
 			`<td><div data-tag="attachment" data-url="/static-file/a" data-title="a|b"></div></td></tr></tbody></table>`,
-			"| $\\|x\\|$ | [附件：a\\|b](https://w.example.com/d$1/static-file/a) |"},
-		{"Markdown", domain.ContentTypeMD, "![图](/static-file/a.png) <a href=\"/static-file/b\">b</a> x/static-file/c\n/static-file/d",
-			"![图](https://w.example.com/d$1/static-file/a.png) <a href=\"https://w.example.com/d$1/static-file/b\">b</a> x/static-file/c\nhttps://w.example.com/d$1/static-file/d"},
-		{"Markdown of an old document", "", "# 标题\n$a$", "# 标题\n$a$"},
-		{"a scheme that runs code", "", `<iframe src="javascript:alert(1)"></iframe>`, "内嵌网页"},
-		{"a host without a scheme", "", `<p><img src="//cdn.example.com/a.png" alt="a"></p>`, "![a](//cdn.example.com/a.png)"},
+			"| 公式 | 附件 |\n| --- | --- |\n| $\\|x\\|$ | [附件：a\\|b](https://w.example.com/d$1/static-file/a) |"},
+		{"no padding", `<table><tbody><tr><td><p>` + long + `</p></td></tr><tr><td><p>短</p></td><td><p>x</p></td></tr></tbody></table>`,
+			"|  |  |\n| --- | --- |\n| " + long + " |  |\n| 短 | x |"},
+		{"a scheme that runs code", `<iframe src="javascript:alert(1)"></iframe>`, "内嵌网页"},
+		{"a host without a scheme", `<p><img src="//cdn.example.com/a.png" alt="a"></p>`, "![a](//cdn.example.com/a.png)"},
+		{"the header is not first in the source", `<table><caption>表 1</caption><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>`,
+			"表 1\n\n| a |\n| --- |\n| 1 |"},
+		{"Markdown of an old document", "# 标题\n$a$", "# 标题\n$a$"},
 	} {
-		got, err := conv.convert(c.body, c.contentType, "https://w.example.com/d$1")
-		if err != nil || !strings.Contains(got, c.want) {
+		if got, _, err := conv.convert(c.body, "", "https://w.example.com/d$1"); err != nil || got != c.want {
 			t.Errorf("%s: %v\n%s\nwant:\n%s", c.name, err, got, c.want)
+		}
+	}
+}
+
+// Links in Markdown documents get the address of the site, and nothing in
+// their code changes.
+func TestMCPReaderMarkdownLinks(t *testing.T) {
+	conv := newMCPReaderMarkdown()
+	const site = "https://w.example.com/d$1"
+	for name, body := range map[string]string{ // ¦: where the site is added
+		"links":      "[a](¦/node/1) ![图](¦/static-file/a.png \"t\") [b](<¦/node/2>) [根](¦/)\n\n[ref]: ¦/node/3\n> [r]: <¦/node/4>",
+		"others":     "[a](//cdn.example.com/x) [b](https://a.example.com/node/1) [c](node/1) [d](#x) 见 /node/1，x/static-file/c",
+		"files":      "¦/static-file/d 见 ¦/static-file/e",
+		"HTML":       `<a href="¦/node/1">b</a> <img alt=x src='¦/static-file/b'> <a href="//x.example.com/y">`,
+		"fences":     "```md\n[a](/node/1) /static-file/a\n```\n[b](¦/x)\n~~~\n``` \n[a](/node/1)\n~~~\n[c](¦/x)\n````\n```\n[a](/y)\n````\n[d](¦/x)",
+		"open fence": "[b](¦/x)\n```\n[a](/node/1)\n",
+		"in lists":   "- a\n  ```\n  [a](/node/1)\n  ```\n  [b](¦/x)\n- b\n\n  [c](¦/x)\n\n      [d](/code)\n\n  - e\n\n    [f](¦/x)\n1. > ```\n   > [a](/node/1)\n   > ```\n   > [g](¦/x)",
+		"indented":   "段落\n    [a](¦/x)\n\n    [a](/node/1)\n\n\t[b](/node/2)\n\n[c](¦/x)",
+		"spans":      "`[a](/x)` [b](¦/x) ``[c](/x) ` /static-file/x`` [`d`](¦/x) ` [e](¦/x)\n\n` [f](¦/x) `` [g](¦/x)",
+		"over lines": "`[a](/x)\n[b](/x)` [c](¦/x)",
+		"HTML code":  "<pre>\n[a](/x)\n</pre> [b](¦/x) <code>/static-file/x</code> <CODE class=\"x\">[a](/x)</CODE> <code>[c](¦/x)",
+		"CRLF":       "```\r\n[a](/x)\r\n```\r\n[b](¦/x)\r\n",
+	} {
+		plain := strings.ReplaceAll(body, "¦", "")
+		if got, lost, err := conv.convert(plain, domain.ContentTypeMD, site+"/"); err != nil || lost != nil || got != strings.ReplaceAll(body, "¦", site) {
+			t.Errorf("%s: %v\n%s\nwant:\n%s", name, err, got, body)
+		}
+	}
+}
+
+// A document over the limits is refused by every conversion.
+func TestMCPReaderMarkdownTooComplex(t *testing.T) {
+	conv := newMCPReaderMarkdown()
+	table := `<table><tbody><tr><td colspan="3000" rowspan="3000"><p>x</p></td></tr></tbody></table>`
+	for name, c := range map[string][2]string{
+		"table":        {table, domain.ContentTypeHTML},
+		"alerts":       {strings.Repeat(`<div data-node="alert">`, 90) + strings.Repeat("<p>a</p>", 50_000) + strings.Repeat("</div>", 90), domain.ContentTypeHTML},
+		"Markdown":     {strings.Repeat("长", 3<<20), domain.ContentTypeMD},
+		"many marks":   {strings.Repeat("` ", 400_000), domain.ContentTypeMD},
+		"many of them": {strings.Repeat("[a](/x)", 400_000), domain.ContentTypeMD},
+	} {
+		if md, _, err := conv.convert(c[0], c[1], readerSite); !errors.Is(err, rag.ErrTooComplex) || md != "" {
+			t.Errorf("%s: %d bytes, %v", name, len(md), err)
 		}
 	}
 }

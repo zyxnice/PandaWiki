@@ -100,7 +100,7 @@ func (s *CTRAG) UpsertRecords(ctx context.Context, req *UpsertRecordsRequest) (s
 	// if the content is html, convert it to markdown first
 	if utils.IsLikelyHTML(req.Content) {
 		var err error
-		markdown, err = s.mdConv.ConvertString(req.Content)
+		markdown, err = indexMarkdown(s.mdConv, req.Content)
 		if err != nil {
 			return "", fmt.Errorf("convert html to markdown failed: %w", err)
 		}

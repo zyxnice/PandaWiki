@@ -144,7 +144,7 @@ func newMCPDocUsecase(nodes mcpNodeStore, mover mcpNodeMover, navs mcpNavStore, 
 	conv := rag.NewHTML2MDConverter()
 	return &MCPDocUsecase{
 		nodes: nodes, mover: mover, navs: navs, audit: audit, limiter: limiter,
-		md:     func(h string) (string, error) { return conv.ConvertString(h) },
+		md:     func(h string) (string, error) { return rag.HTMLToMarkdown(conv, h) },
 		logger: logger.WithModule("usecase.mcp_doc"),
 		now:    time.Now,
 	}
@@ -800,6 +800,9 @@ func (u *MCPDocUsecase) ReadDoc(ctx context.Context, c *domain.MCPCaller, req *d
 	body := n.Content
 	if view == "markdown" && ct == domain.ContentTypeHTML && body != "" {
 		md, err := u.md(body)
+		if errors.Is(err, rag.ErrTooComplex) {
+			return nil, refuse(domain.MCPAuditReasonTooLarge, "这篇文档结构太复杂，不能转成 Markdown，请不带 view 读取原文")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("convert to markdown: %w", err)
 		}

@@ -74,6 +74,10 @@ type Handler struct {
 	readersMu   sync.Mutex
 	userReader  map[string]int
 	bodyTimeout time.Duration
+	// maxBody (0: MaxBodyBytes), allowCall (nil: the limit per token): other
+	// limits, for the readers' service
+	maxBody   int64
+	allowCall func(ctx context.Context, auth *domain.MCPAuthInfo) (d ratelimit.MCPDecision, refusal string)
 	// onSlot (tests only) runs once a request holds a slot to be handled
 	onSlot func()
 }
@@ -297,6 +301,8 @@ func (h *Handler) readBody(next echo.HandlerFunc) echo.HandlerFunc {
 		if err != nil {
 			var tooBig *http.MaxBytesError
 			switch {
+			case errors.As(err, &tooBig) && h.maxBody > 0:
+				return jsonRPCError(c, http.StatusRequestEntityTooLarge, -32600, "请求体太大")
 			case errors.As(err, &tooBig):
 				return jsonRPCError(c, http.StatusRequestEntityTooLarge, -32600, fmt.Sprintf("请求体超过 %d MB 上限；单篇正文最多 1 MB", MaxBodyBytes>>20))
 			case errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, errBodyTimeout):
@@ -318,7 +324,11 @@ var errBodyTimeout = errors.New("request body not read in time")
 // abandoned at the deadline instead (the server closes the body when the
 // request ends).
 func (h *Handler) readWithin(c echo.Context, r *http.Request) ([]byte, error) {
-	body := http.MaxBytesReader(c.Response(), r.Body, MaxBodyBytes)
+	limit := h.maxBody
+	if limit == 0 {
+		limit = MaxBodyBytes
+	}
+	body := http.MaxBytesReader(c.Response(), r.Body, limit)
 	rc := http.NewResponseController(c.Response())
 	if err := rc.SetReadDeadline(time.Now().Add(h.bodyTimeout)); err == nil {
 		// net/http clears the deadline once the body is read to the end;
@@ -423,11 +433,17 @@ func (h *Handler) admit(next echo.HandlerFunc) echo.HandlerFunc {
 			// answered by the MCP server (parse error); only logged
 			h.logger.Warn("mcp request is not a JSON-RPC message", log.String("token_id", auth.TokenID), log.Int("bytes", len(body)))
 		}
-		d, lerr := h.limiter.AllowCall(r.Context(), auth.TokenID)
-		if lerr == nil && !d.Allowed {
+		var d ratelimit.MCPDecision
+		msg := fmt.Sprintf("调用过于频繁（每个密钥每分钟最多 %d 次）", ratelimit.DefaultMCPLimits.CallsPerMinute)
+		if h.allowCall != nil {
+			d, msg = h.allowCall(r.Context(), auth)
+		} else if d, err = h.limiter.AllowCall(r.Context(), auth.TokenID); err != nil {
+			d.Allowed = true
+		}
+		if !d.Allowed {
 			secs := int(d.RetryAfter / time.Second)
 			c.Response().Header().Set("Retry-After", strconv.Itoa(secs))
-			msg := fmt.Sprintf("调用过于频繁（每个密钥每分钟最多 %d 次），请 %d 秒后再试", ratelimit.DefaultMCPLimits.CallsPerMinute, secs)
+			msg = fmt.Sprintf("%s，请 %d 秒后再试", msg, secs)
 			tool := peek.Method
 			if peek.Method == "tools/call" && peek.Params.Name != "" {
 				tool = peek.Params.Name

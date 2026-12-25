@@ -150,7 +150,7 @@ func (env *readerKeyEnv) keys(kb *domain.KnowledgeBase, who string) domain.MCPRe
 // accepted: the key may be used on kb now; it stands for who.
 func (env *readerKeyEnv) accepted(kb *domain.KnowledgeBase, key, who string) error {
 	env.t.Helper()
-	k, err := env.uc.Authenticate(env.ctx, kb.ID, key)
+	k, err := env.uc.Authenticate(env.ctx, kb.ID, kb.AccessSettings.Hosts[0], key)
 	if err == nil && (k.AuthID != env.auth[who] || k.KBID != kb.ID) {
 		env.t.Fatalf("the key stands for %+v, want %s", k, who)
 	}
@@ -381,7 +381,7 @@ func TestIntegrationMCPReaderKeyUse(t *testing.T) {
 
 	// MCP_READER_ENABLED=false
 	off := usecase.NewMCPReaderUsecase(pgrepo.NewMCPReaderRepo(env.db, env.logger), pgrepo.NewKnowledgeBaseRepository(env.db, env.cfg, env.logger, env.rag), &config.Config{}, env.logger)
-	if _, err := off.Authenticate(env.ctx, env.k1.ID, k.Token); !errors.Is(err, domain.ErrMCPReaderOff) {
+	if _, err := off.Authenticate(env.ctx, env.k1.ID, env.k1.AccessSettings.Hosts[0], k.Token); !errors.Is(err, domain.ErrMCPReaderOff) {
 		t.Errorf("service off: %v", err)
 	}
 	if err := off.SetEnabled(env.ctx, env.k1.ID, true, "adm"); !errors.Is(err, domain.ErrMCPReaderServiceOff) {

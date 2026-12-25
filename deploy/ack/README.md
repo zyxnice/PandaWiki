@@ -357,7 +357,8 @@ patches:
 | `ADMIN_PASSWORD_LOGIN` | `true` | `true`（不要关：企业微信故障时靠本地管理员登录） | `false` 关闭后台账号密码登录；企业微信后台登录没配全时拒绝启动（第 6 节） |
 | `SHARE_CHAT_RATE_PER_MIN` | `120` | 同默认 | 前台问答和搜索每个客户端地址每分钟的请求数（IPv6 按 /64），`0` 关闭 |
 | `MCP_ENABLED` | `true` | 同默认 | 后台 `/api/mcp`（员工用 MCP 密钥从 Claude Code / Codex 维护草稿）的总开关，`false` 时返回 404 并隐藏「我的 MCP 密钥」入口；说明见 `docs/mcp-usage.md` |
-| `MCP_READER_ENABLED` | `true` | 同默认 | 读者只读 MCP 密钥的总开关，`false` 时所有知识库都不能新建和使用，已有的仍可查看和吊销。每个知识库另有自己的开关，默认关闭。目前只有密钥和开关的接口，还没有读者用的 MCP 服务和页面 |
+| `MCP_READER_ENABLED` | `true` | 同默认 | 读者只读 MCP（知识库域名的 `/mcp`，读者用自己的密钥搜索和阅读已发布的文档）的总开关，`false` 时 `/mcp` 返回 404，所有知识库都不能新建和使用密钥，已有的仍可查看和吊销。每个知识库另有自己的开关，默认关闭，只有用企业微信登录的知识库能打开。前后台的页面还没有做，目前只有接口 |
+| `MCP_READER_MAX_CONCURRENCY` | 同 `MCP_MAX_CONCURRENCY` 的默认值 | 同默认（`3`） | 每个 api 进程同时处理的读者 MCP 请求数，和后台 MCP 分开算；超出的等 2 秒后返回 503。每人同时最多 2 个 |
 | `MCP_ALLOWED_HOSTS` | 空 | 空 | `/api/mcp` 额外允许的 Host，逗号分隔；`WECOM_ADMIN_CONSOLE_URL` 的域名和回环地址总是允许 |
 | `MCP_ALLOWED_ORIGINS` | 空 | 空 | `/api/mcp` 允许的浏览器 Origin（`https://host[:port]`），空时带 Origin 的请求一律 403；写错时启动失败 |
 | `MCP_MAX_CONCURRENCY` | `3`；mysql 为 `DB_MAX_OPEN_CONNS` 的 3/10（至少 1） | 同默认（`3`） | 每个 api 进程同时处理的 MCP 请求数，即 MCP 最多占用的数据库连接数；超出的等 2 秒后返回 503 |

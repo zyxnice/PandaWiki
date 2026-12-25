@@ -181,6 +181,11 @@ func (r *MCPReaderRepo) RevokeAll(ctx context.Context, kbID, by string, now time
 	return nil
 }
 
+// TouchLastUsed: see MCPTokenRepo.TouchLastUsed.
+func (r *MCPReaderRepo) TouchLastUsed(ctx context.Context, id, ip string, now, notBefore time.Time) (bool, error) {
+	return touchMCPKey(r.db.WithContext(ctx).Model(&domain.MCPReaderToken{}), id, ip, now, notBefore)
+}
+
 // Enabled reports whether readers of kbID may use their keys (no row = no).
 func (r *MCPReaderRepo) Enabled(ctx context.Context, kbID string) (bool, error) {
 	var on []bool

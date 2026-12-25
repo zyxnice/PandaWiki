@@ -1168,6 +1168,9 @@ func (r *NodeRepository) nodeReleaseParents(ctx context.Context, kbID string, id
 		var rows []struct {
 			ID          string
 			ParentID    string
+			Name        string
+			Type        domain.NodeType
+			DocID       string
 			Permissions domain.NodePermissions
 		}
 		q := r.db.WithContext(ctx).
@@ -1181,12 +1184,12 @@ func (r *NodeRepository) nodeReleaseParents(ctx context.Context, kbID string, id
 			// reads the rows of these nodes in all releases ever made
 			q = q.Where("node_releases.node_id IN ?", chunk)
 		}
-		if err := q.Select("node_releases.node_id AS id, node_releases.parent_id, nodes.permissions").
+		if err := q.Select("node_releases.node_id AS id, node_releases.parent_id, node_releases.name, node_releases.type, node_releases.doc_id, nodes.permissions").
 			Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, row := range rows {
-			out[row.ID] = domain.ShareNodeParent{ParentID: row.ParentID, Permissions: row.Permissions}
+			out[row.ID] = domain.ShareNodeParent{ParentID: row.ParentID, Name: row.Name, Type: row.Type, DocID: row.DocID, Permissions: row.Permissions}
 		}
 		return nil
 	}

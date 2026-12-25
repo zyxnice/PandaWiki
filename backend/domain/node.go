@@ -346,7 +346,12 @@ type ShareNodeListItemResp struct {
 
 // ShareNodeParent is a published node's parent and live permissions.
 type ShareNodeParent struct {
-	ParentID    string
+	ParentID string
+	// Name, Type, DocID: of the published version; DocID, its id in the
+	// retrieval index, is "" until it is indexed
+	Name        string
+	Type        NodeType
+	DocID       string
 	Permissions NodePermissions
 }
 

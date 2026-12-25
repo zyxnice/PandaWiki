@@ -641,7 +641,7 @@ func (u *LLMUsecase) GetRankNodes(ctx context.Context, req GetRankNodesRequest) 
 		ListableDocs:        req.ListableDocs,
 	})
 	if err != nil {
-		return "", nil, fmt.Errorf("get records from raglite failed: %w", err)
+		return "", nil, utils.AtStep("get records from raglite failed", err)
 	}
 	u.logger.Info("get related documents from raglite", log.Any("record_count", len(records)))
 	rankedNodesMap := make(map[string]*domain.RankedNodeChunks)
@@ -653,7 +653,7 @@ func (u *LLMUsecase) GetRankNodes(ctx context.Context, req GetRankNodesRequest) 
 		u.logger.Info("node chunk doc ids", log.Any("docIDs", docIDs))
 		docIDNode, err := u.nodeRepo.GetNodeReleasesWithPathsByDocIDs(ctx, docIDs)
 		if err != nil {
-			return "", nil, fmt.Errorf("get nodes by ids failed: %w", err)
+			return "", nil, utils.AtStep("get nodes by ids failed", err)
 		}
 		u.logger.Info("get node release by doc ids", log.Any("docIDNode", lo.Keys(docIDNode)))
 		for _, record := range records {

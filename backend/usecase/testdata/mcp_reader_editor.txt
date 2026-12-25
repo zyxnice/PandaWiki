@@ -1,0 +1,317 @@
+What the documents of mcp_reader_editor.json become. ␠␠: a line break.
+######## attachments
+报销单见 [附件：报销单\[2026\].xlsx](https://w.example.com/static-file/kb/a%20b.xlsx) 。
+
+[附件：制度.pdf](https://w.example.com/static-file/kb/guide.pdf)
+
+附件：
+######## blocks | 段落缩进
+> 引用一
+>
+> > 引用二
+> >
+> > - 列表
+
+> [!WARNING]
+>
+> 注意 [制度](https://w.example.com/node/2 "制度")
+>
+> - 第一条
+
+> [!CAUTION]
+>
+> 没有图标
+
+折叠标题
+
+折叠内容正文**粗体**
+
+左栏
+
+右栏
+
+第三栏
+
+* * *
+
+第一行␠␠
+第二行
+
+居中
+
+缩进
+
+```
+title: 制度
+tags: [a]
+```
+######## code
+````go
+fmt.Println("<a> *b* /static-file/x")
+
+
+// 第二行 ``` \n
+````
+
+文件名.txt
+
+```
+  缩进|x
+```
+
+行内 `` `x` /static-file/y 两端空格  ``
+######## colors | 文字颜色、文字底色、单元格底色
+可以报销 不能报销，底色，大字<mark>彩色高亮</mark>
+
+| 项目 | 状态 |
+| --- | --- |
+| 住宿 | √ |
+
+x<sup>2</sup><sub>i</sub>中
+######## containers
+> | a | b |
+> | --- | --- |
+> | 1 | 2 |
+>
+> ```
+> x
+>
+> y
+> ```
+>
+> > - a
+> >
+> >   $$
+> >   x
+> >   $$
+
+明细
+
+<table>
+<tr><th colspan="2">a</th></tr>
+<tr><td>1</td><td>2</td></tr>
+</table>
+
+5. x
+
+<!--THE END-->
+
+- 甲
+
+  > 提示
+- 乙
+
+  折叠
+
+  内容
+######## emoji
+😄 好 :thumbs_up:
+######## emoji as a picture
+H<sub>2</sub>O :smile: <u>下划线</u>`a_b*c`␠␠
+换行 5 * 3 &lt;x&gt; \[y]
+
+* * *
+######## escape
+5 * 3 \*不是斜体* \_a\_b_ &lt;b&gt;x&lt;/b&gt; &amp; &amp;amp; \[y](z) !\[i](j) \`c\` \~\~不是删除\~~ \$5 和 \$6 \\n | # x
+
+1\. 不是列表
+
+\- 不是列表
+
+\# 不是标题
+
+&gt; 不是引用
+
+\+ x
+
+\---
+
+\===
+
+| a | b |
+
+\```
+
+四个空格 两个空格
+
+&lt;!-- 注释 --&gt;
+
+https://example.com/a\_b\_c?x=1&amp;y=2
+
+1\) 甲
+
+第一行␠␠
+\===
+
+a = b
+
+a
+
+- p
+
+|  |  |
+| --- | --- |
+| a | td |
+| pre | table |
+######## flow
+```mermaid
+graph TD
+  A[开始] -->|"是"| B{通过?}
+  B --> C["换\n行"]
+```
+######## headings
+# **第 1 章** m<sup>2</sup> 与 ~~旧标题~~ C\#
+
+### [制度](https://w.example.com/node/9 "制度")$x_1$
+
+###### 1. 概述 \#
+######## images in a row
+见 ![a \[b\]](https://w.example.com/static-file/kb/q.png)，**粗**$x$**体**
+######## links
+普通 [链接 \[1\] "引号"](https://w.example.com/x '链接 [1] "引号"')，[行内卡片](https://a.example.com/a%20b%28c%29?q=1&r=2 "行内卡片")，不能打开，[锚点](#%E7%AB%A0%E8%8A%82 "锚点")
+
+[链接卡片](https://b.example.com/ "链接卡片")
+
+[站内卡片](https://w.example.com/node/3 "站内卡片")
+######## lists | 列表的编号样式（这里都写成数字）
+3. 第三步
+4. 第四步
+
+   - 子项
+   - 子项二
+
+     09. 甲
+     10. 乙
+
+   续段
+
+<!--THE END-->
+
+1. 甲项
+
+<!--THE END-->
+
+- 带代码
+
+  ```yaml
+  a:
+
+    b
+  ```
+- 带表格
+
+  | a | b |
+  | --- | --- |
+  | 1 | 2 |
+- 带引用
+
+  > 引用
+######## marks
+容量 10<sup>6</sup> 次，误差 10<sup>-3</sup>，H<sub>2</sub>O；额度 ~~1000 元~~ 2000 元
+
+**粗**<!-- -->*斜*<!-- -->***粗斜***<u>下划线</u><mark>高亮</mark>`代码 a|b`转义*
+
+仅 员工（提示：仅限"正式"员工） 可用，部分**加粗（提示：同一提示）**，**~~旧规定~~**，*x<sup>2</sup>*
+######## math
+勾股定理 $a^2+b^2=c^2 < 9$ 成立，见**上**$\frac{1}{2}$
+
+$$
+\int_0^1 x\,dx
+= \frac{1}{2} \text{且 } a<b
+$$
+######## media | 没有上传完的文件
+[视频](https://w.example.com/static-file/kb/v.mp4)
+
+[音频：录音](https://w.example.com/static-file/kb/a.mp3)
+
+[内嵌网页](https://player.example.com/embed/1?a=1&b=2)
+
+内嵌网页
+
+[内嵌网页](https://www.youtube-nocookie.com/embed/abcdefghijk?cc_lang_pref=zh-CN&rel=1)
+
+![流程截图](https://w.example.com/static-file/kb/p%20%281%29.png "图题")![](https://w.example.com/static-file/kb/q.png)
+
+（没有上传完的文件：没传完.mp4）
+
+传 （没有上传完的文件：没传完.png）
+######## table
+| 项目 | 额度 | 说明 |
+| --- | --- | --- |
+| 交通 | 100\|200 |  |
+|  |  | `a\|b`<br>第二行 |
+######## table code
+<table>
+<tr><th>命令</th><th>说明</th></tr>
+<tr><td>
+
+```sh
+a | b
+
+c
+```
+
+</td><td>
+
+$$ x|y $$
+
+[附件：a|b](https://w.example.com/static-file/a)
+
+[视频](https://w.example.com/static-file/v)
+
+```mermaid
+graph TD
+ A-->B
+```
+
+</td></tr>
+</table>
+######## table header column
+|  |  |
+| --- | --- |
+| 人数 | 3 |
+| 金额 | 4 |
+######## table header later
+|  |  |
+| --- | --- |
+| 说明 | x |
+| 人数 | 金额 |
+| 3 | 4 |
+######## table lists
+| 费用 | 可报销 | 不可报销 | 备注 |
+| --- | --- | --- | --- |
+| 酒水 |  | √ | - 需要审批<br>- 不超过 100 元<br>  - 含税 |
+| 住宿 | √ |  | - [x] 发票<br>- [ ] 水单 |
+| 交通 | 2. 飞机<br>3. 高铁 | 一<br>二 | > [!WARNING]<br>><br>> 注意<br>><br>> 限额<br>### 小标题<br>> 引用<br>* * * |
+######## table merged
+<table>
+<tr><th rowspan="2">项目</th><th colspan="2">额度</th></tr>
+<tr><th>上限</th><th>下限</th></tr>
+<tr><td>交通</td><td rowspan="2">1000</td><td>10</td></tr>
+<tr><td>住宿</td><td>20</td></tr>
+<tr><td colspan="3">合计</td></tr>
+</table>
+######## table nested
+<table>
+<tr><th>外</th><th>内</th></tr>
+<tr><td>x</td><td>
+
+| a | b |
+| --- | --- |
+| 1 | 2 |
+
+</td></tr>
+</table>
+######## table no header
+|  |  |
+| --- | --- |
+| a | b |
+| 1 | 2 |
+######## tasks
+- [ ] 看 [报销制度](https://w.example.com/node/1 "报销制度")$n+1$
+- [x] 第二项
+
+  - [ ] **子任务**
+- [ ] 附
+
+  [附件：模板.docx](https://w.example.com/static-file/kb/t.docx)

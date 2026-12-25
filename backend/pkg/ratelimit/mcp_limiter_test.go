@@ -245,3 +245,72 @@ func TestRetryRoundsUp(t *testing.T) {
 		t.Fatalf("%s", d)
 	}
 }
+
+// The readers' MCP service: per person and minute, and day; searches also per
+// knowledge base; wrong keys per address. Without Redis everything passes.
+func TestMCPLimiterReaders(t *testing.T) {
+	l, mr, now := newTestMCPLimiter(t, DefaultMCPLimits)
+	ctx := context.Background()
+	// pass: how many of n calls are allowed, and what the last was told
+	pass := func(n int, f func() MCPDecision) (ok int, last MCPDecision) {
+		for range n {
+			if last = f(); last.Allowed {
+				ok++
+			}
+		}
+		return ok, last
+	}
+	call := func(who string) func() MCPDecision {
+		return func() MCPDecision { return l.AllowReaderCall(ctx, who) }
+	}
+	search := func(who, kb string) func() MCPDecision {
+		return func() MCPDecision { return l.AllowReaderSearch(ctx, who, kb) }
+	}
+	bad := func() MCPDecision { return l.AllowBadReaderKey(ctx, "203.0.113.7") }
+	for name, c := range map[string]struct {
+		want int
+		f    func() MCPDecision
+	}{"calls": {60, call("a")}, "calls of another": {60, call("b")}, "searches": {20, search("a", "kb")}, "wrong keys": {30, bad}} {
+		if n, last := pass(c.want+5, c.f); n != c.want || last.RetryAfter != 40*time.Second {
+			t.Errorf("%s: %d allowed, then %+v", name, n, last)
+		}
+	}
+	total := 20
+	for _, who := range []string{"b", "c", "d", "e", "f", "g"} {
+		n, _ := pass(20, search(who, "kb"))
+		total += n
+	}
+	if n, _ := pass(1, search("a2", "kb2")); total != 120 || n != 1 {
+		t.Errorf("%d searches of a knowledge base in a minute; another one: %d", total, n)
+	}
+	for _, k := range mr.Keys() {
+		if mr.TTL(k) <= 0 {
+			t.Errorf("%s does not expire", k)
+		}
+	}
+
+	// 60 calls so far; the day ends at midnight
+	total = 60
+	var last MCPDecision
+	for range 40 {
+		*now = now.Add(time.Minute)
+		var n int
+		n, last = pass(60, call("a"))
+		total += n
+	}
+	midnight := time.Date(2026, 12, 24, 0, 0, 0, 0, time.Local)
+	if total != 2000 || last.Allowed || last.RetryAfter < midnight.Sub(*now) || last.RetryAfter > midnight.Sub(*now)+time.Second {
+		t.Errorf("%d calls in a day, then %+v", total, last)
+	}
+	*now = midnight
+	if n, _ := pass(1, call("a")); n != 1 {
+		t.Error("refused the next day")
+	}
+
+	mr.SetError("LOADING")
+	for name, f := range map[string]func() MCPDecision{"calls": call("a"), "searches": search("a", "kb"), "wrong keys": bad} {
+		if n, _ := pass(70, f); n != 70 {
+			t.Errorf("%s without Redis: %d of 70", name, n)
+		}
+	}
+}

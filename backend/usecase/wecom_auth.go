@@ -230,7 +230,7 @@ const (
 	// when WeCom is unreachable, a positive result this recent is still trusted
 	wecomMemberGrace = 24 * time.Hour
 	// the same for admin-console accounts: shorter, an admin-console account
-	// can change content
+	// can change content; and for readers' MCP keys, which work anywhere
 	wecomConsoleGrace = time.Hour
 )
 
@@ -728,32 +728,44 @@ func nonceMatches(want, got string) bool {
 // be reached, a positive result younger than wecomMemberGrace is trusted;
 // otherwise access is denied.
 func (u *WecomAuthUsecase) SessionMemberAllowed(ctx context.Context, userID string) bool {
+	allowed, err := u.memberStillAllowed(ctx, userID, wecomMemberGrace)
+	return allowed && err == nil
+}
+
+// MCPReaderAllowed is SessionMemberAllowed for the member behind a reader's
+// MCP key: without WeCom a positive result is trusted for wecomConsoleGrace
+// only, then ErrWecomUnavailable is returned.
+func (u *WecomAuthUsecase) MCPReaderAllowed(ctx context.Context, userID string) (bool, error) {
+	return u.memberStillAllowed(ctx, userID, wecomConsoleGrace)
+}
+
+func (u *WecomAuthUsecase) memberStillAllowed(ctx context.Context, userID string, grace time.Duration) (bool, error) {
 	userID = normalizeUserID(userID)
 	if !u.Enabled() || userID == "" {
-		return false
+		return false, nil
 	}
 	now := u.now()
 	u.memberMu.Lock()
 	prev, hasPrev := u.memberCache[userID]
 	u.memberMu.Unlock()
 	if hasPrev && now.Sub(prev.checked) < wecomMemberRecheck {
-		return prev.allowed
+		return prev.allowed, nil
 	}
 
 	allowed, err := u.checkMember(ctx, userID)
 	if err != nil {
-		if hasPrev && prev.allowed && now.Sub(prev.checked) < wecomMemberGrace {
+		if hasPrev && prev.allowed && now.Sub(prev.checked) < grace {
 			u.logger.Warn("wecom member re-check failed, using cached result", log.String("userid", userID), log.Error(err))
-			return true
+			return true, nil
 		}
 		u.logger.Error("wecom member re-check failed", log.String("userid", userID), log.Error(err))
-		return false
+		return false, fmt.Errorf("%w: %w", ErrWecomUnavailable, err)
 	}
 	if !allowed {
 		u.logger.Warn("wecom session revoked: member no longer allowed", log.String("userid", userID))
 	}
 	u.rememberMember(userID, allowed)
-	return allowed
+	return allowed, nil
 }
 
 func (u *WecomAuthUsecase) checkMember(ctx context.Context, userID string) (bool, error) {

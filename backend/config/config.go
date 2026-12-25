@@ -71,6 +71,9 @@ type MCPConfig struct {
 	// still be listed and revoked. On, each knowledge base has its own
 	// switch, off by default.
 	ReaderEnabled bool
+	// ReaderMaxConcurrent (MCP_READER_MAX_CONCURRENCY): MaxConcurrent for the
+	// readers' service, counted separately. Same default.
+	ReaderMaxConcurrent int
 }
 
 // WecomConfig configures WeCom (企业微信) web OAuth login for the admin
@@ -660,10 +663,13 @@ func overrideWithEnv(c *Config) error {
 		c.MCP.AllowedOrigins = append(c.MCP.AllowedOrigins, o)
 	}
 	intEnv("MCP_MAX_CONCURRENCY", &c.MCP.MaxConcurrent)
-	if c.MCP.MaxConcurrent == 0 {
-		c.MCP.MaxConcurrent = 3
-		if c.DB.IsMySQL() && c.DB.MaxOpenConns > 0 {
-			c.MCP.MaxConcurrent = max(1, c.DB.MaxOpenConns*3/10)
+	intEnv("MCP_READER_MAX_CONCURRENCY", &c.MCP.ReaderMaxConcurrent)
+	for _, n := range []*int{&c.MCP.MaxConcurrent, &c.MCP.ReaderMaxConcurrent} {
+		if *n == 0 {
+			*n = 3
+			if c.DB.IsMySQL() && c.DB.MaxOpenConns > 0 {
+				*n = max(1, c.DB.MaxOpenConns*3/10)
+			}
 		}
 	}
 	if env := os.Getenv("WECOM_ALLOWED_DEPARTMENTS"); env != "" {

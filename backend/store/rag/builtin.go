@@ -195,7 +195,7 @@ func (s *BuiltinRAG) UpsertRecords(ctx context.Context, req *UpsertRecordsReques
 	markdown := req.Content
 	if utils.IsLikelyHTML(req.Content) {
 		var err error
-		markdown, err = s.mdConv.ConvertString(req.Content)
+		markdown, err = indexMarkdown(ctx, s.mdConv, req.Content)
 		if err != nil {
 			return "", fmt.Errorf("convert html to markdown failed: %w", err)
 		}

@@ -2,6 +2,7 @@ package v1
 
 import (
 	"errors"
+	"net/http"
 
 	"github.com/labstack/echo/v4"
 
@@ -81,7 +82,7 @@ func (h *MCPReaderHandler) GetSetting(c echo.Context) error {
 // UpdateSetting
 //
 //	@Summary		打开或关闭读者只读 MCP
-//	@Description	关闭后，全部读者密钥从下一次请求起不能使用，但不会删除，重新打开后未过期的可以继续用。只有开启了企业微信登录的知识库可以打开。需要登录后台并有完全控制权限，不接受 API Token。
+//	@Description	关闭后，全部读者密钥从下一次请求起不能使用，但不会删除，重新打开后未过期的可以继续用。只有开启了企业微信登录的知识库可以打开；只读维护期间只能关闭。需要登录后台并有完全控制权限，不接受 API Token。
 //	@Tags			mcp_reader
 //	@Accept			json
 //	@Produce		json
@@ -93,6 +94,9 @@ func (h *MCPReaderHandler) UpdateSetting(c echo.Context) error {
 	var req domain.UpdateMCPReaderSettingReq
 	if ok, err := h.bind(c, &req); !ok {
 		return err
+	}
+	if *req.Enabled && middleware.ReadOnlyMode() {
+		return c.JSON(http.StatusServiceUnavailable, domain.PWResponse{Message: "系统维护中，暂时只能关闭，不能打开"})
 	}
 	if err := h.usecase.SetEnabled(c.Request().Context(), req.KBID, *req.Enabled, callerID(c)); err != nil {
 		return h.fail(c, "保存设置失败", err)

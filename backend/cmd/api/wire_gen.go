@@ -169,6 +169,8 @@ func createApp() (*App, error) {
 	mcpAuditRepo := pg2.NewMCPAuditRepo(db, logger)
 	mcpDocUsecase := usecase.NewMCPDocUsecase(nodeRepository, nodeUsecase, navRepository, mcpAuditRepo, cacheCache, logger)
 	mcpHandler := mcp.NewHandler(echo, configConfig, authMiddleware, mcpDocUsecase, cacheCache, logger)
+	mcpReaderDocUsecase := usecase.NewMCPReaderDocUsecase(nodeUsecase, chatUsecase, nodeRepository, mcpDocUsecase, cacheCache, logger)
+	readerHandler := mcp.NewReaderHandler(echo, configConfig, mcpReaderUsecase, wecomAuthUsecase, mcpReaderDocUsecase, mcpDocUsecase, cacheCache, logger)
 	documentFeedbackRepository := pg2.NewDocumentFeedbackRepository(db, logger)
 	documentFeedbackUsecase := usecase.NewDocumentFeedbackUsecase(documentFeedbackRepository, nodeRepository, authRepo, ipAddressRepo, shareAccessUsecase, logger)
 	docFeedbackHandler := v1.NewDocFeedbackHandler(echo, baseHandler, logger, authMiddleware, documentFeedbackUsecase)
@@ -197,6 +199,7 @@ func createApp() (*App, error) {
 		QASettingHandler:     qaSettingHandler,
 		AuthGroupSyncHandler: authGroupSyncHandler,
 		MCPHandler:           mcpHandler,
+		MCPReaderServer:      readerHandler,
 		DocFeedbackHandler:   docFeedbackHandler,
 		APITokenHandler:      apiTokenHandler,
 		FileAccessHandler:    fileAccessHandler,

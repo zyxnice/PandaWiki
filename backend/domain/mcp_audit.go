@@ -79,6 +79,12 @@ const (
 	MCPAuditReasonNoPermission    = "no_permission"
 	MCPAuditReasonAccountInactive = "account_inactive"
 	MCPAuditReasonKBDeleted       = "kb_deleted"
+	// a reader's key used on another knowledge base, or while its own does
+	// not offer the service
+	MCPAuditReasonOtherKB    = "other_kb"
+	MCPAuditReasonServiceOff = "service_off"
+	// a document its readers' AI tools may not read (not answerable)
+	MCPAuditReasonNotForAI = "not_for_ai"
 )
 
 // MCPAuditToolRequest is the Tool of a request refused before its message

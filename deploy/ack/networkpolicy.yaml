@@ -2,8 +2,10 @@
 # Requires a CNI that enforces NetworkPolicy (ACK Terway with NetworkPolicy
 # enabled, or Calico). Without enforcement these objects are no-ops.
 #
-# The ALB reaches pods from its vSwitches: the ipBlocks of allow-api, put in
-# the ranges of your own ALB.
+# The ALB reaches pods from its vSwitches: the ipBlocks of allow-api. They are
+# EXAMPLES (RFC 5737, nobody has them): override them with the ranges of your
+# own ALB in your overlay (README 5). Left as they are, a CNI that enforces
+# this lets nothing from outside the namespace in, the ALB included.
 # Only the two entry points (Caddy :80, admin nginx :8080, both in the api
 # pod) accept them.
 apiVersion: networking.k8s.io/v1
@@ -27,8 +29,8 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
-        - ipBlock: {cidr: 172.19.64.0/20}
-        - ipBlock: {cidr: 172.19.128.0/20}
+        - ipBlock: {cidr: 192.0.2.0/24} # EXAMPLE
+        - ipBlock: {cidr: 198.51.100.0/24} # EXAMPLE
       ports:
         - {port: 80, protocol: TCP}
         - {port: 8080, protocol: TCP}

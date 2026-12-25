@@ -16,18 +16,16 @@ proxies() {
     | sed 's/ #.*//' | tr -d "\"' \n"
 }
 
-# README, comments and this script show example values, never those of the
-# environment the manifests are filled in for
-awk '/^ *- host:/{print $3}' "$here/ingress.yaml" | sed -E 's/^[^.]+\.(.+\..+)$/\1/' > "$work/own"
-{ proxies "$here/configmap.yaml" | tr ',' '\n'; echo
-  grep -oE 'cidr: *[0-9.]+' "$here/networkpolicy.yaml" | sed 's/cidr: *//'
-} | awk -F. 'NF > 1 {print; print $1"."$2".*"}' >> "$work/own"
-grep -vE '(^|\.)example\.(com|org|net)$|^(192\.0\.2|198\.51\.100|203\.0\.113)\.|^(192\.0|198\.51|203\.0)\.\*$|^0\.0\.' "$work/own" | sort -u > "$work/own.real" || true
-{ cat "$here/README.md" "$here/check.sh"
-  find "$here" -name '*.yaml' -exec grep -hoE '(^|[[:space:]])#.*' {} +
-} > "$work/prose"
-if [ -s "$work/own.real" ] && grep -nF -f "$work/own.real" "$work/prose" >&2; then
-  fail docs "README.md or a comment names a real host or address, use an example value"
+# the manifests carry example values only (example.com, RFC 5737); an
+# environment's own belong in its overlay (README 5). Nothing here names what
+# was found: this runs in public logs.
+{ awk '/^ *- host:/{print $3} /^ *- hosts:/{h=1; next} h && /^ *- /{print $2; next} {h=0}' "$here/ingress.yaml"
+  sed -nE 's/^  WECOM_ADMIN_CONSOLE_URL: *"?(https?:\/\/)?([^"/ #]*).*/\2/p' "$here/configmap.yaml"
+  proxies "$here/configmap.yaml" | tr ',' '\n'; echo
+  grep -oE 'cidr: *[^} #]+' "$here/networkpolicy.yaml" | sed 's/cidr: *//'
+} | tr -d "\"'" | grep . > "$work/own"
+if grep -qvE '(^|\.)example\.(com|org|net)$|^(192\.0\.2|198\.51\.100|203\.0\.113)\.[0-9]+(/(2[4-9]|3[0-2]))?$' "$work/own"; then
+  fail values "a host, trusted proxy or ipBlock is not an example value: put your own in an overlay"
 fi
 
 for variant in base redis; do

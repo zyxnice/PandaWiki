@@ -11,7 +11,7 @@ patchedDependencies:
     hash: f79140f38990ebf14eff55fd047f59826273ace6d2ef4f8c986759f7c9814e6d
     path: patches/@ctzhian__tiptap@3.0.4.patch
   '@tiptap/extension-code-block-lowlight@3.14.0':
-    hash: a1ae4df9ef53414e1482eea91b40791ed57edc1420594cd0048d8a972f4a9020
+    hash: 3572ba0bb20971af46e381b6468f5f7a8b7310ef2d7898c7b3ff4e4747efd90d
     path: patches/@tiptap__extension-code-block-lowlight@3.14.0.patch
   '@tiptap/extension-list@3.14.0':
     hash: 2d34ea900db58d23472eb778c7feb75183e1e64d8660e57bb3ebc3f32d459ca7
@@ -20,7 +20,7 @@ patchedDependencies:
     hash: ff9869755b03282932c9da5af6cf25798ba8461367499c0c2b35343fc2195e22
     path: patches/@tiptap__extension-mathematics@3.14.0.patch
   '@tiptap/markdown@3.14.0':
-    hash: b972a20ab6ad12c9f3cdede10e8872b6171dc1427b4da8ee73e56f363fd8a917
+    hash: 11dd0c40db13abfdb96d57cb14518fb75b5e19e37e99a531cbb85e929d6127a0
     path: patches/@tiptap__markdown@3.14.0.patch
   marked@15.0.12:
     hash: 4e436f6a1e5e16d5bb014746744f027117c3e70206472264967ddc121618ea11
@@ -6234,7 +6234,7 @@ snapshots:
       '@tiptap/core': 3.14.0(@tiptap/pm@3.14.0)
       '@tiptap/extension-bubble-menu': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
       '@tiptap/extension-code': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))
-      '@tiptap/extension-code-block-lowlight': 3.14.0(patch_hash=a1ae4df9ef53414e1482eea91b40791ed57edc1420594cd0048d8a972f4a9020)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/extension-code-block@3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(highlight.js@11.11.1)(lowlight@3.3.0)
+      '@tiptap/extension-code-block-lowlight': 3.14.0(patch_hash=3572ba0bb20971af46e381b6468f5f7a8b7310ef2d7898c7b3ff4e4747efd90d)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/extension-code-block@3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(highlight.js@11.11.1)(lowlight@3.3.0)
       '@tiptap/extension-details': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/extension-text-style@3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0)))(@tiptap/pm@3.14.0)
       '@tiptap/extension-drag-handle-react': 3.14.0(@tiptap/extension-drag-handle@3.10.1(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/extension-collaboration@3.10.1(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(@tiptap/y-tiptap@3.0.0(prosemirror-model@1.25.4)(prosemirror-state@1.4.4)(prosemirror-view@1.41.3)(y-protocols@1.0.6(yjs@13.6.27))(yjs@13.6.27))(yjs@13.6.27))(@tiptap/extension-node-range@3.10.1(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(@tiptap/y-tiptap@3.0.0(prosemirror-model@1.25.4)(prosemirror-state@1.4.4)(prosemirror-view@1.41.3)(y-protocols@1.0.6(yjs@13.6.27))(yjs@13.6.27)))(@tiptap/pm@3.14.0)(@tiptap/react@3.14.0(@floating-ui/dom@1.7.4)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@tiptap/extension-emoji': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(@tiptap/suggestion@3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0))(emojibase@16.0.0)
@@ -6256,7 +6256,7 @@ snapshots:
       '@tiptap/extension-youtube': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))
       '@tiptap/extensions': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
       '@tiptap/html': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(happy-dom@20.0.10)
-      '@tiptap/markdown': 3.14.0(patch_hash=b972a20ab6ad12c9f3cdede10e8872b6171dc1427b4da8ee73e56f363fd8a917)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
+      '@tiptap/markdown': 3.14.0(patch_hash=11dd0c40db13abfdb96d57cb14518fb75b5e19e37e99a531cbb85e929d6127a0)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
       '@tiptap/pm': 3.14.0
       '@tiptap/react': 3.14.0(@floating-ui/dom@1.7.4)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@tiptap/starter-kit': 3.14.0
@@ -7407,7 +7407,7 @@ snapshots:
     dependencies:
       '@tiptap/extension-list': 3.14.0(patch_hash=2d34ea900db58d23472eb778c7feb75183e1e64d8660e57bb3ebc3f32d459ca7)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
 
-  '@tiptap/extension-code-block-lowlight@3.14.0(patch_hash=a1ae4df9ef53414e1482eea91b40791ed57edc1420594cd0048d8a972f4a9020)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/extension-code-block@3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(highlight.js@11.11.1)(lowlight@3.3.0)':
+  '@tiptap/extension-code-block-lowlight@3.14.0(patch_hash=3572ba0bb20971af46e381b6468f5f7a8b7310ef2d7898c7b3ff4e4747efd90d)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/extension-code-block@3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)(highlight.js@11.11.1)(lowlight@3.3.0)':
     dependencies:
       '@tiptap/core': 3.14.0(@tiptap/pm@3.14.0)
       '@tiptap/extension-code-block': 3.14.0(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)
@@ -7627,7 +7627,7 @@ snapshots:
       '@tiptap/pm': 3.14.0
       happy-dom: 20.0.10
 
-  '@tiptap/markdown@3.14.0(patch_hash=b972a20ab6ad12c9f3cdede10e8872b6171dc1427b4da8ee73e56f363fd8a917)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)':
+  '@tiptap/markdown@3.14.0(patch_hash=11dd0c40db13abfdb96d57cb14518fb75b5e19e37e99a531cbb85e929d6127a0)(@tiptap/core@3.14.0(@tiptap/pm@3.14.0))(@tiptap/pm@3.14.0)':
     dependencies:
       '@tiptap/core': 3.14.0(@tiptap/pm@3.14.0)
       '@tiptap/pm': 3.14.0

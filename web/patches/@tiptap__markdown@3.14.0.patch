@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6411124baaaebeade0c62080b633be24694d30c0 100644
+index f1d1de07875ac295b5ac7cca501d98c88d27fda9..072c6240125fa1d0a0e7ba2981e1fce6fc69bd8d 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -93,6 +93,180 @@ function assumeContentType(content, contentType) {
@@ -307,7 +307,21 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6411124baaaebeade0c62080b633be24
            nestedTokens
          };
        }
-@@ -678,7 +901,15 @@ var MarkdownManager = class {
+@@ -645,7 +868,12 @@ var MarkdownManager = class {
+       return null;
+     }
+     try {
+-      const parsed = _core.generateJSON.call(void 0, html, this.baseExtensions);
++      // PandaWiki patch: generateJSON(html, this.baseExtensions) made the schema anew for every tag, some
++      // 2 ms each: a table with a thousand <br> took seconds to open
++      if (!this.htmlSchema || this.htmlSchema.extensions !== this.baseExtensions) {
++        this.htmlSchema = { extensions: this.baseExtensions, schema: _core.getSchema.call(void 0, this.baseExtensions) };
++      }
++      const parsed = _core.createNodeFromContent.call(void 0, html, this.htmlSchema.schema, { slice: false }).toJSON();
+       if (parsed.type === "doc" && parsed.content) {
+         if (token.block) {
+           return parsed.content;
+@@ -678,7 +906,15 @@ var MarkdownManager = class {
          if (!Array.isArray(nodes) && nodes.content) {
            return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
          }
@@ -324,7 +338,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6411124baaaebeade0c62080b633be24
        },
        indent: (content) => {
          return this.indentString + content;
-@@ -714,6 +945,22 @@ var MarkdownManager = class {
+@@ -714,6 +950,22 @@ var MarkdownManager = class {
    renderNodesWithMarkBoundaries(nodes, parentNode, separator = "", level = 0) {
      const result = [];
      const activeMarks = /* @__PURE__ */ new Map();
@@ -347,7 +361,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6411124baaaebeade0c62080b633be24
      nodes.forEach((node, i) => {
        const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
        if (!node.type) {
-@@ -721,6 +968,11 @@ var MarkdownManager = class {
+@@ -721,6 +973,11 @@ var MarkdownManager = class {
        }
        if (node.type === "text") {
          let textContent = node.text || "";
@@ -359,7 +373,7 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6411124baaaebeade0c62080b633be24
          const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
          const marksToClose = findMarksToClose(activeMarks, currentMarks);
          const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
-@@ -766,18 +1018,22 @@ var MarkdownManager = class {
+@@ -766,18 +1023,22 @@ var MarkdownManager = class {
            const mark = activeMarks.get(markType);
            const closeMarkdown = this.getMarkClosing(markType, mark);
            if (closeMarkdown) {
@@ -385,19 +399,26 @@ index f1d1de07875ac295b5ac7cca501d98c88d27fda9..6411124baaaebeade0c62080b633be24
      });
      return result.join(separator);
 diff --git a/dist/index.js b/dist/index.js
-index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec17287b69 100644
+index 9e6f25f86ade5ddbd7462084e97390ac0e110797..14259157c54f880f1e3361a90a3e3cb45aed2935 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -10,7 +10,7 @@ import {
-   generateJSON,
-   getExtensionField
+@@ -6,11 +6,12 @@ import {
+ 
+ // src/MarkdownManager.ts
+ import {
++  createNodeFromContent,
+   flattenExtensions,
+-  generateJSON,
+-  getExtensionField
++  getExtensionField,
++  getSchema
  } from "@tiptap/core";
 -import { marked } from "marked";
 +import { Marked } from "marked";
  
  // src/utils.ts
  function wrapInMarkdownBlock(prefix, content) {
-@@ -93,6 +93,180 @@ function assumeContentType(content, contentType) {
+@@ -93,6 +94,180 @@ function assumeContentType(content, contentType) {
    return contentType;
  }
  
@@ -578,7 +599,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
  // src/MarkdownManager.ts
  var MarkdownManager = class {
    /**
-@@ -107,8 +281,11 @@ var MarkdownManager = class {
+@@ -107,8 +282,11 @@ var MarkdownManager = class {
      this.extensions = [];
      this.lastParseResult = null;
      var _a, _b, _c, _d, _e;
@@ -592,7 +613,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
      this.indentStyle = (_c = (_b = options == null ? void 0 : options.indentation) == null ? void 0 : _b.style) != null ? _c : "space";
      this.indentSize = (_e = (_d = options == null ? void 0 : options.indentation) == null ? void 0 : _d.size) != null ? _e : 2;
      this.baseExtensions = (options == null ? void 0 : options.extensions) || [];
-@@ -122,7 +299,7 @@ var MarkdownManager = class {
+@@ -122,7 +300,7 @@ var MarkdownManager = class {
        const flattened = flattenExtensions(options.extensions);
        flattened.forEach((ext) => this.registerExtension(ext, false));
      }
@@ -601,7 +622,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
    }
    /** Returns the underlying marked instance. */
    get instance() {
-@@ -176,7 +353,7 @@ var MarkdownManager = class {
+@@ -176,7 +354,7 @@ var MarkdownManager = class {
      if (tokenizer && this.hasMarked()) {
        this.registerTokenizer(tokenizer);
        if (recreateLexer) {
@@ -610,7 +631,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
        }
      }
    }
-@@ -198,6 +375,25 @@ var MarkdownManager = class {
+@@ -198,6 +376,25 @@ var MarkdownManager = class {
        inlineTokens: tokenizeInline,
        blockTokens: tokenizeBlock
      };
@@ -636,7 +657,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
      let startCb;
      if (!start) {
        startCb = (src) => {
-@@ -211,12 +407,31 @@ var MarkdownManager = class {
+@@ -211,12 +408,31 @@ var MarkdownManager = class {
      } else {
        startCb = typeof start === "function" ? start : (src) => src.indexOf(start);
      }
@@ -671,7 +692,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
          if (result && result.type) {
            return {
              ...result,
-@@ -351,6 +566,7 @@ var MarkdownManager = class {
+@@ -351,6 +567,7 @@ var MarkdownManager = class {
          const firstLineMatch = lines[0].match(/^\s*[-+*]\s+\[([ xX])\]\s+(.*)$/);
          const mainContent = firstLineMatch ? firstLineMatch[2] : "";
          let nestedTokens = [];
@@ -679,7 +700,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
          if (lines.length > 1) {
            const nestedRaw = lines.slice(1).join("\n");
            if (nestedRaw.trim()) {
-@@ -365,7 +581,13 @@ var MarkdownManager = class {
+@@ -365,7 +582,13 @@ var MarkdownManager = class {
                  return line.slice(minIndent);
                });
                const nestedContent = trimmedLines.join("\n").trim();
@@ -694,7 +715,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
                  nestedTokens = this.markedInstance.lexer(`${nestedContent}
  `);
                }
-@@ -380,6 +602,7 @@ var MarkdownManager = class {
+@@ -380,6 +603,7 @@ var MarkdownManager = class {
            checked: checked != null ? checked : false,
            text: mainContent,
            tokens: this.lexer.inlineTokens(mainContent),
@@ -702,7 +723,21 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
            nestedTokens
          };
        }
-@@ -678,7 +901,15 @@ var MarkdownManager = class {
+@@ -645,7 +869,12 @@ var MarkdownManager = class {
+       return null;
+     }
+     try {
+-      const parsed = generateJSON(html, this.baseExtensions);
++      // PandaWiki patch: generateJSON(html, this.baseExtensions) made the schema anew for every tag, some
++      // 2 ms each: a table with a thousand <br> took seconds to open
++      if (!this.htmlSchema || this.htmlSchema.extensions !== this.baseExtensions) {
++        this.htmlSchema = { extensions: this.baseExtensions, schema: getSchema(this.baseExtensions) };
++      }
++      const parsed = createNodeFromContent(html, this.htmlSchema.schema, { slice: false }).toJSON();
+       if (parsed.type === "doc" && parsed.content) {
+         if (token.block) {
+           return parsed.content;
+@@ -678,7 +907,15 @@ var MarkdownManager = class {
          if (!Array.isArray(nodes) && nodes.content) {
            return this.renderNodes(nodes.content, node, separator || "", index, childLevel);
          }
@@ -719,7 +754,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
        },
        indent: (content) => {
          return this.indentString + content;
-@@ -714,6 +945,22 @@ var MarkdownManager = class {
+@@ -714,6 +951,22 @@ var MarkdownManager = class {
    renderNodesWithMarkBoundaries(nodes, parentNode, separator = "", level = 0) {
      const result = [];
      const activeMarks = /* @__PURE__ */ new Map();
@@ -742,7 +777,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
      nodes.forEach((node, i) => {
        const nextNode = i < nodes.length - 1 ? nodes[i + 1] : null;
        if (!node.type) {
-@@ -721,6 +968,11 @@ var MarkdownManager = class {
+@@ -721,6 +974,11 @@ var MarkdownManager = class {
        }
        if (node.type === "text") {
          let textContent = node.text || "";
@@ -754,7 +789,7 @@ index 9e6f25f86ade5ddbd7462084e97390ac0e110797..45b7a230fbce842c3ee0692df83fefec
          const currentMarks = new Map((node.marks || []).map((mark) => [mark.type, mark]));
          const marksToClose = findMarksToClose(activeMarks, currentMarks);
          const marksToOpen = findMarksToOpen(activeMarks, currentMarks);
-@@ -766,18 +1018,22 @@ var MarkdownManager = class {
+@@ -766,18 +1024,22 @@ var MarkdownManager = class {
            const mark = activeMarks.get(markType);
            const closeMarkdown = this.getMarkClosing(markType, mark);
            if (closeMarkdown) {

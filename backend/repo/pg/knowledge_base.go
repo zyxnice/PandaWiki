@@ -678,6 +678,12 @@ func (r *KnowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, kbID 
 		if err := revokeMCPTokensTx(tx, "kb_id = ?", kbID); err != nil {
 			return err
 		}
+		if err := revokeMCPReaderTokensTx(tx, "kb_id = ?", kbID); err != nil {
+			return err
+		}
+		if err := tx.Where("kb_id = ?", kbID).Delete(&domain.MCPReaderSetting{}).Error; err != nil {
+			return err
+		}
 		if err := deleteAPITokensTx(tx, "kb_id = ?", kbID); err != nil {
 			return err
 		}

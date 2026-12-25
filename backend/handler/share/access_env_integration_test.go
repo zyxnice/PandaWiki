@@ -81,6 +81,7 @@ type accessEnv struct {
 	ctx    context.Context
 	db     *pg.DB
 	rdb    *cache.Cache
+	mr     *miniredis.Miniredis // behind rdb
 	e      *echo.Echo
 	tag    string
 	logger *log.Logger
@@ -390,7 +391,7 @@ func newAccessEnv(t *testing.T) *accessEnv {
 		t.Fatal(err)
 	}
 	env := &accessEnv{
-		t: t, ctx: context.Background(), db: db, rdb: rdb,
+		t: t, ctx: context.Background(), db: db, rdb: rdb, mr: mr,
 		tag:    strings.ReplaceAll(uuid.NewString(), "-", "")[:10],
 		logger: &log.Logger{Logger: slog.Default()},
 		node:   map[string]string{}, group: map[string]uint{}, auth: map[string]uint{},

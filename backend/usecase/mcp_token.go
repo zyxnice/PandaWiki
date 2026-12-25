@@ -75,6 +75,15 @@ func hashMCPToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// newMCPKey returns a new random key that starts with prefix.
+func newMCPKey(prefix string) (string, error) {
+	secret := make([]byte, mcpTokenSecretBytes)
+	if _, err := rand.Read(secret); err != nil {
+		return "", fmt.Errorf("generate mcp key: %w", err)
+	}
+	return prefix + base64.RawURLEncoding.EncodeToString(secret), nil
+}
+
 type mcpTokenStore interface {
 	Create(ctx context.Context, t *domain.MCPToken, maxPerKB, maxPerUser int, now time.Time) error
 	GetAuthRow(ctx context.Context, tokenHash string) (*domain.MCPTokenAuthRow, error)
@@ -143,11 +152,10 @@ func (u *MCPTokenUsecase) Create(ctx context.Context, userID string, req *domain
 		return nil, domain.ErrMCPTokenPermission
 	}
 
-	secret := make([]byte, mcpTokenSecretBytes)
-	if _, err := rand.Read(secret); err != nil {
-		return nil, fmt.Errorf("generate mcp token: %w", err)
+	token, err := newMCPKey(MCPTokenPrefix)
+	if err != nil {
+		return nil, err
 	}
-	token := MCPTokenPrefix + base64.RawURLEncoding.EncodeToString(secret)
 	now := u.now()
 	t := &domain.MCPToken{
 		ID:          uuid.NewString(),

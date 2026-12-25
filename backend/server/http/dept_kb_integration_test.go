@@ -1077,6 +1077,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewUserHandler(e, base, env.logger, nil, env.auth, env.cfg, env.rdb)
 	v1.NewWecomLoginHandler(e, base, env.logger, nil, nil)
 	v1.NewMCPTokenHandler(e, base, env.logger, env.auth, nil)
+	v1.NewMCPReaderHandler(e, base, env.logger, env.auth, nil)
 	v1.NewAuthGroupHandler(e, base, env.logger, env.auth, nil)
 	v1.NewAuthGroupSyncHandler(e, base, env.logger, env.auth, nil)
 	v1.NewDocFeedbackHandler(e, base, env.logger, env.auth, nil)
@@ -1195,6 +1196,11 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"POST", "/api/v1/mcp_token/revoke", `{"id":"x"}`, needLogin + needSession},
 		{"GET", "/api/v1/mcp_token/kb/list" + q, "", needFull + needSession},
 		{"POST", "/api/v1/mcp_token/kb/revoke", `{"kb_id":"` + A + `","id":"x"}`, needFull + needSession},
+		{"GET", "/api/v1/mcp_reader/setting" + q, "", needFull + needSession},
+		{"PUT", "/api/v1/mcp_reader/setting", kbBody, needFull + needSession},
+		{"GET", "/api/v1/mcp_reader/keys" + q, "", needFull + needSession},
+		{"POST", "/api/v1/mcp_reader/keys/revoke", kbBody, needFull + needSession},
+		{"POST", "/api/v1/mcp_reader/keys/revoke_all", kbBody, needFull + needSession},
 		{"POST", "/api/pro/v1/token/create", kbBody, needFull + needSession},
 		{"GET", "/api/pro/v1/token/list" + q, "", needFull + needSession},
 		{"PATCH", "/api/pro/v1/token/update", kbBody, needFull + needSession},
@@ -1278,6 +1284,11 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	mcpTok, err := env.mcp.Create(context.Background(), env.users[roleFull], &domain.MCPTokenCreateReq{KBID: A, Name: "it", Permission: consts.UserKBPermissionFullControl})
 	env.must(err)
 	callers = append(callers, caller{name: "mcp token", bearer: mcpTok.Token, as: asNobody})
+	// a reader's key: refused as well, even if an API token looked like one
+	readerKey := usecase.MCPReaderKeyPrefix + strings.Repeat("a", 43)
+	env.must(env.db.Create(&domain.APIToken{ID: uuid.NewString(), Name: "it", UserID: env.users[roleFull], Token: readerKey, KbId: A,
+		Permission: consts.UserKBPermissionFullControl, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error)
+	callers = append(callers, caller{name: "reader's key", bearer: readerKey, as: asNobody})
 	serve := func(req *http.Request) int {
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)

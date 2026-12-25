@@ -41,6 +41,7 @@ export const ONCE_ROUTES = new Set([
   '/share/pro/v1/contribute/submit',
   '/share/pro/v1/document/feedback',
   '/share/v1/comment',
+  '/share/v1/mcp/key',
 ]);
 
 const SAFE_TO_REPEAT = '网络中断，不确定是否已提交。可以再点一次，不会重复创建';

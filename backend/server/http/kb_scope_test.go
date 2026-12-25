@@ -132,6 +132,11 @@ var kbRoutes = map[string]kbRoute{
 	"POST /api/v1/crawler/export":                {req: func() any { return &crawlerv1.CrawlerExportReq{} }},
 	"POST /api/v1/mcp_token":                     {req: func() any { return &domain.MCPTokenCreateReq{} }},
 	"GET /api/v1/mcp_token/kb/list":              {req: func() any { return &domain.MCPTokenKBListReq{} }},
+	"GET /api/v1/mcp_reader/setting":             {req: func() any { return &domain.MCPReaderSettingReq{} }},
+	"PUT /api/v1/mcp_reader/setting":             {req: func() any { return &domain.UpdateMCPReaderSettingReq{} }},
+	"GET /api/v1/mcp_reader/keys":                {req: func() any { return &domain.MCPReaderKBKeysReq{} }},
+	"POST /api/v1/mcp_reader/keys/revoke":        {req: func() any { return &domain.MCPReaderKBRevokeReq{} }},
+	"POST /api/v1/mcp_reader/keys/revoke_all":    {req: func() any { return &domain.MCPReaderKBRevokeAllReq{} }},
 	"POST /api/v1/mcp_token/kb/revoke":           {req: func() any { return &domain.MCPTokenKBRevokeReq{} }},
 	"POST /api/pro/v1/auth/group/create":         {req: func() any { return &authv1.AuthGroupCreateReq{} }},
 	"PATCH /api/pro/v1/auth/group/update":        {req: func() any { return &authv1.AuthGroupUpdateReq{} }},
@@ -209,6 +214,7 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewFileAccessHandler(e, base, logger, auth, nil)
 	v1.NewCrawlerHandler(e, base, auth, logger, &config.Config{}, nil, nil)
 	v1.NewMCPTokenHandler(e, base, logger, auth, nil)
+	v1.NewMCPReaderHandler(e, base, logger, auth, nil)
 	v1.NewAuthGroupHandler(e, base, logger, auth, nil)
 	v1.NewContributeHandler(e, base, logger, auth, nil)
 	v1.NewDocFeedbackHandler(e, base, logger, auth, nil)

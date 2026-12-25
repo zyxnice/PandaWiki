@@ -56,10 +56,14 @@ const (
 // Status of the token at now. An active token can still be refused when its
 // creator lost the account or the permission.
 func (t *MCPToken) Status(now time.Time) MCPTokenStatus {
+	return mcpKeyStatus(t.RevokedAt, t.ExpiresAt, now)
+}
+
+func mcpKeyStatus(revokedAt *time.Time, expiresAt, now time.Time) MCPTokenStatus {
 	switch {
-	case t.RevokedAt != nil:
+	case revokedAt != nil:
 		return MCPTokenStatusRevoked
-	case !now.Before(t.ExpiresAt):
+	case !now.Before(expiresAt):
 		return MCPTokenStatusExpired
 	}
 	return MCPTokenStatusActive

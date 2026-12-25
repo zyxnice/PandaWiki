@@ -66,6 +66,11 @@ type MCPConfig struct {
 	// at a time, so MCP never holds more than this many connections of the
 	// pool. Default: 3 (with MySQL: 3/10 of DB_MAX_OPEN_CONNS, at least 1).
 	MaxConcurrent int
+	// ReaderEnabled (MCP_READER_ENABLED, default true): off, readers can
+	// neither create nor use read-only keys on any knowledge base; keys can
+	// still be listed and revoked. On, each knowledge base has its own
+	// switch, off by default.
+	ReaderEnabled bool
 }
 
 // WecomConfig configures WeCom (企业微信) web OAuth login for the admin
@@ -641,6 +646,8 @@ func overrideWithEnv(c *Config) error {
 	// MCP endpoint
 	c.MCP.Enabled = true
 	boolEnv("MCP_ENABLED", &c.MCP.Enabled, false)
+	c.MCP.ReaderEnabled = true
+	boolEnv("MCP_READER_ENABLED", &c.MCP.ReaderEnabled, false)
 	c.MCP.AllowedHosts = lowerAll(splitList(os.Getenv("MCP_ALLOWED_HOSTS")))
 	c.MCP.AllowedOrigins = nil
 	for _, o := range lowerAll(splitList(os.Getenv("MCP_ALLOWED_ORIGINS"))) {

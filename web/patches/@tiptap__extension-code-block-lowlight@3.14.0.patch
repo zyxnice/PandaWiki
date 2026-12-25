@@ -1,8 +1,8 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 9924615f750bbbcaff486aa3f01ceabdae704aef..5f531202b6c9809ce96ca54f678a37d0edca7361 100644
+index 9924615f750bbbcaff486aa3f01ceabdae704aef..6659d170ab9d66c5a3d1c7e7147a53c221268320 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -58,6 +58,186 @@ function parseNodes(nodes, className = []) {
+@@ -58,6 +58,187 @@ function parseNodes(nodes, className = []) {
  function getHighlightNodes(result) {
    return result.value || result.children || [];
  }
@@ -155,8 +155,9 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..5f531202b6c9809ce96ca54f678a37d0
 +  return added ? [...nodes, { text: added, classes: [] }] : nodes;
 +}
 +// before: what this returned for the document before a change. Code that is the same stays as it
-+// was, with or without colors, and what it took still counts
-+function highlightBlocks(lowlight, blocks, before) {
++// was, with or without colors, and what it took still counts. isEdited: it was shown by the same
++// editor. Another one gets no colors from before a change (isKept), see below
++function highlightBlocks(lowlight, blocks, before, isEdited) {
 +  const keyOf = ({ language, text }) => `${language}\n${text}`;
 +  const known = new Map(before.map((it) => [keyOf(it), it]));
 +  const out = blocks.map((block) => known.get(keyOf(block)));
@@ -165,18 +166,18 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..5f531202b6c9809ce96ca54f678a37d0
 +  blocks.forEach((block, i) => {
 +    if (out[i]) return;
 +    const key = keyOf(block);
-+    const old = before.length === blocks.length ? before[i] : void 0;
++    const old = isEdited && before.length === blocks.length ? before[i] : void 0;
 +    const ends = old && sameEnds(old.text, block.text);
 +    let made = known.get(key);
 +    if (!made && ends && old.language === block.language && (!old.isDone || old.time > MAX_EDIT_TIME)) {
-+      made = { ...old, ...block, nodes: keepColors(old, block.text, ends) };
++      made = { ...old, ...block, nodes: keepColors(old, block.text, ends), isKept: true };
 +    }
 +    if (!made) {
 +      const isLong = chars + block.text.length > MAX_CHARS;
-+      const isEdited = ends && old.isDone;
-+      made = highlightBlock(lowlight, block, isLong ? 0 : Math.max(MAX_TIME - time, isEdited ? MAX_EDIT_TIME : 0));
-+      if (!made.isDone && !isLong && isEdited && old.language === block.language) {
-+        made = { ...made, nodes: keepColors(old, block.text, ends), isDone: true, time: MAX_EDIT_TIME + 1 };
++      const isChanged = ends && old.isDone;
++      made = highlightBlock(lowlight, block, isLong ? 0 : Math.max(MAX_TIME - time, isChanged ? MAX_EDIT_TIME : 0));
++      if (!made.isDone && !isLong && isChanged && old.language === block.language) {
++        made = { ...made, nodes: keepColors(old, block.text, ends), isDone: true, time: MAX_EDIT_TIME + 1, isKept: true };
 +      }
 +    }
 +    if (!known.has(key)) time += made.time;
@@ -189,7 +190,7 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..5f531202b6c9809ce96ca54f678a37d0
  function registered(aliasOrLanguage) {
    return Boolean(import_core2.default.getLanguage(aliasOrLanguage));
  }
-@@ -65,16 +245,30 @@ function getDecorations({
+@@ -65,16 +246,31 @@ function getDecorations({
    doc,
    name,
    lowlight,
@@ -218,13 +219,14 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..5f531202b6c9809ce96ca54f678a37d0
 +  });
 +  const helper = helperOf(lowlight);
 +  // another editor may have shown the same document
-+  memory.blocks = helper.latest = highlightBlocks(lowlight, shown.map(({ language, text }) => ({ language, text })), memory.blocks || helper.latest);
++  memory.blocks = highlightBlocks(lowlight, shown.map(({ language, text }) => ({ language, text })), memory.blocks || helper.latest, !!memory.blocks);
++  helper.latest = memory.blocks.filter((it) => !it.isKept);
 +  shown.forEach(({ from }, i) => {
 +    memory.blocks[i].nodes.forEach((node) => {
        const to = from + node.text.length;
        if (node.classes.length) {
          const decoration = import_view.Decoration.inline(from, to, {
-@@ -98,6 +292,7 @@ function LowlightPlugin({
+@@ -98,6 +294,7 @@ function LowlightPlugin({
    if (!["highlight", "highlightAuto", "listLanguages"].every((api) => isFunction(lowlight[api]))) {
      throw Error("You should provide an instance of lowlight to use the code-block-lowlight extension");
    }
@@ -232,7 +234,7 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..5f531202b6c9809ce96ca54f678a37d0
    const lowlightPlugin = new import_state.Plugin({
      key: new import_state.PluginKey("lowlight"),
      state: {
-@@ -105,7 +300,8 @@ function LowlightPlugin({
+@@ -105,7 +302,8 @@ function LowlightPlugin({
          doc,
          name,
          lowlight,
@@ -242,7 +244,7 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..5f531202b6c9809ce96ca54f678a37d0
        }),
        apply: (transaction, decorationSet, oldState, newState) => {
          const oldNodeName = oldState.selection.$head.parent.type.name;
-@@ -135,7 +331,8 @@ function LowlightPlugin({
+@@ -135,7 +333,8 @@ function LowlightPlugin({
              doc: transaction.doc,
              name,
              lowlight,
@@ -253,10 +255,10 @@ index 9924615f750bbbcaff486aa3f01ceabdae704aef..5f531202b6c9809ce96ca54f678a37d0
          }
          return decorationSet.map(transaction.mapping, transaction.doc);
 diff --git a/dist/index.js b/dist/index.js
-index 438b0f26c55dec531d7cd08f6c76af35247b0b73..33ab745b5bf3c54c2ff343e94bffd8a932fd36ee 100644
+index 438b0f26c55dec531d7cd08f6c76af35247b0b73..5351af72e75eb810a0d4b6ad3e9904edc08a45c3 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -21,6 +21,186 @@ function parseNodes(nodes, className = []) {
+@@ -21,6 +21,187 @@ function parseNodes(nodes, className = []) {
  function getHighlightNodes(result) {
    return result.value || result.children || [];
  }
@@ -409,8 +411,9 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..33ab745b5bf3c54c2ff343e94bffd8a9
 +  return added ? [...nodes, { text: added, classes: [] }] : nodes;
 +}
 +// before: what this returned for the document before a change. Code that is the same stays as it
-+// was, with or without colors, and what it took still counts
-+function highlightBlocks(lowlight, blocks, before) {
++// was, with or without colors, and what it took still counts. isEdited: it was shown by the same
++// editor. Another one gets no colors from before a change (isKept), see below
++function highlightBlocks(lowlight, blocks, before, isEdited) {
 +  const keyOf = ({ language, text }) => `${language}\n${text}`;
 +  const known = new Map(before.map((it) => [keyOf(it), it]));
 +  const out = blocks.map((block) => known.get(keyOf(block)));
@@ -419,18 +422,18 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..33ab745b5bf3c54c2ff343e94bffd8a9
 +  blocks.forEach((block, i) => {
 +    if (out[i]) return;
 +    const key = keyOf(block);
-+    const old = before.length === blocks.length ? before[i] : void 0;
++    const old = isEdited && before.length === blocks.length ? before[i] : void 0;
 +    const ends = old && sameEnds(old.text, block.text);
 +    let made = known.get(key);
 +    if (!made && ends && old.language === block.language && (!old.isDone || old.time > MAX_EDIT_TIME)) {
-+      made = { ...old, ...block, nodes: keepColors(old, block.text, ends) };
++      made = { ...old, ...block, nodes: keepColors(old, block.text, ends), isKept: true };
 +    }
 +    if (!made) {
 +      const isLong = chars + block.text.length > MAX_CHARS;
-+      const isEdited = ends && old.isDone;
-+      made = highlightBlock(lowlight, block, isLong ? 0 : Math.max(MAX_TIME - time, isEdited ? MAX_EDIT_TIME : 0));
-+      if (!made.isDone && !isLong && isEdited && old.language === block.language) {
-+        made = { ...made, nodes: keepColors(old, block.text, ends), isDone: true, time: MAX_EDIT_TIME + 1 };
++      const isChanged = ends && old.isDone;
++      made = highlightBlock(lowlight, block, isLong ? 0 : Math.max(MAX_TIME - time, isChanged ? MAX_EDIT_TIME : 0));
++      if (!made.isDone && !isLong && isChanged && old.language === block.language) {
++        made = { ...made, nodes: keepColors(old, block.text, ends), isDone: true, time: MAX_EDIT_TIME + 1, isKept: true };
 +      }
 +    }
 +    if (!known.has(key)) time += made.time;
@@ -443,7 +446,7 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..33ab745b5bf3c54c2ff343e94bffd8a9
  function registered(aliasOrLanguage) {
    return Boolean(highlight.getLanguage(aliasOrLanguage));
  }
-@@ -28,16 +208,30 @@ function getDecorations({
+@@ -28,16 +209,31 @@ function getDecorations({
    doc,
    name,
    lowlight,
@@ -472,13 +475,14 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..33ab745b5bf3c54c2ff343e94bffd8a9
 +  });
 +  const helper = helperOf(lowlight);
 +  // another editor may have shown the same document
-+  memory.blocks = helper.latest = highlightBlocks(lowlight, shown.map(({ language, text }) => ({ language, text })), memory.blocks || helper.latest);
++  memory.blocks = highlightBlocks(lowlight, shown.map(({ language, text }) => ({ language, text })), memory.blocks || helper.latest, !!memory.blocks);
++  helper.latest = memory.blocks.filter((it) => !it.isKept);
 +  shown.forEach(({ from }, i) => {
 +    memory.blocks[i].nodes.forEach((node) => {
        const to = from + node.text.length;
        if (node.classes.length) {
          const decoration = Decoration.inline(from, to, {
-@@ -61,6 +255,7 @@ function LowlightPlugin({
+@@ -61,6 +257,7 @@ function LowlightPlugin({
    if (!["highlight", "highlightAuto", "listLanguages"].every((api) => isFunction(lowlight[api]))) {
      throw Error("You should provide an instance of lowlight to use the code-block-lowlight extension");
    }
@@ -486,7 +490,7 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..33ab745b5bf3c54c2ff343e94bffd8a9
    const lowlightPlugin = new Plugin({
      key: new PluginKey("lowlight"),
      state: {
-@@ -68,7 +263,8 @@ function LowlightPlugin({
+@@ -68,7 +265,8 @@ function LowlightPlugin({
          doc,
          name,
          lowlight,
@@ -496,7 +500,7 @@ index 438b0f26c55dec531d7cd08f6c76af35247b0b73..33ab745b5bf3c54c2ff343e94bffd8a9
        }),
        apply: (transaction, decorationSet, oldState, newState) => {
          const oldNodeName = oldState.selection.$head.parent.type.name;
-@@ -98,7 +294,8 @@ function LowlightPlugin({
+@@ -98,7 +296,8 @@ function LowlightPlugin({
              doc: transaction.doc,
              name,
              lowlight,

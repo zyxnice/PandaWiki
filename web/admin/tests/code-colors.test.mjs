@@ -212,6 +212,36 @@ for (const build of Object.keys(builds)) {
       }
     });
 
+    await t.test('an editor opened later does not get old colors', () => {
+      // a comment from the start on: what was code before is part of it
+      const text = code(1).repeat(4);
+      for (const [language, cost, after] of [
+        ['js', 400, 400],
+        [undefined, 400 / LANGUAGES, 400 / LANGUAGES],
+        // stopped: no colors at all when it is opened
+        [undefined, 40 / LANGUAGES, 5000 / LANGUAGES],
+      ]) {
+        const slow = { cost: (_, it) => (it.startsWith('/*') ? after : cost) };
+        const now = [['/*' + text, language]];
+        const edited = type(open(build, [[text, language]], slow), 0, '/*');
+        const old = pieces(edited, 0);
+        assert.ok(old.length > 8, `${old}`);
+        const { lowlight } = edited;
+        const step = spent(() => open(build, now, { lowlight }));
+        assert.ok(step.calls > 0);
+        assert.deepEqual(pieces(step.it, 0), pieces(open(build, now, slow), 0));
+        assert.notDeepEqual(pieces(step.it, 0), old);
+        // known from now on
+        assert.equal(spent(() => open(build, now, { lowlight })).calls, 0);
+        // and what is like it is not taken for it after a change
+        const other = [[text, language]];
+        assert.deepEqual(
+          pieces(open(build, other, { lowlight }), 0),
+          pieces(open(build, other, slow), 0),
+        );
+      }
+    });
+
     await t.test('other text gets its own colors', () => {
       const it = open(build, [['a'.repeat(50), 'js']], { cost: () => 5000 });
       assert.deepEqual(colors(it), [0]);

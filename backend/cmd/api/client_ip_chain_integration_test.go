@@ -548,7 +548,22 @@ func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
 	}
 	check(chainHost, mark, marked...)
 	check(chainHost, consts.ProxyMarkFrontEndOnly, plain...)
-	check(chainHost, "", "/share/v1/chat/completions", "/sitemap.xml") // routes to the api itself
+	check(chainHost, "", "/share/v1/chat/completions", "/sitemap.xml", "/mcp") // routes to the api itself
+	check(chainHost, consts.ProxyMarkFrontEndOnly, "/docs/mcp", "/mcp/x")
+	apiPath := func(host, path string) string {
+		t.Helper()
+		req, err := http.NewRequest("POST", "http://127.0.0.1:"+c.port+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		r, err := c.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = r.Body.Close()
+		return r.Header.Get("X-Echo")
+	}
 
 	// The front end takes the base path off first: what is left counts.
 	for host, bases := range belowBase {
@@ -556,6 +571,14 @@ func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
 			for _, page := range pages {
 				check(host, mark, base+page)
 			}
+			// the readers' MCP service, with and without the base path
+			check(host, "", base+"/mcp", "/mcp")
+			for _, path := range []string{base + "/mcp?x=1", "/mcp?x=1"} {
+				if got := apiPath(host, path); got != host+" /mcp?x=1" {
+					t.Errorf("%s, POST %s: the api gets %q", host, path, got)
+				}
+			}
+			check(host, consts.ProxyMarkFrontEndOnly, base+"/mcp/x", base+"/xmcp")
 			check(host, consts.ProxyMarkFrontEndOnly, base, base+"/", base+"/0197c0de", base+"/v1/app/web/info", base+"/login", base+"/_next/data/build/node/1.json")
 			for _, name := range slices.Concat(monitoringNames, monitoringSpellings("build")) {
 				check(host, consts.ProxyMarkFrontEndOnly, base+name)
@@ -576,7 +599,7 @@ func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
 
 // echoConfig is a file with the configuration that the api would push for
 // sites (host: base_url), where every upstream answers with the proxy mark
-// it received.
+// it received, and says for which site and path it was in X-Echo.
 func echoConfig(t *testing.T, mark string, sites map[string]string) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "cdy") // unix socket paths are short on macOS
@@ -617,7 +640,8 @@ func echoConfig(t *testing.T, mark string, sites map[string]string) string {
 		t.Fatal(err)
 	}
 	caddy.Apps.HTTP.Servers["echo"] = map[string]any{"listen": []string{echo}, "routes": []any{map[string]any{"handle": []any{
-		map[string]any{"handler": "static_response", "body": "{http.request.header." + consts.HeaderProxyMark + "}"},
+		map[string]any{"handler": "static_response", "body": "{http.request.header." + consts.HeaderProxyMark + "}",
+			"headers": map[string][]string{"X-Echo": {"{http.request.header.X-KB-ID} {http.request.uri}"}}},
 	}}}}
 	b, err := json.Marshal(caddy)
 	if err != nil {

@@ -739,6 +739,15 @@ func (u *WecomAuthUsecase) MCPReaderAllowed(ctx context.Context, userID string) 
 	return u.memberStillAllowed(ctx, userID, wecomConsoleGrace)
 }
 
+// MemberKnownInactive reports whether the last check of the member, if there
+// was one in this process, was negative. It does not ask WeCom.
+func (u *WecomAuthUsecase) MemberKnownInactive(userID string) bool {
+	u.memberMu.Lock()
+	defer u.memberMu.Unlock()
+	last, checked := u.memberCache[normalizeUserID(userID)]
+	return checked && !last.allowed
+}
+
 func (u *WecomAuthUsecase) memberStillAllowed(ctx context.Context, userID string, grace time.Duration) (bool, error) {
 	userID = normalizeUserID(userID)
 	if !u.Enabled() || userID == "" {

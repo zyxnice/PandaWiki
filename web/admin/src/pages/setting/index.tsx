@@ -16,6 +16,7 @@ import CardRobot from './component/CardRobot';
 import CardSecurity from './component/CardSecurity';
 import CardWeb from './component/CardWeb';
 import CardMCP from './component/CardMCP';
+import CardReaderMCP from './component/CardReaderMCP';
 
 const SettingTabs: { label: string; id: string }[] = [
   { label: '门户网站', id: 'portal-website' },
@@ -118,7 +119,12 @@ const Setting = () => {
         {activeTab === 'feedback' && <CardFeedback kb={kb} />}
         {activeTab === 'robot' && <CardRobot kb={kb} url={url} />}
         {activeTab === 'portal-website' && <CardWeb kb={kb} refresh={getKb} />}
-        {activeTab === 'mcp' && <CardMCP />}
+        {activeTab === 'mcp' && (
+          <>
+            <CardMCP />
+            <CardReaderMCP key={kb_id} />
+          </>
+        )}
       </Card>
     </Box>
   );

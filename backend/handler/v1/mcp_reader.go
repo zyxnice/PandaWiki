@@ -21,10 +21,11 @@ type MCPReaderHandler struct {
 	*handler.BaseHandler
 	logger  *log.Logger
 	usecase *usecase.MCPReaderUsecase
+	wecom   *usecase.WecomAuthUsecase
 }
 
-func NewMCPReaderHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, auth middleware.AuthMiddleware, uc *usecase.MCPReaderUsecase) *MCPReaderHandler {
-	h := &MCPReaderHandler{BaseHandler: baseHandler, logger: logger.WithModule("handler.v1.mcp_reader"), usecase: uc}
+func NewMCPReaderHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, auth middleware.AuthMiddleware, uc *usecase.MCPReaderUsecase, wecom *usecase.WecomAuthUsecase) *MCPReaderHandler {
+	h := &MCPReaderHandler{BaseHandler: baseHandler, logger: logger.WithModule("handler.v1.mcp_reader"), usecase: uc, wecom: wecom}
 	g := e.Group("/api/v1/mcp_reader", auth.Authorize, auth.ValidateKBUserPerm(consts.UserKBPermissionFullControl), middleware.RefuseToken)
 	g.GET("/setting", h.GetSetting)
 	g.PUT("/setting", h.UpdateSetting)
@@ -107,7 +108,7 @@ func (h *MCPReaderHandler) UpdateSetting(c echo.Context) error {
 // ListKeys
 //
 //	@Summary		读者的只读 MCP 密钥列表
-//	@Description	这个知识库全部读者的只读 MCP 密钥，有效的在前，再按创建时间从新到旧；不返回密钥本身。active 是未吊销且未过期的数量。需要登录后台并有完全控制权限，不接受 API Token。
+//	@Description	这个知识库全部读者的只读 MCP 密钥，有效的在前，再按创建时间从新到旧；不返回密钥本身。active 是未吊销且未过期的数量。member_inactive 表示上次检查时这位成员已离职、停用或不在允许范围内，没有检查过时为 false。需要登录后台并有完全控制权限，不接受 API Token。
 //	@Tags			mcp_reader
 //	@Produce		json
 //	@Security		bearerAuth
@@ -124,6 +125,9 @@ func (h *MCPReaderHandler) ListKeys(c echo.Context) error {
 	resp, err := h.usecase.ListKB(c.Request().Context(), req.KBID, req.Pager)
 	if err != nil {
 		return h.fail(c, "获取密钥失败", err)
+	}
+	for _, k := range resp.Data {
+		k.MemberInactive = k.Status == domain.MCPTokenStatusActive && h.wecom.MemberKnownInactive(k.WecomUserID)
 	}
 	return h.NewResponseWithData(c, resp)
 }

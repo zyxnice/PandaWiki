@@ -15,6 +15,7 @@ import {
 } from '@panda-wiki/ui';
 import { useMemo, useState } from 'react';
 import QaModal from '../QaModal';
+import ReaderMcpButton from '../readerMcp';
 import ThemeSwitch from './themeSwitch';
 interface HeaderProps {
   isDocPage?: boolean;
@@ -115,6 +116,7 @@ const Header = ({ isDocPage = false, isWelcomePage = false }: HeaderProps) => {
     >
       <Stack sx={{ ml: 2 }} direction='row' alignItems='center' gap={1}>
         <ThemeSwitch />
+        {!!authInfo?.mcp_reader_enabled && <ReaderMcpButton />}
         {!!authInfo && <LogoutButton />}
       </Stack>
       <QaModal />
@@ -169,9 +171,10 @@ export const WelcomeHeader = ({
       onQaClick={() => setQaModalOpen?.(true)}
     >
       {!!authInfo && (
-        <Box sx={{ ml: 2 }}>
+        <Stack sx={{ ml: 2 }} direction='row' alignItems='center' gap={1}>
+          {!!authInfo.mcp_reader_enabled && <ReaderMcpButton />}
           <LogoutButton />
-        </Box>
+        </Stack>
       )}
       <QaModal />
     </WelcomeHeaderComponent>

@@ -309,6 +309,10 @@ func (r *KnowledgeBaseRepository) SyncKBAccessSettingsToCaddy(ctx context.Contex
 					},
 				},
 			}
+			if mcp := readerMCPRoute(kb, api); mcp != nil {
+				site := route["handle"].([]map[string]any)[0]
+				site["routes"] = append([]map[string]any{mcp}, site["routes"].([]map[string]any)...)
+			}
 			if host == firstHost {
 				// first host as default host
 				// copy route without the host match

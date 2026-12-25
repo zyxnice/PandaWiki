@@ -512,13 +512,24 @@ func TestWecomMCPReaderAllowed(t *testing.T) {
 			t.Errorf("%s: %v %v", what, ok, err)
 		}
 	}
+	inactive := func(what, id string, want bool) {
+		t.Helper()
+		if got := u.MemberKnownInactive(id); got != want {
+			t.Errorf("%s: known to be inactive %v", what, got)
+		}
+	}
+	inactive("not checked yet", "ghost", false)
 	want("allowed", u, "zhangsan", true, nil)
 	want("allowed", u, "lisi", true, nil)
 	want("no member", u, "ghost", false, nil)
+	inactive("no member", "ghost", true)
+	inactive("allowed", "lisi", false)
 	want("nobody", u, "", false, nil)
 	api.users["lisi"].Status = 5
 	now = now.Add(wecomMemberRecheck + time.Second)
+	inactive("left, not checked again yet", "lisi", false)
 	want("left", u, "lisi", false, nil)
+	inactive("left", "LiSi", true)
 
 	want("checked just now", u, "zhangsan", true, nil)
 	api.down = true

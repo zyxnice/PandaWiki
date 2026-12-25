@@ -80,14 +80,14 @@ func (h *ShareMCPReaderHandler) fail(c echo.Context, msg string, err error) erro
 // List
 //
 //	@Summary		我的只读 MCP 密钥
-//	@Description	当前登录的读者在这个知识库的只读 MCP 密钥，有效的在前，最多 50 把，不返回密钥本身。enabled 为 false 时不能新建和使用，已有的仍可吊销。
+//	@Description	当前登录的读者在这个知识库的只读 MCP 密钥，有效的在前，最多 50 把，不返回密钥本身。enabled 为 false 时不能新建和使用，已有的仍可吊销。host_served 为 false 时，当前域名的 /mcp 不接受密钥，要用知识库设置里的网址。
 //	@Tags			ShareMCP
 //	@Produce		json
 //	@Param			X-KB-ID	header		string	true	"kb id"
 //	@Success		200		{object}	domain.PWResponse{data=domain.MCPReaderKeysResp}
 //	@Router			/share/v1/mcp/key [get]
 func (h *ShareMCPReaderHandler) List(c echo.Context) error {
-	resp, err := h.usecase.Keys(c.Request().Context(), mcpReader(c))
+	resp, err := h.usecase.Keys(c.Request().Context(), mcpReader(c), requestHost(c.Request()))
 	if err != nil {
 		return h.fail(c, "获取密钥失败", err)
 	}
@@ -126,7 +126,7 @@ func (h *ShareMCPReaderHandler) Create(c echo.Context) error {
 // createdUnchanged: the key is not revoked and could be created now (see
 // middleware.Unchanged).
 func (h *ShareMCPReaderHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
-	resp, err := h.usecase.Keys(c.Request().Context(), mcpReader(c))
+	resp, err := h.usecase.Keys(c.Request().Context(), mcpReader(c), requestHost(c.Request()))
 	if err != nil {
 		return false, err
 	}

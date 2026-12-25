@@ -50,7 +50,7 @@ const CardMCP = () => {
 
   return (
     <Box sx={{ width: '100%', maxWidth: 1000, margin: 'auto', pb: 4 }}>
-      <SettingCardItem title='MCP 设置'>
+      <SettingCardItem title='给维护人：编辑草稿'>
         <Box sx={{ fontSize: 14, color: 'text.secondary' }}>
           用 Claude Code、Codex 等 AI
           工具搜索、阅读、新建和修改文档草稿，发布仍在后台做。

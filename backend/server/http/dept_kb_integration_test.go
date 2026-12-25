@@ -1077,7 +1077,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewUserHandler(e, base, env.logger, nil, env.auth, env.cfg, env.rdb)
 	v1.NewWecomLoginHandler(e, base, env.logger, nil, nil)
 	v1.NewMCPTokenHandler(e, base, env.logger, env.auth, nil)
-	v1.NewMCPReaderHandler(e, base, env.logger, env.auth, nil)
+	v1.NewMCPReaderHandler(e, base, env.logger, env.auth, nil, nil)
 	v1.NewAuthGroupHandler(e, base, env.logger, env.auth, nil)
 	v1.NewAuthGroupSyncHandler(e, base, env.logger, env.auth, nil)
 	v1.NewDocFeedbackHandler(e, base, env.logger, env.auth, nil)

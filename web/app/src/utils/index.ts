@@ -32,7 +32,12 @@ export function addOpacityToColor(color: string, opacity: number) {
  * 优先使用现代 Clipboard API（需要安全上下文：HTTPS 或 localhost）
  * 降级使用 document.execCommand（兼容非 HTTPS 环境）
  */
-export const copyText = (text: string, callback?: () => void) => {
+/** @param onFail 复制不了时调用，由调用方显示出来让人手动复制 */
+export const copyText = (
+  text: string,
+  callback?: () => void,
+  onFail?: () => void,
+) => {
   // 使用降级方案的辅助函数
   const fallbackCopy = () => {
     const textArea = document.createElement('textarea');
@@ -60,11 +65,13 @@ export const copyText = (text: string, callback?: () => void) => {
         callback?.();
       } else {
         message.error('复制失败，请手动复制');
+        onFail?.();
       }
     } catch (err) {
       textArea.remove();
       console.error('复制失败:', err);
       message.error('复制失败，请手动复制');
+      onFail?.();
     }
   };
 

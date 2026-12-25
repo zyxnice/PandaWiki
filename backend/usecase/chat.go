@@ -488,11 +488,11 @@ func (u *ChatUsecase) searchDocs(ctx context.Context, req *domain.ChatSearchReq)
 	scope := u.access.AnswerScope(req.KBID, domain.ShareVisitor{AuthID: req.AuthUserID})
 	groupIds, err := scope.GroupIDs(ctx)
 	if err != nil {
-		return nil, err
+		return nil, utils.AtStep("get user groups", err)
 	}
 	kb, err := u.kbRepo.GetKnowledgeBaseByID(ctx, req.KBID)
 	if err != nil {
-		return nil, err
+		return nil, utils.AtStep("get knowledge base", err)
 	}
 	_, rankedNodes, err := u.llmUsecase.GetRankNodes(ctx, GetRankNodesRequest{
 		DatasetID:           kb.DatasetID,
@@ -507,7 +507,7 @@ func (u *ChatUsecase) searchDocs(ctx context.Context, req *domain.ChatSearchReq)
 	}
 	rankedNodes, err = scope.RankedNodes(ctx, rankedNodes)
 	if err != nil {
-		return nil, err
+		return nil, utils.AtStep("check access", err)
 	}
 
 	var found []*domain.RankedNodeChunks

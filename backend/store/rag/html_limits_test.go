@@ -21,7 +21,8 @@ func inside(start, end, body string, times int) string {
 	return strings.Repeat(start, times) + body + strings.Repeat(end, times)
 }
 
-// Refused before the conversion, whatever their length.
+// Refused before the conversion, whatever their length; the others are a little
+// longer than what is converted (see usecase/html_limits_cost_test.go).
 func TestHTMLTooComplex(t *testing.T) {
 	cell := func(attrs string) string {
 		return "<table><tbody><tr><td " + attrs + "><p>x</p></td></tr></tbody></table>"
@@ -33,9 +34,30 @@ func TestHTMLTooComplex(t *testing.T) {
 		"a wide head":        "<table><tr><th colspan=16384>a</th></tr>" + strings.Repeat("<tr><td>a</td></tr>", 300) + "</table>",
 		"depth":              inside("<ul><li>a", "</li></ul>", "", 60),
 		"a table in a table": inside("<table><tr><td>", "</td></tr></table>", cell("colspan=2000"), 3),
+		"numbers":            strings.Repeat("<ol start=-9223372036854775808>", 90) + strings.Repeat("<li>a", 1000),
+		"comments":           "<p>" + strings.Repeat("[<!--ul-->", 9000) + "</p>",
+		"links in SVG":       "<svg>" + strings.Repeat("a", 300_000) + strings.Repeat("a<link><desc><p></p></desc></link>", 9000) + "</svg>",
+		"headings in italic": "<i>" + strings.Repeat("<h1><div>", 45) + strings.Repeat("a<br>", 24_000),
+		"lines in a cell":    "<table><tr><td>" + strings.Repeat("<p>a", 1000) + "</td></tr>" + strings.Repeat("<tr><td>a", 900) + "</table>",
+		"a long language":    strings.Repeat("<blockquote>", 90) + "<pre class=language-" + strings.Repeat("a", 900_000) + ">x</pre>",
+		"cells in SVG":       "<table><tr><td><svg><tr><td colspan=900 rowspan=900>x",
+		"cells in a caption": "<table><caption><svg><tr><td colspan=900 rowspan=900>x",
+		"cells in templates": "<table><tr><td><template><tr><td colspan=900 rowspan=900>x",
 	} {
 		if _, err := HTMLToMarkdown(NewHTML2MDConverter(), body); !errors.Is(err, ErrTooComplex) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// What the parser would take long for is refused before it is parsed.
+func TestHTMLNotParsed(t *testing.T) {
+	for name, body := range map[string]string{
+		"ends in open elements": strings.Repeat("<kbd>", 900) + strings.Repeat("</p>[", 50_000),
+		"texts by ends":         "<p>" + strings.Repeat("a", 500_000) + strings.Repeat("a</i>", 50_000),
+	} {
+		if canParse(body) {
+			t.Error(name)
 		}
 	}
 }
@@ -56,11 +78,14 @@ func TestIndexMarkdownUnchanged(t *testing.T) {
 	}
 	docs["long"] = strings.Repeat(all, 60)
 	docs["a big table"] = "<table><tbody>" + strings.Repeat("<tr>"+strings.Repeat(`<td colspan="1" rowspan="1" style=""><p>内容 [1]</p></td>`, 10)+"</tr>", 2000) + "</tbody></table>"
+	docs["a table of plain cells"] = "<table>" + strings.Repeat("<tr>"+strings.Repeat("<td>内容和说明</td>", 10)+"</tr>", 5000) + "</table>"
 	docs["a table with merged cells"] = "<table><tbody>" + strings.Repeat(`<tr><td rowspan="3">部门</td><td colspan="2">x</td></tr><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr>`, 1000) + "</tbody></table>"
 	docs["pasted text"] = "<p>" + strings.Repeat("一行普通的文字，没有分段。<br>", 5000) + "</p>"
 	docs["lists"] = strings.Repeat(inside("<ul><li><p>项</p>", "</li></ul>", "", 12), 300)
 	docs["not closed"] = strings.Repeat("<li>a<p>b<b>c</b>", 5000)
 	docs["code"] = "<pre><code>" + strings.Repeat("x = [\n  1,\n", 20000) + "</code></pre>"
+	docs["a page in bold"] = "<b>" + strings.Repeat("<p>见附录 [1]</p><ul><li>项</li></ul>", 2000) + "</b>"
+	docs["tables for layout"] = "<table><tr><td>" + docs["a big table"] + "</td><td>x</td></tr></table>"
 	docs["icons"] = strings.Repeat(`<p><svg viewBox="0 0 1 1"><title>图标</title><g><path d="M0 0"/><path d="M1 1"/></g></svg>文字</p>`, 3000)
 	conv := NewHTML2MDConverter()
 	for name, body := range docs {

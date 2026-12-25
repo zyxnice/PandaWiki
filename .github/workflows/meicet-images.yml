@@ -65,7 +65,7 @@ jobs:
         run: go test -race -count=1 -v ./store/ipdb ./repo/ipdb ./usecase -run 'Test(RealDataFile|UnusableDataFile|LookupPanic|GetIPAddress|ChatStream|RecoverStream)'
       - name: Time and memory of converting documents (without the race detector)
         working-directory: backend
-        run: go test -count=1 -v ./store/rag -run 'TestHTMLConversionLimits'
+        run: go test -count=1 -v ./usecase -run 'TestHTMLConversionLimits'
       - name: Login limits, concurrent logins and crawler results (verbose)
         working-directory: backend
         run: go test -race -count=1 -v ./pkg/ratelimit ./handler/v1 -run 'Test(Reserve|Release|Refused|OnlyRealFailures|TakeBack|Login|Crawler)'

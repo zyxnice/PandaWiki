@@ -48,6 +48,7 @@ func newMCPReaderMarkdown() mcpReaderMarkdown {
 			return converter.RenderSuccess
 		}, converter.PriorityEarly)
 	}
+	conv.Register.RendererFor("code", converter.TagTypeInline, renderReaderCode, converter.PriorityEarly)
 	conv.Register.RendererFor("blockquote", converter.TagTypeBlock, renderReaderQuote, converter.PriorityEarly)
 	conv.Register.RendererFor("table", converter.TagTypeBlock, renderReaderTable, converter.PriorityEarly)
 	conv.Register.UnEscaper(func(chars []byte, i int) int {
@@ -77,6 +78,9 @@ func (m mcpReaderMarkdown) convert(body, contentType, baseURL string) (md string
 	}
 	e := readerHTML{baseURL: baseURL}
 	e.rewrite(doc)
+	if err := rag.CheckHTML(doc, false); err != nil {
+		return "", nil, err
+	}
 	out, err := m.conv.ConvertNode(doc)
 	return string(out), e.lost, err
 }
@@ -97,6 +101,8 @@ func (e *readerHTML) lose(what string) {
 var (
 	styleColor      = regexp.MustCompile(`(?:^|;)\s*color:\s*(?:[^;\s]*)`)
 	styleBackground = regexp.MustCompile(`(?:^|;)\s*background(?:-color)?:`)
+	styleStrike     = regexp.MustCompile(`(?i)(?:^|;)\s*text-decoration(?:-line)?\s*:[^;]*\bline-through`)
+	styleRaised     = regexp.MustCompile(`(?i)(?:^|;)\s*vertical-align\s*:\s*(super|sub)\b`)
 	alertKinds      = map[string]string{"info": "[!NOTE]", "success": "[!TIP]", "warning": "[!WARNING]", "error": "[!CAUTION]"}
 )
 
@@ -127,6 +133,12 @@ func (e *readerHTML) rewrite(n *html.Node) {
 	}
 	if c := styleColor.FindString(style); c != "" && !strings.HasSuffix(c, "inherit") {
 		e.lose("文字颜色")
+	}
+	if styleStrike.MatchString(style) {
+		e.mark(n, "s", "整段的删除线")
+	}
+	if m := styleRaised.FindStringSubmatch(style); m != nil && n.Data != "sup" && n.Data != "sub" {
+		e.mark(n, map[string]string{"super": "sup", "sub": "sub"}[strings.ToLower(m[1])], "整段的上标或下标")
 	}
 	if indent := attr("data-indent"); indent != "" && indent != "0" {
 		e.lose("段落缩进")
@@ -204,6 +216,28 @@ func (e *readerHTML) rewrite(n *html.Node) {
 		e.rewrite(c)
 		c = next
 	}
+}
+
+// mark puts what is in n into an element of that tag, which says the same as
+// the style of n. Around paragraphs and lists there is no such Markdown.
+func (e *readerHTML) mark(n *html.Node, tag, what string) {
+	if n.FirstChild == nil {
+		return
+	}
+	if dom.ContainsNode(n, func(c *html.Node) bool { return dom.NameIsBlockNode(dom.NodeName(c)) }) {
+		e.lose(what)
+		return
+	}
+	if n.Data == "span" && !slices.ContainsFunc(n.Attr, func(a html.Attribute) bool { return strings.HasPrefix(a.Key, "data-") }) {
+		n.Data, n.DataAtom = tag, 0 // the converter makes one of those next to each other
+		return
+	}
+	m := &html.Node{Type: html.ElementNode, Data: tag}
+	for c := n.FirstChild; c != nil; c = n.FirstChild {
+		n.RemoveChild(c)
+		m.AppendChild(c)
+	}
+	n.AppendChild(m)
 }
 
 // tooltipGoesOn tells whether the text after n in its paragraph has the same
@@ -285,6 +319,34 @@ func renderReaderQuote(ctx converter.Context, w converter.Writer, n *html.Node) 
 	return converter.RenderSuccess
 }
 
+// renderReaderCode writes code in a line; the converter's own makes the spaces
+// in it one.
+func renderReaderCode(_ converter.Context, w converter.Writer, n *html.Node) converter.RenderStatus {
+	var b strings.Builder
+	for c := range n.Descendants() {
+		switch {
+		case c.Type == html.TextNode:
+			b.WriteString(c.Data)
+		case c.Data == "br" || c.Data == "div":
+			b.WriteByte(' ')
+		}
+	}
+	code := strings.NewReplacer("\r\n", " ", "\n", " ").Replace(b.String())
+	longest, run := 0, 0
+	for _, c := range code {
+		if run++; c != '`' {
+			run = 0
+		}
+		longest = max(longest, run)
+	}
+	fence := strings.Repeat("`", longest+1)
+	if strings.Trim(code, " ") != "" && (code[0] == '`' || code[len(code)-1] == '`' || (code[0] == ' ' && code[len(code)-1] == ' ')) {
+		code = " " + code + " " // Markdown takes one away at each end
+	}
+	_, _ = w.WriteString(fence + code + fence)
+	return converter.RenderSuccess
+}
+
 // ---- tables ----
 
 type mdCell struct {
@@ -323,7 +385,10 @@ func renderReaderTable(ctx converter.Context, w converter.Writer, table *html.No
 		rows, columns = append(rows, row), max(columns, len(row))
 	}
 	if columns == 0 {
-		return converter.RenderTryNext
+		_, _ = w.WriteString("\n\n")
+		ctx.RenderChildNodes(ctx, w, table)
+		_, _ = w.WriteString("\n\n")
+		return converter.RenderSuccess
 	}
 	var b strings.Builder
 	b.WriteString("\n\n")

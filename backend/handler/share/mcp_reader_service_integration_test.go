@@ -1061,7 +1061,7 @@ func TestIntegrationReaderMCPSecrets(t *testing.T) {
 	}
 	// also when the service writes it another way
 	env.toolAt(broken, env.k1, key, "search_docs", map[string]any{"query": `离职 "补偿"`})
-	if s := env.logged.String(); !strings.Contains(s, "search: status 400") || strings.Contains(s, "补偿") || strings.Contains(s, "bad request") {
+	if s := env.logged.String(); !strings.Contains(s, "search: get records from raglite failed, status 400") || strings.Contains(s, "补偿") || strings.Contains(s, "bad request") {
 		t.Errorf("the log of a failed retrieval: %s", s)
 	}
 	rows, audit := env.audited()

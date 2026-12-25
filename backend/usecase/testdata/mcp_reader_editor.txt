@@ -59,7 +59,7 @@ fmt.Println("<a> *b* /static-file/x")
   缩进|x
 ```
 
-行内 `` `x` /static-file/y 两端空格``
+行内 `` `x` /static-file/y 两端空格  ``
 ######## colors | 文字颜色、文字底色、单元格底色
 可以报销 不能报销，底色，大字<mark>彩色高亮</mark>
 
@@ -67,7 +67,7 @@ fmt.Println("<a> *b* /static-file/x")
 | --- | --- |
 | 住宿 | √ |
 
-x2i中
+x<sup>2</sup><sub>i</sub>中
 ######## containers
 > | a | b |
 > | --- | --- |

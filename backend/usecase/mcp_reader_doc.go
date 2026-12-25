@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -260,15 +261,15 @@ func (u *MCPReaderDocUsecase) SearchDocs(ctx context.Context, c *domain.MCPReade
 	}
 	published, err := u.repo.GetNodeReleaseParentsByIDs(ctx, c.KBID, ids)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("search: get published documents: %w", err)
 	}
 	e, err := u.evaluator(ctx, c)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("search: check access: %w", err)
 	}
 	entries, err := u.catalog(ctx, c, e)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("search: get catalog: %w", err)
 	}
 	resp = &MCPReaderSearchResp{Items: []MCPReaderSearchItem{}, Notice: MCPUntrustedNotice}
 	for _, n := range found {

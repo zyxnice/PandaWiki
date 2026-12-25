@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 type sqlError struct{}
@@ -38,6 +40,8 @@ func TestErrorSummary(t *testing.T) {
 		{fmt.Errorf("张三: %w", context.DeadlineExceeded), "timeout, context.deadlineExceededError"},
 		{fmt.Errorf("张三: %w", context.Canceled), "canceled, *errors.errorString"},
 		{fmt.Errorf("张三: %w", sqlError{}), "SQL state 22021, utils.sqlError"},
+		{fmt.Errorf("张三: %w", &mysql.MySQLError{Number: 1205, Message: "Lock wait timeout: 张三"}), "mysql 1205, *mysql.MySQLError"},
+		{fmt.Errorf("张三: %w", AtStep("get nodes", AtStep("query", errors.New("张三")))), "get nodes, query, *errors.errorString"},
 		{slow, "timeout, host " + host + ", *http.timeoutError"},
 		{get(time.Second), "connection refused, host " + host + ", syscall.Errno"},
 	} {

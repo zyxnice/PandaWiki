@@ -9,12 +9,26 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 var errorStatus = regexp.MustCompile(`(?i)\bstatus(?: code)?:? ?([45]\d\d)\b`)
 
+type stepError struct {
+	step string
+	err  error
+}
+
+func (e *stepError) Error() string { return e.step + ": " + e.err.Error() }
+func (e *stepError) Unwrap() error { return e.err }
+
+// AtStep adds to err at which step it happened, which is also in its
+// ErrorSummary: step is a fixed name, nothing of what the user sent.
+func AtStep(step string, err error) error { return &stepError{step, err} }
+
 // ErrorSummary says for the log what kind of error a request to a service
-// ended with: why it got no answer and from which host, or the HTTP status,
+// ended with: at which step (AtStep), why it got no answer and from which host, or the HTTP status,
 // or the code of the database, and the type of the error. It has nothing of
 // the message, in which some services repeat what they were sent.
 func ErrorSummary(err error) string {
@@ -29,7 +43,13 @@ func ErrorSummary(err error) string {
 		dnsErr *net.DNSError
 		errno  syscall.Errno
 		state  interface{ SQLState() string }
+		my     *mysql.MySQLError
 	)
+	for at := err; at != nil; at = errors.Unwrap(at) {
+		if s, ok := at.(*stepError); ok {
+			add("%s", s.step)
+		}
+	}
 	switch {
 	case errors.Is(err, context.Canceled):
 		add("canceled")
@@ -50,6 +70,9 @@ func ErrorSummary(err error) string {
 	}
 	if errors.As(err, &state) {
 		add("SQL state %s", state.SQLState())
+	}
+	if errors.As(err, &my) {
+		add("mysql %d", my.Number)
 	}
 	for inner := err; inner != nil; inner = errors.Unwrap(inner) {
 		err = inner

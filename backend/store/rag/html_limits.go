@@ -26,6 +26,10 @@ const (
 	maxHTMLOpen = 1000
 	// bytes the parsed document takes
 	maxHTMLMemory = 120 << 20
+	// open elements the parser looks at, for all tags
+	maxHTMLSteps = 1 << 25
+	// bytes it copies to join texts with tags between them that it ignores
+	maxHTMLJoined = 8 << 30
 	// a table with its merged cells taken apart
 	maxHTMLTableColumns = 1000
 	maxHTMLTableCells   = 100_000
@@ -39,7 +43,7 @@ const (
 var ErrTooComplex = errors.New("the structure of the document is too complex to convert")
 
 // ParseHTML parses a document that is to be converted to Markdown, or returns
-// ErrTooComplex.
+// ErrTooComplex. CheckHTML has to be asked as well before the conversion.
 func ParseHTML(body string) (*html.Node, error) {
 	if !canParse(body) {
 		return nil, ErrTooComplex
@@ -48,19 +52,41 @@ func ParseHTML(body string) (*html.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	var c conversionCost
-	var p paragraphCost
-	c.add(doc, 0, &p)
-	c.endParagraph(&p)
-	if c.over || c.pairs > maxHTMLPairs {
+	if deeper(doc, maxHTMLDepth) {
 		return nil, ErrTooComplex
 	}
 	return doc, nil
 }
 
+func deeper(n *html.Node, than int) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if than == 0 || deeper(c, than-1) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckHTML returns ErrTooComplex when converting doc, as it is given to the
+// converter, is over the limits. alignTables: the converter makes the columns
+// of a table as wide as their longest cell, and repeats merged cells.
+func CheckHTML(doc *html.Node, alignTables bool) error {
+	c := conversionCost{alignTables: alignTables, cells: make(map[*html.Node]cellCost)}
+	var p paragraphCost
+	c.add(doc, &p)
+	c.endParagraph(&p)
+	if c.over || c.pairs > maxHTMLPairs {
+		return ErrTooComplex
+	}
+	return nil
+}
+
 // HTMLToMarkdown converts body with conv, or returns ErrTooComplex.
 func HTMLToMarkdown(conv *converter.Converter, body string) (string, error) {
 	doc, err := ParseHTML(body)
+	if err == nil {
+		err = CheckHTML(doc, true)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -100,6 +126,8 @@ var (
 	specialTags = tagSet("table td th tr tbody thead tfoot caption colgroup button select object template marquee applet")
 	// whose content is not made of elements
 	rawTags = tagSet("iframe noembed noframes noscript script style textarea title xmp")
+	// always make an element, which divides the text around it
+	dividingTags = tagSet("p div ul ol li blockquote h1 h2 h3 h4 h5 h6 pre br img span code b strong i em s u a")
 	// in SVG and MathML: elements again
 	svgTags     = tagSet("svg math")
 	svgHTMLTags = tagSet("mi mo mn ms mtext annotation-xml foreignobject desc title span br hr img embed meta")
@@ -213,6 +241,9 @@ func canParse(body string) bool {
 	var open openTags
 	svg, raw := false, false // seen an SVG; the last tag was one of rawTags
 	memory := 32 * len(body)
+	steps, text, joined := 0, 0, 0
+	divides := true // no SVG, select or frameset yet, in which tags are ignored
+	table := false  // certainly in one, where cells are not ignored
 	for {
 		kind := z.Next()
 		switch kind {
@@ -225,11 +256,21 @@ func canParse(body string) bool {
 				return false
 			}
 			memory += 150
+			text += len(z.Raw())
+			joined += text
 		case html.StartTagToken, html.SelfClosingTagToken, html.EndTagToken:
 			b, more := z.TagName()
 			name := string(b)
 			svg = svg || svgTags[name] || name == "select"
 			memory += 300
+			steps += len(open.names)
+			divides = divides && !svg && name != "frameset"
+			if name == "table" || name == "template" {
+				table = name == "table" && kind != html.EndTagToken
+			}
+			if divides && kind != html.EndTagToken && (dividingTags[name] || (table && cellTags[name])) {
+				text = 0
+			}
 			for more {
 				_, _, more = z.TagAttr()
 				memory += 150
@@ -248,18 +289,23 @@ func canParse(body string) bool {
 				memory += 300 * open.formatting // opened again in the next element
 			}
 		}
-		if len(open.names) > maxHTMLOpen || memory > maxHTMLMemory {
+		if len(open.names) > maxHTMLOpen || memory > maxHTMLMemory || steps > maxHTMLSteps || joined > maxHTMLJoined {
 			return false
 		}
 	}
 }
 
-// conversionCost estimates what converting a parsed document costs.
+// conversionCost estimates what converting a parsed document costs. It follows
+// what the converter does with each element (html-to-markdown v2.3.3).
 type conversionCost struct {
+	alignTables bool
 	work, pairs int
+	brackets    int  // see openBrackets
 	code        int  // in how many pre and code elements
+	inline      int  // in how many of inlineTags
 	heading     bool // in a heading, which is one line whatever is in it
 	over        bool
+	cells       map[*html.Node]cellCost
 }
 
 // paragraphCost is about the text between two blocks, which becomes a line.
@@ -295,19 +341,47 @@ func openBrackets(s string) (open, steps int) {
 	return open, steps + open*(len(s)-last)
 }
 
-// attributes that may be written
-var writtenAttrs = tagSet("href src alt title url data-url data-title data-code data-latex data-tooltip")
+var (
+	// attributes that may be written; those of code: its language
+	writtenAttrs = tagSet("href src alt title url md data-url data-title data-code")
+	codeTags     = tagSet("pre code var samp kbd tt")
+	// in these, lists, quotes and code are part of the line
+	inlineTags  = tagSet("a b strong i em code")
+	inlineLists = tagSet("ul ol li blockquote pre hr")
+	// written at both ends of each line; headings are when they are in a line
+	lineTags = tagSet("a b strong i em s del strike h1 h2 h3 h4 h5 h6")
+	// taken out first, which joins the texts around them
+	removedTags = tagSet("#comment head script style link meta iframe noscript input textarea")
+)
+
+// written is how long s may be when it is written: some characters are
+// escaped, more in addresses.
+func written(s string, more int) int {
+	size := len(s)
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '&' || c == '<' || c == '>':
+			size += 4
+		case c == '`' || c == '\n': // a fence is longer than those in it
+			size += 2
+		case c > ' ' && c < '0' || c > '9' && c < 'A' || c > 'Z' && c < 'a' || c > 'z' && c < 0x7f:
+			size += max(1, more)
+		case c <= ' ' || c >= 0x7f:
+			size += more
+		}
+	}
+	return size
+}
 
 // ownSize is about how long n itself is as Markdown.
 func ownSize(n *html.Node) (size, lines int) {
 	if n.Type == html.TextNode {
-		escaped := strings.Count(n.Data, "&") + strings.Count(n.Data, "<") + strings.Count(n.Data, ">")
-		return len(n.Data) + 4*escaped, strings.Count(n.Data, "\n")
+		return written(n.Data, 0), strings.Count(n.Data, "\n")
 	}
-	size = 8
+	size = 12
 	for _, a := range n.Attr {
-		if writtenAttrs[a.Key] {
-			size += len(a.Val)
+		if writtenAttrs[a.Key] || (a.Key == "class" && codeTags[n.Data]) {
+			size += written(a.Val, 2)
 			lines += strings.Count(a.Val, "\n") + strings.Count(a.Val, `\n`)
 		}
 	}
@@ -315,10 +389,7 @@ func ownSize(n *html.Node) (size, lines int) {
 }
 
 // add adds n and what is in it, and returns about how long it is as Markdown.
-func (c *conversionCost) add(n *html.Node, depth int, p *paragraphCost) (size, lines int) {
-	if depth > maxHTMLDepth {
-		c.over = true
-	}
+func (c *conversionCost) add(n *html.Node, p *paragraphCost) (size, lines int) {
 	if c.over {
 		return 0, 0
 	}
@@ -330,41 +401,65 @@ func (c *conversionCost) add(n *html.Node, depth int, p *paragraphCost) (size, l
 		if c.code == 0 {
 			open, steps := openBrackets(n.Data)
 			p.brackets += open
+			c.brackets += open
 			c.pairs += steps
 		}
 		return size, lines
 	}
-	block := (blockTags[n.Data] || n.Data == "table" || n.Data == "tr") && !c.heading
-	heading := block && dom.NameIsHeading(n.Data)
-	code := n.Data == "pre" || n.Data == "code"
+	name := dom.NodeName(n)
+	block := dom.NameIsBlockNode(name) || name == "tr"
+	// Whether it ends the line; if that is not certain, not.
+	ends := block && !c.heading && (c.inline == 0 || !inlineLists[name])
+	heading := ends && dom.NameIsHeading(name)
+	code := name == "pre" || name == "code"
 	if block {
-		c.endParagraph(p)
 		lines += 2
+	}
+	if removedTags[name] {
+		p = &paragraphCost{} // what is in it does not end the line outside
+		defer c.endParagraph(p)
+	}
+	if ends {
+		c.endParagraph(p)
 	}
 	if code {
 		c.code++
 	}
+	if inlineTags[name] {
+		c.inline++
+	}
 	c.heading = c.heading || heading
-	if n.Data == "br" {
+	if name == "br" {
 		lines++
 		c.endLine(p)
 	}
+	children, brackets := 0, c.brackets
 	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
-		s, l := c.add(ch, depth+1, p)
+		s, l := c.add(ch, p)
 		size, lines = size+s, lines+l
+		children++
 	}
 	if code {
 		c.code--
 	}
+	if inlineTags[name] {
+		c.inline--
+	}
 	c.heading = c.heading && !heading
-	if block {
+	if ends {
 		c.endParagraph(p)
 	}
 	switch {
-	case n.Data == "table":
+	case cellTags[name]:
+		c.cells[n] = cellCost{size + 8*lines, c.brackets - brackets} // <br /> for each
+	case name == "table":
 		size = max(size, c.table(n))
-	case n.Data == "li", n.Data == "blockquote", dom.GetAttributeOr(n, "data-node", "") == "alert": // each line is indented
-		size += lines * (4 + len(dom.GetAttributeOr(n.Parent, "start", "")))
+	case name == "ul": // each line is indented, whatever it is in
+		size += 4 * lines
+	case name == "ol": // as wide as the longest number
+		size += lines * (4 + max(len(strconv.Itoa(children)), min(20, len(dom.GetAttributeOr(n, "start", "")))))
+	case name == "blockquote" || lineTags[name]:
+		size += 4 * lines
 	}
 	c.work += size
 	c.over = c.over || c.work > maxHTMLWork || c.pairs > maxHTMLPairs
@@ -373,100 +468,118 @@ func (c *conversionCost) add(n *html.Node, depth int, p *paragraphCost) (size, l
 
 type cellCost struct{ size, brackets int }
 
-// table returns how long a table is when every row has all columns, each as
-// wide as its longest cell, and a merged cell is repeated. It puts the copies
-// where the converter does (plugin/table/utils.go).
-func (c *conversionCost) table(table *html.Node) int {
-	type copied struct {
-		y, x int
-		cellCost
+type copiedCell struct {
+	y, x int
+	cellCost
+}
+
+type tableRow struct {
+	cells  []cellCost
+	copies []copiedCell
+}
+
+// tableRows returns the rows of table as the converter finds them, the header
+// first: what is in SVG or a template may have rows and cells in a cell. A
+// table with another one in it is not written as one, that is not looked into.
+func (c *conversionCost) tableRows(table *html.Node) []*tableRow {
+	named := func(name string) func(*html.Node) bool {
+		return func(n *html.Node) bool { return dom.NodeName(n) == name }
 	}
-	var rows [][]cellCost
-	var copies [][]copied
-	cells, header := 0, -1
-	for _, tr := range TableRows(table) {
-		var row []cellCost
-		var more []copied
-		for td := tr.FirstChild; td != nil; td = td.NextSibling {
-			if !cellTags[td.Data] {
+	var header *html.Node
+	if head := dom.FindFirstNode(table, named("thead")); head != nil {
+		header = dom.FindFirstNode(head, named("tr"))
+	}
+	if header == nil {
+		if th := dom.FindFirstNode(table, named("th")); th != nil {
+			header = th.Parent
+		}
+	}
+	rows, count := []*tableRow{{}}, 0 // the first is empty without a header
+	var find func(n *html.Node, in []*tableRow)
+	find = func(n *html.Node, in []*tableRow) {
+		for ch := n.FirstChild; ch != nil && !c.over; ch = ch.NextSibling {
+			name, in := dom.NodeName(ch), in
+			if name == "table" {
 				continue
 			}
-			if td.Data == "th" && header < 0 {
-				header = len(rows)
+			if ch == header {
+				in = append(slices.Clip(in), rows[0])
+			} else if name == "tr" {
+				rows = append(rows, &tableRow{})
+				in = append(slices.Clip(in), rows[len(rows)-1])
 			}
-			across, down := span(td, "colspan"), span(td, "rowspan")
-			if across > maxHTMLTableColumns || down > maxHTMLTableCells {
-				c.over = true
-				return 0
-			}
-			if cells += across * down; cells > maxHTMLTableCells {
-				c.over = true
-				return 0
-			}
-			cost := cellCost{size: 6}
-			for n := range td.Descendants() {
-				size, lines := ownSize(n)
-				cost.size += size + 6*lines
-				if n.Type == html.TextNode {
-					open, _ := openBrackets(n.Data)
-					cost.brackets += open
+			if cellTags[name] {
+				across, down := span(ch, "colspan"), span(ch, "rowspan")
+				for _, row := range in {
+					if across > maxHTMLTableColumns || down > maxHTMLTableCells || count+across*down > maxHTMLTableCells {
+						c.over = true
+						return
+					}
+					count += across * down
+					x := len(row.cells)
+					for i := 1; i < across*down; i++ {
+						row.copies = append(row.copies, copiedCell{i / across, x + i%across, c.cells[ch]})
+					}
+					row.cells = append(row.cells, c.cells[ch])
 				}
 			}
-			for i := 1; i < across*down; i++ {
-				more = append(more, copied{i / across, len(row) + i%across, cost})
-			}
-			row = append(row, cost)
+			find(ch, in)
 		}
-		rows, copies = append(rows, row), append(copies, more)
 	}
-	// the first row with a header cell comes first, or an empty one
-	if header < 0 {
-		rows, copies = slices.Insert(rows, 0, nil), slices.Insert(copies, 0, nil)
-	} else {
-		rows, copies = moveToFront(rows, header), moveToFront(copies, header)
-	}
-	for i := len(copies) - 1; i >= 0; i-- {
-		for _, m := range copies[i] {
+	find(table, nil)
+	return rows
+}
+
+// table returns how long a table is when every row has all columns, and a
+// merged cell is repeated; with alignTables, each column is as wide as its
+// longest cell. It puts the copies where the converter does
+// (plugin/table/utils.go).
+func (c *conversionCost) table(table *html.Node) int {
+	rows := c.tableRows(table)
+	for i := len(rows) - 1; i >= 0 && !c.over; i-- {
+		for _, m := range rows[i].copies {
 			for len(rows) <= i+m.y {
-				rows = append(rows, nil)
+				rows = append(rows, &tableRow{})
 			}
 			row := rows[i+m.y]
-			for len(row) < m.x {
-				row = append(row, cellCost{})
+			for len(row.cells) < m.x {
+				row.cells = append(row.cells, cellCost{})
 			}
-			if len(row) >= maxHTMLTableColumns {
+			if len(row.cells) >= maxHTMLTableColumns {
 				c.over = true
-				return 0
+				break
 			}
-			rows[i+m.y] = slices.Insert(row, m.x, m.cellCost)
+			row.cells = slices.Insert(row.cells, m.x, m.cellCost)
 		}
 	}
+	if c.over {
+		return 0
+	}
 	var widths []int
-	brackets := 0
+	brackets, size := 0, 0
 	for _, row := range rows {
-		for i, cell := range row {
+		for i, cell := range row.cells {
 			if i == len(widths) {
 				widths = append(widths, 0)
 			}
 			widths[i] = max(widths[i], cell.size)
 			brackets += cell.brackets
+			size += cell.size
 		}
-	}
-	width := 0
-	for _, w := range widths {
-		width += w
 	}
 	if len(widths) > maxHTMLTableColumns || len(widths)*len(rows) > maxHTMLTableCells {
 		c.over = true
 		return 0
 	}
+	if !c.alignTables {
+		return size + 6*len(widths)*len(rows)
+	}
+	width := 0
+	for _, w := range widths {
+		width += w
+	}
 	c.pairs += brackets * width
 	return width * len(rows)
-}
-
-func moveToFront[T any](s []T, i int) []T {
-	v := s[i]
-	return slices.Insert(slices.Delete(s, i, i+1), 0, v)
 }
 
 func span(td *html.Node, name string) int {

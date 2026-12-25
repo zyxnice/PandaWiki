@@ -23,6 +23,7 @@ func NewHTML2MDConverter() *converter.Converter {
 			),
 		),
 	)
+	conv.Register.Renderer(countConverted, 0) // 最先执行，见 ConvertHTML
 	// 注册自定义渲染器
 	// attachment to md link
 	conv.Register.RendererFor("span", converter.TagTypeInline, renderAttachment, converter.PriorityEarly)

@@ -2,6 +2,7 @@ package rag
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"strconv"
@@ -30,6 +31,10 @@ const (
 	maxHTMLSteps = 1 << 25
 	// bytes it copies to join texts with tags between them that it ignores
 	maxHTMLJoined = 4 << 30
+	// attributes of an element, which the parser compares with each other
+	maxHTMLAttrs = 1000
+	// what is converted, each time it is (countConverted)
+	maxHTMLConverted = 32 << 20
 	// a table with its merged cells taken apart
 	maxHTMLTableColumns = 1000
 	maxHTMLTableCells   = 100_000
@@ -81,8 +86,55 @@ func CheckHTML(doc *html.Node, alignTables bool) error {
 	return nil
 }
 
+type convertedKey struct{}
+
+// countConverted stops a conversion by ConvertHTML when more is converted than
+// any document has that CheckHTML allows, because something is converted again
+// and again, or when the caller does not wait for it any more. It has to be the
+// first renderer of a converter.
+func countConverted(ctx converter.Context, _ converter.Writer, n *html.Node) converter.RenderStatus {
+	converted, ok := ctx.Value(convertedKey{}).(*int)
+	if !ok {
+		return converter.RenderTryNext
+	}
+	*converted += 100
+	for _, a := range n.Attr {
+		*converted += len(a.Val)
+	}
+	text := n.ChildNodes()
+	if codeTags[n.Data] || dom.GetAttributeOr(n, "data-type", "") == "taskList" { // written at once
+		text = n.Descendants()
+	}
+	for c := range text {
+		if c.Type == html.TextNode {
+			*converted += len(c.Data)
+		}
+	}
+	if *converted > maxHTMLConverted || ctx.Err() != nil {
+		return converter.RenderSuccess // without what is in it
+	}
+	return converter.RenderTryNext
+}
+
+// ConvertHTML converts doc, for which CheckHTML has been asked, with conv, one
+// of NewHTML2MDConverter. The error is ErrTooComplex or that of ctx.
+func ConvertHTML(ctx context.Context, conv *converter.Converter, doc *html.Node) (string, error) {
+	converted := 0
+	md, err := conv.ConvertNode(doc, converter.WithContext(context.WithValue(ctx, convertedKey{}, &converted)))
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil && converted > maxHTMLConverted {
+		err = ErrTooComplex
+	}
+	if err != nil {
+		return "", err
+	}
+	return string(md), nil
+}
+
 // HTMLToMarkdown converts body with conv, or returns ErrTooComplex.
-func HTMLToMarkdown(conv *converter.Converter, body string) (string, error) {
+func HTMLToMarkdown(ctx context.Context, conv *converter.Converter, body string) (string, error) {
 	doc, err := ParseHTML(body)
 	if err == nil {
 		err = CheckHTML(doc, true)
@@ -90,14 +142,13 @@ func HTMLToMarkdown(conv *converter.Converter, body string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	md, err := conv.ConvertNode(doc)
-	return string(md), err
+	return ConvertHTML(ctx, conv, doc)
 }
 
 // indexMarkdown is what is indexed of body: Markdown, or only the text of a
 // document that is too complex, so that it can still be found.
-func indexMarkdown(conv *converter.Converter, body string) (string, error) {
-	md, err := HTMLToMarkdown(conv, body)
+func indexMarkdown(ctx context.Context, conv *converter.Converter, body string) (string, error) {
+	md, err := HTMLToMarkdown(ctx, conv, body)
 	if errors.Is(err, ErrTooComplex) {
 		return htmlText(body), nil
 	}
@@ -136,12 +187,19 @@ var (
 // openTags follows which elements are open. It may count some that are closed,
 // never the other way: only what closes the innermost one is believed.
 type openTags struct {
-	names      []string
-	formatting int
-	svg        bool // in the elements of SVG or MathML
+	names   []string
+	formats []int // of formattingTags: the bytes of a copy
+	copies  int   // their sum
+	svg     bool  // in the elements of SVG or MathML
 	// there was one before: nothing is closed implicitly in them, and where
 	// they end is not certain
 	strict bool
+}
+
+func (o *openTags) copy() openTags {
+	c := *o
+	c.names, c.formats = slices.Clone(o.names), slices.Clone(o.formats)
+	return c
 }
 
 func (o *openTags) top() string {
@@ -153,12 +211,13 @@ func (o *openTags) top() string {
 
 func (o *openTags) pop() {
 	if formattingTags[o.top()] {
-		o.formatting--
+		o.copies -= o.formats[len(o.formats)-1]
+		o.formats = o.formats[:len(o.formats)-1]
 	}
 	o.names = o.names[:len(o.names)-1]
 }
 
-func (o *openTags) start(name string, selfClosing bool) {
+func (o *openTags) start(name string, selfClosing bool, attrs int) {
 	o.strict = o.strict || svgTags[name]
 	if !o.strict {
 		o.closeImplied(name)
@@ -178,7 +237,8 @@ func (o *openTags) start(name string, selfClosing bool) {
 	}
 	o.names = append(o.names, name)
 	if formattingTags[name] {
-		o.formatting++
+		o.formats = append(o.formats, 300+64*attrs)
+		o.copies += 300 + 64*attrs
 	}
 }
 
@@ -235,14 +295,43 @@ func (o *openTags) end(name string) {
 	}
 }
 
+// icon follows an SVG that has nothing in it but its own elements, each closed
+// where it should be: only then it is certain where it ends.
+type icon struct {
+	names  []string // open in it, itself first
+	before openTags
+}
+
+var iconTexts = tagSet("title desc style")
+
+// tag tells whether the icon goes on, or else whether it has ended well.
+func (i *icon) tag(name string, kind html.TokenType) (goesOn, ended bool) {
+	last := len(i.names) - 1
+	switch {
+	case kind == html.EndTagToken:
+		if i.names[last] != name {
+			return false, false
+		}
+		i.names = i.names[:last]
+		return last > 0, last == 0
+	case !iconTexts[name] && (svgTags[name] || blockTags[name] || formattingTags[name] || specialTags[name] || rawTags[name] || voidTags[name] || svgHTMLTags[name]):
+		return false, false
+	case kind == html.StartTagToken:
+		i.names = append(i.names, name)
+	}
+	return true, false
+}
+
 // canParse tells whether parsing body is within the limits.
 func canParse(body string) bool {
 	z := html.NewTokenizer(strings.NewReader(body))
 	var open openTags
-	svg, raw := false, false // seen an SVG; the last tag was one of rawTags
+	svg, raw := false, false // in an SVG or uncertain; the last tag was one of rawTags
+	var in *icon
+	roots := make(map[string]int) // html and body with attributes, which are added to the first
 	memory := 32 * len(body)
 	steps, text, joined := 0, 0, 0
-	divides := true // no SVG, select or frameset yet, in which tags are ignored
+	divides := true // no select or frameset yet, in which tags are ignored
 	table := false  // certainly in one, where cells are not ignored
 	for {
 		kind := z.Next()
@@ -261,32 +350,62 @@ func canParse(body string) bool {
 		case html.StartTagToken, html.SelfClosingTagToken, html.EndTagToken:
 			b, more := z.TagName()
 			name := string(b)
+			var ended bool
+			switch {
+			case in != nil:
+				goesOn := false
+				if goesOn, ended = in.tag(name, kind); !goesOn && !ended {
+					in = nil
+				}
+			case name == "svg" && kind == html.StartTagToken && !svg:
+				in = &icon{names: []string{name}, before: open.copy()}
+			case name == "svg" && kind == html.SelfClosingTagToken && !svg:
+				in, ended = &icon{before: open.copy()}, true
+			}
 			svg = svg || svgTags[name] || name == "select"
 			memory += 300
 			steps += len(open.names)
-			divides = divides && !svg && name != "frameset"
+			divides = divides && name != "frameset" && name != "select"
 			if name == "table" || name == "template" {
 				table = name == "table" && kind != html.EndTagToken
 			}
-			if divides && kind != html.EndTagToken && (dividingTags[name] || (table && cellTags[name])) {
+			if divides && !svg && kind != html.EndTagToken && (dividingTags[name] || (table && cellTags[name])) {
 				text = 0
 			}
+			attrs := 0
 			for more {
 				_, _, more = z.TagAttr()
 				memory += 150
+				attrs++
+			}
+			if attrs > maxHTMLAttrs {
+				return false
+			}
+			if attrs > 0 && kind != html.EndTagToken {
+				if name == "html" || name == "body" {
+					if roots[name]++; roots[name] > 1 {
+						return false
+					}
+				}
+				if formattingTags[name] { // compared with those of each that is open
+					steps += len(open.formats) * attrs * attrs
+				}
+			}
+			if !formattingTags[name] || (kind == html.EndTagToken && open.top() != name) {
+				memory += open.copies // opened again in the next element
 			}
 			raw = false
 			if kind == html.EndTagToken {
 				open.end(name)
 			} else {
-				open.start(name, kind == html.SelfClosingTagToken)
+				open.start(name, kind == html.SelfClosingTagToken, attrs)
 				raw = rawTags[name]
 				if svg && name == "plaintext" { // as above
 					return false
 				}
 			}
-			if !formattingTags[name] {
-				memory += 300 * open.formatting // opened again in the next element
+			if ended {
+				open, svg, in = in.before, false, nil
 			}
 		}
 		if len(open.names) > maxHTMLOpen || memory > maxHTMLMemory || steps > maxHTMLSteps || joined > maxHTMLJoined {
@@ -594,7 +713,7 @@ func span(td *html.Node, name string) int {
 func TableRows(table *html.Node) []*html.Node {
 	var rows []*html.Node
 	for c := table.FirstChild; c != nil; c = c.NextSibling {
-		switch c.Data {
+		switch dom.NodeName(c) {
 		case "tr":
 			rows = append(rows, c)
 		case "tbody", "thead", "tfoot":

@@ -1,11 +1,16 @@
 package usecase
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
+	"golang.org/x/net/html"
 
 	"github.com/chaitin/panda-wiki/domain"
 	"github.com/chaitin/panda-wiki/store/rag"
@@ -35,7 +40,7 @@ func TestMCPReaderMarkdownEditor(t *testing.T) {
 	for _, s := range sections[1:] {
 		head, want, _ := strings.Cut(s, "\n")
 		name, wantLost, _ := strings.Cut(head, " | ")
-		got, lost, err := conv.convert(samples[name], domain.ContentTypeHTML, readerSite+"/")
+		got, lost, err := conv.convert(context.Background(), samples[name], domain.ContentTypeHTML, readerSite+"/")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,13 +78,20 @@ func TestMCPReaderMarkdownOther(t *testing.T) {
 			"`cut -d  x`、`  a  `、`a `、`  `、``` `a`` ```、`a   b c`"},
 		{"code in a table", `<table><tbody><tr><th><code>a  | b</code></th></tr></tbody></table>`, "| `a  \\| b` |\n| --- |"},
 		{"a table without cells", `<table><caption>表 2</caption><tbody><tr></tr></tbody></table>`, "表 2"},
+		{"cells and items struck out", `<table><tbody><tr><td style="text-decoration: line-through"><p>旧</p><p>价</p></td><td style="text-decoration: line-through">a<b>b</b></td><td><p>新</p></td></tr></tbody></table>` +
+			`<ul><li style="text-decoration: line-through"><p>项</p></li></ul>`,
+			"|  |  |  |\n| --- | --- | --- |\n| ~~旧~~<br>~~价~~ | ~~a**b**~~ | 新 |\n\n- ~~项~~"},
+		{"a caption in a cell", `<table><tbody><tr><td><table><caption>内表</caption><tbody><tr><td>1</td></tr></tbody></table></td></tr></tbody></table>`,
+			"<table>\n<tr><td>\n\n内表\n\n|  |\n| --- |\n| 1 |\n\n</td></tr>\n</table>"},
+		{"tasks in a task", `<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><label><input type="checkbox"></label><div><p>内</p></div></li></ul></li></ul>`,
+			"- [x] \n  \n  - [ ] 内"},
 		{"a scheme that runs code", `<iframe src="javascript:alert(1)"></iframe>`, "内嵌网页"},
 		{"a host without a scheme", `<p><img src="//cdn.example.com/a.png" alt="a"></p>`, "![a](//cdn.example.com/a.png)"},
 		{"the header is not first in the source", `<table><caption>表 1</caption><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>`,
 			"表 1\n\n| a |\n| --- |\n| 1 |"},
 		{"Markdown of an old document", "# 标题\n$a$", "# 标题\n$a$"},
 	} {
-		if got, _, err := conv.convert(c.body, "", "https://w.example.com/d$1"); err != nil || got != c.want {
+		if got, _, err := conv.convert(context.Background(), c.body, "", "https://w.example.com/d$1"); err != nil || got != c.want {
 			t.Errorf("%s: %v\n%s\nwant:\n%s", c.name, err, got, c.want)
 		}
 	}
@@ -89,16 +101,43 @@ func TestMCPReaderMarkdownOther(t *testing.T) {
 // long cell does not count for each row.
 func TestMCPReaderMarkdownStyledBlocks(t *testing.T) {
 	conv := newMCPReaderMarkdown()
-	got, lost, err := conv.convert(`<div style="text-decoration: line-through; vertical-align: sub"><ul><li>a</li></ul></div>`, "", readerSite)
-	if want := "整段的删除线、整段的上标或下标"; err != nil || got != "- a" || strings.Join(lost, "、") != want {
+	got, lost, err := conv.convert(context.Background(), `<div style="text-decoration: line-through; vertical-align: sub"><ul><li>a<ul><li><p>b</p><p>c</p></li></ul></li></ul><pre>x</pre></div>`, "", readerSite)
+	if want := "代码块的删除线、整段的上标或下标"; err != nil || got != "- ~~a~~\n  \n  - ~~b~~\n    \n    ~~c~~\n\n```\nx\n```" || strings.Join(lost, "、") != want {
 		t.Errorf("%q, missing %q, %v", got, lost, err)
 	}
 	table := "<table><tbody><tr><td>" + strings.Repeat("长", 3000) + "</td></tr>" + strings.Repeat("<tr><td><p>短</p></td><td><p>短</p></td><td><p>短</p></td></tr>", 3000) + "</tbody></table>"
-	if got, _, err := conv.convert(table, "", readerSite); err != nil || strings.Count(got, "\n") != 3002 {
+	if got, _, err := conv.convert(context.Background(), table, "", readerSite); err != nil || strings.Count(got, "\n") != 3002 {
 		t.Errorf("a long table: %d bytes, %v", len(got), err)
 	}
-	if _, err := rag.HTMLToMarkdown(rag.NewHTML2MDConverter(), table); !errors.Is(err, rag.ErrTooComplex) {
+	if _, err := rag.HTMLToMarkdown(context.Background(), rag.NewHTML2MDConverter(), table); !errors.Is(err, rag.ErrTooComplex) {
 		t.Errorf("the same for the index: %v", err)
+	}
+}
+
+// Whatever the estimates miss, a conversion ends: here for what is converted
+// again and again, for a long one, and for a caller that is gone.
+func TestMCPReaderMarkdownEnds(t *testing.T) {
+	conv := newMCPReaderMarkdown()
+	conv.conv.Register.RendererFor("section", converter.TagTypeBlock, func(ctx converter.Context, w converter.Writer, n *html.Node) converter.RenderStatus {
+		ctx.RenderChildNodes(ctx, w, n)
+		ctx.RenderChildNodes(ctx, w, n)
+		return converter.RenderSuccess
+	}, converter.PriorityEarly)
+	conv.time = 100 * time.Millisecond
+	conv.conv.Register.RendererFor("article", converter.TagTypeBlock, func(ctx converter.Context, _ converter.Writer, _ *html.Node) converter.RenderStatus {
+		<-ctx.Done()
+		return converter.RenderSuccess
+	}, converter.PriorityEarly)
+	if md, _, err := conv.convert(context.Background(), inside("<section>", "</section>", "<p>a</p>", 60), "", ""); !errors.Is(err, rag.ErrTooComplex) || md != "" {
+		t.Errorf("again and again: %d bytes, %v", len(md), err)
+	}
+	if md, _, err := conv.convert(context.Background(), "<article></article>", "", ""); !errors.Is(err, rag.ErrTooComplex) || md != "" {
+		t.Errorf("a long one: %d bytes, %v", len(md), err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if md, _, err := conv.convert(ctx, inside("<section>", "</section>", "<p>a</p>", 60), "", ""); !errors.Is(err, context.Canceled) || md != "" {
+		t.Errorf("nobody waits: %d bytes, %v", len(md), err)
 	}
 }
 
@@ -122,7 +161,7 @@ func TestMCPReaderMarkdownLinks(t *testing.T) {
 		"CRLF":       "```\r\n[a](/x)\r\n```\r\n[b](¦/x)\r\n",
 	} {
 		plain := strings.ReplaceAll(body, "¦", "")
-		if got, lost, err := conv.convert(plain, domain.ContentTypeMD, site+"/"); err != nil || lost != nil || got != strings.ReplaceAll(body, "¦", site) {
+		if got, lost, err := conv.convert(context.Background(), plain, domain.ContentTypeMD, site+"/"); err != nil || lost != nil || got != strings.ReplaceAll(body, "¦", site) {
 			t.Errorf("%s: %v\n%s\nwant:\n%s", name, err, got, body)
 		}
 	}
@@ -139,7 +178,7 @@ func TestMCPReaderMarkdownTooComplex(t *testing.T) {
 		"many marks":   {strings.Repeat("` ", 400_000), domain.ContentTypeMD},
 		"many of them": {strings.Repeat("[a](/x)", 400_000), domain.ContentTypeMD},
 	} {
-		if md, _, err := conv.convert(c[0], c[1], readerSite); !errors.Is(err, rag.ErrTooComplex) || md != "" {
+		if md, _, err := conv.convert(context.Background(), c[0], c[1], readerSite); !errors.Is(err, rag.ErrTooComplex) || md != "" {
 			t.Errorf("%s: %d bytes, %v", name, len(md), err)
 		}
 	}

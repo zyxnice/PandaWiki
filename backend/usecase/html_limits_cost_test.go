@@ -5,6 +5,7 @@ package usecase
 // Not with the race detector, which takes many times as long.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
@@ -126,12 +127,29 @@ var limitCases = map[string]func(n int) string{
 	"texts in a select":    func(n int) string { return "<select>" + strings.Repeat("a", n/2) + strings.Repeat("a<p>", n/8) },
 	"spaces in a frameset": func(n int) string { return strings.Repeat(" ", n/2) + strings.Repeat(" <p>", n/8) },
 	"formats closed early": func(n int) string { return strings.Repeat("<div>", 80) + strings.Repeat("<b><p></b></p>", n/14) },
+	"captions in cells": func(n int) string {
+		return inside("<table><tr><td><table><caption>", "</caption><tr><td>y</td></tr></table></td></tr></table>", "<p>"+strings.Repeat("a", n)+"</p>", 10)
+	},
+	"attributes compared": func(n int) string { return strings.Repeat("<b"+attributes(900)+">", n/6000) },
+	"attributes copied":   func(n int) string { return "<b" + attributes(900) + ">" + strings.Repeat("<p>a", n/4) },
+	"attributes of roots": func(n int) string { return "<body" + attributes(900) + ">" + strings.Repeat("<body a></body>", n/15) },
+	"struck out": func(n int) string {
+		return strings.Repeat("<div style='text-decoration: line-through'>", 90) + strings.Repeat("<p>a", n/4)
+	},
 	"tasks in tasks": func(n int) string {
 		return strings.Repeat("<ul data-type=taskList><li data-type=taskItem>", 45) + strings.Repeat("<br>", n/4)
 	},
 	"alerts, code": func(n int) string {
 		return strings.Repeat("<div data-node=alert>", 90) + "<pre>" + strings.Repeat("\n", n) + "</pre>"
 	},
+}
+
+func attributes(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, " a%x", i)
+	}
+	return b.String()
 }
 
 func inLists(list string, body func(n int) string) func(n int) string {
@@ -155,7 +173,7 @@ func TestHTMLConversionLimits(t *testing.T) {
 				}
 				return err
 			},
-			func(body string) error { _, err := rag.HTMLToMarkdown(index, body); return err },
+			func(body string) error { _, err := rag.HTMLToMarkdown(context.Background(), index, body); return err },
 		},
 		"reader": {
 			func(body string) error {
@@ -166,7 +184,10 @@ func TestHTMLConversionLimits(t *testing.T) {
 				}
 				return err
 			},
-			func(body string) error { _, _, err := reader.convert(body, domain.ContentTypeHTML, ""); return err },
+			func(body string) error {
+				_, _, err := reader.convert(context.Background(), body, domain.ContentTypeHTML, "")
+				return err
+			},
 		},
 	} {
 		for name, make := range limitCases {

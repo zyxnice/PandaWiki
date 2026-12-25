@@ -379,7 +379,7 @@ func (u *MCPReaderDocUsecase) ReadDoc(ctx context.Context, c *domain.MCPReaderCa
 	if err != nil {
 		return nil, err
 	}
-	md, lost, err := u.md.convert(node.Content, node.Meta.ContentType, c.BaseURL)
+	md, lost, err := u.md.convert(ctx, node.Content, node.Meta.ContentType, c.BaseURL)
 	if errors.Is(err, rag.ErrTooComplex) {
 		return nil, refuse(domain.MCPAuditReasonTooLarge, "这篇文档结构太复杂，请在网页上查看：%s", nodeURL(c, id))
 	}

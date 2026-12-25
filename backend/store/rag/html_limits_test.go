@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,13 +13,23 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
 	raglite "github.com/chaitin/raglite-go-sdk"
+	"golang.org/x/net/html"
 
 	"github.com/chaitin/panda-wiki/log"
 )
 
 func inside(start, end, body string, times int) string {
 	return strings.Repeat(start, times) + body + strings.Repeat(end, times)
+}
+
+func attributes(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, " a%x", i)
+	}
+	return b.String()
 }
 
 // Refused before the conversion, whatever their length; the others are a little
@@ -44,7 +55,7 @@ func TestHTMLTooComplex(t *testing.T) {
 		"cells in a caption": "<table><caption><svg><tr><td colspan=900 rowspan=900>x",
 		"cells in templates": "<table><tr><td><template><tr><td colspan=900 rowspan=900>x",
 	} {
-		if _, err := HTMLToMarkdown(NewHTML2MDConverter(), body); !errors.Is(err, ErrTooComplex) {
+		if _, err := HTMLToMarkdown(context.Background(), NewHTML2MDConverter(), body); !errors.Is(err, ErrTooComplex) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -54,10 +65,45 @@ func TestHTMLTooComplex(t *testing.T) {
 func TestHTMLNotParsed(t *testing.T) {
 	for name, body := range map[string]string{
 		"ends in open elements": strings.Repeat("<kbd>", 900) + strings.Repeat("</p>[", 50_000),
+		"attributes":            "<p" + attributes(1001) + ">x</p>",
+		"attributes compared":   strings.Repeat("<b"+attributes(1000)+">", 12),
+		"attributes copied":     "<b" + attributes(1000) + ">" + strings.Repeat("<p>a", 2000),
+		"more of body":          "<body a>" + strings.Repeat("<body b></body>", 2),
+		"more of html":          "<html a><html b>",
 		"texts by ends":         "<p>" + strings.Repeat("a", 500_000) + strings.Repeat("a</i>", 50_000),
 	} {
 		if canParse(body) {
 			t.Error(name)
+		}
+	}
+}
+
+// ConvertHTML ends also when the estimates miss something.
+func TestConvertHTMLEnds(t *testing.T) {
+	conv, rendered := NewHTML2MDConverter(), 0
+	conv.Register.RendererFor("section", converter.TagTypeBlock, func(ctx converter.Context, w converter.Writer, n *html.Node) converter.RenderStatus {
+		rendered++
+		ctx.RenderChildNodes(ctx, w, n)
+		ctx.RenderChildNodes(ctx, w, n)
+		return converter.RenderSuccess
+	}, converter.PriorityEarly)
+	for name, times := range map[string]int{"elements": 60, "text": 12, "code": 12} {
+		body := "<p>" + strings.Repeat("a", 20_000) + "</p>"
+		if name == "code" {
+			body = "<pre><b>" + strings.Repeat("a", 20_000) + "</b></pre>"
+		}
+		body = inside("<section>", "</section>", body, times)
+		if md, err := HTMLToMarkdown(context.Background(), conv, body); !errors.Is(err, ErrTooComplex) || md != "" {
+			t.Errorf("%s: %d bytes, %v", name, len(md), err)
+		}
+		if md, err := indexMarkdown(context.Background(), conv, body); err != nil || md != strings.Repeat("a", 20_000) {
+			t.Errorf("%s: indexed %d bytes, %v", name, len(md), err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		rendered = 0
+		if _, err := indexMarkdown(ctx, conv, body); !errors.Is(err, context.Canceled) || rendered > 0 {
+			t.Errorf("%s, nobody waits: %d converted, %v", name, rendered, err)
 		}
 	}
 }
@@ -84,6 +130,9 @@ func TestIndexMarkdownUnchanged(t *testing.T) {
 	docs["lists"] = strings.Repeat(inside("<ul><li><p>项</p>", "</li></ul>", "", 12), 300)
 	docs["not closed"] = strings.Repeat("<li>a<p>b<b>c</b>", 5000)
 	docs["code"] = "<pre><code>" + strings.Repeat("x = [\n  1,\n", 20000) + "</code></pre>"
+	icon := `<svg viewBox="0 0 1 1"><title>图标</title><g><path d="M0 0"/><path d="M1 1"></path></g></svg>`
+	docs["an icon first"] = "<html lang=zh><body class=x><p>" + icon + "<svg/></p>" + strings.Repeat("<p>"+strings.Repeat("长", 100)+"<b>粗</b></p>", 5000)
+	docs["an icon in each"] = strings.Repeat("<p>"+icon+strings.Repeat("长", 200)+"</p>", 2400)
 	docs["a page in bold"] = "<b>" + strings.Repeat("<p>见附录 [1]</p><ul><li>项</li></ul>", 2000) + "</b>"
 	docs["tables for layout"] = "<table><tr><td>" + docs["a big table"] + "</td><td>x</td></tr></table>"
 	docs["icons"] = strings.Repeat(`<p><svg viewBox="0 0 1 1"><title>图标</title><g><path d="M0 0"/><path d="M1 1"/></g></svg>文字</p>`, 3000)
@@ -93,7 +142,7 @@ func TestIndexMarkdownUnchanged(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, err := HTMLToMarkdown(conv, body); err != nil || got != want {
+		if got, err := HTMLToMarkdown(context.Background(), conv, body); err != nil || got != want {
 			t.Errorf("%s: changed (%d bytes, before %d): %v", name, len(got), len(want), err)
 		}
 	}

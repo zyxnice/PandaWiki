@@ -3,12 +3,15 @@ package usecase
 import (
 	"bytes"
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/JohannesKaufmann/dom"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
@@ -31,7 +34,13 @@ import (
 // mdElement is an element whose attribute "md" is written as it is.
 const mdElement = "pw-md"
 
-type mcpReaderMarkdown struct{ conv *converter.Converter }
+// mcpReaderConvertTime is far more than a document within the limits takes.
+const mcpReaderConvertTime = 5 * time.Second
+
+type mcpReaderMarkdown struct {
+	conv *converter.Converter
+	time time.Duration // how long a conversion may take
+}
 
 func newMCPReaderMarkdown() mcpReaderMarkdown {
 	conv := rag.NewHTML2MDConverter()
@@ -60,13 +69,15 @@ func newMCPReaderMarkdown() mcpReaderMarkdown {
 		}
 		return -1
 	}, converter.PriorityStandard)
-	return mcpReaderMarkdown{conv}
+	return mcpReaderMarkdown{conv, mcpReaderConvertTime}
 }
 
 // convert returns body as Markdown whose links work outside the site at
 // baseURL, and what of it Markdown cannot say. The error is rag.ErrTooComplex
 // for a document that is not converted because of its structure.
-func (m mcpReaderMarkdown) convert(body, contentType, baseURL string) (md string, lost []string, err error) {
+//
+// It ends soon after ctx or m.time.
+func (m mcpReaderMarkdown) convert(ctx context.Context, body, contentType, baseURL string) (md string, lost []string, err error) {
 	baseURL = strings.TrimSuffix(baseURL, "/")
 	if contentType == domain.ContentTypeMD || !utils.IsLikelyHTML(body) { // as the site shows it
 		md, err = completeMarkdownLinks(body, baseURL)
@@ -81,8 +92,13 @@ func (m mcpReaderMarkdown) convert(body, contentType, baseURL string) (md string
 	if err := rag.CheckHTML(doc, false); err != nil {
 		return "", nil, err
 	}
-	out, err := m.conv.ConvertNode(doc)
-	return string(out), e.lost, err
+	limited, cancel := context.WithTimeout(ctx, m.time)
+	defer cancel()
+	md, err = rag.ConvertHTML(limited, m.conv, doc)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		err = rag.ErrTooComplex
+	}
+	return md, e.lost, err
 }
 
 // readerHTML makes the elements of our editor ones the converter knows
@@ -90,6 +106,7 @@ func (m mcpReaderMarkdown) convert(body, contentType, baseURL string) (md string
 type readerHTML struct {
 	baseURL string
 	lost    []string
+	struck  bool // in an element whose style strikes all text in it
 }
 
 func (e *readerHTML) lose(what string) {
@@ -134,11 +151,17 @@ func (e *readerHTML) rewrite(n *html.Node) {
 	if c := styleColor.FindString(style); c != "" && !strings.HasSuffix(c, "inherit") {
 		e.lose("文字颜色")
 	}
-	if styleStrike.MatchString(style) {
-		e.mark(n, "s", "整段的删除线")
+	if !e.struck && styleStrike.MatchString(style) {
+		e.struck = true
+		defer func() { e.struck = false }()
+		e.strike(n)
 	}
 	if m := styleRaised.FindStringSubmatch(style); m != nil && n.Data != "sup" && n.Data != "sub" {
-		e.mark(n, map[string]string{"super": "sup", "sub": "sub"}[strings.ToLower(m[1])], "整段的上标或下标")
+		if hasBlock(n) {
+			e.lose("整段的上标或下标")
+		} else {
+			mark(n, map[string]string{"super": "sup", "sub": "sub"}[strings.ToLower(m[1])])
+		}
 	}
 	if indent := attr("data-indent"); indent != "" && indent != "0" {
 		e.lose("段落缩进")
@@ -165,11 +188,14 @@ func (e *readerHTML) rewrite(n *html.Node) {
 		if attr("data-checked") == "true" {
 			box = "[x] "
 		}
-		if label := dom.FindFirstNode(n, func(c *html.Node) bool { return dom.NodeName(c) == "label" }); label != nil {
-			label.Parent.RemoveChild(label)
+		if label := firstChild(n); label != nil && label.Data == "label" {
+			n.RemoveChild(label)
 		}
-		first := dom.FindFirstNode(n, func(c *html.Node) bool { return dom.NodeName(c) == "p" })
-		if first == nil {
+		first := firstChild(n) // not one of an item in it
+		for first != nil && first.Data == "div" {
+			first = firstChild(first)
+		}
+		if first == nil || first.Data != "p" {
 			first = n
 		}
 		insertMarkdown(first, box)
@@ -218,26 +244,67 @@ func (e *readerHTML) rewrite(n *html.Node) {
 	}
 }
 
-// mark puts what is in n into an element of that tag, which says the same as
-// the style of n. Around paragraphs and lists there is no such Markdown.
-func (e *readerHTML) mark(n *html.Node, tag, what string) {
+// hasBlock tells whether paragraphs, lists or cells are in n.
+func hasBlock(n *html.Node) bool {
+	return dom.ContainsNode(n, func(c *html.Node) bool { return isBlock(c) })
+}
+
+func isBlock(n *html.Node) bool {
+	name := dom.NodeName(n)
+	return dom.NameIsBlockNode(name) || name == "tr" || name == "td" || name == "th" || name == "caption"
+}
+
+// mark puts what is in n, which has no blocks, into an element of that tag,
+// which says the same as the style of n.
+func mark(n *html.Node, tag string) {
 	if n.FirstChild == nil {
-		return
-	}
-	if dom.ContainsNode(n, func(c *html.Node) bool { return dom.NameIsBlockNode(dom.NodeName(c)) }) {
-		e.lose(what)
 		return
 	}
 	if n.Data == "span" && !slices.ContainsFunc(n.Attr, func(a html.Attribute) bool { return strings.HasPrefix(a.Key, "data-") }) {
 		n.Data, n.DataAtom = tag, 0 // the converter makes one of those next to each other
 		return
 	}
+	markRun(n.FirstChild, nil, tag)
+}
+
+// markRun puts first and what is after it, before end, into an element.
+func markRun(first, end *html.Node, tag string) {
 	m := &html.Node{Type: html.ElementNode, Data: tag}
-	for c := n.FirstChild; c != nil; c = n.FirstChild {
-		n.RemoveChild(c)
+	first.Parent.InsertBefore(m, first)
+	for c := first; c != end; {
+		next := c.NextSibling
+		c.Parent.RemoveChild(c)
 		m.AppendChild(c)
+		c = next
 	}
-	n.AppendChild(m)
+}
+
+// strike strikes out the text of n, that of each paragraph in it for itself.
+func (e *readerHTML) strike(n *html.Node) {
+	if n.Data == "pre" {
+		e.lose("代码块的删除线")
+		return
+	}
+	if !hasBlock(n) {
+		mark(n, "s")
+		return
+	}
+	var first *html.Node // of what is before the next block
+	for c := n.FirstChild; ; c = c.NextSibling {
+		block := c != nil && (isBlock(c) || hasBlock(c))
+		if first != nil && (c == nil || block) {
+			markRun(first, c, "s")
+			first = nil
+		}
+		if c == nil {
+			return
+		}
+		if block {
+			e.strike(c)
+		} else if first == nil && (c.Type == html.ElementNode || strings.TrimSpace(c.Data) != "") && c.Type != html.CommentNode {
+			first = c
+		}
+	}
 }
 
 // tooltipGoesOn tells whether the text after n in its paragraph has the same
@@ -253,6 +320,15 @@ func tooltipGoesOn(n *html.Node, tip string) bool {
 		}
 	}
 	return false
+}
+
+// firstChild returns the first element in n.
+func firstChild(n *html.Node) *html.Node {
+	c := n.FirstChild
+	for c != nil && c.Type != html.ElementNode {
+		c = c.NextSibling
+	}
+	return c
 }
 
 // insertMarkdown writes md at the start of n.
@@ -367,7 +443,7 @@ func renderReaderTable(ctx converter.Context, w converter.Writer, table *html.No
 	for _, tr := range rag.TableRows(table) {
 		var row []mdCell
 		for td := tr.FirstChild; td != nil; td = td.NextSibling {
-			if td.Data != "td" && td.Data != "th" {
+			if name := dom.NodeName(td); name != "td" && name != "th" {
 				continue
 			}
 			c := mdCell{tag: td.Data}
@@ -392,11 +468,13 @@ func renderReaderTable(ctx converter.Context, w converter.Writer, table *html.No
 	}
 	var b strings.Builder
 	b.WriteString("\n\n")
-	if caption := dom.FindFirstNode(table, func(n *html.Node) bool { return dom.NodeName(n) == "caption" }); caption != nil {
-		var c bytes.Buffer
-		ctx.RenderChildNodes(ctx, &c, caption)
-		b.Write(bytes.TrimSpace(c.Bytes()))
-		b.WriteString("\n\n")
+	for caption := table.FirstChild; caption != nil; caption = caption.NextSibling { // not that of a table in it
+		if dom.NodeName(caption) == "caption" {
+			var c bytes.Buffer
+			ctx.RenderChildNodes(ctx, &c, caption)
+			b.Write(bytes.TrimSpace(c.Bytes()))
+			b.WriteString("\n\n")
+		}
 	}
 	if asHTML {
 		b.WriteString("<table>\n")

@@ -114,6 +114,10 @@ func TestMCPReaderMarkdownStyledBlocks(t *testing.T) {
 	}
 }
 
+func inside(start, end, body string, times int) string {
+	return strings.Repeat(start, times) + body + strings.Repeat(end, times)
+}
+
 // Whatever the estimates miss, a conversion ends: here for what is converted
 // again and again, for a long one, and for a caller that is gone.
 func TestMCPReaderMarkdownEnds(t *testing.T) {

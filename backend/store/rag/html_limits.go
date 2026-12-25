@@ -93,13 +93,13 @@ type convertedKey struct{}
 // and again, or when the caller does not wait for it any more. It has to be the
 // first renderer of a converter.
 func countConverted(ctx converter.Context, _ converter.Writer, n *html.Node) converter.RenderStatus {
-	converted, ok := ctx.Value(convertedKey{}).(*int)
+	left, ok := ctx.Value(convertedKey{}).(*int)
 	if !ok {
 		return converter.RenderTryNext
 	}
-	*converted += 100
+	*left -= 100
 	for _, a := range n.Attr {
-		*converted += len(a.Val)
+		*left -= len(a.Val)
 	}
 	text := n.ChildNodes()
 	if codeTags[n.Data] || dom.GetAttributeOr(n, "data-type", "") == "taskList" { // written at once
@@ -107,10 +107,10 @@ func countConverted(ctx converter.Context, _ converter.Writer, n *html.Node) con
 	}
 	for c := range text {
 		if c.Type == html.TextNode {
-			*converted += len(c.Data)
+			*left -= len(c.Data)
 		}
 	}
-	if *converted > maxHTMLConverted || ctx.Err() != nil {
+	if *left < 0 || ctx.Err() != nil {
 		return converter.RenderSuccess // without what is in it
 	}
 	return converter.RenderTryNext
@@ -119,12 +119,15 @@ func countConverted(ctx converter.Context, _ converter.Writer, n *html.Node) con
 // ConvertHTML converts doc, for which CheckHTML has been asked, with conv, one
 // of NewHTML2MDConverter. The error is ErrTooComplex or that of ctx.
 func ConvertHTML(ctx context.Context, conv *converter.Converter, doc *html.Node) (string, error) {
-	converted := 0
-	md, err := conv.ConvertNode(doc, converter.WithContext(context.WithValue(ctx, convertedKey{}, &converted)))
+	return convertHTML(ctx, conv, doc, maxHTMLConverted)
+}
+
+func convertHTML(ctx context.Context, conv *converter.Converter, doc *html.Node, left int) (string, error) {
+	md, err := conv.ConvertNode(doc, converter.WithContext(context.WithValue(ctx, convertedKey{}, &left)))
 	if err == nil {
 		err = ctx.Err()
 	}
-	if err == nil && converted > maxHTMLConverted {
+	if err == nil && left < 0 {
 		err = ErrTooComplex
 	}
 	if err != nil {

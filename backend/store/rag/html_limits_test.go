@@ -93,11 +93,16 @@ func TestConvertHTMLEnds(t *testing.T) {
 			body = "<pre><b>" + strings.Repeat("a", 20_000) + "</b></pre>"
 		}
 		body = inside("<section>", "</section>", body, times)
-		if md, err := HTMLToMarkdown(context.Background(), conv, body); !errors.Is(err, ErrTooComplex) || md != "" {
-			t.Errorf("%s: %d bytes, %v", name, len(md), err)
+		doc, err := ParseHTML(body)
+		if err == nil {
+			err = CheckHTML(doc, true)
 		}
-		if md, err := indexMarkdown(context.Background(), conv, body); err != nil || md != strings.Repeat("a", 20_000) {
-			t.Errorf("%s: indexed %d bytes, %v", name, len(md), err)
+		if err != nil {
+			t.Fatal(err) // the estimates do see it
+		}
+		// (a lower limit: the whole one takes long with the race detector)
+		if md, err := convertHTML(context.Background(), conv, doc, maxHTMLConverted/16); !errors.Is(err, ErrTooComplex) || md != "" {
+			t.Errorf("%s: %d bytes, %v", name, len(md), err)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

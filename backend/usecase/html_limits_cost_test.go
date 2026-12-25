@@ -17,10 +17,6 @@ import (
 	"github.com/chaitin/panda-wiki/store/rag"
 )
 
-func inside(start, end, body string, times int) string {
-	return strings.Repeat(start, times) + body + strings.Repeat(end, times)
-}
-
 // limitCases make documents of about n bytes that cost much for their length.
 var limitCases = map[string]func(n int) string{
 	"plain text":           func(n int) string { return "<p>" + strings.Repeat("长", n/3) + "</p>" },

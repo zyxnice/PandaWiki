@@ -198,6 +198,8 @@ func (h *ShareChatHandler) authenticateOpenAI(c echo.Context, kbID string) *open
 		return invalid("这是后台接口用的 API Token，不能用来问答，请改用问答机器人密钥")
 	case usecase.IsMCPToken(key):
 		return invalid("这是个人 MCP 密钥，不能用来问答，请改用问答机器人密钥")
+	case usecase.IsMCPReaderKey(key):
+		return invalid("这是读者的只读 MCP 密钥，不能用来问答，请改用问答机器人密钥")
 	}
 	err := h.appUsecase.AuthenticateOpenAIBot(c.Request().Context(), kbID, key)
 	switch {

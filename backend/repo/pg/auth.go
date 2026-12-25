@@ -200,7 +200,8 @@ func (r *AuthRepo) CreateAuth(ctx context.Context, auth *domain.Auth) error {
 // transaction, removes it from the members of the knowledge base's user
 // groups: an id can be handed out again (MySQL 5.7 sets AUTO_INCREMENT back
 // to the largest id + 1 when it restarts), and the next identity must not
-// inherit the deleted one's groups.
+// inherit the deleted one's groups. The identity's read-only MCP keys are
+// revoked.
 //
 // It takes the knowledge base lock first (lockNodeTreeTx), like every
 // change that adds members (CreateAuthGroup, UpdateAuthGroup): under READ
@@ -217,6 +218,9 @@ func (r *AuthRepo) DeleteAuth(ctx context.Context, kbID string, authId int64) er
 			return err
 		}
 		if err := tx.Where("kb_id = ? and id = ?", kbID, authId).Delete(&domain.Auth{}).Error; err != nil {
+			return err
+		}
+		if err := revokeMCPReaderTokensTx(tx, "kb_id = ? AND auth_id = ?", kbID, authId); err != nil {
 			return err
 		}
 		var groups []domain.AuthGroup

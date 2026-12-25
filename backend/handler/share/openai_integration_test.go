@@ -225,6 +225,7 @@ func TestIntegrationOpenAIAuth(t *testing.T) {
 		"unknown knowledge base": {uuid.NewString(), "Bearer " + key1, "无效"},
 		"API token":              {env.k1.ID, "Bearer pwapi_abc", "API Token"},
 		"MCP token":              {env.k1.ID, "Bearer pwmcp_abc", "MCP"},
+		"reader's MCP key":       {env.k1.ID, "Bearer pwread_abc", "只读 MCP"},
 	} {
 		rec := env.doWithHeader(http.MethodPost, completionsPath, c.kb, askHi, "Authorization", c.auth)
 		if m := openAIErr(t, name, 401, "invalid_api_key", rec.Code, rec.Body.Bytes()); !strings.Contains(m, c.hint) {

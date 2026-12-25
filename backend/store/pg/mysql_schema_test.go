@@ -20,8 +20,8 @@ func TestExpectedMySQLSchemaParsesMigrations(t *testing.T) {
 		tables[c.table] = true
 		cols[c.table+"."+c.name] = c
 	}
-	if len(tables) != 45 {
-		t.Fatalf("%d tables parsed, want 45", len(tables))
+	if len(tables) != 47 {
+		t.Fatalf("%d tables parsed, want 47", len(tables))
 	}
 	primaries := 0
 	for _, idx := range s.indexes {

@@ -154,6 +154,12 @@ func (m *JWTMiddleware) Authorize(next echo.HandlerFunc) echo.HandlerFunc {
 						Message: "MCP 密钥只能用于 MCP 服务",
 					})
 				}
+				if usecase.IsMCPReaderKey(token) {
+					return c.JSON(http.StatusUnauthorized, domain.PWResponse{
+						Success: false,
+						Message: "读者的只读 MCP 密钥不能用于后台接口",
+					})
+				}
 				if domain.IsOpenAIBotKey(token) {
 					return c.JSON(http.StatusUnauthorized, domain.PWResponse{
 						Success: false,

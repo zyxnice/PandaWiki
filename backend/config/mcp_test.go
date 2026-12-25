@@ -11,13 +11,14 @@ func TestMCPDefaults(t *testing.T) {
 	if err := overrideWithEnv(c); err != nil {
 		t.Fatal(err)
 	}
-	if !c.MCP.Enabled || len(c.MCP.AllowedHosts) != 0 || len(c.MCP.AllowedOrigins) != 0 || c.MCP.MaxConcurrent != 3 {
+	if !c.MCP.Enabled || !c.MCP.ReaderEnabled || len(c.MCP.AllowedHosts) != 0 || len(c.MCP.AllowedOrigins) != 0 || c.MCP.MaxConcurrent != 3 {
 		t.Fatalf("defaults: %+v", c.MCP)
 	}
 }
 
 func TestMCPEnv(t *testing.T) {
 	t.Setenv("MCP_ENABLED", "false")
+	t.Setenv("MCP_READER_ENABLED", "false")
 	t.Setenv("MCP_ALLOWED_HOSTS", " Wiki.Example.com , wiki.example.com:8443")
 	t.Setenv("MCP_ALLOWED_ORIGINS", "https://Tools.example.com/")
 	t.Setenv("MCP_MAX_CONCURRENCY", "5")
@@ -25,7 +26,7 @@ func TestMCPEnv(t *testing.T) {
 	if err := overrideWithEnv(c); err != nil {
 		t.Fatal(err)
 	}
-	if c.MCP.Enabled || !slices.Equal(c.MCP.AllowedHosts, []string{"wiki.example.com", "wiki.example.com:8443"}) ||
+	if c.MCP.Enabled || c.MCP.ReaderEnabled || !slices.Equal(c.MCP.AllowedHosts, []string{"wiki.example.com", "wiki.example.com:8443"}) ||
 		!slices.Equal(c.MCP.AllowedOrigins, []string{"https://tools.example.com"}) || c.MCP.MaxConcurrent != 5 {
 		t.Fatalf("env: %+v", c.MCP)
 	}

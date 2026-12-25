@@ -3319,6 +3319,227 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/mcp_reader/keys": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "这个知识库全部读者的只读 MCP 密钥，有效的在前，再按创建时间从新到旧；不返回密钥本身。active 是未吊销且未过期的数量。需要登录后台并有完全控制权限，不接受 API Token。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_reader"
+                ],
+                "summary": "读者的只读 MCP 密钥列表",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "知识库 ID",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "第几页，从 1 开始",
+                        "name": "page",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页几条",
+                        "name": "per_page",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.MCPReaderKBKeysResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/mcp_reader/keys/revoke": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "下一次请求起失效，不能恢复。重复吊销也返回成功。需要登录后台并有完全控制权限，不接受 API Token。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_reader"
+                ],
+                "summary": "吊销一把读者只读 MCP 密钥",
+                "parameters": [
+                    {
+                        "description": "密钥",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.MCPReaderKBRevokeReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/mcp_reader/keys/revoke_all": {
+            "post": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "吊销这个知识库全部读者的密钥，下一次请求起失效，不能恢复。需要登录后台并有完全控制权限，不接受 API Token。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_reader"
+                ],
+                "summary": "吊销全部读者只读 MCP 密钥",
+                "parameters": [
+                    {
+                        "description": "知识库",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.MCPReaderKBRevokeAllReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/mcp_reader/setting": {
+            "get": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "这个知识库是否允许读者领取和使用只读 MCP 密钥（默认关闭），以及打开的前提：部署总开关（service_enabled）和企业微信登录（wecom_login）。需要登录后台并有完全控制权限，不接受 API Token。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_reader"
+                ],
+                "summary": "读者只读 MCP 的开关",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "知识库 ID",
+                        "name": "kb_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.MCPReaderSettingResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "bearerAuth": []
+                    }
+                ],
+                "description": "关闭后，全部读者密钥从下一次请求起不能使用，但不会删除，重新打开后未过期的可以继续用。只有开启了企业微信登录的知识库可以打开。需要登录后台并有完全控制权限，不接受 API Token。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "mcp_reader"
+                ],
+                "summary": "打开或关闭读者只读 MCP",
+                "parameters": [
+                    {
+                        "description": "开关",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.UpdateMCPReaderSettingReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/mcp_token": {
             "post": {
                 "security": [
@@ -7014,6 +7235,145 @@ const docTemplate = `{
                 }
             }
         },
+        "/share/v1/mcp/key": {
+            "get": {
+                "description": "当前登录的读者在这个知识库的只读 MCP 密钥，有效的在前，最多 50 把，不返回密钥本身。enabled 为 false 时不能新建和使用，已有的仍可吊销。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ShareMCP"
+                ],
+                "summary": "我的只读 MCP 密钥",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "kb id",
+                        "name": "X-KB-ID",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.MCPReaderKeysResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "给当前用企业微信登录的读者新建一把只读 MCP 密钥，只对这个知识库有效。完整密钥只在这次响应里返回，之后不能再查看。每人每个知识库最多同时 3 把有效密钥。知识库没有开启时拒绝。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ShareMCP"
+                ],
+                "summary": "新建只读 MCP 密钥",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "kb id",
+                        "name": "X-KB-ID",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "16 到 64 位字母、数字、_ 或 -：1 小时内用同一个值再次提交相同内容，返回第一次的结果，不会重复新建，见 docs/adr/ADR-0001-idempotency-key.md",
+                        "name": "Idempotency-Key",
+                        "in": "header"
+                    },
+                    {
+                        "description": "key",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.MCPReaderKeyCreateReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/domain.PWResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/domain.MCPReaderKeyCreateResp"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/share/v1/mcp/key/revoke": {
+            "post": {
+                "description": "吊销当前读者自己的一把密钥，下一次请求起失效，不能恢复。重复吊销也返回成功。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ShareMCP"
+                ],
+                "summary": "吊销我的只读 MCP 密钥",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "kb id",
+                        "name": "X-KB-ID",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "key",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.MCPReaderKeyRevokeReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.PWResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/share/v1/nav/list": {
             "get": {
                 "description": "ShareNavList",
@@ -10033,6 +10393,220 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.MCPReaderKBKeysResp": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "description": "Active: how many are neither revoked nor expired",
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.MCPReaderTokenItem"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.MCPReaderKBRevokeAllReq": {
+            "type": "object",
+            "required": [
+                "kb_id"
+            ],
+            "properties": {
+                "kb_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MCPReaderKBRevokeReq": {
+            "type": "object",
+            "required": [
+                "id",
+                "kb_id"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MCPReaderKeyCreateReq": {
+            "type": "object",
+            "properties": {
+                "expires_in_days": {
+                    "description": "ExpiresInDays: 30, 60 or 90; 0 or absent means 90",
+                    "type": "integer",
+                    "enum": [
+                        30,
+                        60,
+                        90
+                    ]
+                },
+                "name": {
+                    "description": "Name: 1 to 64 characters",
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MCPReaderKeyCreateResp": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "description": "ExpiresAt: the key is refused from this moment on",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "description": "LastUsedAt / LastUsedIP: the last accepted request; nil when never used",
+                    "type": "string"
+                },
+                "last_used_ip": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: what the reader called it, e.g. \"办公电脑\"",
+                    "type": "string"
+                },
+                "reader_name": {
+                    "description": "ReaderName: the reader's WeCom name (\"\" once the identity was deleted)",
+                    "type": "string"
+                },
+                "revoked_at": {
+                    "description": "RevokedAt: when it was revoked; nil while not revoked",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status: active, expired or revoked at the time of the list",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.MCPTokenStatus"
+                        }
+                    ]
+                },
+                "token": {
+                    "description": "Token: the secret, \"pwread_...\"",
+                    "type": "string"
+                },
+                "token_prefix": {
+                    "description": "TokenPrefix: the first characters of the key, to tell keys apart",
+                    "type": "string"
+                },
+                "wecom_userid": {
+                    "description": "WecomUserID: the reader's WeCom userid",
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MCPReaderKeyRevokeReq": {
+            "type": "object",
+            "required": [
+                "id"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MCPReaderKeysResp": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "Enabled: keys can be created and used now",
+                    "type": "boolean"
+                },
+                "keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.MCPReaderTokenItem"
+                    }
+                }
+            }
+        },
+        "domain.MCPReaderSettingResp": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "service_enabled": {
+                    "description": "ServiceEnabled: false when the deployment switched it off for every\nknowledge base (MCP_READER_ENABLED)",
+                    "type": "boolean"
+                },
+                "wecom_login": {
+                    "description": "WecomLogin: readers sign in with WeCom, without which it cannot be used",
+                    "type": "boolean"
+                }
+            }
+        },
+        "domain.MCPReaderTokenItem": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "description": "ExpiresAt: the key is refused from this moment on",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kb_id": {
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "description": "LastUsedAt / LastUsedIP: the last accepted request; nil when never used",
+                    "type": "string"
+                },
+                "last_used_ip": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name: what the reader called it, e.g. \"办公电脑\"",
+                    "type": "string"
+                },
+                "reader_name": {
+                    "description": "ReaderName: the reader's WeCom name (\"\" once the identity was deleted)",
+                    "type": "string"
+                },
+                "revoked_at": {
+                    "description": "RevokedAt: when it was revoked; nil while not revoked",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status: active, expired or revoked at the time of the list",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.MCPTokenStatus"
+                        }
+                    ]
+                },
+                "token_prefix": {
+                    "description": "TokenPrefix: the first characters of the key, to tell keys apart",
+                    "type": "string"
+                },
+                "wecom_userid": {
+                    "description": "WecomUserID: the reader's WeCom userid",
+                    "type": "string"
+                }
+            }
+        },
         "domain.MCPServerSettings": {
             "type": "object",
             "properties": {
@@ -11803,6 +12377,21 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.UpdateMCPReaderSettingReq": {
+            "type": "object",
+            "required": [
+                "enabled",
+                "kb_id"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "kb_id": {
                     "type": "string"
                 }
             }

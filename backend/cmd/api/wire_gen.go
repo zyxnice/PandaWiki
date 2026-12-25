@@ -153,6 +153,9 @@ func createApp() (*App, error) {
 	navHandler := v1.NewNavHandler(baseHandler, echo, navUsecase, authMiddleware, logger)
 	wecomLoginHandler := v1.NewWecomLoginHandler(echo, baseHandler, logger, wecomAuthUsecase, cacheCache)
 	mcpTokenHandler := v1.NewMCPTokenHandler(echo, baseHandler, logger, authMiddleware, mcpTokenUsecase)
+	mcpReaderRepo := pg2.NewMCPReaderRepo(db, logger)
+	mcpReaderUsecase := usecase.NewMCPReaderUsecase(mcpReaderRepo, knowledgeBaseRepository, configConfig, logger)
+	mcpReaderHandler := v1.NewMCPReaderHandler(echo, baseHandler, logger, authMiddleware, mcpReaderUsecase)
 	authGroupUsecase := usecase.NewAuthGroupUsecase(authRepo, nodeUsecase, logger)
 	authGroupHandler := v1.NewAuthGroupHandler(echo, baseHandler, logger, authMiddleware, authGroupUsecase)
 	contributeRepo := pg2.NewContributeRepo(db, nodeRepository, logger)
@@ -188,6 +191,7 @@ func createApp() (*App, error) {
 		NavHandler:           navHandler,
 		WecomLoginHandler:    wecomLoginHandler,
 		MCPTokenHandler:      mcpTokenHandler,
+		MCPReaderHandler:     mcpReaderHandler,
 		AuthGroupHandler:     authGroupHandler,
 		ContributeHandler:    contributeHandler,
 		QASettingHandler:     qaSettingHandler,
@@ -218,6 +222,7 @@ func createApp() (*App, error) {
 	shareWecomAuthHandler := share.NewShareWecomAuthHandler(echo, baseHandler, logger, wecomAuthUsecase, configConfig)
 	shareContributeHandler := share.NewShareContributeHandler(echo, baseHandler, logger, contributeUsecase, appUsecase, cacheCache)
 	shareDocFeedbackHandler := share.NewShareDocFeedbackHandler(echo, baseHandler, logger, documentFeedbackUsecase, appUsecase, cacheCache)
+	shareMCPReaderHandler := share.NewShareMCPReaderHandler(echo, baseHandler, logger, mcpReaderUsecase)
 	shareHandler := &share.ShareHandler{
 		ShareNodeHandler:         shareNodeHandler,
 		ShareNavHandler:          shareNavHandler,
@@ -235,6 +240,7 @@ func createApp() (*App, error) {
 		ShareWecomAuthHandler:    shareWecomAuthHandler,
 		ShareContributeHandler:   shareContributeHandler,
 		ShareDocFeedbackHandler:  shareDocFeedbackHandler,
+		ShareMCPReaderHandler:    shareMCPReaderHandler,
 	}
 	mcpRepository := pg2.NewMCPRepository(db, logger)
 	client, err := telemetry.NewClient(logger, knowledgeBaseRepository, modelUsecase, userUsecase, nodeRepository, conversationRepository, mcpRepository, configConfig)

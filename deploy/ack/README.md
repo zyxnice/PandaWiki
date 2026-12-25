@@ -99,6 +99,7 @@ api 和 consumer 的业务数据存在公司现有的 MySQL 实例里（`DB_DRIV
    - `000007` 只新建 `contribute_reviews`（读者投稿的审核信息：目标目录、依据的发布版本、拒绝理由、待审名额），不改旧表；投稿正文存在原有的 `contributes` 表。它比 `000009`～`000011` 晚加进来，已经执行到 `000011` 的库升级时会补跑（按编号逐个记录，不是只看最大的编号）。旧镜像不读这张表，回退不需要处理；需要时再手工执行 `backend/store/pg/migration_mysql_down/000007_create_contribute_reviews.sql`，注意删表后待审投稿的目标目录、依据版本和以往的拒绝理由就没有了。
    - `000009` 只新建 `api_token_uses`（API Token 最近一次使用的时间和来源地址），不改旧表。回退到旧镜像不需要先处理这张表；新建的 API Token 在旧镜像上一律返回 401。**回退前先在后台关闭问答机器人 API**：旧镜像仍认现有密钥，没有新加的限制，后台也关不掉（两点都见 [docs/api-keys.md](../../docs/api-keys.md)）。需要时再手工执行 `backend/store/pg/migration_mysql_down/000009_create_api_token_uses.sql`。
    - `000011` 只新建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`），不改旧表，旧镜像不读这些表。表里只存对象路径的哈希，不存链接。
+   - `000012` 只新建 `mcp_reader_tokens`（读者的只读 MCP 密钥，只存 SHA-256 和开头几位）和 `mcp_reader_settings`（每个知识库的开关，没有记录就是关闭），不改旧表。旧镜像不读这两张表，也不认这些密钥，回退不需要处理；需要时再手工执行 `backend/store/pg/migration_mysql_down/000012_create_mcp_reader.sql`，读者的密钥和各知识库的开关就没有了。`DB_DRIVER=postgres` 是 `000053`，回退时先做第 11 节第 5 条。
 6. **对实例的影响**：
    - 连接池上限默认 api 和 consumer 各 10 个，空闲连接最多保留 2 个、1 分钟后关闭（`DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS`）。
    - 每条语句默认 10 秒超时（`DB_QUERY_TIMEOUT_SECONDS`），SELECT 还在服务端设了 `max_execution_time`。
@@ -356,6 +357,7 @@ patches:
 | `ADMIN_PASSWORD_LOGIN` | `true` | `true`（不要关：企业微信故障时靠本地管理员登录） | `false` 关闭后台账号密码登录；企业微信后台登录没配全时拒绝启动（第 6 节） |
 | `SHARE_CHAT_RATE_PER_MIN` | `120` | 同默认 | 前台问答和搜索每个客户端地址每分钟的请求数（IPv6 按 /64），`0` 关闭 |
 | `MCP_ENABLED` | `true` | 同默认 | 后台 `/api/mcp`（员工用 MCP 密钥从 Claude Code / Codex 维护草稿）的总开关，`false` 时返回 404 并隐藏「我的 MCP 密钥」入口；说明见 `docs/mcp-usage.md` |
+| `MCP_READER_ENABLED` | `true` | 同默认 | 读者只读 MCP 密钥的总开关，`false` 时所有知识库都不能新建和使用，已有的仍可查看和吊销。每个知识库另有自己的开关，默认关闭。目前只有密钥和开关的接口，还没有读者用的 MCP 服务和页面 |
 | `MCP_ALLOWED_HOSTS` | 空 | 空 | `/api/mcp` 额外允许的 Host，逗号分隔；`WECOM_ADMIN_CONSOLE_URL` 的域名和回环地址总是允许 |
 | `MCP_ALLOWED_ORIGINS` | 空 | 空 | `/api/mcp` 允许的浏览器 Origin（`https://host[:port]`），空时带 Origin 的请求一律 403；写错时启动失败 |
 | `MCP_MAX_CONCURRENCY` | `3`；mysql 为 `DB_MAX_OPEN_CONNS` 的 3/10（至少 1） | 同默认（`3`） | 每个 api 进程同时处理的 MCP 请求数，即 MCP 最多占用的数据库连接数；超出的等 2 秒后返回 503 |
@@ -431,7 +433,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
    - 再次升级后，评论仍按原来的状态显示或隐藏，可以重新启用「文档评论」。如果回退期间「文档评论」「评论审核」都还开着，这期间的新评论在旧版本里直接显示，再次升级后变回待审核。
    - 文档反馈不受影响：旧版本不读 `document_feedbacks` 表，数据保留；这两个功能都没有新的数据库迁移。
 5. **`DB_DRIVER=postgres` 的环境换回旧镜像前，要先改迁移版本号**（本清单用 MySQL，不需要这一步，直接换镜像）：PostgreSQL 的迁移工具遇到旧镜像里没有的版本会拒绝启动，日志是 `migrate db failed: no migration found for version 52`。
-   - 先停掉新版本的 api 和 consumer（它们一启动又会升上去），再执行 `UPDATE schema_migrations SET version = 50;`，然后启动旧版本。填旧版本 `backend/store/pg/migration/` 里最大的编号：只是没有文档贡献的版本是 50；没有附件访问控制和问答机器人 API 改动、但有部门同步的版本是 48，更早的按实际填（例如 44）。
+   - 先停掉新版本的 api 和 consumer（它们一启动又会升上去），再执行 `UPDATE schema_migrations SET version = 50;`，然后启动旧版本。填旧版本 `backend/store/pg/migration/` 里最大的编号：只是没有读者只读 MCP 密钥的版本是 52；没有文档贡献的版本是 50；没有附件访问控制和问答机器人 API 改动、但有部门同步的版本是 48，更早的按实际填（例如 44）。
    - 只改版本号，不删表：44 之后的迁移只新建表，旧版本不读。再次升级时迁移会重跑一遍，已经建好的表和数据保留。
 6. **附件访问控制**（升级后默认关闭，行为不变）：
    - 需要 `S3_EXTERNAL=true`（附件由 api 转发，本目录的默认配置），并且 `UPSTREAM_STATIC_FILE` 和 `UPSTREAM_API` 相同。

@@ -25,6 +25,7 @@ type APIHandlers struct {
 	NavHandler           *NavHandler
 	WecomLoginHandler    *WecomLoginHandler
 	MCPTokenHandler      *MCPTokenHandler
+	MCPReaderHandler     *MCPReaderHandler
 	AuthGroupHandler     *AuthGroupHandler
 	ContributeHandler    *ContributeHandler
 	QASettingHandler     *QASettingHandler
@@ -55,6 +56,7 @@ var ProviderSet = wire.NewSet(
 	NewNavHandler,
 	NewWecomLoginHandler,
 	NewMCPTokenHandler,
+	NewMCPReaderHandler,
 	NewAuthGroupHandler,
 	NewContributeHandler,
 	NewQASettingHandler,

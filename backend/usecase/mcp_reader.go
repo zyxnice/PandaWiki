@@ -1,0 +1,259 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"github.com/chaitin/panda-wiki/config"
+	"github.com/chaitin/panda-wiki/consts"
+	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/log"
+	"github.com/chaitin/panda-wiki/repo/pg"
+)
+
+const (
+	// MCPReaderKeyPrefix starts every read-only MCP key of a reader. It must
+	// not start with MCPTokenPrefix or the other way round.
+	MCPReaderKeyPrefix = "pwread_"
+	// mcpReaderKeyShown characters of the key are kept to tell keys apart
+	mcpReaderKeyShown = len(MCPReaderKeyPrefix) + 8
+	// MCPReaderMaxActive keys per reader and knowledge base may be valid at
+	// the same time
+	MCPReaderMaxActive = 3
+	// mcpReaderListLimit: a reader's keys listed, valid ones first
+	mcpReaderListLimit = 50
+)
+
+// mcpReaderKeyDays: how long a key may be valid; the last one by default.
+var mcpReaderKeyDays = []int{30, 60, 90}
+
+// ErrMCPReaderRefused: the bearer is no key that may be used on this
+// knowledge base. The reason is logged, not returned.
+var ErrMCPReaderRefused = errors.New("mcp reader key refused")
+
+// IsMCPReaderKey reports whether s looks like a reader's key (by its prefix).
+func IsMCPReaderKey(s string) bool { return strings.HasPrefix(s, MCPReaderKeyPrefix) }
+
+// MCPReaderUsecase manages the read-only MCP keys of readers. Only knowledge
+// bases with WeCom login have them. Nothing is cached: switching a knowledge
+// base off, revoking a key or deleting its reader takes effect on the next
+// request.
+type MCPReaderUsecase struct {
+	repo    *pg.MCPReaderRepo
+	kbs     *pg.KnowledgeBaseRepository
+	service bool // MCP_READER_ENABLED
+	logger  *log.Logger
+	now     func() time.Time
+}
+
+func NewMCPReaderUsecase(repo *pg.MCPReaderRepo, kbs *pg.KnowledgeBaseRepository, cfg *config.Config, logger *log.Logger) *MCPReaderUsecase {
+	return &MCPReaderUsecase{repo: repo, kbs: kbs, service: cfg.MCP.ReaderEnabled, logger: logger.WithModule("usecase.mcp_reader"), now: time.Now}
+}
+
+func usesWecomLogin(s *domain.AccessSettings) bool {
+	return s.EnterpriseAuth.Enabled && s.SourceType == consts.SourceTypeWeCom
+}
+
+// usable tells whether readers may create and use keys now (nil), given the
+// login settings and the switch of their knowledge base.
+func (u *MCPReaderUsecase) usable(access *domain.AccessSettings, enabled bool) error {
+	if !u.service || !enabled || access.IsForbidden || !usesWecomLogin(access) {
+		return domain.ErrMCPReaderOff
+	}
+	return nil
+}
+
+// Open is usable for kbID.
+func (u *MCPReaderUsecase) Open(ctx context.Context, kbID string) error {
+	kb, err := u.kbs.GetKnowledgeBaseByID(ctx, kbID)
+	if err != nil {
+		return fmt.Errorf("get knowledge base: %w", err)
+	}
+	enabled, err := u.repo.Enabled(ctx, kbID)
+	if err != nil {
+		return err
+	}
+	return u.usable(&kb.AccessSettings, enabled)
+}
+
+// Create makes a key for a signed-in reader. The returned Token is the only
+// copy of the secret.
+func (u *MCPReaderUsecase) Create(ctx context.Context, reader domain.MCPReader, req *domain.MCPReaderKeyCreateReq) (*domain.MCPReaderKeyCreateResp, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len([]rune(name)) > 64 {
+		return nil, domain.ErrMCPReaderKeyName
+	}
+	days := req.ExpiresInDays
+	if days == 0 {
+		days = mcpReaderKeyDays[len(mcpReaderKeyDays)-1]
+	}
+	if !slices.Contains(mcpReaderKeyDays, days) {
+		return nil, domain.ErrMCPReaderKeyDays
+	}
+	if err := u.Open(ctx, reader.KBID); err != nil {
+		return nil, err
+	}
+	key, err := newMCPKey(MCPReaderKeyPrefix)
+	if err != nil {
+		return nil, err
+	}
+	now := u.now()
+	t := domain.MCPReaderToken{
+		ID:          uuid.NewString(),
+		KBID:        reader.KBID,
+		AuthID:      reader.AuthID,
+		WecomUserID: reader.WecomUserID,
+		Name:        name,
+		TokenHash:   hashMCPToken(key),
+		TokenPrefix: key[:mcpReaderKeyShown],
+		ExpiresAt:   now.AddDate(0, 0, days),
+		CreatedAt:   now,
+	}
+	if err := u.repo.Create(ctx, &t, MCPReaderMaxActive, now); err != nil {
+		return nil, err
+	}
+	u.logger.Info("mcp reader key created", log.String("id", t.ID), log.String("kb_id", t.KBID), log.Any("auth_id", t.AuthID), log.Int("days", days))
+	return &domain.MCPReaderKeyCreateResp{
+		MCPReaderTokenItem: domain.MCPReaderTokenItem{MCPReaderToken: t, Status: domain.MCPTokenStatusActive},
+		Token:              key,
+	}, nil
+}
+
+func (u *MCPReaderUsecase) withStatus(items []*domain.MCPReaderTokenItem, now time.Time) {
+	for _, it := range items {
+		it.Status = it.MCPReaderToken.Status(now)
+	}
+}
+
+// Keys lists the keys of reader, also while the service is off: they can
+// still be revoked.
+func (u *MCPReaderUsecase) Keys(ctx context.Context, reader domain.MCPReader) (*domain.MCPReaderKeysResp, error) {
+	err := u.Open(ctx, reader.KBID)
+	if err != nil && !errors.Is(err, domain.ErrMCPReaderOff) {
+		return nil, err
+	}
+	now := u.now()
+	items, listErr := u.repo.ListByReader(ctx, reader, mcpReaderListLimit, now)
+	if listErr != nil {
+		return nil, listErr
+	}
+	u.withStatus(items, now)
+	return &domain.MCPReaderKeysResp{Enabled: err == nil, Keys: items}, nil
+}
+
+// Revoke revokes one of reader's own keys.
+func (u *MCPReaderUsecase) Revoke(ctx context.Context, reader domain.MCPReader, id string) error {
+	by := fmt.Sprintf("auth:%d", reader.AuthID)
+	if err := u.repo.RevokeOwn(ctx, reader, id, by, u.now()); err != nil {
+		return err
+	}
+	u.logger.Info("mcp reader key revoked", log.String("id", id), log.String("kb_id", reader.KBID), log.String("by", by))
+	return nil
+}
+
+// Setting returns the switch of kbID and what it depends on.
+func (u *MCPReaderUsecase) Setting(ctx context.Context, kbID string) (*domain.MCPReaderSettingResp, error) {
+	kb, err := u.kbs.GetKnowledgeBaseByID(ctx, kbID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrMCPReaderKBNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get knowledge base: %w", err)
+	}
+	enabled, err := u.repo.Enabled(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.MCPReaderSettingResp{Enabled: enabled, ServiceEnabled: u.service, WecomLogin: usesWecomLogin(&kb.AccessSettings)}, nil
+}
+
+// SetEnabled switches kbID on or off on behalf of the console account by.
+// Switching off is always possible and keeps the keys.
+func (u *MCPReaderUsecase) SetEnabled(ctx context.Context, kbID string, enabled bool, by string) error {
+	if enabled {
+		s, err := u.Setting(ctx, kbID)
+		switch {
+		case err != nil:
+			return err
+		case !s.ServiceEnabled:
+			return domain.ErrMCPReaderServiceOff
+		case !s.WecomLogin:
+			return domain.ErrMCPReaderNeedsWecom
+		}
+	}
+	err := u.repo.SetEnabled(ctx, kbID, enabled, by, u.now())
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.ErrMCPReaderKBNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set mcp reader setting: %w", err)
+	}
+	u.logger.Info("mcp reader setting changed", log.String("kb_id", kbID), log.Any("enabled", enabled), log.String("by", by))
+	return nil
+}
+
+// ListKB lists the keys of every reader of kbID.
+func (u *MCPReaderUsecase) ListKB(ctx context.Context, kbID string, p domain.Pager) (*domain.MCPReaderKBKeysResp, error) {
+	now := u.now()
+	resp, err := u.repo.ListByKB(ctx, kbID, p, now)
+	if err != nil {
+		return nil, err
+	}
+	u.withStatus(resp.Data, now)
+	return resp, nil
+}
+
+// RevokeInKB revokes any key of kbID on behalf of the console account by.
+func (u *MCPReaderUsecase) RevokeInKB(ctx context.Context, kbID, id, by string) error {
+	if err := u.repo.RevokeInKB(ctx, kbID, id, by, u.now()); err != nil {
+		return err
+	}
+	u.logger.Info("mcp reader key revoked", log.String("id", id), log.String("kb_id", kbID), log.String("by", by))
+	return nil
+}
+
+// RevokeAll revokes every key of kbID on behalf of the console account by.
+func (u *MCPReaderUsecase) RevokeAll(ctx context.Context, kbID, by string) error {
+	if err := u.repo.RevokeAll(ctx, kbID, by, u.now()); err != nil {
+		return err
+	}
+	u.logger.Info("all mcp reader keys revoked", log.String("kb_id", kbID), log.String("by", by))
+	return nil
+}
+
+// Authenticate returns the key raw stands for if it may be used on kbID now:
+// it belongs to kbID, is neither revoked nor expired, and the visitor identity
+// it was made for still belongs to the same person. Otherwise
+// ErrMCPReaderRefused, the same for every reason; domain.ErrMCPReaderOff for
+// such a key while the knowledge base does not offer the service. Other errors
+// mean the check could not be made. Whether the member is still active in
+// WeCom is for the caller to check.
+func (u *MCPReaderUsecase) Authenticate(ctx context.Context, kbID, raw string) (*domain.MCPReaderToken, error) {
+	if !IsMCPReaderKey(raw) {
+		return nil, ErrMCPReaderRefused
+	}
+	row, err := u.repo.GetAuthRow(ctx, hashMCPToken(raw))
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, ErrMCPReaderRefused
+	}
+	status := row.Status(u.now())
+	if row.KBID != kbID || status != domain.MCPTokenStatusActive || !row.ReaderFound || row.Access == nil {
+		u.logger.Info("mcp reader key refused", log.String("id", row.ID), log.String("kb_id", row.KBID), log.String("asked_kb_id", kbID),
+			log.String("status", string(status)), log.Any("reader_found", row.ReaderFound))
+		return nil, ErrMCPReaderRefused
+	}
+	if err := u.usable(row.Access, row.Enabled); err != nil {
+		return nil, err
+	}
+	return &row.MCPReaderToken, nil
+}

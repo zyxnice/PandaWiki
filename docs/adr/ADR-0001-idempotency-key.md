@@ -83,10 +83,10 @@
 
 ### 覆盖哪些接口
 
-只有会新建内容的 POST，一共 16 个：
+只有会新建内容的 POST，一共 17 个：
 
 - 后台：新建文档或目录 `/api/v1/node`、`/api/v1/nav/add`、`/api/v1/knowledge_base`、`/api/v1/knowledge_base/release`、`/api/v1/knowledge_base/user/invite`（以及 `/wecom`、`/wecom/batch`）、`/api/v1/user/create`、`/api/v1/model`、`/api/v1/mcp_token`、`/api/pro/v1/auth/group/create`、`/api/pro/v1/token/create`、`/api/pro/v1/contribute/audit`（采纳新文档会建一篇）
-- 前台：`/share/v1/comment`、`/share/pro/v1/document/feedback`、`/share/pro/v1/contribute/submit`
+- 前台：`/share/v1/comment`、`/share/pro/v1/document/feedback`、`/share/pro/v1/contribute/submit`、`/share/v1/mcp/key`（读者的只读 MCP 密钥）
 
 修改、删除、设置状态的接口不带键：重复执行结果一样，反而是回放旧结果会丢改动（改成 B、改回 A、再改成 B，第三次会被当成第一次的重试）。几个容易混淆的：
 

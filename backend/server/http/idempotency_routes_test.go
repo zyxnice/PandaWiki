@@ -52,6 +52,10 @@ var notOnce = map[string]string{
 	"DELETE /api/v1/user/delete":                                      removes,
 	"POST /api/v1/comment/delete":                                     removes,
 	"POST /api/v1/mcp_token/kb/revoke":                                removes,
+	"POST /api/v1/mcp_reader/keys/revoke":                             removes,
+	"POST /api/v1/mcp_reader/keys/revoke_all":                         removes,
+	"POST /share/v1/mcp/key/revoke":                                   removes,
+	"PUT /api/v1/mcp_reader/setting":                                  setsAState,
 	"POST /api/v1/mcp_token/revoke":                                   removes,
 	"POST /api/v1/node/action":                                        removes,
 	"PATCH /api/pro/v1/auth/group/move":                               setsAState,
@@ -162,6 +166,7 @@ func writeRoutes(t *testing.T) map[string]bool {
 	share.NewShareContributeHandler(e, base, logger, nil, nil, nil)
 	share.NewShareDocFeedbackHandler(e, base, logger, nil, nil, nil)
 	share.NewOpenapiV1Handler(e, base, logger, nil, nil)
+	share.NewShareMCPReaderHandler(e, base, logger, nil)
 	share.NewShareStatHandler(base, e, nil, logger)
 	share.NewShareWechatHandler(e, base, logger, nil, nil, nil, nil, nil)
 	share.NewShareWecomAuthHandler(e, base, logger, nil, cfg)

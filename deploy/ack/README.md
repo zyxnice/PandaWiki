@@ -6,7 +6,7 @@
 
 > 本文里的 `*.example.com`、`192.0.2.*`、`198.51.100.*` 都是示例，照着做时换成自己的域名和地址。清单里除了 `CHANGE_ME`，还有几处示例值（标着 `EXAMPLE`），不能直接用，部署前要在自己的 overlay 里覆盖：`ingress.yaml` 的两个域名（`host` 和 `tls.hosts`）、`configmap.yaml` 的 `TRUSTED_PROXY_CIDRS`、`networkpolicy.yaml` 的 ALB 网段（两个 `ipBlock`）；`WECOM_ADMIN_CONSOLE_URL` 默认留空，也要填。漏了不会放宽访问：可信代理里没有真实的机器，访客地址全部显示成 ALB 的地址；网络策略不放行 ALB；自己的域名匹配不到 Ingress；后台没有企业微信登录。
 
-> 不要把真实密钥提交进仓库。`secret.yaml` 已加入 `.gitignore`。
+> 不要把真实密钥提交进仓库：overlay 和里面的 `secret.yaml` 都放在仓库外面（第 5 节）。
 
 ## 1. 组件与版本
 
@@ -141,16 +141,23 @@ PandaWiki 的缓存默认复用公司现有的 Redis，集群里不再部署 Red
 ## 5. 部署步骤
 
 ```bash
-# 1) 填配置：写在自己的 overlay 里（见下面的例子），不要改本目录，也不要提交到公开仓库
-cp deploy/ack/secret.example.yaml my-overlay/secret.yaml   # 填真实值
-kubectl kustomize my-overlay | grep -nE 'CHANGE_ME|example\.com|192\.0\.2\.|198\.51\.100\.'   # 应该没有输出
+# 都在仓库根目录执行。overlay 放在仓库外面，和仓库目录并排，不要提交到公开仓库
+# 1) 填配置：不要改本目录
+mkdir -p ../my-overlay                                      # 按下面的例子写 ../my-overlay/kustomization.yaml
+cp deploy/ack/secret.example.yaml ../my-overlay/secret.yaml # 填真实值
 
-# 2) 部署
+# 2) 查漏：列出没填的项，只显示行号和键名（- 是渲染结果），全部填好时没有输出
+kubectl kustomize ../my-overlay | awk '
+  !/^ *#/ && /CHANGE_ME|<[^>]+>|example\.com|192\.0\.2\.|198\.51\.100\./ {
+    print FILENAME ":" FNR ": " (match($0, /^ *(- )?[A-Za-z0-9_.-]+:( |$)/) ? substr($0, 1, RLENGTH) : "（列表里的一项）")
+  }' - ../my-overlay/secret.yaml
+
+# 3) 部署
 kubectl apply -f deploy/ack/namespace.yaml
-kubectl apply -f my-overlay/secret.yaml
-kubectl apply -k my-overlay
+kubectl apply -f ../my-overlay/secret.yaml
+kubectl apply -k ../my-overlay
 
-# 3) 观察
+# 4) 观察
 kubectl -n panda-wiki get pods -w
 kubectl -n panda-wiki logs deploy/panda-wiki-api -c api
 kubectl -n panda-wiki logs deploy/panda-wiki-api -c caddy
@@ -158,7 +165,9 @@ kubectl -n panda-wiki logs deploy/panda-wiki-api -c nginx   # admin console (sam
 kubectl -n panda-wiki logs deploy/panda-wiki-consumer
 ```
 
-overlay 的例子（`my-overlay/kustomization.yaml`，和本仓库的目录并排放；尖括号里换成自己的值）：
+**查漏查不出来的，要人工核对**：`ingressClassName`（默认 `alb`）、OSS 地域（`S3_ENDPOINT`、`S3_REGION`，默认杭州）、`WECOM_ADMIN_CONSOLE_URL`（默认留空）。它们的默认值看不出有没有填。
+
+overlay 的例子（`../my-overlay/kustomization.yaml`；仓库目录不叫 `PandaWiki` 时，`resources` 的路径跟着改；尖括号里换成自己的值）：
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -166,7 +175,7 @@ kind: Kustomization
 namespace: panda-wiki
 resources:
   - ../PandaWiki/deploy/ack
-# images: 换成自己的镜像仓库和版本；components: 要用集群内 Redis 时加上（第 13 节）
+# images: 换镜像仓库或版本时加上，name 写本目录 kustomization.yaml 里的 newName
 patches:
   - patch: |-
       apiVersion: v1
@@ -203,7 +212,7 @@ patches:
       - {op: replace, path: /spec/ingress/0/from/1/ipBlock/cidr, value: "<ALB 网段 2>"}
 ```
 
-后面各节说“在 `configmap.yaml` 里改”的，都是在 overlay 里覆盖同名的项。
+**后面各节说在 `configmap.yaml`、`ingress.yaml`、`kustomization.yaml` 等文件里改、加或打开的，都写在自己的 overlay 里**（给列表加一项用 JSON patch 的 `op: add`，路径以 `/-` 结尾）。不要直接部署 `deploy/ack` 本目录：它会用示例值覆盖线上的配置，网站会打不开。
 
 **必做的安全步骤**（不做的话部署会失败，或者后台有被撞库、客户端地址被伪造的风险）：
 
@@ -266,11 +275,11 @@ patches:
      - 只有 api 推送 Caddy 配置，consumer 和 migrate 不推送。api 必须是单副本（第 9 节第 2 条）：前台程序经 Service 转回来的请求要落到推送配置的那个 api，标记才对得上。
      - **升级**：
        1. 在 `kustomization.yaml` 里把 api 和 consumer 换成包含这个功能的构建（合并进 main 之后 CI 推送的 digest；`sha-c1f08d6` 还没有这个功能，它不认识 `PROXY_MARK_ENABLED`，带着这个配置运行也没有影响）。前台镜像不用换。
-       2. 确认 configmap 里有 `PROXY_MARK_ENABLED: "true"`（本目录已经写好；自己另外维护 configmap 的要手工加），`app.yaml` 里的 `hostAliases` 还在，然后 `kubectl apply -k deploy/ack`。
+       2. 确认 configmap 里有 `PROXY_MARK_ENABLED: "true"`（本目录已经写好；自己另外维护 configmap 的要手工加），`app.yaml` 里的 `hostAliases` 还在，然后 `kubectl apply -k ../my-overlay`。
        3. 按第 7 节第 17 条检查。
-       - 漏加开关时表现和升级前一样，告警里是 `proxy_mark=off`。只改 configmap 不会重启 Pod：补上之后要 `kubectl apply -k deploy/ack`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。以前已经记下的地址不会改。
-     - **回退**到没有这个功能的版本：把 api 和 consumer 换回旧镜像再 `kubectl apply -k deploy/ack`，对这个功能不用做任何清理，前台镜像不用换（换旧镜像前要做的其他事见第 11 节）。旧程序启动时推送自己的配置，不带标记和日志过滤，收到同名头也不理会，也不认识 `PROXY_MARK_ENABLED`（可以留在 configmap 里）。之后再升级，直接换回新镜像即可。
-     - **只关掉这个功能**：把 configmap 里的开关改成 `"false"`，`kubectl apply -k deploy/ack`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。只用于临时处理，不要提交进仓库：`check.sh` 要求它是 `"true"`。
+       - 漏加开关时表现和升级前一样，告警里是 `proxy_mark=off`。只改 configmap 不会重启 Pod：补上之后要 `kubectl apply -k ../my-overlay`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。以前已经记下的地址不会改。
+     - **回退**到没有这个功能的版本：把 api 和 consumer 换回旧镜像再 `kubectl apply -k ../my-overlay`，对这个功能不用做任何清理，前台镜像不用换（换旧镜像前要做的其他事见第 11 节）。旧程序启动时推送自己的配置，不带标记和日志过滤，收到同名头也不理会，也不认识 `PROXY_MARK_ENABLED`（可以留在 configmap 里）。之后再升级，直接换回新镜像即可。
+     - **只关掉这个功能**：把 configmap 里的开关改成 `"false"`，`kubectl apply -k ../my-overlay`，再 `kubectl -n panda-wiki rollout restart deploy/panda-wiki-api`。只用于临时处理，处理完改回 `"true"`。
      - 回退或关掉之后，表现回到原来的样子：经过前台程序的请求都记成 F，统计里地区是「保留地址」，前台限流由所有访客共用，告警重新出现。
      - docker-compose 等其他部署默认不开，升级后表现和原来一样：官方前台镜像在那里能连上 `sentry.baizhi.cloud`，开了会把标记发出去。要打开，先把前台换成自建镜像，或者给官方前台容器加 `extra_hosts: ["sentry.baizhi.cloud:127.0.0.1"]`，再给 api 设 `PROXY_MARK_ENABLED=true`。打开后，经过前台程序的请求得到 Caddy 看到的客户端地址；直接转给 api 的请求不受影响，外层还有代理时仍然要填 `TRUSTED_PROXY_CIDRS`。api 和 consumer 要一起升级，旧的 consumer 启动时如果连得上 Caddy，会推送不带标记的配置。
 
@@ -442,7 +451,7 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
      - MySQL（本清单）：`000009` 建 `api_token_uses`（API Token 最近使用记录），`000011` 建附件访问控制的 4 张表（`file_owners`、`file_refs`、`file_access_settings`、`file_backfill_states`）。升级后可以用只读账号核对：`SELECT version, applied_at FROM pw_schema_migrations WHERE version IN (9, 11) LIMIT 100;`，应该有两行。
      - `DB_DRIVER=postgres`：`000049` 建附件访问控制的 4 张表，`000050` 建 `api_token_uses`。升级后 `SELECT version, dirty FROM schema_migrations LIMIT 100;` 应该是 50 和 false（带文档贡献的版本是 52，见第 8 条）。
      - 从更早的镜像升级时，中间缺的迁移会一起补上，不用逐个版本升。
-   - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k deploy/ack`；app（前台）没有因为这几项功能改动，可以不换；同一批里文档解析和导出的修复、企业微信机器人回答页的免责声明也改了前台，要让前台一起生效，就把 app 换成同一个提交构建的镜像（第 9 节第 3 条）。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度（登记完就不再显示）。以前的版本发布失败过的知识库，再发布一次（第 9 节第 4 条）。
+   - 升级：api、consumer、admin 用同一个提交构建的镜像一起换，按第 1 到 3 条更新 `kustomization.yaml` 后 `kubectl apply -k ../my-overlay`；app（前台）没有因为这几项功能改动，可以不换；同一批里文档解析和导出的修复、企业微信机器人回答页的免责声明也改了前台，要让前台一起生效，就把 app 换成同一个提交构建的镜像（第 9 节第 3 条）。换完确认已有附件能打开、网页问答正常，「设置 → 安全设置 → 附件访问控制」是「关闭」并显示登记进度（登记完就不再显示）。以前的版本发布失败过的知识库，再发布一次（第 9 节第 4 条）。
    - 默认关闭时：附件照常凭链接打开，响应头不变，api 每 2 秒最多查一次各知识库的模式，不按附件查库；这次查询超过 0.1 秒没有结果，就按上次的结果放行，所以数据库卡住或连接池占满时附件也照常打开；保存、发布文档和上传文件时，在原来的事务里顺带登记附件归属；consumer 在后台分批登记历史内容，见第 6 条。
    - 已经在用的问答机器人 API（以前就启用的知识库）：密钥不变，继续可用，但开始执行每个知识库每分钟 60 次、同时 5 个等限制，出错时返回对应的状态码而不再一律是 400，答案里不再有思考内容。旧的 API Token 继续可用，但不能再用来管理成员、用户组和 Token。见 [docs/api-keys.md](../../docs/api-keys.md)。
    - 回退：先在后台关闭问答机器人 API（见第 4 节第 5 条 `000009` 的说明），并按第 4 条处理未通过的评论（回退到没有评论审核的版本时），再把 api、consumer、admin 一起换回旧镜像，`nginx-configmap.yaml` 也换回旧版本（不换也能用）。表不用删。`DB_DRIVER=postgres` 时先做第 5 条。附件访问控制按第 6 条。
@@ -480,16 +489,16 @@ crawler 回调鉴权规则：`CRAWLER_UPLOAD_TOKEN` 和 `CRAWLER_UPLOAD_ALLOWED_
 ### 12.2 把配置放进集群
 
 ```bash
-# 1) Secret：只放 WECOM_SECRET。编辑 deploy/ack/secret.yaml（已 gitignore，不要提交）
+# 1) Secret：只放 WECOM_SECRET。编辑 ../my-overlay/secret.yaml（在仓库外面，不要提交）
 #    在 stringData 里加一行：  WECOM_SECRET: "<应用 Secret>"
-kubectl apply -f deploy/ack/secret.yaml
+kubectl apply -f ../my-overlay/secret.yaml
 
-# 2) 非敏感配置：deploy/ack/configmap.yaml 里的 panda-wiki-wecom
+# 2) 非敏感配置：写在 overlay 里名为 panda-wiki-wecom 的 ConfigMap 补丁里（第 5 节的例子）
 #    WECOM_CORP_ID=<企业ID>  WECOM_AGENT_ID=<AgentId>
 #    WECOM_CALLBACK_BASE_URL=https://wiki.example.com（默认留空；和上面两项、Secret 一起填）
 #    WECOM_ADMIN_USERIDS=<能登录后台的人的 userid，逗号分隔>
 #    （可选）WECOM_ALLOWED_USERIDS / WECOM_ALLOWED_DEPARTMENTS
-kubectl apply -k deploy/ack
+kubectl apply -k ../my-overlay
 kubectl -n panda-wiki rollout restart deploy/panda-wiki-api   # ConfigMap/Secret 改动要重启才生效
 
 # 3) 确认已启用（日志里有 "wecom sso enabled"，不会打印 Secret）
@@ -571,11 +580,15 @@ Secret 只通过 `panda-wiki-secrets` 注入 api 容器的 `WECOM_SECRET` 环境
 
 ## 13. 可选：集群内 Redis（`components/redis`）
 
-默认用 4.1 节的外部 Redis。要改用集群内 Redis，在 `kustomization.yaml` 里打开：
+默认用 4.1 节的外部 Redis。要改用集群内 Redis，在 overlay 的 `kustomization.yaml` 里加上下面几行，并去掉补丁里的 `REDIS_ADDR`、`REDIS_DB`、`REDIS_USERNAME`（补丁在后面生效，会盖掉它）：
 
 ```yaml
 components:
-  - components/redis
+  - ../PandaWiki/deploy/ack/components/redis
+images: # 和本目录 kustomization.yaml 里的 panda-wiki-redis 一样
+  - name: panda-wiki-redis
+    newName: chaitin-registry.cn-hangzhou.cr.aliyuncs.com/chaitin/panda-wiki-redis
+    digest: sha256:b690d5915b09ce92aefb968503f4a6590d17afaa8d7856d4fc9549d96543adaf
 ```
 
 它会部署一个只做缓存的 Redis：`panda-wiki-redis` Deployment，emptyDir（**不挂云盘，不开 RDB/AOF**），Service 只有 ClusterIP，密码取 Secret 的 `REDIS_PASSWORD`（请用 `openssl rand -hex 24` 生成强密码），容器内存上限 256Mi（`maxmemory 200mb`，`volatile-lru` 只淘汰有过期时间的 key，不会淘汰 cookie 密钥和知识库缓存）。同时把 configmap 里的 `REDIS_ADDR` 改成 `panda-wiki-redis:6379`、`REDIS_DB` 改成 `0`、`REDIS_USERNAME` 清空；`REDIS_KEY_PREFIX` 保持 `pandawiki:`，不影响使用。

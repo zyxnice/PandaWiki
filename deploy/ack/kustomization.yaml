@@ -1,4 +1,6 @@
-# kubectl apply -k deploy/ack   (create the Secret first, see README.md)
+# Example values: do not deploy this directory, it would replace the settings
+# of a running site. Deploy your own overlay of it (README 5):
+#   kubectl apply -k ../my-overlay   (create the Secret first)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: panda-wiki
@@ -20,16 +22,16 @@ resources:
 
 # Defaults: the company's RDS MySQL (business data, chunks, vectors), the
 # shared Redis, OSS. No PersistentVolumeClaim anywhere: MinIO (crawler
-# scratch) and NATS use emptyDir. Optional, off by default (README 13):
-# components:
-#   - components/redis     # cache-only Redis, emptyDir, ClusterIP
+# scratch) and NATS use emptyDir. Optional, off by default, turned
+# on in the overlay (README 13): components/redis, a cache-only Redis
+# (emptyDir, ClusterIP).
 
 # Pin every image here. Baseline: upstream v3.88.0 (main). panda-wiki-app is the
 # official v3.88.0 image; the other official images keep the versions of the
 # official compose (https://release.baizhi.cloud/panda-wiki/docker-compose.yml,
 # still v3.87.9 there): v3.87.9 -> v3.88.0 changed no anydoc client or /share
 # API (README 1).
-# After syncing to ACR, change newName to the ACR repository.
+# After syncing to ACR, change newName to the ACR repository in the overlay.
 images:
   - name: panda-wiki-api
     newName: ghcr.io/zyxnice/panda-wiki-api

@@ -592,7 +592,7 @@ const active = () => {
       formula: { meta: md, content: 'a $x$', base_content: 'a' },
       'formula kept': { meta: md, content: '改 $x$', base_content: 'a $x$' },
       'flowchart as text': { meta: md, content: chart.replace(/`/g, '') },
-      unreadable: { meta: md, content: '> '.repeat(20_000) + 'x' },
+      unreadable: { meta: md, content: '> '.repeat(9_900) + 'x' },
     };
     out.checks = {};
     for (const [name, detail] of Object.entries(checks)) {

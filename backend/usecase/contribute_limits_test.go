@@ -139,12 +139,37 @@ func TestContributeLongOriginal(t *testing.T) {
 	}
 }
 
+// A few letters changed in a long paragraph, in several places as well, are
+// told from another text.
+func TestContributeChanges(t *testing.T) {
+	text := strings.Repeat("一段话和说明文字，a_b。", 400)
+	at := func(i int) int { return len(string([]rune(text)[:i])) }
+	for name, c := range map[string]struct {
+		now  string
+		want int
+	}{
+		"the same":              {text, 0},
+		"added":                 {"改了" + text, 2},
+		"added in two places":   {text[:at(500)] + "改了" + text[at(500):at(3000)] + "三个字" + text[at(3000):], 5},
+		"replaced":              {text[:at(500)] + "换" + text[at(501):], 1},
+		"a long part taken out": {text[:at(500)] + text[at(4000):], 1},
+		"taken out in places":   {text[:at(500)] + text[at(503):at(3000)] + text[at(3004):], 7},
+		"letters everywhere":    {strings.ReplaceAll(text, "一", "二"), 101},
+		"another text":          {strings.Repeat("*a ", 2000), 101},
+	} {
+		if got := contributeChanges(c.now, text, 100); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+}
+
 // Counting takes a time that grows with the length of the body, not faster.
 func TestContributeLimitsAreFast(t *testing.T) {
 	const size = 1 << 17
 	for _, unit := range []string{
 		"`", "`a ", "``a`", "\\", "[", "](", "<a", "<td>", "<table>", "<table><tr><td rowspan=9999>", "|", "|\n", "a|\n-|\n",
 		"\u200b", "a\u200d", "中a", "ب", "ب ", "\xff", "- ", "> ", "a@a.", "```\n", "<p>", "<pre>\n", "\n", "1. a\n",
+		"[a](b) ", "[a](", "[![a](b)](c) ", "a|b\n-|-\nc|d\n", "a\\|", "一二三四五六七八九十",
 	} {
 		body := strings.Repeat(unit, size/len(unit))
 		for _, markdown := range []bool{false, true} {

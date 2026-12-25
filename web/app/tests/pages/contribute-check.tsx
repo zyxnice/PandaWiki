@@ -264,8 +264,12 @@ Object.assign(window, {
   read: (samples: Sample[]) => showAll(samples, true),
   /** the page to edit in the console */
   edit: (samples: Sample[]) => showAll(samples, false),
-  /** how much of the code on the page of a reader has a color */
-  colors: async (samples: Sample[]) => {
+  /**
+   * How much of the code on the page of a reader has a color.
+   * @param slow count the time it takes; otherwise the clock stands still, and
+   *   how fast the computer is makes no difference
+   */
+  colors: async (samples: Sample[], slow = false) => {
     const out: {
       colored: number;
       blocks: number;
@@ -275,7 +279,10 @@ Object.assign(window, {
     }[] = [];
     for (const sample of samples) {
       const place = new Place();
+      const at = performance.now();
+      if (!slow) performance.now = () => at;
       const text = await place.show(<Reader {...sample} />);
+      delete (performance as { now?: unknown }).now; // ours
       out.push({
         colored: text?.querySelectorAll('[class*="hljs-"]').length ?? 0,
         // blocks of code that have some

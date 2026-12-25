@@ -24,13 +24,20 @@ export const LIMITS = {
   length: 140_000,
   /** 整篇源代码的 UTF-8 字节数。排版慢的文字每个占 2 到 3 个字节 */
   bytes: 240 * 1024,
-  /** 一段的字数；标题、列表项、单元格也是段，代码块里每一行算一段 */
+  /**
+   * 一段的字数；标题、列表项、单元格也是段，代码块里每一行算一段。Markdown 里链接和图片的地址
+   * 不算，另有上限
+   */
   paragraph: 2000,
   /**
    * 连续不断的一串字母，只管靠空格分词的文字（阿拉伯文、印地文、俄文等）：页面允许在词中间
    * 换行，每换一行都要把整个词重新排一遍
    */
   word: 100,
+  /** Markdown 里一个链接或图片的地址的字数 */
+  address: 2000,
+  /** Markdown 源代码的一行，代码块里的不算：表格的一行有很多格时，编辑页的源代码很久才能显示 */
+  line: 20_000,
   /** 一张表格的列数，跨列的按跨的列数算 */
   columns: 100,
   /** 段落、标题、列表项，加上单元格（合并的按展开后算） */
@@ -45,33 +52,46 @@ export const LIMITS = {
 
 type Key = keyof typeof LIMITS;
 
+/** 逐个比较长度的几项，其余的比较总数 */
+const EACH = ['paragraph', 'word', 'address', 'line'] as const;
+type Each = (typeof EACH)[number];
+
 interface Amount {
-  /** 有多少。EXCESS 里的几项是所有超过上限的部分之和，没有超过时是 0 */
   n: number;
-  /** EXCESS 里的几项：最长的那个有多长 */
-  longest?: number;
-  /** 最长的那一段是代码里的一行 */
-  code?: boolean;
   /** 在哪里，直接给人看 */
   where?: string;
 }
-export type Measure = Partial<Record<Key, Amount>>;
+/** 超过上限的一段、一行代码、一个词或一个地址 */
+interface Long {
+  size: number;
+  text: string;
+  kind: 'text' | 'cell' | 'code';
+  where: string;
+}
+export type Measure = Partial<
+  Record<Exclude<Key, Each>, Amount> & Record<Each, Long[]>
+>;
 
-const EXCESS = ['paragraph', 'word'] as const;
-type Excess = (typeof EXCESS)[number];
-
-const MESSAGES: Record<Key, (it: Amount) => string> = {
+const MESSAGES: {
+  [K in Key]: (it: K extends Each ? Long : Amount) => string;
+} = {
   length: it =>
     `正文太长：共 ${it.n} 字（包括格式的代码），最多 ${LIMITS.length} 字，请拆成多篇`,
   bytes: it =>
     `正文太长：共 ${Math.ceil(it.n / 1024)} KB（包括格式的代码），最多 ${LIMITS.bytes / 1024} KB，请拆成多篇`,
   paragraph: it =>
-    `${it.where}太长：有 ${it.longest} 字，` +
-    (it.code
-      ? `代码一行最多 ${LIMITS.paragraph} 字，请换行`
-      : `一段最多 ${LIMITS.paragraph} 字，请分成几段`),
+    `${it.where}太长：有 ${it.size} 字，` +
+    {
+      text: `一段最多 ${LIMITS.paragraph} 字，请分成几段`,
+      cell: `一格最多 ${LIMITS.paragraph} 字，请精简，或者拆成几行`,
+      code: `代码一行最多 ${LIMITS.paragraph} 字，请换行`,
+    }[it.kind],
   word: it =>
-    `${it.where}有连续 ${it.longest} 个字母没有空格，最多 ${LIMITS.word} 个，请加上空格或分开写`,
+    `${it.where}有连续 ${it.size} 个字母没有空格，最多 ${LIMITS.word} 个，请加上空格或分开写`,
+  address: it =>
+    `${it.where}里有一个链接或图片的地址太长：有 ${it.size} 字，最多 ${LIMITS.address} 字，请换成短一些的地址`,
+  line: it =>
+    `${it.where}太长：有 ${it.size} 字，源代码一行最多 ${LIMITS.line} 字，请换行，表格可以拆成几张`,
   columns: it =>
     `${it.where}太宽：有 ${it.n} 列，最多 ${LIMITS.columns} 列（跨列的单元格按跨的列数算），请拆成几张表格`,
   blocks: it =>
@@ -87,9 +107,76 @@ const MESSAGES: Record<Key, (it: Amount) => string> = {
 /** 超过上限，message 可以直接给人看 */
 export class ContributeLimitError extends Error {}
 
+/** before 改成 now 加了或者去掉几个字，多的那个；只去掉连着的一段，不管多长都算一个。超过 most 时不再往下数 */
+function changesIn(now: string, before: string, most: number) {
+  let [end, stop, start] = [now.length, before.length, 0];
+  while (start < end && start < stop && now[start] === before[start]) start++;
+  while (end > start && stop > start && now[end - 1] === before[stop - 1]) {
+    end--;
+    stop--;
+  }
+  const between = end - start <= most ? Math.max(end - start, 1) : Infinity;
+  // 一共加了、去掉了 n 个字时，在每条对角线（i - j = k）上最远能到哪里（Myers 的比较算法）
+  const width = 2 * most + 1;
+  const far = new Int32Array(2 * width + 1).fill(start);
+  for (let n = 0; n <= 2 * most; n++) {
+    for (let k = -n; k <= n; k += 2) {
+      const [less, more] = [far[width + k - 1] + 1, far[width + k + 1]];
+      let i =
+        n === 0 ? start : k === -n || (k !== n && less <= more) ? more : less;
+      while (i < end && i - k < stop && now[i] === before[i - k]) i++;
+      far[width + k] = i;
+      if (i >= end && i - k >= stop)
+        return Math.min(between, (n + Math.abs(end - stop)) / 2);
+    }
+  }
+  return between;
+}
+
 /**
- * 超过上限时抛出 ContributeLimitError。原文本来就超过的，可以比原文再多上限的 5%，这样改几个字
- * 不会被拒绝；original 只在超过时才用到
+ * 不是原文里有的、也不是只改了少量字的那一个；都是时没有。原文里的一个只能对应一个，所有的
+ * 加起来最多改 most 个字
+ */
+function newIn(now: Long[], original: Long[], most: number) {
+  const key = (it: Long) => (it.kind === 'code' ? 'code ' : 'text ') + it.text;
+  const same = new Map<string, number>();
+  const count = (it: Long, n: number) =>
+    same.set(key(it), (same.get(key(it)) ?? 0) + n);
+  for (const it of now) count(it, 1);
+  const before = original.filter(it => {
+    if (!same.get(key(it))) return true;
+    count(it, -1);
+    return false;
+  });
+  const left = now.filter(it => {
+    if (!same.get(key(it))) return false;
+    count(it, -1);
+    return true;
+  });
+  if (before.length === 0)
+    return left.reduce<Long | undefined>(
+      (a, b) => (a && a.size >= b.size ? a : b),
+      undefined,
+    );
+  let from = 0;
+  for (const it of left) {
+    const at = before.findIndex((old, i) => {
+      if (i < from || (it.kind === 'code') !== (old.kind === 'code'))
+        return false;
+      const changes = changesIn(it.text, old.text, most);
+      if (changes > most) return false;
+      most -= changes;
+      return true;
+    });
+    if (at === -1) return it;
+    from = at + 1;
+  }
+}
+
+/**
+ * 超过上限时抛出 ContributeLimitError。原文本来就超过的，总数可以比原文再多上限的 5%；太长的
+ * 段落要是原文里就有的，最多改这么多字，不能换成别的。这样改几个字不会被拒绝。original 只在
+ * 超过时才用到
  */
 export const refuseOver = (
   now: Measure,
@@ -97,16 +184,28 @@ export const refuseOver = (
   prefix = '',
 ) => {
   let had: Measure | undefined;
+  const refuse = (message: string) => {
+    throw new ContributeLimitError(prefix + message);
+  };
   for (const key of Object.keys(LIMITS) as Key[]) {
+    const more = LIMITS[key] * 0.05;
+    if (isEach(key)) {
+      const long = now[key];
+      if (!long?.length) continue;
+      had ??= original();
+      const it = newIn(long, had[key] ?? [], more);
+      if (it) refuse(MESSAGES[key](it));
+      continue;
+    }
     const it = now[key];
-    const limit = EXCESS.includes(key as Excess) ? 0 : LIMITS[key];
-    if (!it || it.n <= limit) continue;
+    if (!it || it.n <= LIMITS[key]) continue;
     had ??= original();
     const before = had[key]?.n ?? 0;
-    if (before <= limit || it.n > before + LIMITS[key] * 0.05)
-      throw new ContributeLimitError(prefix + MESSAGES[key](it));
+    if (before <= LIMITS[key] || it.n > before + more)
+      refuse(MESSAGES[key](it));
   }
 };
+const isEach = (key: Key): key is Each => EACH.includes(key as Each);
 
 /** 整篇的长度。原文已经太长时，新写的部分也不能超过上限，不能把它整篇换成别的 */
 export function refuseLong(now: string, original: string) {
@@ -139,36 +238,80 @@ const LONG_WORD = new RegExp(
   'gu',
 );
 
-/** 逐段看长度，记下最长的一段、最长的词在哪里 */
+/** 逐段看长度，记下超过上限的 */
 class Paragraphs {
   private count = 0;
-  readonly found: Measure = {
-    paragraph: { n: 0 },
-    word: { n: 0 },
+  readonly found: Record<Each, Long[]> = {
+    paragraph: [],
+    word: [],
+    address: [],
+    line: [],
   };
-  /** lines：一段文字，或者一段代码的各行 */
-  add(lines: string[], code: boolean) {
+  /**
+   * @param text 一段文字，或者一段代码
+   * @param cell 在哪张表格的哪一行
+   * @param shown 提示里写的开头，和 text 不同时才要
+   */
+  add(text: string, kind: Long['kind'], cell = '', shown = '') {
     this.count++;
-    for (const line of lines) {
-      this.over('paragraph', line.length, line, code);
+    const place = cell || `第 ${this.count} 段`;
+    for (const line of kind === 'code' ? text.split('\n') : [text]) {
+      this.over('paragraph', line.length, line, kind, place, shown);
       for (const [word] of line.matchAll(LONG_WORD))
-        this.over('word', [...word].length, word, code);
+        this.over('word', [...word].length, word, kind, place);
     }
   }
-  private over(key: Excess, size: number, text: string, code: boolean) {
+  /** Markdown 源代码的第几行 */
+  addLine(line: string, number: number) {
+    this.over('line', line.length, line, 'text', `源代码第 ${number} 行`);
+  }
+  /** Markdown 的一段：链接和图片的地址另外算 */
+  addMarkdown(source: string, cell = '') {
+    const { text, addresses } = withoutAddresses(source);
+    this.add(text, cell ? 'cell' : 'text', cell, source);
+    const place = cell || `第 ${this.count} 段`;
+    for (const it of addresses)
+      this.over('address', it.length, it, 'text', place);
+  }
+  private over(
+    key: Each,
+    size: number,
+    text: string,
+    kind: Long['kind'],
+    place: string,
+    shown = '',
+  ) {
     if (size <= LIMITS[key]) return;
-    const it = this.found[key]!;
-    it.n += size - LIMITS[key];
-    if (size <= (it.longest ?? 0)) return;
-    it.longest = size;
-    it.code = code;
-    const start = [...text.trim().replace(/\s+/g, ' ').slice(0, 40)]
+    const start = [...(shown || text).trim().replace(/\s+/g, ' ').slice(0, 40)]
       .slice(0, 20)
       .join('');
-    it.where =
-      `第 ${this.count} 段${code ? '代码里有一行' : ''}` +
+    const where =
+      place +
+      (kind === 'code' ? '代码里有一行' : '') +
       (start && `（开头是“${start}”）`);
+    this.found[key].push({ size, text, kind, where });
   }
+}
+
+/** 地址里可以有的字。会成为其他格式的不算在内，看错了就当作正文 */
+const IN_ADDRESS = '[^\\s()<>\\[\\]\\\\`*$^{}|]';
+/** [文字](地址 或 ![说明](地址，后面是 ) 或者空格和标题 */
+const ADDRESS = new RegExp(
+  `(^|[^\\\\])\\[([^\\[\\]\\\\<>\`]*)\\]\\(((?:${IN_ADDRESS}|\\(${IN_ADDRESS}*\\))+)(?=[)\\s])`,
+  'g',
+);
+
+/** 一段 Markdown 里链接和图片的地址，以及去掉它们以后的文字 */
+function withoutAddresses(source: string) {
+  const addresses: string[] = [];
+  const take = (text: string) =>
+    text.replace(ADDRESS, (all, before, label, address) => {
+      if (/==|\+\+|~~/.test(address.slice(0, -1))) return all;
+      addresses.push(address);
+      return `${before}${label} `;
+    });
+  // 第二遍是图片外面的链接：[![说明](地址)](地址)
+  return { text: take(take(source)), addresses };
 }
 
 /** 单元格跨几行几列；编辑器留着认不出来的写法，按循环时会当成的数算 */
@@ -207,24 +350,27 @@ const PARTS = new Set(['heading', 'inlineLink', 'blockLink', 'codeBlock']);
 /** 没写完、没成为链接的 [a](b 也按链接算：Markdown 每次打开都要从它读到一段的末尾 */
 const openLinks = (text: string) => text.split('](').length - 1;
 
+const rowOf = (table: number, row: number) =>
+  `第 ${table} 张表格第 ${row} 行的一格`;
+
 /** 编辑器读出的文档有多少内容 */
 export function measureDoc(doc: DocNode, markdown: boolean): Measure {
   let [blocks, parts, objects, depth, tables] = [0, 0, 0, 0, 0];
   const columns: Amount = { n: 0 };
   const paragraphs = new Paragraphs();
-  const visit = (node: DocNode, level: number) => {
+  const visit = (node: DocNode, level: number, cell: string) => {
     const { name } = node.type;
     depth = Math.max(depth, level);
     if (PARTS.has(name)) parts++;
     else if (name === 'flipGrid' || (node.isLeaf && !TEXT_TYPES.has(name)))
       objects++;
-    if (name === 'table') {
-      tables++;
+    const table = name === 'table' && ++tables;
+    if (table) {
       const n = columnsOf(node);
       blocks += n * node.childCount;
       if (n > columns.n) {
         columns.n = n;
-        columns.where = `第 ${tables} 张表格`;
+        columns.where = `第 ${table} 张表格`;
       }
     }
     if (node.isTextblock) {
@@ -233,16 +379,20 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
         text += node.child(i).text ?? ' ';
       const code = name === 'codeBlock';
       if (markdown && !code) parts += openLinks(text);
-      paragraphs.add(code ? text.split('\n') : [text], code);
+      paragraphs.add(text, code ? 'code' : cell ? 'cell' : 'text', cell);
     }
     // 单元格里的第一段已经按格数过
     if (node.isTextblock || (node.isLeaf && !node.isInline)) blocks++;
     for (let i = 0; i < node.childCount; i++) {
       if (/^table(?:Cell|Header)$/.test(name) && i === 0) blocks--;
-      visit(node.child(i), node.isTextblock ? level : level + 1);
+      visit(
+        node.child(i),
+        node.isTextblock ? level : level + 1,
+        table ? rowOf(table, i + 1) : cell,
+      );
     }
   };
-  visit(doc, 0);
+  visit(doc, 0, '');
   return {
     ...paragraphs.found,
     columns,
@@ -258,8 +408,30 @@ const FENCE = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})([^]*)$/;
 const PREFIX = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*/;
 /** 列表项、标题、提示块和公式块的开头，前面没有空行也是新的一段 */
 const NEW_PARAGRAPH = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)]|#{1,6})[ \t]|:::|\$\$)/;
+/** --- 或 * * * */
+const RULE = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 /** 表格第二行 |---|:-:| */
-const DELIMITERS = /^[|: \t-]*-[|: \t-]*$/;
+const DELIMITERS = /^\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
+
+const quotesOf = (prefix: string) => prefix.split('>').length;
+
+/** 表格的一行有哪几格：\| 不分格，开头和结尾的 | 可以不写 */
+function cellsOf(row: string) {
+  const cells: string[] = [];
+  let [from, escaped] = [0, false];
+  const text = row.trim();
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '|' && !escaped) {
+      cells.push(text.slice(from, i));
+      from = i + 1;
+    }
+    escaped = text[i] === '\\' && !escaped;
+  }
+  cells.push(text.slice(from));
+  if (!cells[0].trim()) cells.shift();
+  if (!cells[cells.length - 1]?.trim()) cells.pop();
+  return cells;
+}
 
 /**
  * 读成文档之前先看一遍 Markdown：太长的一段、太宽的表格，编辑器读的时候就停不下来。只是先拦住
@@ -270,19 +442,31 @@ function scanMarkdown(source: string): Measure {
   let fence = '';
   /** 正在读的一段；代码是各行 */
   let lines: string[] = [];
-  let columns = 0;
+  /** 正在读的表格有几列，不在表格里是 0；读到第几行；行首的引用符号和空格 */
+  let [columns, row, margin] = [0, 0, ''];
+  /** 上一行的开头；所在列表项的文字从第几格开始；多缩进 4 格以上的是代码，不是表格 */
+  let [last, base, afterBlank] = ['', 0, true];
+  let isIndented = false;
   const wide: Amount = { n: 0 };
   let [cells, tables, links] = [0, 0, 0];
   const end = () => {
-    if (lines.length > 0) {
-      const text = lines.join('\n');
-      if (!fence) links += openLinks(text);
-      paragraphs.add(fence ? lines : [text], !!fence);
+    const text = lines.join('\n');
+    if (fence && lines.length > 0) paragraphs.add(text, 'code');
+    else if (lines.length > 0) {
+      links += openLinks(text);
+      paragraphs.addMarkdown(text);
     }
     lines = [];
   };
+  const addRow = (body: string) => {
+    row++;
+    cells += columns;
+    links += openLinks(body);
+    for (const cell of cellsOf(body))
+      paragraphs.addMarkdown(cell, rowOf(tables, row));
+  };
   const isHTML = () => /^<(?:!|[^>]*>)/.test(lines[0] ?? '');
-  for (const line of source.split(/\r\n?|\n/)) {
+  for (const [i, line] of source.split(/\r\n?|\n/).entries()) {
     const [, mark = '', rest = ''] = FENCE.exec(line) ?? [];
     if (fence) {
       if (mark.startsWith(fence) && !rest.trim()) {
@@ -291,7 +475,9 @@ function scanMarkdown(source: string): Measure {
       } else lines.push(line);
       continue;
     }
-    const body = line.replace(PREFIX, '');
+    paragraphs.addLine(line, i + 1);
+    const [prefix] = PREFIX.exec(line)!;
+    const body = line.slice(prefix.length);
     if (mark && !(mark[0] === '`' && rest.includes('`'))) {
       if (!isHTML()) end();
       lines = [];
@@ -303,27 +489,51 @@ function scanMarkdown(source: string): Measure {
       if (!isHTML()) end();
       lines = [];
       columns = 0;
+      afterBlank = true;
       continue;
     }
+    const wasIndented = isIndented;
+    const indent = prefix.replace(/\t/g, '    ').length;
+    if (prefix.trim()) {
+      isIndented = /(?: {5}|\t)[ \t]*$/.test(prefix);
+      base = indent;
+    } else {
+      if (afterBlank) base = Math.min(base, indent);
+      isIndented = indent >= base + 4;
+    }
+    afterBlank = false;
+    const sameQuote = quotesOf(last) === quotesOf(prefix);
+    last = prefix;
     if (isHTML()) continue;
     if (columns > 0) {
+      const isRow =
+        !NEW_PARAGRAPH.test(line) &&
+        !/^</.test(body) &&
+        !RULE.test(body) &&
+        prefix.trim() === margin.trim() &&
+        prefix.length < margin.length + 4;
+      if (isRow) {
+        addRow(body);
+        continue;
+      }
+      columns = 0; // 表格到这里结束
+    }
+    const header = lines[lines.length - 1] ?? '';
+    const titles = header.includes('|') && DELIMITERS.test(body);
+    const isTable = titles && sameQuote && !wasIndented && !isIndented;
+    if (isTable && cellsOf(header).length === cellsOf(body).length) {
+      lines.pop();
       end();
-      cells += columns;
-    } else if (
-      lines[lines.length - 1]?.includes('|') &&
-      DELIMITERS.test(body)
-    ) {
-      columns = body
-        .trim()
-        .replace(/^\||\|$/g, '')
-        .split('|').length;
-      cells += columns;
       tables++;
+      [columns, row, margin] = [cellsOf(body).length, 0, prefix];
       if (columns > wide.n) {
         wide.n = columns;
         wide.where = `第 ${tables} 张表格`;
       }
-    } else if (NEW_PARAGRAPH.test(line)) end();
+      addRow(header);
+      continue;
+    }
+    if (NEW_PARAGRAPH.test(line)) end();
     lines.push(body);
   }
   if (!isHTML()) end();

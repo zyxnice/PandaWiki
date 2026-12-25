@@ -52,7 +52,7 @@ test(
     );
     const requests = { check: [], read: [], edit: [] };
     /** calls check, read or edit of the page, in several browsers when there is much to do */
-    const run = async (name, samples) => {
+    const run = async (name, samples, option) => {
       const size = Math.max(
         name === 'check' ? 2000 : 80,
         Math.ceil(samples.length / Math.min(4, os.availableParallelism())),
@@ -68,7 +68,7 @@ test(
               // Next.js fills in process.env when it builds
               'window.process = { env: {} }',
               script,
-              `${name}(${JSON.stringify(part)})`,
+              `${name}(${JSON.stringify(part)}, ${JSON.stringify(option)})`,
             ],
             requests[name],
           ),
@@ -443,7 +443,7 @@ test(
 
     await t.test('what cannot be read is never taken for clean', async () => {
       const [deep, ...slow] = await run('check', [
-        md('> '.repeat(20_000)),
+        md('> '.repeat(9_900)),
         // tags each take the editor long, and so does what it changes once
         // the page is open: as many as the original has are read all the same
         ...['<b x=1>'.repeat(100_000), '<details>'.repeat(110_000)].map(it => ({
@@ -587,48 +587,68 @@ test(
         const block = (code, language = '') =>
           md(`\`\`\`${language}\n${code}\`\`\`\n`);
         const start = performance.now();
-        const shown = await run('colors', [
-          // without a language every known one is tried
-          block('const a = foo(b, 1); // 说明\n'.repeat(60)),
-          block('const a = foo(b, 1);\n'.repeat(1000), 'js'),
+        const js = 'const value = await load(name, 1); // 说明\n';
+        const blocks = (count, code, language = '') =>
+          md(
+            Array.from(
+              { length: count },
+              (_, i) => `\`\`\`${language}\n${code(i)}\n\`\`\`\n\n`,
+            ).join(''),
+          );
+        // each of these took from 5 seconds to a minute: what each step takes
+        // is counted, and what is left is shown without colors (which ones is
+        // tested in web/admin/tests/code-colors.test.mjs)
+        const slow = [
           block(
             '2026-12-01 10:00:00 INFO [main] started id=42 "ok"\n'.repeat(4000),
           ),
           block('a\n'.repeat(100_000)),
           block('a'.repeat(100_000)),
           block('abc def ghi\n'.repeat(20_000), 'c'),
-        ]);
-        assert.deepEqual(
-          shown.map(it => it.colored > 0),
-          [true, true, true, false, false, false],
+          // no language, and slow to find out
+          blocks(139, i => `${i}a/*${' '.repeat(980)}x`),
+          blocks(139, i => `${i}&a;/*${' '.repeat(975)}x`),
+          blocks(139, i => `${i}${'a'.repeat(985)}`),
+          html(
+            Array.from(
+              { length: 138 },
+              (_, i) => `<pre><code>${i}a/*${' '.repeat(980)}x</code></pre>`,
+            ).join(''),
+          ),
+          // a language, and slow in it
+          block(`${'a*'.repeat(995)}\n`.repeat(69), 'c'),
+          block('\\"\n'.repeat(46_000), 'ini'),
+        ];
+        const results = await Promise.all(
+          slow.map(it => run('colors', [it], true)),
         );
         assert.ok(
-          shown.every(it => it.length > 1000),
+          results.every(([it]) => it.length > 900),
           'the code is there',
         );
-        // 3 s here; any of the last four took over a minute
+        // 7 s here for all of them, most of it for opening a page
         const ms = performance.now() - start;
+        t.diagnostic(`slow code: ${Math.round(ms)} ms`);
         assert.ok(ms < 40_000, `${ms} ms`);
 
-        // as many as people write all keep their colors
-        const js = 'const value = await load(name, 1); // 说明\n';
-        const blocks = (count, code, language = '') =>
-          md(
-            Array.from(
-              { length: count },
-              (_, i) => `\`\`\`${language}\nlet a${i} = 1;\n${code}\`\`\`\n\n`,
-            ).join(''),
-          );
+        // as much as people write all keeps its colors
+        const lines = count => i => `let a${i} = 1;\n${js.repeat(count)}`;
         const kept = await run('colors', [
-          blocks(40, js.repeat(25)),
-          blocks(80, js.repeat(7)),
-          blocks(100, js.repeat(25), 'js'),
-          blocks(1, '    proxy_set_header Host $host;\n'.repeat(1060), 'nginx'),
-          blocks(1, js.repeat(3300), 'js'),
+          block('const a = foo(b, 1); // 说明\n'.repeat(60)),
+          block('const a = foo(b, 1);\n'.repeat(1000), 'js'),
+          blocks(40, lines(25)),
+          blocks(80, lines(7)),
+          blocks(100, lines(25), 'js'),
+          blocks(
+            1,
+            () => '    proxy_set_header Host $host;\n'.repeat(1060),
+            'nginx',
+          ),
+          blocks(1, lines(3300), 'js'),
         ]);
         assert.deepEqual(
           kept.map(it => it.blocks),
-          [40, 80, 100, 1, 1],
+          [1, 1, 40, 80, 100, 1, 1],
         );
 
         // text of both directions, one letter each, took 6 s to lay out; long

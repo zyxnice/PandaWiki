@@ -30,8 +30,10 @@ import (
 const (
 	limLength    = "length"
 	limBytes     = "bytes"
-	limParagraph = "paragraph" // excess, also of a line of code
-	limWord      = "word"      // excess, of letters without a space
+	limParagraph = "paragraph" // each one, also a line of code
+	limWord      = "word"      // each one, of letters without a space
+	limAddress   = "address"   // each one, of a link or picture in Markdown
+	limLine      = "line"      // each one, of Markdown outside of code
 	limColumns   = "columns"
 	limBlocks    = "blocks"
 	limParts     = "parts"
@@ -42,16 +44,31 @@ const (
 type contributeLimit struct {
 	key string
 	max int
-	// excess: what is counted is the sum of all that is over max
-	excess bool
-	msg    func(contributeAmount) string
+	// each: the length of every single one is compared, not how much there is
+	each bool
+	msg  func(contributeAmount) string
 }
 
 type contributeAmount struct {
-	n       int
-	longest int    // when an excess is counted, of the longest
-	code    bool   // the longest is a line of code
-	where   string // shown as it is
+	n     int
+	where string // shown as it is
+	kind  contributeKind
+	// those over the limit, when each is compared
+	long []contributeLong
+}
+
+type contributeKind int
+
+const (
+	kindText contributeKind = iota
+	kindCell
+	kindCode
+)
+
+// contributeLong is a single one; n is its length.
+type contributeLong struct {
+	contributeAmount
+	text string
 }
 
 const (
@@ -59,6 +76,8 @@ const (
 	maxContributeBytes     = 240 * 1024
 	maxContributeParagraph = 2000
 	maxContributeWord      = 100
+	maxContributeAddress   = 2000
+	maxContributeLine      = 20_000
 	maxContributeColumns   = 100
 	maxContributeBlocks    = 4000
 	maxContributeParts     = 1500
@@ -74,13 +93,23 @@ var contributeLimits = []contributeLimit{
 		return fmt.Sprintf("正文太长：共 %d KB（包括格式的代码），最多 %d KB，请拆成多篇", (a.n+1023)/1024, maxContributeBytes/1024)
 	}},
 	{limParagraph, maxContributeParagraph, true, func(a contributeAmount) string {
-		if a.code {
-			return fmt.Sprintf("%s太长：有 %d 字，代码一行最多 %d 字，请换行", a.where, a.longest, maxContributeParagraph)
+		how := "一段最多 %d 字，请分成几段"
+		switch a.kind {
+		case kindCell:
+			how = "一格最多 %d 字，请精简，或者拆成几行"
+		case kindCode:
+			how = "代码一行最多 %d 字，请换行"
 		}
-		return fmt.Sprintf("%s太长：有 %d 字，一段最多 %d 字，请分成几段", a.where, a.longest, maxContributeParagraph)
+		return fmt.Sprintf("%s太长：有 %d 字，"+how, a.where, a.n, maxContributeParagraph)
 	}},
 	{limWord, maxContributeWord, true, func(a contributeAmount) string {
-		return fmt.Sprintf("%s有连续 %d 个字母没有空格，最多 %d 个，请加上空格或分开写", a.where, a.longest, maxContributeWord)
+		return fmt.Sprintf("%s有连续 %d 个字母没有空格，最多 %d 个，请加上空格或分开写", a.where, a.n, maxContributeWord)
+	}},
+	{limAddress, maxContributeAddress, true, func(a contributeAmount) string {
+		return fmt.Sprintf("%s里有一个链接或图片的地址太长：有 %d 字，最多 %d 字，请换成短一些的地址", a.where, a.n, maxContributeAddress)
+	}},
+	{limLine, maxContributeLine, true, func(a contributeAmount) string {
+		return fmt.Sprintf("%s太长：有 %d 字，源代码一行最多 %d 字，请换行，表格可以拆成几张", a.where, a.n, maxContributeLine)
 	}},
 	{limColumns, maxContributeColumns, false, func(a contributeAmount) string {
 		return fmt.Sprintf("%s太宽：有 %d 列，最多 %d 列（跨列的单元格按跨的列数算），请拆成几张表格", a.where, a.n, maxContributeColumns)
@@ -147,24 +176,128 @@ func contributePieces(body string) []string {
 
 func refuseContributeOver(prefix string, now contributeMeasure, original func() contributeMeasure) error {
 	var had contributeMeasure
+	refuse := func(l contributeLimit, it contributeAmount) error {
+		return &ContributeRefusal{Msg: "内容太多或太复杂，不能提交：" + prefix + l.msg(it)}
+	}
 	for _, l := range contributeLimits {
-		limit := l.max
-		if l.excess {
-			limit = 0
-		}
 		it := now[l.key]
-		if it.n <= limit {
+		if it.n <= l.max && len(it.long) == 0 {
 			continue
 		}
 		if had == nil {
 			had = original()
 		}
+		before := had[l.key]
 		// a few words more are no reason to refuse
-		if before := had[l.key].n; before <= limit || it.n > before+l.max/20 {
-			return &ContributeRefusal{Msg: "内容太多或太复杂，不能提交：" + prefix + l.msg(it)}
+		if l.each {
+			if added := newContributeLong(it.long, before.long, l.max/20); added != nil {
+				return refuse(l, added.contributeAmount)
+			}
+		} else if before.n <= l.max || it.n > before.n+l.max/20 {
+			return refuse(l, it)
 		}
 	}
 	return nil
+}
+
+// newContributeLong is one that is neither in the original nor one of it with
+// a few letters changed, up to most in all of them; each of the original is
+// good for one.
+func newContributeLong(now, original []contributeLong, most int) *contributeLong {
+	type key struct {
+		code bool
+		text string
+	}
+	keyOf := func(l contributeLong) key { return key{l.kind == kindCode, l.text} }
+	same := map[key]int{}
+	for _, l := range now {
+		same[keyOf(l)]++
+	}
+	var before, left []contributeLong
+	for _, l := range original {
+		if same[keyOf(l)] > 0 {
+			same[keyOf(l)]--
+		} else {
+			before = append(before, l)
+		}
+	}
+	for _, l := range now {
+		if same[keyOf(l)] > 0 {
+			same[keyOf(l)]--
+			left = append(left, l)
+		}
+	}
+	if len(before) == 0 {
+		var longest *contributeLong
+		for i := range left {
+			if longest == nil || left[i].n > longest.n {
+				longest = &left[i]
+			}
+		}
+		return longest
+	}
+	from := 0
+	for i := range left {
+		found := false
+		for ; from < len(before) && !found; from++ {
+			if (left[i].kind == kindCode) != (before[from].kind == kindCode) {
+				continue
+			}
+			if changes := contributeChanges(left[i].text, before[from].text, most); changes <= most {
+				most -= changes
+				found = true
+			}
+		}
+		if !found {
+			return &left[i]
+		}
+	}
+	return nil
+}
+
+// contributeChanges is how many letters were added to before, or taken out of
+// it if these are more, to get now; one part taken out counts as one however
+// long it is. It does not count further than most.
+func contributeChanges(nowText, beforeText string, most int) int {
+	now, before := []rune(nowText), []rune(beforeText)
+	start, end, stop := 0, len(now), len(before)
+	for start < end && start < stop && now[start] == before[start] {
+		start++
+	}
+	for end > start && stop > start && now[end-1] == before[stop-1] {
+		end--
+		stop--
+	}
+	between := most + 1
+	if end-start <= most {
+		between = max(end-start, 1)
+	}
+	// with n letters added and taken out, how far each diagonal k = i - j is
+	// reached (the algorithm of Myers)
+	width := 2*most + 1
+	far := make([]int, 2*width+1)
+	for i := range far {
+		far[i] = start
+	}
+	for n := 0; n <= 2*most; n++ {
+		for k := -n; k <= n; k += 2 {
+			i := start
+			if n > 0 {
+				less, more := far[width+k-1]+1, far[width+k+1]
+				if i = less; k == -n || k != n && less <= more {
+					i = more
+				}
+			}
+			for i < end && i-k < stop && now[i] == before[i-k] {
+				i++
+			}
+			far[width+k] = i
+			if i >= end && i-k >= stop {
+				return min(between, (n+max(end-stop, stop-end))/2)
+			}
+		}
+	}
+	return between
 }
 
 func measureContributeLength(body string) contributeMeasure {
@@ -193,20 +326,28 @@ func measureContribute(markdown bool, body string) contributeMeasure {
 	return m
 }
 
-// paragraphLengths looks for the longest paragraph, line of code and word.
+// paragraphLengths looks for paragraphs, lines of code, words and addresses
+// that are too long.
 type paragraphLengths struct {
 	m     contributeMeasure
 	count int
 }
 
-func (p *paragraphLengths) add(lines []string, code bool) {
+// add: cell says in which row of which table the text is, shown is what the
+// message has the start of if it is not the text.
+func (p *paragraphLengths) add(text string, kind contributeKind, cell, shown string) {
 	p.count++
+	place := p.place(cell)
+	lines := []string{text}
+	if kind == kindCode {
+		lines = strings.Split(text, "\n")
+	}
 	for _, line := range lines {
-		p.over(limParagraph, maxContributeParagraph, utf16Length(line), line, code)
+		p.over(limParagraph, maxContributeParagraph, utf16Length(line), line, kind, place, shown)
 		start, size := 0, 0
 		for i, r := range line {
 			if !isSpacedLetter(r) {
-				p.over(limWord, maxContributeWord, size, line[start:i], code)
+				p.over(limWord, maxContributeWord, size, line[start:i], kind, place, "")
 				size = 0
 				continue
 			}
@@ -215,28 +356,89 @@ func (p *paragraphLengths) add(lines []string, code bool) {
 			}
 			size++
 		}
-		p.over(limWord, maxContributeWord, size, line[start:], code)
+		p.over(limWord, maxContributeWord, size, line[start:], kind, place, "")
 	}
 }
 
-func (p *paragraphLengths) over(key string, limit, size int, text string, code bool) {
+// addMarkdown leaves out the addresses of links and pictures, which have a
+// limit of their own.
+func (p *paragraphLengths) addMarkdown(source, cell string) {
+	kind := kindText
+	if cell != "" {
+		kind = kindCell
+	}
+	text, addresses := withoutAddresses(source)
+	p.add(text, kind, cell, source)
+	for _, address := range addresses {
+		p.over(limAddress, maxContributeAddress, utf16Length(address), address, kindText, p.place(cell), "")
+	}
+}
+
+func (p *paragraphLengths) place(cell string) string {
+	if cell != "" {
+		return cell
+	}
+	return fmt.Sprintf("第 %d 段", p.count)
+}
+
+func (p *paragraphLengths) over(key string, limit, size int, text string, kind contributeKind, place, shown string) {
 	if size <= limit {
 		return
 	}
-	a := p.m[key]
-	a.n += size - limit
-	if size > a.longest {
-		a.longest, a.code = size, code
-		a.where = fmt.Sprintf("第 %d 段", p.count)
-		if code {
-			a.where += "代码里有一行"
-		}
-		start := []rune(strings.Join(strings.Fields(text), " "))
-		if start = start[:min(20, len(start))]; len(start) > 0 {
-			a.where += "（开头是“" + string(start) + "”）"
-		}
+	if kind == kindCode {
+		place += "代码里有一行"
 	}
+	if shown == "" {
+		shown = text
+	}
+	start := []rune(strings.Join(strings.Fields(shown), " "))
+	if start = start[:min(20, len(start))]; len(start) > 0 {
+		place += "（开头是“" + string(start) + "”）"
+	}
+	a := p.m[key]
+	a.long = append(a.long, contributeLong{contributeAmount{n: size, where: place, kind: kind}, text})
 	p.m[key] = a
+}
+
+func cellPlace(table, row int) string {
+	return fmt.Sprintf("第 %d 张表格第 %d 行的一格", table, row)
+}
+
+// cmAddress: [text](address or ![text](address, before a ) or a space and a
+// title. The address has none of the signs that may make something else of
+// it: it is taken for text then.
+var cmAddress = regexp.MustCompile("(^|[^\\\\])\\[([^\\[\\]\\\\<>`]*)\\]\\(((?:[^\\s()<>\\[\\]\\\\`*$^{}|]|\\([^\\s()<>\\[\\]\\\\`*$^{}|]*\\))+)([)\\s])")
+
+func withoutAddresses(source string) (string, []string) {
+	var addresses []string
+	// the second time for a link around a picture: [![text](address)](address)
+	for range 2 {
+		var out strings.Builder
+		from := 0
+		for {
+			at := cmAddress.FindStringSubmatchIndex(source[from:])
+			if at == nil {
+				break
+			}
+			part := func(i int) string { return source[from+at[2*i] : from+at[2*i+1]] }
+			// what follows the address may be what the next one starts after
+			end := from + at[7]
+			if address := part(3); hasMarksInside(address) {
+				out.WriteString(source[from:end])
+			} else {
+				addresses = append(addresses, address)
+				out.WriteString(source[from:from+at[0]] + part(1) + part(2) + " ")
+			}
+			from = end
+		}
+		source = out.String() + source[from:]
+	}
+	return source, addresses
+}
+
+func hasMarksInside(address string) bool {
+	inside := address[:len(address)-1]
+	return strings.Contains(inside, "==") || strings.Contains(inside, "++") || strings.Contains(inside, "~~")
 }
 
 // isSpacedLetter: a letter of a script that has spaces between words, not
@@ -354,10 +556,14 @@ func scanContributeHTML(body string, m contributeMeasure) {
 		}
 		if opened || written {
 			inCell = false
-			if pre {
-				paragraphs.add(strings.Split(text.String(), "\n"), true)
-			} else {
-				paragraphs.add([]string{text.String()}, false)
+			switch n := len(tables); {
+			case pre:
+				paragraphs.add(text.String(), kindCode, "", "")
+			case n > 0:
+				t := tables[n-1]
+				paragraphs.add(text.String(), kindCell, cellPlace(t.number, max(1, len(t.rows))), "")
+			default:
+				paragraphs.add(text.String(), kindText, "", "")
 			}
 		}
 		opened = false
@@ -460,7 +666,9 @@ var (
 	cmHeading   = regexp.MustCompile(`^#{1,6}(?:[ \t]|$)`)
 	cmUnderline = regexp.MustCompile(`^(?:=+|-+)[ \t]*$`)
 	cmHTML      = regexp.MustCompile(`^<(?:!|[^>]*>)`)
-	cmDelimiter = regexp.MustCompile(`^[|: \t-]*-[|: \t-]*$`)
+	cmIndented  = regexp.MustCompile(`(?: {5}|\t)[ \t]*$`)
+	cmRule      = regexp.MustCompile(`^(?:-[ \t]*(?:-[ \t]*){2,}|_[ \t]*(?:_[ \t]*){2,}|\*[ \t]*(?:\*[ \t]*){2,})$`)
+	cmDelimiter = regexp.MustCompile(`^\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$`)
 	cmLinks     = []*regexp.Regexp{
 		regexp.MustCompile(`\]\(`),
 		regexp.MustCompile(`(?im)(?:^|<)https?://`),
@@ -479,24 +687,32 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 	var text, tables strings.Builder // all of it outside code; without `code` as well
 	var lines []string               // of the paragraph or code being read
 	columns, count := 0, 0           // of the table being read, 0 outside of one; tables
+	row, margin := 0, ""             // of that table; the quote signs and spaces before its rows
+	// where the text of the list item starts: code is 4 further in, not a table
+	last, base, afterBlank, indented := "", 0, true, false
 	inHTML := false
 	end := func() {
 		switch {
 		case fence != "":
-			paragraphs.add(lines, true)
+			paragraphs.add(strings.Join(lines, "\n"), kindCode, "", "")
 		case len(lines) > 0 && !inHTML:
-			paragraphs.add([]string{strings.Join(lines, "\n")}, false)
-			if columns == 0 {
-				m.add(limBlocks, 1)
-			}
+			paragraphs.addMarkdown(strings.Join(lines, "\n"), "")
+			m.add(limBlocks, 1)
 		}
 		lines = nil
+	}
+	addRow := func(body string) {
+		row++
+		m.add(limBlocks, columns)
+		for _, cell := range cellsOfRow(body) {
+			paragraphs.addMarkdown(cell, cellPlace(count, row))
+		}
 	}
 	endOfBlock := func() {
 		end()
 		columns, inHTML = 0, false
 	}
-	for _, line := range strings.Split(cmLineEnds.Replace(source), "\n") {
+	for i, line := range strings.Split(cmLineEnds.Replace(source), "\n") {
 		mark, rest := "", ""
 		if strings.Contains(line, "```") || strings.Contains(line, "~~~") {
 			if f := cmFence.FindStringSubmatch(line); f != nil {
@@ -520,34 +736,63 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 			tables.WriteByte('\n')
 			continue
 		}
-		body := line[len(cmPrefix.FindString(line)):]
+		paragraphs.over(limLine, maxContributeLine, utf16Length(line), line, kindText, fmt.Sprintf("源代码第 %d 行", i+1), "")
+		prefix := cmPrefix.FindString(line)
+		body := line[len(prefix):]
 		if strings.TrimSpace(body) == "" {
 			endOfBlock()
+			afterBlank = true
 			continue
 		}
+		wasIndented := indented
+		indent := len(strings.ReplaceAll(prefix, "\t", "    "))
+		if strings.TrimSpace(prefix) != "" {
+			indented = cmIndented.MatchString(prefix)
+			base = indent
+		} else {
+			if afterBlank {
+				base = min(base, indent)
+			}
+			indented = indent >= base+4
+		}
+		afterBlank = false
+		sameQuote := strings.Count(last, ">") == strings.Count(prefix, ">")
+		last = prefix
 		text.WriteString(line + "\n")
 		if inHTML = inHTML || len(lines) == 0 && cmHTML.MatchString(body); inHTML {
 			lines = append(lines, body)
 			tables.WriteString(body + "\n")
 			continue
 		}
+		if columns > 0 {
+			if !cmNew.MatchString(line) && body[0] != '<' && !cmRule.MatchString(body) &&
+				strings.TrimSpace(prefix) == strings.TrimSpace(margin) && len(prefix) < len(margin)+4 {
+				addRow(body)
+				tables.WriteString(withoutCodeSpans(body) + "\n")
+				continue
+			}
+			columns = 0 // the table ends here
+		}
 		previous := ""
 		if len(lines) > 0 {
 			previous = lines[len(lines)-1]
 		}
-		switch {
-		case columns > 0:
-			end()
-			m.add(limBlocks, columns)
-		case strings.Contains(previous, "|") && cmDelimiter.MatchString(body):
-			columns = strings.Count(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(body), "|"), "|"), "|") + 1
-			count++
-			m.atLeast(limColumns, columns, fmt.Sprintf("第 %d 张表格", count))
-			m.add(limBlocks, columns) // the row of titles
-		case cmNew.MatchString(line):
+		if strings.Contains(previous, "|") && sameQuote && !wasIndented && !indented && cmDelimiter.MatchString(body) {
+			if n := len(cellsOfRow(body)); n == len(cellsOfRow(previous)) {
+				lines = lines[:len(lines)-1]
+				end()
+				count++
+				columns, row, margin = n, 0, prefix
+				m.atLeast(limColumns, columns, fmt.Sprintf("第 %d 张表格", count))
+				addRow(previous)
+				tables.WriteString(body + "\n")
+				continue
+			}
+		}
+		if cmNew.MatchString(line) {
 			end()
 		}
-		if cmHeading.MatchString(body) || previous != "" && columns == 0 && cmUnderline.MatchString(body) {
+		if cmHeading.MatchString(body) || previous != "" && cmUnderline.MatchString(body) {
 			m.add(limParts, 1)
 		}
 		lines = append(lines, body)
@@ -566,6 +811,29 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 		m.atLeast(limColumns, h[limColumns].n, h[limColumns].where)
 		m.add(limBlocks, h[limBlocks].n)
 	}
+}
+
+// cellsOfRow are the cells of a row of a table: \\| does not end one, the | at
+// both ends may be left out.
+func cellsOfRow(row string) []string {
+	var cells []string
+	from, escaped := 0, false
+	row = strings.TrimSpace(row)
+	for i := 0; i < len(row); i++ {
+		if row[i] == '|' && !escaped {
+			cells = append(cells, row[from:i])
+			from = i + 1
+		}
+		escaped = row[i] == '\\' && !escaped
+	}
+	cells = append(cells, row[from:])
+	if strings.TrimSpace(cells[0]) == "" {
+		cells = cells[1:]
+	}
+	if n := len(cells); n > 0 && strings.TrimSpace(cells[n-1]) == "" {
+		cells = cells[:n-1]
+	}
+	return cells
 }
 
 var codeMarks = regexp.MustCompile("`+")

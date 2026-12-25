@@ -56,7 +56,7 @@ func NewShareContributeHandler(e *echo.Echo, baseHandler *handler.BaseHandler, l
 //	@Description	修改：访客必须能打开原文，base_release_id 是文档详情返回的 id，只替换正文。
 //	@Description	新增：目录必须是访客可见的已发布文件夹，其他情况统一提示目录不可用。
 //	@Description	正文含脚本、事件属性等有害内容时拒绝。
-//	@Description	正文太长、页面打开会卡住时也拒绝（例如整篇超过 14 万字、一段超过 2000 字、表格超过 100 列），原文已经超过的可以多出上限的 5%。
+//	@Description	正文太长、页面打开会卡住时也拒绝（例如整篇超过 14 万字、一段或表格的一格超过 2000 字、表格超过 100 列）；原文已经超过的，总数可以多出上限的 5%，太长的段落只能改少量字。
 //	@Description	图片、附件、音视频、内嵌页面、流程图、公式、站内文件和特殊样式只能保留原文里已有的，本接口不检查：前台提交前提示，后台审核页面用编辑器核对，有新增就不能采纳。
 //	@Description	每人每篇文档最多 3 条待审修改，最多 10 篇待审新文档，合计最多 20 条。
 //	@Tags			ShareContribute

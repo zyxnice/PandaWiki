@@ -12,6 +12,7 @@ import {
 } from '@ctzhian/tiptap';
 import {
   additionLabel,
+  COMPONENTS,
   contributeAdditions,
   editPage,
   isListed,
@@ -261,6 +262,52 @@ Object.assign(window, {
   check: async (samples: Sample[]) => {
     await ready;
     return samples.map(check);
+  },
+  /**
+   * The nodes and marks of the editor of each page that a component draws
+   * (all with a view of their own, to be sure), and which of them have no
+   * limit in limits.ts, or are not counted for the one they have.
+   */
+  components: async () => {
+    await ready;
+    const all = new Set<string>();
+    const unlimited = new Set<string>();
+    for (const page of [readerPage, editPage])
+      for (const markdown of [false, true]) {
+        const body = { content: 'a', markdown };
+        const { extensionManager, schema } = openedIn(
+          editor!,
+          page,
+          body,
+          Infinity,
+        );
+        const { nodeViews, markViews } = extensionManager;
+        for (const type of [
+          ...Object.keys(nodeViews),
+          ...Object.keys(markViews),
+        ]) {
+          all.add(type);
+          const key = COMPONENTS[type];
+          // fifty of it, with as little as it can have inside
+          const node = schema.nodes[type]?.createAndFill();
+          const text = schema.text('a');
+          const paragraph = schema.nodes.paragraph;
+          const one = !node
+            ? text.mark([schema.marks[type].create()])
+            : node.isInline
+              ? node
+              : null;
+          const doc = schema.nodes.doc.create(
+            null,
+            Array.from({ length: 50 }, () =>
+              one ? paragraph.create(null, [text, one, text]) : node!,
+            ),
+          );
+          const found = key && measureDoc(doc, markdown)[key];
+          if (!found || found.n < 50) unlimited.add(`${type}: ${key}`);
+        }
+      }
+    return { all: [...all].sort(), unlimited: [...unlimited] };
   },
   /**
    * The attributes of all nodes and marks of the editor of each page that

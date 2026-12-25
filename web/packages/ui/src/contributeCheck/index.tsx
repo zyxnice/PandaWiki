@@ -26,7 +26,13 @@ import {
   type Measure,
 } from './limits';
 
-export { ContributeLimitError, isListed, LIMITS, measureDoc } from './limits';
+export {
+  COMPONENTS,
+  ContributeLimitError,
+  isListed,
+  LIMITS,
+  measureDoc,
+} from './limits';
 
 type Editor = NonNullable<UseTiptapReturn['editor']>;
 type Attrs = Record<string, unknown>;

@@ -11,7 +11,8 @@
     "parts": 1500,
     "objects": 300,
     "depth": 100,
-    "drawn": 10000
+    "drawn": 10000,
+    "tips": 500
   },
   "cases": [
     {
@@ -448,7 +449,7 @@
           501
         ]
       ],
-      "refused": "标题、链接和代码块太多"
+      "refused": "标题、链接、代码块、提示块和分栏的列太多"
     },
     {
       "name": "nested",
@@ -555,25 +556,25 @@
       "name": "md headings",
       "markdown": true,
       "parts": [["## a\n\n", 1501]],
-      "refused": "标题、链接和代码块太多"
+      "refused": "标题、链接、代码块、提示块和分栏的列太多"
     },
     {
       "name": "md headings underlined",
       "markdown": true,
       "parts": [["a\n---\n\n", 1501]],
-      "refused": "标题、链接和代码块太多"
+      "refused": "标题、链接、代码块、提示块和分栏的列太多"
     },
     {
       "name": "md links",
       "markdown": true,
       "parts": [["[a](b)\n\n", 1501]],
-      "refused": "标题、链接和代码块太多"
+      "refused": "标题、链接、代码块、提示块和分栏的列太多"
     },
     {
       "name": "md links not finished",
       "markdown": true,
       "parts": [["[a](b [a](b\n\n", 751]],
-      "refused": "标题、链接和代码块太多"
+      "refused": "标题、链接、代码块、提示块和分栏的列太多"
     },
     {
       "name": "md links not finished, in code",
@@ -591,20 +592,20 @@
         ["文字\n<div>\n```\n\n", 1],
         ["[a](b [a](b\n\n", 751]
       ],
-      "refused": "标题、链接和代码块太多",
+      "refused": "标题、链接、代码块、提示块和分栏的列太多",
       "only_read": true
     },
     {
       "name": "md addresses",
       "markdown": true,
       "parts": [["https://a.example/\n\n", 1600]],
-      "refused": "标题、链接和代码块太多"
+      "refused": "标题、链接、代码块、提示块和分栏的列太多"
     },
     {
       "name": "md blocks of code",
       "markdown": true,
       "parts": [["```\na\n```\n", 1501]],
-      "refused": "标题、链接和代码块太多"
+      "refused": "标题、链接、代码块、提示块和分栏的列太多"
     },
     {
       "name": "md items",
@@ -743,14 +744,14 @@
       "name": "more than the original",
       "markdown": false,
       "parts": [["<h2>a</h2>", 1680]],
-      "refused": "标题、链接和代码块太多",
+      "refused": "标题、链接、代码块、提示块和分栏的列太多",
       "before": [["<h2>a</h2>", 1600]]
     },
     {
       "name": "over, the original is not",
       "markdown": false,
       "parts": [["<h2>a</h2>", 1501]],
-      "refused": "标题、链接和代码块太多",
+      "refused": "标题、链接、代码块、提示块和分栏的列太多",
       "before": [["<h2>a</h2>", 1499]]
     },
     {
@@ -878,7 +879,7 @@
         ["[a]: https://a.example/\n\n", 1],
         ["见 [a]\n\n", 1600]
       ],
-      "refused": "标题、链接和代码块太多",
+      "refused": "标题、链接、代码块、提示块和分栏的列太多",
       "only_read": true
     },
     {
@@ -2097,6 +2098,190 @@
         ]
       ],
       "refused": ""
+    },
+    {
+      "name": "usual tooltips",
+      "markdown": false,
+      "parts": [
+        ["<p>第一段 <span data-tooltip=\"说明\">词语</span> 的说明</p>", 500]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "one tooltip more",
+      "markdown": false,
+      "parts": [
+        ["<p>第一段 <span data-tooltip=\"说明\">词语</span> 的说明</p>", 501]
+      ],
+      "refused": "带提示的文字太多或太零碎：共 501 小段"
+    },
+    {
+      "name": "a tooltip in small pieces",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-tooltip=\"说明\">", 1],
+        ["a<b>b</b>", 251],
+        ["</span></p>", 1]
+      ],
+      "refused": "带提示的文字太多或太零碎：共 502 小段"
+    },
+    {
+      "name": "a tooltip in as many pieces as allowed",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-tooltip=\"说明\">", 1],
+        ["a<b>b</b>", 250],
+        ["</span></p>", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "a tooltip without text in small pieces",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-tooltip=\"\">", 1],
+        ["a<i>b</i>", 251],
+        ["</span></p>", 1]
+      ],
+      "refused": "带提示的文字太多或太零碎：共 502 小段"
+    },
+    {
+      "name": "line breaks with a tooltip",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-tooltip=\"说明\">", 1],
+        ["a<br>", 251],
+        ["</span></p>", 1]
+      ],
+      "refused": "带提示的文字太多或太零碎：共 502 小段"
+    },
+    {
+      "name": "links with a tooltip",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-tooltip=\"说明\">", 1],
+        ["a<a href=\"https://a.example/\">b</a>", 251],
+        ["</span></p>", 1]
+      ],
+      "refused": "带提示的文字太多或太零碎：共 502 小段"
+    },
+    {
+      "name": "small pieces after a tooltip",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-tooltip=\"说明\">词</span>", 1],
+        ["a<b>b</b>", 300],
+        ["</p>", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "tooltips in Markdown",
+      "markdown": true,
+      "parts": [["<span data-tooltip=\"说明\">词语</span> 的说明\n\n", 501]],
+      "refused": "带提示的文字太多或太零碎：共 501 小段"
+    },
+    {
+      "name": "a tooltip in small pieces in Markdown",
+      "markdown": true,
+      "parts": [
+        ["<span data-tooltip=\"说明\">", 1],
+        ["a**b**", 251],
+        ["</span>\n", 1]
+      ],
+      "refused": "带提示的文字太多或太零碎：共 502 小段",
+      "only_read": true
+    },
+    {
+      "name": "more small pieces than the original",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-tooltip=\"说明\">", 1],
+        ["a<b>b</b>", 270],
+        ["</span></p>", 1]
+      ],
+      "before": [
+        ["<p><span data-tooltip=\"说明\">", 1],
+        ["a<b>b</b>", 257],
+        ["</span></p>", 1]
+      ],
+      "refused": "带提示的文字太多或太零碎：共 540 小段"
+    },
+    {
+      "name": "about as many small pieces as the original",
+      "markdown": false,
+      "parts": [
+        ["<p><span data-tooltip=\"说明\">", 1],
+        ["a<b>b</b>", 265],
+        ["</span></p>", 1]
+      ],
+      "before": [
+        ["<p><span data-tooltip=\"说明\">", 1],
+        ["a<b>b</b>", 257],
+        ["</span></p>", 1]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "usual alerts",
+      "markdown": false,
+      "parts": [["<div data-node=\"alert\"><p>说明</p></div>", 1500]],
+      "refused": ""
+    },
+    {
+      "name": "one alert more",
+      "markdown": false,
+      "parts": [["<div data-node=\"alert\"><p>说明</p></div>", 1501]],
+      "refused": "标题、链接、代码块、提示块和分栏的列太多：共 1501 个"
+    },
+    {
+      "name": "alerts in each other",
+      "markdown": false,
+      "parts": [
+        [
+          "<div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><div data-node=\"alert\"><p>a</p></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div>",
+          19
+        ]
+      ],
+      "refused": "标题、链接、代码块、提示块和分栏的列太多：共 1520 个"
+    },
+    {
+      "name": "alerts in Markdown",
+      "markdown": true,
+      "parts": [[":::alert {variant=\"info\"}\n说明\n:::\n\n", 1501]],
+      "refused": "标题、链接、代码块、提示块和分栏的列太多：共 1501 个"
+    },
+    {
+      "name": "usual columns next to each other",
+      "markdown": false,
+      "parts": [
+        [
+          "<div data-type=\"flip-grid\"><div data-type=\"flip-grid-column\"><p>a</p></div><div data-type=\"flip-grid-column\"><p>a</p></div><div data-type=\"flip-grid-column\"><p>a</p></div><div data-type=\"flip-grid-column\"><p>a</p></div><div data-type=\"flip-grid-column\"><p>a</p></div><div data-type=\"flip-grid-column\"><p>a</p></div></div>",
+          250
+        ]
+      ],
+      "refused": ""
+    },
+    {
+      "name": "more columns next to each other",
+      "markdown": false,
+      "parts": [
+        [
+          "<div data-type=\"flip-grid\"><div data-type=\"flip-grid-column\"><p>a</p></div><div data-type=\"flip-grid-column\"><p>a</p></div><div data-type=\"flip-grid-column\"><p>a</p></div><div data-type=\"flip-grid-column\"><p>a</p></div><div data-type=\"flip-grid-column\"><p>a</p></div><div data-type=\"flip-grid-column\"><p>a</p></div></div>",
+          251
+        ]
+      ],
+      "refused": "标题、链接、代码块、提示块和分栏的列太多：共 1506 个"
+    },
+    {
+      "name": "one grid of many columns",
+      "markdown": false,
+      "parts": [
+        ["<div data-type=\"flip-grid\">", 1],
+        ["<div data-type=\"flip-grid-column\"><p>a</p></div>", 1501],
+        ["</div>", 1]
+      ],
+      "refused": "标题、链接、代码块、提示块和分栏的列太多：共 "
     }
   ]
 }

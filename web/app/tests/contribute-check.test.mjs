@@ -525,6 +525,19 @@ test(
       assert.deepEqual(counted, [3000, 3000]);
     });
 
+    await t.test('everything a component draws has a limit', async () => {
+      const { all, unlimited } = await evaluateInChrome(chrome, [
+        'window.process = { env: {} }',
+        script,
+        'components()',
+      ]);
+      for (const type of ['tooltip', 'codeBlock', 'alert', 'flipGridColumn'])
+        assert.ok(all.includes(type), `${all}`);
+      // a new one: measure how long a page with as many as the limit takes,
+      // then put it into COMPONENTS
+      assert.deepEqual(unlimited, [], 'see COMPONENTS in limits.ts');
+    });
+
     await t.test('one sign, as often as allowed', async () => {
       // a million of them stopped the editor for a minute or more, where
       // nothing can stop it

@@ -46,7 +46,7 @@ export const LIMITS = {
   columns: 100,
   /** 段落、标题、列表项，加上单元格（合并的按展开后算） */
   blocks: 4000,
-  /** 标题、链接、代码块 */
+  /** 标题、链接、代码块、提示块、分栏的列 */
   parts: 1500,
   /**
    * 图片、公式、附件、流程图、分栏等，只能是原文里有的，但可以重复很多次；还有单独成块的链接，
@@ -58,6 +58,11 @@ export const LIMITS = {
    * 重新画
    */
   drawn: 10_000,
+  /**
+   * 带提示的文字，按编辑器分成的小段算：中间有粗体等其他格式时，一处提示分成好几小段，每小段
+   * 都单独画，用时是小段数的平方
+   */
+  tips: 500,
   /** 引用、列表、表格等一层套一层的层数 */
   depth: 100,
 };
@@ -110,11 +115,13 @@ const MESSAGES: {
   blocks: it =>
     `段落、列表项和单元格太多：共 ${it.n} 个，最多 ${LIMITS.blocks} 个（合并的单元格按展开后算），请拆成多篇`,
   parts: it =>
-    `标题、链接和代码块太多：共 ${it.n} 个，最多 ${LIMITS.parts} 个，请拆成多篇`,
+    `标题、链接、代码块、提示块和分栏的列太多：共 ${it.n} 个，最多 ${LIMITS.parts} 个，请拆成多篇`,
   objects: it =>
     `图片、公式、附件、流程图、分栏、单独成块的链接等太多：共 ${it.n} 个，最多 ${LIMITS.objects} 个，请拆成多篇`,
   drawn: it =>
     `流程图和公式的源代码太多：共 ${it.n} 字，最多 ${LIMITS.drawn} 字，请减少一些，或者拆成多篇`,
+  tips: it =>
+    `带提示的文字太多或太零碎：共 ${it.n} 小段，最多 ${LIMITS.tips} 小段（中间有粗体等格式时算好几小段），请减少提示，或者去掉其中的格式`,
   depth: it =>
     `嵌套太深：有 ${it.n} 层，引用、列表、表格等最多套 ${LIMITS.depth} 层，请减少层数`,
 };
@@ -453,7 +460,41 @@ const shownIn = ({ type: { name }, attrs }: Typed) =>
 
 const TEXT_TYPES = new Set(['text', 'hardBreak', 'emoji', 'horizontalRule']);
 const DRAWN = new Set(['flow', 'inlineMath', 'blockMath']);
-const PARTS = new Set(['heading', 'inlineLink', 'blockLink', 'codeBlock']);
+
+/**
+ * 用组件画的节点和标记（addNodeView、addMarkView），以及管住它们数量的上限。每一个都比普通文字
+ * 慢得多，很多还要每加一个就把已有的过一遍，所以都要有数量上限。测试检查编辑器里所有这样的节点
+ * 和标记都登记过，并且真的会算进去；新增组件时先量贴近上限时要多久，再登记
+ */
+export const COMPONENTS: Record<
+  string,
+  'blocks' | 'parts' | 'objects' | 'tips'
+> = {
+  tooltip: 'tips',
+  codeBlock: 'parts',
+  inlineLink: 'parts',
+  blockLink: 'parts', // 也算在 objects 里
+  alert: 'parts',
+  flipGridColumn: 'parts',
+  flipGrid: 'objects',
+  image: 'objects',
+  video: 'objects',
+  audio: 'objects',
+  iframe: 'objects',
+  flow: 'objects',
+  inlineMath: 'objects',
+  blockMath: 'objects',
+  inlineAttachment: 'objects',
+  blockAttachment: 'objects',
+  uploadProgress: 'objects',
+  inlineUploadProgress: 'objects',
+  excalidraw: 'objects',
+  // 不用 React 画，但有自己的界面；里面至少有一段文字
+  table: 'blocks',
+  taskItem: 'blocks',
+  details: 'blocks',
+  detailsContent: 'blocks',
+};
 
 /** 没写完、没成为链接的 [a](b 也按链接算：Markdown 每次打开都要从它读到一段的末尾 */
 const openLinks = (text: string) => text.split('](').length - 1;
@@ -464,6 +505,7 @@ const rowOf = (table: number, row: number) =>
 /** 编辑器读出的文档有多少内容 */
 export function measureDoc(doc: DocNode, markdown: boolean): Measure {
   let [blocks, parts, objects, drawn, depth, tables] = [0, 0, 0, 0, 0, 0];
+  let tips = 0;
   const columns: Amount = { n: 0 };
   const paragraphs = new Paragraphs();
   const addOther = ([attr, text]: string[]) =>
@@ -478,6 +520,7 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
     let last: string[] = [];
     for (let i = 0; i < block.childCount; i++) {
       const it = block.child(i);
+      if (it.marks.some(mark => COMPONENTS[mark.type.name] === 'tips')) tips++;
       // 一个标记里的文字可以分成几个节点，只算一次
       const marked: string[] = [];
       for (const [attr, value] of it.marks.flatMap(shownIn)) {
@@ -500,9 +543,9 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
   const visit = (node: DocNode, level: number, cell: string) => {
     const { name } = node.type;
     depth = Math.max(depth, level);
-    if (PARTS.has(name)) parts++;
+    if (name === 'heading' || COMPONENTS[name] === 'parts') parts++;
     if (
-      name === 'flipGrid' ||
+      COMPONENTS[name] === 'objects' ||
       (node.isLeaf && !TEXT_TYPES.has(name) && name !== 'inlineLink')
     )
       objects++;
@@ -511,7 +554,7 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
     const table = name === 'table' && ++tables;
     if (table) {
       const n = columnsOf(node);
-      blocks += n * node.childCount;
+      blocks += Math.max(n, 1) * node.childCount; // 没有格的表格也要画
       if (n > columns.n) {
         columns.n = n;
         columns.where = `第 ${table} 张表格`;
@@ -544,6 +587,7 @@ export function measureDoc(doc: DocNode, markdown: boolean): Measure {
     parts: { n: parts },
     objects: { n: objects },
     drawn: { n: drawn },
+    tips: { n: tips },
     depth: { n: depth },
   };
 }

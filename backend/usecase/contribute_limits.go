@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -39,6 +40,7 @@ const (
 	limParts     = "parts"
 	limObjects   = "objects"
 	limDrawn     = "drawn" // the sources of all flowcharts and formulas together
+	limTips      = "tips"  // the pieces of text that have a tooltip
 	limDepth     = "depth"
 )
 
@@ -85,6 +87,7 @@ const (
 	maxContributeParts     = 1500
 	maxContributeObjects   = 300
 	maxContributeDrawn     = 10_000
+	maxContributeTips      = 500
 	maxContributeDepth     = 100
 )
 
@@ -123,13 +126,16 @@ var contributeLimits = []contributeLimit{
 		return fmt.Sprintf("段落、列表项和单元格太多：共 %d 个，最多 %d 个（合并的单元格按展开后算），请拆成多篇", a.n, maxContributeBlocks)
 	}},
 	{limParts, maxContributeParts, false, func(a contributeAmount) string {
-		return fmt.Sprintf("标题、链接和代码块太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeParts)
+		return fmt.Sprintf("标题、链接、代码块、提示块和分栏的列太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeParts)
 	}},
 	{limObjects, maxContributeObjects, false, func(a contributeAmount) string {
 		return fmt.Sprintf("图片、公式、附件、流程图、分栏、单独成块的链接等太多：共 %d 个，最多 %d 个，请拆成多篇", a.n, maxContributeObjects)
 	}},
 	{limDrawn, maxContributeDrawn, false, func(a contributeAmount) string {
 		return fmt.Sprintf("流程图和公式的源代码太多：共 %d 字，最多 %d 字，请减少一些，或者拆成多篇", a.n, maxContributeDrawn)
+	}},
+	{limTips, maxContributeTips, false, func(a contributeAmount) string {
+		return fmt.Sprintf("带提示的文字太多或太零碎：共 %d 小段，最多 %d 小段（中间有粗体等格式时算好几小段），请减少提示，或者去掉其中的格式", a.n, maxContributeTips)
 	}},
 	{limDepth, maxContributeDepth, false, func(a contributeAmount) string {
 		return fmt.Sprintf("嵌套太深：有 %d 层，引用、列表、表格等最多套 %d 层，请减少层数", a.n, maxContributeDepth)
@@ -539,7 +545,7 @@ func (t *tableShape) measure(m contributeMeasure) {
 		width = max(width, r.own+hanging)
 	}
 	m.atLeast(limColumns, width, fmt.Sprintf("第 %d 张表格", t.number))
-	m.add(limBlocks, width*n)
+	m.add(limBlocks, max(width, 1)*n) // a table without cells is one as well
 }
 
 // blockTags end a paragraph.
@@ -624,6 +630,14 @@ func scanContributeHTML(body string, m contributeMeasure) {
 	// inside of a formula, a file or the like the editor reads nothing: the
 	// tag it is written with, how many of them are open
 	atom, atoms := "", 0
+	// the <span>s that are open, whether they have a tooltip: every piece of
+	// text, picture, link... inside of one is drawn by itself
+	var spans []bool
+	tip := func(n int) {
+		if slices.Contains(spans, true) && !pre && atom == "" {
+			m.add(limTips, n)
+		}
+	}
 	end := func() {
 		written := strings.TrimSpace(text.String()) != ""
 		if (opened || written) && !inCell { // cells are counted by the table
@@ -684,6 +698,8 @@ func scanContributeHTML(body string, m contributeMeasure) {
 			text.Write(t)
 			if link.on {
 				link.text.Write(t)
+			} else {
+				tip(1)
 			}
 		case xhtml.EndTagToken:
 			name, _ := z.TagName()
@@ -701,11 +717,14 @@ func scanContributeHTML(body string, m contributeMeasure) {
 			case blockTags[tag]:
 				closeLink() // the element around it ends
 				end()
+				spans = nil
 				if atom == "span" {
 					atom = ""
 				}
 			case link.on:
 				link.others = max(0, link.others-1)
+			case tag == "span" && len(spans) > 0:
+				spans = spans[:len(spans)-1]
 			}
 			if !unclosedTags[tag] {
 				depth = max(0, depth-1)
@@ -734,6 +753,7 @@ func scanContributeHTML(body string, m contributeMeasure) {
 			if tag == atom {
 				atoms++
 			}
+			_, hasTip := attrs["data-tooltip"]
 			switch {
 			case tag == "a" && !pre:
 				closeLink()
@@ -746,6 +766,7 @@ func scanContributeHTML(body string, m contributeMeasure) {
 				link.blocks++
 			case blockTags[tag]:
 				end()
+				spans = nil
 			case link.on && tag == "img" && !link.block && !link.file && link.blocks+link.others == 0:
 				link.on = false // the picture is shown, and the text as usual
 			case link.on && !unclosedTags[tag]:
@@ -789,12 +810,17 @@ func scanContributeHTML(body string, m contributeMeasure) {
 				m.add(limBlocks, 1)
 			case "a":
 				m.add(limParts, 1)
+				tip(1)
 			case "br":
 				if !link.on {
+					tip(1)
 					text.WriteByte(' ')
 				}
 			case "img", "video", "audio", "iframe":
 				m.add(limObjects, 1)
+				if !link.on {
+					tip(1)
+				}
 				switch {
 				case tag == "img" && !link.on && !pre && atom == "":
 					text.WriteString(attrs["alt"] + " " + attrs["title"])
@@ -805,14 +831,20 @@ func scanContributeHTML(body string, m contributeMeasure) {
 				}
 			}
 			switch attrs["data-type"] {
+			case "flip-grid-column":
+				m.add(limParts, 1)
 			case "flip-grid", "flow", "inline-math", "block-math", "inline-attachment", "block-attachment":
 				m.add(limObjects, 1)
+			}
+			if attrs["data-node"] == "alert" {
+				m.add(limParts, 1)
 			}
 			if link.on || pre || atom != "" || tt == xhtml.SelfClosingTagToken && unclosedTags[tag] {
 				continue
 			}
 			if tag == "span" {
 				paragraphs.addOther(attrs["data-tooltip"], "文字的提示")
+				spans = append(spans, hasTip)
 			}
 			// what is not in a paragraph, and what is part of one
 			shown, label, isAtom := "", "", true
@@ -836,6 +868,7 @@ func scanContributeHTML(body string, m contributeMeasure) {
 				isAtom = false
 			}
 			if isAtom && (tag == "span" || tag == "div") {
+				tip(1)
 				atom, atoms = tag, 1
 				if tag == "span" {
 					text.WriteString(shown)
@@ -986,7 +1019,7 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 		if cmNew.MatchString(line) {
 			end()
 		}
-		if cmHeading.MatchString(body) || previous != "" && cmUnderline.MatchString(body) {
+		if strings.HasPrefix(body, ":::alert") || cmHeading.MatchString(body) || previous != "" && cmUnderline.MatchString(body) {
 			m.add(limParts, 1)
 		}
 		lines = append(lines, body)
@@ -998,7 +1031,13 @@ func scanContributeMarkdown(source string, m contributeMeasure) {
 		links = max(links, len(link.FindAllStringIndex(text.String(), -1)))
 	}
 	m.add(limParts, links)
-	// written in HTML
+	// written in HTML; what has a tooltip is only roughly counted, as the
+	// **signs** that make several pieces of it are not
+	if t := tables.String(); strings.Contains(asciiLower(t), "data-tooltip") {
+		h := contributeMeasure{}
+		scanContributeHTML(t, h)
+		m.add(limTips, h[limTips].n)
+	}
 	if t := tables.String(); strings.Contains(asciiLower(t), "<table") {
 		h := contributeMeasure{}
 		scanContributeHTML(t, h)

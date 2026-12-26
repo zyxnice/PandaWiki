@@ -168,6 +168,23 @@ describe('document editor', { concurrency: 2 }, () => {
     },
   );
 
+  // With the empty box in the text the body could not be read: nothing was
+  // saved, kept in this browser or asked about when closing, without a word.
+  test('a text with a drawing is saved, drawn or not', { skip }, async () => {
+    const { drawing } = await run('^drawing$');
+    const picture = '/static-file/kb1/drawing.svg';
+    assert.deepEqual(drawing, {
+      empty: {
+        asks: true,
+        saved:
+          '<p>tworichone</p><figure data-type="excalidraw"></figure><p></p>',
+        published: 1,
+      },
+      drawn: `<p>tworichone</p><p><img src="${picture}"></p><p></p>`,
+      reopened: { text: 'tworichone', picture, box: false },
+    });
+  });
+
   for (const id of ['md', 'html'])
     test(
       `saving and publishing look for what somebody else wrote (${id})`,

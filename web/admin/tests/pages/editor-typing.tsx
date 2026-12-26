@@ -805,6 +805,86 @@ const cases: Record<string, () => Promise<unknown>> = {
       };
     });
   },
+  // an Excalidraw drawing is an empty box until it is drawn, then a picture
+  drawing: async () => {
+    list('html');
+    const listed = server.answer;
+    const old = docs.html.content;
+    const saved = () => contents().at(-1) as string;
+    const box = () =>
+      document.querySelector<HTMLElement>('.excalidraw-wrapper > *');
+    const asksBeforeClosing = () =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    // the styles are not in the bundle: these give the canvas its size, and
+    // put it above the buttons, which are not in their places either
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent =
+      '.excalidraw { position: relative; height: 100%; overflow: hidden } .excalidraw canvas { position: absolute; top: 0; left: 0; z-index: 9 }';
+    try {
+      const empty = await open('html', async () => {
+        await toEnd();
+        await type('one');
+        await press('插入', () => byText('button', '插入'));
+        await press('绘图', () => byText(':not(:has(*))', 'Excalidraw 绘图'));
+        await until('the box', box);
+        rich().editor.commands.focus(1);
+        await type('two');
+        const asks = asksBeforeClosing();
+        await chrome(key('s', MOD));
+        await until('the save', saved);
+        await sleep(300);
+        await menu('保存', '保存并发布');
+        await publish();
+        return { asks, saved: saved(), published: releases() };
+      });
+      docs.html.content = empty.saved;
+      const drawn = await open('html', async () => {
+        server.answer = r =>
+          r.url === '/api/v1/file/upload'
+            ? { success: true, data: { key: 'kb1/drawing.svg' } }
+            : listed(r);
+        (await until('the box', box))!.click();
+        await press(
+          'the tool',
+          () =>
+            document.querySelector<HTMLElement>(
+              '[data-testid="toolbar-rectangle"]',
+            )!,
+        );
+        const { x, y } = center(
+          document.querySelector('.excalidraw canvas.interactive')!,
+        );
+        const mouse = (type: string, by: number): Command => [
+          'Input.dispatchMouseEvent',
+          { type, x: x + by, y: y + by, button: 'left', clickCount: 1 },
+        ];
+        await chrome([
+          mouse('mousePressed', 0),
+          mouse('mouseMoved', 30),
+          mouse('mouseMoved', 60),
+          mouse('mouseReleased', 60),
+        ]);
+        await press('保存为图片导入', () =>
+          byText('[role=dialog] button', '保存为图片导入'),
+        );
+        await until('the picture', () => rich().querySelector('img'));
+        await chrome(key('s', MOD));
+        await until('the save', saved);
+        await sleep(300);
+        return saved();
+      });
+      docs.html.content = drawn;
+      const reopened = await open('html', async () => ({
+        text: body().trim(),
+        picture: rich().querySelector('img')?.getAttribute('src'),
+        box: !!box(),
+      }));
+      return { empty, drawn: drawn.replace(/ width="\d+"/, ''), reopened };
+    } finally {
+      docs.html.content = old;
+      style.remove();
+    }
+  },
   ...Object.fromEntries(['md', 'html'].map(id => [`theirs-${id}`, theirs(id)])),
 };
 

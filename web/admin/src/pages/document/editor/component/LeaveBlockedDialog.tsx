@@ -28,6 +28,8 @@ const REASON: Record<string, string> = {
   unavailable: '无法连接服务器（网络已断开或服务暂时不可用）',
   timeout: '服务器长时间没有响应（30 秒内没有任何进展）',
   error: '服务器没有接受这次保存',
+  unreadable:
+    '正文里有编辑器无法转换的内容（可以留下，撤销或删除最近插入的内容后再保存）',
 };
 
 const LeaveBlockedDialog = ({

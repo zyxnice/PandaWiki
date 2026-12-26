@@ -185,6 +185,69 @@ describe('document editor', { concurrency: 2 }, () => {
     });
   });
 
+  // The body could not be turned into text (a node that fails to render, say):
+  // saving, publishing, leaving and closing did nothing, without a word.
+  // Each entry: the messages, the bodies sent, how often it was published.
+  test('a body that cannot be read is not lost', { skip }, async () => {
+    const { unreadable } = await run('^unreadable$');
+    const { blocked, ...rest } = unreadable;
+    assert.match(
+      blocked,
+      /^保存失败，还没有离开这篇文档正文里有编辑器无法转换/,
+    );
+    assert.match(blocked, /修改已暂存在本机浏览器/);
+    const told =
+      '内容没有保存：正文里有编辑器无法转换的内容，请撤销或删除最近插入的内容后再保存';
+    const status =
+      '未保存：正文里有无法保存的内容，请撤销或删除最近插入的内容，';
+    const nothing = [[], [], 0];
+    const refused = [[told], [], 0];
+    assert.deepEqual(rest, {
+      untouched: refused, // not "保存成功"
+      untouchedAsks: false,
+      // kept in this browser by itself: told once
+      typed: refused,
+      typedOn: nothing,
+      status: `${status}已在本机暂存`,
+      hidden: nothing,
+      // asked for: told each time
+      key: refused,
+      button: refused,
+      publish: refused,
+      publishing: false,
+      export: [['没有导出：正文里有编辑器无法转换的内容'], [], 0],
+      downloads: 0,
+      asks: true,
+      switch: nothing, // the dialog tells
+      stayed: 'richlostmore',
+      left: [
+        [
+          '刚才离开的文档没有保存：正文里有编辑器无法转换的内容。修改已暂存在本机，重新打开那篇文档时可以恢复',
+        ],
+        [],
+      ],
+      found: true,
+      notKept: [
+        [
+          told,
+          '本机暂存失败（写入出错），未保存的修改只在当前页面中，请尽快保存或复制',
+        ],
+        [],
+        0,
+      ],
+      notKeptStatus: `${status}本机暂存失败（写入出错）`,
+      notKeptBlocked: true,
+      repaired: [['保存成功'], ['<p>richlostmore</p>'], 0],
+      repairedStatus: '',
+      undone: [true, '', false],
+      gaveUp: true,
+      nothingKept: true,
+      overwrite: refused,
+      unknown: [false, []],
+      unknownKept: true,
+    });
+  });
+
   for (const id of ['md', 'html'])
     test(
       `saving and publishing look for what somebody else wrote (${id})`,

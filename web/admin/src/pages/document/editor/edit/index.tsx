@@ -51,6 +51,8 @@ const Edit = () => {
   const [restoredFrom, setRestoredFrom] = useState<{
     name: string;
     content: string;
+    /** the body to restore when it is not text (utils/draftBackup) */
+    doc?: string;
     /** who wrote the restored backup: the editor may remove it once saved */
     writer?: string;
   } | null>(null);
@@ -78,6 +80,7 @@ const Edit = () => {
           .catch(() => null);
         if (backup) {
           if (
+            backup.doc === undefined &&
             backup.name === (res.name || '') &&
             backup.content === (res.content || '')
           ) {
@@ -121,6 +124,7 @@ const Edit = () => {
     setRestoredFrom({
       name: server.name || '',
       content: server.content || '',
+      doc: backup.doc,
       writer: backup.writer,
     });
     setPendingBackup(null);
@@ -181,7 +185,7 @@ const Edit = () => {
           // empty page. The editor never mounted, so nothing is saved.
           <SourceFallback
             key={loadKey}
-            source={detail.content || ''}
+            source={restoredFrom?.doc ?? detail.content ?? ''}
             notice={openFailedNotice(id, !!restoredFrom)}
             laterNotice={
               restoredFrom ? RESTORED_FAILED_NOTICE : FAILED_LATER_NOTICE

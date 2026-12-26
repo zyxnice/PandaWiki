@@ -44,8 +44,11 @@ import LeaveBlockedDialog from './component/LeaveBlockedDialog';
 /** The document open in the editor, registered by the editor (edit/Wrap). */
 export interface CurrentDocHandle extends LeaveDoc {
   id: string;
-  /** title and body as they are in the editor now */
-  getDraft: () => Required<DraftFields> & { contentType?: string };
+  /**
+   * title and body as they are in the editor now; null when the body cannot
+   * be read (the user is told)
+   */
+  getDraft: () => (Required<DraftFields> & { contentType?: string }) | null;
   /** the draft was saved with these values (e.g. by the conflict dialog) */
   markSaved: (fields: DraftFields) => void;
   /** drops what is in the editor and loads the latest draft */
@@ -214,7 +217,7 @@ const DocEditor = () => {
 
   const conflictMine = (): DraftFields & { contentType?: string } => {
     const doc = openConflictDoc();
-    return doc ? doc.getDraft() : conflict?.fields || {};
+    return doc?.getDraft() ?? conflict?.fields ?? {};
   };
 
   // the local backup of a document already left (the open one's backup is
@@ -228,6 +231,8 @@ const DocEditor = () => {
     if (!conflict) return;
     const doc = openConflictDoc();
     const mine = doc ? doc.getDraft() : conflict.fields;
+    // never what was refused before instead: the editor holds newer text
+    if (!mine) return;
     const fields = { name: mine.name, content: mine.content };
     const res = await draftSaver.overwrite(conflict.nodeId, fields);
     if (res.status === 'saved') {

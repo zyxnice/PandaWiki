@@ -9,6 +9,7 @@ import Edit from '@/pages/document/editor/edit';
 import store from '@/store';
 import { setKbId, setUser } from '@/store/slices/config';
 import { theme } from '@/themes';
+import { getBrowserDraftBackup } from '@/utils/draftBackup';
 import { ThemeProvider } from '@ctzhian/ui';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
@@ -101,7 +102,10 @@ const open = async <T,>(id: string, run: () => Promise<T>) => {
     </Provider>,
   );
   try {
-    await until('the editor', () => document.querySelector('.ProseMirror'));
+    // or the question whether to restore what was not saved
+    await until('the editor', () =>
+      document.querySelector('.ProseMirror, [role=dialog]'),
+    );
     await sleep(500);
     requests.length = 0;
     return await run();
@@ -348,14 +352,8 @@ const publish = async () => {
   await until('closed', () => !dialog());
 };
 
-/**
- * Everything is saved here, then somebody else writes and nothing more is
- * typed: saving and publishing have to show their text first.
- */
-const theirs = (id: string) => () => {
-  list(id);
-  const old = docs[id].content;
-  // the messages shown since the last look
+/** the messages shown from now on; splice them for those since the last look */
+const listen = () => {
   const messages: string[] = [];
   const watch = new MutationObserver(changes => {
     for (const { addedNodes } of changes)
@@ -368,6 +366,17 @@ const theirs = (id: string) => () => {
             .forEach(e => messages.push(e.textContent!));
   });
   watch.observe(document.body, { subtree: true, childList: true });
+  return { messages, stop: () => watch.disconnect() };
+};
+
+/**
+ * Everything is saved here, then somebody else writes and nothing more is
+ * typed: saving and publishing have to show their text first.
+ */
+const theirs = (id: string) => () => {
+  list(id);
+  const old = docs[id].content;
+  const { messages, stop } = listen();
   const told = async () => {
     await Promise.race([
       until('a message', () => messages.some(Boolean)),
@@ -463,7 +472,7 @@ const theirs = (id: string) => () => {
       ];
       return out;
     } finally {
-      watch.disconnect();
+      stop();
       docs[id].content = old;
     }
   });
@@ -883,6 +892,164 @@ const cases: Record<string, () => Promise<unknown>> = {
     } finally {
       docs.html.content = old;
       style.remove();
+    }
+  },
+  // the editor cannot turn its body into text any more, as when a node of an
+  // extension fails to render: every way to save, keep or leave it
+  unreadable: async () => {
+    const { messages, stop } = listen();
+    const out: Record<string, unknown> = {};
+    /** what the user is told by it, and what is sent */
+    const said = async (name: string, run: () => unknown) => {
+      messages.length = 0;
+      requests.length = 0;
+      await run();
+      await sleep(1500);
+      out[name] = [messages.filter(Boolean), contents(), releases()];
+    };
+    const editor = () => rich().editor as unknown as Record<string, unknown>;
+    const fail = () => {
+      throw new RangeError('TECHNICAL_DETAIL');
+    };
+    const breakIt = () => (editor().getHTML = fail);
+    const status = () => /未保存：.*/.exec(document.body.innerText)?.[0];
+    const closing = () =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    const save = () => chrome(key('s', MOD));
+    const hide = () => (setHidden(true), setHidden(false));
+    const answer = (text: string) =>
+      press(text, () => byText('[role=dialog] button', text));
+    const restore = async (text: string) => {
+      await answer('恢复');
+      await until(text, () => body()?.includes(text));
+      await sleep(500);
+    };
+    const downloads: string[] = [];
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push(this.download);
+    };
+    // the backup is found again by the knowledge base as well
+    add('broken', '<p>rich</p>', 'html');
+    Object.assign(docs.broken, { kb_id: 'kb1' });
+    try {
+      // nothing was edited: nothing to ask about, but not "saved" either
+      await open('broken', async () => {
+        breakIt();
+        await said('untouched', save);
+        out.untouchedAsks = closing();
+      });
+      await open('broken', async () => {
+        list('broken', 'other');
+        breakIt();
+        await toEnd();
+        await said('typed', () => type('lost'));
+        await said('typedOn', () => type('more'));
+        out.status = status();
+        await said('hidden', hide);
+        await said('key', save);
+        await said('button', () => menu('保存', '保存'));
+        await said('publish', () => menu('保存', '保存并发布'));
+        out.publishing = !!dialog();
+        await said('export', async () => {
+          await press('导出', () => byText('button', '导出'));
+          await press('导出 HTML', () =>
+            byText('.MuiStack-root, .cascader-item, li, div', '导出 HTML'),
+          );
+        });
+        out.downloads = downloads.length;
+        out.asks = closing();
+        await said('switch', () => win.switchTo('other'));
+        out.blocked = dialog()?.textContent;
+        await answer('留下');
+        out.stayed = body()?.trim();
+        // the browser's back button: the page goes without a question
+        messages.length = 0;
+        requests.length = 0;
+      });
+      await sleep(500);
+      out.left = [messages.filter(Boolean), contents()];
+      await open('broken', async () => {
+        out.found = dialog()?.textContent?.includes('不能在这里对比');
+        await restore('lostmore');
+        // it still cannot be read, and not even be kept
+        breakIt();
+        editor().getJSON = fail;
+        await toEnd();
+        await said('notKept', () => type('x'));
+        out.notKeptStatus = status();
+        win.switchTo('other');
+        await until('the dialog', dialog);
+        out.notKeptBlocked =
+          dialog()?.textContent?.includes('离开后修改将无法找回');
+        await answer('留下');
+      });
+      // the last backup is still there
+      await open('broken', async () => {
+        await restore('lostmore');
+        await said('repaired', save);
+        out.repairedStatus = status() ?? '';
+        // broken and undone at once: nothing is unsaved
+        breakIt();
+        await toEnd();
+        await type('y');
+        await sleep(1500);
+        const broken = !!status();
+        delete editor().getHTML;
+        await chrome(key('Backspace'));
+        await sleep(1500);
+        out.undone = [broken, status() ?? '', closing()];
+        // given up: it leaves
+        breakIt();
+        await type('z');
+        win.switchTo('other');
+        await answer('放弃修改并离开');
+        await answer('确认放弃（修改将丢失）');
+        out.gaveUp = await until('the other', () =>
+          body()?.startsWith('# other'),
+        );
+      });
+      await open('broken', async () => {
+        out.nothingKept = !dialog();
+        // refused, then it cannot be read: the older text is not sent instead
+        server.answer = r =>
+          r.method === 'PUT'
+            ? {
+                success: false,
+                code: 40009,
+                data: { current_version: 'theirs', updated_at: '' },
+              }
+            : undefined;
+        await toEnd();
+        await type('one');
+        await save();
+        await until('the conflict', dialog);
+        breakIt();
+        await said('overwrite', () => answer('用我的内容覆盖'));
+      });
+      // kept by an editor that knew more nodes: not opened as an empty text
+      docs.gone = { ...docs.broken, id: 'gone' };
+      const where = { userId: 'u1', kbId: 'kb1', nodeId: 'gone' };
+      const doc = '{"type":"doc","content":[{"type":"gone"}]}';
+      const backup = getBrowserDraftBackup();
+      await backup.write({
+        ...where,
+        name: 'name',
+        content: '',
+        doc,
+        contentType: 'html',
+        baseVersion: '',
+      });
+      out.unknown = await open('gone', async () => {
+        await answer('恢复');
+        await until('the text', () => document.body.innerText.includes(doc));
+        return [!!rich(), contents()];
+      });
+      out.unknownKept = (await backup.read(where))?.doc === doc;
+      return out;
+    } finally {
+      HTMLAnchorElement.prototype.click = click;
+      stop();
     }
   },
   ...Object.fromEntries(['md', 'html'].map(id => [`theirs-${id}`, theirs(id)])),

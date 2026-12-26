@@ -481,6 +481,191 @@ const theirs = (id: string) => () => {
   });
 };
 
+// for documents whose saves are refused -------------------------------------
+
+const doc = (id: string, content = '<p>rich</p>') => {
+  add(id, content, 'html');
+  Object.assign(docs[id], { kb_id: 'kb1' });
+};
+const editor = () => rich().editor as any;
+const closing = () =>
+  !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+const save = () => chrome(key('s', MOD));
+const answer = (text: string) =>
+  press(text, () => byText('[role=dialog] button', text));
+const buttons = () =>
+  [...document.querySelectorAll('[role=dialog] button')]
+    .filter(it => !(it as HTMLButtonElement).disabled)
+    .map(it => it.textContent);
+const said = () =>
+  /。((?:你离开前|这里|你)的.*?。)/.exec(dialog()?.textContent ?? '')?.[1];
+/** a text with a Q (or any, while it is broken) cannot be read; undoes it */
+const unreadableWithQ = async (broken = () => false) => {
+  let proto: any;
+  await open('html', async () => {
+    proto = editor();
+    while (!Object.hasOwn(proto, 'getHTML'))
+      proto = Object.getPrototypeOf(proto);
+  });
+  const { getHTML } = proto;
+  proto.getHTML = function () {
+    if (broken() || this.state.doc.textContent.includes('Q'))
+      throw new RangeError('TECHNICAL_DETAIL');
+    return getHTML.call(this);
+  };
+  return () => {
+    proto.getHTML = getHTML;
+  };
+};
+
+/**
+ * One cell of the table in tests/editor-typing.test.mjs. The server checks
+ * versions here. "mine" is typed, somebody else writes "theirs", and the save
+ * is refused. Then the editor that was refused is still there (open), was
+ * left (left), or was left and the document opened once more (again). Where
+ * the text can be read "+" is typed after it was refused, else a Q.
+ */
+const conflictCell =
+  (
+    where: 'open' | 'left' | 'again',
+    readable: boolean,
+    kept: boolean,
+    later = '',
+  ) =>
+  async () => {
+    const id = `cell-${where}-${readable}-${kept}${later}`;
+    doc(id);
+    const backup = getBrowserDraftBackup();
+    const { write } = backup;
+    const { messages, stop } = listen();
+    const readAgain = await unreadableWithQ();
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (it: string) => void copied.push(it) },
+    });
+    let version = 1;
+    /** what was on the server, each on top of the one before */
+    const stored = [docs[id].content];
+    const put = (content: string) => {
+      docs[id].content = content;
+      stored.push(content);
+      version++;
+    };
+    const versioned: typeof server.answer = r => {
+      if (r.url !== '/api/v1/node/detail') return undefined;
+      if ((r.params?.id ?? r.body?.id) !== id) return undefined;
+      const now = { version: `v${version}` };
+      if (r.method === 'GET')
+        return { success: true, data: { ...docs[id], ...now } };
+      const { name, content, base_version } = r.body as Record<string, string>;
+      if (base_version !== now.version)
+        return {
+          success: false,
+          code: 40009,
+          data: { current_version: now.version, updated_at: '' },
+        };
+      if (name !== undefined) docs[id].name = name;
+      if (content !== undefined) put(content);
+      return {
+        success: true,
+        data: { version: `v${version}`, changed: true },
+      };
+    };
+    const shows = (text: string) =>
+      until(text, () => body()?.trim() === text).then(() => sleep(500));
+    const out: Record<string, unknown> = {};
+    /** looks at both, copies, and overwrites: all three are the same text */
+    const overwrite = async () => {
+      const about = said();
+      await answer('查看最新内容');
+      await until('the latest', () => buttons().includes('复制我的内容'));
+      await answer('复制我的内容');
+      await answer('用我的内容覆盖');
+      await until('closed', () => !dialog());
+      await sleep(500);
+      return [about, copied.splice(0).join(), stored.at(-1)];
+    };
+    server.answer = versioned;
+    try {
+      await open(id, async () => {
+        server.answer = versioned;
+        if (!kept) backup.write = async () => ({ ok: false, reason: 'quota' });
+        await toEnd();
+        await type('mine');
+        put('<p>theirs</p>');
+        if (where === 'open' || !readable) {
+          await save();
+          await until('the conflict', dialog);
+          editor().commands.insertContentAt(9, readable ? '+' : 'Q');
+          await sleep(300);
+        }
+        if (where === 'open') {
+          if (!readable) {
+            await answer('查看最新内容');
+            await until('the latest', () =>
+              dialog()!.textContent!.includes('theirs'),
+            );
+            out.held = [said(), buttons(), closing()];
+            await answer('先留下继续编辑');
+            await until('closed', () => !dialog());
+            await toEnd();
+            await chrome(key('Backspace'));
+            await save();
+            await until('the conflict', dialog);
+          }
+          out.overwritten = await overwrite();
+        } else {
+          win.goTo('other');
+          await until('the other', () => body()?.startsWith('# other'));
+          await sleep(500);
+          if (!readable) out.told = messages.filter(it => /离开/.test(it));
+          // kept, and nothing else to decide
+          const ended = !readable && kept;
+          if (ended) out.ended = [!dialog(), closing()];
+          if (where === 'again' || ended) {
+            win.goTo(id);
+            if (kept) {
+              await answer('恢复');
+              await until('restored', () => body()?.includes('mine'));
+              await sleep(500);
+              out.restored = [body()?.trim(), !dialog()];
+              if (!readable) {
+                await toEnd();
+                await chrome(key('Backspace'));
+              }
+              await save();
+              await until('the conflict', dialog);
+            } else await shows('theirs');
+          }
+          if (later) {
+            editor().commands.insertContentAt(7, later);
+            await sleep(300);
+          }
+          out.overwritten = await overwrite();
+          if (where === 'again' && !kept) out.shown = body()?.trim();
+          if (later === 'new') {
+            // the editor opened again has another text, on the version it was
+            // opened with
+            await save();
+            await until('its conflict', dialog);
+            out.ofItsOwn = await overwrite();
+          }
+        }
+        out.left = [
+          stored.slice(2),
+          closing(),
+          !!(await backup.read({ userId: 'u1', kbId: 'kb1', nodeId: id })),
+        ];
+      });
+      return out;
+    } finally {
+      stop();
+      readAgain();
+      backup.write = write;
+    }
+  };
+
 const cases: Record<string, () => Promise<unknown>> = {
   typing: () =>
     open('long', async () => {
@@ -1061,23 +1246,9 @@ const cases: Record<string, () => Promise<unknown>> = {
     const out: Record<string, unknown> = {};
     const backup = getBrowserDraftBackup();
     const { write } = backup;
-    const doc = (id: string, content = '<p>rich</p>') => {
-      add(id, content, 'html');
-      Object.assign(docs[id], { kb_id: 'kb1' });
-    };
     const keptOf = async (id: string) =>
       (await backup.read({ userId: 'u1', kbId: 'kb1', nodeId: id }))?.doc;
-    const editor = () => rich().editor as any;
     const status = () => /未保存：.*/.exec(document.body.innerText)?.[0] ?? '';
-    const closing = () =>
-      !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-    const save = () => chrome(key('s', MOD));
-    const answer = (text: string) =>
-      press(text, () => byText('[role=dialog] button', text));
-    const buttons = () =>
-      [...document.querySelectorAll('[role=dialog] button')]
-        .filter(it => !(it as HTMLButtonElement).disabled)
-        .map(it => it.textContent);
     const refuse = (which: (body: Record<string, unknown>) => unknown) => {
       server.answer = r =>
         r.method === 'PUT' && r.body && which(r.body)
@@ -1099,18 +1270,7 @@ const cases: Record<string, () => Promise<unknown>> = {
       return () => answered();
     };
     let broken = false;
-    let proto: any;
-    await open('html', async () => {
-      proto = editor();
-      while (!Object.hasOwn(proto, 'getHTML'))
-        proto = Object.getPrototypeOf(proto);
-    });
-    const { getHTML } = proto;
-    proto.getHTML = function () {
-      if (broken || this.state.doc.textContent.includes('Q'))
-        throw new RangeError('TECHNICAL_DETAIL');
-      return getHTML.call(this);
-    };
+    const readAgain = await unreadableWithQ(() => broken);
     /** the title is refused while the text cannot be read */
     const titleRefused = async () => {
       refuse(body => body.name !== undefined && body.content === undefined);
@@ -1404,11 +1564,24 @@ const cases: Record<string, () => Promise<unknown>> = {
       });
       return out;
     } finally {
-      proto.getHTML = getHTML;
+      readAgain();
       backup.write = write;
     }
   },
   ...Object.fromEntries(['md', 'html'].map(id => [`theirs-${id}`, theirs(id)])),
+  ...Object.fromEntries(
+    (['open', 'left', 'again'] as const).flatMap(where =>
+      [true, false].flatMap(readable =>
+        [true, false].map(kept => [
+          `cell ${where} ${readable} ${kept}`,
+          conflictCell(where, readable, kept),
+        ]),
+      ),
+    ),
+  ),
+  // what the editor opened again has meanwhile
+  'cell again true false, typed': conflictCell('again', true, false, 'new'),
+  'cell again true false, unreadable': conflictCell('again', true, false, 'Q'),
 };
 
 win.editorTyping = (async () => {

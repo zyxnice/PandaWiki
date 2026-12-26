@@ -111,8 +111,6 @@ export const createDraftBackup = ({
   now?: () => number;
   maxAge?: number;
 }) => {
-  // the editors of this page (see removeOwn)
-  const own = new Set<string>();
   const queues = new Map<string, Promise<unknown>>();
   const enqueue = <T>(key: string, task: () => Promise<T>): Promise<T> => {
     const prev = queues.get(key) ?? Promise.resolve();
@@ -135,7 +133,6 @@ export const createDraftBackup = ({
     write(input: BackupInput, writers?: string[]): Promise<BackupWriteResult> {
       const key = backupKey(input);
       const updatedAt = now();
-      writers?.forEach(it => own.add(it));
       return enqueue(key, async () => {
         try {
           const record = { ...input, key, updatedAt };
@@ -181,11 +178,6 @@ export const createDraftBackup = ({
       return enqueue(key, () =>
         store.deleteIf(key, r => !!r.writer && writers.includes(r.writer)),
       ).then(() => undefined);
-    },
-
-    /** removes the backup if an editor of this page wrote it, open or not */
-    removeOwn(k: DraftBackupKey): Promise<void> {
-      return this.remove(k, [...own]);
     },
 
     /** the user's backups that are not expired, newest first */

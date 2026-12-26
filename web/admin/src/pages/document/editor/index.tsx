@@ -44,6 +44,8 @@ import LeaveBlockedDialog from './component/LeaveBlockedDialog';
 /** The document open in the editor, registered by the editor (edit/Wrap). */
 export interface CurrentDocHandle extends LeaveDoc {
   id: string;
+  /** a refused save of this edit is about what is in this editor now */
+  editId: string;
   /**
    * title and body as they are in the editor now; null when the body cannot
    * be read (the user is told)
@@ -73,8 +75,15 @@ export interface WrapContext {
   currentDocRef: React.MutableRefObject<CurrentDocHandle | null>;
   /** local backups of unsaved changes (this browser) */
   draftBackup: DraftBackupApi;
-  /** a document was left with unsaved changes; kept: they are in the backup */
-  onDraftLeft: (nodeId: string, kept: Promise<boolean>) => void;
+  /** an edit was left with unsaved changes; kept: they are in the backup */
+  onDraftLeft: (editId: string, kept: Promise<boolean>) => void;
+  /**
+   * the user restored the backup of this edit: a refused save of it goes on
+   * in the new editor and is not asked about any more
+   */
+  onDraftRestored: (editId: string) => void;
+  /** the edit page now shown: loads its document again */
+  pageRef: React.MutableRefObject<{ id: string; reload: () => void } | null>;
   /**
    * Every way out of the open document goes through here: go runs only
    * once its unsaved changes are saved, or the user gave them up.
@@ -105,21 +114,37 @@ const DocEditor = () => {
 
   const [docWidth, setDocWidth] = useState<string>('full');
   const currentDocRef = useRef<CurrentDocHandle | null>(null);
-  // a save refused because someone else changed the draft meanwhile
-  const [conflict, setConflict] = useState<PendingConflict | null>(null);
+  const pageRef = useRef<{ id: string; reload: () => void } | null>(null);
+  // saves refused because someone else changed the draft meanwhile, one of an
+  // edit at most, to ask the user about: the last one first, then the others
+  const [conflicts, setConflicts] = useState<PendingConflict[]>([]);
+  const conflict = conflicts[conflicts.length - 1] ?? null;
+  const askAbout = useCallback(
+    (pending: PendingConflict) =>
+      setConflicts(now => [
+        ...now.filter(it => it.editId !== pending.editId),
+        { ...pending },
+      ]),
+    [],
+  );
+  const stopAsking = useCallback(
+    (editId: string) =>
+      setConflicts(now => now.filter(it => it.editId !== editId)),
+    [],
+  );
   const draftSaver = useMemo(
     () =>
       createDraftSaver({
         put: saveNodeDraft,
         getLatest: getStoredNodeDraft,
-        onConflict: pending => setConflict({ ...pending }),
+        onConflict: askAbout,
         // left with the dialog still open
-        onConflictGone: nodeId => {
-          setConflict(now => (now?.nodeId === nodeId ? null : now));
-          setConflictLeave(now => (now?.nodeId === nodeId ? null : now));
+        onConflictGone: editId => {
+          stopAsking(editId);
+          setConflictLeave(now => (now?.editId === editId ? null : now));
         },
       }),
-    [],
+    [askAbout, stopAsking],
   );
   const draftBackup = useMemo(() => getBrowserDraftBackup(), []);
 
@@ -132,23 +157,29 @@ const DocEditor = () => {
     backupFailure: DraftSessionState['backupFailure'];
   } | null>(null);
   const [conflictLeave, setConflictLeave] = useState<{
-    nodeId: string;
+    editId: string;
     choice: LeaveChoice;
   } | null>(null);
   // the leave the conflict shown is in the way of
   const blockedLeave =
-    conflictLeave && conflictLeave.nodeId === conflict?.nodeId
+    conflictLeave && conflictLeave.editId === conflict?.editId
       ? conflictLeave.choice
       : null;
-  // documents already left: whether their last changes are in the local
-  // backup (not known while it is being written)
+  // edits already left: whether their last changes are in the local backup
+  // (not known while it is being written)
   const [leftKept, setLeftKept] = useState<Record<string, boolean | undefined>>(
     {},
   );
-  const onDraftLeft = useCallback((nodeId: string, kept: Promise<boolean>) => {
-    setLeftKept(now => ({ ...now, [nodeId]: undefined }));
-    void kept.then(it => setLeftKept(now => ({ ...now, [nodeId]: it })));
+  const onDraftLeft = useCallback((editId: string, kept: Promise<boolean>) => {
+    setLeftKept(now => ({ ...now, [editId]: undefined }));
+    void kept.then(it => setLeftKept(now => ({ ...now, [editId]: it })));
   }, []);
+  const onDraftRestored = (editId: string) => {
+    // not when a later text of that edit could not be written over it
+    if (!leftKept[editId]) return;
+    draftSaver.discard(editId);
+    stopAsking(editId);
+  };
   const leaveGuard = useMemo(
     () =>
       createLeaveGuard({
@@ -156,9 +187,9 @@ const DocEditor = () => {
         onBlocked: (block, choice) => {
           const doc = currentDocRef.current;
           if (block.kind === 'conflict') {
-            const pending = doc && draftSaver.conflictOf(doc.id);
-            if (pending) setConflict({ ...pending });
-            setConflictLeave(doc && { nodeId: doc.id, choice });
+            const pending = doc && draftSaver.conflictOf(doc.editId);
+            if (pending) askAbout(pending);
+            setConflictLeave(doc && { editId: doc.editId, choice });
             setLeaveBlock(null);
             return;
           }
@@ -171,7 +202,7 @@ const DocEditor = () => {
           });
         },
       }),
-    [draftSaver],
+    [draftSaver, askAbout],
   );
   const requestLeave = useCallback(
     (go: () => void) => {
@@ -237,27 +268,36 @@ const DocEditor = () => {
     }
   };
 
-  // the conflicting document may be the one open now, or one the user
-  // already left (its save ran on switching documents)
+  // the editor the refused save came from, or null when it was left. The same
+  // document opened again is another edit, with another text
   const openConflictDoc = () =>
-    conflict && currentDocRef.current?.id === conflict.nodeId
+    conflict && currentDocRef.current?.editId === conflict.editId
       ? currentDocRef.current
       : null;
 
-  // never what was refused before when the open document cannot be read: the
-  // editor holds newer text
+  // the user's side of the conflict: what is in its editor now (typed on
+  // since, or not readable), or once it was left what was refused
   const conflictMine = () =>
     openConflictDoc()?.peek() ?? conflict?.fields ?? {};
 
-  // the local backup of a document already left (the open one's backup is
-  // handled by its editor). Not one that another tab wrote, nor one of a body
-  // that could not be read: it is newer than what was refused, and was never
-  // shown
+  // a conflict of an edit already left is settled: the same document, opened
+  // again meanwhile, shows the draft as it is now. With changes of its own it
+  // stays as it is; saving them is refused, as they are based on another one
+  const reloadOpened = (nodeId: string) => {
+    if (pageRef.current?.id !== nodeId) return;
+    if (!currentDocRef.current?.isDirty()) pageRef.current.reload();
+  };
+
+  // the local backup of an edit already left (the open one's backup is
+  // handled by its editor). Only the one it wrote itself, and not one of a
+  // body that could not be read: it is newer than what was refused, and was
+  // never shown
   const removeLeftBackup = async (pending: PendingConflict) => {
     const key = { userId, kbId: pending.kbId, nodeId: pending.nodeId };
     try {
       const kept = await draftBackup.read(key);
-      if (kept?.doc === undefined) await draftBackup.removeOwn(key);
+      if (kept?.doc === undefined)
+        await draftBackup.remove(key, [pending.editId]);
     } catch {
       // kept: offered again when the document is opened
     }
@@ -269,11 +309,14 @@ const DocEditor = () => {
     const mine = doc ? doc.getDraft() : conflict.fields;
     if (!mine) return; // cannot be read, the user was told
     const fields = { name: mine.name, content: mine.content };
-    const res = await draftSaver.overwrite(conflict.nodeId, fields);
+    const res = await draftSaver.overwrite(conflict.editId, fields);
     if (res.status === 'saved') {
       if (doc) doc.markSaved(fields);
-      else removeLeftBackup(conflict);
-      setConflict(null);
+      else {
+        await removeLeftBackup(conflict);
+        reloadOpened(conflict.nodeId);
+      }
+      stopAsking(conflict.editId);
       message.success('已用你的内容保存，被覆盖的内容可在“草稿记录”中找回');
       // the user was leaving: go on now that it is saved
       const leaving = blockedLeave;
@@ -289,20 +332,24 @@ const DocEditor = () => {
     const leaving = blockedLeave;
     setConflictLeave(null);
     if (leaving && doc) {
-      setConflict(null);
+      stopAsking(conflict.editId);
       await leaving.discardAndLeave(keepBackup);
       return;
     }
-    draftSaver.discard(conflict.nodeId);
-    setConflict(null);
-    if (doc) doc.reload(keepBackup);
-    else removeLeftBackup(conflict);
+    draftSaver.discard(conflict.editId);
+    stopAsking(conflict.editId);
+    if (doc) {
+      doc.reload(keepBackup);
+      return;
+    }
+    await removeLeftBackup(conflict);
+    reloadOpened(conflict.nodeId);
   };
 
   // stays on the document with the conflict still waiting; the next save
   // (or leaving again) shows the dialog again
   const stayWithConflict = () => {
-    setConflict(null);
+    if (conflict) stopAsking(conflict.editId);
     setConflictLeave(null);
   };
 
@@ -409,6 +456,8 @@ const DocEditor = () => {
             currentDocRef,
             draftBackup,
             onDraftLeft,
+            onDraftRestored,
+            pageRef,
             requestLeave,
             docWidth,
             catalogData,
@@ -419,17 +468,22 @@ const DocEditor = () => {
         />
       </Box>
       <DraftConflictDialog
+        key={conflict?.editId} // starts again for the conflict of another edit
         pending={conflict}
         isOpenDoc={!!openConflictDoc()}
         getMine={conflictMine}
         onSeen={latest => {
           if (!conflict) return;
-          draftSaver.seen(conflict.nodeId, latest);
-          setConflict({ ...conflict, conflict: latest });
+          draftSaver.seen(conflict.editId, latest);
+          setConflicts(now =>
+            now.map(it =>
+              it.editId === conflict.editId ? { ...it, conflict: latest } : it,
+            ),
+          );
         }}
         onOverwrite={overwriteConflict}
         onDiscard={discardConflict}
-        kept={conflict ? leftKept[conflict.nodeId] : undefined}
+        kept={conflict ? leftKept[conflict.editId] : undefined}
         leaving={!!blockedLeave}
         onBackup={async () => (await openConflictDoc()?.flushBackup()) ?? false}
         onStay={openConflictDoc() ? stayWithConflict : undefined}

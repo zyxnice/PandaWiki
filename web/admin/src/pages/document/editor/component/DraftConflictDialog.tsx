@@ -31,14 +31,14 @@ type Mine = { name?: string; content?: string | null; contentType?: string };
 
 interface DraftConflictDialogProps {
   pending: PendingConflict | null;
-  /** the conflicting document is the one open in the editor */
+  /** the editor the refused save came from is still open */
   isOpenDoc: boolean;
   /**
-   * for a document already left: whether the user's version is in the local
+   * for an editor already left: whether the user's version is in the local
    * backup; undefined while it is being written
    */
   kept?: boolean;
-  /** the user's version: the editor's content, or the pending save */
+  /** the user's version: the content of that editor, or the refused save */
   getMine: () => Mine;
   /** the user looked at this latest draft (an overwrite is based on it) */
   onSeen: (latest: DraftConflict) => void;

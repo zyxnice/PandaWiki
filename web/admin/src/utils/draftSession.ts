@@ -60,6 +60,8 @@ export type DraftSessionTimers = {
 };
 
 export type DraftSessionOptions = {
+  /** the edit this is about (newEditId); also the writer of its backup */
+  editId: string;
   userId: string;
   kbId: string;
   nodeId: string;
@@ -77,10 +79,7 @@ export type DraftSessionOptions = {
   isDirty: () => boolean;
   /** left for good while the body could not be read; kept: in the backup */
   onLeftUnreadable?: (kept: boolean) => void;
-  /**
-   * Left with unsaved changes: whether what a refused save of them shows in
-   * the conflict dialog is in the backup.
-   */
+  /** left with unsaved changes; kept: they are in the backup */
   onLeft?: (kept: Promise<boolean>) => void;
   /** the draft was saved with these values (the editor's new baseline) */
   onSaved: (draft: Required<DraftFields>) => void;
@@ -91,10 +90,6 @@ export type DraftSessionOptions = {
   backupDelay?: number;
   retryDelays?: number[];
 };
-
-/** One id per editor (tab and load); crypto.randomUUID needs HTTPS. */
-const newWriterId = () =>
-  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 const defaultTimers: DraftSessionTimers = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -110,17 +105,18 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     backupDelay = BACKUP_DELAY,
     retryDelays = RETRY_DELAYS,
   } = opts;
+  const { editId } = opts;
   const target = {
+    editId,
     nodeId: opts.nodeId,
     kbId: opts.kbId,
     contentType: opts.contentType,
   };
   const key = { userId: opts.userId, kbId: opts.kbId, nodeId: opts.nodeId };
-  const writer = newWriterId();
   // backups this editor may remove: its own, and the one it was restored from
   const writers = opts.restoredWriter
-    ? [writer, opts.restoredWriter]
-    : [writer];
+    ? [editId, opts.restoredWriter]
+    : [editId];
 
   let state: DraftSessionState = {
     saving: false,
@@ -136,10 +132,6 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     state = { ...state, ...patch };
     if (!closed) opts.onState?.(state);
   };
-
-  // refused before this editor was opened: its text may be nowhere else, and
-  // is not in this editor
-  const inherited = saver.conflictOf(opts.nodeId);
 
   let closed = false; // the editor is gone: no more state updates
   let stopped = false; // given up or left: no more timers
@@ -166,8 +158,8 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
         ...key,
         ...draft,
         contentType: opts.contentType,
-        baseVersion: saver.getVersion(opts.nodeId) || '',
-        writer,
+        baseVersion: saver.getVersion(editId) || '',
+        writer: editId,
       },
       writers,
     );
@@ -287,7 +279,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
 
   /** saves title and body if anything is unsaved */
   const save = async (): Promise<DraftSaveResult> => {
-    if (!opts.isDirty() && !saver.conflictOf(opts.nodeId)) {
+    if (!opts.isDirty() && !saver.conflictOf(editId)) {
       // nothing left to save (e.g. the changes were undone)
       cancelRetry();
       interrupted = false;
@@ -340,6 +332,11 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
       cancelRetry();
       return leftBackup ?? flushBackup();
     }) ?? (() => undefined);
+  /** left, and nothing more to do for this edit */
+  const end = () => {
+    unregister();
+    saver.forget(editId);
+  };
 
   return {
     getState: () => state,
@@ -369,7 +366,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
       stopped = true;
       cancelBackupTimer();
       cancelRetry();
-      saver.discard(opts.nodeId);
+      saver.discard(editId);
       set({ failure: null, conflict: false, retryAt: null });
       if (!keepBackup) await removeBackup();
     },
@@ -385,23 +382,19 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
       closed = true;
       cancelBackupTimer();
       cancelRetry();
-      const conflict = saver.conflictOf(opts.nodeId);
-      const isInherited = !!conflict && conflict === inherited;
       if (wasStopped || !opts.isDirty()) {
-        unregister();
-        // the changes a refused save was about were undone here
-        return saver.left(opts.nodeId, Promise.resolve(!isInherited));
+        // the changes a refused save was about were undone
+        return saver.left(editId, Promise.resolve(true)).finally(end);
       }
       const draft = readDraft();
       const kept = backUp(draft);
       leftBackup = kept;
-      // the backup has the text of this editor, not the one refused before
-      if (draft || !isInherited) opts.onLeft?.(kept);
+      opts.onLeft?.(kept);
       if (!draft) {
         return Promise.all([
           kept.then(opts.onLeftUnreadable),
-          saver.left(opts.nodeId, isInherited ? Promise.resolve(false) : kept),
-        ]).finally(unregister);
+          saver.left(editId, kept),
+        ]).finally(end);
       }
       // queued at once, so a reload of this document waits for it
       const saved = saver.save(target, draft);
@@ -412,7 +405,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
             await removeBackup();
           }
         })
-        .finally(unregister);
+        .finally(end);
     },
 
     /** the editor went away after a successful leave: just stop */

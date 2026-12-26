@@ -3,9 +3,10 @@ import { NodeDraftDetail } from '@/request/nodeDraft';
 import { V1NodeDetailResp } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { DraftBackup } from '@/utils/draftBackup';
+import { newEditId } from '@/utils/draftSaver';
 import SourceFallback from '@/components/SourceFallback';
 import { Box } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useOutletContext, useParams } from 'react-router-dom';
 import { WrapContext } from '..';
 import DraftBackupDialog from '../component/DraftBackupDialog';
@@ -37,8 +38,14 @@ const Edit = () => {
   const { id = '' } = useParams();
   const { kb_id = '', user } = useAppSelector(state => state.config);
   const userId = user?.id || '';
-  const { setNodeDetail, draftSaver, draftBackup, onDraftLeft } =
-    useOutletContext<WrapContext>();
+  const {
+    setNodeDetail,
+    draftSaver,
+    draftBackup,
+    onDraftLeft,
+    onDraftRestored,
+    pageRef,
+  } = useOutletContext<WrapContext>();
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<V1NodeDetailResp | null>(null);
   // unsaved changes of this user kept in this browser, waiting for the
@@ -56,12 +63,24 @@ const Edit = () => {
     /** who wrote the restored backup: the editor may remove it once saved */
     writer?: string;
   } | null>(null);
-  // one editor per load: the editor takes its content when it is created,
-  // so a reload must create a new one (the loading state alone does not
-  // always unmount it: React may render both state changes at once)
-  const [loadKey, setLoadKey] = useState(0);
+  // one editor and one edit per load: the editor takes its content when it is
+  // created, so a reload must create a new one (the loading state alone does
+  // not always unmount it: React may render both state changes at once)
+  const [editId, setEditId] = useState('');
+  const loads = useRef(0);
+
+  /** opens the editor; its saves are checked against this version */
+  const openEditor = (shown: NodeDraftDetail, version?: string) => {
+    const next = newEditId();
+    draftSaver.setVersion(next, version);
+    setPendingBackup(null);
+    setDetail(shown);
+    setNodeDetail(shown);
+    setEditId(next);
+  };
 
   const getDetail = async () => {
+    const load = ++loads.current;
     setLoading(true);
     // a save of this document still running (e.g. from just before the
     // user switched away and back) must finish first, or the editor would
@@ -72,12 +91,11 @@ const Edit = () => {
       kb_id,
     })
       .then(async (res: NodeDraftDetail) => {
-        // saves are checked against the version loaded here
-        draftSaver.setVersion(id, res.version);
         setRestoredFrom(null);
         const backup = await draftBackup
           .read({ userId, kbId: kb_id, nodeId: id })
           .catch(() => null);
+        if (load !== loads.current) return; // loaded once more meanwhile
         if (backup) {
           if (
             backup.doc === undefined &&
@@ -94,10 +112,7 @@ const Edit = () => {
             return;
           }
         }
-        setPendingBackup(null);
-        setDetail(res);
-        setNodeDetail(res);
-        setLoadKey(key => key + 1);
+        openEditor(res, res.version);
         setTimeout(() => {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }, 0);
@@ -117,35 +132,39 @@ const Edit = () => {
   const restoreBackup = () => {
     if (!pendingBackup) return;
     const { backup, server } = pendingBackup;
-    // saved on the version the changes were made on: if the draft changed
-    // since, the save is refused and the conflict dialog compares them
-    draftSaver.setVersion(id, backup.baseVersion || server.version);
-    const restored = { ...server, name: backup.name, content: backup.content };
+    if (backup.writer) onDraftRestored(backup.writer);
     setRestoredFrom({
       name: server.name || '',
       content: server.content || '',
       doc: backup.doc,
       writer: backup.writer,
     });
-    setPendingBackup(null);
-    setDetail(restored);
-    setNodeDetail(restored);
-    setLoadKey(key => key + 1);
+    // saved on the version the changes were made on: if the draft changed
+    // since, the save is refused and the conflict dialog compares them
+    openEditor(
+      { ...server, name: backup.name, content: backup.content },
+      backup.baseVersion || server.version,
+    );
   };
 
   const discardBackup = () => {
     if (!pendingBackup) return;
-    const { server } = pendingBackup;
+    const { backup, server } = pendingBackup;
     // a refused save of it may still be asked about
-    onDraftLeft(id, Promise.resolve(false));
+    if (backup.writer) onDraftLeft(backup.writer, Promise.resolve(false));
     draftBackup
       .remove({ userId, kbId: kb_id, nodeId: id })
       .catch(() => undefined);
-    setPendingBackup(null);
-    setDetail(server);
-    setNodeDetail(server);
-    setLoadKey(key => key + 1);
+    openEditor(server, server.version);
   };
+
+  useEffect(() => {
+    const page = { id, reload: getDetail };
+    pageRef.current = page;
+    return () => {
+      if (pageRef.current === page) pageRef.current = null;
+    };
+  });
 
   return (
     <Box
@@ -186,7 +205,7 @@ const Edit = () => {
           // the editor could not open the document: its text instead of an
           // empty page. The editor never mounted, so nothing is saved.
           <SourceFallback
-            key={loadKey}
+            key={editId}
             source={restoredFrom?.doc ?? detail.content ?? ''}
             notice={openFailedNotice(id, !!restoredFrom)}
             laterNotice={
@@ -197,6 +216,7 @@ const Edit = () => {
           >
             <EditorWrap
               detail={detail}
+              editId={editId}
               onReload={getDetail}
               restoredFrom={restoredFrom}
             />

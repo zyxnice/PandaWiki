@@ -290,6 +290,109 @@ describe('document editor', { concurrency: 2 }, () => {
     });
   });
 
+  // A refused save belongs to the edit it came from. The dialog compares,
+  // copies and overwrites with one text: that of the editor as long as it is
+  // that edit, else what was refused. With the document opened again the text
+  // just loaded was taken for "mine", and overwriting lost what was refused.
+  // Each cell of the table: where the editor is that was refused, whether its
+  // text can be read, whether it could be kept in this browser.
+  describe(
+    'a conflict is about the edit that was refused',
+    { concurrency: 2 },
+    () => {
+      const here = '你的修改仍在编辑器中，没有丢失。';
+      const kept = '你离开前的修改已暂存，没有丢失。';
+      const lost = '这里的内容没能暂存在本机，关闭页面就没有了，请现在处理。';
+      const unread = '刚才离开的文档没有保存：正文里有编辑器无法转换的内容';
+      const toldKept = `${unread}。修改已暂存在本机，重新打开那篇文档时可以恢复`;
+      const toldLost = `${unread}，最后的修改也没能暂存在本机`;
+      const mine = '<p>richmine</p>';
+      const held = [
+        here,
+        ['放弃我的修改，使用最新内容', '先留下继续编辑'],
+        true,
+      ];
+      // the dialog says where the text is; it is the one copied and stored
+      const overwritten = (about, text = mine) => [about, text, text];
+      // at the end: stored after "theirs", asks when closing, a backup is left
+      const done = (...stored) => [stored, false, false];
+      const typedOn = '<p>richmine+</p>';
+      // what cannot be read is kept: nothing to decide until it is restored
+      const restoredLater = {
+        told: [toldKept],
+        ended: [true, false],
+        restored: ['richmineQ', true],
+        overwritten: overwritten(here),
+        left: done(mine),
+      };
+      const open = {
+        overwritten: overwritten(here, typedOn),
+        left: done(typedOn),
+      };
+      const openUnread = {
+        held,
+        overwritten: overwritten(here),
+        left: done(mine),
+      };
+      const table = {
+        'open true true': open,
+        'open true false': open,
+        'open false true': openUnread,
+        'open false false': openUnread,
+        'left true true': { overwritten: overwritten(kept), left: done(mine) },
+        'left true false': { overwritten: overwritten(lost), left: done(mine) },
+        'left false true': restoredLater,
+        'left false false': {
+          told: [toldLost],
+          overwritten: overwritten(lost),
+          left: done(mine),
+        },
+        'again true true': {
+          restored: ['richmine', true],
+          overwritten: overwritten(here),
+          left: done(mine),
+        },
+        // shown: the editor opened again has what was stored
+        'again true false': {
+          overwritten: overwritten(lost),
+          shown: 'richmine',
+          left: done(mine),
+        },
+        'again false true': restoredLater,
+        'again false false': {
+          told: [toldLost],
+          overwritten: overwritten(lost),
+          shown: 'richmine',
+          left: done(mine),
+        },
+        // changed there as well: that stays, and is refused by itself
+        'again true false, typed': {
+          overwritten: overwritten(lost),
+          shown: 'theirsnew',
+          ofItsOwn: overwritten(here, '<p>theirsnew</p>'),
+          left: done(mine, '<p>theirsnew</p>'),
+        },
+        'again true false, unreadable': {
+          overwritten: overwritten(lost),
+          shown: 'theirsQ',
+          left: [[mine], true, false], // the Q is still there
+        },
+      };
+      for (const [cell, expected] of Object.entries(table))
+        test(cell, { skip }, async () => {
+          const results = await run(`^cell ${cell}$`);
+          // each text is copied together with the title
+          for (const it of ['overwritten', 'ofItsOwn']) {
+            const seen = results[`cell ${cell}`][it];
+            if (!seen) continue;
+            assert.match(seen[1], /^name cell-/);
+            seen[1] = seen[1].split('\n\n')[1];
+          }
+          assert.deepEqual(results, { [`cell ${cell}`]: expected });
+        });
+    },
+  );
+
   for (const id of ['md', 'html'])
     test(
       `saving and publishing look for what somebody else wrote (${id})`,

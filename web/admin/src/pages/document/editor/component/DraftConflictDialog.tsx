@@ -33,6 +33,11 @@ interface DraftConflictDialogProps {
   pending: PendingConflict | null;
   /** the conflicting document is the one open in the editor */
   isOpenDoc: boolean;
+  /**
+   * for a document already left: whether the user's version is in the local
+   * backup; undefined while it is being written
+   */
+  kept?: boolean;
   /** the user's version: the editor's content, or the pending save */
   getMine: () => Mine;
   /** the user looked at this latest draft (an overwrite is based on it) */
@@ -54,6 +59,7 @@ interface DraftConflictDialogProps {
 const DraftConflictDialog = ({
   pending,
   isOpenDoc,
+  kept: leftKept,
   getMine,
   onSeen,
   onOverwrite,
@@ -187,7 +193,11 @@ const DraftConflictDialog = ({
           保存了这篇文档，内容和你打开时不一样了。
           {isOpenDoc
             ? '你的修改仍在编辑器中，没有丢失。'
-            : '你离开前的修改已暂存，没有丢失。'}
+            : leftKept
+              ? '你离开前的修改已暂存，没有丢失。'
+              : leftKept === undefined
+                ? '你离开前的修改还没有保存。'
+                : '这里的内容没能暂存在本机，关闭页面就没有了，请现在处理。'}
           <br />
           {unreadable ? (
             <Box component='span' sx={{ color: 'warning.main' }}>

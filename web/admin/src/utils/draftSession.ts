@@ -77,6 +77,11 @@ export type DraftSessionOptions = {
   isDirty: () => boolean;
   /** left for good while the body could not be read; kept: in the backup */
   onLeftUnreadable?: (kept: boolean) => void;
+  /**
+   * Left with unsaved changes: whether what a refused save of them shows in
+   * the conflict dialog is in the backup.
+   */
+  onLeft?: (kept: Promise<boolean>) => void;
   /** the draft was saved with these values (the editor's new baseline) */
   onSaved: (draft: Required<DraftFields>) => void;
   onState?: (state: DraftSessionState) => void;
@@ -131,6 +136,10 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     state = { ...state, ...patch };
     if (!closed) opts.onState?.(state);
   };
+
+  // refused before this editor was opened: its text may be nowhere else, and
+  // is not in this editor
+  const inherited = saver.conflictOf(opts.nodeId);
 
   let closed = false; // the editor is gone: no more state updates
   let stopped = false; // given up or left: no more timers
@@ -376,18 +385,22 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
       closed = true;
       cancelBackupTimer();
       cancelRetry();
+      const conflict = saver.conflictOf(opts.nodeId);
+      const isInherited = !!conflict && conflict === inherited;
       if (wasStopped || !opts.isDirty()) {
         unregister();
-        // the changes a refused save was about were undone
-        return saver.left(opts.nodeId, Promise.resolve(true));
+        // the changes a refused save was about were undone here
+        return saver.left(opts.nodeId, Promise.resolve(!isInherited));
       }
       const draft = readDraft();
       const kept = backUp(draft);
       leftBackup = kept;
+      // the backup has the text of this editor, not the one refused before
+      if (draft || !isInherited) opts.onLeft?.(kept);
       if (!draft) {
         return Promise.all([
           kept.then(opts.onLeftUnreadable),
-          saver.left(opts.nodeId, kept),
+          saver.left(opts.nodeId, isInherited ? Promise.resolve(false) : kept),
         ]).finally(unregister);
       }
       // queued at once, so a reload of this document waits for it

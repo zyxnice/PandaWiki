@@ -1060,6 +1060,7 @@ const cases: Record<string, () => Promise<unknown>> = {
   unreadableRefused: async () => {
     const out: Record<string, unknown> = {};
     const backup = getBrowserDraftBackup();
+    const { write } = backup;
     const doc = (id: string, content = '<p>rich</p>') => {
       add(id, content, 'html');
       Object.assign(docs[id], { kb_id: 'kb1' });
@@ -1290,9 +1291,121 @@ const cases: Record<string, () => Promise<unknown>> = {
           ];
         });
       }
+      // The only copy of "mine" is in the question: it stays while the
+      // document is opened again and left, whatever is done there
+      const says = () =>
+        /。((?:你离开前|这里)的.*?。)/.exec(dialog()?.textContent ?? '')?.[1];
+      const other = () =>
+        until('the other', () => body()?.startsWith('# other'));
+      const goBack = async () => {
+        win.goTo('other');
+        await other();
+        await sleep(500);
+      };
+      doc('q10');
+      await open('q10', async () => {
+        backup.write = async () => ({ ok: false, reason: 'quota' });
+        refuse(it => !it.force);
+        await toEnd();
+        await type('mine');
+        await goBack();
+        const only = [[says(), closing()]];
+        win.goTo('q10');
+        await until('the text', () => body()?.trim() === 'rich');
+        await sleep(500);
+        await goBack();
+        only.push([says(), closing()]);
+        backup.write = write;
+        win.goTo('q10');
+        await until('the text', () => body()?.trim() === 'rich');
+        await sleep(500);
+        editor().commands.insertContentAt(1, 'Q');
+        await goBack();
+        only.push([says(), closing()]);
+        await answer('用我的内容覆盖');
+        await until('closed', () => !dialog());
+        out.onlyCopy = [only, contents().at(-1), closing()];
+      });
+      // left with a refused save: its own backup goes with the decision, the
+      // one of another tab does not
+      out.backups = {};
+      for (const [id, theirs] of [
+        ['q11', false],
+        ['q12', true],
+      ] as const) {
+        doc(id);
+        await open(id, async () => {
+          const where = { userId: 'u1', kbId: 'kb1', nodeId: id };
+          if (theirs)
+            await backup.write({
+              ...where,
+              name: 'name',
+              content: 'of another tab',
+              contentType: 'html',
+              baseVersion: '',
+              writer: 'another tab',
+            });
+          refuse(it => !it.force);
+          await toEnd();
+          await type('mine');
+          await goBack();
+          const said = says();
+          await answer('用我的内容覆盖');
+          await until('closed', () => !dialog());
+          await sleep(300);
+          (out.backups as Record<string, unknown>)[id] = [
+            said,
+            (await backup.read(where))?.content ?? null,
+          ];
+        });
+      }
+      // its backup is given up on opening it again, the question stays
+      doc('q15');
+      await open('q15', async () => {
+        refuse(it => !it.force);
+        await toEnd();
+        await type('mine');
+        await goBack();
+        const kept = says();
+        win.goTo('q15');
+        await answer('丢弃');
+        await answer('确认丢弃（无法找回）');
+        await until('the text', () => body()?.trim() === 'rich');
+        await goBack();
+        out.backupGivenUp = [kept, says()];
+      });
+      // a conflict that ends late does not touch the question about leaving
+      // the next document
+      doc('q13');
+      doc('q14');
+      await open('q13', async () => {
+        await titleRefused();
+        await answer('先留下继续编辑');
+        await until('closed', () => !dialog());
+        let written = () => {};
+        const slow = new Promise<void>(done => (written = done));
+        backup.write = async (input, writers) => {
+          if (input.nodeId === 'q13') await slow;
+          return write(input, writers);
+        };
+        win.goTo('q14');
+        await until('the next one', () => body()?.trim() === 'rich');
+        await sleep(500);
+        refuse(() => true);
+        await toEnd();
+        await type('b');
+        win.switchTo('other');
+        await until('the question', () => buttons().includes('留下'));
+        const before = buttons();
+        written();
+        await until('it is kept', () => keptOf('q13'));
+        await sleep(500);
+        out.nextLeave = [before, buttons()];
+      });
       return out;
     } finally {
       proto.getHTML = getHTML;
+      backup.write = write;
     }
   },
   ...Object.fromEntries(['md', 'html'].map(id => [`theirs-${id}`, theirs(id)])),

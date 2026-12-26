@@ -470,9 +470,9 @@ export const createDraftSaver = ({
     /**
      * The document was left without another save, while a refused one may
      * still wait for a decision. Nobody would be asked about it any more, so
-     * it ends here: with nothing left to decide when the changes are kept
-     * elsewhere (restoring them is checked again), else by asking now. In
-     * the queue, so a reload of the document waits for it.
+     * it ends here: with nothing left to decide when the refused changes are
+     * kept elsewhere (restoring them is checked again) or were undone, else
+     * by asking now. In the queue, so a reload of the document waits for it.
      */
     left(nodeId: string, kept: Promise<boolean>): Promise<void> {
       const pending = conflicts.get(nodeId);

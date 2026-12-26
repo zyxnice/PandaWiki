@@ -37,7 +37,7 @@ const Edit = () => {
   const { id = '' } = useParams();
   const { kb_id = '', user } = useAppSelector(state => state.config);
   const userId = user?.id || '';
-  const { setNodeDetail, draftSaver, draftBackup } =
+  const { setNodeDetail, draftSaver, draftBackup, onDraftLeft } =
     useOutletContext<WrapContext>();
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<V1NodeDetailResp | null>(null);
@@ -136,6 +136,8 @@ const Edit = () => {
   const discardBackup = () => {
     if (!pendingBackup) return;
     const { server } = pendingBackup;
+    // a refused save of it may still be asked about
+    onDraftLeft(id, Promise.resolve(false));
     draftBackup
       .remove({ userId, kbId: kb_id, nodeId: id })
       .catch(() => undefined);

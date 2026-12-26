@@ -254,6 +254,8 @@ describe('document editor', { concurrency: 2 }, () => {
     const { unreadableRefused } = await run('^unreadableRefused$');
     const latest = '查看最新内容';
     const stay = '先留下继续编辑';
+    const kept = '你离开前的修改已暂存，没有丢失。';
+    const lost = '这里的内容没能暂存在本机，关闭页面就没有了，请现在处理。';
     assert.deepEqual(unreadableRefused, {
       asked: [[latest, stay], true],
       stayed: ['richmineQ', true],
@@ -278,6 +280,13 @@ describe('document editor', { concurrency: 2 }, () => {
         q8: [true, '<p>richnew</p>', false, false],
         q9: [true, '<p>richnew</p>', false, false],
       },
+      onlyCopy: [Array(3).fill([lost, true]), '<p>richmine</p>', false],
+      backups: {
+        q11: [kept, null],
+        q12: [lost, 'of another tab'],
+      },
+      backupGivenUp: [kept, lost],
+      nextLeave: Array(2).fill([latest, '留下', '用我的内容覆盖并离开']),
     });
   });
 

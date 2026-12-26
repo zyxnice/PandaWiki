@@ -73,6 +73,8 @@ export interface WrapContext {
   currentDocRef: React.MutableRefObject<CurrentDocHandle | null>;
   /** local backups of unsaved changes (this browser) */
   draftBackup: DraftBackupApi;
+  /** a document was left with unsaved changes; kept: they are in the backup */
+  onDraftLeft: (nodeId: string, kept: Promise<boolean>) => void;
   /**
    * Every way out of the open document goes through here: go runs only
    * once its unsaved changes are saved, or the user gave them up.
@@ -114,7 +116,7 @@ const DocEditor = () => {
         // left with the dialog still open
         onConflictGone: nodeId => {
           setConflict(now => (now?.nodeId === nodeId ? null : now));
-          setConflictLeave(null);
+          setConflictLeave(now => (now?.nodeId === nodeId ? null : now));
         },
       }),
     [],
@@ -129,7 +131,24 @@ const DocEditor = () => {
     backup: DraftSessionState['backup'];
     backupFailure: DraftSessionState['backupFailure'];
   } | null>(null);
-  const [conflictLeave, setConflictLeave] = useState<LeaveChoice | null>(null);
+  const [conflictLeave, setConflictLeave] = useState<{
+    nodeId: string;
+    choice: LeaveChoice;
+  } | null>(null);
+  // the leave the conflict shown is in the way of
+  const blockedLeave =
+    conflictLeave && conflictLeave.nodeId === conflict?.nodeId
+      ? conflictLeave.choice
+      : null;
+  // documents already left: whether their last changes are in the local
+  // backup (not known while it is being written)
+  const [leftKept, setLeftKept] = useState<Record<string, boolean | undefined>>(
+    {},
+  );
+  const onDraftLeft = useCallback((nodeId: string, kept: Promise<boolean>) => {
+    setLeftKept(now => ({ ...now, [nodeId]: undefined }));
+    void kept.then(it => setLeftKept(now => ({ ...now, [nodeId]: it })));
+  }, []);
   const leaveGuard = useMemo(
     () =>
       createLeaveGuard({
@@ -139,7 +158,7 @@ const DocEditor = () => {
           if (block.kind === 'conflict') {
             const pending = doc && draftSaver.conflictOf(doc.id);
             if (pending) setConflict({ ...pending });
-            setConflictLeave(() => choice);
+            setConflictLeave(doc && { nodeId: doc.id, choice });
             setLeaveBlock(null);
             return;
           }
@@ -231,13 +250,14 @@ const DocEditor = () => {
     openConflictDoc()?.peek() ?? conflict?.fields ?? {};
 
   // the local backup of a document already left (the open one's backup is
-  // handled by its editor). Not one of a body that could not be read: it is
-  // newer than what was refused, and was never shown
+  // handled by its editor). Not one that another tab wrote, nor one of a body
+  // that could not be read: it is newer than what was refused, and was never
+  // shown
   const removeLeftBackup = async (pending: PendingConflict) => {
     const key = { userId, kbId: pending.kbId, nodeId: pending.nodeId };
     try {
       const kept = await draftBackup.read(key);
-      if (kept?.doc === undefined) await draftBackup.remove(key);
+      if (kept?.doc === undefined) await draftBackup.removeOwn(key);
     } catch {
       // kept: offered again when the document is opened
     }
@@ -256,7 +276,7 @@ const DocEditor = () => {
       setConflict(null);
       message.success('已用你的内容保存，被覆盖的内容可在“草稿记录”中找回');
       // the user was leaving: go on now that it is saved
-      const leaving = conflictLeave;
+      const leaving = blockedLeave;
       setConflictLeave(null);
       if (leaving && doc) void leaving.retry();
     }
@@ -266,7 +286,7 @@ const DocEditor = () => {
   const discardConflict = async (keepBackup: boolean) => {
     if (!conflict) return;
     const doc = openConflictDoc();
-    const leaving = conflictLeave;
+    const leaving = blockedLeave;
     setConflictLeave(null);
     if (leaving && doc) {
       setConflict(null);
@@ -388,6 +408,7 @@ const DocEditor = () => {
             draftSaver,
             currentDocRef,
             draftBackup,
+            onDraftLeft,
             requestLeave,
             docWidth,
             catalogData,
@@ -408,7 +429,8 @@ const DocEditor = () => {
         }}
         onOverwrite={overwriteConflict}
         onDiscard={discardConflict}
-        leaving={!!conflictLeave}
+        kept={conflict ? leftKept[conflict.nodeId] : undefined}
+        leaving={!!blockedLeave}
         onBackup={async () => (await openConflictDoc()?.flushBackup()) ?? false}
         onStay={openConflictDoc() ? stayWithConflict : undefined}
       />

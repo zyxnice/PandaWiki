@@ -145,22 +145,28 @@ const fakeEditor = (name = 't', content = 'a') => {
   return ed;
 };
 
-const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
-  const be = fakeBackend();
+// from: what another setup returned, whose page opens the document once more
+const setup = ({ store, answer = 'ok', user = 'u1', from } = {}) => {
+  const be = from?.be ?? fakeBackend();
   be.answer = answer;
   const conflicts = [];
   const gone = [];
-  const saver = saverMod.createDraftSaver({
-    put: be.put,
-    onConflict: p => conflicts.push(p),
-    onConflictGone: id => gone.push(id),
-  });
+  const saver =
+    from?.saver ??
+    saverMod.createDraftSaver({
+      put: be.put,
+      onConflict: p => conflicts.push(p),
+      onConflictGone: id => gone.push(id),
+    });
   saver.setVersion('n1', 'v0');
   const mem = store ?? backupMod.createMemoryBackupStore();
   const timers = fakeTimers();
-  const backup = backupMod.createDraftBackup({ store: mem, now: timers.now });
+  const backup =
+    from?.backup ??
+    backupMod.createDraftBackup({ store: mem, now: timers.now });
   const ed = fakeEditor();
   const states = [];
+  const left = [];
   const session = sessionMod.createDraftSession({
     userId: user,
     kbId: 'kb',
@@ -172,6 +178,7 @@ const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
     getUnreadable: ed.getUnreadable,
     isDirty: ed.isDirty,
     onSaved: ed.onSaved,
+    onLeft: kept => kept.then(it => left.push(it)),
     onState: s => states.push(s),
     onBeforeLoginRedirect: auth.onBeforeLoginRedirect,
     timers,
@@ -191,6 +198,7 @@ const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
     key,
     conflicts,
     gone,
+    left,
   };
 };
 
@@ -1021,6 +1029,56 @@ test('leave: no conflict is left of changes that were undone', async () => {
   assert.deepEqual(s.saver.pendingConflicts(), []);
   assert.deepEqual(s.gone, ['n1']);
   assert.equal(s.be.sent.length, 1);
+});
+
+// The text a refused save had may be nowhere but in the conflict: the editor
+// opened after it does not have it.
+test('leave: a conflict from before the document was opened again stays', async () => {
+  const opts = { quota: 1 };
+  const s = setup({
+    answer: 'conflict',
+    store: backupMod.createMemoryBackupStore(opts),
+  });
+  s.ed.content = 'mine';
+  await s.session.leave();
+  assert.deepEqual([s.conflicts.length, s.left], [1, [false]]);
+  const waiting = () => s.saver.pendingConflicts().map(it => it.fields.content);
+
+  // nothing changed there
+  await setup({ from: s, answer: 'conflict' }).session.leave();
+  assert.deepEqual([waiting(), s.gone], [['mine'], []]);
+  // still asked about, also when it was put aside there
+  assert.equal(s.conflicts.length, 2);
+
+  // changed to what cannot be read: only that is in the backup
+  opts.quota = undefined;
+  const again = setup({ from: s, answer: 'conflict' });
+  again.ed.content = 'newer';
+  again.ed.unreadable = true;
+  await again.session.leave();
+  assert.equal((await s.backup.read(s.key)).doc, 'newer');
+  assert.deepEqual([waiting(), s.gone], [['mine'], []]);
+  assert.equal(s.conflicts.length, 3);
+  assert.deepEqual(again.left, []); // says nothing about "mine"
+  assert.equal(s.be.sent.length, 1);
+
+  s.be.answer = 'ok';
+  const { fields } = s.saver.conflictOf('n1');
+  assert.equal((await s.saver.overwrite('n1', fields)).status, 'saved');
+  assert.equal(s.be.sent.at(-1).content, 'mine');
+});
+
+test('backup: a page removes what its editors wrote, not what another tab did', async () => {
+  const mem = backupMod.createMemoryBackupStore();
+  const a = setup({ store: mem, answer: 'conflict' });
+  const b = setup({ store: mem });
+  a.ed.content = 'from A';
+  await a.session.leave();
+  assert.deepEqual(a.left, [true]);
+  await b.backup.removeOwn(b.key);
+  assert.equal((await b.backup.read(b.key)).content, 'from A');
+  await a.backup.removeOwn(a.key);
+  assert.equal(mem.records.size, 0);
 });
 
 test('leave: a second click while saving does not start another save', async () => {

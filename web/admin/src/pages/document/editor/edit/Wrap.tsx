@@ -79,6 +79,7 @@ const Wrap = ({
     draftSaver,
     currentDocRef,
     draftBackup,
+    onDraftLeft,
     requestLeave,
   } = useOutletContext<WrapContext>();
 
@@ -853,6 +854,7 @@ const Wrap = ({
             ? '刚才离开的文档没有保存：正文里有编辑器无法转换的内容。修改已暂存在本机，重新打开那篇文档时可以恢复'
             : '刚才离开的文档没有保存：正文里有编辑器无法转换的内容，最后的修改也没能暂存在本机',
         ),
+      onLeft: kept => onDraftLeft(draftTarget.nodeId, kept),
       onSaved: draft => onSavedRef.current(draft),
       onState: setSessionState,
       onBeforeLoginRedirect,

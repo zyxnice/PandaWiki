@@ -869,7 +869,7 @@ func (r *KnowledgeBaseRepository) GetKBReleaseList(ctx context.Context, kbID str
 		Select("publish.account as publisher_account, kb_releases.*").
 		Joins("left join users publish on kb_releases.publisher_id = publish.id").
 		Where("kb_id = ?", kbID).
-		Order("created_at DESC").
+		Order("kb_releases.created_at DESC, kb_releases.id DESC").
 		Offset(offset).
 		Limit(limit).
 		Find(&releases).Error; err != nil {

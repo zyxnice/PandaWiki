@@ -246,6 +246,7 @@ func (c *LarkClient) sendQACard(ctx context.Context, receiveIdType string, recei
 		c.logger.Error("lark client failed to get answer", log.Error(err))
 		return
 	}
+	defer bot.DrainAnswer(answerCh)
 
 	var buf strings.Builder
 	seq := 0

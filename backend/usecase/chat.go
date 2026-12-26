@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	modelkit "github.com/chaitin/ModelKit/v2/usecase"
@@ -29,6 +30,62 @@ type ChatUsecase struct {
 	access              *ShareAccessUsecase
 	logger              *log.Logger
 	modelkit            *modelkit.ModelKit
+	// answering: the questions this process is answering right now
+	answering answeringQuestions
+}
+
+// answeringQuestions are the ids of the questions being answered. Another
+// question of the same conversation asked meanwhile leaves them out of its
+// history: given to the model, they would be answered with it. A question
+// without an answer that is not being answered (the asker stopped or left,
+// the answer failed) stays in the history. Only the questions of this
+// process are known: with several api processes, one being answered by
+// another process is kept, as before they were recorded.
+//
+// So that a question being answered is always recorded, has its answer
+// saved, or both, things happen in this order (ChatUsecase.Chat):
+//
+//	start(id) < question saved < answer saved (when there is one) < done()
+//
+// and a question takes its snapshot() after it is saved and before reading
+// its conversation. Any question saved before it is then in the snapshot,
+// or has its answer among the messages read, or will have none (stopped,
+// failed). A stopped one is no longer in the snapshot either way.
+type answeringQuestions struct {
+	mu  sync.Mutex
+	ids map[string]context.Context // question id -> context of its request
+}
+
+// start records id, being answered for the request of ctx, until the
+// returned function is called.
+func (a *answeringQuestions) start(ctx context.Context, id string) (done func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ids == nil {
+		a.ids = map[string]context.Context{}
+	}
+	a.ids[id] = ctx
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		delete(a.ids, id)
+	}
+}
+
+// snapshot returns the ids of the questions being answered now. Once its
+// request is cancelled (the asker stopped or left) a question no longer is,
+// even before its stream got to the end: the next question may be asked
+// right away.
+func (a *answeringQuestions) snapshot() map[string]bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ids := make(map[string]bool, len(a.ids))
+	for id, ctx := range a.ids {
+		if ctx.Err() == nil {
+			ids[id] = true
+		}
+	}
+	return ids
 }
 
 func NewChatUsecase(llmUsecase *LLMUsecase, kbRepo *pg.KnowledgeBaseRepository, conversationUsecase *ConversationUsecase, modelUsecase *ModelUsecase, appRepo *pg.AppRepository,
@@ -153,6 +210,12 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		messageId := uuid.New().String()
 		eventCh <- domain.SSEEvent{Type: "message_id", Content: messageId}
 		userMessageId := uuid.New().String()
+		// recorded before the question is saved, so whoever reads it also
+		// knows it is being answered; until the stream ends however it ends
+		// (answered, refused, failed, cancelled or panicked), which is after
+		// its answer, if any, is saved: every path saves it before it
+		// returns (see answeringQuestions)
+		defer u.answering.start(ctx, userMessageId)()
 		// save user question to conversation message
 		if err := u.conversationUsecase.CreateChatConversationMessage(ctx, req.KBID, &domain.ConversationMessage{
 			ID:             userMessageId,
@@ -177,7 +240,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		}
 		if wordFilter != nil { // check --> filter
 			if err := wordFilter.DFA.Check(req.Message); err != nil { // exist then return err
-				answer := "**您的问题包含敏感词, AI 无法回答您的问题。**"
+				answer := domain.BlockedQuestionAnswer
 				eventCh <- domain.SSEEvent{Type: "error", Content: answer, Blocked: true}
 				// save ai answer and set it err
 				if err := u.conversationUsecase.CreateAnswerMessage(context.Background(), &domain.ConversationMessage{
@@ -200,7 +263,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			}
 		}
 
-		messages, rankedNodes, sources, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, req.KBID, scope, req.Prompt, wordFilter)
+		messages, rankedNodes, sources, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, userMessageId, req.KBID, scope, req.Prompt, wordFilter, u.answering.snapshot)
 		if err != nil {
 			u.logger.Error("build messages failed", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: err.Error()}
@@ -311,7 +374,7 @@ func (u *ChatUsecase) ChatRagOnly(ctx context.Context, req *domain.ChatRagOnlyRe
 		}
 		if wordFilter != nil { // check --> filter
 			if err := wordFilter.DFA.Check(req.Message); err != nil { // exist then return err
-				answer := "**您的问题包含敏感词, AI 无法回答您的问题。**"
+				answer := domain.BlockedQuestionAnswer
 				eventCh <- domain.SSEEvent{Type: "error", Content: answer}
 				return
 			}

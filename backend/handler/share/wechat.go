@@ -148,33 +148,34 @@ func (h *ShareWechatHandler) GetWechatAnswer(c echo.Context) error {
 		return nil
 	}
 
-	// exit --> get message
+	// the answer is still coming: what is there, then what comes, until it is
+	// complete. Nothing is held while writing to the page, and a page that
+	// left (its request cancelled: closed or refreshed) stops reading; the
+	// bot appends the answer whether any page reads it or not.
 	state := val.(*domain.ConversationState)
-	// 1. send question
 	if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "question", Content: state.Question}); err != nil {
 		return err
 	}
-	//2. send answer
-	state.Mutex.Lock()
-	if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "answer", Content: state.Buffer.String()}); err != nil {
-		return err
+	ctx := c.Request().Context()
+	for from, first := 0, true; ; first = false {
+		content, done, changed := state.Answer(from)
+		from += len(content)
+		if first || content != "" {
+			if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "answer", Content: content}); err != nil {
+				return err
+			}
+		}
+		if done {
+			break
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil // the page is gone: nobody to tell
+		}
 	}
-	state.IsVisited = true
-	state.Mutex.Unlock()
 
-	defer func() {
-		state.Mutex.Lock()
-		state.IsVisited = false
-		state.Mutex.Unlock()
-	}()
-
-	for answer := range state.NotificationChan { // listen if has new data
-		if err := h.writeSSEEvent(c, domain.SSEEvent{Type: "answer", Content: answer}); err != nil {
-			return err
-		} // catch err
-	}
-
-	// the answer was saved before the channel closed; the page needs its id
+	// the answer is saved before the bot marks it complete; the page needs its id
 	// to rate it (the page opened later gets it above)
 	messages, err := h.conversationCase.GetWechatAnswerMessages(c.Request().Context(), kbID, conversationID)
 	if err != nil {

@@ -184,6 +184,7 @@ func (c *FeishuClient) sendQACard(ctx context.Context, receiveIdType string, rec
 		c.logger.Error("get QA failed", log.Error(err))
 		return
 	}
+	defer bot.DrainAnswer(answerCh)
 
 	answer := ""
 	seq := 1

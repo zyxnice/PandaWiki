@@ -60,29 +60,48 @@ func NewLLMUsecase(config *config.Config, rag rag.RAGService, conversationRepo *
 	}
 }
 
-// BuildConversationMessageWithRAG builds the prompt for the last question of
-// the conversation within scope (the asker's documents and earlier
-// answers). It returns the messages, the documents in the prompt and the
-// sources to record with the answer. Earlier questions with a word of
-// wordFilter (nil: no words) are left out with their answers.
+// BuildConversationMessageWithRAG builds the prompt for the question
+// questionID of the conversation within scope (the asker's documents and
+// earlier answers). It returns the messages, the documents in the prompt and
+// the sources to record with the answer. The history is put together by
+// conversationHistory, with wordFilter (nil: no words) and the questions
+// answering (nil: none) returns as being answered.
 func (u *LLMUsecase) BuildConversationMessageWithRAG(
 	ctx context.Context,
 	conversationID string,
+	questionID string,
 	kbID string,
 	scope *AnswerScope,
 	systemPrompt string,
 	wordFilter *utils.DFAInstance,
+	answering func() map[string]bool,
 ) ([]*schema.Message, []*domain.RankedNodeChunks, *AnswerSources, error) {
 	messages := make([]*schema.Message, 0)
 	rankedNodes := make([]*domain.RankedNodeChunks, 0)
 	sources := NewAnswerSources()
 
-	msgs, err := u.conversationRepo.GetConversationMessagesByID(ctx, conversationID)
+	// what is being answered is taken once, before the messages are read,
+	// and nothing else decides it below (history and the rewritten query
+	// alike). A question answered in between has its answer among the
+	// messages read (it is saved before its question is no longer
+	// recorded); looking afterwards would find it neither recorded nor
+	// answered, and give it to the model as a question without answer.
+	var beingAnswered map[string]bool
+	if answering != nil {
+		beingAnswered = answering()
+	}
+	all, err := u.conversationRepo.GetConversationMessagesByID(ctx, conversationID)
 	if err != nil {
 		u.logger.Error("get conversation messages failed", log.Error(err))
 		return nil, nil, nil, errors.New("get conversation messages failed")
 	}
-	msgs = withoutBlockedQuestions(msgs, wordFilter)
+	current, msgs := conversationHistory(all, questionID, wordFilter, beingAnswered)
+	if current == nil {
+		u.logger.Error("question not in its conversation", log.String("conversation_id", conversationID), log.String("question_id", questionID))
+		return nil, nil, nil, errors.New("get conversation messages failed")
+	}
+	// the question last: what comes before it is its history
+	msgs = append(msgs, current)
 	if len(msgs) > 0 {
 		// earlier answers built from documents the asker may no longer use
 		// (or whose sources are unknown) are not fed back to the model; the
@@ -161,38 +180,111 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 	return messages, rankedNodes, sources, nil
 }
 
-// withoutBlockedQuestions drops the questions with a word of filter, and
-// their answers, from the messages of a conversation (oldest first). A
-// refused question stays in the conversation; given to the model as history
-// it would be answered with the next one. The current list decides, so a
-// question answered before its word was added is dropped as well.
-func withoutBlockedQuestions(msgs []*domain.ConversationMessage, filter *utils.DFAInstance) []*domain.ConversationMessage {
-	if filter == nil {
-		return msgs
+// conversationHistory returns the question questionID among the messages
+// of its conversation (all, as read: oldest first) and its history, what is
+// given to the model before it (nil, nil when it is not there):
+//   - only questions saved before it: several questions of a conversation can
+//     be asked at once (two tabs, a bot receiving messages in quick
+//     succession), the later ones and their answers are not its history;
+//   - each question followed by its own answers (by their parent), though
+//     another question may have been answered first;
+//   - without the questions with a word of filter (nil: no words) or refused
+//     for one (answered with domain.BlockedQuestionAnswer, whatever the list
+//     is now), and their answers: given as history they would be answered
+//     with the next question;
+//   - without the questions being answered when it was asked, and their
+//     answers: those with no answer saved before it that were answered only
+//     after it was saved, or are in answering (taken before all was read);
+//     they too would be answered with it;
+//   - without empty answers (a failed answer is saved empty), which some
+//     models refuse; their question stays, like the questions without an
+//     answer that is not coming (the asker stopped or left, the answer
+//     failed): the next question may build on them.
+//
+// Answers saved without their question (older versions) answer the question
+// before them; with none before them, or a question that is not there, they
+// stay where they are.
+func conversationHistory(all []*domain.ConversationMessage, questionID string, filter *utils.DFAInstance, answering map[string]bool) (*domain.ConversationMessage, []*domain.ConversationMessage) {
+	at := -1
+	for i, msg := range all {
+		if msg.ID == questionID && msg.Role == schema.User {
+			at = i
+			break
+		}
 	}
-	kept := make([]*domain.ConversationMessage, 0, len(msgs))
+	if at < 0 {
+		return nil, nil
+	}
+	// the question of every answer, and what is known of every question;
+	// all questions are checked first: an answer may come before its
+	// question (both saved at the same time, by rows written before the
+	// order was fixed)
+	owner := make([]string, len(all))
+	isQuestion := make(map[string]bool)
 	blocked := make(map[string]bool)
+	answeredBefore := make(map[string]bool)
+	answeredAfter := make(map[string]bool)
+	answers := make(map[string][]*domain.ConversationMessage)
 	question := ""
-	for _, msg := range msgs {
-		if msg.Role == schema.User {
+	for i, msg := range all {
+		switch msg.Role {
+		case schema.User:
 			question = msg.ID
-			blocked[question] = filter.DFA.Check(msg.Content) != nil
-			if blocked[question] {
-				continue
+			isQuestion[msg.ID] = true
+			if filter != nil && filter.DFA.Check(msg.Content) != nil {
+				blocked[msg.ID] = true
+			}
+		case schema.Assistant:
+			owner[i] = answeredQuestion(msg, question)
+			if msg.Content == domain.BlockedQuestionAnswer {
+				blocked[owner[i]] = true
+			}
+			if i < at {
+				answeredBefore[owner[i]] = true
+				answers[owner[i]] = append(answers[owner[i]], msg)
+			} else {
+				answeredAfter[owner[i]] = true
 			}
 		}
-		if msg.Role == schema.Assistant {
-			answered := msg.ParentID
-			if answered == "" { // of an older version: the question before it
-				answered = question
-			}
-			if blocked[answered] {
-				continue
-			}
-		}
-		kept = append(kept, msg)
 	}
-	return kept
+	usable := func(answer *domain.ConversationMessage) bool {
+		return answer.Content != domain.BlockedQuestionAnswer && strings.TrimSpace(answer.Content) != ""
+	}
+	history := make([]*domain.ConversationMessage, 0, at)
+	for i, msg := range all[:at] {
+		switch msg.Role {
+		case schema.User:
+			if blocked[msg.ID] || (!answeredBefore[msg.ID] && (answeredAfter[msg.ID] || answering[msg.ID])) {
+				continue
+			}
+			history = append(history, msg)
+			for _, answer := range answers[msg.ID] {
+				if usable(answer) {
+					history = append(history, answer)
+				}
+			}
+		case schema.Assistant:
+			// with its question (or left out with it)
+			if isQuestion[owner[i]] {
+				continue
+			}
+			if usable(msg) {
+				history = append(history, msg)
+			}
+		default:
+			history = append(history, msg)
+		}
+	}
+	return all[at], history
+}
+
+// answeredQuestion is the id of the question answer answers; before saves
+// recorded it (older versions), the question before it, previous.
+func answeredQuestion(answer *domain.ConversationMessage, previous string) string {
+	if answer.ParentID != "" {
+		return answer.ParentID
+	}
+	return previous
 }
 
 // usableSystemPrompt returns the question answering prompt: given (a prompt

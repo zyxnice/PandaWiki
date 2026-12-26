@@ -146,6 +146,7 @@ func (h *ShareChatHandler) ChatMessage(c echo.Context) error {
 	if err != nil {
 		return h.sendErrMsg(c, err.Error())
 	}
+	defer drainChatEvents(eventCh)
 
 	for event := range eventCh {
 		if err := h.writeSSEEvent(c, event); err != nil {
@@ -217,6 +218,7 @@ func (h *ShareChatHandler) ChatWidget(c echo.Context) error {
 	if err != nil {
 		return h.sendErrMsg(c, err.Error())
 	}
+	defer drainChatEvents(eventCh)
 
 	for event := range eventCh {
 		if err := h.writeSSEEvent(c, event); err != nil {
@@ -227,6 +229,18 @@ func (h *ShareChatHandler) ChatWidget(c echo.Context) error {
 		}
 	}
 	return nil
+}
+
+// drainChatEvents takes, in the background, what a chat stream still sends
+// after its handler stopped reading (the client is gone, or the answer
+// ended with an error): the stream then gets to its end, and the question
+// is no longer recorded as being answered. Its request is cancelled by
+// then if the client left, which stops the model.
+func drainChatEvents(eventCh <-chan domain.SSEEvent) {
+	go func() {
+		for range eventCh {
+		}
+	}()
 }
 
 // checkQuestionFiles returns why the pictures of a question are refused, ""

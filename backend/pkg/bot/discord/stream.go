@@ -83,6 +83,7 @@ func (d *DiscordClient) handleMessage(s *discordgo.Session, m *discordgo.Message
 	message, err := s.ChannelMessageSend(m.ChannelID, "正在获取答案...")
 	if err != nil {
 		d.logger.Error("failed to send message to discord", log.String("error", err.Error()))
+		bot.DrainAnswer(qaChan) // nobody reads it
 		return
 	}
 	go func() {

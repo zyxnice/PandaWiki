@@ -19,6 +19,9 @@ const (
 	defaultMySQLMaxOpenConns = 10
 	defaultMySQLMaxIdleConns = 2
 	defaultMySQLQueryTimeout = 10 * time.Second
+	// mysqlDatetimePrecision: fractional second digits of every DATETIME and
+	// TIMESTAMP column of the MySQL schema (microseconds)
+	mysqlDatetimePrecision = 6
 )
 
 // IsMySQL reports whether the business database is MySQL. Repositories use
@@ -122,7 +125,15 @@ func newMySQLDB(c *config.Config) (*DB, error) {
 		IgnoreRecordNotFoundError: true,
 		Colorful:                  false,
 	})
-	db, err := gorm.Open(mysql.New(mysql.Config{DSN: dsn}), &gorm.Config{
+	datetimePrecision := mysqlDatetimePrecision
+	db, err := gorm.Open(mysql.New(mysql.Config{
+		DSN: dsn,
+		// times gorm fills in (created_at, updated_at) as precise as the
+		// DATETIME(6) columns, as on PostgreSQL; the driver's default rounds
+		// them to milliseconds, so rows saved within the same millisecond
+		// (a question and its refusal) could not be told apart by time
+		DefaultDatetimePrecision: &datetimePrecision,
+	}), &gorm.Config{
 		TranslateError: true,
 		Logger:         newLogger,
 		// a single INSERT/UPDATE/DELETE is atomic on its own: skip gorm's

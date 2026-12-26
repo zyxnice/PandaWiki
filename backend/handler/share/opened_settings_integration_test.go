@@ -219,24 +219,22 @@ func TestIntegrationWecomBotAdvancedSettings(t *testing.T) {
 	}
 	conversation := link.Query().Get("id")
 	page := make(chan *httptest.ResponseRecorder)
+	opened := make(chan struct{})
 	go func() {
-		page <- env.do(http.MethodGet, "/share/v1/app/wechat/service/answer?id="+conversation, kb, "", "")
+		req := httptest.NewRequest(http.MethodGet, "/share/v1/app/wechat/service/answer?id="+conversation, nil)
+		req.Header.Set("X-KB-ID", kb)
+		rec := &firstWriteRecorder{ResponseRecorder: httptest.NewRecorder(), first: opened}
+		env.e.ServeHTTP(rec, req)
+		page <- rec.ResponseRecorder
 	}()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		val, ok := domain.ConversationManager.Load(conversation)
-		if !ok {
-			t.Fatal("the answer ended before the page was opened")
-		}
-		state := val.(*domain.ConversationState)
-		state.Mutex.Lock()
-		visited := state.IsVisited
-		state.Mutex.Unlock()
-		if visited {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the page did not open")
-		}
+	// the page has the question once it is open
+	select {
+	case <-opened:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the page did not open")
+	}
+	if _, ok := domain.ConversationManager.Load(conversation); !ok {
+		t.Fatal("the answer ended before the page was opened")
 	}
 	close(release)
 	event := func(rec *httptest.ResponseRecorder, typ string) string {
@@ -385,4 +383,17 @@ func TestIntegrationGitHubLogin(t *testing.T) {
 		refused(name+" (start)", begin())
 		refused(name+" (callback)", back(started))
 	}
+}
+
+// firstWriteRecorder closes first at the first write to it.
+type firstWriteRecorder struct {
+	*httptest.ResponseRecorder
+	once  sync.Once
+	first chan struct{}
+}
+
+func (r *firstWriteRecorder) Write(b []byte) (int, error) {
+	n, err := r.ResponseRecorder.Write(b)
+	r.once.Do(func() { close(r.first) })
+	return n, err
 }

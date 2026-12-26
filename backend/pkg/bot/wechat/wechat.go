@@ -104,10 +104,8 @@ func (cfg *WechatConfig) ProcessUrlMessage(msg ReceivedMessage, GetQA bot.GetQAF
 	//2. go send to ai and store in map--> get conversation-id
 	if _, ok := domain.ConversationManager.Load(conversationID); !ok {
 		state := &domain.ConversationState{
-			KBID:             cfg.kbID,
-			Question:         msg.Content,
-			NotificationChan: make(chan string), // notification channel
-			IsVisited:        false,
+			KBID:     cfg.kbID,
+			Question: msg.Content,
 		}
 		domain.ConversationManager.Store(conversationID, state)
 
@@ -149,6 +147,7 @@ func (cfg *WechatConfig) ProcessTextMessage(msg ReceivedMessage, GetQA bot.GetQA
 	if err != nil {
 		return err
 	}
+	defer bot.DrainAnswer(contentChan)
 
 	send := func(text string) error {
 		for text != "" {
@@ -437,20 +436,14 @@ func (cfg *WechatConfig) UnmarshalMsg(decryptMsg []byte) (*ReceivedMessage, erro
 
 // answer set into conversation state buffer
 func (cfg *WechatConfig) SendQuestionToAI(conversationID string, wccontent chan string) {
-	// send message
 	val, _ := domain.ConversationManager.Load(conversationID)
 	state := val.(*domain.ConversationState)
-	for content := range wccontent {
-		state.Mutex.Lock()
-		if state.IsVisited {
-			state.NotificationChan <- content // notify has new data
-		}
-		state.Buffer.WriteString(content)
-		state.Mutex.Unlock()
-	}
-	// end sent notification
+	// pages still open get the end; pages opened later read the saved answer
 	defer func() {
-		close(state.NotificationChan)
+		state.Finish()
 		domain.ConversationManager.Delete(conversationID)
 	}()
+	for content := range wccontent {
+		state.Append(content)
+	}
 }

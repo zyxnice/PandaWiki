@@ -111,11 +111,8 @@ func (u *WecomUsecase) HandleMsg(ctx context.Context, kbID, signature, timestamp
 		// Store conversation state in manager first
 		if _, ok := domain.ConversationManager.Load(conversationID); !ok {
 			state := &domain.ConversationState{
-				KBID:             kbID,
-				Question:         req.Text.Content,
-				NotificationChan: make(chan string),
-				IsVisited:        false,
-				IsDone:           false,
+				KBID:     kbID,
+				Question: req.Text.Content,
 			}
 			_, loaded := domain.ConversationManager.LoadOrStore(conversationID, state)
 			if !loaded {
@@ -141,11 +138,7 @@ func (u *WecomUsecase) HandleMsg(ctx context.Context, kbID, signature, timestamp
 						u.logger.Error("failed to create chat", log.Error(err))
 						// Clean up state
 						if val, ok := domain.ConversationManager.Load(conversationID); ok {
-							state := val.(*domain.ConversationState)
-							state.Mutex.Lock()
-							state.IsDone = true
-							state.Mutex.Unlock()
-							close(state.NotificationChan)
+							val.(*domain.ConversationState).Finish()
 						}
 						return
 					}
@@ -186,21 +179,19 @@ func (u *WecomUsecase) HandleMsg(ctx context.Context, kbID, signature, timestamp
 			return resp, nil
 		}
 
-		state := val.(*domain.ConversationState)
-		state.Mutex.Lock()
-		content := state.Buffer.String()
-		state.Mutex.Unlock()
+		// the answer and whether it is complete, read together
+		content, done, _ := val.(*domain.ConversationState).Answer(0)
 
 		if content == "" {
 			content = "<think>正在思考您的问题,请稍候...</think>"
 		}
 
-		if state.IsDone {
+		if done {
 			domain.ConversationManager.Delete(conversationId)
 			content += "\n\n---  \n\n本回答由 [PandaWiki](https://pandawiki.docs.baizhi.cloud/) 基于 AI 生成，仅供参考。"
 		}
 
-		resp, err := wecomAIBotClient.MakeStreamResp(nonce, req.Stream.Id, content, state.IsDone)
+		resp, err := wecomAIBotClient.MakeStreamResp(nonce, req.Stream.Id, content, done)
 		if err != nil {
 			u.logger.Error("MakeStreamResp failed", log.Error(err))
 			return "", err
@@ -222,11 +213,8 @@ func (u *WecomUsecase) SendQuestionToAI(conversationID string, eventCh <-chan do
 
 	state := val.(*domain.ConversationState)
 	defer func() {
-		close(state.NotificationChan)
 		// 标记为完成，但不立即删除，让 stream 请求可以继续拉取
-		state.Mutex.Lock()
-		state.IsDone = true
-		state.Mutex.Unlock()
+		state.Finish()
 		u.logger.Info("AI response completed", log.String("conversation_id", conversationID))
 	}()
 
@@ -239,12 +227,7 @@ func (u *WecomUsecase) SendQuestionToAI(conversationID string, eventCh <-chan do
 			break
 		}
 		if event.Type == "data" {
-			state.Mutex.Lock()
-			if state.IsVisited {
-				state.NotificationChan <- event.Content // notify has new data
-			}
-			state.Buffer.WriteString(event.Content)
-			state.Mutex.Unlock()
+			state.Append(event.Content)
 		}
 	}
 }

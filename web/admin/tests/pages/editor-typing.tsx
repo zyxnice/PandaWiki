@@ -2022,6 +2022,55 @@ const cases: Record<string, () => Promise<unknown>> = {
     });
     return out;
   },
+  // "重命名" whose icon is not saved: the dialog stays and says the title is
+  // saved; saved again, the icon is saved as well.
+  renameIcon: async () => {
+    const srv = versioned();
+    srv.start();
+    doc('iconed');
+    let iconFails = true;
+    const answerOf = server.answer;
+    server.answer = r =>
+      iconFails &&
+      r.method === 'PUT' &&
+      (r.body as { emoji?: string })?.emoji !== undefined
+        ? { success: false, message: '出错了' }
+        : answerOf(r);
+    const sent = () =>
+      saves().map(({ body }) =>
+        Object.keys(body!).filter(it => /^(name|emoji)$/.test(it)),
+      );
+    return open('iconed', async () => {
+      await menu('更多', '重命名');
+      await until('the dialog', dialog);
+      await press('the icon', () => byText('[role=dialog] button', '📄'));
+      const icon = await until('the icons', () =>
+        document
+          .querySelector('em-emoji-picker')
+          ?.shadowRoot?.querySelector<HTMLElement>('.category button'),
+      );
+      icon!.click();
+      await sleep(300);
+      focusEnd(dialog()!.querySelector<HTMLInputElement>('input')!);
+      await type('T');
+      const { messages, stop } = listen();
+      await answer('保存');
+      await sleep(500);
+      const failed = {
+        open: !!dialog(),
+        messages: messages.splice(0),
+        sent: sent(),
+        name: docs.iconed.name,
+      };
+      requests.length = 0;
+      iconFails = false;
+      await answer('保存');
+      await until('closed', () => !dialog());
+      await sleep(300);
+      stop();
+      return { failed, again: { messages, sent: sent() } };
+    });
+  },
   // Neither saved nor kept when it is left: there is nothing to decide, but
   // the user is told.
   leftAndLost: async () => {

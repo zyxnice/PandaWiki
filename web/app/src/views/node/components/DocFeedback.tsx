@@ -1,6 +1,7 @@
 'use client';
 
 import { postDocumentFeedback } from '@/request/documentFeedback';
+import { getCaptchaToken } from '@/utils/captcha';
 import {
   DOC_FEEDBACK_TYPES,
   docFeedbackContent,
@@ -40,9 +41,7 @@ const DocFeedback = ({
     try {
       let token = '';
       try {
-        const Cap = (await import('@cap.js/widget')).default;
-        const cap = new Cap({ apiEndpoint: `${basePath}/share/v1/captcha/` });
-        token = (await cap.solve()).token;
+        token = await getCaptchaToken(basePath);
       } catch {
         message.error('验证失败');
         return;

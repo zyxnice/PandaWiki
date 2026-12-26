@@ -8,6 +8,8 @@ declare module '@cap.js/widget' {
   class Cap {
     constructor(options: CapOptions);
     solve(): Promise<{ token: string }>;
+    /** 组件挂在页面上的隐藏元素 */
+    readonly widget?: HTMLElement;
   }
 
   export default Cap;

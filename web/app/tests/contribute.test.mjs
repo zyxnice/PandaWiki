@@ -186,6 +186,11 @@ test('the editor submits for review and uploads nothing', () => {
   assert.match(wrap, /onUpload=\{\(\) => \{[^}]*return Promise\.reject/);
   const modal = read('src/views/editor/edit/ConfirmModal.tsx');
   assert.doesNotMatch(modal, /审核通过后会立即在前台展示/);
-  // the captcha runs with the site's own file, not one from a public CDN
-  assert.match(modal, /CAP_CUSTOM_WASM_URL =\s+window\.location\.origin/);
+  // the captcha runs with the site's own file, not one from a public CDN:
+  // set by the one helper every captcha goes through
+  assert.match(modal, /getCaptchaToken\(basePath\)/);
+  assert.match(
+    read('src/utils/captcha.ts'),
+    /CAP_CUSTOM_WASM_URL =\s+window\.location\.origin/,
+  );
 });

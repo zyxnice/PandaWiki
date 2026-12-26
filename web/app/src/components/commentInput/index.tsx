@@ -2,6 +2,7 @@
 
 import { useBasePath } from '@/hooks';
 import { postShareV1CommonFileUpload } from '@/request/ShareFile';
+import { getCaptchaToken } from '@/utils/captcha';
 import { message } from '@ctzhian/ui';
 import data from '@emoji-mart/data';
 import Picker from '@emoji-mart/react';
@@ -136,12 +137,7 @@ const CommentInput = React.forwardRef<CommentInputRef, CommentInputProps>(
             let token = '';
 
             try {
-              const Cap = (await import(`@cap.js/widget`)).default;
-              const cap = new Cap({
-                apiEndpoint: `${basePath}/share/v1/captcha/`,
-              });
-              const solution = await cap.solve();
-              token = solution.token;
+              token = await getCaptchaToken(basePath);
             } catch (error) {
               message.error('验证失败');
               setUploading(false);

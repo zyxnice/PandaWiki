@@ -5,12 +5,13 @@ import { useBasePath } from '@/hooks';
 import { useStore } from '@/provider';
 import { postShareV1ChatWidgetSearch } from '@/request';
 import { DomainNodeContentChunkSSE } from '@/request/types';
+import { getCaptchaToken } from '@/utils/captcha';
 import { getImagePath } from '@/utils/getImagePath';
 import { groupSearchResults } from '@/utils/searchResults';
-import { message } from '@ctzhian/ui';
 import {
   alpha,
   Box,
+  Button,
   CircularProgress,
   IconButton,
   InputAdornment,
@@ -90,6 +91,8 @@ const SearchDocContent: React.FC<SearchDocContentProps> = ({
   const [hasSearch, setHasSearch] = useState(false);
   // 上一次搜索没有成功：不能说成没有结果
   const [searchFailed, setSearchFailed] = useState(false);
+  // 上一次搜的词，失败后“重试”再搜它
+  const [searchedText, setSearchedText] = useState('');
   // 搜索结果相关状态
   const [searchResults, setSearchResults] = useState<
     DomainNodeContentChunkSSE[]
@@ -130,32 +133,28 @@ const SearchDocContent: React.FC<SearchDocContentProps> = ({
     setFuzzySuggestions([]);
   };
 
-  // 执行搜索
-  const handleSearch = async () => {
+  // 执行搜索；text 默认是输入框里的
+  const handleSearch = async (text: string = input) => {
     if (isSearching) return;
-    if (!input.trim()) return;
+    if (!text.trim()) return;
 
     setIsSearching(true);
+    setSearchedText(text);
     setSearchResults([]);
     setShowFuzzySuggestions(false);
     setFuzzySuggestions([]);
 
     let token = '';
-    const Cap = (await import(`@cap.js/widget`)).default;
-    const cap = new Cap({
-      apiEndpoint: `${basePath}/share/v1/captcha/`,
-    });
     try {
-      const solution = await cap.solve();
-      token = solution.token;
-    } catch (error) {
-      message.error('验证失败');
+      token = await getCaptchaToken(basePath);
+    } catch {
+      // 页面上写明失败，可以重试
       setSearchFailed(true);
       setHasSearch(true);
       setIsSearching(false);
       return;
     }
-    postShareV1ChatWidgetSearch({ message: input, captcha_token: token })
+    postShareV1ChatWidgetSearch({ message: text, captcha_token: token })
       .then(res => {
         setSearchResults(res.node_result || []);
         setSearchFailed(false);
@@ -345,7 +344,7 @@ const SearchDocContent: React.FC<SearchDocContentProps> = ({
               <InputAdornment position='end'>
                 <IconButton
                   size='small'
-                  onClick={handleSearch}
+                  onClick={() => handleSearch()}
                   disabled={!input.trim() || isSearching}
                   sx={{
                     color: 'primary.main',
@@ -446,9 +445,29 @@ const SearchDocContent: React.FC<SearchDocContentProps> = ({
       {searchResults.length === 0 && !isSearching && hasSearch && (
         <Box sx={{ my: 5, textAlign: 'center' }}>
           <Image src={noDocImage} alt='暂无结果' width={250} />
-          <Typography variant='body2' sx={{ color: 'text.tertiary' }}>
-            {searchFailed ? '搜索失败，请稍后重试' : '暂无相关结果'}
-          </Typography>
+          {searchFailed ? (
+            <Stack
+              direction='row'
+              alignItems='center'
+              justifyContent='center'
+              gap={1}
+            >
+              <Typography variant='body2' sx={{ color: 'text.tertiary' }}>
+                搜索失败，请重试
+              </Typography>
+              <Button
+                size='small'
+                variant='outlined'
+                onClick={() => handleSearch(searchedText)}
+              >
+                重试
+              </Button>
+            </Stack>
+          ) : (
+            <Typography variant='body2' sx={{ color: 'text.tertiary' }}>
+              暂无相关结果
+            </Typography>
+          )}
         </Box>
       )}
 

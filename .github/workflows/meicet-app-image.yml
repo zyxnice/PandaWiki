@@ -88,7 +88,8 @@ jobs:
 
       - name: No external reporting in the build output, SOURCE_CODE_URL check
         working-directory: web/app
-        run: node --test tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs tests/watermark.test.mjs tests/copy-protection.test.mjs tests/safe-rendering.test.mjs tests/login-redirect.test.mjs tests/render-sinks.test.mjs tests/flow-chart-browser.test.mjs tests/large-diagram.test.mjs tests/doc-feedback.test.mjs tests/error-title.test.mjs tests/search-empty.test.mjs tests/answer-disclaimer.test.mjs tests/source-fallback.test.mjs tests/markdown-contribution.test.mjs tests/write-guard.test.mjs tests/no-prefetch.test.mjs tests/qa-modal.test.mjs ../admin/tests/write-requests.test.mjs tests/contribute.test.mjs tests/contribute-editor.test.mjs tests/contribute-check.test.mjs tests/reader-mcp.test.mjs
+        # after the build: proxy-cancel.test.mjs runs the built front end
+        run: node --test tests/no-external-reporting.test.mjs tests/source-code-url.test.mjs tests/watermark.test.mjs tests/copy-protection.test.mjs tests/safe-rendering.test.mjs tests/login-redirect.test.mjs tests/render-sinks.test.mjs tests/flow-chart-browser.test.mjs tests/large-diagram.test.mjs tests/doc-feedback.test.mjs tests/error-title.test.mjs tests/search-empty.test.mjs tests/answer-disclaimer.test.mjs tests/source-fallback.test.mjs tests/markdown-contribution.test.mjs tests/write-guard.test.mjs tests/no-prefetch.test.mjs tests/qa-modal.test.mjs ../admin/tests/write-requests.test.mjs tests/contribute.test.mjs tests/contribute-editor.test.mjs tests/contribute-check.test.mjs tests/reader-mcp.test.mjs tests/qa-send.test.mjs tests/proxy-cancel.test.mjs
 
       - name: Image name
         id: image

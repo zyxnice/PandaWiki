@@ -553,6 +553,11 @@ const Wrap = ({
     ],
   );
 
+  /**
+   * Saves the title and the icon of the rename dialog. Resolves false when
+   * either was not saved: the dialog stays open, and saving it again saves
+   * what is still missing (the icon is compared with the saved one).
+   */
   const handleRename = async (name: string, emoji: string) => {
     setTitle(name);
     titleRef.current = name;
@@ -560,13 +565,25 @@ const Wrap = ({
     debouncedUpdateTitle.cancel();
     // both asked for now: once the document is left nothing more is saved
     const titleSaved = saveTitle(name);
+    let emojiSaved = true;
     if (emoji !== (nodeDetailRef.current?.meta?.emoji || '')) {
       const res = await draftSaver.saveMeta(draftTarget, { emoji });
-      if (res.status === 'saved') {
+      emojiSaved = res.status === 'saved';
+      if (emojiSaved) {
         updateDetail({ meta: { ...nodeDetailRef.current?.meta, emoji } });
       }
     }
-    return titleSaved;
+    const saved = await titleSaved;
+    // a title that was not saved is told by the save itself (the header, or
+    // the dialog of a conflict); the icon has no other place
+    if (!emojiSaved && mountedRef.current) {
+      message.error(
+        saved
+          ? '标题已保存，图标保存失败，请重试'
+          : '图标保存失败，标题也没有保存，请重试',
+      );
+    }
+    return saved && emojiSaved;
   };
 
   const handleAiGenerate = useCallback(() => {

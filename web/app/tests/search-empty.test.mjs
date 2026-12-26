@@ -92,6 +92,8 @@ function mount(file, modules, props = {}) {
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+// what the captcha helper reads of the page
+globalThis.window = { location: { origin: 'http://wiki' } };
 
 for (const [file, request, call] of [
   [
@@ -116,14 +118,19 @@ for (const [file, request, call] of [
         '@/utils/getImagePath': { getImagePath: src => src },
         '@/utils/searchResults': load('src/utils/searchResults.ts'),
         '@ctzhian/ui': { message: { error: () => {} } },
-        '@cap.js/widget': {
-          __esModule: true,
-          default: class {
-            solve() {
-              return solve();
-            }
-          },
-        },
+        // the one helper every captcha goes through, with the widget stubbed
+        '@/utils/captcha': load('src/utils/captcha.ts', name =>
+          name === '@cap.js/widget'
+            ? {
+                __esModule: true,
+                default: class {
+                  solve() {
+                    return solve();
+                  }
+                },
+              }
+            : undefined,
+        ),
         [request]: { [call]: () => answer() },
       },
       { placeholder: '搜索' },
@@ -140,7 +147,7 @@ for (const [file, request, call] of [
     assert.doesNotMatch(view.text(), /暂无相关结果|搜索失败/);
     // the very first search failing used to leave the dialog blank
     const failed = () => Promise.reject({ success: false });
-    assert.match(await search(failed), /搜索失败，请稍后重试/);
+    assert.match(await search(failed), /搜索失败，请重试/);
     // null is what the API answers without results
     const none = await search(async () => ({ node_result: null }));
     assert.match(none, /暂无相关结果/);
@@ -152,12 +159,12 @@ for (const [file, request, call] of [
     assert.doesNotMatch(found, /暂无相关结果|搜索失败/);
     // after a search that worked: not "no results" either
     const again = await search(failed);
-    assert.match(again, /搜索失败，请稍后重试/);
+    assert.match(again, /搜索失败，请重试/);
     assert.doesNotMatch(again, /暂无相关结果|文档一/);
     solve = () => Promise.reject(new Error('captcha'));
     assert.match(
       await search(async () => ({ node_result: null })),
-      /搜索失败，请稍后重试/,
+      /搜索失败，请重试/,
     );
     solve = async () => ({ token: 't' });
 

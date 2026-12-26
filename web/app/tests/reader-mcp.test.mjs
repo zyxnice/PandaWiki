@@ -66,7 +66,7 @@ function api(req, res, body) {
       });
       res.end(file);
     };
-    return setTimeout(send, dialog ? s.dialogDelay : 0);
+    return dialog ? s.dialogHeld.then(send) : send();
   }
   if (!path.startsWith('/share/v1/mcp/key')) {
     res.writeHead(404);
@@ -117,7 +117,7 @@ function api(req, res, body) {
       replayed,
       data: { ...s.made.get(once), token: SECRET },
     });
-  setTimeout(reply, s.delay);
+  s.held.then(reply);
 }
 
 /** opens the site and, unless told not to, the dialog */
@@ -152,6 +152,21 @@ const newKey = async (name = '办公电脑') => {
 const created = async name => {
   await newKey(name);
   await seen('密钥只显示这一次，请现在保存。');
+};
+/** a promise and what resolves it: an answer held back until the test goes on */
+const hold = () => {
+  let release;
+  const held = new Promise(done => (release = done));
+  return [held, release];
+};
+/** does what asks the server, and waits until it did: what is set after this is for the next request */
+const asks = async act => {
+  const before = s.asked.length;
+  await act();
+  for (const end = Date.now() + 60_000; s.asked.length === before; ) {
+    assert.ok(Date.now() < end, 'the server was not asked');
+    await new Promise(r => setTimeout(r, 10));
+  }
 };
 /** everywhere the key could be left */
 const left = () =>
@@ -216,9 +231,9 @@ beforeEach(() => {
     made: new Map(),
     answers: [],
     asked: [],
-    delay: 0,
+    held: Promise.resolve(),
     dialogAsked: 0,
-    dialogDelay: 0,
+    dialogHeld: Promise.resolve(),
     dialogGone: false,
     down: false,
   };
@@ -380,13 +395,15 @@ test(
 );
 
 test('opening takes long, or fails', { skip }, async () => {
-  s.dialogDelay = 700;
+  const [held, release] = hold();
+  s.dialogHeld = held;
   await visit({ doc: true }, {}, false);
   const opening = `!!document.querySelector('[aria-busy=true] [aria-label=正在打开]')`;
   assert.equal(await page.run(opening), false);
   await page.click('连接 AI 工具', 2);
   await page.until(opening);
   await page.click('连接 AI 工具');
+  release();
   await seen('我的密钥');
   assert.equal(await dialogs(), 1);
   assert.equal(await page.run(opening), false);
@@ -422,7 +439,8 @@ test('the key is shown only when it cannot be copied', { skip }, async () => {
 });
 
 test('a double click creates and revokes once', { skip }, async () => {
-  s.delay = 300;
+  const [held, release] = hold();
+  s.held = held;
   await visit();
   await page.click('新建密钥');
   await page.until('document.activeElement.placeholder === "例如：办公电脑"');
@@ -432,6 +450,7 @@ test('a double click creates and revokes once', { skip }, async () => {
   // while it is on its way the dialog stays: the key comes with the answer
   await page.key('Escape');
   assert.equal(await dialogs(), 1);
+  release();
   await seen('密钥只显示这一次');
   const posts = () => s.asked.filter(it => it.method === 'POST').length;
   assert.equal(posts(), 1);
@@ -502,7 +521,7 @@ test(
     await newKey('第三台');
     await seen('没有收到服务器的回应，密钥可能已经创建。');
     await seen('第三台');
-    await page.click('刷新列表');
+    await asks(() => page.click('刷新列表'));
     s.answers = ['a web page'];
     await visit({}, {}, false);
     await page.click('连接 AI 工具');
@@ -515,6 +534,8 @@ test(
     s.down = true;
     await newKey('另一台');
     await seen('密钥可能已经创建');
+    // the list could not be read either
+    await page.until(`!!${page.find('重新读取')}`);
     assert.doesNotMatch(await text(), /没有读到密钥/);
     s.down = false;
     await page.click('重新读取');
@@ -529,7 +550,9 @@ test('revoking without an answer', { skip }, async () => {
   await page.click('吊销 办公电脑');
   await page.click('吊销');
   await seen('没有收到服务器的回应，请刷新列表，看密钥是否还在。');
-  assert.equal(await dialogs(), 1);
+  // the question closes once the list was read again
+  await page.until('document.querySelectorAll("[role$=dialog]").length === 1');
+  await seen('办公电脑');
 });
 
 test('refusals of the server', { skip }, async () => {

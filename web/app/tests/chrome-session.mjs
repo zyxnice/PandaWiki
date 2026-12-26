@@ -124,15 +124,18 @@ export async function openChrome(chrome) {
       );
     return result.value;
   };
-  /** waits until the expression is true, and returns its value */
+  /**
+   * waits until the expression is true, and returns its value. The limit only
+   * ends a test where it never comes; a busy machine may well take 10 s
+   */
   const until = async (expression, what = expression) => {
-    const end = Date.now() + 10_000;
+    const end = Date.now() + 60_000;
     for (;;) {
       const value = await run(expression).catch(() => undefined);
       if (value) return value;
       if (Date.now() > end)
         throw new Error(
-          `not so after 10 s: ${what}\n${await run('document.body.innerText')}\n${logged.join('\n')}`,
+          `not so after 60 s: ${what}\n${await run('document.body.innerText')}\n${logged.join('\n')}`,
         );
       await new Promise(r => setTimeout(r, 30));
     }

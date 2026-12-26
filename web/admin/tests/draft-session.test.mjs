@@ -133,7 +133,10 @@ const fakeBackend = () => {
 // an editor: title and body, and what was saved last
 const fakeEditor = (name = 't', content = 'a') => {
   const ed = { name, content, saved: { name, content } };
-  ed.getDraft = () => ({ name: ed.name, content: ed.content });
+  // unreadable: the body cannot be turned into text
+  ed.getDraft = () =>
+    ed.unreadable ? null : { name: ed.name, content: ed.content };
+  ed.getUnreadable = () => ({ name: ed.name, content: 'old', doc: ed.content });
   ed.isDirty = () =>
     ed.name !== ed.saved.name || ed.content !== ed.saved.content;
   ed.onSaved = d => {
@@ -164,6 +167,7 @@ const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
     saver,
     backup,
     getDraft: ed.getDraft,
+    getUnreadable: ed.getUnreadable,
     isDirty: ed.isDirty,
     onSaved: ed.onSaved,
     onState: s => states.push(s),
@@ -843,6 +847,102 @@ test('leave: after a 401 nothing more happens (the login redirect runs)', async 
   assert.equal(l.blocks.length, 0);
   assert.equal(await l.guard.request(l.go('B')), 'halted');
   assert.equal(l.be.sent.length, 1);
+});
+
+test('leave: a body that cannot be read stays on the page and in the backup', async () => {
+  const s = leaveSetup(503);
+  s.ed.content = 'mine';
+  await s.session.save(); // retried later
+  s.ed.unreadable = true;
+  assert.equal(await s.guard.request(s.go('b')), 'blocked');
+  assert.equal(s.blocks[0].block.failure, 'unreadable');
+  assert.equal(s.left(), null);
+  assert.equal(s.session.getState().unreadable, true);
+  assert.equal((await s.backup.read(s.key)).doc, 'mine');
+  await s.timers.advance(10 * 60 * 1000);
+  assert.equal(s.be.sent.length, 1); // nothing is sent instead
+
+  s.ed.unreadable = false;
+  s.be.answer = 'ok';
+  assert.equal(await s.blocks[0].choice.retry(), 'left');
+  assert.equal(s.be.sent[1].content, 'mine');
+  assert.equal(s.session.getState().unreadable, false);
+  assert.equal(s.mem.records.size, 0);
+});
+
+test('session: automatic retries wait while the body cannot be read, then go on', async () => {
+  const s = setup({ answer: 503 });
+  s.ed.content = 'mine';
+  await s.session.save(); // planned in 5 s
+  s.ed.unreadable = true;
+  // saving by hand takes the planned one away
+  assert.equal((await s.session.save()).failure, 'unreadable');
+  await s.session.save();
+  assert.equal(s.session.getState().retryAt, null);
+  assert.equal(s.timers.pending.size, 0);
+  await s.timers.advance(60_000);
+  assert.equal(s.be.sent.length, 1);
+
+  // repaired: the same wait again, without saving by hand
+  s.ed.unreadable = false;
+  s.session.changed();
+  await s.timers.advance(1000);
+  assert.equal(s.session.getState().retryAt, s.timers.now() + 5000);
+  await s.timers.advance(5000);
+  assert.equal(s.be.sent.length, 2);
+
+  // the last one is stopped by itself: it was not sent, so it still counts
+  s.ed.unreadable = true;
+  await s.timers.advance(15_000);
+  assert.equal(s.be.sent.length, 2);
+  s.ed.unreadable = false;
+  s.session.changed();
+  s.be.answer = 'ok';
+  await s.timers.advance(1000);
+  await s.timers.advance(15_000);
+  assert.equal(s.be.sent.length, 3);
+  assert.equal(s.session.getState().failure, null);
+  assert.equal(s.timers.pending.size, 0);
+
+  // all used up: repairing the body does not start them again, the network does
+  const used = setup({ answer: 503 });
+  used.ed.content = 'mine';
+  await used.session.save();
+  await used.timers.advance(5000);
+  await used.timers.advance(15_000);
+  assert.equal(used.session.getState().retriesExhausted, true);
+  const repair = async () => {
+    used.ed.unreadable = false;
+    used.session.changed();
+    await used.timers.advance(1000);
+  };
+  used.ed.unreadable = true;
+  await used.session.save();
+  await repair();
+  assert.equal(used.session.getState().retryAt, null);
+  used.ed.unreadable = true;
+  used.session.online();
+  await settle();
+  await repair();
+  assert.notEqual(used.session.getState().retryAt, null);
+});
+
+test('session: not readable for a while during a save, undone before it is saved', async () => {
+  const s = setup();
+  s.ed.content = 'mine';
+  let answer;
+  s.be.gate = new Promise(r => (answer = r));
+  const saving = s.session.save();
+  s.ed.unreadable = true;
+  s.session.changed();
+  await s.timers.advance(1000);
+  assert.equal(s.session.getState().unreadable, true);
+  s.ed.unreadable = false;
+  s.session.changed();
+  answer();
+  await saving;
+  assert.equal(s.session.getState().unreadable, false);
+  assert.equal(s.mem.records.size, 0);
 });
 
 test('leave: a second click while saving does not start another save', async () => {

@@ -28,6 +28,12 @@ export type DraftBackup = DraftBackupKey & {
   key: string;
   name: string;
   content: string;
+  /**
+   * The body as the editor holds it (its JSON as text), kept when it could
+   * not be turned into text; content is then the last body that could be.
+   * Restored from this instead of content.
+   */
+  doc?: string;
   /** content type of the document ('md' or 'html'); '' when unknown */
   contentType: string;
   /** the draft version the unsaved changes are based on ('' when unknown) */
@@ -93,7 +99,7 @@ class BackupTakenError extends Error {}
 type BackupInput = DraftBackupKey &
   Pick<
     DraftBackup,
-    'name' | 'content' | 'contentType' | 'baseVersion' | 'writer'
+    'name' | 'content' | 'doc' | 'contentType' | 'baseVersion' | 'writer'
   >;
 
 export const createDraftBackup = ({

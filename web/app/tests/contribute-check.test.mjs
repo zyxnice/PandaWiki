@@ -21,7 +21,7 @@ import {
   CHANGED,
   CODE_FORMS,
   CODES,
-  DRAWINGS,
+  DRAWING,
   EDITOR_OUTPUT,
   FORMULAS,
   ORIGINAL,
@@ -178,17 +178,24 @@ test(
       );
     });
 
-    await t.test('what cannot be saved is refused', async () => {
-      const bodies = DRAWINGS.flatMap(it => [
-        html(it),
-        html('<p>x</p>' + it),
-        html(it, it),
+    await t.test('a drawing that is not drawn yet', async () => {
+      const inText = `<p>x</p>${DRAWING}`;
+      const seen = await compare([html(DRAWING), html(inText)]);
+      assert.deepEqual(seen, {
+        showing: 2,
+        reported: 2,
+        unreadable: 0,
+        unsaved: 0,
+      });
+      await nothingNew([html(inText + '<p>y</p>', inText)]);
+      // a reader sees the picture once it is drawn, no box before
+      const picture = '<p><img src="/static-file/a/b.svg" width="360"></p>';
+      assert.deepEqual(await read([html(inText), html(picture)]), [
+        [],
+        ['img /static-file/a/b.svg'],
       ]);
-      const seen = await compare(bodies);
-      assert.equal(seen.unreadable, bodies.length);
-      assert.equal(seen.unsaved, bodies.length);
-      for (const { failed } of await run('check', bodies))
-        assert.match(failed, /Content hole/);
+      // what a web page has in such a box is text like any other
+      await nothingNew([html(DRAWING.replace('><', '><p>文字</p><'))]);
     });
 
     await t.test('dollars in code are not a formula', async () => {

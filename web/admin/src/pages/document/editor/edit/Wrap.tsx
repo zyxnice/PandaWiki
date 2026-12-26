@@ -42,15 +42,25 @@ import Summary from './Summary';
 import Toc from './Toc';
 import Toolbar from './Toolbar';
 
+// what the user is told whenever the body cannot be read out of the editor
+const UNREADABLE =
+  '内容没有保存：正文里有编辑器无法转换的内容，请撤销或删除最近插入的内容后再保存';
+
 interface WrapProps {
   detail: V1NodeDetailResp;
   /** loads the latest draft again (remounts the editor) */
   onReload: () => void;
   /**
    * detail holds the title and body of the local backup the user chose to
-   * restore; this is the draft on the server. Unsaved until saved.
+   * restore; this is the draft on the server. Unsaved until saved. doc: the
+   * body to restore instead of the one in detail (utils/draftBackup).
    */
-  restoredFrom?: { name: string; content: string; writer?: string } | null;
+  restoredFrom?: {
+    name: string;
+    content: string;
+    doc?: string;
+    writer?: string;
+  } | null;
 }
 
 const Wrap = ({
@@ -121,6 +131,14 @@ const Wrap = ({
         },
   );
   const touchedRef = useRef(!!restoredFrom);
+  // the last body that could be read out of the editor
+  const lastBodyRef = useRef(defaultDetail.content || '');
+  // why it cannot be read now, and whether the user was told since
+  const unreadableRef = useRef<{ error: unknown } | null>(null);
+  const toldRef = useRef(false);
+  const [restoredDoc] = useState(() =>
+    restoredFrom?.doc === undefined ? null : JSON.parse(restoredFrom.doc),
+  );
   // the user typed, pasted or dropped into the rich-text editor: its updates
   // are edits even before the body baseline was taken
   const userInputRef = useRef(false);
@@ -259,7 +277,12 @@ const Wrap = ({
   const editorRef = useTiptap({
     ...editPage(isMarkdown),
     immediatelyRender: true,
-    content: defaultDetail.content,
+    content: restoredDoc ?? defaultDetail.content,
+    // throws when it knows some node no more: the editor would open empty, and
+    // saving that would replace the text (SourceFallback shows it instead)
+    onBeforeCreate: ({ editor: tiptapEditor }) => {
+      if (restoredDoc) tiptapEditor.schema.nodeFromJSON(restoredDoc);
+    },
     baseUrl: window.__BASENAME__ || '',
     onCreate: ({ editor: tiptapEditor }) => {
       const characterCount = (
@@ -283,7 +306,9 @@ const Wrap = ({
             !restoredFrom &&
             !tiptapEditor.isDestroyed
           ) {
-            savedRef.current.content = tiptapEditor.getHTML() || '';
+            savedRef.current.content = readBody();
+            // without a baseline every update from now on is an edit
+            if (savedRef.current.content === null) userInputRef.current = true;
           }
         }, 300);
       }
@@ -295,7 +320,43 @@ const Wrap = ({
     onAiWritingGetSuggestion: handleAiWritingGetSuggestion,
   });
 
-  const exportFile = (value: string, type: string) => {
+  /**
+   * The body as it is in the editor now, null when the editor cannot turn it
+   * into text (a node of an extension that fails to render, say). Whatever
+   * saves, keeps or compares the body reads it here: a throw on the way would
+   * end a save, a backup or a leave check without a word.
+   */
+  const readBody = useCallback((): string | null => {
+    try {
+      lastBodyRef.current = isMarkdown
+        ? nodeDetailRef.current?.content || ''
+        : editorRef.getContent() || '';
+    } catch (error) {
+      unreadableRef.current = { error };
+      return null;
+    }
+    unreadableRef.current = null;
+    toldRef.current = false;
+    return lastBodyRef.current;
+  }, [editorRef, isMarkdown]);
+
+  /** once until the body can be read again, or the user asks again */
+  const tellUnreadable = useCallback(() => {
+    if (toldRef.current) return;
+    toldRef.current = true;
+    console.error('the body cannot be read', unreadableRef.current?.error);
+    message.error(UNREADABLE);
+  }, []);
+
+  const exportFile = (read: () => string, type: string) => {
+    let value: string;
+    try {
+      value = read();
+    } catch (error) {
+      console.error('the body cannot be exported', error);
+      message.error('没有导出：正文里有编辑器无法转换的内容');
+      return;
+    }
     if (!value) return;
     const completed = completeIncompleteLinks(value);
     let content = completed;
@@ -324,40 +385,58 @@ const Wrap = ({
   const handleExport = useCallback(
     async (type: string) => {
       if (type === 'html') {
-        const value = editorRef.getHTML() || '';
-        exportFile(value, type);
+        exportFile(() => editorRef.getHTML() || '', type);
       } else if (type === 'md') {
         if (isMarkdown) {
-          const value = nodeDetail?.content || '';
-          exportFile(value, type);
+          exportFile(() => nodeDetail?.content || '', type);
         } else if (editorRef) {
-          const value = editorRef.getMarkdown() || '';
-          exportFile(value, type);
+          exportFile(() => editorRef.getMarkdown() || '', type);
         }
       }
     },
     [editorRef, nodeDetail?.content, nodeDetail?.name, isMarkdown],
   );
 
-  /** title and body as they are in the editor now */
+  /**
+   * title and body as they are in the editor now, to be saved or kept; null
+   * when the body cannot be read, which the user is told
+   */
   const currentDraft = useCallback(() => {
-    const content = isMarkdown
-      ? nodeDetailRef.current?.content || ''
-      : editorRef.getContent() || '';
-    return { name: titleRef.current || '', content };
-  }, [editorRef, isMarkdown]);
+    const content = readBody();
+    if (content !== null) return { name: titleRef.current || '', content };
+    tellUnreadable();
+    return null;
+  }, [readBody, tellUnreadable]);
+
+  /** what is kept in this browser instead: the body as the editor holds it */
+  const unreadableDraft = () => {
+    try {
+      const doc = JSON.stringify(editorRef.getJSON());
+      return {
+        name: titleRef.current || '',
+        content: lastBodyRef.current,
+        doc,
+      };
+    } catch (error) {
+      console.error('the body cannot be kept either', error);
+      return null;
+    }
+  };
 
   const isDirty = useCallback(() => {
     const saved = savedRef.current;
-    const draft = currentDraft();
-    if (draft.name !== saved.name) return true;
-    if (saved.content === null) return touchedRef.current;
-    return draft.content !== saved.content;
-  }, [currentDraft]);
+    const content = readBody();
+    if ((titleRef.current || '') !== saved.name) return true;
+    // nothing to compare: whether anything was edited
+    if (content === null || saved.content === null) return touchedRef.current;
+    return content !== saved.content;
+  }, [readBody]);
 
   // the session lives as long as the editor: it reads the latest callbacks
   const currentDraftRef = useRef(currentDraft);
   currentDraftRef.current = currentDraft;
+  const unreadableDraftRef = useRef(unreadableDraft);
+  unreadableDraftRef.current = unreadableDraft;
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
   const onSavedRef = useRef((draft: { name: string; content: string }) => {
@@ -365,7 +444,9 @@ const Wrap = ({
   });
   onSavedRef.current = (draft: { name: string; content: string }) => {
     savedRef.current = { ...draft };
-    touchedRef.current = false;
+    // typed on since the save started? Asked again once the body cannot be
+    // read and so not be compared
+    touchedRef.current = readBody() !== draft.content;
     // saved after the editor was left: only the baseline (the layout
     // shows another document now)
     if (!mountedRef.current) return;
@@ -402,7 +483,9 @@ const Wrap = ({
   }, [draftSaver, draftTarget]);
 
   /**
-   * Saves title and body if they changed. If not, looks whether somebody else
+   * Saves title and body if they changed. byUser: asked for, not by itself
+   * when the tab is left; told each time when the body cannot be read. If
+   * nothing changed, looks whether somebody else
    * changed them since: then their text is shown instead of confirming a save,
    * or publishing what the user has not seen. explicit: the user asked to save
    * (button, Ctrl+S): confirm it; else it is for publishing, or the tab was
@@ -412,12 +495,15 @@ const Wrap = ({
    * be told whether there is one.
    */
   const saveDraft = useCallback(
-    async (explicit: boolean) => {
+    async (explicit: boolean, byUser = true) => {
       const session = sessionRef.current;
       if (!editorRef?.editor || !session) return true;
+      if (byUser) toldRef.current = false;
       const unsaved = () =>
         isDirty() || !!draftSaver.conflictOf(draftTarget.nodeId);
       if (!unsaved()) {
+        // nothing was edited, but what is shown is not what could be saved
+        if (explicit && !currentDraft()) return false;
         const found = await checkDraft();
         if (!mountedRef.current) return false;
         if (found === 'current') {
@@ -444,7 +530,15 @@ const Wrap = ({
       return true;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [editorRef, isDirty, draftSaver, draftTarget, checkDraft, showLatest],
+    [
+      editorRef,
+      isDirty,
+      currentDraft,
+      draftSaver,
+      draftTarget,
+      checkDraft,
+      showLatest,
+    ],
   );
 
   const handleRename = async (name: string, emoji: string) => {
@@ -752,6 +846,13 @@ const Wrap = ({
       restoredWriter: restoredFrom?.writer,
       getDraft: () => currentDraftRef.current(),
       isDirty: () => isDirtyRef.current(),
+      getUnreadable: () => unreadableDraftRef.current(),
+      onLeftUnreadable: kept =>
+        message.error(
+          kept
+            ? '刚才离开的文档没有保存：正文里有编辑器无法转换的内容。修改已暂存在本机，重新打开那篇文档时可以恢复'
+            : '刚才离开的文档没有保存：正文里有编辑器无法转换的内容，最后的修改也没能暂存在本机',
+        ),
       onSaved: draft => onSavedRef.current(draft),
       onState: setSessionState,
       onBeforeLoginRedirect,
@@ -762,6 +863,7 @@ const Wrap = ({
       sessionRef.current = null;
       // saved together with the body by the leave
       debouncedUpdateTitle.cancel();
+      toldRef.current = true; // onLeftUnreadable tells instead
       void session.leave();
       if (editorRef) editorRef.editor.destroy();
     };
@@ -775,7 +877,7 @@ const Wrap = ({
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        if (isDirty() && !draftSaver.isHalted()) saveDraft(false);
+        if (isDirty() && !draftSaver.isHalted()) saveDraft(false, false);
         else void sessionRef.current?.flushBackup();
         return;
       }
@@ -811,13 +913,21 @@ const Wrap = ({
   // the layout's leave check and conflict dialog read and reset this editor
   useEffect(() => {
     const markClean = () => {
-      savedRef.current = { ...currentDraft() };
+      savedRef.current = { name: titleRef.current || '', content: readBody() };
       touchedRef.current = false;
     };
     const handle = {
       id: draftTarget.nodeId,
-      getDraft: () => ({
-        ...currentDraft(),
+      getDraft: () => {
+        toldRef.current = false; // asked for by the conflict dialog
+        const draft = currentDraft();
+        return (
+          draft && { ...draft, contentType: defaultDetail.meta?.content_type }
+        );
+      },
+      peek: () => ({
+        name: titleRef.current || '',
+        content: readBody(),
         contentType: defaultDetail.meta?.content_type,
       }),
       markSaved: (fields: { name?: string; content?: string }) => {
@@ -825,17 +935,18 @@ const Wrap = ({
           name: fields.name ?? savedRef.current.name,
           content: fields.content ?? savedRef.current.content,
         };
-        touchedRef.current = false;
+        touchedRef.current = readBody() !== savedRef.current.content;
+        setRestoredUnsaved(false);
         setIsEditing(isDirty());
         // nothing unsaved any more: drops the backup and the failed state
         void sessionRef.current?.save();
       },
-      reload: () => {
+      reload: (keepBackup?: boolean) => {
         // the user gave up their changes: nothing may be saved on the way
         debouncedUpdateTitle.cancel();
         debouncedUpdateSummary.cancel();
         markClean();
-        void sessionRef.current?.discard();
+        void sessionRef.current?.discard(keepBackup);
         onReload();
       },
       isDirty,
@@ -851,10 +962,10 @@ const Wrap = ({
           })
         );
       },
-      discard: async () => {
+      discard: async (keepBackup?: boolean) => {
         debouncedUpdateTitle.cancel();
         markClean();
-        await sessionRef.current?.discard();
+        await sessionRef.current?.discard(keepBackup);
       },
       flushBackup: () =>
         sessionRef.current?.flushBackup() ?? Promise.resolve(true),
@@ -863,6 +974,7 @@ const Wrap = ({
           saving: false,
           failure: null,
           conflict: false,
+          unreadable: false,
           retryAt: null,
           retriesExhausted: false,
           backup: 'none' as const,
@@ -873,7 +985,7 @@ const Wrap = ({
     return () => {
       if (currentDocRef.current === handle) currentDocRef.current = null;
     };
-  }, [currentDraft, isDirty, draftSaver, draftTarget, onReload]);
+  }, [currentDraft, readBody, isDirty, draftSaver, draftTarget, onReload]);
 
   // a failed local backup is said once (the header keeps showing it)
   const backupFailedRef = useRef(false);
@@ -905,6 +1017,12 @@ const Wrap = ({
           : '';
     if (st.failure === 'unauthorized') {
       return { text: `未保存：登录已失效${kept}`, level: 'error' };
+    }
+    if (st.unreadable) {
+      return {
+        text: `未保存：正文里有无法保存的内容，请撤销或删除最近插入的内容${kept}`,
+        level: 'error',
+      };
     }
     // also while an automatic retry runs (its failure is still set)
     if (st.saving) {

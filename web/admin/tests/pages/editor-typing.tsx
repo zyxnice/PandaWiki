@@ -9,6 +9,7 @@ import Edit from '@/pages/document/editor/edit';
 import store from '@/store';
 import { setKbId, setUser } from '@/store/slices/config';
 import { theme } from '@/themes';
+import { getBrowserDraftBackup } from '@/utils/draftBackup';
 import { ThemeProvider } from '@ctzhian/ui';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
@@ -24,6 +25,7 @@ const win = window as unknown as typeof window & {
   toChrome: (payload: string) => void;
   fromChrome?: () => void;
   switchTo: (id: string) => void;
+  goTo: (id: string) => void;
   refreshCatalog: () => Promise<unknown>;
   editorTyping: Promise<unknown>;
   cases: string;
@@ -71,6 +73,8 @@ const Switcher = () => {
   const { requestLeave, refreshCatalog } = useOutletContext<WrapContext>();
   const navigate = useNavigate();
   win.switchTo = id => requestLeave(() => navigate(`/doc/editor/${id}`));
+  // as the browser's back button does: without the leave check
+  win.goTo = id => navigate(`/doc/editor/${id}`);
   win.refreshCatalog = refreshCatalog;
   return null;
 };
@@ -101,7 +105,10 @@ const open = async <T,>(id: string, run: () => Promise<T>) => {
     </Provider>,
   );
   try {
-    await until('the editor', () => document.querySelector('.ProseMirror'));
+    // or the question whether to restore what was not saved
+    await until('the editor', () =>
+      document.querySelector('.ProseMirror, [role=dialog]'),
+    );
     await sleep(500);
     requests.length = 0;
     return await run();
@@ -348,14 +355,8 @@ const publish = async () => {
   await until('closed', () => !dialog());
 };
 
-/**
- * Everything is saved here, then somebody else writes and nothing more is
- * typed: saving and publishing have to show their text first.
- */
-const theirs = (id: string) => () => {
-  list(id);
-  const old = docs[id].content;
-  // the messages shown since the last look
+/** the messages shown from now on; splice them for those since the last look */
+const listen = () => {
   const messages: string[] = [];
   const watch = new MutationObserver(changes => {
     for (const { addedNodes } of changes)
@@ -368,6 +369,17 @@ const theirs = (id: string) => () => {
             .forEach(e => messages.push(e.textContent!));
   });
   watch.observe(document.body, { subtree: true, childList: true });
+  return { messages, stop: () => watch.disconnect() };
+};
+
+/**
+ * Everything is saved here, then somebody else writes and nothing more is
+ * typed: saving and publishing have to show their text first.
+ */
+const theirs = (id: string) => () => {
+  list(id);
+  const old = docs[id].content;
+  const { messages, stop } = listen();
   const told = async () => {
     await Promise.race([
       until('a message', () => messages.some(Boolean)),
@@ -463,7 +475,7 @@ const theirs = (id: string) => () => {
       ];
       return out;
     } finally {
-      watch.disconnect();
+      stop();
       docs[id].content = old;
     }
   });
@@ -804,6 +816,445 @@ const cases: Record<string, () => Promise<unknown>> = {
         published: releases(),
       };
     });
+  },
+  // an Excalidraw drawing is an empty box until it is drawn, then a picture
+  drawing: async () => {
+    list('html');
+    const listed = server.answer;
+    const old = docs.html.content;
+    const saved = () => contents().at(-1) as string;
+    const box = () =>
+      document.querySelector<HTMLElement>('.excalidraw-wrapper > *');
+    const asksBeforeClosing = () =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    // the styles are not in the bundle: these give the canvas its size, and
+    // put it above the buttons, which are not in their places either
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent =
+      '.excalidraw { position: relative; height: 100%; overflow: hidden } .excalidraw canvas { position: absolute; top: 0; left: 0; z-index: 9 }';
+    try {
+      const empty = await open('html', async () => {
+        await toEnd();
+        await type('one');
+        await press('插入', () => byText('button', '插入'));
+        await press('绘图', () => byText(':not(:has(*))', 'Excalidraw 绘图'));
+        await until('the box', box);
+        rich().editor.commands.focus(1);
+        await type('two');
+        const asks = asksBeforeClosing();
+        await chrome(key('s', MOD));
+        await until('the save', saved);
+        await sleep(300);
+        await menu('保存', '保存并发布');
+        await publish();
+        return { asks, saved: saved(), published: releases() };
+      });
+      docs.html.content = empty.saved;
+      const drawn = await open('html', async () => {
+        server.answer = r =>
+          r.url === '/api/v1/file/upload'
+            ? { success: true, data: { key: 'kb1/drawing.svg' } }
+            : listed(r);
+        (await until('the box', box))!.click();
+        await press(
+          'the tool',
+          () =>
+            document.querySelector<HTMLElement>(
+              '[data-testid="toolbar-rectangle"]',
+            )!,
+        );
+        const { x, y } = center(
+          document.querySelector('.excalidraw canvas.interactive')!,
+        );
+        const mouse = (type: string, by: number): Command => [
+          'Input.dispatchMouseEvent',
+          { type, x: x + by, y: y + by, button: 'left', clickCount: 1 },
+        ];
+        await chrome([
+          mouse('mousePressed', 0),
+          mouse('mouseMoved', 30),
+          mouse('mouseMoved', 60),
+          mouse('mouseReleased', 60),
+        ]);
+        await press('保存为图片导入', () =>
+          byText('[role=dialog] button', '保存为图片导入'),
+        );
+        await until('the picture', () => rich().querySelector('img'));
+        await chrome(key('s', MOD));
+        await until('the save', saved);
+        await sleep(300);
+        return saved();
+      });
+      docs.html.content = drawn;
+      const reopened = await open('html', async () => ({
+        text: body().trim(),
+        picture: rich().querySelector('img')?.getAttribute('src'),
+        box: !!box(),
+      }));
+      return { empty, drawn: drawn.replace(/ width="\d+"/, ''), reopened };
+    } finally {
+      docs.html.content = old;
+      style.remove();
+    }
+  },
+  // the editor cannot turn its body into text any more, as when a node of an
+  // extension fails to render: every way to save, keep or leave it
+  unreadable: async () => {
+    const { messages, stop } = listen();
+    const out: Record<string, unknown> = {};
+    /** what the user is told by it, and what is sent */
+    const said = async (name: string, run: () => unknown) => {
+      messages.length = 0;
+      requests.length = 0;
+      await run();
+      await sleep(1500);
+      out[name] = [messages.filter(Boolean), contents(), releases()];
+    };
+    const editor = () => rich().editor as unknown as Record<string, unknown>;
+    const fail = () => {
+      throw new RangeError('TECHNICAL_DETAIL');
+    };
+    const breakIt = () => (editor().getHTML = fail);
+    const status = () => /未保存：.*/.exec(document.body.innerText)?.[0];
+    const closing = () =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    const save = () => chrome(key('s', MOD));
+    const hide = () => (setHidden(true), setHidden(false));
+    const answer = (text: string) =>
+      press(text, () => byText('[role=dialog] button', text));
+    const restore = async (text: string) => {
+      await answer('恢复');
+      await until(text, () => body()?.includes(text));
+      await sleep(500);
+    };
+    const downloads: string[] = [];
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      downloads.push(this.download);
+    };
+    // the backup is found again by the knowledge base as well
+    add('broken', '<p>rich</p>', 'html');
+    Object.assign(docs.broken, { kb_id: 'kb1' });
+    try {
+      // nothing was edited: nothing to ask about, but not "saved" either
+      await open('broken', async () => {
+        breakIt();
+        await said('untouched', save);
+        out.untouchedAsks = closing();
+      });
+      await open('broken', async () => {
+        list('broken', 'other');
+        breakIt();
+        await toEnd();
+        await said('typed', () => type('lost'));
+        await said('typedOn', () => type('more'));
+        out.status = status();
+        await said('hidden', hide);
+        await said('key', save);
+        await said('button', () => menu('保存', '保存'));
+        await said('publish', () => menu('保存', '保存并发布'));
+        out.publishing = !!dialog();
+        await said('export', async () => {
+          await press('导出', () => byText('button', '导出'));
+          await press('导出 HTML', () =>
+            byText('.MuiStack-root, .cascader-item, li, div', '导出 HTML'),
+          );
+        });
+        out.downloads = downloads.length;
+        out.asks = closing();
+        await said('switch', () => win.switchTo('other'));
+        out.blocked = dialog()?.textContent;
+        await answer('留下');
+        out.stayed = body()?.trim();
+        // the browser's back button: the page goes without a question
+        messages.length = 0;
+        requests.length = 0;
+      });
+      await sleep(500);
+      out.left = [messages.filter(Boolean), contents()];
+      await open('broken', async () => {
+        out.found = dialog()?.textContent?.includes('不能在这里对比');
+        await restore('lostmore');
+        // it still cannot be read, and not even be kept
+        breakIt();
+        editor().getJSON = fail;
+        await toEnd();
+        await said('notKept', () => type('x'));
+        out.notKeptStatus = status();
+        win.switchTo('other');
+        await until('the dialog', dialog);
+        out.notKeptBlocked =
+          dialog()?.textContent?.includes('离开后修改将无法找回');
+        await answer('留下');
+      });
+      // the last backup is still there
+      await open('broken', async () => {
+        await restore('lostmore');
+        await said('repaired', save);
+        out.repairedStatus = status() ?? '';
+        // broken and undone at once: nothing is unsaved
+        breakIt();
+        await toEnd();
+        await type('y');
+        await sleep(1500);
+        const broken = !!status();
+        delete editor().getHTML;
+        await chrome(key('Backspace'));
+        await sleep(1500);
+        out.undone = [broken, status() ?? '', closing()];
+        // given up: it leaves
+        breakIt();
+        await type('z');
+        win.switchTo('other');
+        await answer('放弃修改并离开');
+        await answer('确认放弃（修改将丢失）');
+        out.gaveUp = await until('the other', () =>
+          body()?.startsWith('# other'),
+        );
+      });
+      await open('broken', async () => {
+        out.nothingKept = !dialog();
+        // refused, then it cannot be read: the older text is not sent instead
+        server.answer = r =>
+          r.method === 'PUT'
+            ? {
+                success: false,
+                code: 40009,
+                data: { current_version: 'theirs', updated_at: '' },
+              }
+            : undefined;
+        await toEnd();
+        await type('one');
+        await save();
+        await until('the conflict', dialog);
+        breakIt();
+        await said('overwrite', () => answer('用我的内容覆盖'));
+      });
+      // kept by an editor that knew more nodes: not opened as an empty text
+      docs.gone = { ...docs.broken, id: 'gone' };
+      const where = { userId: 'u1', kbId: 'kb1', nodeId: 'gone' };
+      const doc = '{"type":"doc","content":[{"type":"gone"}]}';
+      const backup = getBrowserDraftBackup();
+      await backup.write({
+        ...where,
+        name: 'name',
+        content: '',
+        doc,
+        contentType: 'html',
+        baseVersion: '',
+      });
+      out.unknown = await open('gone', async () => {
+        await answer('恢复');
+        await until('the text', () => document.body.innerText.includes(doc));
+        return [!!rich(), contents()];
+      });
+      out.unknownKept = (await backup.read(where))?.doc === doc;
+      return out;
+    } finally {
+      HTMLAnchorElement.prototype.click = click;
+      stop();
+    }
+  },
+  // the same, for a save that is refused or comes back meanwhile. As in a
+  // review: a text with a Q cannot be read, without it it can be again
+  unreadableRefused: async () => {
+    const out: Record<string, unknown> = {};
+    const backup = getBrowserDraftBackup();
+    const doc = (id: string, content = '<p>rich</p>') => {
+      add(id, content, 'html');
+      Object.assign(docs[id], { kb_id: 'kb1' });
+    };
+    const keptOf = async (id: string) =>
+      (await backup.read({ userId: 'u1', kbId: 'kb1', nodeId: id }))?.doc;
+    const editor = () => rich().editor as any;
+    const status = () => /未保存：.*/.exec(document.body.innerText)?.[0] ?? '';
+    const closing = () =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    const save = () => chrome(key('s', MOD));
+    const answer = (text: string) =>
+      press(text, () => byText('[role=dialog] button', text));
+    const buttons = () =>
+      [...document.querySelectorAll('[role=dialog] button')]
+        .filter(it => !(it as HTMLButtonElement).disabled)
+        .map(it => it.textContent);
+    const refuse = (which: (body: Record<string, unknown>) => unknown) => {
+      server.answer = r =>
+        r.method === 'PUT' && r.body && which(r.body)
+          ? {
+              success: false,
+              code: 40009,
+              data: { current_version: 'theirs', updated_at: '' },
+            }
+          : undefined;
+    };
+    /** a save on its way that is answered by the function returned */
+    const hold = async () => {
+      let answered = () => {};
+      const wait = new Promise<number>(done => (answered = () => done(0)));
+      server.latency = r => (r.method === 'PUT' ? wait : 5);
+      const before = saves().length;
+      await save();
+      await until('the save', () => saves().length > before);
+      return () => answered();
+    };
+    let broken = false;
+    let proto: any;
+    await open('html', async () => {
+      proto = editor();
+      while (!Object.hasOwn(proto, 'getHTML'))
+        proto = Object.getPrototypeOf(proto);
+    });
+    const { getHTML } = proto;
+    proto.getHTML = function () {
+      if (broken || this.state.doc.textContent.includes('Q'))
+        throw new RangeError('TECHNICAL_DETAIL');
+      return getHTML.call(this);
+    };
+    /** the title is refused while the text cannot be read */
+    const titleRefused = async () => {
+      refuse(body => body.name !== undefined && body.content === undefined);
+      await toEnd();
+      await type('mineQ');
+      focusEnd(title());
+      await type('T');
+      await until('the conflict', dialog);
+    };
+    try {
+      // A: staying to repair the text, then deciding
+      doc('q1');
+      await open('q1', async () => {
+        await titleRefused();
+        out.asked = [
+          buttons(),
+          dialog()!.textContent!.includes('你的这份内容暂时取不出来'),
+        ];
+        await answer('先留下继续编辑');
+        await until('closed', () => !dialog());
+        out.stayed = [body()?.trim(), closing()];
+        await toEnd();
+        await chrome(key('Backspace'));
+        await save();
+        await until('the conflict', dialog);
+        out.askedAgain = buttons();
+        refuse(() => false);
+        await answer('用我的内容覆盖');
+        await until('closed', () => !dialog());
+        const { name, content } = saves().at(-1)!.body!;
+        out.overwritten = [name, content];
+      });
+      // giving up what cannot be shown: the backup stays until it is seen
+      doc('q2');
+      await open('q2', async () => {
+        await titleRefused();
+        await answer('查看最新内容');
+        await until('the latest', () =>
+          dialog()!.textContent!.includes('rich'),
+        );
+        out.compared = buttons();
+        await answer('放弃我的修改，使用最新内容');
+        out.givingUp = [
+          /放弃的是.*?。.*?。/.exec(dialog()!.textContent!)?.[0],
+          buttons(),
+        ];
+        await answer('确认放弃（本机暂存保留）');
+        await answer('恢复');
+        await until('the text', () => body()?.trim() === 'richmineQ');
+        await sleep(500);
+        out.restored = [title().value, status()];
+        // saved over theirs: not "restored, unsaved" any more
+        await toEnd();
+        await chrome(key('Backspace'));
+        refuse(it => !it.force);
+        await save();
+        await answer('用我的内容覆盖');
+        await until('closed', () => !dialog());
+        out.restoredSaved = [contents().at(-1), status()];
+      });
+      // B: typed on while the save is refused
+      doc('q3');
+      await open('q3', async () => {
+        list('q3', 'other');
+        const listed = server.answer;
+        refuse(() => true);
+        const refused = server.answer;
+        server.answer = it => refused(it) ?? listed(it);
+        await toEnd();
+        await type('a');
+        const answered = await hold();
+        await type('morelostQ');
+        answered();
+        await answer('查看最新内容');
+        await sleep(500);
+        out.typedOn = [buttons(), dialog()!.textContent!.includes('richa')];
+        await answer('先留下继续编辑');
+        win.switchTo('other');
+        await answer('查看最新内容');
+        await answer('放弃我的修改并离开');
+        await answer('确认放弃（本机暂存保留）');
+        await until('the other', () => body()?.startsWith('# other'));
+        out.leftKept = (await keptOf('q3'))?.includes('richamorelostQ');
+      });
+      // left while the save is on its way: overwriting with what was sent
+      // does not drop the newer text
+      doc('q4');
+      await open('q4', async () => {
+        refuse(it => !it.force);
+        await toEnd();
+        await type('a');
+        const answered = await hold();
+        await type('moreQ');
+        win.goTo('other');
+        await until('the other', () => body()?.startsWith('# other'));
+        answered();
+        await answer('用我的内容覆盖');
+        await until('closed', () => !dialog());
+        await sleep(300);
+        out.leftOverwritten = [
+          contents().at(-1),
+          (await keptOf('q4'))?.includes('richamoreQ'),
+        ];
+      });
+      // typed on while it is saved, and only then it cannot be read
+      doc('q5');
+      await open('q5', async () => {
+        await toEnd();
+        await type('a');
+        const answered = await hold();
+        await type('b');
+        answered();
+        await sleep(300);
+        broken = true;
+        out.savedThenBroken = closing();
+        broken = false;
+      });
+      doc('q6');
+      await open('q6', async () => {
+        refuse(it => !it.force);
+        await toEnd();
+        await type('a');
+        await save();
+        await until('the conflict', dialog);
+        server.latency = r => (r.method === 'PUT' ? 500 : 5);
+        byText('[role=dialog] button', '用我的内容覆盖')!.click();
+        await sleep(100);
+        editor().commands.insertContentAt(1, 'b');
+        await until('closed', () => !dialog());
+        broken = true;
+        out.overwrittenThenBroken = closing();
+        broken = false;
+      });
+      // it cannot be read from the start: what is changed then, also without
+      // a key, is an edit
+      doc('q7', '<p>richQ</p>');
+      await open('q7', async () => {
+        const before = closing();
+        editor().commands.insertContentAt(1, 'x');
+        out.openedBroken = [before, closing()];
+      });
+      return out;
+    } finally {
+      proto.getHTML = getHTML;
+    }
   },
   ...Object.fromEntries(['md', 'html'].map(id => [`theirs-${id}`, theirs(id)])),
 };

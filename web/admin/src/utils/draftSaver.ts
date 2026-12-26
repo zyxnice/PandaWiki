@@ -76,8 +76,16 @@ export type PendingConflict = DraftTarget & {
   conflict: DraftConflict;
 };
 
-/** Why a save failed: see failureOf. */
-export type SaveFailure = 'unauthorized' | 'unavailable' | 'timeout' | 'error';
+/**
+ * Why a save failed: see failureOf. 'unreadable': the editor could not turn
+ * its body into text, nothing was sent (utils/draftSession).
+ */
+export type SaveFailure =
+  | 'unauthorized'
+  | 'unavailable'
+  | 'timeout'
+  | 'error'
+  | 'unreadable';
 
 /** The save may have reached the server, or may later: worth retrying. */
 export const isRetryable = (failure: SaveFailure | null | undefined) =>

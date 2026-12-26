@@ -82,11 +82,11 @@ export const ADDED_HTML = {
   'unfinished video': '<video controls="true" width="760"></video>',
 };
 
-/** what the editor of the console knows, but cannot save */
-export const DRAWINGS = [
-  '<figure data-type="excalidraw"><p>文字</p></figure>',
-  '<figure data-type="excalidraw"></figure>',
-];
+/**
+ * an Excalidraw drawing before it is drawn: a box to click in the editor of
+ * the console, nothing for a reader. Once drawn it is a picture.
+ */
+export const DRAWING = '<figure data-type="excalidraw"></figure>';
 
 /** name -> what a Markdown document gets */
 export const ADDED_MD = {

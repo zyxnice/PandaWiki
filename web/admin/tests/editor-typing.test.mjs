@@ -168,6 +168,115 @@ describe('document editor', { concurrency: 2 }, () => {
     },
   );
 
+  // With the empty box in the text the body could not be read: nothing was
+  // saved, kept in this browser or asked about when closing, without a word.
+  test('a text with a drawing is saved, drawn or not', { skip }, async () => {
+    const { drawing } = await run('^drawing$');
+    const picture = '/static-file/kb1/drawing.svg';
+    assert.deepEqual(drawing, {
+      empty: {
+        asks: true,
+        saved:
+          '<p>tworichone</p><figure data-type="excalidraw"></figure><p></p>',
+        published: 1,
+      },
+      drawn: `<p>tworichone</p><p><img src="${picture}"></p><p></p>`,
+      reopened: { text: 'tworichone', picture, box: false },
+    });
+  });
+
+  // The body could not be turned into text (a node that fails to render, say):
+  // saving, publishing, leaving and closing did nothing, without a word.
+  // Each entry: the messages, the bodies sent, how often it was published.
+  test('a body that cannot be read is not lost', { skip }, async () => {
+    const { unreadable } = await run('^unreadable$');
+    const { blocked, ...rest } = unreadable;
+    assert.match(
+      blocked,
+      /^保存失败，还没有离开这篇文档正文里有编辑器无法转换/,
+    );
+    assert.match(blocked, /修改已暂存在本机浏览器/);
+    const told =
+      '内容没有保存：正文里有编辑器无法转换的内容，请撤销或删除最近插入的内容后再保存';
+    const status =
+      '未保存：正文里有无法保存的内容，请撤销或删除最近插入的内容，';
+    const nothing = [[], [], 0];
+    const refused = [[told], [], 0];
+    assert.deepEqual(rest, {
+      untouched: refused, // not "保存成功"
+      untouchedAsks: false,
+      // kept in this browser by itself: told once
+      typed: refused,
+      typedOn: nothing,
+      status: `${status}已在本机暂存`,
+      hidden: nothing,
+      // asked for: told each time
+      key: refused,
+      button: refused,
+      publish: refused,
+      publishing: false,
+      export: [['没有导出：正文里有编辑器无法转换的内容'], [], 0],
+      downloads: 0,
+      asks: true,
+      switch: nothing, // the dialog tells
+      stayed: 'richlostmore',
+      left: [
+        [
+          '刚才离开的文档没有保存：正文里有编辑器无法转换的内容。修改已暂存在本机，重新打开那篇文档时可以恢复',
+        ],
+        [],
+      ],
+      found: true,
+      notKept: [
+        [
+          told,
+          '本机暂存失败（写入出错），未保存的修改只在当前页面中，请尽快保存或复制',
+        ],
+        [],
+        0,
+      ],
+      notKeptStatus: `${status}本机暂存失败（写入出错）`,
+      notKeptBlocked: true,
+      repaired: [['保存成功'], ['<p>richlostmore</p>'], 0],
+      repairedStatus: '',
+      undone: [true, '', false],
+      gaveUp: true,
+      nothingKept: true,
+      overwrite: refused,
+      unknown: [false, []],
+      unknownKept: true,
+    });
+  });
+
+  // The conflict dialog showed what was refused before as "mine", could not be
+  // closed, and giving up dropped the backup as well.
+  test('the same when a save is refused or on its way', { skip }, async () => {
+    const { unreadableRefused } = await run('^unreadableRefused$');
+    const latest = '查看最新内容';
+    const stay = '先留下继续编辑';
+    assert.deepEqual(unreadableRefused, {
+      asked: [[latest, stay], true],
+      stayed: ['richmineQ', true],
+      askedAgain: [latest, '用我的内容覆盖'],
+      overwritten: ['name q1T', '<p>richmine</p>'],
+      // neither copied nor used to overwrite
+      compared: ['放弃我的修改，使用最新内容', stay],
+      givingUp: [
+        '放弃的是标题「name q2T」和上次保存之后对正文的全部修改，包括这里显示不出来的部分。本机暂存会保留，重新打开这篇文档时可以恢复，或确认丢弃。',
+        ['确认放弃（本机暂存保留）', stay],
+      ],
+      restored: ['name q2T', '未保存：已从本机恢复，保存后生效'],
+      restoredSaved: ['<p>richmine</p>', ''],
+      typedOn: [['放弃我的修改，使用最新内容', stay], false],
+      leftKept: true,
+      leftOverwritten: ['<p>richa</p>', true],
+      // edits made while a save was on its way are still asked about
+      savedThenBroken: true,
+      overwrittenThenBroken: true,
+      openedBroken: [false, true],
+    });
+  });
+
   for (const id of ['md', 'html'])
     test(
       `saving and publishing look for what somebody else wrote (${id})`,

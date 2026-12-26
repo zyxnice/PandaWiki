@@ -65,6 +65,12 @@ const DraftBackupDialog = ({
           )}
           <br />
           “恢复”会把这些修改放回编辑器（仍需保存）；“丢弃”后无法找回。
+          {backup.doc !== undefined && (
+            <>
+              <br />
+              其中有编辑器无法转换的内容，不能在这里对比；恢复后如果还不能保存，请先删除那部分内容。
+            </>
+          )}
         </Box>
         {compare && (
           <Box sx={{ mt: 2 }}>
@@ -101,7 +107,7 @@ const DraftBackupDialog = ({
         )}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2, gap: 1 }}>
-        {!compare && (
+        {!compare && backup.doc === undefined && (
           <Button variant='outlined' onClick={() => setCompare(true)}>
             对比
           </Button>

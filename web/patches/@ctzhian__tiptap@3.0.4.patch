@@ -1306,6 +1306,32 @@ index e65b10082737378dc18587f89f9860132b4fd3f2..1c1a40e0ee1a471730e288cdf50a7e19
    addNodeView: function addNodeView() {
      return ReactNodeViewRenderer(CodeBlockView);
    }
+diff --git a/dist/extension/node/DrawPanel.js b/dist/extension/node/DrawPanel.js
+index 3355e5adcaede715bebbd6bf5fb3c05646e6f1b0..09173b4953d27ebbe8d7e66ee8d5f6b3b6e779cf 100644
+--- a/dist/extension/node/DrawPanel.js
++++ b/dist/extension/node/DrawPanel.js
+@@ -26,14 +26,19 @@ export var ExcalidrawExtension = function ExcalidrawExtension() {
+     },
+     parseHTML: function parseHTML() {
+       return [{
+-        tag: 'figure[data-type="excalidraw"]'
++        tag: 'figure[data-type="excalidraw"]',
++        // 占位框里没有内容；网页里带内容的 figure 按普通正文读，不丢掉里面的内容
++        getAttrs: function getAttrs(element) {
++          return element.childElementCount || element.textContent.trim() ? false : null;
++        }
+       }];
+     },
+     renderHTML: function renderHTML(_ref) {
+       var HTMLAttributes = _ref.HTMLAttributes;
++      // 没有子内容的节点不能留内容的位置（0），否则整篇正文转不成 HTML，存不了
+       return ['figure', mergeAttributes({
+         'data-type': 'excalidraw'
+-      }, HTMLAttributes, this.options.HTMLAttributes), 0];
++      }, HTMLAttributes, this.options.HTMLAttributes)];
+     }
+   }, createBlockMarkdownSpec({
+     nodeName: 'excalidraw'
 diff --git a/dist/extension/node/FileHandler.d.ts b/dist/extension/node/FileHandler.d.ts
 index ca63a9b00cb9aa2cd5c3426b1aa959e58cfc2ec4..88ecd4d03f60b3b89150194dd24e9864c5f0c49a 100644
 --- a/dist/extension/node/FileHandler.d.ts

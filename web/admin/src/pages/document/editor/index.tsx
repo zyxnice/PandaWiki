@@ -44,14 +44,22 @@ import LeaveBlockedDialog from './component/LeaveBlockedDialog';
 /** The document open in the editor, registered by the editor (edit/Wrap). */
 export interface CurrentDocHandle extends LeaveDoc {
   id: string;
-  /** title and body as they are in the editor now */
-  getDraft: () => Required<DraftFields> & { contentType?: string };
+  /**
+   * title and body as they are in the editor now; null when the body cannot
+   * be read (the user is told)
+   */
+  getDraft: () => (Required<DraftFields> & { contentType?: string }) | null;
+  /** the same, without telling: content is null when it cannot be read */
+  peek: () => { name: string; content: string | null; contentType?: string };
   /** the draft was saved with these values (e.g. by the conflict dialog) */
   markSaved: (fields: DraftFields) => void;
-  /** drops what is in the editor and loads the latest draft */
-  reload: () => void;
-  /** writes the unsaved changes to the local backup now */
-  flushBackup: () => Promise<unknown>;
+  /**
+   * drops what is in the editor and loads the latest draft; keepBackup: the
+   * local backup stays, and is offered at once
+   */
+  reload: (keepBackup?: boolean) => void;
+  /** writes the unsaved changes to the local backup now; false: it failed */
+  flushBackup: () => Promise<boolean>;
   sessionState: () => DraftSessionState;
 }
 
@@ -212,22 +220,29 @@ const DocEditor = () => {
       ? currentDocRef.current
       : null;
 
-  const conflictMine = (): DraftFields & { contentType?: string } => {
-    const doc = openConflictDoc();
-    return doc ? doc.getDraft() : conflict?.fields || {};
-  };
+  // never what was refused before when the open document cannot be read: the
+  // editor holds newer text
+  const conflictMine = () =>
+    openConflictDoc()?.peek() ?? conflict?.fields ?? {};
 
   // the local backup of a document already left (the open one's backup is
-  // handled by its editor)
-  const removeLeftBackup = (pending: PendingConflict) =>
-    draftBackup
-      .remove({ userId, kbId: pending.kbId, nodeId: pending.nodeId })
-      .catch(() => undefined);
+  // handled by its editor). Not one of a body that could not be read: it is
+  // newer than what was refused, and was never shown
+  const removeLeftBackup = async (pending: PendingConflict) => {
+    const key = { userId, kbId: pending.kbId, nodeId: pending.nodeId };
+    try {
+      const kept = await draftBackup.read(key);
+      if (kept?.doc === undefined) await draftBackup.remove(key);
+    } catch {
+      // kept: offered again when the document is opened
+    }
+  };
 
   const overwriteConflict = async () => {
     if (!conflict) return;
     const doc = openConflictDoc();
     const mine = doc ? doc.getDraft() : conflict.fields;
+    if (!mine) return; // cannot be read, the user was told
     const fields = { name: mine.name, content: mine.content };
     const res = await draftSaver.overwrite(conflict.nodeId, fields);
     if (res.status === 'saved') {
@@ -243,19 +258,19 @@ const DocEditor = () => {
     // refused again: onConflict already shows the newer state
   };
 
-  const discardConflict = async () => {
+  const discardConflict = async (keepBackup: boolean) => {
     if (!conflict) return;
     const doc = openConflictDoc();
     const leaving = conflictLeave;
     setConflictLeave(null);
     if (leaving && doc) {
       setConflict(null);
-      await leaving.discardAndLeave();
+      await leaving.discardAndLeave(keepBackup);
       return;
     }
     draftSaver.discard(conflict.nodeId);
     setConflict(null);
-    if (doc) doc.reload();
+    if (doc) doc.reload(keepBackup);
     else removeLeftBackup(conflict);
   };
 
@@ -389,9 +404,8 @@ const DocEditor = () => {
         onOverwrite={overwriteConflict}
         onDiscard={discardConflict}
         leaving={!!conflictLeave}
-        onStay={
-          conflictLeave && openConflictDoc() ? stayWithConflict : undefined
-        }
+        onBackup={async () => (await openConflictDoc()?.flushBackup()) ?? false}
+        onStay={openConflictDoc() ? stayWithConflict : undefined}
       />
       <LeaveBlockedDialog
         block={leaveBlock?.block || null}

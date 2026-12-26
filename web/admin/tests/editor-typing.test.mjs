@@ -274,6 +274,10 @@ describe('document editor', { concurrency: 2 }, () => {
       savedThenBroken: true,
       overwrittenThenBroken: true,
       openedBroken: [false, true],
+      wentBack: {
+        q8: [true, '<p>richnew</p>', false, false],
+        q9: [true, '<p>richnew</p>', false, false],
+      },
     });
   });
 

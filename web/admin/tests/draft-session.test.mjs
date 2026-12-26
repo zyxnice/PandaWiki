@@ -149,9 +149,11 @@ const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
   const be = fakeBackend();
   be.answer = answer;
   const conflicts = [];
+  const gone = [];
   const saver = saverMod.createDraftSaver({
     put: be.put,
     onConflict: p => conflicts.push(p),
+    onConflictGone: id => gone.push(id),
   });
   saver.setVersion('n1', 'v0');
   const mem = store ?? backupMod.createMemoryBackupStore();
@@ -188,6 +190,7 @@ const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
     states,
     key,
     conflicts,
+    gone,
   };
 };
 
@@ -943,6 +946,81 @@ test('session: not readable for a while during a save, undone before it is saved
   await saving;
   assert.equal(s.session.getState().unreadable, false);
   assert.equal(s.mem.records.size, 0);
+});
+
+// The title was refused, the user stayed, and went away with the browser's
+// back button while the body cannot be read.
+const titleRefused = async over => {
+  const s = setup({ answer: 'conflict', ...over });
+  s.target = { nodeId: 'n1', kbId: 'kb', contentType: 'html' };
+  s.ed.content = 'mine';
+  s.ed.name = 'T';
+  s.ed.unreadable = true;
+  await s.saver.save(s.target, { name: 'T' });
+  assert.equal(s.saver.pendingConflicts().length, 1);
+  s.be.answer = 'ok';
+  s.be.version = 'theirs';
+  return s;
+};
+
+test('leave: a conflict does not outlive an unreadable body that is kept', async () => {
+  const s = await titleRefused();
+  const leaving = s.session.leave();
+  // opened again at once: loading waits, and its version is not lost
+  await s.saver.flush('n1');
+  assert.deepEqual(s.saver.pendingConflicts(), []);
+  s.saver.setVersion('n1', 'theirs');
+  await leaving;
+  assert.deepEqual(s.gone, ['n1']);
+  assert.equal(s.conflicts.length, 1);
+  const { doc, name, baseVersion } = await s.backup.read(s.key);
+  assert.deepEqual([doc, name, baseVersion], ['mine', 'T', 'v0']);
+
+  // the next save there is a save again, with the version check
+  const res = await s.saver.save(s.target, { name: 'later' });
+  assert.equal(res.status, 'saved');
+  assert.equal(s.be.sent.at(-1).name, 'later');
+  assert.equal(s.be.sent.at(-1).base_version, 'theirs');
+  // what was kept is based on the old version: asked about when it is saved
+  s.saver.setVersion('n1', baseVersion);
+  assert.equal((await s.saver.save(s.target, { name })).status, 'conflict');
+});
+
+test('leave: asks about the conflict when the unreadable body could not be kept', async () => {
+  const s = await titleRefused({
+    store: backupMod.createMemoryBackupStore({ quota: 1 }),
+  });
+  await s.session.leave();
+  assert.deepEqual(s.gone, []);
+  assert.deepEqual(
+    s.conflicts.map(it => it.fields),
+    [{ name: 'T' }, { name: 'T' }],
+  );
+  // and once that is decided nothing waits
+  s.be.version = 'v0';
+  assert.equal((await s.saver.overwrite('n1', { name: 'T' })).status, 'saved');
+  assert.deepEqual(s.saver.pendingConflicts(), []);
+});
+
+test('leave: a conflict refused again while leaving is still asked about', async () => {
+  const s = await titleRefused();
+  s.be.answer = 'conflict';
+  const overwriting = s.saver.overwrite('n1', { name: 'T' });
+  await s.session.leave();
+  assert.equal((await overwriting).status, 'conflict');
+  assert.deepEqual(s.gone, []);
+  assert.equal(s.conflicts.length, 2);
+  assert.equal(s.saver.pendingConflicts().length, 1);
+});
+
+test('leave: no conflict is left of changes that were undone', async () => {
+  const s = await titleRefused();
+  s.ed.unreadable = false;
+  Object.assign(s.ed, s.ed.saved);
+  await s.session.leave();
+  assert.deepEqual(s.saver.pendingConflicts(), []);
+  assert.deepEqual(s.gone, ['n1']);
+  assert.equal(s.be.sent.length, 1);
 });
 
 test('leave: a second click while saving does not start another save', async () => {

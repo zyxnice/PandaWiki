@@ -111,6 +111,11 @@ const DocEditor = () => {
         put: saveNodeDraft,
         getLatest: getStoredNodeDraft,
         onConflict: pending => setConflict({ ...pending }),
+        // left with the dialog still open
+        onConflictGone: nodeId => {
+          setConflict(now => (now?.nodeId === nodeId ? null : now));
+          setConflictLeave(null);
+        },
       }),
     [],
   );

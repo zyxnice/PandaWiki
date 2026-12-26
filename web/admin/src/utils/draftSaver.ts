@@ -127,12 +127,15 @@ export type DraftSaverOptions = {
   getLatest?: (target: DraftTarget) => Promise<LatestDraft>;
   /** a save was refused, or a held save joined a refused one */
   onConflict: (pending: PendingConflict) => void;
+  /** a refused save needs no decision any more (see left) */
+  onConflictGone?: (nodeId: string) => void;
 };
 
 export const createDraftSaver = ({
   put,
   getLatest,
   onConflict,
+  onConflictGone,
 }: DraftSaverOptions) => {
   const versions = new Map<string, string>();
   // the stored draft at a version, as far as known (to tell what a save of
@@ -462,6 +465,29 @@ export const createDraftSaver = ({
     seen(nodeId: string, latest: DraftConflict) {
       const pending = conflicts.get(nodeId);
       if (pending) pending.conflict = latest;
+    },
+
+    /**
+     * The document was left without another save, while a refused one may
+     * still wait for a decision. Nobody would be asked about it any more, so
+     * it ends here: with nothing left to decide when the changes are kept
+     * elsewhere (restoring them is checked again), else by asking now. In
+     * the queue, so a reload of the document waits for it.
+     */
+    left(nodeId: string, kept: Promise<boolean>): Promise<void> {
+      const pending = conflicts.get(nodeId);
+      if (!pending) return Promise.resolve();
+      return enqueue(nodeId, async () => {
+        const settled = await kept;
+        // decided meanwhile, or refused again and shown
+        if (conflicts.get(nodeId) !== pending) return;
+        if (settled) {
+          conflicts.delete(nodeId);
+          onConflictGone?.(nodeId);
+        } else {
+          onConflict(pending);
+        }
+      });
     },
 
     /** the user gave up their changes; the editor reloads the latest draft */

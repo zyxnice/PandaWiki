@@ -1251,6 +1251,45 @@ const cases: Record<string, () => Promise<unknown>> = {
         editor().commands.insertContentAt(1, 'x');
         out.openedBroken = [before, closing()];
       });
+      // the browser's back button, after staying or with the question still
+      // open: it is not asked about any more, and nothing of it comes back
+      out.wentBack = {};
+      for (const [id, stay] of [
+        ['q8', true],
+        ['q9', false],
+      ] as const) {
+        doc(id);
+        await open(id, async () => {
+          await titleRefused();
+          if (stay) {
+            await answer('先留下继续编辑');
+            await until('closed', () => !dialog());
+          }
+          win.goTo('other');
+          await until('the other', () => body()?.startsWith('# other'));
+          await until('closed', () => !dialog());
+          await until('nothing waits', () => !closing());
+          const kept = (await keptOf(id))?.includes('richmineQ');
+          refuse(() => false);
+          win.goTo(id);
+          await answer('丢弃');
+          await answer('确认丢弃（无法找回）');
+          await until('the text', () => body()?.trim() === 'rich');
+          await sleep(500);
+          const before = saves().length;
+          await toEnd();
+          await type('new');
+          await save();
+          await until('the save', () => saves().length > before);
+          await sleep(300);
+          (out.wentBack as Record<string, unknown>)[id] = [
+            kept,
+            contents().at(-1),
+            !!dialog(),
+            closing(),
+          ];
+        });
+      }
       return out;
     } finally {
       proto.getHTML = getHTML;

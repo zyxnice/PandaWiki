@@ -378,13 +378,17 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
       cancelRetry();
       if (wasStopped || !opts.isDirty()) {
         unregister();
-        return Promise.resolve();
+        // the changes a refused save was about were undone
+        return saver.left(opts.nodeId, Promise.resolve(true));
       }
       const draft = readDraft();
       const kept = backUp(draft);
       leftBackup = kept;
       if (!draft) {
-        return kept.then(opts.onLeftUnreadable).finally(unregister);
+        return Promise.all([
+          kept.then(opts.onLeftUnreadable),
+          saver.left(opts.nodeId, kept),
+        ]).finally(unregister);
       }
       // queued at once, so a reload of this document waits for it
       const saved = saver.save(target, draft);

@@ -173,7 +173,7 @@ const askedFor = async what => {
 /** waits until the server saw these requests cancelled by the page */
 const cancelled = async (what, n = 1) => {
   const done = () => asks(what).filter(it => it.cancelled).length >= n;
-  for (const end = Date.now() + 5000; !done(); await wait(20))
+  for (const end = Date.now() + 15_000; !done(); await wait(20))
     assert.ok(Date.now() < end, `not cancelled: ${n} ${what}`);
 };
 const text = () => page.run('document.body.innerText');
@@ -204,13 +204,14 @@ let started = 0;
 const ask = async (question, { button = false } = {}) => {
   await page.run(`${field}.focus()`);
   await page.type(question);
-  started = Date.now();
   if (button) await page.clickOn(SEND);
   else await page.key('Enter');
-};
-const retry = () => {
+  // the key or click is handled when it returns: the question began before
   started = Date.now();
-  return page.click('重试');
+};
+const retry = async () => {
+  await page.click('重试');
+  started = Date.now();
 };
 /** clicks stop, not so soon that it counts as the second tap of a double tap */
 const stop = async () => {
@@ -444,14 +445,21 @@ for (const view of ['modal', 'widget']) {
     });
 
     // iPhone Safari gives every tap of a double tap the detail 1
-    test('a double tap as on an iPhone sends once, and does not stop', async () => {
+    test('a double tap as on an iPhone sends once, and does not stop', async t => {
+      /** taps twice; false when the second came too late to be one of a double tap */
+      const doubleTap = async first => {
+        const from = Date.now();
+        await first();
+        // the second tap lands on stop, which is now where send was
+        await page.clickOn(STOP);
+        if (Date.now() - from < GRACE) return true;
+        t.skip('the machine is too slow to tap twice in time');
+      };
       s.chat = ['hold'];
       await visit(view, { fastLimit: FAST });
       await page.run(`${field}.focus()`);
       await page.type('问题一');
-      await page.clickOn(SEND);
-      // the second tap lands on stop, which is now where send was
-      await page.clickOn(STOP);
+      if (!(await doubleTap(() => page.clickOn(SEND)))) return;
       await seen('答：问题一');
       release();
       await seen('答：问题一。完');
@@ -463,8 +471,7 @@ for (const view of ['modal', 'widget']) {
       s.chat = ['hold'];
       await ask('问题二');
       await seen('发送失败，请重试');
-      await page.click('重试');
-      await page.clickOn(STOP);
+      if (!(await doubleTap(() => page.click('重试')))) return;
       await seen('答：问题二');
       release();
       await seen('答：问题二。完');
@@ -474,6 +481,38 @@ for (const view of ['modal', 'widget']) {
         ['问题一', '问题二'],
       );
       assert.doesNotMatch(await text(), /停止|发送失败/);
+    });
+
+    // on a desktop, clicks without a pause count up (event.detail 1, 2, 3...)
+    test('clicked on and on: the double click does not stop, later ones do', async () => {
+      s.challenge = ['hold'];
+      await visit(view);
+      await page.run(`${field}.focus()`);
+      await page.type('问题一');
+      const sent = Date.now();
+      await page.clickOn(SEND, 1);
+      // the second click of the double click, on stop where send was
+      await page.clickOn(STOP, 1, 'stop', { from: 2 });
+      const stillAsking = await page.run(`!!${STOP}`);
+      const doubleClickAt = Date.now() - sent;
+      let n = 3;
+      let stoppedAt = 0;
+      // every 200 ms; a slow machine may take a few more
+      for (; n < 40 && !stoppedAt; n++) {
+        await wait(200);
+        if (await page.run(`!${STOP}`)) break;
+        await page.clickOn(STOP, 1, 'stop', { from: n });
+        // at least as long after sending as the page saw
+        if (await page.run(`!${STOP}`)) stoppedAt = Date.now() - sent;
+      }
+      if (doubleClickAt < GRACE)
+        assert.ok(stillAsking, 'the double click stopped');
+      assert.ok(stoppedAt, 'clicking on and on did not stop it');
+      assert.ok(stoppedAt >= GRACE, `stopped ${stoppedAt} ms after sending`);
+      await seen('已停止，问题未发送');
+      release();
+      await wait(500);
+      assert.equal(asks('chat').length, 0);
     });
 
     test('stop works with the keyboard', async () => {

@@ -32,12 +32,13 @@ const CAP_PREFIX = /^pw-cap:(\d+)\/(challenge|redeem)$/;
 const solving = new Map<string, { endpoint: string; signal: AbortSignal }>();
 let solveCount = 0;
 
+// 组件只请求 apiEndpoint 后接 challenge、redeem，而 apiEndpoint 都是这里给的
+// 前缀，别的地址不会来；万一来了也不发
 const capFetch = (input: RequestInfo | URL, init?: RequestInit) => {
   const found = typeof input === 'string' && input.match(CAP_PREFIX);
-  if (!found) return fetch(input, init);
-  const one = solving.get(found[1]);
+  const one = found && solving.get(found[1]);
   // 这一次已经结束（超时、停止）：组件后面的请求不再发出
-  if (!one || one.signal.aborted)
+  if (!found || !one || one.signal.aborted)
     return Promise.reject(new DOMException('已取消', 'AbortError'));
   return fetch(one.endpoint + found[2], { ...init, signal: one.signal });
 };

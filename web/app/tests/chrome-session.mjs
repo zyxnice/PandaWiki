@@ -160,15 +160,24 @@ export async function openChrome(chrome) {
     name => `[...document.querySelectorAll('button, input, a, [role=button]')]
     .filter(it => (it.getAttribute('aria-label') || it.textContent.trim() || it.placeholder) === ${JSON.stringify(name)} && !it.disabled && it.getClientRects().length).at(-1)`;
 
-  /** clicks the middle of the element an expression gives; times: 2 is a double click */
-  const clickOn = async (element, times = 1, what = element) => {
+  /**
+   * clicks the middle of the element an expression gives; times: 2 is a
+   * double click. from: which click of a run of clicks the first one is (the
+   * page's event.detail), as when one clicks on and on without a pause
+   */
+  const clickOn = async (
+    element,
+    times = 1,
+    what = element,
+    { from = 1 } = {},
+  ) => {
     const at = await until(
       `(() => { const it = ${element}; if (!it) return; it.scrollIntoView({ block: 'nearest' });
         const r = it.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
       what,
     );
     await mouse('mouseMoved', at);
-    for (let n = 1; n <= times; n++) {
+    for (let n = from; n < from + times; n++) {
       await mouse('mousePressed', at, n);
       await mouse('mouseReleased', at, n);
     }

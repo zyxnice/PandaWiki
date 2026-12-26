@@ -6,8 +6,8 @@
 // BYPASSES with the reason. A new one fails this test: use the request layer,
 // or list it.
 //
-// Not found here: requests of third-party packages, such as the captcha
-// widget's own (@cap.js/widget), which only ask for a new challenge.
+// Not found here: requests of third-party packages. The captcha widget's
+// (@cap.js/widget) are sent by app/src/utils/captcha.ts, listed below.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -87,8 +87,13 @@ const BYPASSES = [
   ],
   [
     'app/src/proxy.ts',
-    'const proxyRes = await fetch(targetUrl.toString(), fetchOptions);',
+    'proxyRes = await fetch(targetUrl.toString(), fetchOptions);',
     'in production too, on the server: Caddy sends /share/* here, except for a few addresses such as asking a question. It forwards what the browser sent through the request layer. The headers have to pass both ways, or comments and feedback lose their protection (app/tests/write-guard.test.mjs)',
+  ],
+  [
+    'app/src/utils/captcha.ts',
+    'return fetch(one.endpoint + found[2], { ...init, signal: one.signal });',
+    "the captcha widget's own requests (@cap.js/widget, given to it as CAP_CUSTOM_FETCH only to add the cancel of a timeout or stop). challenge only hands out a new challenge; redeem trades a solved one for a token, and the server drops the challenge as it reads it (go-cap GetChallenge), so the same again is refused and changes nothing. Nothing is sent again here: a retry starts with a new challenge",
   ],
   [
     'app/src/request/pro/otherCustomer.ts',

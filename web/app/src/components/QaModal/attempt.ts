@@ -42,13 +42,14 @@ export const newAttempt = (itemId: string): Attempt => ({
 
 /**
  * 刚开始的一次不因点击停止：发送或重试时连点，第二下落在原处出现的停止上。
- * 不能只看 event.detail：iPhone Safari 上连点的每一下 detail 都是 1。
+ * 只看时间，不看 event.detail：iPhone Safari 上连点的每一下 detail 都是 1，
+ * 桌面上不停地点 detail 一直往上加，看 detail 就一直停不下来。
  */
 export const STOP_GRACE = 400;
 
-/** 这次点停止是否不算：开始后 STOP_GRACE 毫秒内，或连击的第二下起（detail > 1） */
-export const ignoresStop = (attempt: Attempt | null, detail = 0) =>
-  !!attempt && (detail > 1 || Date.now() - attempt.startedAt < STOP_GRACE);
+/** 这次点停止是否不算：开始后 STOP_GRACE 毫秒内 */
+export const ignoresStop = (attempt: Attempt | null) =>
+  !!attempt && Date.now() - attempt.startedAt < STOP_GRACE;
 
 /**
  * 提问没有发到服务器（或服务器还没记下它）的原因，显示在“发送失败”后面。

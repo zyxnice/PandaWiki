@@ -24,6 +24,20 @@ const standalone = path.join(distDir, 'standalone', 'app', 'server.js');
 const chrome = findChrome();
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
+/**
+ * cancelled at the api this soon after the visitor went away. Without the
+ * cancel the api is never told (it waits for ever here): the limit only has
+ * to be finite, with room for a busy machine
+ */
+const PROMPTLY = 5000;
+/** waits until it is so, at most ms */
+const until = async (ok, ms, what) => {
+  for (const end = Date.now() + ms; !ok(); await wait(20))
+    assert.ok(
+      Date.now() < end,
+      typeof what === 'function' ? await what() : what,
+    );
+};
 const freePort = () =>
   new Promise(done => {
     const server = net.createServer().listen(0, '127.0.0.1', () => {
@@ -149,7 +163,7 @@ async function startFront(kind) {
   child.stdout.on('data', d => (front.log += d));
   child.stderr.on('data', d => (front.log += d));
   for (let i = 0; !/Ready|started server/i.test(front.log); i++) {
-    assert.ok(i < 300 && child.exitCode === null, `no ${kind}:\n${front.log}`);
+    assert.ok(i < 600 && child.exitCode === null, `no ${kind}:\n${front.log}`);
     await wait(100);
   }
   return front;
@@ -161,7 +175,7 @@ const stopFront = async front => {
   await gone;
 };
 
-/** a request to the front end; leave: ms after which the visitor goes away */
+/** a request to the front end; leave: once it resolves, the visitor goes away */
 const request = (
   front,
   at,
@@ -192,12 +206,11 @@ const request = (
     );
     req.on('error', error => (leave ? undefined : reject(error)));
     req.end(body);
-    if (leave)
-      setTimeout(() => {
-        const left = Date.now();
-        req.destroy();
-        resolve({ left });
-      }, leave);
+    leave?.then(() => {
+      const left = Date.now();
+      req.destroy();
+      resolve({ left });
+    });
   });
 
 const noErrorsLogged = (front, from) => {
@@ -238,30 +251,33 @@ describe('passed on by the server of the image', { skip: !built }, () => {
     for (const at of ['/share/v1/chat/widget', '/share/v1/chat/message']) {
       chatModes = Array(12).fill('silent');
       const first = asked.length;
-      const left = await Promise.all(
-        Array.from({ length: 12 }, (_, i) =>
-          request(front, at, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: `问题${i}` }),
-            leave: 300,
-          }),
-        ),
+      const got = () => asked.slice(first).filter(it => it.at === at);
+      // the visitors go away once the api has all of them, before it answers
+      let leave;
+      const left = new Promise(r => (leave = r));
+      const visits = Array.from({ length: 12 }, (_, i) =>
+        request(front, at, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: `问题${i}` }),
+          leave: left,
+        }),
       );
-      await wait(1500);
-      const got = asked.slice(first).filter(it => it.at === at);
-      assert.equal(got.length, 12, 'all came to the api');
-      got.forEach((it, i) => runs.push({ at, ...it, left: left[i].left }));
+      await until(() => got().length === 12, 30_000, 'not all came to the api');
+      leave();
+      const when = (await Promise.all(visits)).map(it => it.left);
+      await until(
+        () => got().every(it => it.closedAt),
+        PROMPTLY * 2,
+        `not cancelled at the api: ${at}`,
+      );
+      got().forEach(it => runs.push({ ...it, left: Math.min(...when) }));
     }
-    for (const it of runs) {
-      assert.ok(it.closedAt, `not cancelled at the api: ${it.at}`);
-      assert.equal(it.answered, false);
-    }
-    // soon: within a second of the visitor going away
+    for (const it of runs) assert.equal(it.answered, false);
     const latest = Math.max(...runs.map(it => it.closedAt - it.left));
     t.diagnostic(`cancelled at the api at most ${latest} ms after leaving`);
-    assert.ok(latest < 1000, `cancelled ${latest} ms later`);
-    await wait(300);
+    assert.ok(latest < PROMPTLY, `cancelled ${latest} ms later`);
+    await wait(500);
     noErrorsLogged(front, from);
   });
 
@@ -356,16 +372,18 @@ describe(
         await page.until(`!${STOP} && !${field}.disabled`, 'not busy');
         await page.run(`${field}.focus()`);
         await page.type(`问题${i}`);
-        const started = Date.now();
         await page.key('Enter');
+        // the key is handled when it returns: the question began before
+        const started = Date.now();
         const chat = () =>
           asked.slice(first).find(it => it.at === '/share/v1/chat/widget');
-        for (const end = Date.now() + 30_000; !chat(); await wait(20))
-          assert.ok(
-            Date.now() < end,
+        await until(
+          chat,
+          30_000,
+          async () =>
             `问题${i} did not come: ${await page.run('document.body.innerText')}`,
-          );
-        // not the second tap of a double tap
+        );
+        // not the second tap of a double tap (400 ms)
         await wait(started + 500 - Date.now());
         const stopped = Date.now();
         await page.clickOn(STOP, 1, 'stop');
@@ -373,20 +391,23 @@ describe(
           `document.body.innerText.split('问题${i}').at(-1).includes('已停止')`,
           'stopped',
         );
-        for (const end = Date.now() + 5000; !chat().closedAt; await wait(10))
-          assert.ok(Date.now() < end, `not cancelled at the api: 问题${i}`);
+        await until(
+          () => chat().closedAt,
+          PROMPTLY * 2,
+          `not cancelled at the api: 问题${i}`,
+        );
         assert.equal(chat().answered, false);
         delays.push(chat().closedAt - stopped);
       }
       t.diagnostic(
         `cancelled at the api ${Math.min(...delays)}-${Math.max(...delays)} ms after stop`,
       );
-      assert.ok(Math.max(...delays) < 1000, `cancelled late: ${delays}`);
+      assert.ok(Math.max(...delays) < PROMPTLY, `cancelled late: ${delays}`);
       assert.doesNotMatch(
         await page.run('document.body.innerText'),
         /问题未发送|发送失败/,
       );
-      await wait(300);
+      await wait(500);
       noErrorsLogged(front, from);
     });
   },

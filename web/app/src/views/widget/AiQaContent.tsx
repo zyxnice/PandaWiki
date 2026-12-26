@@ -1165,9 +1165,9 @@ const AiQaContent: React.FC<{
               {loading ? (
                 <ChatLoading
                   thinking={thinking}
-                  onClick={detail => {
+                  onClick={() => {
                     // 连点发送、重试时第二下落在这里，不算停止
-                    if (ignoresStop(attemptRef.current, detail)) return;
+                    if (ignoresStop(attemptRef.current)) return;
                     handleSearchAbort();
                   }}
                 />

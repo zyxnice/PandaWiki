@@ -26,6 +26,7 @@ class SSEClient<T> {
   private reader: ReadableStreamDefaultReader<Uint8Array> | null;
   private textDecoder: TextDecoder;
   private buffer: string;
+  private timeoutId: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private options: SSEClientOptions) {
     this.controller = new AbortController();
@@ -36,7 +37,15 @@ class SSEClient<T> {
 
   public subscribe(body: BodyInit, onMessage: SSECallback<T>) {
     this.controller.abort();
-    this.controller = new AbortController();
+    clearTimeout(this.timeoutId);
+    const controller = new AbortController();
+    this.controller = controller;
+    // 上一次没读完的半行和解码状态不能带到这一次
+    this.buffer = '';
+    this.textDecoder = new TextDecoder();
+    // 被下一次 subscribe 或 unsubscribe 取代后，这一次的回调都不再调用
+    const live = () =>
+      this.controller === controller && !controller.signal.aborted;
     const {
       url,
       headers,
@@ -48,9 +57,11 @@ class SSEClient<T> {
 
     const timeoutDuration = 300000;
     const timeoutId = setTimeout(() => {
+      if (!live()) return;
       this.unsubscribe();
       onError?.(new Error('Request timed out after 5 minutes'));
     }, timeoutDuration);
+    this.timeoutId = timeoutId;
 
     const upperMethod = method.toUpperCase();
     const hasBody =
@@ -67,7 +78,7 @@ class SSEClient<T> {
         ...headers,
       },
       body: hasBody ? body : undefined,
-      signal: this.controller.signal,
+      signal: controller.signal,
     })
       .then(async response => {
         if (!response.ok) {
@@ -82,26 +93,31 @@ class SSEClient<T> {
         }
         if (!response.body) {
           clearTimeout(timeoutId);
-          onError?.(new Error('No response body'));
+          if (live()) onError?.(new Error('No response body'));
           return;
         }
 
+        if (!live()) return;
         onOpen?.();
-        this.reader = response.body.getReader();
+        const reader = response.body.getReader();
+        this.reader = reader;
 
         while (true) {
-          const { done, value } = await this.reader.read();
+          const { done, value } = await reader.read();
+          if (!live()) return;
           if (done) {
             clearTimeout(timeoutId);
             onComplete?.();
             break;
           }
-          this.processChunk(value, onMessage);
+          this.processChunk(value, data => {
+            if (live()) onMessage(data);
+          });
         }
       })
       .catch(error => {
         clearTimeout(timeoutId);
-        if (error.name !== 'AbortError') {
+        if (error.name !== 'AbortError' && live()) {
           onError?.(error);
         }
       });
@@ -146,6 +162,7 @@ class SSEClient<T> {
 
   public unsubscribe() {
     this.controller.abort();
+    clearTimeout(this.timeoutId);
     if (this.reader) {
       this.reader.cancel();
     }

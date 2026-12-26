@@ -30,7 +30,14 @@ export async function serveSite(script, api) {
           '<!doctype html><meta name=viewport content="width=device-width"><body style="margin:0;font-family:sans-serif"><div id=root></div><script src=/script.js></script>',
         );
       }
-      api(req, res, body && JSON.parse(body));
+      // what is not JSON (a file that is uploaded) is given as it came
+      let parsed = body;
+      try {
+        parsed = body && JSON.parse(body);
+      } catch {
+        // not JSON
+      }
+      api(req, res, parsed);
     });
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -153,6 +160,20 @@ export async function openChrome(chrome) {
     name => `[...document.querySelectorAll('button, input, a, [role=button]')]
     .filter(it => (it.getAttribute('aria-label') || it.textContent.trim() || it.placeholder) === ${JSON.stringify(name)} && !it.disabled && it.getClientRects().length).at(-1)`;
 
+  /** clicks the middle of the element an expression gives; times: 2 is a double click */
+  const clickOn = async (element, times = 1, what = element) => {
+    const at = await until(
+      `(() => { const it = ${element}; if (!it) return; it.scrollIntoView({ block: 'nearest' });
+        const r = it.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+      what,
+    );
+    await mouse('mouseMoved', at);
+    for (let n = 1; n <= times; n++) {
+      await mouse('mousePressed', at, n);
+      await mouse('mouseReleased', at, n);
+    }
+  };
+
   return {
     logged,
     run,
@@ -171,6 +192,11 @@ export async function openChrome(chrome) {
       await page('Page.navigate', { url });
       await until("document.querySelector('#root')?.childElementCount", url);
     },
+    /** leaves the page for a blank one: its requests on their way are cancelled */
+    async leave() {
+      await page('Page.navigate', { url: 'about:blank' });
+      await until("location.href === 'about:blank'", 'a blank page');
+    },
     /** the window gets another size, the page stays */
     async resize(width, height = 900) {
       await page('Emulation.setDeviceMetricsOverride', {
@@ -186,18 +212,9 @@ export async function openChrome(chrome) {
       );
     },
     /** clicks the button (or field) with this name; times: 2 is a double click */
-    async click(name, times = 1) {
-      const at = await until(
-        `(() => { const it = ${find(name)}; if (!it) return; it.scrollIntoView({ block: 'nearest' });
-          const r = it.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
-        `a button "${name}"`,
-      );
-      await mouse('mouseMoved', at);
-      for (let n = 1; n <= times; n++) {
-        await mouse('mousePressed', at, n);
-        await mouse('mouseReleased', at, n);
-      }
-    },
+    click: (name, times = 1) =>
+      clickOn(find(name), times, `a button "${name}"`),
+    clickOn,
     async key(key, { shift = false } = {}) {
       const params = {
         key,

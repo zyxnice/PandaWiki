@@ -407,6 +407,22 @@ describe('document editor', { concurrency: 2 }, () => {
     ]);
   });
 
+  test('an icon of "重命名" that is not saved', { skip }, async () => {
+    const { renameIcon } = await run('^renameIcon$');
+    const { failed, again } = renameIcon;
+    assert.equal(failed.open, true, 'the dialog stays');
+    assert.equal(failed.name, 'name iconedT', 'the title is saved');
+    assert.ok(
+      failed.messages.includes('标题已保存，图标保存失败，请重试'),
+      JSON.stringify(failed.messages),
+    );
+    assert.ok(!failed.messages.includes('修改成功'));
+    assert.deepEqual(failed.sent, [['name'], ['emoji']]);
+    // saved again: the icon goes out, and only then is it done
+    assert.ok(again.sent.some(it => it.includes('emoji')));
+    assert.ok(again.messages.includes('修改成功'), JSON.stringify(again));
+  });
+
   test(
     'left, and neither saved nor kept: the user is told',
     { skip },

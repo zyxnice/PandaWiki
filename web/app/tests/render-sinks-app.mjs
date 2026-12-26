@@ -72,11 +72,6 @@ export const APP_SINKS = [
   ['components/QaModal/AiQaContent.tsx', 'src={aiLoading}', NOTE.IMG],
   [
     'components/QaModal/AiQaContent.tsx',
-    'window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;',
-    NOTE.CAP_WASM,
-  ],
-  [
-    'components/QaModal/AiQaContent.tsx',
     'const current = window.location;',
     NOTE.READLOC,
   ],
@@ -333,6 +328,11 @@ export const APP_SINKS = [
     NOTE.TYPE,
   ],
   [
+    'utils/captcha.ts',
+    'window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;',
+    NOTE.CAP_WASM,
+  ],
+  [
     'utils/copyProtection.ts',
     'export function copySourceSuffix(href: string): string {',
     NOTE.TYPE,
@@ -414,11 +414,6 @@ export const APP_SINKS = [
   ],
   ['views/chat/ChatLoading.tsx', 'src={LoadingIcon.src}', NOTE.STATIC_IMG],
   ['views/editor/edit/AIGenerate.tsx', "action: 'rephrase',", NOTE.TYPE],
-  [
-    'views/editor/edit/ConfirmModal.tsx',
-    'window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;',
-    NOTE.CAP_WASM,
-  ],
   ['views/editor/index.tsx', "window.open('', '_self');", NOTE.EDITOR_CLOSE],
   ['views/editor/index.tsx', "window.location.href = '/';", NOTE.EDITOR_CLOSE],
   [
@@ -447,11 +442,6 @@ export const APP_SINKS = [
     'location.hash = encodeURIComponent(heading.textContent);',
     NOTE.HASH,
   ],
-  [
-    'views/node/DocContent.tsx',
-    'window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;',
-    NOTE.CAP_WASM,
-  ],
   ['views/node/NoPermission.tsx', 'src={NoPermissionImg.src}', NOTE.STATIC_IMG],
   [
     'views/node/components/AdjacentDocNav.tsx',
@@ -477,11 +467,6 @@ export const APP_SINKS = [
     'views/widget/AiQaContent.tsx',
     "<Image src={aiLoading} alt='ai-loading' width={20} height={20} />",
     NOTE.STATIC_IMG,
-  ],
-  [
-    'views/widget/AiQaContent.tsx',
-    'window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;',
-    NOTE.CAP_WASM,
   ],
   [
     'views/widget/AiQaContent.tsx',

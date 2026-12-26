@@ -70,6 +70,7 @@ export async function bundlePage(name, stubs = {}, split = false) {
     loader: {
       '.svg': 'dataurl',
       '.png': 'dataurl',
+      '.gif': 'dataurl',
       '.woff': 'empty',
       '.woff2': 'empty',
       '.ttf': 'empty',

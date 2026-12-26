@@ -6,6 +6,7 @@ import {
   contributeFolders,
   type ContributeFolder,
 } from '@/utils/contribute';
+import { getCaptchaToken } from '@/utils/captcha';
 import { parseNodeListResponse } from '@/utils/tree';
 import { Modal, message } from '@ctzhian/ui';
 import {
@@ -93,12 +94,6 @@ const ConfirmModal = ({ open, isNew, onCancel, onOk }: ConfirmModalProps) => {
   }, [open]);
 
   useEffect(() => {
-    // 验证码的 wasm 用站内文件，不从公网 CDN 加载
-    window.CAP_CUSTOM_WASM_URL =
-      window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;
-  }, [basePath]);
-
-  useEffect(() => {
     if (!open || !isNew) return;
     // 正文已经写好，登录过期也不能跳走：当作目录加载失败，提交时再提示登录
     getShareV1NodeList({ isAlert: false, redirectOn401: false })
@@ -112,14 +107,9 @@ const ConfirmModal = ({ open, isNew, onCancel, onOk }: ConfirmModalProps) => {
 
   const submit = async () => {
     let token = '';
-    const Cap = (await import(`@cap.js/widget`)).default;
-    const cap = new Cap({
-      apiEndpoint: `${basePath}/share/v1/captcha/`,
-    });
     try {
-      const solution = await cap.solve();
-      token = solution.token;
-    } catch (error) {
+      token = await getCaptchaToken(basePath);
+    } catch {
       message.error('验证失败');
       return;
     }

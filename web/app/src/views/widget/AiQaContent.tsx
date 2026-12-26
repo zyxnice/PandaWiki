@@ -10,6 +10,7 @@ import { useStore } from '@/provider';
 import { postShareV1ChatFeedback } from '@/request/ShareChat';
 import { getShareV1ConversationDetail } from '@/request/ShareConversation';
 import { useCopyProtection } from '@/hooks/useCopyProtection';
+import { getCaptchaToken } from '@/utils/captcha';
 import SSEClient from '@/utils/fetch';
 import { getImagePath } from '@/utils/getImagePath';
 import { message } from '@ctzhian/ui';
@@ -42,6 +43,12 @@ import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
+import {
+  Attempt,
+  newAttempt,
+  unsentReason,
+} from '../../components/QaModal/attempt';
+import UnsentAnswer from '../../components/QaModal/UnsentAnswer';
 import ChatLoading from '../../views/chat/ChatLoading';
 import {
   StyledActionButtonStack,
@@ -83,6 +90,10 @@ export interface ConversationItem {
   chunk_result: ChunkResultItem[];
   thinking_content: string;
   id: string;
+  /** 没有发到服务器的提问，同问答弹窗（components/QaModal/AiQaContent） */
+  unsent?: 'failed' | 'stopped';
+  /** unsent 为 failed 时的原因，可为空 */
+  unsent_reason?: string;
 }
 
 dayjs.extend(relativeTime);
@@ -129,8 +140,8 @@ const AiQaContent: React.FC<{
     chunk_result: ChunkResultItem;
   }> | null>(null);
   const { palette } = useTheme();
-  const messageIdRef = useRef('');
-  const [fullAnswer, setFullAnswer] = useState<string>('');
+  // 正在进行的提问，没有为 null；停止、出错、回答完都会清掉
+  const attemptRef = useRef<Attempt | null>(null);
   const [conversation, setConversation] = useState<ConversationItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [thinking, setThinking] = useState<keyof typeof AnswerStatus>(4);
@@ -160,13 +171,9 @@ const AiQaContent: React.FC<{
   });
 
   const onReset = () => {
-    if (loading) {
-      handleSearchAbort();
-    }
-    handleSearch(true);
+    handleSearchAbort();
     setConversationId('');
     setConversation([]);
-    setFullAnswer('');
     setInput('');
     // 清理图片URL
     uploadedImages.forEach(img => {
@@ -368,23 +375,79 @@ const AiQaContent: React.FC<{
     }
   };
 
-  const chatAnswer = async (q: string) => {
+  const startAttempt = (itemId: string) => {
+    const attempt = newAttempt(itemId);
+    attemptRef.current = attempt;
     setLoading(true);
     setThinking(1);
+    return attempt;
+  };
 
-    let token = '';
+  // 结束后这一次的验证、上传和回答流都不再回调，不会影响下一次
+  const endAttempt = (attempt: Attempt) => {
+    if (attemptRef.current !== attempt) return false;
+    attemptRef.current = null;
+    attempt.controller.abort();
+    sseClientRef.current?.unsubscribe();
+    setLoading(false);
+    setThinking(4);
+    return true;
+  };
 
-    const Cap = (await import(`@cap.js/widget`)).default;
-    const cap = new Cap({
-      apiEndpoint: `${basePath}/share/v1/captcha/`,
-    });
+  // 服务器没有收到这个提问：显示“发送失败”，可以重试
+  const sendFailed = (attempt: Attempt, error: unknown) => {
+    if (!endAttempt(attempt)) return;
+    setConversation(prev =>
+      prev.map(item =>
+        item.id === attempt.itemId
+          ? {
+              ...item,
+              a: '',
+              thinking_content: '',
+              chunk_result: [],
+              unsent: 'failed',
+              unsent_reason: unsentReason(error),
+            }
+          : item,
+      ),
+    );
+  };
+
+  // 服务器已经收到这个提问，回答出错：照旧写在回答后面，不再重发
+  const answerFailed = (attempt: Attempt, content?: string) => {
+    if (!endAttempt(attempt)) return;
+    setConversation(prev =>
+      prev.map(item =>
+        item.id === attempt.itemId
+          ? {
+              ...item,
+              a:
+                item.a +
+                (content
+                  ? `\n\n回答出现错误：<error>${content}</error>`
+                  : '\n\n回答出现错误，请重试'),
+              message_id: attempt.messageId,
+            }
+          : item,
+      ),
+    );
+  };
+
+  const chatAnswer = async (attempt: Attempt, q: string) => {
+    // 停止后不再往下走：验证完成也不发出
+    const current = () => attemptRef.current === attempt;
+    if (!current()) return;
+
+    let token: string;
     try {
-      const solution = await cap.solve();
-      token = solution.token;
+      token = await getCaptchaToken(basePath, {
+        signal: attempt.controller.signal,
+      });
     } catch (error) {
-      message.error('验证失败');
+      sendFailed(attempt, error);
       return;
     }
+    if (!current()) return;
 
     const reqData = {
       message: q,
@@ -400,29 +463,23 @@ const AiQaContent: React.FC<{
       sseClientRef.current.subscribe(
         JSON.stringify(reqData),
         ({ type, content, chunk_result }) => {
+          if (!current()) return;
           if (type === 'conversation_id') {
-            setConversationId(prev => prev + content);
+            attempt.conversationId += content;
           } else if (type === 'message_id') {
-            messageIdRef.current += content;
+            if (!attempt.received) {
+              attempt.received = true;
+              const { conversationId: id, nonce: newNonce } = attempt;
+              if (id) setConversationId(prev => prev + id);
+              if (newNonce) setNonce(prev => prev + newNonce);
+            }
+            attempt.messageId += content;
           } else if (type === 'nonce') {
-            setNonce(prev => prev + content);
+            attempt.nonce += content;
           } else if (type === 'error') {
-            setLoading(false);
-            setThinking(4);
-            setConversation(prev => {
-              const newConversation = [...prev];
-              const lastConversation =
-                newConversation[newConversation.length - 1];
-              if (lastConversation) {
-                lastConversation.a =
-                  lastConversation.a +
-                  (content
-                    ? `\n\n回答出现错误：<error>${content}</error>`
-                    : '\n\n回答出现错误，请重试');
-              }
-              return newConversation;
-            });
             if (content) message.error(content);
+            if (attempt.received) answerFailed(attempt, content);
+            else sendFailed(attempt, content ? { message: content } : null);
           } else if (type === 'done') {
             setConversation(prev => {
               const newConversation = [...prev];
@@ -432,43 +489,36 @@ const AiQaContent: React.FC<{
                 lastConversation.update_time = dayjs().format(
                   'YYYY-MM-DD HH:mm:ss',
                 );
-                lastConversation.message_id = messageIdRef.current;
+                lastConversation.message_id = attempt.messageId;
                 lastConversation.source = 'chat';
               }
               return newConversation;
             });
-
-            setFullAnswer('');
-            setLoading(false);
-
-            setThinking(4);
+            endAttempt(attempt);
           } else if (type === 'data') {
-            setFullAnswer(prevFullAnswer => {
-              const newFullAnswer = prevFullAnswer + content;
+            // 攒在这一次里，不经过 state：和出错、停止的更新按到达顺序生效
+            attempt.answer += content;
+            const { thinkingContent, answerContent } = handleThinkingContent(
+              attempt.answer,
+            );
 
-              const { thinkingContent, answerContent } =
-                handleThinkingContent(newFullAnswer);
-
-              // 更新状态
-              if (newFullAnswer.includes('</think>')) {
-                setThinking(3);
-              } else if (newFullAnswer.includes('<think>')) {
-                setThinking(2);
-              } else {
-                setThinking(3);
+            // 更新状态
+            if (attempt.answer.includes('</think>')) {
+              setThinking(3);
+            } else if (attempt.answer.includes('<think>')) {
+              setThinking(2);
+            } else {
+              setThinking(3);
+            }
+            setConversation(preConversation => {
+              const newConversation = [...preConversation];
+              const lastConversation =
+                newConversation[newConversation.length - 1];
+              if (lastConversation) {
+                lastConversation.a = answerContent;
+                lastConversation.thinking_content = thinkingContent;
               }
-              setConversation(preConversation => {
-                const newConversation = [...preConversation];
-                const lastConversation =
-                  newConversation[newConversation.length - 1];
-                if (lastConversation) {
-                  lastConversation.a = answerContent;
-                  lastConversation.thinking_content = thinkingContent;
-                }
-                return newConversation;
-              });
-
-              return newFullAnswer;
+              return newConversation;
             });
           } else if (type === 'chunk_result') {
             setConversation(preConversation => {
@@ -489,21 +539,16 @@ const AiQaContent: React.FC<{
     }
   };
 
-  useEffect(() => {
-    window.CAP_CUSTOM_WASM_URL =
-      window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;
-  }, []);
-
   const onSearch = (q: string, reset: boolean = false) => {
-    if (loading || !q.trim()) return;
-    // at once, not in chatAnswer: a second click may come before the timeout
-    setLoading(true);
+    // 上一次还没结束（包括连点时的第二下）
+    if (attemptRef.current || !q.trim()) return;
     setShouldAutoScroll(true); // 开始新搜索时，重置为自动滚动
     const newConversation = reset
       ? []
       : conversation.some(item => item.source === 'history')
         ? []
         : [...conversation];
+    const id = uuidv4();
     newConversation.push({
       q,
       a: '',
@@ -513,18 +558,47 @@ const AiQaContent: React.FC<{
       source: 'chat',
       chunk_result: [],
       thinking_content: '',
-      id: uuidv4(),
+      id,
     });
-    messageIdRef.current = '';
+    // at once, not in chatAnswer: a second click may come before the timeout
+    const attempt = startAttempt(id);
     setConversation(newConversation);
-    setFullAnswer('');
-    setTimeout(() => chatAnswer(q), 0);
+    setTimeout(() => chatAnswer(attempt, q), 0);
   };
 
+  // 没发出去的提问原样再发，不用重新输入
+  const onRetry = (item: ConversationItem) => {
+    if (attemptRef.current) return;
+    setShouldAutoScroll(true);
+    const attempt = startAttempt(item.id);
+    setConversation(prev =>
+      prev.map(it =>
+        it.id === item.id
+          ? { ...it, unsent: undefined, unsent_reason: undefined }
+          : it,
+      ),
+    );
+    chatAnswer(attempt, item.q);
+  };
+
+  // 任何阶段都停下：验证中的不再发出，回答中的断开并在末尾注明
   const handleSearchAbort = () => {
-    sseClientRef.current?.unsubscribe();
+    const attempt = attemptRef.current;
     setLoading(false);
     setThinking(4);
+    if (!attempt || !endAttempt(attempt)) return;
+    setConversation(prev =>
+      prev.map(item => {
+        if (item.id !== attempt.itemId) return item;
+        if (!attempt.received) return { ...item, unsent: 'stopped' };
+        return {
+          ...item,
+          a: item.a + '\n\n<error>已停止回答</error>',
+          update_time: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+          message_id: attempt.messageId,
+        };
+      }),
+    );
   };
 
   const { mobile = false, kbDetail } = useStore();
@@ -563,22 +637,20 @@ const AiQaContent: React.FC<{
       headers: {
         'Content-Type': 'application/json',
       },
-      onCancel: () => {
-        setLoading(false);
-        setThinking(4);
-        setConversation(prev => {
-          const newConversation = [...prev];
-          const lastConversation = newConversation[newConversation.length - 1];
-          if (lastConversation) {
-            lastConversation.a =
-              lastConversation.a + '\n\n<error>Request canceled</error>';
-            lastConversation.update_time = dayjs().format(
-              'YYYY-MM-DD HH:mm:ss',
-            );
-            lastConversation.message_id = messageIdRef.current;
-          }
-          return newConversation;
-        });
+      // 只会是正在进行的那次：被停止或取代的请求不再回调（utils/fetch）
+      onError: error => {
+        const attempt = attemptRef.current;
+        if (!attempt) return;
+        if (!attempt.received) return sendFailed(attempt, error);
+        message.error(error.message || '请求失败');
+        answerFailed(attempt);
+      },
+      // 回答流没有 done 就结束了（连接被关掉）
+      onComplete: () => {
+        const attempt = attemptRef.current;
+        if (!attempt) return;
+        if (attempt.received) answerFailed(attempt);
+        else sendFailed(attempt, new Error('连接中断'));
       },
     });
     const searchQuery =
@@ -879,70 +951,90 @@ const AiQaContent: React.FC<{
                   </StyledThinkingAccordion>
                 )}
 
-                {/* AI回答内容 */}
+                {/* AI回答内容；没发出去的提问说明原因，最后一条可以重试 */}
                 <StyledAiBubbleContent>
-                  <MarkDown2 content={item.a} autoScroll={false} />
+                  {item.unsent ? (
+                    <UnsentAnswer
+                      kind={item.unsent}
+                      reason={item.unsent_reason}
+                      onRetry={
+                        index === conversation.length - 1 && !loading
+                          ? () => onRetry(item)
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <MarkDown2 content={item.a} autoScroll={false} />
+                  )}
                 </StyledAiBubbleContent>
 
                 {/* 操作按钮 */}
-                {(index !== conversation.length - 1 || !loading) && (
-                  <StyledActionStack
-                    direction={mobile ? 'column' : 'row'}
-                    alignItems={mobile ? 'flex-start' : 'center'}
-                    justifyContent='space-between'
-                    gap={mobile ? 1 : 3}
-                  >
-                    <Stack direction='row' gap={3} alignItems='center'>
-                      <span>生成于 {dayjs(item.update_time).fromNow()}</span>
+                {!item.unsent &&
+                  (index !== conversation.length - 1 || !loading) && (
+                    <StyledActionStack
+                      direction={mobile ? 'column' : 'row'}
+                      alignItems={mobile ? 'flex-start' : 'center'}
+                      justifyContent='space-between'
+                      gap={mobile ? 1 : 3}
+                    >
+                      <Stack direction='row' gap={3} alignItems='center'>
+                        {/* 没有时间（如出错的回答）不写，免得算成很久以前 */}
+                        {item.update_time && (
+                          <span>
+                            生成于 {dayjs(item.update_time).fromNow()}
+                          </span>
+                        )}
 
-                      {copyProtection.mode !== 'disabled' && (
-                        <IconCopy
-                          sx={{ cursor: 'pointer' }}
-                          onClick={() => {
-                            copyProtection.copy(item.a);
-                          }}
-                        />
-                      )}
+                        {copyProtection.mode !== 'disabled' && (
+                          <IconCopy
+                            sx={{ cursor: 'pointer' }}
+                            onClick={() => {
+                              copyProtection.copy(item.a);
+                            }}
+                          />
+                        )}
 
-                      {isFeedbackEnabled && item.source === 'chat' && (
-                        <>
-                          {item.score === 1 && (
-                            <IconDianzanXuanzhong1 sx={{ cursor: 'pointer' }} />
-                          )}
-                          {item.score !== 1 && (
-                            <IconDianzanWeixuanzhong
-                              sx={{ cursor: 'pointer' }}
-                              onClick={() => {
-                                if (item.score === 0)
-                                  handleScore(item.message_id, 1);
-                              }}
-                            />
-                          )}
-                          {item.score !== -1 && (
-                            <IconDiancaiWeixuanzhong
-                              sx={{ cursor: 'pointer' }}
-                              onClick={() => {
-                                if (item.score === 0) {
-                                  setConversationItem(item);
-                                  setOpen(true);
-                                }
-                              }}
-                            />
-                          )}
-                          {item.score === -1 && (
-                            <IconADiancaiWeixuanzhong2
-                              sx={{ cursor: 'pointer' }}
-                            />
-                          )}
-                        </>
-                      )}
-                    </Stack>
-                    <Box>
-                      {widget?.settings?.widget_bot_settings?.disclaimer ||
-                        '本回答由 PandaWiki AI 自动生成，仅供参考。'}
-                    </Box>
-                  </StyledActionStack>
-                )}
+                        {isFeedbackEnabled && item.source === 'chat' && (
+                          <>
+                            {item.score === 1 && (
+                              <IconDianzanXuanzhong1
+                                sx={{ cursor: 'pointer' }}
+                              />
+                            )}
+                            {item.score !== 1 && (
+                              <IconDianzanWeixuanzhong
+                                sx={{ cursor: 'pointer' }}
+                                onClick={() => {
+                                  if (item.score === 0)
+                                    handleScore(item.message_id, 1);
+                                }}
+                              />
+                            )}
+                            {item.score !== -1 && (
+                              <IconDiancaiWeixuanzhong
+                                sx={{ cursor: 'pointer' }}
+                                onClick={() => {
+                                  if (item.score === 0) {
+                                    setConversationItem(item);
+                                    setOpen(true);
+                                  }
+                                }}
+                              />
+                            )}
+                            {item.score === -1 && (
+                              <IconADiancaiWeixuanzhong2
+                                sx={{ cursor: 'pointer' }}
+                              />
+                            )}
+                          </>
+                        )}
+                      </Stack>
+                      <Box>
+                        {widget?.settings?.widget_bot_settings?.disclaimer ||
+                          '本回答由 PandaWiki AI 自动生成，仅供参考。'}
+                      </Box>
+                    </StyledActionStack>
+                  )}
               </StyledAiBubble>
             </StyledConversationItem>
           ))}
@@ -1068,8 +1160,9 @@ const AiQaContent: React.FC<{
               {loading ? (
                 <ChatLoading
                   thinking={thinking}
-                  onClick={() => {
-                    setThinking(4);
+                  onClick={event => {
+                    // 连点发送时第二下落在这里，不算停止
+                    if (event.detail > 1) return;
                     handleSearchAbort();
                   }}
                 />

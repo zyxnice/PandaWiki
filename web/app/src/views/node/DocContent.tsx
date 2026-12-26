@@ -7,6 +7,7 @@ import CommentInput, {
 import { DocWidth } from '@/constant';
 import { useBasePath } from '@/hooks';
 import { useCopyProtection } from '@/hooks/useCopyProtection';
+import { getCaptchaToken } from '@/utils/captcha';
 import { docFeedbackEnabled } from '@/utils/docFeedback';
 import { getDocContentSx } from '@/utils/getDocContentSx';
 import { useStore } from '@/provider';
@@ -94,11 +95,8 @@ const DocContent = ({
       setCommentLoading(true);
       let token = '';
       try {
-        const Cap = (await import('@cap.js/widget')).default;
-        const cap = new Cap({ apiEndpoint: `${basePath}/share/v1/captcha/` });
-        const solution = await cap.solve();
-        token = solution.token;
-      } catch (error) {
+        token = await getCaptchaToken(basePath);
+      } catch {
         message.error('验证失败');
         setCommentLoading(false);
         return;
@@ -131,11 +129,6 @@ const DocContent = ({
       }
     },
   );
-
-  useEffect(() => {
-    window.CAP_CUSTOM_WASM_URL =
-      window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;
-  }, [basePath]);
 
   if (!editorRef || !info) return null;
 

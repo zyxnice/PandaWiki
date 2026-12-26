@@ -256,9 +256,133 @@ test('without a known version (older backend) saves are sent unchecked', async (
     put: be.put,
     onConflict: () => assert.fail('conflict'),
   });
+  // not for an edit that never began: the backend may well have versions
+  assert.equal((await saver.save(target, { content: 'x' })).status, 'failed');
+  assert.deepEqual(be.sent, []);
+  saver.setVersion('e1', undefined);
   assert.equal((await saver.save(target, { content: 'x' })).status, 'saved');
   assert.equal(be.sent[0].base_version, undefined);
   assert.equal(saver.getVersion('e1'), undefined);
+});
+
+/** an edit with a save under way, and everything it asks for after its end */
+const endedEdit = async (end, { refusedFirst = false } = {}) => {
+  const be = fakeBackend(refusedFirst ? 'theirs' : 'v0');
+  const asked = [];
+  const gone = [];
+  const saver = m.createDraftSaver({
+    put: be.put,
+    onConflict: it => asked.push({ ...it.fields }),
+    onConflictGone: id => gone.push(id),
+  });
+  saver.setVersion('e1', 'v0');
+  if (refusedFirst) await saver.save(target, { name: 't', content: 'mine' });
+  const before = [
+    saver.save(target, { name: 't', content: '1' }),
+    saver.save(target, { name: 't', content: '2' }),
+    saver.saveMeta(target, { summary: 's' }),
+  ];
+  await new Promise(r => setTimeout(r, 1)); // the first one is sent
+  const ending = end(saver);
+  const late = async () => {
+    saver.setVersion('e1', 'v9'); // it does not begin again
+    const results = [
+      await saver.save(target, { content: 'late' }),
+      await saver.saveMeta(target, { summary: 'late' }),
+      await saver.leave(target, { content: 'late' }, Promise.resolve(true)),
+      await saver.leave(target, null, Promise.resolve(true)),
+    ];
+    assert.deepEqual(
+      results.map(it => it?.status),
+      ['failed', 'failed', undefined, undefined],
+    );
+  };
+  await late();
+  const done = await Promise.all(before);
+  await ending;
+  await late();
+  assert.equal(saver.isOpen('e1'), false);
+  return {
+    saver,
+    asked,
+    gone,
+    done: done.map(it => it.status),
+    sent: be.sent.map(it => it.content ?? it.summary),
+    checked: be.sent.every(it => it.base_version || it.summary),
+  };
+};
+
+test('an edit that was left sends what it asked for before, and its last save', async () => {
+  const last = { name: 't', content: '3' };
+  const r = await endedEdit(s => s.leave(target, last, Promise.resolve(false)));
+  assert.deepEqual(r.done, ['saved', 'saved', 'saved']);
+  assert.deepEqual([r.sent, r.checked], [['1', '2', 's', '3'], true]);
+});
+
+test('an edit that was given up sends no title or body any more', async () => {
+  const r = await endedEdit(s => s.discard('e1'));
+  // the first one was on its way
+  assert.deepEqual(r.done, ['saved', 'failed', 'saved']);
+  assert.deepEqual([r.sent, r.checked], [['1', 's'], true]);
+});
+
+test('an edit that has ended decides nothing about its refused save', async () => {
+  const r = await endedEdit(
+    s => s.leave(target, { content: 'last' }, Promise.resolve(false)),
+    { refusedFirst: true },
+  );
+  assert.deepEqual(r.saver.conflictOf('e1').fields, {
+    name: 't',
+    content: 'last',
+  });
+  assert.deepEqual([r.asked.at(-1).content, r.gone], ['last', []]);
+  // the user does
+  const { conflict, fields } = r.saver.conflictOf('e1');
+  assert.equal(conflict.current_version, 'theirs');
+  assert.equal((await r.saver.overwrite('e1', fields)).status, 'saved');
+  assert.deepEqual(r.saver.pendingConflicts(), []);
+});
+
+test('given up while a save is on its way: nobody is asked when it is refused', async () => {
+  const be = fakeBackend('theirs');
+  const saver = m.createDraftSaver({
+    put: be.put,
+    onConflict: () => assert.fail('conflict'),
+  });
+  saver.setVersion('e1', 'v0');
+  const saving = saver.save(target, { content: 'x' });
+  await new Promise(r => setTimeout(r, 1));
+  saver.discard('e1');
+  assert.equal((await saving).status, 'failed');
+  assert.deepEqual(saver.pendingConflicts(), []);
+});
+
+test('overwriting stores the newest text, also when that comes behind another save', async () => {
+  for (const open of [false, true]) {
+    const be = fakeBackend('theirs');
+    const saver = m.createDraftSaver({ put: be.put, onConflict() {} });
+    saver.setVersion('e1', 'v0');
+    await saver.save(target, { name: 't', content: 'mine' });
+    const { fields } = saver.conflictOf('e1');
+    void saver.saveMeta(target, { summary: 's' });
+    if (open) {
+      // saved by itself, then typed on in the editor that is still open
+      void saver.save(target, { name: 't', content: 'mine 2' });
+      const now = { name: 't', content: 'mine 3' };
+      assert.equal((await saver.overwrite('e1', now)).status, 'saved');
+    } else {
+      const last = { name: 't', content: 'mine 3' };
+      void saver.leave(target, last, Promise.resolve(true));
+      // what the dialog still shows
+      assert.equal((await saver.overwrite('e1', fields)).status, 'saved');
+    }
+    const { content, force, base_version } = be.sent.at(-1);
+    assert.deepEqual(
+      [content, force, base_version],
+      ['mine 3', true, 'theirs'],
+    );
+    assert.equal(be.sent.length, 3);
+  }
 });
 
 test('other errors are reported, not treated as conflicts', async () => {

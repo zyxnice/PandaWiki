@@ -132,6 +132,22 @@ const DocEditor = () => {
       setConflicts(now => now.filter(it => it.editId !== editId)),
     [],
   );
+  // the user wanted to leave the open document: see leaveGuard
+  const [conflictLeave, setConflictLeave] = useState<{
+    editId: string;
+    choice: LeaveChoice;
+  } | null>(null);
+  // the leave the conflict shown is in the way of. Another conflict may be
+  // decided first: this one's leave goes on waiting
+  const blockedLeave =
+    conflictLeave && conflictLeave.editId === conflict?.editId
+      ? conflictLeave.choice
+      : null;
+  const forgetLeave = useCallback(
+    (editId: string) =>
+      setConflictLeave(now => (now?.editId === editId ? null : now)),
+    [],
+  );
   const draftSaver = useMemo(
     () =>
       createDraftSaver({
@@ -141,10 +157,10 @@ const DocEditor = () => {
         // left with the dialog still open
         onConflictGone: editId => {
           stopAsking(editId);
-          setConflictLeave(now => (now?.editId === editId ? null : now));
+          forgetLeave(editId);
         },
       }),
-    [askAbout, stopAsking],
+    [askAbout, stopAsking, forgetLeave],
   );
   const draftBackup = useMemo(() => getBrowserDraftBackup(), []);
 
@@ -156,15 +172,6 @@ const DocEditor = () => {
     backup: DraftSessionState['backup'];
     backupFailure: DraftSessionState['backupFailure'];
   } | null>(null);
-  const [conflictLeave, setConflictLeave] = useState<{
-    editId: string;
-    choice: LeaveChoice;
-  } | null>(null);
-  // the leave the conflict shown is in the way of
-  const blockedLeave =
-    conflictLeave && conflictLeave.editId === conflict?.editId
-      ? conflictLeave.choice
-      : null;
   // edits already left: whether their last changes are in the local backup
   // (not known while it is being written)
   const [leftKept, setLeftKept] = useState<Record<string, boolean | undefined>>(
@@ -289,15 +296,18 @@ const DocEditor = () => {
   };
 
   // the local backup of an edit already left (the open one's backup is
-  // handled by its editor). Only the one it wrote itself, and not one of a
-  // body that could not be read: it is newer than what was refused, and was
-  // never shown
+  // handled by its editor): the one it wrote itself, or the one it was
+  // restored from when it could not write its own. Not what another tab wrote,
+  // and only when the text of the conflict replaces it: not when only the
+  // title was refused, nor a body that could not be read, which is newer than
+  // what was refused and was never shown
   const removeLeftBackup = async (pending: PendingConflict) => {
+    if (pending.fields.content === undefined) return;
     const key = { userId, kbId: pending.kbId, nodeId: pending.nodeId };
+    const writers = [pending.editId, pending.restoredFrom ?? pending.editId];
     try {
       const kept = await draftBackup.read(key);
-      if (kept?.doc === undefined)
-        await draftBackup.remove(key, [pending.editId]);
+      if (kept?.doc === undefined) await draftBackup.remove(key, writers);
     } catch {
       // kept: offered again when the document is opened
     }
@@ -320,8 +330,8 @@ const DocEditor = () => {
       message.success('已用你的内容保存，被覆盖的内容可在“草稿记录”中找回');
       // the user was leaving: go on now that it is saved
       const leaving = blockedLeave;
-      setConflictLeave(null);
-      if (leaving && doc) void leaving.retry();
+      forgetLeave(conflict.editId);
+      if (leaving && openConflictDoc()) void leaving.retry();
     }
     // refused again: onConflict already shows the newer state
   };
@@ -330,7 +340,7 @@ const DocEditor = () => {
     if (!conflict) return;
     const doc = openConflictDoc();
     const leaving = blockedLeave;
-    setConflictLeave(null);
+    forgetLeave(conflict.editId);
     if (leaving && doc) {
       stopAsking(conflict.editId);
       await leaving.discardAndLeave(keepBackup);
@@ -349,8 +359,9 @@ const DocEditor = () => {
   // stays on the document with the conflict still waiting; the next save
   // (or leaving again) shows the dialog again
   const stayWithConflict = () => {
-    if (conflict) stopAsking(conflict.editId);
-    setConflictLeave(null);
+    if (!conflict) return;
+    stopAsking(conflict.editId);
+    forgetLeave(conflict.editId);
   };
 
   // the login expired: nothing is saved any more (the editor writes the
@@ -484,7 +495,7 @@ const DocEditor = () => {
         onOverwrite={overwriteConflict}
         onDiscard={discardConflict}
         kept={conflict ? leftKept[conflict.editId] : undefined}
-        leaving={!!blockedLeave}
+        leaving={!!blockedLeave && !!openConflictDoc()}
         onBackup={async () => (await openConflictDoc()?.flushBackup()) ?? false}
         onStay={openConflictDoc() ? stayWithConflict : undefined}
       />

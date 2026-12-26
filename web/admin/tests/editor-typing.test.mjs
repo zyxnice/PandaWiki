@@ -290,6 +290,122 @@ describe('document editor', { concurrency: 2 }, () => {
     });
   });
 
+  // With another document asked for before the last one was loaded, or one that
+  // could not be loaded, the editor that had been left came up once more: with
+  // the text and title it was opened with, which it then saved over the newer
+  // ones. A refused save counted as undone, and what was given up was written
+  // over the text of somebody else, without a version.
+  // Each cell of the table: how the next ones are asked for, and what had
+  // become of the changes made in the first one.
+  describe(
+    'no editor before the next one is loaded',
+    { concurrency: 2 },
+    () => {
+      const lost = '这里的内容没能暂存在本机，关闭页面就没有了，请现在处理。';
+      // the title and text shown at last; a second look with three asked for
+      const ways = {
+        two: ['z', 1],
+        three: ['w', 2],
+        slow: ['y', 1],
+        fails: ['y', 1],
+        back: ['x', 1],
+      };
+      for (const [way, [last, looks]] of Object.entries(ways))
+        test(way, { skip }, async () => {
+          const expected = {};
+          for (const [left, mine, inEditor, title] of [
+            ['saved', '# x\nmine', '# x\nmine', 'T'],
+            ['saved, rich text', '<p>text of xmine</p>', 'text of xmine', 'T'],
+            ['refused', '<p>text of xmine</p>', 'text of xmine', ''],
+            ['givenUp', '# x\nmine', '# theirs', ''],
+          ]) {
+            const name = `name ${way}-${left}-x`;
+            // sent since it was left: what, on which version, whether forced
+            const refused = [name, mine, 'v1', false];
+            expected[`leaving ${way}: ${left}`] = {
+              ...(way === 'fails' && { told: true }),
+              seen: Array(looks).fill(null), // neither shown nor typed in
+              title:
+                last === 'x' ? name + title : `name ${way}-${left}-${last}`,
+              ...(left === 'refused' && {
+                asks: true,
+                overwritten: [lost, `${name}\n\n${mine}`],
+              }),
+              shown: last === 'x' ? inEditor : `text of ${last}`,
+              sent:
+                {
+                  refused: [refused, [name, mine, 'v2', true]],
+                  givenUp: [refused],
+                }[left] ?? [],
+              stored: [name + title, left === 'givenUp' ? '# theirs' : mine],
+              after: [false, false],
+            };
+          }
+          assert.deepEqual(await run(`^leaving ${way}: `), expected);
+        });
+    },
+  );
+
+  test('conflicts, and leaving the document', { skip }, async () => {
+    const r = await run(
+      '^(overwriteAtOnce|unreadableThenLeft|restoredThenSettled|leaveWaits|givenUpForItself)$',
+    );
+    const both = ['查看最新内容', '留下', '用我的内容覆盖并离开'];
+    assert.deepEqual(r, {
+      // with what was typed after the save that was refused
+      overwriteAtOnce: {
+        sent: [['name at-once', '<p>richminemore</p>', 'v2', true]],
+        stored: '<p>richminemore</p>',
+        kept: null,
+        asks: false,
+      },
+      unreadableThenLeft: {
+        before: ['放弃我的修改，使用最新内容', '先留下继续编辑'],
+        after: ['复制我的内容', '放弃我的修改，使用最新内容', '用我的内容覆盖'],
+        stay: false,
+        copied: ['name read-later\n\n<p>richmine</p>'],
+        stored: '<p>richmine</p>',
+      },
+      // what is stored, what is kept, whether that is asked about again
+      restoredThenSettled: {
+        overwritten: ['<p>richminemore</p>', null, false],
+        givenUp: ['<p>theirs</p>', null, false],
+        ofAnotherTab: ['<p>richminemore</p>', '<p>tab</p>', true],
+      },
+      leaveWaits: {
+        before: both,
+        after: both,
+        stored: ['<p>richmine</p>', '<p>richmine</p>'],
+        left: [false, false],
+      },
+      // loaded again, on its version
+      givenUpForItself: {
+        shown: 'theirs',
+        stored: '<p>theirsmore</p>',
+        sent: [
+          ['<p>richmine</p>', 'v1', false],
+          ['<p>theirsmore</p>', 'v2', false],
+        ],
+        after: [false, false],
+      },
+    });
+  });
+
+  test(
+    'left, and neither saved nor kept: the user is told',
+    { skip },
+    async () => {
+      const { leftAndLost } = await run('^leftAndLost$');
+      assert.deepEqual(leftAndLost, {
+        lost: [
+          ['刚才离开的文档没有保存：保存失败，最后的修改也没能暂存在本机'],
+          null,
+        ],
+        kept: [[], '<p>richmine</p>'], // offered when it is opened again
+      });
+    },
+  );
+
   // A refused save belongs to the edit it came from. The dialog compares,
   // copies and overwrites with one text: that of the editor as long as it is
   // that edit, else what was refused. With the document opened again the text

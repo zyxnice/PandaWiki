@@ -117,9 +117,11 @@ const Wrap = ({
       nodeId: defaultDetail.id!,
       kbId: defaultDetail.kb_id!,
       contentType: defaultDetail.meta?.content_type || '',
+      restoredFrom: restoredFrom?.writer,
     }),
     [
       editId,
+      restoredFrom?.writer,
       defaultDetail.id,
       defaultDetail.kb_id,
       defaultDetail.meta?.content_type,
@@ -864,6 +866,10 @@ const Wrap = ({
             ? '刚才离开的文档没有保存：正文里有编辑器无法转换的内容。修改已暂存在本机，重新打开那篇文档时可以恢复'
             : '刚才离开的文档没有保存：正文里有编辑器无法转换的内容，最后的修改也没能暂存在本机',
         ),
+      onLeftLost: () =>
+        message.error(
+          '刚才离开的文档没有保存：保存失败，最后的修改也没能暂存在本机',
+        ),
       onLeft: kept => onDraftLeft(editId, kept),
       onSaved: draft => onSavedRef.current(draft),
       onState: setSessionState,
@@ -875,6 +881,8 @@ const Wrap = ({
       sessionRef.current = null;
       // saved together with the body by the leave
       debouncedUpdateTitle.cancel();
+      // just typed: nothing is saved once the edit has ended
+      debouncedUpdateSummary.flush();
       toldRef.current = true; // onLeftUnreadable tells instead
       void session.leave();
       if (editorRef) editorRef.editor.destroy();

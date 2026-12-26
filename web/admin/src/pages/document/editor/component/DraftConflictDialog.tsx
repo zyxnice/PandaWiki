@@ -70,7 +70,8 @@ const DraftConflictDialog = ({
 }: DraftConflictDialogProps) => {
   const { user } = useAppSelector(state => state.config);
   const [latest, setLatest] = useState<NodeDraftDetail | null>(null);
-  const [mine, setMine] = useState<Mine>({});
+  // as it was in the editor when the latest draft was shown
+  const [shown, setShown] = useState<Mine>({});
   // whether the user's version is in the local backup (asked when they are
   // about to give up what cannot be shown to them)
   const [kept, setKept] = useState(false);
@@ -94,6 +95,8 @@ const DraftConflictDialog = ({
   if (!pending) return null;
   const { conflict } = pending;
   const now = getMine();
+  // the editor was left: what was refused is all there is, and can be read
+  const mine = isOpenDoc ? shown : now;
   // or when the latest draft was shown: there is nothing to compare it with
   const unreadable =
     now.content === null || (!!latest && mine.content === null);
@@ -116,7 +119,7 @@ const DraftConflictDialog = ({
         id: pending.nodeId,
         kb_id: pending.kbId,
       });
-      setMine(getMine());
+      setShown(getMine());
       setLatest(res);
       if (res.version) {
         // the detail's editor is whoever saved anything last (a summary

@@ -1,12 +1,13 @@
 import { useTiptap } from '@ctzhian/tiptap';
-import { Box, Skeleton, Stack } from '@mui/material';
+import { Box, Button, Skeleton, Stack } from '@mui/material';
 import { useOutletContext } from 'react-router-dom';
 import { WrapContext } from '..';
 import Header from './Header';
 import Toolbar from './Toolbar';
 import { IconAShijian2, IconZiti } from '@panda-wiki/icons';
 
-const LoadingEditorWrap = () => {
+/** onRetry: the document could not be loaded */
+const LoadingEditorWrap = ({ onRetry }: { onRetry?: () => void }) => {
   const { catalogOpen } = useOutletContext<WrapContext>();
 
   const editorRef = useTiptap({
@@ -39,44 +40,63 @@ const LoadingEditorWrap = () => {
         />
         <Toolbar editorRef={editorRef} />
       </Box>
-      <Box>
-        <Box
-          sx={{
-            p: '72px 72px 150px',
-            mt: '102px',
-            mx: 'auto',
-            maxWidth: 892,
-            minWidth: '386px',
-          }}
-        >
-          <Stack direction={'row'} alignItems={'center'} gap={1} sx={{ mb: 2 }}>
-            <Skeleton variant='text' width={36} height={36} />
-            <Skeleton variant='text' width={300} height={36} />
-          </Stack>
-          <Stack direction={'row'} alignItems={'center'} gap={2} sx={{ mb: 4 }}>
-            <Stack direction={'row'} alignItems={'center'} gap={0.5}>
-              <IconAShijian2 sx={{ color: 'text.tertiary', fontSize: 12 }} />
-              <Skeleton variant='text' width={130} height={24} />
-            </Stack>
-            <Stack direction={'row'} alignItems={'center'} gap={0.5}>
-              <IconZiti sx={{ color: 'text.tertiary', fontSize: 12 }} />
-              <Skeleton variant='text' width={80} height={24} />
-            </Stack>
-          </Stack>
-          <Stack
-            gap={1}
+      {onRetry ? (
+        <Stack alignItems='center' gap={2} sx={{ pt: '182px' }}>
+          <Box sx={{ color: 'text.tertiary' }}>文档加载失败</Box>
+          <Button variant='outlined' size='small' onClick={onRetry}>
+            重试
+          </Button>
+        </Stack>
+      ) : (
+        <Box>
+          <Box
             sx={{
-              minHeight: 'calc(100vh - 432px)',
+              p: '72px 72px 150px',
+              mt: '102px',
+              mx: 'auto',
+              maxWidth: 892,
+              minWidth: '386px',
             }}
           >
-            <Skeleton variant='text' height={24} />
-            <Skeleton variant='text' width={300} height={24} />
-            <Skeleton variant='text' height={24} />
-            <Skeleton variant='text' height={24} />
-            <Skeleton variant='text' width={600} height={24} />
-          </Stack>
+            <Stack
+              direction={'row'}
+              alignItems={'center'}
+              gap={1}
+              sx={{ mb: 2 }}
+            >
+              <Skeleton variant='text' width={36} height={36} />
+              <Skeleton variant='text' width={300} height={36} />
+            </Stack>
+            <Stack
+              direction={'row'}
+              alignItems={'center'}
+              gap={2}
+              sx={{ mb: 4 }}
+            >
+              <Stack direction={'row'} alignItems={'center'} gap={0.5}>
+                <IconAShijian2 sx={{ color: 'text.tertiary', fontSize: 12 }} />
+                <Skeleton variant='text' width={130} height={24} />
+              </Stack>
+              <Stack direction={'row'} alignItems={'center'} gap={0.5}>
+                <IconZiti sx={{ color: 'text.tertiary', fontSize: 12 }} />
+                <Skeleton variant='text' width={80} height={24} />
+              </Stack>
+            </Stack>
+            <Stack
+              gap={1}
+              sx={{
+                minHeight: 'calc(100vh - 432px)',
+              }}
+            >
+              <Skeleton variant='text' height={24} />
+              <Skeleton variant='text' width={300} height={24} />
+              <Skeleton variant='text' height={24} />
+              <Skeleton variant='text' height={24} />
+              <Skeleton variant='text' width={600} height={24} />
+            </Stack>
+          </Box>
         </Box>
-      </Box>
+      )}
     </Box>
   );
 };

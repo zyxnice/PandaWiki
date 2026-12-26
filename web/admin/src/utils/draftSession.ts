@@ -79,6 +79,8 @@ export type DraftSessionOptions = {
   isDirty: () => boolean;
   /** left for good while the body could not be read; kept: in the backup */
   onLeftUnreadable?: (kept: boolean) => void;
+  /** left for good, and the last changes are neither saved nor in the backup */
+  onLeftLost?: () => void;
   /** left with unsaved changes; kept: they are in the backup */
   onLeft?: (kept: Promise<boolean>) => void;
   /** the draft was saved with these values (the editor's new baseline) */
@@ -111,6 +113,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     nodeId: opts.nodeId,
     kbId: opts.kbId,
     contentType: opts.contentType,
+    restoredFrom: opts.restoredWriter,
   };
   const key = { userId: opts.userId, kbId: opts.kbId, nodeId: opts.nodeId };
   // backups this editor may remove: its own, and the one it was restored from
@@ -199,6 +202,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
 
   /** writes the backup now if anything is unsaved */
   const flushBackup = async (): Promise<boolean> => {
+    if (leftBackup) return leftBackup; // the last one (see leave)
     cancelBackupTimer();
     if (!opts.isDirty()) return true;
     return backUp(readDraft());
@@ -330,13 +334,8 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     opts.onBeforeLoginRedirect?.(() => {
       // the login expired: keep what is unsaved, then nothing more
       cancelRetry();
-      return leftBackup ?? flushBackup();
+      return flushBackup();
     }) ?? (() => undefined);
-  /** left, and nothing more to do for this edit */
-  const end = () => {
-    unregister();
-    saver.forget(editId);
-  };
 
   return {
     getState: () => state,
@@ -375,37 +374,38 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
      * The editor goes away without the leave check (browser back/forward):
      * keep the unsaved changes in the backup and save them once. A failed
      * save leaves the backup, offered when the document is opened again.
+     * Does nothing when the edit has ended before.
      */
-    leave(): Promise<unknown> {
-      const wasStopped = stopped;
+    async leave(): Promise<void> {
       stopped = true;
       closed = true;
       cancelBackupTimer();
       cancelRetry();
-      if (wasStopped || !opts.isDirty()) {
-        // the changes a refused save was about were undone
-        return saver.left(editId, Promise.resolve(true)).finally(end);
+      try {
+        // given up, or left before: this one decides nothing any more
+        if (!saver.isOpen(editId)) return;
+        if (!opts.isDirty()) {
+          // the changes a refused save was about were undone
+          await saver.leave(target, null, Promise.resolve(true));
+          return;
+        }
+        const draft = readDraft();
+        const kept = backUp(draft);
+        leftBackup = kept;
+        opts.onLeft?.(kept);
+        // queued at once, so a reload of this document waits for it
+        const res = await saver.leave(target, draft, kept);
+        if (!draft) opts.onLeftUnreadable?.(await kept);
+        else if (res?.status === 'saved') {
+          opts.onSaved(draft);
+          await kept;
+          await removeBackup();
+        } else if (res?.status === 'failed' && !(await kept)) {
+          opts.onLeftLost?.();
+        }
+      } finally {
+        unregister();
       }
-      const draft = readDraft();
-      const kept = backUp(draft);
-      leftBackup = kept;
-      opts.onLeft?.(kept);
-      if (!draft) {
-        return Promise.all([
-          kept.then(opts.onLeftUnreadable),
-          saver.left(editId, kept),
-        ]).finally(end);
-      }
-      // queued at once, so a reload of this document waits for it
-      const saved = saver.save(target, draft);
-      return Promise.all([kept, saved])
-        .then(async ([, res]) => {
-          if (res.status === 'saved') {
-            opts.onSaved(draft);
-            await removeBackup();
-          }
-        })
-        .finally(end);
     },
 
     /** the editor went away after a successful leave: just stop */

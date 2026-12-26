@@ -19,6 +19,13 @@
 // - Everything known about a draft belongs to one edit: a document opened in
 //   an editor once (editId). The same document opened again is another edit,
 //   with the version it was opened with, and knows nothing of the first one.
+// - An edit begins once (setVersion) and ends once: it is left, with one last
+//   save, or given up. Nothing it asks for later is sent, nor does it decide
+//   anything about its refused save (that is the user's), and its id never
+//   begins again. Of what was asked for before, all is sent when it was left,
+//   no title or body any more when it was given up. An id that never began
+//   sends nothing either: only an edit that began without a version (an older
+//   backend, which has none) is saved unchecked.
 // - A refused save (conflict) is kept with the content the user wrote, and
 //   further saves of that edit are held (their fields merged into it) until
 //   the user overwrites or discards. Other edits of the document go on: they
@@ -55,6 +62,8 @@ export type DraftTarget = {
   kbId: string;
   /** the document's content type (saves never change it), when known */
   contentType?: string;
+  /** the edit whose local backup this one was restored from */
+  restoredFrom?: string;
 };
 
 /**
@@ -140,7 +149,7 @@ export type DraftSaverOptions = {
   getLatest?: (target: DraftTarget) => Promise<LatestDraft>;
   /** a save was refused, or a held save joined a refused one */
   onConflict: (pending: PendingConflict) => void;
-  /** a refused save needs no decision any more (see left) */
+  /** a refused save needs no decision any more (see leave) */
   onConflictGone?: (editId: string) => void;
 };
 
@@ -150,6 +159,12 @@ export const createDraftSaver = ({
   onConflict,
   onConflictGone,
 }: DraftSaverOptions) => {
+  // the edits that began. left: its last save may still be on its way; over:
+  // given up, nothing is sent any more
+  const edits = new Map<string, 'open' | 'left' | 'over'>();
+  const isOpen = (editId: string) => edits.get(editId) === 'open';
+  const isOver = (editId: string) => edits.get(editId) === 'over';
+  const ended = () => failed(new Error('this edit has ended'));
   const versions = new Map<string, string>();
   // the stored draft at a version, as far as known (to tell what a save of
   // the title alone leaves the draft at)
@@ -281,6 +296,8 @@ export const createDraftSaver = ({
     fields: DraftFields,
     conflict: DraftConflict,
   ): DraftSaveResult => {
+    // given up while it was on its way: nothing to ask about
+    if (isOver(target.editId)) return ended();
     const pending: PendingConflict = {
       ...target,
       fields: { ...fields },
@@ -291,15 +308,92 @@ export const createDraftSaver = ({
     return { status: 'conflict', conflict };
   };
 
+  /** saves title and/or body on the version of the edit, when it is its turn */
+  const saveNow = async (
+    target: DraftTarget,
+    fields: DraftFields,
+  ): Promise<DraftSaveResult> => {
+    const pending = conflicts.get(target.editId);
+    if (pending) {
+      pending.fields = { ...pending.fields, ...fields };
+      onConflict(pending);
+      return { status: 'conflict', conflict: pending.conflict };
+    }
+    if (halted) return haltedResult;
+    // sent at most twice: again after recognising our own late write
+    for (let round = 0; ; round++) {
+      if (isOver(target.editId)) return ended();
+      const base = versions.get(target.editId);
+      if (base && isStored(target.editId, base, fields)) {
+        return { status: 'saved', version: base, changed: false };
+      }
+      unconfirmed.add(target.editId);
+      try {
+        const res = await put({
+          kb_id: target.kbId,
+          id: target.nodeId,
+          ...fields,
+          ...(base ? { base_version: base } : {}),
+        });
+        // see the rules above: a body the editor does not have
+        const unseen =
+          !!res?.version &&
+          res.version !== base &&
+          !res.changed &&
+          (fields.name === undefined || fields.content === undefined);
+        if (base && res?.version && !unseen) {
+          versions.set(target.editId, res.version);
+          learn(target, base, res.version, fields);
+        }
+        return {
+          status: 'saved',
+          version: res?.version ?? '',
+          changed: !!res?.changed,
+        };
+      } catch (error) {
+        if (isDraftConflict(error)) {
+          if (round === 0 && base) {
+            const own = await ownLateSave(target, base);
+            if (typeof own === 'string') {
+              versions.set(target.editId, own);
+              continue;
+            }
+            if (own) return own;
+          }
+          return refused(target, fields, error.data);
+        }
+        if (base && isRetryable(failureOf(error))) {
+          noteUncertain(target, base, fields);
+        }
+        return fail(error);
+      }
+    }
+  };
+
+  /** the edit has ended with nothing left to decide: its texts are not needed */
+  const tidy = (editId: string) => {
+    if (isOpen(editId) || conflicts.has(editId)) return;
+    known.delete(editId);
+    uncertain.delete(editId);
+    unconfirmed.delete(editId);
+  };
+
   return {
-    /** the version the edit starts from (GET /api/v1/node/detail) */
+    /**
+     * The edit begins, on this version (GET /api/v1/node/detail; undefined
+     * from an older backend). Does nothing once it has ended.
+     */
     setVersion(editId: string, version: string | undefined) {
+      if (edits.has(editId) && !isOpen(editId)) return;
+      edits.set(editId, 'open');
       if (version) versions.set(editId, version);
       else versions.delete(editId);
       // the loaded body may be converted for display: not known exactly
       known.delete(editId);
       uncertain.delete(editId);
     },
+    /** began, and neither left nor given up */
+    isOpen,
     getVersion: (editId: string) => versions.get(editId),
     conflictOf: (editId: string) => conflicts.get(editId),
     /** refused saves kept until the user decides (any edit) */
@@ -315,62 +409,8 @@ export const createDraftSaver = ({
 
     /** saves title and/or body with the version check */
     save(target: DraftTarget, fields: DraftFields): Promise<DraftSaveResult> {
-      return enqueue(target.nodeId, async () => {
-        const pending = conflicts.get(target.editId);
-        if (pending) {
-          pending.fields = { ...pending.fields, ...fields };
-          onConflict(pending);
-          return { status: 'conflict', conflict: pending.conflict };
-        }
-        if (halted) return haltedResult;
-        // sent at most twice: again after recognising our own late write
-        for (let round = 0; ; round++) {
-          const base = versions.get(target.editId);
-          if (base && isStored(target.editId, base, fields)) {
-            return { status: 'saved', version: base, changed: false };
-          }
-          unconfirmed.add(target.editId);
-          try {
-            const res = await put({
-              kb_id: target.kbId,
-              id: target.nodeId,
-              ...fields,
-              ...(base ? { base_version: base } : {}),
-            });
-            // see the rules above: a body the editor does not have
-            const unseen =
-              !!res?.version &&
-              res.version !== base &&
-              !res.changed &&
-              (fields.name === undefined || fields.content === undefined);
-            if (base && res?.version && !unseen) {
-              versions.set(target.editId, res.version);
-              learn(target, base, res.version, fields);
-            }
-            return {
-              status: 'saved',
-              version: res?.version ?? '',
-              changed: !!res?.changed,
-            };
-          } catch (error) {
-            if (isDraftConflict(error)) {
-              if (round === 0 && base) {
-                const own = await ownLateSave(target, base);
-                if (typeof own === 'string') {
-                  versions.set(target.editId, own);
-                  continue;
-                }
-                if (own) return own;
-              }
-              return refused(target, fields, error.data);
-            }
-            if (base && isRetryable(failureOf(error))) {
-              noteUncertain(target, base, fields);
-            }
-            return fail(error);
-          }
-        }
-      });
+      if (!isOpen(target.editId)) return Promise.resolve(ended());
+      return enqueue(target.nodeId, () => saveNow(target, fields));
     },
 
     /**
@@ -398,6 +438,7 @@ export const createDraftSaver = ({
       target: DraftTarget,
       meta: { summary?: string; emoji?: string },
     ): Promise<DraftSaveResult> {
+      if (!isOpen(target.editId)) return Promise.resolve(ended());
       return enqueue(target.nodeId, async () => {
         if (halted) return haltedResult;
         try {
@@ -422,28 +463,36 @@ export const createDraftSaver = ({
      * save is based on the version the user saw (the conflict's
      * current_version, see seen()); if the draft changed again meanwhile it
      * is refused again.
+     * fields: what is in the editor now, or the refused text when it was left.
+     * Saves asked for before may still have their turn first, the last one of
+     * the edit among them. They are older than an open editor, but newer than
+     * the refused text: that is what then goes out.
      */
     overwrite(editId: string, fields: DraftFields): Promise<DraftSaveResult> {
       const nodeId = conflicts.get(editId)?.nodeId;
       if (!nodeId) return Promise.resolve(failed(new Error('no conflict')));
+      const editing = isOpen(editId);
       return enqueue(nodeId, async () => {
         const pending = conflicts.get(editId);
         if (!pending) return failed(new Error('no conflict'));
+        const mine = editing ? fields : { ...fields, ...pending.fields };
         if (halted) return haltedResult;
         for (let round = 0; ; round++) {
+          if (isOver(editId)) return ended();
           const base = pending.conflict.current_version;
           unconfirmed.add(editId);
           try {
             const res = await put({
               kb_id: pending.kbId,
               id: nodeId,
-              ...fields,
+              ...mine,
               base_version: base,
               force: true,
             });
             conflicts.delete(editId);
             versions.set(editId, res.version);
-            learn(pending, base, res.version, fields);
+            learn(pending, base, res.version, mine);
+            tidy(editId);
             return {
               status: 'saved',
               version: res.version,
@@ -464,12 +513,12 @@ export const createDraftSaver = ({
               }
               return refused(
                 pending,
-                { ...pending.fields, ...fields },
+                { ...pending.fields, ...mine },
                 error.data,
               );
             }
             if (isRetryable(failureOf(error))) {
-              noteUncertain(pending, base, fields);
+              noteUncertain(pending, base, mine);
             }
             return fail(error);
           }
@@ -484,41 +533,50 @@ export const createDraftSaver = ({
     },
 
     /**
-     * The edit ended without another save, while a refused one may still wait
-     * for a decision. Nobody would be asked about it any more, so
-     * it ends here: with nothing left to decide when the refused changes are
-     * kept elsewhere (restoring them is checked again) or were undone, else
-     * by asking now. In the queue, so a reload of the document waits for it.
+     * The edit ends here; only the first call counts. last: the unsaved title
+     * and body, sent once more (null: that could not be done). Without a last
+     * save a refused one may still wait for a decision, and nobody would be
+     * asked about it any more: it ends with nothing left to decide when the
+     * refused changes are kept elsewhere (restoring them is checked again) or
+     * were undone, else by asking now. In the queue, so a reload of the
+     * document waits for it.
      */
-    left(editId: string, kept: Promise<boolean>): Promise<void> {
+    async leave(
+      target: DraftTarget,
+      last: DraftFields | null,
+      kept: Promise<boolean>,
+    ): Promise<DraftSaveResult | null> {
+      const { editId } = target;
+      if (!isOpen(editId)) return null;
+      edits.set(editId, 'left');
       const pending = conflicts.get(editId);
-      if (!pending) return Promise.resolve();
-      return enqueue(pending.nodeId, async () => {
-        const settled = await kept;
-        // decided meanwhile, or refused again and shown
-        if (conflicts.get(editId) !== pending) return;
-        if (settled) {
-          conflicts.delete(editId);
-          onConflictGone?.(editId);
-        } else {
-          onConflict(pending);
-        }
-      });
-    },
-
-    /** the edit ended and nothing more is saved: its texts are not needed */
-    forget(editId: string) {
-      if (conflicts.has(editId)) return;
-      known.delete(editId);
-      uncertain.delete(editId);
+      try {
+        if (last)
+          return await enqueue(target.nodeId, () => saveNow(target, last));
+        if (!pending) return null;
+        return await enqueue(target.nodeId, async () => {
+          const settled = await kept;
+          // decided meanwhile, or refused again and shown
+          if (conflicts.get(editId) !== pending) return null;
+          if (settled) {
+            conflicts.delete(editId);
+            onConflictGone?.(editId);
+          } else {
+            onConflict(pending);
+          }
+          return null;
+        });
+      } finally {
+        tidy(editId);
+      }
     },
 
     /** the user gave up their changes; the editor reloads the latest draft */
     discard(editId: string) {
+      edits.set(editId, 'over');
       conflicts.delete(editId);
       versions.delete(editId);
-      known.delete(editId);
-      uncertain.delete(editId);
+      tidy(editId);
     },
   };
 };

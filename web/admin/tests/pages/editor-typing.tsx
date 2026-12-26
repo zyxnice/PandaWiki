@@ -3,7 +3,7 @@
 // (editor-fallback-setup.ts). Real keys are pressed (tests/chrome.mjs) while
 // the preview of a long document is worked out and while saves are on their
 // way.
-import { docs, requests, server } from './editor-fallback-setup';
+import { docs, type Request, requests, server } from './editor-fallback-setup';
 import DocEditor, { WrapContext } from '@/pages/document/editor';
 import Edit from '@/pages/document/editor/edit';
 import store from '@/store';
@@ -518,6 +518,97 @@ const unreadableWithQ = async (broken = () => false) => {
   };
 };
 
+type Put = { name?: string; content?: string; base_version?: string };
+/** a server that checks versions, as the real one; without one it writes */
+const versioned = () => {
+  const state: Record<string, { version: number; stored: string[] }> = {};
+  const of = (id: string) => (state[id] ??= { version: 1, stored: [] });
+  /** e.g. 'GET x': answered with an error; or not before it is let go */
+  const failing = new Set<string>();
+  const held = new Map<string, (() => void)[]>();
+  const nameOf = (r: Request) => `${r.method} ${r.params?.id ?? r.body?.id}`;
+  /** also somebody else who writes */
+  const write = (id: string, content: string) => {
+    docs[id].content = content;
+    of(id).stored.push(content);
+    of(id).version++;
+  };
+  const start = () => {
+    server.latency = r => {
+      const waiting = held.get(nameOf(r));
+      return waiting ? new Promise(go => waiting.push(() => go(0))) : 5;
+    };
+    server.answer = r => {
+      const id = String(r.params?.id ?? r.body?.id);
+      if (r.url !== '/api/v1/node/detail' || !docs[id]) return undefined;
+      if (failing.has(nameOf(r))) return { success: false, message: '出错了' };
+      const now = () => `v${of(id).version}`;
+      if (r.method === 'GET')
+        return { success: true, data: { ...docs[id], version: now() } };
+      const { name, content, base_version = now() } = r.body as Put;
+      if (name === undefined && content === undefined)
+        return { success: true, data: { version: now(), changed: true } };
+      if (base_version !== now())
+        return {
+          success: false,
+          code: 40009,
+          data: { current_version: now(), updated_at: '' },
+        };
+      if (name !== undefined && name !== docs[id].name) {
+        docs[id].name = name;
+        of(id).version++;
+      }
+      if (content !== undefined) write(id, content);
+      return { success: true, data: { version: now(), changed: true } };
+    };
+  };
+  return {
+    start,
+    write,
+    failing,
+    /** what was written, each on top of the one before */
+    stored: (id: string) => of(id).stored,
+    hold: (name: string) => void held.set(name, []),
+    waiting: (name: string) => held.get(name)?.length ?? 0,
+    /** answers the first one held, or all of them and those to come */
+    next: (name: string) => held.get(name)!.shift()!(),
+    letGo: (name: string) => {
+      held.get(name)?.forEach(go => go());
+      held.delete(name);
+    },
+    /** titles and bodies sent: what, on which version, whether forced */
+    sent: (id: string) =>
+      saves()
+        .map(({ body }) => body as Put & { id: string; force?: boolean })
+        .filter(it => it.id === id && (it.name ?? it.content) !== undefined)
+        .map(it => [it.name, it.content, it.base_version, !!it.force]),
+  };
+};
+const kept = async (nodeId: string) =>
+  (await getBrowserDraftBackup().read({ userId: 'u1', kbId: 'kb1', nodeId }))
+    ?.content ?? null;
+/** what is copied from now on */
+const clipboard = () => {
+  const copied: string[] = [];
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (it: string) => void copied.push(it) },
+  });
+  return copied;
+};
+/** looks at both, copies, and overwrites: what the dialog said, and copied */
+const compareAndOverwrite = async () => {
+  const copied = clipboard();
+  const about = said();
+  await answer('查看最新内容');
+  await until('the latest', () => buttons().includes('复制我的内容'));
+  await answer('复制我的内容');
+  await answer('用我的内容覆盖');
+  await until('closed', () => !dialog());
+  await sleep(500);
+  return [about, copied.join()];
+};
+
 /**
  * One cell of the table in tests/editor-typing.test.mjs. The server checks
  * versions here. "mine" is typed, somebody else writes "theirs", and the save
@@ -539,61 +630,23 @@ const conflictCell =
     const { write } = backup;
     const { messages, stop } = listen();
     const readAgain = await unreadableWithQ();
-    const copied: string[] = [];
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: async (it: string) => void copied.push(it) },
-    });
-    let version = 1;
-    /** what was on the server, each on top of the one before */
-    const stored = [docs[id].content];
-    const put = (content: string) => {
-      docs[id].content = content;
-      stored.push(content);
-      version++;
-    };
-    const versioned: typeof server.answer = r => {
-      if (r.url !== '/api/v1/node/detail') return undefined;
-      if ((r.params?.id ?? r.body?.id) !== id) return undefined;
-      const now = { version: `v${version}` };
-      if (r.method === 'GET')
-        return { success: true, data: { ...docs[id], ...now } };
-      const { name, content, base_version } = r.body as Record<string, string>;
-      if (base_version !== now.version)
-        return {
-          success: false,
-          code: 40009,
-          data: { current_version: now.version, updated_at: '' },
-        };
-      if (name !== undefined) docs[id].name = name;
-      if (content !== undefined) put(content);
-      return {
-        success: true,
-        data: { version: `v${version}`, changed: true },
-      };
-    };
+    const srv = versioned();
+    const stored = srv.stored(id);
     const shows = (text: string) =>
       until(text, () => body()?.trim() === text).then(() => sleep(500));
     const out: Record<string, unknown> = {};
-    /** looks at both, copies, and overwrites: all three are the same text */
-    const overwrite = async () => {
-      const about = said();
-      await answer('查看最新内容');
-      await until('the latest', () => buttons().includes('复制我的内容'));
-      await answer('复制我的内容');
-      await answer('用我的内容覆盖');
-      await until('closed', () => !dialog());
-      await sleep(500);
-      return [about, copied.splice(0).join(), stored.at(-1)];
-    };
-    server.answer = versioned;
+    /** all three are the same text */
+    const overwrite = async () => [
+      ...(await compareAndOverwrite()),
+      stored.at(-1),
+    ];
+    srv.start();
     try {
       await open(id, async () => {
-        server.answer = versioned;
         if (!kept) backup.write = async () => ({ ok: false, reason: 'quota' });
         await toEnd();
         await type('mine');
-        put('<p>theirs</p>');
+        srv.write(id, '<p>theirs</p>');
         if (where === 'open' || !readable) {
           await save();
           await until('the conflict', dialog);
@@ -653,7 +706,7 @@ const conflictCell =
           }
         }
         out.left = [
-          stored.slice(2),
+          stored.slice(1),
           closing(),
           !!(await backup.read({ userId: 'u1', kbId: 'kb1', nodeId: id })),
         ];
@@ -665,6 +718,134 @@ const conflictCell =
       backup.write = write;
     }
   };
+
+/**
+ * The document "x" is left for others that are not loaded yet. saved:
+ * everything was saved before. refused: somebody else wrote, and what is typed
+ * can be kept nowhere. givenUp: the same, given up in the dialog.
+ */
+const LEFT = {
+  saved: 'md',
+  'saved, rich text': 'html',
+  refused: 'html',
+  givenUp: 'md',
+} as const;
+type Left = keyof typeof LEFT;
+/** what is asked for one after another before anything of it was loaded */
+const WAYS = {
+  two: ['y', 'z'],
+  three: ['y', 'z', 'w'],
+  slow: ['y'],
+  fails: ['y'],
+  back: ['y', 'x'],
+};
+type Way = keyof typeof WAYS;
+const leaving = async (way: Way, left: Left) => {
+  const named = (it: string) => `${way}-${left}-${it}`;
+  const x = named('x');
+  for (const it of ['x', 'y', 'z', 'w']) doc(named(it), `<p>text of ${it}</p>`);
+  const [mine, theirs] =
+    LEFT[left] === 'md'
+      ? ['# x\nmine', '# theirs']
+      : ['<p>text of xmine</p>', '<p>theirs</p>'];
+  if (LEFT[left] === 'md') {
+    add(x, '# x\n', 'md');
+    Object.assign(docs[x], { kb_id: 'kb1' });
+  }
+  const backup = getBrowserDraftBackup();
+  const { write } = backup;
+  const srv = versioned();
+  srv.start();
+  try {
+    return await open(x, async () => {
+      await toEnd();
+      await type('mine');
+      if (left.startsWith('saved')) {
+        focusEnd(title());
+        await type('T');
+        await save();
+        await until('saved', () => docs[x].name.endsWith('T'));
+        await sleep(700); // nothing else is on its way
+      } else {
+        backup.write = async () => ({ ok: false, reason: 'quota' });
+        srv.write(x, theirs);
+      }
+      const before = srv.sent(x).length;
+      const targets = WAYS[way].map(named);
+      const out: Record<string, unknown> = {};
+      // no editor is there before the last one is loaded. With one there it
+      // is typed in, as a user would
+      const seen: unknown[] = [];
+      const look = async () => {
+        await sleep(400);
+        seen.push(body()?.trim() ?? null);
+        if (body() === undefined || dialog()) return;
+        await toEnd();
+        await type('k');
+      };
+      const asked = (id: string) =>
+        until(`the request of ${id}`, () => srv.waiting(`GET ${id}`));
+
+      for (const [i, id] of targets.entries()) {
+        if (way === 'fails') srv.failing.add(`GET ${id}`);
+        else srv.hold(`GET ${id}`);
+        if (left === 'refused') win.goTo(id);
+        else win.switchTo(id);
+        if (left === 'givenUp' && !i) {
+          await answer('查看最新内容');
+          await answer('放弃我的修改并离开');
+          await answer('确认放弃（你的修改将丢失）');
+        }
+        if (way !== 'fails') await asked(id);
+      }
+      const last = targets.at(-1)!;
+      if (way === 'fails') {
+        const retry = () => byText('button', '重试');
+        await until('the failure', retry);
+        out.told = document.body.innerText.includes('文档加载失败');
+        await look();
+        // again in vain, then not
+        const loads = () => requests.filter(r => r.params?.id === last).length;
+        retry()!.click();
+        await until('the next one', () => loads() === 2);
+        await sleep(200);
+        srv.failing.clear();
+        retry()!.click();
+      } else {
+        // the answers come in another order: the last but one first
+        for (const it of targets.slice(0, -1).reverse()) {
+          srv.letGo(`GET ${it}`);
+          await look();
+        }
+        if (targets.length === 1) await look();
+        srv.letGo(`GET ${last}`);
+      }
+      out.seen = seen;
+      const shown = {
+        saved: '# x\nmine',
+        'saved, rich text': 'text of xmine',
+        refused: 'theirs',
+        givenUp: '# theirs',
+      }[left];
+      await until('the last one', () =>
+        body()?.includes(last === x ? shown : `text of ${last.at(-1)}`),
+      );
+      await sleep(700);
+      out.title = title().value;
+      if (left === 'refused') {
+        out.asks = closing();
+        out.overwritten = await compareAndOverwrite();
+      }
+      out.shown = body()?.trim();
+      out.sent = srv.sent(x).slice(before);
+      out.stored = [docs[x].name, docs[x].content.trim()];
+      out.after = [!!dialog(), closing()];
+      return out;
+    });
+  } finally {
+    backup.write = write;
+  }
+};
 
 const cases: Record<string, () => Promise<unknown>> = {
   typing: () =>
@@ -1580,6 +1761,246 @@ const cases: Record<string, () => Promise<unknown>> = {
     ),
   ),
   // what the editor opened again has meanwhile
+  ...Object.fromEntries(
+    (Object.keys(WAYS) as Way[]).flatMap(way =>
+      (Object.keys(LEFT) as Left[]).map(left => [
+        `leaving ${way}: ${left}`,
+        () => leaving(way, left),
+      ]),
+    ),
+  ),
+  // Refused, typed on, and left while a summary is still being saved: the last
+  // text is behind that in the queue when "用我的内容覆盖" is clicked.
+  overwriteAtOnce: async () => {
+    doc('at-once');
+    const srv = versioned();
+    srv.start();
+    return open('at-once', async () => {
+      await toEnd();
+      await type('mine');
+      srv.write('at-once', '<p>theirs</p>');
+      srv.hold('PUT at-once');
+      await save();
+      await until('the save', () => srv.waiting('PUT at-once'));
+      await type('more');
+      focusEnd(summary());
+      await type('s');
+      await sleep(700); // it is saved a moment after the last key
+      srv.next('PUT at-once');
+      await until('the conflict', dialog);
+      await until('the summary', () => srv.waiting('PUT at-once'));
+      win.goTo('other');
+      await until('left', () => said()?.startsWith('你离开前'));
+      await answer('用我的内容覆盖');
+      const before = srv.sent('at-once').length;
+      srv.letGo('PUT at-once');
+      await until('closed', () => !dialog());
+      await sleep(700);
+      return {
+        sent: srv.sent('at-once').slice(before),
+        stored: docs['at-once'].content,
+        kept: await kept('at-once'),
+        asks: closing(),
+      };
+    });
+  },
+  // The text could not be read when the latest one was shown. Once the editor
+  // is gone the one that was refused is what there is.
+  unreadableThenLeft: async () => {
+    doc('read-later');
+    const srv = versioned();
+    const backup = getBrowserDraftBackup();
+    const { write } = backup;
+    const readAgain = await unreadableWithQ();
+    srv.start();
+    try {
+      return await open('read-later', async () => {
+        backup.write = async () => ({ ok: false, reason: 'quota' });
+        await toEnd();
+        await type('mine');
+        srv.write('read-later', '<p>theirs</p>');
+        await save();
+        await until('the conflict', dialog);
+        editor().commands.insertContentAt(9, 'Q');
+        await sleep(300);
+        await answer('查看最新内容');
+        await until('the latest', () =>
+          dialog()!.textContent!.includes('theirs'),
+        );
+        const before = buttons();
+        win.goTo('other');
+        await until('left', () => said()?.startsWith('这里'));
+        const out = {
+          before,
+          after: buttons(),
+          stay: dialog()!.textContent!.includes('先留下'),
+        };
+        const copied = clipboard();
+        await answer('复制我的内容');
+        await answer('用我的内容覆盖');
+        await until('closed', () => !dialog());
+        return { ...out, copied, stored: docs['read-later'].content };
+      });
+    } finally {
+      readAgain();
+      backup.write = write;
+    }
+  },
+  // Restored from the backup of an edit before, typed on, and refused when it
+  // was left, with no room for a backup of its own.
+  restoredThenSettled: async () => {
+    const out: Record<string, unknown> = {};
+    const backup = getBrowserDraftBackup();
+    const { write } = backup;
+    for (const [way, settle] of [
+      ['overwritten', ['用我的内容覆盖']],
+      [
+        'givenUp',
+        [
+          '查看最新内容',
+          '放弃我的修改，使用最新内容',
+          '确认放弃（你的修改将丢失）',
+        ],
+      ],
+      ['ofAnotherTab', ['用我的内容覆盖']],
+    ] as const) {
+      const id = `restored-${way}`;
+      doc(id);
+      const srv = versioned();
+      srv.start();
+      await open(id, async () => {
+        await toEnd();
+        await type('mine');
+        srv.failing.add(`PUT ${id}`);
+        win.goTo('other');
+        await until('the other', () => body()?.startsWith('# other'));
+        await sleep(500);
+        srv.failing.clear();
+        win.goTo(id);
+        await answer('恢复');
+        await until('restored', () => body()?.includes('mine'));
+        await sleep(500);
+        backup.write = async () => ({ ok: false, reason: 'quota' });
+        srv.write(id, '<p>theirs</p>');
+        await toEnd();
+        await type('more');
+        win.goTo('other');
+        await until('the conflict', dialog);
+        await sleep(300);
+        backup.write = write;
+        if (way === 'ofAnotherTab')
+          await write({
+            ...{ userId: 'u1', kbId: 'kb1', nodeId: id, name: 'n' },
+            ...{ content: '<p>tab</p>', contentType: 'html' },
+            ...{ baseVersion: 'v1', writer: 'tab' },
+          });
+        for (const it of settle) await answer(it);
+        await until('closed', () => !dialog());
+        await sleep(500);
+        out[way] = [docs[id].content, await kept(id)];
+        win.goTo(id);
+        await sleep(1000);
+        (out[way] as unknown[]).push(!!dialog());
+      });
+    }
+    return out;
+  },
+  // A leave waits for the decision about a conflict, when that of a document
+  // left before comes up and is decided first.
+  leaveWaits: async () => {
+    doc('first');
+    doc('second');
+    const srv = versioned();
+    srv.start();
+    return open('first', async () => {
+      await toEnd();
+      await type('mine');
+      srv.write('first', '<p>theirs</p>');
+      srv.hold('PUT first');
+      win.goTo('second');
+      await until('the second', () => title()?.value === 'name second');
+      await sleep(500);
+      await toEnd();
+      await type('mine');
+      srv.write('second', '<p>theirs</p>');
+      win.switchTo('other');
+      await until('the conflict', () => buttons().includes('留下'));
+      const before = buttons();
+      srv.letGo('PUT first');
+      await until('the first one', () => said()?.startsWith('你离开前'));
+      await answer('用我的内容覆盖');
+      await until('the second one', () => said()?.startsWith('你的修改仍在'));
+      const after = buttons();
+      await answer('用我的内容覆盖并离开');
+      await until('the other', () => body()?.startsWith('# other'));
+      return {
+        before,
+        after,
+        stored: [docs.first.content, docs.second.content],
+        left: [!!dialog(), closing()],
+      };
+    });
+  },
+  // The document that is open is chosen in the list, and its changes are given
+  // up: nothing is left, but that edit has ended.
+  givenUpForItself: async () => {
+    doc('itself');
+    const srv = versioned();
+    srv.start();
+    return open('itself', async () => {
+      await toEnd();
+      await type('mine');
+      srv.write('itself', '<p>theirs</p>');
+      win.switchTo('itself');
+      await answer('查看最新内容');
+      await answer('放弃我的修改并离开');
+      await answer('确认放弃（你的修改将丢失）');
+      await sleep(1000);
+      const shown = body()?.trim();
+      await toEnd();
+      await type('more');
+      await save();
+      await sleep(500);
+      return {
+        shown,
+        stored: docs.itself.content,
+        sent: srv.sent('itself').map(it => it.slice(1)),
+        after: [!!dialog(), closing()],
+      };
+    });
+  },
+  // Neither saved nor kept when it is left: there is nothing to decide, but
+  // the user is told.
+  leftAndLost: async () => {
+    const out: Record<string, unknown> = {};
+    const backup = getBrowserDraftBackup();
+    const { write } = backup;
+    for (const hasRoom of [false, true]) {
+      const id = `lost-${hasRoom}`;
+      doc(id);
+      const srv = versioned();
+      srv.start();
+      await open(id, async () => {
+        if (!hasRoom)
+          backup.write = async () => ({ ok: false, reason: 'quota' });
+        await toEnd();
+        await type('mine');
+        await sleep(1300); // the backup
+        srv.failing.add(`PUT ${id}`);
+        const { messages, stop } = listen();
+        win.goTo('other');
+        await until('the other', () => body()?.startsWith('# other'));
+        await sleep(700);
+        stop();
+        backup.write = write;
+        out[hasRoom ? 'kept' : 'lost'] = [
+          messages.filter(it => /离开/.test(it)),
+          await kept(id),
+        ];
+      });
+    }
+    return out;
+  },
   'cell again true false, typed': conflictCell('again', true, false, 'new'),
   'cell again true false, unreadable': conflictCell('again', true, false, 'Q'),
 };

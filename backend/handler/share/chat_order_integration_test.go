@@ -4,6 +4,10 @@ package share
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -179,5 +183,105 @@ func TestIntegrationChatQuestionsAtOnce(t *testing.T) {
 	}
 	if len(msgs) != 6 {
 		t.Errorf("%d messages saved, want 6", len(msgs))
+	}
+}
+
+// A question left without an answer (the reader stopped it or left, saving
+// the answer failed, the stream panicked) is no longer being answered: the
+// next question has it in its history, for the model and for rewriting it.
+func TestIntegrationChatAfterUnansweredQuestion(t *testing.T) {
+	env := newAccessEnv(t)
+	kb := env.k0.ID
+	env.llm.answer("开场的回答")
+	first := env.chat(&domain.ChatRequest{KBID: kb, AppType: domain.AppTypeWeb, Message: "开场的问题"})
+	if !hasType(first, "done") {
+		t.Fatalf("first question: %s", eventsJSON(first))
+	}
+	id, nonce := eventOf(first, "conversation_id"), eventOf(first, "nonce")
+	// saving the answer of 坏 fails, of 崩 panics
+	env.must(env.db.Callback().Create().Before("gorm:create").Register("test:break_answer", func(tx *gorm.DB) {
+		m, ok := tx.Statement.Dest.(*domain.ConversationMessage)
+		if !ok || m.Role != schema.Assistant {
+			return
+		}
+		switch tx.Statement.Context.Value(askerKey{}) {
+		case "坏":
+			_ = tx.AddError(errors.New("database is down"))
+		case "崩":
+			panic("boom")
+		}
+	}))
+	ask := func(ctx context.Context, asker, text string) []domain.SSEEvent {
+		t.Helper()
+		ch, err := env.chatUC.Chat(context.WithValue(ctx, askerKey{}, asker), &domain.ChatRequest{KBID: kb, AppType: domain.AppTypeWeb, Message: text, ConversationID: id, Nonce: nonce})
+		env.must(err)
+		var events []domain.SSEEvent
+		timeout := time.After(30 * time.Second)
+		for {
+			select {
+			case ev, ok := <-ch:
+				if !ok {
+					return events
+				}
+				events = append(events, ev)
+			case <-timeout:
+				t.Fatalf("%s: chat stream did not end", asker)
+			}
+		}
+	}
+
+	// stopped while the model answers: the request is cancelled, and the
+	// answer is not saved
+	started := make(chan struct{}, 1)
+	env.llm.setRespond(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		b, _ := json.Marshal(map[string]any{"id": "x", "object": "chat.completion.chunk", "created": time.Now().Unix(), "model": "m",
+			"choices": []map[string]any{{"index": 0, "delta": map[string]any{"role": "assistant", "content": "半句"}, "finish_reason": nil}}})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		w.(http.Flusher).Flush()
+		started <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(30 * time.Second):
+		}
+	})
+	ctx, cancel := context.WithCancel(env.ctx)
+	go func() {
+		select {
+		case <-started:
+		case <-time.After(30 * time.Second):
+		}
+		cancel()
+	}()
+	if events := ask(ctx, "停", "年假怎么请"); hasType(events, "done") {
+		t.Fatalf("stopped question answered: %s", eventsJSON(events))
+	}
+	cancel()
+	env.llm.setRespond(nil)
+	if events := ask(env.ctx, "坏", "事假怎么请"); hasType(events, "done") {
+		t.Fatalf("answer saved although saving fails: %s", eventsJSON(events))
+	}
+	if events := ask(env.ctx, "崩", "婚假怎么请"); hasType(events, "done") {
+		t.Fatalf("answer saved although saving panics: %s", eventsJSON(events))
+	}
+	var answers int64
+	env.must(env.db.Model(&domain.ConversationMessage{}).Where("conversation_id = ? AND role = ?", id, schema.Assistant).Count(&answers).Error)
+	if answers != 1 {
+		t.Fatalf("%d answers saved, want only the first one", answers)
+	}
+
+	env.llm.answer("病假的回答")
+	if events := ask(env.ctx, "接着", "病假呢？"); !hasType(events, "done") {
+		t.Fatalf("next question: %s", eventsJSON(events))
+	}
+	for where, got := range map[string]string{"model": env.llm.last(), "retrieval": env.rag.lastAsked()} {
+		for _, s := range []string{"开场的问题", "开场的回答", "年假怎么请", "事假怎么请", "婚假怎么请", "病假呢？"} {
+			if !strings.Contains(got, s) {
+				t.Errorf("the %s request lacks %q: %s", where, s, got)
+			}
+		}
+	}
+	if got := env.rag.lastAsked(); !strings.HasSuffix(got, "[question] 病假呢？") {
+		t.Errorf("question looked up: %s", got)
 	}
 }

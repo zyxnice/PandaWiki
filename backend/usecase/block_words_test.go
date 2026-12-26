@@ -164,7 +164,7 @@ func TestWithoutBlockedQuestions(t *testing.T) {
 
 // The question answered is the one asked, wherever it is among the messages
 // of its conversation; its history is what was saved before it, without the
-// questions that have no answer there.
+// questions still being answered (here q9) that have no answer there.
 func TestQuestionWithHistory(t *testing.T) {
 	msg := func(id string, role schema.RoleType, parent string) *domain.ConversationMessage {
 		return &domain.ConversationMessage{ID: id, Role: role, Content: id, ParentID: parent}
@@ -176,6 +176,7 @@ func TestQuestionWithHistory(t *testing.T) {
 		}
 		return strings.Join(out, " ")
 	}
+	answering := func(id string) bool { return id == "q9" }
 	for _, tc := range []struct {
 		name     string
 		msgs     []*domain.ConversationMessage
@@ -187,21 +188,30 @@ func TestQuestionWithHistory(t *testing.T) {
 		}, "q2", "q1 a1"},
 		// asked at the same time in another tab, saved after this one
 		{"another question saved later", []*domain.ConversationMessage{
-			msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1"), msg("q2", schema.User, ""), msg("q3", schema.User, ""),
+			msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1"), msg("q2", schema.User, ""), msg("q9", schema.User, ""),
 		}, "q2", "q1 a1"},
 		{"another question answered first", []*domain.ConversationMessage{
 			msg("q1", schema.User, ""), msg("q2", schema.User, ""), msg("a2", schema.Assistant, "q2"),
 		}, "q1", ""},
 		// saved before this one, still being answered
 		{"another question without its answer yet", []*domain.ConversationMessage{
-			msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1"), msg("q2", schema.User, ""), msg("q3", schema.User, ""),
+			msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1"), msg("q9", schema.User, ""), msg("q3", schema.User, ""),
 		}, "q3", "q1 a1"},
+		// its answer saved, not yet done
+		{"another question answered before this one", []*domain.ConversationMessage{
+			msg("q9", schema.User, ""), msg("a9", schema.Assistant, "q9"), msg("q3", schema.User, ""),
+		}, "q3", "q9 a9"},
+		// stopped, the asker left or the answer failed: the next question
+		// may build on it
+		{"question that was not answered", []*domain.ConversationMessage{
+			msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1"), msg("q2", schema.User, ""), msg("q3", schema.User, ""),
+		}, "q3", "q1 a1 q2"},
 		{"answer saved after this question", []*domain.ConversationMessage{
-			msg("q1", schema.User, ""), msg("q2", schema.User, ""), msg("a1", schema.Assistant, "q1"),
+			msg("q9", schema.User, ""), msg("q2", schema.User, ""), msg("a9", schema.Assistant, "q9"),
 		}, "q2", ""},
 		{"answers of an older version", []*domain.ConversationMessage{
-			msg("q1", schema.User, ""), msg("a1", schema.Assistant, ""), msg("q2", schema.User, ""), msg("q3", schema.User, ""),
-		}, "q3", "q1 a1"},
+			msg("q9", schema.User, ""), msg("a1", schema.Assistant, ""), msg("q2", schema.User, ""), msg("q3", schema.User, ""),
+		}, "q3", "q9 a1 q2"},
 		{"not there", []*domain.ConversationMessage{msg("q1", schema.User, "")}, "q2", "-"},
 		{"an answer of that id", []*domain.ConversationMessage{msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1")}, "a1", "-"},
 	} {
@@ -215,8 +225,44 @@ func TestQuestionWithHistory(t *testing.T) {
 		if question.ID != tc.question {
 			t.Errorf("%s: question %s", tc.name, question.ID)
 		}
-		if got := ids(withoutUnansweredQuestions(history)); got != tc.want {
+		if got := ids(withoutQuestionsBeingAnswered(history, answering)); got != tc.want {
 			t.Errorf("%s: history %q, want %q", tc.name, got, tc.want)
 		}
+		if got := ids(withoutQuestionsBeingAnswered(history, nil)); got != ids(history) {
+			t.Errorf("%s: nothing being answered, but the history is %q", tc.name, got)
+		}
+		// the question is put after its history: the messages stay as read
+		before := ids(tc.msgs)
+		_ = append(history, msg("x", schema.User, ""))
+		if ids(tc.msgs) != before {
+			t.Errorf("%s: the messages changed: %s", tc.name, ids(tc.msgs))
+		}
+	}
+}
+
+// A question is recorded as being answered until its stream is done with
+// it, also when that is a panic.
+func TestAnsweringQuestions(t *testing.T) {
+	var a answeringQuestions
+	if a.has("q1") {
+		t.Fatal("nothing recorded")
+	}
+	done1 := a.start("q1")
+	done2 := a.start("q2")
+	if !a.has("q1") || !a.has("q2") {
+		t.Fatal("not recorded")
+	}
+	done1()
+	if a.has("q1") || !a.has("q2") {
+		t.Fatal("q1 still recorded, or q2 no longer")
+	}
+	done2()
+	func() {
+		defer func() { _ = recover() }()
+		defer a.start("q3")()
+		panic("boom")
+	}()
+	if a.has("q3") || len(a.ids) != 0 {
+		t.Fatalf("left recorded: %v", a.ids)
 	}
 }

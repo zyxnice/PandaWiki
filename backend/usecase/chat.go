@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	modelkit "github.com/chaitin/ModelKit/v2/usecase"
@@ -29,6 +30,43 @@ type ChatUsecase struct {
 	access              *ShareAccessUsecase
 	logger              *log.Logger
 	modelkit            *modelkit.ModelKit
+	// answering: the questions this process is answering right now
+	answering answeringQuestions
+}
+
+// answeringQuestions are the ids of the questions being answered. Another
+// question of the same conversation asked meanwhile leaves them out of its
+// history: given to the model, they would be answered with it. A question
+// without an answer that is not being answered (the asker stopped or left,
+// the answer failed) stays in the history. Only the questions of this
+// process are known: with several api processes, one being answered by
+// another process is kept, as before they were recorded.
+type answeringQuestions struct {
+	mu  sync.Mutex
+	ids map[string]struct{}
+}
+
+// start records id until the returned function is called.
+func (a *answeringQuestions) start(id string) (done func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ids == nil {
+		a.ids = map[string]struct{}{}
+	}
+	a.ids[id] = struct{}{}
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		delete(a.ids, id)
+	}
+}
+
+// has reports whether the question id is being answered.
+func (a *answeringQuestions) has(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.ids[id]
+	return ok
 }
 
 func NewChatUsecase(llmUsecase *LLMUsecase, kbRepo *pg.KnowledgeBaseRepository, conversationUsecase *ConversationUsecase, modelUsecase *ModelUsecase, appRepo *pg.AppRepository,
@@ -153,6 +191,10 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		messageId := uuid.New().String()
 		eventCh <- domain.SSEEvent{Type: "message_id", Content: messageId}
 		userMessageId := uuid.New().String()
+		// recorded before the question is saved, so whoever reads it also
+		// knows it is being answered; until the stream ends however it ends
+		// (answered, refused, failed, cancelled or panicked)
+		defer u.answering.start(userMessageId)()
 		// save user question to conversation message
 		if err := u.conversationUsecase.CreateChatConversationMessage(ctx, req.KBID, &domain.ConversationMessage{
 			ID:             userMessageId,
@@ -200,7 +242,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			}
 		}
 
-		messages, rankedNodes, sources, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, userMessageId, req.KBID, scope, req.Prompt, wordFilter)
+		messages, rankedNodes, sources, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, userMessageId, req.KBID, scope, req.Prompt, wordFilter, u.answering.has)
 		if err != nil {
 			u.logger.Error("build messages failed", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: err.Error()}

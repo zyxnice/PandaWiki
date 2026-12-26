@@ -64,7 +64,9 @@ func NewLLMUsecase(config *config.Config, rag rag.RAGService, conversationRepo *
 // questionID of the conversation within scope (the asker's documents and
 // earlier answers). It returns the messages, the documents in the prompt and
 // the sources to record with the answer. Earlier questions with a word of
-// wordFilter (nil: no words) are left out with their answers.
+// wordFilter (nil: no words) are left out with their answers, and so are the
+// ones without an answer yet for which answering reports true (being
+// answered right now; nil: none).
 func (u *LLMUsecase) BuildConversationMessageWithRAG(
 	ctx context.Context,
 	conversationID string,
@@ -73,6 +75,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 	scope *AnswerScope,
 	systemPrompt string,
 	wordFilter *utils.DFAInstance,
+	answering func(questionID string) bool,
 ) ([]*schema.Message, []*domain.RankedNodeChunks, *AnswerSources, error) {
 	messages := make([]*schema.Message, 0)
 	rankedNodes := make([]*domain.RankedNodeChunks, 0)
@@ -89,7 +92,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 		return nil, nil, nil, errors.New("get conversation messages failed")
 	}
 	// the question last: what comes before it is its history
-	msgs = append(withoutUnansweredQuestions(withoutBlockedQuestions(msgs, wordFilter)), current)
+	msgs = append(withoutQuestionsBeingAnswered(withoutBlockedQuestions(msgs, wordFilter), answering), current)
 	if len(msgs) > 0 {
 		// earlier answers built from documents the asker may no longer use
 		// (or whose sources are unknown) are not fed back to the model; the
@@ -176,7 +179,7 @@ func (u *LLMUsecase) BuildConversationMessageWithRAG(
 func questionWithHistory(msgs []*domain.ConversationMessage, questionID string) (*domain.ConversationMessage, []*domain.ConversationMessage) {
 	for i, msg := range msgs {
 		if msg.ID == questionID && msg.Role == schema.User {
-			return msg, msgs[:i]
+			return msg, msgs[:i:i] // appending to it leaves msgs as it is
 		}
 	}
 	return nil, nil
@@ -218,12 +221,16 @@ func withoutBlockedQuestions(msgs []*domain.ConversationMessage, filter *utils.D
 	return kept
 }
 
-// withoutUnansweredQuestions drops the questions without an answer among
-// msgs (the history of a question, oldest first): one asked at the same time
-// as the current one and still being answered, or one whose answer was never
-// saved (the asker left, the answer failed). Like a refused question, given
-// to the model it would be answered together with the current one.
-func withoutUnansweredQuestions(msgs []*domain.ConversationMessage) []*domain.ConversationMessage {
+// withoutQuestionsBeingAnswered drops the questions without an answer among
+// msgs (the history of a question, oldest first) for which answering reports
+// true: asked at the same time as the current one and still being answered,
+// they would be answered together with it. Other questions without an
+// answer (the asker stopped or left, the answer failed) stay: the next
+// question may build on them.
+func withoutQuestionsBeingAnswered(msgs []*domain.ConversationMessage, answering func(questionID string) bool) []*domain.ConversationMessage {
+	if answering == nil {
+		return msgs
+	}
 	answered := make(map[string]bool)
 	question := ""
 	for _, msg := range msgs {
@@ -236,7 +243,7 @@ func withoutUnansweredQuestions(msgs []*domain.ConversationMessage) []*domain.Co
 	}
 	kept := make([]*domain.ConversationMessage, 0, len(msgs))
 	for _, msg := range msgs {
-		if msg.Role == schema.User && !answered[msg.ID] {
+		if msg.Role == schema.User && !answered[msg.ID] && answering(msg.ID) {
 			continue
 		}
 		kept = append(kept, msg)

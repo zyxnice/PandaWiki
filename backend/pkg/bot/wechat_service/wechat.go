@@ -175,10 +175,8 @@ func (cfg *WechatServiceConfig) ProcessMessage(msgRet *MsgRet, GetQA bot.GetQAFu
 	//2. go send to ai and store in map--> get conversation-id
 	if _, ok := domain.ConversationManager.Load(conversationID); !ok {
 		state := &domain.ConversationState{
-			KBID:             cfg.kbID,
-			Question:         content,
-			NotificationChan: make(chan string), // notification channel
-			IsVisited:        false,
+			KBID:     cfg.kbID,
+			Question: content,
 		}
 		domain.ConversationManager.Store(conversationID, state)
 
@@ -394,20 +392,14 @@ func (cfg *WechatServiceConfig) GetKfHumanList(token string, KfId string) (*Huma
 
 // answer set into redis queue and set useful time
 func (cfg *WechatServiceConfig) SendQuestionToAI(conversationID string, wccontent chan string) {
-	// send message
 	val, _ := domain.ConversationManager.Load(conversationID)
 	state := val.(*domain.ConversationState)
-	for content := range wccontent {
-		state.Mutex.Lock()
-		if state.IsVisited {
-			state.NotificationChan <- content // notify has new data
-		}
-		state.Buffer.WriteString(content)
-		state.Mutex.Unlock()
-	}
-	// end sent notification
+	// pages still open get the end; pages opened later read the saved answer
 	defer func() {
-		close(state.NotificationChan)
+		state.Finish()
 		domain.ConversationManager.Delete(conversationID)
 	}()
+	for content := range wccontent {
+		state.Append(content)
+	}
 }

@@ -41,6 +41,16 @@ type ChatUsecase struct {
 // the answer failed) stays in the history. Only the questions of this
 // process are known: with several api processes, one being answered by
 // another process is kept, as before they were recorded.
+//
+// So that a question being answered is always recorded, has its answer
+// saved, or both, things happen in this order (ChatUsecase.Chat):
+//
+//	start(id) < question saved < answer saved (when there is one) < done()
+//
+// and a question takes its snapshot() after it is saved and before reading
+// its conversation. Any question saved before it is then in the snapshot,
+// or has its answer among the messages read, or will have none (stopped,
+// failed). A stopped one is no longer in the snapshot either way.
 type answeringQuestions struct {
 	mu  sync.Mutex
 	ids map[string]context.Context // question id -> context of its request
@@ -62,14 +72,20 @@ func (a *answeringQuestions) start(ctx context.Context, id string) (done func())
 	}
 }
 
-// has reports whether the question id is being answered. Once its request
-// is cancelled (the asker stopped or left) it no longer is, even before its
-// stream got to the end: the next question may be asked right away.
-func (a *answeringQuestions) has(id string) bool {
+// snapshot returns the ids of the questions being answered now. Once its
+// request is cancelled (the asker stopped or left) a question no longer is,
+// even before its stream got to the end: the next question may be asked
+// right away.
+func (a *answeringQuestions) snapshot() map[string]bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	ctx, ok := a.ids[id]
-	return ok && ctx.Err() == nil
+	ids := make(map[string]bool, len(a.ids))
+	for id, ctx := range a.ids {
+		if ctx.Err() == nil {
+			ids[id] = true
+		}
+	}
+	return ids
 }
 
 func NewChatUsecase(llmUsecase *LLMUsecase, kbRepo *pg.KnowledgeBaseRepository, conversationUsecase *ConversationUsecase, modelUsecase *ModelUsecase, appRepo *pg.AppRepository,
@@ -196,7 +212,9 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		userMessageId := uuid.New().String()
 		// recorded before the question is saved, so whoever reads it also
 		// knows it is being answered; until the stream ends however it ends
-		// (answered, refused, failed, cancelled or panicked)
+		// (answered, refused, failed, cancelled or panicked), which is after
+		// its answer, if any, is saved: every path saves it before it
+		// returns (see answeringQuestions)
 		defer u.answering.start(ctx, userMessageId)()
 		// save user question to conversation message
 		if err := u.conversationUsecase.CreateChatConversationMessage(ctx, req.KBID, &domain.ConversationMessage{
@@ -245,7 +263,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			}
 		}
 
-		messages, rankedNodes, sources, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, userMessageId, req.KBID, scope, req.Prompt, wordFilter, u.answering.has)
+		messages, rankedNodes, sources, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, userMessageId, req.KBID, scope, req.Prompt, wordFilter, u.answering.snapshot)
 		if err != nil {
 			u.logger.Error("build messages failed", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: err.Error()}

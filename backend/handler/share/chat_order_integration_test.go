@@ -27,13 +27,14 @@ import (
 type askerKey struct{}
 
 // chatHolds stops the statements of one asker at given points until they
-// are released: saving its question, and reading the conversation to answer
-// it.
+// are released: saving its question, reading the conversation to answer it,
+// and right after that read.
 type chatHolds struct {
 	mu      sync.Mutex
 	save    map[string]chan struct{} // asker -> released
 	read    map[string]chan struct{}
-	reached chan string // "<asker> save" / "<asker> read" when held
+	read2   map[string]chan struct{} // after reading
+	reached chan string              // "<asker> save" / "<asker> read" / "<asker> read2" when held
 }
 
 func (h *chatHolds) wait(tx *gorm.DB, what string, holds map[string]chan struct{}) {
@@ -50,7 +51,7 @@ func (h *chatHolds) wait(tx *gorm.DB, what string, holds map[string]chan struct{
 }
 
 func (env *accessEnv) holdChats() *chatHolds {
-	h := &chatHolds{save: map[string]chan struct{}{}, read: map[string]chan struct{}{}, reached: make(chan string, 4)}
+	h := &chatHolds{save: map[string]chan struct{}{}, read: map[string]chan struct{}{}, read2: map[string]chan struct{}{}, reached: make(chan string, 4)}
 	env.must(env.db.Callback().Create().Before("gorm:create").Register("test:hold_question", func(tx *gorm.DB) {
 		if m, ok := tx.Statement.Dest.(*domain.ConversationMessage); ok && m.Role == schema.User {
 			h.wait(tx, "save", h.save)
@@ -59,6 +60,11 @@ func (env *accessEnv) holdChats() *chatHolds {
 	env.must(env.db.Callback().Query().Before("gorm:query").Register("test:hold_read", func(tx *gorm.DB) {
 		if _, ok := tx.Statement.Dest.(*[]*domain.ConversationMessage); ok {
 			h.wait(tx, "read", h.read)
+		}
+	}))
+	env.must(env.db.Callback().Query().After("gorm:after_query").Register("test:hold_after_read", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]*domain.ConversationMessage); ok {
+			h.wait(tx, "read2", h.read2)
 		}
 	}))
 	return h
@@ -245,6 +251,92 @@ func TestIntegrationChatQuestionAnsweredMeanwhile(t *testing.T) {
 	}
 	if got := strings.Join(order, " "); got != "开场的问题 开场的回答 甲的问题 乙的问题 甲的回答 乙的回答" {
 		t.Errorf("saved in the order %s", got)
+	}
+}
+
+// 甲 is saved before 乙, and answered (its answer saved, no longer being
+// answered) after 乙 has read the conversation, before 乙 builds its history
+// from it: 甲 was being answered when 乙 read, its question is not in 乙's
+// history (it was there without its answer).
+func TestIntegrationChatAnsweredAfterRead(t *testing.T) {
+	env := newAccessEnv(t)
+	cv := env.newChatConv(t)
+	releaseJia, releaseYi := cv.hold(cv.h.read, "甲"), cv.hold(cv.h.read2, "乙")
+	jia := cv.ask(env.ctx, "甲", "甲的问题")
+	cv.reached("甲 read")
+	yi := cv.ask(env.ctx, "乙", "乙的问题")
+	cv.reached("乙 read2")
+	env.llm.answer("甲的回答")
+	close(releaseJia)
+	cv.answered(jia, "甲")
+	cv.check("甲", []string{"开场的问题", "开场的回答", "甲的问题"}, []string{"乙的问题"})
+	env.llm.answer("乙的回答")
+	close(releaseYi)
+	cv.answered(yi, "乙")
+	cv.check("乙", []string{"开场的问题", "开场的回答", "乙的问题"}, []string{"甲的问题", "甲的回答"})
+}
+
+// 甲 is saved before 乙, 乙 answered first: the next question has each
+// question followed by its own answer, for the model and for rewriting it.
+func TestIntegrationChatHistoryInPairs(t *testing.T) {
+	env := newAccessEnv(t)
+	cv := env.newChatConv(t)
+	release := cv.hold(cv.h.read, "甲")
+	jia := cv.ask(env.ctx, "甲", "甲的问题")
+	cv.reached("甲 read")
+	env.llm.answer("乙的回答")
+	cv.answered(cv.ask(env.ctx, "乙", "乙的问题"), "乙")
+	env.llm.answer("甲的回答")
+	close(release)
+	cv.answered(jia, "甲")
+	var order []string
+	for _, m := range cv.saved() {
+		order = append(order, m.Content)
+	}
+	if got := strings.Join(order, " "); got != "开场的问题 开场的回答 甲的问题 乙的问题 乙的回答 甲的回答" {
+		t.Fatalf("saved in the order %s", got)
+	}
+	env.llm.answer("丙的回答")
+	cv.answered(cv.ask(env.ctx, "丙", "丙的问题"), "丙")
+	cv.check("丙", []string{"开场的问题", "丙的问题"}, nil)
+	pairs := "[user] 开场的问题\n[assistant] 开场的回答\n[user] 甲的问题\n[assistant] 甲的回答\n[user] 乙的问题\n[assistant] 乙的回答\n"
+	if got := env.llm.last(); !strings.Contains(got, pairs+"[user] ") {
+		t.Errorf("model request: %s", got)
+	}
+	if got := env.rag.lastAsked(); got != pairs+"[question] 丙的问题" {
+		t.Errorf("retrieval request: %s", got)
+	}
+}
+
+// A failed answer is saved empty: the next question has the failed one in
+// its history, without an empty answer (some models refuse one).
+func TestIntegrationChatAfterFailedAnswer(t *testing.T) {
+	env := newAccessEnv(t)
+	cv := env.newChatConv(t)
+	env.llm.setRespond(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":{"message":"bad request"}}`, http.StatusBadRequest)
+	})
+	if got := <-cv.ask(env.ctx, "败", "年假怎么请"); got.err != "" || hasType(got.events, "done") {
+		t.Fatalf("failed question: %s %s", got.err, eventsJSON(got.events))
+	}
+	empty := 0
+	for _, m := range cv.saved() {
+		if m.Role == schema.Assistant && m.Content == "" {
+			empty++
+		}
+	}
+	if empty != 1 {
+		t.Fatalf("%d empty answers saved, want the failed one", empty)
+	}
+	env.llm.setRespond(nil)
+	env.llm.answer("病假的回答")
+	cv.answered(cv.ask(env.ctx, "接着", "病假呢？"), "接着")
+	cv.check("接着", []string{"开场的问题", "开场的回答", "年假怎么请", "病假呢？"}, nil)
+	if got := env.llm.last(); !strings.Contains(got, "[assistant] 开场的回答\n[user] 年假怎么请\n[user] ") {
+		t.Errorf("model request: %s", got)
+	}
+	if got := env.rag.lastAsked(); !strings.HasSuffix(got, "[user] 年假怎么请\n[question] 病假呢？") {
+		t.Errorf("retrieval request: %s", got)
 	}
 }
 

@@ -343,6 +343,34 @@ test('an edit that has ended decides nothing about its refused save', async () =
   assert.deepEqual(r.saver.pendingConflicts(), []);
 });
 
+test('what else is saved on leaving goes behind the title and body', async () => {
+  const be = fakeBackend();
+  const saver = m.createDraftSaver({
+    put: be.put,
+    onConflict: () => assert.fail('conflict'),
+  });
+  saver.setVersion('e1', 'v0');
+  const results = [saver.saveMeta(target, { summary: 'old' })];
+  const last = { name: 't', content: 'c' };
+  const left = saver.leave(target, last, Promise.resolve(true), () =>
+    results.push(saver.saveMeta(target, { summary: 'new' })),
+  );
+  results.push(saver.saveMeta(target, { summary: 'late' }));
+  assert.equal((await left).status, 'saved');
+  assert.deepEqual(
+    (await Promise.all(results)).map(it => it.status),
+    ['saved', 'saved', 'failed'],
+  );
+  assert.deepEqual(
+    be.sent.map(it => [it.summary ?? it.content, it.base_version]),
+    [
+      ['old', undefined],
+      ['c', 'v0'],
+      ['new', undefined],
+    ],
+  );
+});
+
 test('given up while a save is on its way: nobody is asked when it is refused', async () => {
   const be = fakeBackend('theirs');
   const saver = m.createDraftSaver({

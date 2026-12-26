@@ -558,14 +558,15 @@ const Wrap = ({
     titleRef.current = name;
     updateDetail({ name });
     debouncedUpdateTitle.cancel();
-    const ok = await saveTitle(name);
-    if (ok && emoji !== (nodeDetailRef.current?.meta?.emoji || '')) {
+    // both asked for now: once the document is left nothing more is saved
+    const titleSaved = saveTitle(name);
+    if (emoji !== (nodeDetailRef.current?.meta?.emoji || '')) {
       const res = await draftSaver.saveMeta(draftTarget, { emoji });
       if (res.status === 'saved') {
         updateDetail({ meta: { ...nodeDetailRef.current?.meta, emoji } });
       }
     }
-    return ok;
+    return titleSaved;
   };
 
   const handleAiGenerate = useCallback(() => {
@@ -846,6 +847,10 @@ const Wrap = ({
   // local backup, failed saves and retries (utils/draftSession). Leaving
   // without the leave check (browser back/forward) backs up and saves what
   // is unsaved; the editor is destroyed after its content was read.
+  // That ends the edit for good, and only another load begins one. So this
+  // must not run again for the same editor: under React's StrictMode (not used
+  // here), or after a hot reload of this file in development, nothing could be
+  // saved until the document is loaded again (the header says so).
   useEffect(() => {
     mountedRef.current = true;
     const session = createDraftSession({
@@ -881,10 +886,9 @@ const Wrap = ({
       sessionRef.current = null;
       // saved together with the body by the leave
       debouncedUpdateTitle.cancel();
-      // just typed: nothing is saved once the edit has ended
-      debouncedUpdateSummary.flush();
       toldRef.current = true; // onLeftUnreadable tells instead
-      void session.leave();
+      // a summary just typed goes behind the title and body
+      void session.leave(() => debouncedUpdateSummary.flush());
       if (editorRef) editorRef.editor.destroy();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

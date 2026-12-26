@@ -394,6 +394,8 @@ export const createDraftSaver = ({
     },
     /** began, and neither left nor given up */
     isOpen,
+    /** the user gave up its changes (discard) */
+    isGivenUp: isOver,
     getVersion: (editId: string) => versions.get(editId),
     conflictOf: (editId: string) => conflicts.get(editId),
     /** refused saves kept until the user decides (any edit) */
@@ -539,33 +541,37 @@ export const createDraftSaver = ({
      * asked about it any more: it ends with nothing left to decide when the
      * refused changes are kept elsewhere (restoring them is checked again) or
      * were undone, else by asking now. In the queue, so a reload of the
-     * document waits for it.
+     * document waits for it. alsoSave: what else is not saved yet (saveMeta),
+     * asked for behind the title and body while the edit still may.
      */
     async leave(
       target: DraftTarget,
       last: DraftFields | null,
       kept: Promise<boolean>,
+      alsoSave?: () => void,
     ): Promise<DraftSaveResult | null> {
       const { editId } = target;
       if (!isOpen(editId)) return null;
-      edits.set(editId, 'left');
       const pending = conflicts.get(editId);
+      const settle = async () => {
+        const settled = await kept;
+        // decided meanwhile, or refused again and shown
+        if (!pending || conflicts.get(editId) !== pending) return null;
+        if (settled) {
+          conflicts.delete(editId);
+          onConflictGone?.(editId);
+        } else {
+          onConflict(pending);
+        }
+        return null;
+      };
+      const ending = last
+        ? enqueue(target.nodeId, () => saveNow(target, last))
+        : pending && enqueue(target.nodeId, settle);
+      alsoSave?.();
+      edits.set(editId, 'left');
       try {
-        if (last)
-          return await enqueue(target.nodeId, () => saveNow(target, last));
-        if (!pending) return null;
-        return await enqueue(target.nodeId, async () => {
-          const settled = await kept;
-          // decided meanwhile, or refused again and shown
-          if (conflicts.get(editId) !== pending) return null;
-          if (settled) {
-            conflicts.delete(editId);
-            onConflictGone?.(editId);
-          } else {
-            onConflict(pending);
-          }
-          return null;
-        });
+        return (await ending) ?? null;
       } finally {
         tidy(editId);
       }

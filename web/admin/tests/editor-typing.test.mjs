@@ -391,6 +391,22 @@ describe('document editor', { concurrency: 2 }, () => {
     });
   });
 
+  test('left while a save is on its way', { skip }, async () => {
+    const { leftAtOnce } = await run('^leftAtOnce$');
+    const [title, icon, ...after] = leftAtOnce.renamed;
+    // the title is not confirmed when it is left: once more, as before
+    assert.deepEqual(title, ['name: name renamedT', 'base_version: v1']);
+    assert.deepEqual(icon, ['emoji']);
+    assert.deepEqual(after, [
+      ['name: name renamedT', 'content: <p>rich</p>', 'base_version: v2'],
+    ]);
+    // the text first: closing the page now does not lose it
+    assert.deepEqual(leftAtOnce.summed, [
+      ['name: name summed', 'content: <p>richmine</p>', 'base_version: v1'],
+      ['summary: 原来的摘要s'],
+    ]);
+  });
+
   test(
     'left, and neither saved nor kept: the user is told',
     { skip },

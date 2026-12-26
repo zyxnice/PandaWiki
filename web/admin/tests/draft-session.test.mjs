@@ -1038,6 +1038,24 @@ test('leave: an edit that has ended neither saves nor settles its conflict', asy
   }
 });
 
+// The last save waited behind another one when the user gave up the changes in
+// the conflict dialog: it is not sent, which is not a failure to be told.
+test('leave: says nothing about changes the user gave up meanwhile', async () => {
+  const s = setup({
+    answer: 'conflict',
+    store: backupMod.createMemoryBackupStore({ quota: 1 }),
+  });
+  s.ed.content = 'mine';
+  await s.session.save();
+  s.ed.content = 'mine and more';
+  const target = { editId: s.editId, nodeId: 'n1', kbId: 'kb' };
+  void s.saver.saveMeta(target, { summary: 's' });
+  const leaving = s.session.leave();
+  s.saver.discard(s.editId);
+  await leaving;
+  assert.deepEqual([s.lost, s.left, s.be.sent.length], [[], [false], 2]);
+});
+
 test('leave: says when the last changes are neither saved nor kept', async () => {
   for (const [answer, quota, lost] of [
     [500, 1, ['mine']],

@@ -1969,6 +1969,59 @@ const cases: Record<string, () => Promise<unknown>> = {
       };
     });
   },
+  // Left at once, while the first of two saves is still on its way: the title
+  // and icon of "重命名", and the text with a summary typed just before.
+  leftAtOnce: async () => {
+    const out: Record<string, unknown> = {};
+    const saved = () =>
+      saves().map(({ body }) =>
+        Object.entries(body!)
+          .filter(([it]) => !/^(id|kb_id)$/.test(it))
+          .map(([it, value]) => (it === 'emoji' ? it : `${it}: ${value}`)),
+      );
+    const leave = async (id: string) => {
+      await until('the save', () => srv.waiting(`PUT ${id}`));
+      win.goTo('other');
+      await until('the other', () => body()?.startsWith('# other'));
+      await sleep(700); // longer than what is saved a moment after typing
+      srv.letGo(`PUT ${id}`);
+      await sleep(500);
+    };
+    const srv = versioned();
+    srv.start();
+    doc('renamed');
+    await open('renamed', async () => {
+      await menu('更多', '重命名');
+      await until('the dialog', dialog);
+      await press('the icon', () => byText('[role=dialog] button', '📄'));
+      const icon = await until('the icons', () =>
+        document
+          .querySelector('em-emoji-picker')
+          ?.shadowRoot?.querySelector<HTMLElement>('.category button'),
+      );
+      icon!.click();
+      await sleep(300);
+      focusEnd(dialog()!.querySelector<HTMLInputElement>('input')!);
+      await type('T');
+      srv.hold('PUT renamed');
+      void press('保存', () => byText('[role=dialog] button', '保存'));
+      await leave('renamed');
+      out.renamed = saved();
+    });
+    srv.start();
+    doc('summed');
+    await open('summed', async () => {
+      await toEnd();
+      await type('mine');
+      focusEnd(summary());
+      srv.hold('PUT summed');
+      await type('s');
+      win.goTo('other');
+      await leave('summed');
+      out.summed = saved();
+    });
+    return out;
+  },
   // Neither saved nor kept when it is left: there is nothing to decide, but
   // the user is told.
   leftAndLost: async () => {

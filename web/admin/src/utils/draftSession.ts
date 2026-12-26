@@ -374,9 +374,9 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
      * The editor goes away without the leave check (browser back/forward):
      * keep the unsaved changes in the backup and save them once. A failed
      * save leaves the backup, offered when the document is opened again.
-     * Does nothing when the edit has ended before.
+     * Does nothing when the edit has ended before. alsoSave: see the saver.
      */
-    async leave(): Promise<void> {
+    async leave(alsoSave?: () => void): Promise<void> {
       stopped = true;
       closed = true;
       cancelBackupTimer();
@@ -386,7 +386,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
         if (!saver.isOpen(editId)) return;
         if (!opts.isDirty()) {
           // the changes a refused save was about were undone
-          await saver.leave(target, null, Promise.resolve(true));
+          await saver.leave(target, null, Promise.resolve(true), alsoSave);
           return;
         }
         const draft = readDraft();
@@ -394,14 +394,15 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
         leftBackup = kept;
         opts.onLeft?.(kept);
         // queued at once, so a reload of this document waits for it
-        const res = await saver.leave(target, draft, kept);
+        const res = await saver.leave(target, draft, kept, alsoSave);
         if (!draft) opts.onLeftUnreadable?.(await kept);
         else if (res?.status === 'saved') {
           opts.onSaved(draft);
           await kept;
           await removeBackup();
         } else if (res?.status === 'failed' && !(await kept)) {
-          opts.onLeftLost?.();
+          // not what the user gave up before its turn came
+          if (!saver.isGivenUp(editId)) opts.onLeftLost?.();
         }
       } finally {
         unregister();

@@ -24,6 +24,34 @@ const styles = fs.readFileSync(
 const UNSUPPORTED =
   /图片|视频|音频|附件|上传|流程图|公式|Excalidraw|Bilibili|Iframe/i;
 
+// Each group has a page of its own, some at the same time. One case, one page:
+// what a case leaves behind (messages stay for up to 10 s) is not seen by the
+// next one. The last ones leave nothing.
+const PAGES = [
+  ...['keys', 'button', 'unreadableKeys', 'untouched', 'cleared', 'html'].map(
+    it => [`written.${it}`],
+  ),
+  ...['chart', 'chartChanged', 'formula', 'picture', 'tooMuch', 'kept'].map(
+    it => [`added.${it}`],
+  ),
+  ...['typing', 'menus', 'markdown', 'expired', 'refused', 'once'].map(it => [
+    it,
+  ]),
+  [
+    'written.original',
+    'written.text',
+    'written.unreadable',
+    'newPage',
+    'folder',
+    'document',
+    'noLogin',
+    'switchedOff',
+    'editButton.folder',
+    'editButton.document',
+  ],
+];
+const AT_ONCE = 4;
+
 test(
   'contribution editor',
   { skip: chrome ? false : 'no Chrome found' },
@@ -36,13 +64,28 @@ test(
         alias: { 'next/navigation': stubs, '@cap.js/widget': stubs },
       },
     );
-    const seen = await evaluateInChrome(chrome, [
-      // Next.js fills in process.env when it builds
-      'window.process = { env: {} }',
-      `document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(styles)}`,
-      script,
-      'window.result',
-    ]);
+    const seen = { written: {}, added: {}, editButton: {} };
+    const waiting = [...PAGES];
+    const work = async () => {
+      for (let cases; (cases = waiting.shift()); ) {
+        const results = await evaluateInChrome(chrome, [
+          // Next.js fills in process.env when it builds
+          `window.process = { env: {} }; window.cases = ${JSON.stringify(cases)}`,
+          `document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(styles)}`,
+          script,
+          'window.result',
+        ]).catch(error => {
+          waiting.length = 0;
+          throw new Error(`${cases}: ${error.message}`, { cause: error });
+        });
+        for (const [name, result] of Object.entries(results)) {
+          const [group, one] = name.split('.');
+          if (one) seen[group][one] = result;
+          else seen[name] = result;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, work));
 
     await t.test('menus offer only what can be submitted', () => {
       const { menus } = seen;

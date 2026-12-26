@@ -145,21 +145,34 @@ const fakeEditor = (name = 't', content = 'a') => {
   return ed;
 };
 
-const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
-  const be = fakeBackend();
+let edits = 0;
+// from: what another setup returned, whose page opens the document once more;
+// same: by mistake as the same edit
+const setup = ({ store, answer = 'ok', user = 'u1', from, same } = {}) => {
+  const be = from?.be ?? fakeBackend();
   be.answer = answer;
   const conflicts = [];
-  const saver = saverMod.createDraftSaver({
-    put: be.put,
-    onConflict: p => conflicts.push(p),
-  });
-  saver.setVersion('n1', 'v0');
+  const gone = [];
+  const saver =
+    from?.saver ??
+    saverMod.createDraftSaver({
+      put: be.put,
+      onConflict: p => conflicts.push(p),
+      onConflictGone: id => gone.push(id),
+    });
+  const editId = same ? from.editId : `edit-${++edits}`;
+  saver.setVersion(editId, 'v0');
   const mem = store ?? backupMod.createMemoryBackupStore();
   const timers = fakeTimers();
-  const backup = backupMod.createDraftBackup({ store: mem, now: timers.now });
+  const backup =
+    from?.backup ??
+    backupMod.createDraftBackup({ store: mem, now: timers.now });
   const ed = fakeEditor();
   const states = [];
+  const left = [];
+  const lost = [];
   const session = sessionMod.createDraftSession({
+    editId,
     userId: user,
     kbId: 'kb',
     nodeId: 'n1',
@@ -170,6 +183,8 @@ const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
     getUnreadable: ed.getUnreadable,
     isDirty: ed.isDirty,
     onSaved: ed.onSaved,
+    onLeft: kept => kept.then(it => left.push(it)),
+    onLeftLost: () => lost.push(ed.content),
     onState: s => states.push(s),
     onBeforeLoginRedirect: auth.onBeforeLoginRedirect,
     timers,
@@ -178,6 +193,7 @@ const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
   });
   const key = { userId: user, kbId: 'kb', nodeId: 'n1' };
   return {
+    editId,
     be,
     saver,
     mem,
@@ -188,6 +204,9 @@ const setup = ({ store, answer = 'ok', user = 'u1' } = {}) => {
     states,
     key,
     conflicts,
+    gone,
+    left,
+    lost,
   };
 };
 
@@ -395,10 +414,11 @@ test('backup: the editor restored from a backup removes it once saved', async ()
     put: be.put,
     onConflict: () => {},
   });
-  saver.setVersion('n1', 'v0');
+  saver.setVersion('e1', 'v0');
   const ed = fakeEditor('t', 'kept');
   ed.saved = { name: 't', content: 'a' };
   const session = sessionMod.createDraftSession({
+    editId: 'e1',
     ...key,
     contentType: 'html',
     saver,
@@ -432,16 +452,23 @@ test('saver: failures say why; after a 401 nothing is sent any more', async () =
     put: be.put,
     onConflict: () => {},
   });
-  saver.setVersion('n1', 'v0');
-  const r = await saver.save({ nodeId: 'n1', kbId: 'kb' }, { content: 'x' });
+  saver.setVersion('e1', 'v0');
+  saver.setVersion('e2', 'v0');
+  const r = await saver.save(
+    { editId: 'e1', nodeId: 'n1', kbId: 'kb' },
+    { content: 'x' },
+  );
   assert.equal(r.status, 'failed');
   assert.equal(r.failure, 'unauthorized');
   assert.equal(saver.isHalted(), true);
   be.answer = 'ok';
   for (const p of [
-    saver.save({ nodeId: 'n1', kbId: 'kb' }, { content: 'y' }),
-    saver.saveMeta({ nodeId: 'n1', kbId: 'kb' }, { summary: 's' }),
-    saver.save({ nodeId: 'n2', kbId: 'kb' }, { content: 'z' }),
+    saver.save({ editId: 'e1', nodeId: 'n1', kbId: 'kb' }, { content: 'y' }),
+    saver.saveMeta(
+      { editId: 'e1', nodeId: 'n1', kbId: 'kb' },
+      { summary: 's' },
+    ),
+    saver.save({ editId: 'e2', nodeId: 'n2', kbId: 'kb' }, { content: 'z' }),
   ]) {
     const res = await p;
     assert.equal(res.status, 'failed');
@@ -609,8 +636,9 @@ test('session: a save with no answer for too long ("timeout") is retried like a 
     }),
     onConflict: () => assert.fail('conflict'),
   });
-  saver.setVersion('n1', 'v0');
+  saver.setVersion('e1', 'v0');
   const session = sessionMod.createDraftSession({
+    editId: 'e1',
     userId: 'u1',
     kbId: 'kb',
     nodeId: 'n1',
@@ -714,7 +742,7 @@ test('session: a refused save keeps the text in the backup until the user decide
 
   await s.session.discard();
   assert.equal(s.mem.records.size, 0);
-  assert.equal(s.saver.conflictOf('n1'), undefined);
+  assert.equal(s.saver.conflictOf(s.editId), undefined);
 });
 
 test('session: leaving without the check (browser back) backs up and saves once', async () => {
@@ -747,7 +775,7 @@ const leaveSetup = answer => {
   const guard = leaveMod.createLeaveGuard({
     current: () => ({
       isDirty: s.ed.isDirty,
-      hasConflict: () => !!s.saver.conflictOf('n1'),
+      hasConflict: () => !!s.saver.conflictOf(s.editId),
       save: s.session.save,
       discard: s.session.discard,
     }),
@@ -943,6 +971,192 @@ test('session: not readable for a while during a save, undone before it is saved
   await saving;
   assert.equal(s.session.getState().unreadable, false);
   assert.equal(s.mem.records.size, 0);
+});
+
+// The title was refused, the user stayed, and went away with the browser's
+// back button while the body cannot be read.
+const titleRefused = async over => {
+  const s = setup({ answer: 'conflict', ...over });
+  s.target = {
+    editId: s.editId,
+    nodeId: 'n1',
+    kbId: 'kb',
+    contentType: 'html',
+  };
+  s.ed.content = 'mine';
+  s.ed.name = 'T';
+  s.ed.unreadable = true;
+  await s.saver.save(s.target, { name: 'T' });
+  assert.equal(s.saver.pendingConflicts().length, 1);
+  s.be.answer = 'ok';
+  s.be.version = 'theirs';
+  return s;
+};
+
+test('leave: a conflict does not outlive an unreadable body that is kept', async () => {
+  const s = await titleRefused();
+  const leaving = s.session.leave();
+  // opened again at once: loading waits, and its version is not lost
+  await s.saver.flush('n1');
+  assert.deepEqual(s.saver.pendingConflicts(), []);
+  const again = { ...s.target, editId: 'again' };
+  s.saver.setVersion('again', 'theirs');
+  await leaving;
+  assert.deepEqual(s.gone, [s.editId]);
+  assert.equal(s.conflicts.length, 1);
+  const { doc, name, baseVersion } = await s.backup.read(s.key);
+  assert.deepEqual([doc, name, baseVersion], ['mine', 'T', 'v0']);
+
+  // the next save there is a save again, with the version check
+  const res = await s.saver.save(again, { name: 'later' });
+  assert.equal(res.status, 'saved');
+  assert.equal(s.be.sent.at(-1).name, 'later');
+  assert.equal(s.be.sent.at(-1).base_version, 'theirs');
+  // what was kept is based on the old version: asked about when it is saved
+  const restored = { ...s.target, editId: 'restored' };
+  s.saver.setVersion('restored', baseVersion);
+  assert.equal((await s.saver.save(restored, { name })).status, 'conflict');
+});
+
+// The editor that was left came up once more, with the text and the id it had
+// been opened with, and was left a second time: with nothing changed there the
+// refused save counted as undone, and what was typed replaced what was saved.
+test('leave: an edit that has ended neither saves nor settles its conflict', async () => {
+  for (const typed of [false, true]) {
+    const s = setup({
+      answer: 'conflict',
+      store: backupMod.createMemoryBackupStore({ quota: 1 }),
+    });
+    s.ed.content = 'mine';
+    await s.session.leave();
+    const twice = setup({ from: s, same: true });
+    if (typed) twice.ed.content = 'old text and more';
+    await twice.session.save();
+    await twice.session.leave();
+    const waiting = s.saver.pendingConflicts().map(it => it.fields.content);
+    assert.deepEqual([waiting, s.gone, s.be.sent.length], [['mine'], [], 1]);
+  }
+});
+
+// The last save waited behind another one when the user gave up the changes in
+// the conflict dialog: it is not sent, which is not a failure to be told.
+test('leave: says nothing about changes the user gave up meanwhile', async () => {
+  const s = setup({
+    answer: 'conflict',
+    store: backupMod.createMemoryBackupStore({ quota: 1 }),
+  });
+  s.ed.content = 'mine';
+  await s.session.save();
+  s.ed.content = 'mine and more';
+  const target = { editId: s.editId, nodeId: 'n1', kbId: 'kb' };
+  void s.saver.saveMeta(target, { summary: 's' });
+  const leaving = s.session.leave();
+  s.saver.discard(s.editId);
+  await leaving;
+  assert.deepEqual([s.lost, s.left, s.be.sent.length], [[], [false], 2]);
+});
+
+test('leave: says when the last changes are neither saved nor kept', async () => {
+  for (const [answer, quota, lost] of [
+    [500, 1, ['mine']],
+    ['network', 1, ['mine']],
+    [500, undefined, []], // offered when it is opened again
+    ['conflict', 1, []], // asked about
+    ['ok', 1, []],
+  ]) {
+    const store = backupMod.createMemoryBackupStore({ quota });
+    const s = setup({ answer, store });
+    s.ed.content = 'mine';
+    await s.session.leave();
+    assert.deepEqual(s.lost, lost, `${answer} ${quota}`);
+  }
+});
+
+test('leave: asks about the conflict when the unreadable body could not be kept', async () => {
+  const s = await titleRefused({
+    store: backupMod.createMemoryBackupStore({ quota: 1 }),
+  });
+  await s.session.leave();
+  assert.deepEqual(s.gone, []);
+  assert.deepEqual(
+    s.conflicts.map(it => it.fields),
+    [{ name: 'T' }, { name: 'T' }],
+  );
+  // and once that is decided nothing waits
+  s.be.version = 'v0';
+  assert.equal(
+    (await s.saver.overwrite(s.editId, { name: 'T' })).status,
+    'saved',
+  );
+  assert.deepEqual(s.saver.pendingConflicts(), []);
+});
+
+test('leave: a conflict refused again while leaving is still asked about', async () => {
+  const s = await titleRefused();
+  s.be.answer = 'conflict';
+  const overwriting = s.saver.overwrite(s.editId, { name: 'T' });
+  await s.session.leave();
+  assert.equal((await overwriting).status, 'conflict');
+  assert.deepEqual(s.gone, []);
+  assert.equal(s.conflicts.length, 2);
+  assert.equal(s.saver.pendingConflicts().length, 1);
+});
+
+test('leave: no conflict is left of changes that were undone', async () => {
+  const s = await titleRefused();
+  s.ed.unreadable = false;
+  Object.assign(s.ed, s.ed.saved);
+  await s.session.leave();
+  assert.deepEqual(s.saver.pendingConflicts(), []);
+  assert.deepEqual(s.gone, [s.editId]);
+  assert.equal(s.be.sent.length, 1);
+});
+
+// The text a refused save had may be nowhere but in the conflict: the
+// document opened again is another edit, which knows nothing of it.
+test('a conflict belongs to one edit: opening the document again leaves it alone', async () => {
+  const opts = { quota: 1 };
+  const s = setup({
+    answer: 'conflict',
+    store: backupMod.createMemoryBackupStore(opts),
+  });
+  s.ed.content = 'mine';
+  await s.session.leave();
+  assert.deepEqual([s.conflicts.length, s.left], [1, [false]]);
+  const waiting = () => s.saver.pendingConflicts().map(it => it.fields.content);
+  const again = () => setup({ from: s, store: s.mem });
+
+  // nothing changed there
+  await again().session.leave();
+  // changed to what cannot be read, which is kept
+  opts.quota = undefined;
+  const broken = again();
+  broken.ed.content = 'newer';
+  broken.ed.unreadable = true;
+  await broken.session.leave();
+  assert.equal((await s.backup.read(s.key)).doc, 'newer');
+  assert.deepEqual(waiting(), ['mine']);
+
+  // saved there: on the version it was opened with, not held by the other
+  const saved = again();
+  assert.equal(saved.saver.conflictOf(saved.editId), undefined);
+  saved.ed.content = 'more';
+  assert.equal((await saved.session.save()).status, 'saved');
+  assert.equal(s.be.sent.at(-1).base_version, 'v0');
+  assert.deepEqual([waiting(), s.gone, s.conflicts.length], [['mine'], [], 1]);
+
+  // the draft changed again since "mine" was refused: refused once more, and
+  // then written; the other edit is still on its own version
+  const { fields } = s.saver.conflictOf(s.editId);
+  const overwrite = () => s.saver.overwrite(s.editId, fields);
+  assert.equal((await overwrite()).status, 'conflict');
+  assert.equal((await overwrite()).status, 'saved');
+  assert.deepEqual(waiting(), []);
+  assert.equal(s.be.sent.at(-1).content, 'mine');
+  assert.equal(s.saver.getVersion(saved.editId), 'v1');
+  saved.ed.content = 'even more';
+  assert.equal((await saved.session.save()).status, 'conflict');
+  assert.deepEqual(waiting(), ['even more']);
 });
 
 test('leave: a second click while saving does not start another save', async () => {

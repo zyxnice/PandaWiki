@@ -31,9 +31,14 @@ type Mine = { name?: string; content?: string | null; contentType?: string };
 
 interface DraftConflictDialogProps {
   pending: PendingConflict | null;
-  /** the conflicting document is the one open in the editor */
+  /** the editor the refused save came from is still open */
   isOpenDoc: boolean;
-  /** the user's version: the editor's content, or the pending save */
+  /**
+   * for an editor already left: whether the user's version is in the local
+   * backup; undefined while it is being written
+   */
+  kept?: boolean;
+  /** the user's version: the content of that editor, or the refused save */
   getMine: () => Mine;
   /** the user looked at this latest draft (an overwrite is based on it) */
   onSeen: (latest: DraftConflict) => void;
@@ -54,6 +59,7 @@ interface DraftConflictDialogProps {
 const DraftConflictDialog = ({
   pending,
   isOpenDoc,
+  kept: leftKept,
   getMine,
   onSeen,
   onOverwrite,
@@ -64,7 +70,8 @@ const DraftConflictDialog = ({
 }: DraftConflictDialogProps) => {
   const { user } = useAppSelector(state => state.config);
   const [latest, setLatest] = useState<NodeDraftDetail | null>(null);
-  const [mine, setMine] = useState<Mine>({});
+  // as it was in the editor when the latest draft was shown
+  const [shown, setShown] = useState<Mine>({});
   // whether the user's version is in the local backup (asked when they are
   // about to give up what cannot be shown to them)
   const [kept, setKept] = useState(false);
@@ -88,6 +95,8 @@ const DraftConflictDialog = ({
   if (!pending) return null;
   const { conflict } = pending;
   const now = getMine();
+  // the editor was left: what was refused is all there is, and can be read
+  const mine = isOpenDoc ? shown : now;
   // or when the latest draft was shown: there is nothing to compare it with
   const unreadable =
     now.content === null || (!!latest && mine.content === null);
@@ -110,7 +119,7 @@ const DraftConflictDialog = ({
         id: pending.nodeId,
         kb_id: pending.kbId,
       });
-      setMine(getMine());
+      setShown(getMine());
       setLatest(res);
       if (res.version) {
         // the detail's editor is whoever saved anything last (a summary
@@ -187,7 +196,11 @@ const DraftConflictDialog = ({
           保存了这篇文档，内容和你打开时不一样了。
           {isOpenDoc
             ? '你的修改仍在编辑器中，没有丢失。'
-            : '你离开前的修改已暂存，没有丢失。'}
+            : leftKept
+              ? '你离开前的修改已暂存，没有丢失。'
+              : leftKept === undefined
+                ? '你离开前的修改还没有保存。'
+                : '这里的内容没能暂存在本机，关闭页面就没有了，请现在处理。'}
           <br />
           {unreadable ? (
             <Box component='span' sx={{ color: 'warning.main' }}>

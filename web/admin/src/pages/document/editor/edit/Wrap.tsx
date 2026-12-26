@@ -48,6 +48,8 @@ const UNREADABLE =
 
 interface WrapProps {
   detail: V1NodeDetailResp;
+  /** this edit (utils/draftSaver); another one mounts another editor */
+  editId: string;
   /** loads the latest draft again (remounts the editor) */
   onReload: () => void;
   /**
@@ -65,6 +67,7 @@ interface WrapProps {
 
 const Wrap = ({
   detail: defaultDetail,
+  editId,
   onReload,
   restoredFrom = null,
 }: WrapProps) => {
@@ -79,6 +82,7 @@ const Wrap = ({
     draftSaver,
     currentDocRef,
     draftBackup,
+    onDraftLeft,
     requestLeave,
   } = useOutletContext<WrapContext>();
 
@@ -109,11 +113,19 @@ const Wrap = ({
   const [isEditing, setIsEditing] = useState(false);
   const draftTarget = useMemo(
     () => ({
+      editId,
       nodeId: defaultDetail.id!,
       kbId: defaultDetail.kb_id!,
       contentType: defaultDetail.meta?.content_type || '',
+      restoredFrom: restoredFrom?.writer,
     }),
-    [defaultDetail.id, defaultDetail.kb_id, defaultDetail.meta?.content_type],
+    [
+      editId,
+      restoredFrom?.writer,
+      defaultDetail.id,
+      defaultDetail.kb_id,
+      defaultDetail.meta?.content_type,
+    ],
   );
   // title and body as last loaded or saved. The rich-text body is taken
   // from the editor once it has normalised the loaded HTML (null until
@@ -500,7 +512,7 @@ const Wrap = ({
       if (!editorRef?.editor || !session) return true;
       if (byUser) toldRef.current = false;
       const unsaved = () =>
-        isDirty() || !!draftSaver.conflictOf(draftTarget.nodeId);
+        isDirty() || !!draftSaver.conflictOf(draftTarget.editId);
       if (!unsaved()) {
         // nothing was edited, but what is shown is not what could be saved
         if (explicit && !currentDraft()) return false;
@@ -546,14 +558,15 @@ const Wrap = ({
     titleRef.current = name;
     updateDetail({ name });
     debouncedUpdateTitle.cancel();
-    const ok = await saveTitle(name);
-    if (ok && emoji !== (nodeDetailRef.current?.meta?.emoji || '')) {
+    // both asked for now: once the document is left nothing more is saved
+    const titleSaved = saveTitle(name);
+    if (emoji !== (nodeDetailRef.current?.meta?.emoji || '')) {
       const res = await draftSaver.saveMeta(draftTarget, { emoji });
       if (res.status === 'saved') {
         updateDetail({ meta: { ...nodeDetailRef.current?.meta, emoji } });
       }
     }
-    return ok;
+    return titleSaved;
   };
 
   const handleAiGenerate = useCallback(() => {
@@ -834,9 +847,14 @@ const Wrap = ({
   // local backup, failed saves and retries (utils/draftSession). Leaving
   // without the leave check (browser back/forward) backs up and saves what
   // is unsaved; the editor is destroyed after its content was read.
+  // That ends the edit for good, and only another load begins one. So this
+  // must not run again for the same editor: under React's StrictMode (not used
+  // here), or after a hot reload of this file in development, nothing could be
+  // saved until the document is loaded again (the header says so).
   useEffect(() => {
     mountedRef.current = true;
     const session = createDraftSession({
+      editId,
       userId: user?.id || '',
       kbId: draftTarget.kbId,
       nodeId: draftTarget.nodeId,
@@ -853,6 +871,11 @@ const Wrap = ({
             ? '刚才离开的文档没有保存：正文里有编辑器无法转换的内容。修改已暂存在本机，重新打开那篇文档时可以恢复'
             : '刚才离开的文档没有保存：正文里有编辑器无法转换的内容，最后的修改也没能暂存在本机',
         ),
+      onLeftLost: () =>
+        message.error(
+          '刚才离开的文档没有保存：保存失败，最后的修改也没能暂存在本机',
+        ),
+      onLeft: kept => onDraftLeft(editId, kept),
       onSaved: draft => onSavedRef.current(draft),
       onState: setSessionState,
       onBeforeLoginRedirect,
@@ -864,7 +887,8 @@ const Wrap = ({
       // saved together with the body by the leave
       debouncedUpdateTitle.cancel();
       toldRef.current = true; // onLeftUnreadable tells instead
-      void session.leave();
+      // a summary just typed goes behind the title and body
+      void session.leave(() => debouncedUpdateSummary.flush());
       if (editorRef) editorRef.editor.destroy();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -884,15 +908,15 @@ const Wrap = ({
       // back to this tab: if the draft was changed elsewhere (another tab,
       // another person) and nothing was edited here, show the latest one
       // now instead of conflicting on the next save
-      const known = draftSaver.getVersion(draftTarget.nodeId);
-      if (!known || isDirty() || draftSaver.conflictOf(draftTarget.nodeId)) {
+      const known = draftSaver.getVersion(draftTarget.editId);
+      if (!known || isDirty() || draftSaver.conflictOf(draftTarget.editId)) {
         return;
       }
       getApiV1NodeDetail({ id: draftTarget.nodeId, kb_id: draftTarget.kbId })
         .then((res: NodeDraftDetail) => {
           if (
             res.version &&
-            res.version !== draftSaver.getVersion(draftTarget.nodeId) &&
+            res.version !== draftSaver.getVersion(draftTarget.editId) &&
             !isDirty()
           ) {
             void showLatest();
@@ -918,6 +942,7 @@ const Wrap = ({
     };
     const handle = {
       id: draftTarget.nodeId,
+      editId: draftTarget.editId,
       getDraft: () => {
         toldRef.current = false; // asked for by the conflict dialog
         const draft = currentDraft();
@@ -950,7 +975,7 @@ const Wrap = ({
         onReload();
       },
       isDirty,
-      hasConflict: () => !!draftSaver.conflictOf(draftTarget.nodeId),
+      hasConflict: () => !!draftSaver.conflictOf(draftTarget.editId),
       save: () => {
         debouncedUpdateTitle.cancel();
         return (

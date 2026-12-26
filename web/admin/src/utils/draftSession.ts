@@ -60,6 +60,8 @@ export type DraftSessionTimers = {
 };
 
 export type DraftSessionOptions = {
+  /** the edit this is about (newEditId); also the writer of its backup */
+  editId: string;
   userId: string;
   kbId: string;
   nodeId: string;
@@ -77,6 +79,10 @@ export type DraftSessionOptions = {
   isDirty: () => boolean;
   /** left for good while the body could not be read; kept: in the backup */
   onLeftUnreadable?: (kept: boolean) => void;
+  /** left for good, and the last changes are neither saved nor in the backup */
+  onLeftLost?: () => void;
+  /** left with unsaved changes; kept: they are in the backup */
+  onLeft?: (kept: Promise<boolean>) => void;
   /** the draft was saved with these values (the editor's new baseline) */
   onSaved: (draft: Required<DraftFields>) => void;
   onState?: (state: DraftSessionState) => void;
@@ -86,10 +92,6 @@ export type DraftSessionOptions = {
   backupDelay?: number;
   retryDelays?: number[];
 };
-
-/** One id per editor (tab and load); crypto.randomUUID needs HTTPS. */
-const newWriterId = () =>
-  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 const defaultTimers: DraftSessionTimers = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -105,17 +107,19 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     backupDelay = BACKUP_DELAY,
     retryDelays = RETRY_DELAYS,
   } = opts;
+  const { editId } = opts;
   const target = {
+    editId,
     nodeId: opts.nodeId,
     kbId: opts.kbId,
     contentType: opts.contentType,
+    restoredFrom: opts.restoredWriter,
   };
   const key = { userId: opts.userId, kbId: opts.kbId, nodeId: opts.nodeId };
-  const writer = newWriterId();
   // backups this editor may remove: its own, and the one it was restored from
   const writers = opts.restoredWriter
-    ? [writer, opts.restoredWriter]
-    : [writer];
+    ? [editId, opts.restoredWriter]
+    : [editId];
 
   let state: DraftSessionState = {
     saving: false,
@@ -157,8 +161,8 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
         ...key,
         ...draft,
         contentType: opts.contentType,
-        baseVersion: saver.getVersion(opts.nodeId) || '',
-        writer,
+        baseVersion: saver.getVersion(editId) || '',
+        writer: editId,
       },
       writers,
     );
@@ -198,6 +202,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
 
   /** writes the backup now if anything is unsaved */
   const flushBackup = async (): Promise<boolean> => {
+    if (leftBackup) return leftBackup; // the last one (see leave)
     cancelBackupTimer();
     if (!opts.isDirty()) return true;
     return backUp(readDraft());
@@ -278,7 +283,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
 
   /** saves title and body if anything is unsaved */
   const save = async (): Promise<DraftSaveResult> => {
-    if (!opts.isDirty() && !saver.conflictOf(opts.nodeId)) {
+    if (!opts.isDirty() && !saver.conflictOf(editId)) {
       // nothing left to save (e.g. the changes were undone)
       cancelRetry();
       interrupted = false;
@@ -329,7 +334,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     opts.onBeforeLoginRedirect?.(() => {
       // the login expired: keep what is unsaved, then nothing more
       cancelRetry();
-      return leftBackup ?? flushBackup();
+      return flushBackup();
     }) ?? (() => undefined);
 
   return {
@@ -360,7 +365,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
       stopped = true;
       cancelBackupTimer();
       cancelRetry();
-      saver.discard(opts.nodeId);
+      saver.discard(editId);
       set({ failure: null, conflict: false, retryAt: null });
       if (!keepBackup) await removeBackup();
     },
@@ -369,33 +374,39 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
      * The editor goes away without the leave check (browser back/forward):
      * keep the unsaved changes in the backup and save them once. A failed
      * save leaves the backup, offered when the document is opened again.
+     * Does nothing when the edit has ended before. alsoSave: see the saver.
      */
-    leave(): Promise<unknown> {
-      const wasStopped = stopped;
+    async leave(alsoSave?: () => void): Promise<void> {
       stopped = true;
       closed = true;
       cancelBackupTimer();
       cancelRetry();
-      if (wasStopped || !opts.isDirty()) {
+      try {
+        // given up, or left before: this one decides nothing any more
+        if (!saver.isOpen(editId)) return;
+        if (!opts.isDirty()) {
+          // the changes a refused save was about were undone
+          await saver.leave(target, null, Promise.resolve(true), alsoSave);
+          return;
+        }
+        const draft = readDraft();
+        const kept = backUp(draft);
+        leftBackup = kept;
+        opts.onLeft?.(kept);
+        // queued at once, so a reload of this document waits for it
+        const res = await saver.leave(target, draft, kept, alsoSave);
+        if (!draft) opts.onLeftUnreadable?.(await kept);
+        else if (res?.status === 'saved') {
+          opts.onSaved(draft);
+          await kept;
+          await removeBackup();
+        } else if (res?.status === 'failed' && !(await kept)) {
+          // not what the user gave up before its turn came
+          if (!saver.isGivenUp(editId)) opts.onLeftLost?.();
+        }
+      } finally {
         unregister();
-        return Promise.resolve();
       }
-      const draft = readDraft();
-      const kept = backUp(draft);
-      leftBackup = kept;
-      if (!draft) {
-        return kept.then(opts.onLeftUnreadable).finally(unregister);
-      }
-      // queued at once, so a reload of this document waits for it
-      const saved = saver.save(target, draft);
-      return Promise.all([kept, saved])
-        .then(async ([, res]) => {
-          if (res.status === 'saved') {
-            opts.onSaved(draft);
-            await removeBackup();
-          }
-        })
-        .finally(unregister);
     },
 
     /** the editor went away after a successful leave: just stop */

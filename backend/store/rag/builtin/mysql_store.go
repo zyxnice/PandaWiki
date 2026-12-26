@@ -548,7 +548,12 @@ type chunkTextRow struct {
 // chunkTextsBatch rows are read per statement, by primary key.
 const chunkTextsBatch = 500
 
-const chunkTextsSQL = "SELECT id, doc_id, gen, seq, COALESCE(path, '') AS path, content FROM rag_chunks WHERE id IN ? AND dataset_id = ?"
+// chunkTextsSQL forces the primary key. With more than eq_range_index_dive_limit
+// (default 200) ids, MySQL estimates the IN ranges from index statistics instead
+// of index dives, and on a dataset with few documents it may pick
+// idx_rag_chunks_doc (dataset_id, doc_id, gen) and scan every chunk of the
+// dataset. The ids already pin the rows, so the primary key is never worse.
+const chunkTextsSQL = "SELECT id, doc_id, gen, seq, COALESCE(path, '') AS path, content FROM rag_chunks FORCE INDEX (PRIMARY) WHERE id IN ? AND dataset_id = ?"
 
 func (s *MySQLStore) ChunkTexts(ctx context.Context, datasetID string, ids []int64) ([]ChunkRecord, error) {
 	var out []ChunkRecord

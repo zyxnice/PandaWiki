@@ -248,6 +248,35 @@ describe('document editor', { concurrency: 2 }, () => {
     });
   });
 
+  // The conflict dialog showed what was refused before as "mine", could not be
+  // closed, and giving up dropped the backup as well.
+  test('the same when a save is refused or on its way', { skip }, async () => {
+    const { unreadableRefused } = await run('^unreadableRefused$');
+    const latest = '查看最新内容';
+    const stay = '先留下继续编辑';
+    assert.deepEqual(unreadableRefused, {
+      asked: [[latest, stay], true],
+      stayed: ['richmineQ', true],
+      askedAgain: [latest, '用我的内容覆盖'],
+      overwritten: ['name q1T', '<p>richmine</p>'],
+      // neither copied nor used to overwrite
+      compared: ['放弃我的修改，使用最新内容', stay],
+      givingUp: [
+        '放弃的是标题「name q2T」和上次保存之后对正文的全部修改，包括这里显示不出来的部分。本机暂存会保留，重新打开这篇文档时可以恢复，或确认丢弃。',
+        ['确认放弃（本机暂存保留）', stay],
+      ],
+      restored: ['name q2T', '未保存：已从本机恢复，保存后生效'],
+      restoredSaved: ['<p>richmine</p>', ''],
+      typedOn: [['放弃我的修改，使用最新内容', stay], false],
+      leftKept: true,
+      leftOverwritten: ['<p>richa</p>', true],
+      // edits made while a save was on its way are still asked about
+      savedThenBroken: true,
+      overwrittenThenBroken: true,
+      openedBroken: [false, true],
+    });
+  });
+
   for (const id of ['md', 'html'])
     test(
       `saving and publishing look for what somebody else wrote (${id})`,

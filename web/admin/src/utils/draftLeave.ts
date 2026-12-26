@@ -19,8 +19,8 @@ export type LeaveDoc = {
   /** a save of it was refused and waits for the user's choice */
   hasConflict: () => boolean;
   save: () => Promise<DraftSaveResult>;
-  /** gives up the unsaved changes (and their backup) */
-  discard: () => Promise<void> | void;
+  /** gives up the unsaved changes (and their backup, unless keepBackup) */
+  discard: (keepBackup?: boolean) => Promise<void> | void;
 };
 
 export type LeaveBlock =
@@ -31,7 +31,7 @@ export type LeaveChoice = {
   /** save again; leaves when it succeeds */
   retry: () => Promise<LeaveOutcome>;
   /** give up the changes and leave */
-  discardAndLeave: () => Promise<void>;
+  discardAndLeave: (keepBackup?: boolean) => Promise<void>;
 };
 
 export type LeaveOutcome = 'left' | 'blocked' | 'halted' | 'busy';
@@ -55,8 +55,8 @@ export const createLeaveGuard = ({ current, onBlocked }: LeaveGuardOptions) => {
     }
     const choice: LeaveChoice = {
       retry: () => request(go),
-      discardAndLeave: async () => {
-        await doc.discard();
+      discardAndLeave: async keepBackup => {
+        await doc.discard(keepBackup);
         go();
       },
     };

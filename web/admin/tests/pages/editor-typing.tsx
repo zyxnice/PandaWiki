@@ -25,6 +25,7 @@ const win = window as unknown as typeof window & {
   toChrome: (payload: string) => void;
   fromChrome?: () => void;
   switchTo: (id: string) => void;
+  goTo: (id: string) => void;
   refreshCatalog: () => Promise<unknown>;
   editorTyping: Promise<unknown>;
   cases: string;
@@ -72,6 +73,8 @@ const Switcher = () => {
   const { requestLeave, refreshCatalog } = useOutletContext<WrapContext>();
   const navigate = useNavigate();
   win.switchTo = id => requestLeave(() => navigate(`/doc/editor/${id}`));
+  // as the browser's back button does: without the leave check
+  win.goTo = id => navigate(`/doc/editor/${id}`);
   win.refreshCatalog = refreshCatalog;
   return null;
 };
@@ -1050,6 +1053,207 @@ const cases: Record<string, () => Promise<unknown>> = {
     } finally {
       HTMLAnchorElement.prototype.click = click;
       stop();
+    }
+  },
+  // the same, for a save that is refused or comes back meanwhile. As in a
+  // review: a text with a Q cannot be read, without it it can be again
+  unreadableRefused: async () => {
+    const out: Record<string, unknown> = {};
+    const backup = getBrowserDraftBackup();
+    const doc = (id: string, content = '<p>rich</p>') => {
+      add(id, content, 'html');
+      Object.assign(docs[id], { kb_id: 'kb1' });
+    };
+    const keptOf = async (id: string) =>
+      (await backup.read({ userId: 'u1', kbId: 'kb1', nodeId: id }))?.doc;
+    const editor = () => rich().editor as any;
+    const status = () => /未保存：.*/.exec(document.body.innerText)?.[0] ?? '';
+    const closing = () =>
+      !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    const save = () => chrome(key('s', MOD));
+    const answer = (text: string) =>
+      press(text, () => byText('[role=dialog] button', text));
+    const buttons = () =>
+      [...document.querySelectorAll('[role=dialog] button')]
+        .filter(it => !(it as HTMLButtonElement).disabled)
+        .map(it => it.textContent);
+    const refuse = (which: (body: Record<string, unknown>) => unknown) => {
+      server.answer = r =>
+        r.method === 'PUT' && r.body && which(r.body)
+          ? {
+              success: false,
+              code: 40009,
+              data: { current_version: 'theirs', updated_at: '' },
+            }
+          : undefined;
+    };
+    /** a save on its way that is answered by the function returned */
+    const hold = async () => {
+      let answered = () => {};
+      const wait = new Promise<number>(done => (answered = () => done(0)));
+      server.latency = r => (r.method === 'PUT' ? wait : 5);
+      const before = saves().length;
+      await save();
+      await until('the save', () => saves().length > before);
+      return () => answered();
+    };
+    let broken = false;
+    let proto: any;
+    await open('html', async () => {
+      proto = editor();
+      while (!Object.hasOwn(proto, 'getHTML'))
+        proto = Object.getPrototypeOf(proto);
+    });
+    const { getHTML } = proto;
+    proto.getHTML = function () {
+      if (broken || this.state.doc.textContent.includes('Q'))
+        throw new RangeError('TECHNICAL_DETAIL');
+      return getHTML.call(this);
+    };
+    /** the title is refused while the text cannot be read */
+    const titleRefused = async () => {
+      refuse(body => body.name !== undefined && body.content === undefined);
+      await toEnd();
+      await type('mineQ');
+      focusEnd(title());
+      await type('T');
+      await until('the conflict', dialog);
+    };
+    try {
+      // A: staying to repair the text, then deciding
+      doc('q1');
+      await open('q1', async () => {
+        await titleRefused();
+        out.asked = [
+          buttons(),
+          dialog()!.textContent!.includes('你的这份内容暂时取不出来'),
+        ];
+        await answer('先留下继续编辑');
+        await until('closed', () => !dialog());
+        out.stayed = [body()?.trim(), closing()];
+        await toEnd();
+        await chrome(key('Backspace'));
+        await save();
+        await until('the conflict', dialog);
+        out.askedAgain = buttons();
+        refuse(() => false);
+        await answer('用我的内容覆盖');
+        await until('closed', () => !dialog());
+        const { name, content } = saves().at(-1)!.body!;
+        out.overwritten = [name, content];
+      });
+      // giving up what cannot be shown: the backup stays until it is seen
+      doc('q2');
+      await open('q2', async () => {
+        await titleRefused();
+        await answer('查看最新内容');
+        await until('the latest', () =>
+          dialog()!.textContent!.includes('rich'),
+        );
+        out.compared = buttons();
+        await answer('放弃我的修改，使用最新内容');
+        out.givingUp = [
+          /放弃的是.*?。.*?。/.exec(dialog()!.textContent!)?.[0],
+          buttons(),
+        ];
+        await answer('确认放弃（本机暂存保留）');
+        await answer('恢复');
+        await until('the text', () => body()?.trim() === 'richmineQ');
+        await sleep(500);
+        out.restored = [title().value, status()];
+        // saved over theirs: not "restored, unsaved" any more
+        await toEnd();
+        await chrome(key('Backspace'));
+        refuse(it => !it.force);
+        await save();
+        await answer('用我的内容覆盖');
+        await until('closed', () => !dialog());
+        out.restoredSaved = [contents().at(-1), status()];
+      });
+      // B: typed on while the save is refused
+      doc('q3');
+      await open('q3', async () => {
+        list('q3', 'other');
+        const listed = server.answer;
+        refuse(() => true);
+        const refused = server.answer;
+        server.answer = it => refused(it) ?? listed(it);
+        await toEnd();
+        await type('a');
+        const answered = await hold();
+        await type('morelostQ');
+        answered();
+        await answer('查看最新内容');
+        await sleep(500);
+        out.typedOn = [buttons(), dialog()!.textContent!.includes('richa')];
+        await answer('先留下继续编辑');
+        win.switchTo('other');
+        await answer('查看最新内容');
+        await answer('放弃我的修改并离开');
+        await answer('确认放弃（本机暂存保留）');
+        await until('the other', () => body()?.startsWith('# other'));
+        out.leftKept = (await keptOf('q3'))?.includes('richamorelostQ');
+      });
+      // left while the save is on its way: overwriting with what was sent
+      // does not drop the newer text
+      doc('q4');
+      await open('q4', async () => {
+        refuse(it => !it.force);
+        await toEnd();
+        await type('a');
+        const answered = await hold();
+        await type('moreQ');
+        win.goTo('other');
+        await until('the other', () => body()?.startsWith('# other'));
+        answered();
+        await answer('用我的内容覆盖');
+        await until('closed', () => !dialog());
+        await sleep(300);
+        out.leftOverwritten = [
+          contents().at(-1),
+          (await keptOf('q4'))?.includes('richamoreQ'),
+        ];
+      });
+      // typed on while it is saved, and only then it cannot be read
+      doc('q5');
+      await open('q5', async () => {
+        await toEnd();
+        await type('a');
+        const answered = await hold();
+        await type('b');
+        answered();
+        await sleep(300);
+        broken = true;
+        out.savedThenBroken = closing();
+        broken = false;
+      });
+      doc('q6');
+      await open('q6', async () => {
+        refuse(it => !it.force);
+        await toEnd();
+        await type('a');
+        await save();
+        await until('the conflict', dialog);
+        server.latency = r => (r.method === 'PUT' ? 500 : 5);
+        byText('[role=dialog] button', '用我的内容覆盖')!.click();
+        await sleep(100);
+        editor().commands.insertContentAt(1, 'b');
+        await until('closed', () => !dialog());
+        broken = true;
+        out.overwrittenThenBroken = closing();
+        broken = false;
+      });
+      // it cannot be read from the start: what is changed then, also without
+      // a key, is an edit
+      doc('q7', '<p>richQ</p>');
+      await open('q7', async () => {
+        const before = closing();
+        editor().commands.insertContentAt(1, 'x');
+        out.openedBroken = [before, closing()];
+      });
+      return out;
+    } finally {
+      proto.getHTML = getHTML;
     }
   },
   ...Object.fromEntries(['md', 'html'].map(id => [`theirs-${id}`, theirs(id)])),

@@ -444,8 +444,9 @@ const Wrap = ({
   });
   onSavedRef.current = (draft: { name: string; content: string }) => {
     savedRef.current = { ...draft };
-    // it could be read when the save started: edited since if not any more
-    touchedRef.current = readBody() === null;
+    // typed on since the save started? Asked again once the body cannot be
+    // read and so not be compared
+    touchedRef.current = readBody() !== draft.content;
     // saved after the editor was left: only the baseline (the layout
     // shows another document now)
     if (!mountedRef.current) return;
@@ -924,22 +925,28 @@ const Wrap = ({
           draft && { ...draft, contentType: defaultDetail.meta?.content_type }
         );
       },
+      peek: () => ({
+        name: titleRef.current || '',
+        content: readBody(),
+        contentType: defaultDetail.meta?.content_type,
+      }),
       markSaved: (fields: { name?: string; content?: string }) => {
         savedRef.current = {
           name: fields.name ?? savedRef.current.name,
           content: fields.content ?? savedRef.current.content,
         };
-        touchedRef.current = readBody() === null;
+        touchedRef.current = readBody() !== savedRef.current.content;
+        setRestoredUnsaved(false);
         setIsEditing(isDirty());
         // nothing unsaved any more: drops the backup and the failed state
         void sessionRef.current?.save();
       },
-      reload: () => {
+      reload: (keepBackup?: boolean) => {
         // the user gave up their changes: nothing may be saved on the way
         debouncedUpdateTitle.cancel();
         debouncedUpdateSummary.cancel();
         markClean();
-        void sessionRef.current?.discard();
+        void sessionRef.current?.discard(keepBackup);
         onReload();
       },
       isDirty,
@@ -955,10 +962,10 @@ const Wrap = ({
           })
         );
       },
-      discard: async () => {
+      discard: async (keepBackup?: boolean) => {
         debouncedUpdateTitle.cancel();
         markClean();
-        await sessionRef.current?.discard();
+        await sessionRef.current?.discard(keepBackup);
       },
       flushBackup: () =>
         sessionRef.current?.flushBackup() ?? Promise.resolve(true),

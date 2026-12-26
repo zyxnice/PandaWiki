@@ -4,12 +4,14 @@
 // draft, overwrite it with their own (the overwritten draft is kept as a
 // draft snapshot by the backend), or give up their changes. When it shows
 // because the user wanted to leave the document, overwriting goes on
-// leaving, giving up leaves, and the user may also stay.
+// leaving, giving up leaves, and the user may also stay. When the text in the
+// editor cannot be read (edit/Wrap readBody) it can be neither shown nor
+// saved: the user may stay to repair it, and giving it up keeps the backup.
 import VersionDiff from '@/components/VersionDiff';
 import { getApiV1NodeDetail } from '@/request/Node';
 import { DraftConflict, NodeDraftDetail } from '@/request/nodeDraft';
 import { useAppSelector } from '@/store';
-import { DraftFields, PendingConflict } from '@/utils/draftSaver';
+import { PendingConflict } from '@/utils/draftSaver';
 import { message } from '@ctzhian/ui';
 import {
   Box,
@@ -24,19 +26,28 @@ import {
 import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
 
+/** content: null when the editor cannot turn it into text */
+type Mine = { name?: string; content?: string | null; contentType?: string };
+
 interface DraftConflictDialogProps {
   pending: PendingConflict | null;
   /** the conflicting document is the one open in the editor */
   isOpenDoc: boolean;
   /** the user's version: the editor's content, or the pending save */
-  getMine: () => DraftFields & { contentType?: string };
+  getMine: () => Mine;
   /** the user looked at this latest draft (an overwrite is based on it) */
   onSeen: (latest: DraftConflict) => void;
   onOverwrite: () => Promise<void>;
-  onDiscard: () => void | Promise<void>;
+  /** keepBackup: the local backup of the user's version stays */
+  onDiscard: (keepBackup: boolean) => void | Promise<void>;
+  /** writes the local backup of the user's version; false: it failed */
+  onBackup: () => Promise<boolean>;
   /** shown because the user wanted to leave the document */
   leaving?: boolean;
-  /** stay on the document, the conflict still waiting (when leaving) */
+  /**
+   * stay on the document, the conflict still waiting; offered when leaving,
+   * or when the user's version cannot be read
+   */
   onStay?: () => void;
 }
 
@@ -47,12 +58,16 @@ const DraftConflictDialog = ({
   onSeen,
   onOverwrite,
   onDiscard,
+  onBackup,
   leaving = false,
   onStay,
 }: DraftConflictDialogProps) => {
   const { user } = useAppSelector(state => state.config);
   const [latest, setLatest] = useState<NodeDraftDetail | null>(null);
-  const [mine, setMine] = useState<DraftFields & { contentType?: string }>({});
+  const [mine, setMine] = useState<Mine>({});
+  // whether the user's version is in the local backup (asked when they are
+  // about to give up what cannot be shown to them)
+  const [kept, setKept] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -72,6 +87,10 @@ const DraftConflictDialog = ({
 
   if (!pending) return null;
   const { conflict } = pending;
+  const now = getMine();
+  // or when the latest draft was shown: there is nothing to compare it with
+  const unreadable =
+    now.content === null || (!!latest && mine.content === null);
   const byMe = !!user?.id && conflict.editor_id === user.id;
   // no editor_id: who last changed the title or body is not known (never
   // guessed from the last editor of the summary or icon)
@@ -110,6 +129,20 @@ const DraftConflictDialog = ({
     }
   };
 
+  const discard = async () => {
+    setBusy(true);
+    try {
+      if (confirmDiscard) {
+        await onDiscard(unreadable && kept);
+        return;
+      }
+      if (unreadable) setKept(await onBackup());
+      setConfirmDiscard(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const overwrite = async () => {
     setBusy(true);
     try {
@@ -130,7 +163,8 @@ const DraftConflictDialog = ({
   };
 
   const latestType = latest?.meta?.content_type;
-  const mineContent = mine.content ?? latest?.content ?? '';
+  const mineContent =
+    (unreadable ? undefined : mine.content) ?? latest?.content ?? '';
 
   return (
     <Dialog
@@ -155,7 +189,13 @@ const DraftConflictDialog = ({
             ? '你的修改仍在编辑器中，没有丢失。'
             : '你离开前的修改已暂存，没有丢失。'}
           <br />
-          可以先查看最新内容；“用我的内容覆盖”前，被覆盖的版本会存入“草稿记录”，可以恢复。
+          {unreadable ? (
+            <Box component='span' sx={{ color: 'warning.main' }}>
+              正文里有编辑器无法转换的内容，你的这份内容暂时取不出来，不能在这里对比、复制或用来覆盖。请先留下继续编辑，撤销或删除最近插入的内容后再保存，那时可以再处理这次冲突。
+            </Box>
+          ) : (
+            '可以先查看最新内容；“用我的内容覆盖”前，被覆盖的版本会存入“草稿记录”，可以恢复。'
+          )}
         </Box>
         {loading && (
           <Stack alignItems='center' sx={{ py: 4 }}>
@@ -164,15 +204,27 @@ const DraftConflictDialog = ({
         )}
         {latest && !loading && (
           <Box sx={{ mt: 2 }}>
+            {unreadable && confirmDiscard && (
+              <Box sx={{ fontSize: 13, mb: 1.5, color: 'error.main' }}>
+                放弃的是
+                {now.name !== latest.name && `标题「${now.name}」和`}
+                上次保存之后对正文的全部修改，包括这里显示不出来的部分。
+                {kept
+                  ? '本机暂存会保留，重新打开这篇文档时可以恢复，或确认丢弃。'
+                  : '本机暂存失败，放弃后无法找回，请先留下处理。'}
+              </Box>
+            )}
             {mine.name !== undefined && mine.name !== latest.name && (
               <Box sx={{ fontSize: 13, mb: 1.5, color: 'text.secondary' }}>
                 标题：最新为「{latest.name}」，你的为「{mine.name}」
               </Box>
             )}
             <Box sx={{ fontSize: 12, color: 'text.tertiary', mb: 1 }}>
-              {(mine.contentType ?? latestType) === 'md'
-                ? '左侧为最新内容，右侧为你的内容'
-                : '对比最新内容：标红删除线为你的内容中没有的部分，标绿为你新增的部分'}
+              {unreadable
+                ? '最新内容（你的这份内容暂时取不出来，没有对比）'
+                : (mine.contentType ?? latestType) === 'md'
+                  ? '左侧为最新内容，右侧为你的内容'
+                  : '对比最新内容：标红删除线为你的内容中没有的部分，标绿为你新增的部分'}
             </Box>
             <Box
               sx={{
@@ -185,7 +237,7 @@ const DraftConflictDialog = ({
               }}
             >
               <VersionDiff
-                oldContent={latest.content || ''}
+                oldContent={unreadable ? undefined : latest.content || ''}
                 oldContentType={latestType}
                 newContent={mineContent}
                 newContentType={mine.contentType ?? latestType}
@@ -207,37 +259,35 @@ const DraftConflictDialog = ({
           </Button>
         ) : (
           <>
-            <Button disabled={busy} onClick={copyMine}>
-              复制我的内容
-            </Button>
+            {!unreadable && (
+              <Button disabled={busy} onClick={copyMine}>
+                复制我的内容
+              </Button>
+            )}
             <Button
               color='error'
               variant={confirmDiscard ? 'contained' : 'outlined'}
               disabled={busy}
-              onClick={() => {
-                if (!confirmDiscard) {
-                  setConfirmDiscard(true);
-                  return;
-                }
-                onDiscard();
-              }}
+              onClick={discard}
             >
               {confirmDiscard
-                ? '确认放弃（你的修改将丢失）'
+                ? unreadable && kept
+                  ? '确认放弃（本机暂存保留）'
+                  : '确认放弃（你的修改将丢失）'
                 : leaving
                   ? '放弃我的修改并离开'
                   : '放弃我的修改，使用最新内容'}
             </Button>
           </>
         )}
-        {onStay && (
+        {onStay && (leaving || unreadable) && (
           <Button variant='outlined' disabled={busy} onClick={onStay}>
-            留下
+            {unreadable ? '先留下继续编辑' : '留下'}
           </Button>
         )}
         <Button
           variant='contained'
-          disabled={loading || busy}
+          disabled={loading || busy || unreadable}
           onClick={overwrite}
         >
           {leaving ? '用我的内容覆盖并离开' : '用我的内容覆盖'}

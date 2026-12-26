@@ -20,6 +20,7 @@
 //   content in it cannot be turned into text), nothing is saved and nothing
 //   counts as saved. The backup keeps the body as the editor holds it
 //   (getUnreadable); when not even that works, the last one written stays.
+//   Automatic retries wait meanwhile, and go on once it can be read.
 // - After a 401 nothing is saved or retried any more; the backup is written
 //   before the login redirect (onBeforeLoginRedirect).
 import type { BackupFailure, DraftBackupApi } from './draftBackup';
@@ -136,6 +137,8 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
   let backupTimer: unknown = null;
   let retryTimer: unknown = null;
   let attempts = 0; // automatic retries since the last successful save
+  // the automatic retries stopped because the body could not be read
+  let interrupted = false;
   // the backup written when the editor was left (see leave)
   let leftBackup: Promise<boolean> | null = null;
 
@@ -224,6 +227,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     if (res.status === 'saved') {
       attempts = 0;
       cancelRetry();
+      interrupted = false;
       opts.onSaved(draft);
       set({
         saving: false,
@@ -236,6 +240,8 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
       if (opts.isDirty()) scheduleBackup();
       else {
         cancelBackupTimer();
+        // could not be read for a while as it was saved, undone since
+        if (state.unreadable) set({ unreadable: false });
         await removeBackup();
       }
       return;
@@ -257,7 +263,14 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     backupTimer = timers.setTimeout(() => {
       backupTimer = null;
       if (stopped) return;
-      if (opts.isDirty()) void backUp(readDraft());
+      if (opts.isDirty()) {
+        const draft = readDraft();
+        void backUp(draft);
+        if (draft && interrupted) {
+          interrupted = false;
+          planRetry();
+        }
+      }
       // what could not be read was undone: nothing is unsaved any more
       else if (state.unreadable) void save();
     }, backupDelay);
@@ -268,6 +281,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     if (!opts.isDirty() && !saver.conflictOf(opts.nodeId)) {
       // nothing left to save (e.g. the changes were undone)
       cancelRetry();
+      interrupted = false;
       if (
         state.failure ||
         state.conflict ||
@@ -288,6 +302,14 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     cancelRetry();
     const draft = readDraft();
     if (!draft) {
+      if (
+        !interrupted &&
+        isRetryable(state.failure) &&
+        !state.retriesExhausted
+      ) {
+        interrupted = true;
+        attempts = Math.max(0, attempts - 1); // nothing was sent by this one
+      }
       set({ retryAt: null });
       await backUp(null);
       return {
@@ -296,6 +318,7 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
         error: new Error('the body could not be read'),
       };
     }
+    interrupted = false;
     set({ saving: true, retryAt: null });
     const res = await saver.save(target, draft);
     await afterSave(res, draft);
@@ -323,18 +346,23 @@ export const createDraftSession = (opts: DraftSessionOptions) => {
     online() {
       if (isRetryable(state.failure) && !stopped) {
         attempts = 0;
+        set({ retriesExhausted: false });
         void save();
       }
     },
 
-    /** the user gave up their changes: nothing more is saved or kept */
-    async discard() {
+    /**
+     * The user gave up their changes: nothing more is saved or kept.
+     * keepBackup: they could not be shown what they give up, so the backup
+     * stays and is offered when the document is opened again.
+     */
+    async discard(keepBackup = false) {
       stopped = true;
       cancelBackupTimer();
       cancelRetry();
       saver.discard(opts.nodeId);
       set({ failure: null, conflict: false, retryAt: null });
-      await removeBackup();
+      if (!keepBackup) await removeBackup();
     },
 
     /**

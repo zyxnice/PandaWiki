@@ -179,7 +179,16 @@ export async function openChrome(chrome) {
     run,
     until,
     find,
-    async open(url, { width = 1280, height = 900, mobile = false } = {}) {
+    /** ready: what shows that the page is there (a page of this repo's tests by default) */
+    async open(
+      url,
+      {
+        width = 1280,
+        height = 900,
+        mobile = false,
+        ready = "document.querySelector('#root')?.childElementCount",
+      } = {},
+    ) {
       await page('Emulation.setDeviceMetricsOverride', {
         width,
         height,
@@ -190,7 +199,7 @@ export async function openChrome(chrome) {
       await page('Page.navigate', { url: 'about:blank' });
       logged.length = 0;
       await page('Page.navigate', { url });
-      await until("document.querySelector('#root')?.childElementCount", url);
+      await until(ready, url);
     },
     /** leaves the page for a blank one: its requests on their way are cancelled */
     async leave() {

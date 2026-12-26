@@ -1,29 +1,36 @@
-// 没有发到服务器的提问在回答位置显示什么：问答弹窗和挂件共用。
+// 服务器没有记下的提问在回答位置显示什么：问答弹窗和挂件共用。
 import { Button, Stack, Typography } from '@mui/material';
 
 /**
- * kind：failed 发送失败（onRetry 有值时可重试），stopped 发出前点了停止。
- * reason：failed 的原因，可为空。
+ * 服务器没有记下的提问。failed：发送失败；stopped：验证、上传时点了停止，
+ * 问题没有发出；stoppedSent：提问已发出，服务器还没确认收到（message_id）
+ * 时点了停止，请求随之取消。
+ */
+export type UnsentKind = 'failed' | 'stopped' | 'stoppedSent';
+
+/**
+ * kind 见 UnsentKind。reason：failed 的原因，可为空。onRetry：可以重试时有值
+ * （最后一条、没有在进行的提问）；没有时不再叫人重试，只写“发送失败”。
  */
 const UnsentAnswer = ({
   kind,
   reason,
   onRetry,
 }: {
-  kind: 'failed' | 'stopped';
+  kind: UnsentKind;
   reason?: string;
   onRetry?: () => void;
 }) => {
-  if (kind === 'stopped')
+  if (kind !== 'failed')
     return (
       <Typography variant='body2' sx={{ color: 'text.tertiary' }}>
-        已停止，问题未发送
+        {kind === 'stopped' ? '已停止，问题未发送' : '已停止'}
       </Typography>
     );
   return (
     <Stack direction='row' alignItems='center' gap={1} flexWrap='wrap'>
       <Typography variant='body2' sx={{ color: 'error.main' }}>
-        发送失败，请重试
+        {onRetry ? '发送失败，请重试' : '发送失败'}
       </Typography>
       {reason && (
         <Typography variant='body2' sx={{ color: 'text.tertiary' }}>

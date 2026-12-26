@@ -24,22 +24,56 @@ export class CaptchaError extends Error {
 export const isCaptchaAborted = (error: unknown) =>
   error instanceof CaptchaError && error.reason === 'aborted';
 
-const solve = async (basePath: string) => {
-  // 用本站的 wasm，不从公共 CDN 取；组件加载时就看这个值，要先设
-  (window as Window & { CAP_CUSTOM_WASM_URL?: string }).CAP_CUSTOM_WASM_URL =
-    window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;
-  const Cap = (await import('@cap.js/widget')).default;
-  const cap = new Cap({ apiEndpoint: `${basePath}/share/v1/captcha/` });
-  return (await cap.solve())?.token;
+// 验证组件取题、交答案都经过 window.CAP_CUSTOM_FETCH（只有它用，不影响
+// window.fetch）。每次验证用自己的假地址前缀 pw-cap:<序号>/，这里据此换回真地址，
+// 并带上这一次的取消信号：超时或停止时请求随之中断，不会一直占着连接
+// （HTTP/1.1 下同一站点只有 6 个）。
+const CAP_PREFIX = /^pw-cap:(\d+)\/(challenge|redeem)$/;
+const solving = new Map<string, { endpoint: string; signal: AbortSignal }>();
+let solveCount = 0;
+
+const capFetch = (input: RequestInfo | URL, init?: RequestInit) => {
+  const found = typeof input === 'string' && input.match(CAP_PREFIX);
+  if (!found) return fetch(input, init);
+  const one = solving.get(found[1]);
+  // 这一次已经结束（超时、停止）：组件后面的请求不再发出
+  if (!one || one.signal.aborted)
+    return Promise.reject(new DOMException('已取消', 'AbortError'));
+  return fetch(one.endpoint + found[2], { ...init, signal: one.signal });
 };
 
-/** 一次验证，带时间上限和中止；超时或中止后还在进行的验证照样会完成，结果丢弃 */
+const solve = async (basePath: string, signal: AbortSignal) => {
+  const w = window as Window & {
+    CAP_CUSTOM_WASM_URL?: string;
+    CAP_CUSTOM_FETCH?: typeof fetch;
+  };
+  // 用本站的 wasm，不从公共 CDN 取；组件加载时就看这个值，要先设
+  w.CAP_CUSTOM_WASM_URL =
+    window.location.origin + `${basePath}/cap@0.0.6/cap_wasm.min.js`;
+  w.CAP_CUSTOM_FETCH = capFetch as typeof fetch;
+  const Cap = (await import('@cap.js/widget')).default;
+  if (signal.aborted) return;
+  const id = String(++solveCount);
+  solving.set(id, { endpoint: `${basePath}/share/v1/captcha/`, signal });
+  const cap = new Cap({ apiEndpoint: `pw-cap:${id}/` });
+  try {
+    return (await cap.solve())?.token;
+  } finally {
+    solving.delete(id);
+    // 组件每次都新挂一个隐藏元素，用完拿掉
+    cap.widget?.remove();
+  }
+};
+
+/** 一次验证，带时间上限和中止；超时或中止时连同进行中的请求一起取消 */
 const solveOnce = (basePath: string, signal?: AbortSignal) =>
   new Promise<string>((resolve, reject) => {
     if (signal?.aborted) return reject(new CaptchaError('aborted'));
+    const controller = new AbortController();
     const cleanup = () => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
+      controller.abort();
     };
     const fail = (reason: CaptchaError['reason']) => {
       cleanup();
@@ -48,7 +82,7 @@ const solveOnce = (basePath: string, signal?: AbortSignal) =>
     const onAbort = () => fail('aborted');
     const timer = setTimeout(() => fail('timeout'), CAPTCHA_TIMEOUT);
     signal?.addEventListener('abort', onAbort);
-    solve(basePath).then(
+    solve(basePath, controller.signal).then(
       token => {
         cleanup();
         if (token) resolve(token);

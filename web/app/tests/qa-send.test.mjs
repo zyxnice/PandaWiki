@@ -37,6 +37,16 @@ const LIMIT = Number(
     15000,
 );
 const FAST = 3000;
+// a click on stop this soon after a question began is not a stop (the second
+// tap of a double tap); tests that stop wait so long
+const GRACE = Number(
+  fs
+    .readFileSync(
+      path.join(appDir, 'src/components/QaModal/attempt.ts'),
+      'utf8',
+    )
+    .match(/STOP_GRACE = (\d+)/)?.[1] || 0,
+);
 
 let files;
 let site;
@@ -55,6 +65,8 @@ function chat(req, res, body) {
   const mode = s.chat.shift() || 'ok';
   if (typeof mode === 'number')
     return json(res, mode, { success: false, message: '服务器出错了' });
+  // asked, and nothing comes back yet
+  if (mode === 'silent') return s.held.push(Object.assign(() => {}, { res }));
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   // the connection is lost before anything came. Not before the answer
   // began: Chrome sends a request again by itself when a connection it used
@@ -81,7 +93,9 @@ function chat(req, res, body) {
     if (res.destroyed) return;
     event(res, 'data', '。完');
     event(res, 'done');
-    res.end();
+    // a proxy on the way may end the connection a little later
+    if (mode === 'lateEnd') setTimeout(() => res.end(), 30);
+    else res.end();
   };
   if (mode === 'hold') s.held.push(Object.assign(rest, { res }));
   else rest();
@@ -102,7 +116,10 @@ function api(req, res, body) {
     });
     return res.end(fs.readFileSync(path.join(appDir, 'public', at)));
   }
-  s.asked.push({ path: at, body });
+  const asked = { path: at, body, cancelled: false };
+  s.asked.push(asked);
+  // the page went away before it was answered
+  res.on('close', () => (asked.cancelled = !res.writableFinished));
   if (at === '/share/v1/captcha/challenge') {
     const mode = s.challenge.shift() || 'ok';
     const answer = () =>
@@ -153,6 +170,12 @@ const askedFor = async what => {
   for (const end = Date.now() + 60_000; !asks(what).length; await wait(20))
     assert.ok(Date.now() < end, `not asked: ${what}`);
 };
+/** waits until the server saw these requests cancelled by the page */
+const cancelled = async (what, n = 1) => {
+  const done = () => asks(what).filter(it => it.cancelled).length >= n;
+  for (const end = Date.now() + 5000; !done(); await wait(20))
+    assert.ok(Date.now() < end, `not cancelled: ${n} ${what}`);
+};
 const text = () => page.run('document.body.innerText');
 const count = async words => (await text()).split(words).length - 1;
 const seen = words =>
@@ -175,14 +198,25 @@ const visit = (view, { fastLimit = LIMIT } = {}) =>
       JSON.stringify({ view, limit: LIMIT, fastLimit }),
     )}`,
   );
+/** when the last question (or retry) was sent */
+let started = 0;
 /** types a question and sends it with Enter (or the button) */
 const ask = async (question, { button = false } = {}) => {
   await page.run(`${field}.focus()`);
   await page.type(question);
+  started = Date.now();
   if (button) await page.clickOn(SEND);
   else await page.key('Enter');
 };
-const stop = () => page.clickOn(STOP, 1, 'the stop button');
+const retry = () => {
+  started = Date.now();
+  return page.click('重试');
+};
+/** clicks stop, not so soon that it counts as the second tap of a double tap */
+const stop = async () => {
+  await wait(started + GRACE + 50 - Date.now());
+  await page.clickOn(STOP, 1, 'the stop button');
+};
 const release = () => s.held.splice(0).forEach(answer => answer());
 
 before(async () => {
@@ -304,6 +338,8 @@ for (const view of ['modal', 'widget']) {
       await stop();
       await seen('已停止，问题未发送');
       await idle();
+      // the captcha's request as well
+      await cancelled('challenge');
       release();
       await wait(1000);
       assert.equal(asks('chat').length, 0, 'not sent once the captcha is done');
@@ -406,6 +442,115 @@ for (const view of ['modal', 'widget']) {
       );
       assert.doesNotMatch(await text(), /停止|发送失败/);
     });
+
+    // iPhone Safari gives every tap of a double tap the detail 1
+    test('a double tap as on an iPhone sends once, and does not stop', async () => {
+      s.chat = ['hold'];
+      await visit(view, { fastLimit: FAST });
+      await page.run(`${field}.focus()`);
+      await page.type('问题一');
+      await page.clickOn(SEND);
+      // the second tap lands on stop, which is now where send was
+      await page.clickOn(STOP);
+      await seen('答：问题一');
+      release();
+      await seen('答：问题一。完');
+      await idle();
+      assert.equal(asks('chat').length, 1);
+      assert.doesNotMatch(await text(), /停止|发送失败/);
+      // the same for "重试"
+      s.challenge = ['hold', 'hold'];
+      s.chat = ['hold'];
+      await ask('问题二');
+      await seen('发送失败，请重试');
+      await page.click('重试');
+      await page.clickOn(STOP);
+      await seen('答：问题二');
+      release();
+      await seen('答：问题二。完');
+      await idle();
+      assert.deepEqual(
+        asks('chat').map(it => it.body.message),
+        ['问题一', '问题二'],
+      );
+      assert.doesNotMatch(await text(), /停止|发送失败/);
+    });
+
+    test('stop works with the keyboard', async () => {
+      await visit(view);
+      for (const [i, key] of ['Enter', ' '].entries()) {
+        s.chat = ['hold'];
+        await ask(`问题${i}`);
+        await seen(`答：问题${i}`);
+        await wait(started + GRACE + 50 - Date.now());
+        // a button that can be reached with Tab
+        const button = `${STOP}.closest('[tabindex]')`;
+        assert.deepEqual(
+          await page.run(
+            `(it => it && [it.tabIndex, it.getAttribute('role'), it.getAttribute('aria-label')])(${button})`,
+          ),
+          [0, 'button', '停止回答'],
+        );
+        await page.run(`${button}.focus()`);
+        await page.key(key);
+        await page.until(
+          `document.body.innerText.split('已停止回答').length === ${i + 2}`,
+          'stopped',
+        );
+        await idle();
+      }
+      assert.equal(await count('已停止回答'), 2);
+      release();
+    });
+
+    test('stopped once asked, before the server took it', async () => {
+      s.chat = ['silent'];
+      await visit(view);
+      await ask('问题一');
+      await askedFor('chat');
+      await stop();
+      await seen('已停止');
+      await idle();
+      const shown = await text();
+      // asked, so not "not sent"; and nothing is known to be lost
+      assert.doesNotMatch(shown, /问题未发送|发送失败|已停止回答/);
+      // the request is cancelled at the server
+      await cancelled('chat');
+      // and the next one goes as usual
+      await ask('问题二');
+      await seen('答：问题二。完');
+      assert.equal(asks('chat').length, 2);
+    });
+
+    test('a failed question that is not sent again is not asked to be', async () => {
+      s.chat = [500];
+      await visit(view);
+      await ask('问题一');
+      await seen('发送失败，请重试');
+      // asked something else instead
+      await ask('问题二');
+      await seen('答：问题二。完');
+      await idle();
+      const shown = await text();
+      assert.match(shown, /问题一\s+发送失败/);
+      assert.doesNotMatch(shown, /请重试/);
+      assert.equal(await page.run(`!!${page.find('重试')}`), false);
+    });
+
+    test('an answer that ends a little after "done": nothing thrown', async () => {
+      await visit(view);
+      for (let i = 0; i < 3; i++) {
+        s.chat = ['lateEnd'];
+        await ask(`问题${i}`);
+        await seen(`答：问题${i}。完`);
+        await idle();
+      }
+      await wait(300);
+      assert.deepEqual(
+        page.logged.filter(it => it.startsWith('uncaught')),
+        [],
+      );
+    });
   });
 }
 
@@ -441,6 +586,27 @@ describe('智能问答 of the site', { skip }, () => {
       asks('chat').map(it => it.body.image_paths),
       [[`/static-file/k${s.asked.indexOf(asks('upload')[0]) + 1}.png`]],
     );
+  });
+
+  // Chrome has six connections to a site (HTTP/1.1): captchas that hang
+  // must not keep them
+  test('captchas that hung do not keep the connections', async () => {
+    s.challenge = Array(6).fill('hold');
+    await visit('modal', { fastLimit: FAST });
+    await ask('问题一');
+    await seen('发送失败，请重试');
+    for (let i = 0; i < 2; i++) {
+      await retry();
+      await page.until(
+        `document.body.innerText.includes('发送失败，请重试') && !${STOP}`,
+        'failed again',
+      );
+    }
+    await cancelled('challenge', 6);
+    // the seventh gets through
+    await retry();
+    await seen('答：问题一。完');
+    assert.equal(asks('challenge').length, 7);
   });
 
   test('a picture that cannot be uploaded', async () => {

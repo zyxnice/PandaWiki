@@ -1,13 +1,16 @@
 import LoadingIcon from '@/assets/images/loading.png';
 import { alpha, Box, Stack } from '@mui/material';
 import Image from 'next/image';
-import type { MouseEvent } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
 import { AnswerStatus } from './constant';
 
 interface ChatLoadingProps {
   thinking: keyof typeof AnswerStatus;
-  /** 停止；event.detail 是连击的第几下 */
-  onClick?: (event: MouseEvent<HTMLDivElement>) => void;
+  /**
+   * 停止：鼠标、触摸点击，或聚焦后按回车、空格。detail 是连击的第几下，
+   * 键盘为 0
+   */
+  onClick?: (detail: number) => void;
 }
 
 const ChatLoading = ({ thinking, onClick }: ChatLoadingProps) => {
@@ -20,7 +23,18 @@ const ChatLoading = ({ thinking, onClick }: ChatLoadingProps) => {
         color: 'text.tertiary',
         fontSize: 12,
       }}
-      onClick={event => onClick?.(event)}
+      {...(onClick && {
+        role: 'button',
+        tabIndex: 0,
+        'aria-label': '停止回答',
+        onClick: (event: MouseEvent) => onClick(event.detail),
+        onKeyDown: (event: KeyboardEvent) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          // 空格不要滚动页面，回车不要再触发别的
+          event.preventDefault();
+          if (!event.repeat) onClick(0);
+        },
+      })}
     >
       <Stack
         direction={onClick ? 'row-reverse' : 'row'}

@@ -155,9 +155,18 @@ const proxyShare = async (request: NextRequest, pathname?: string) => {
     headers: fetchHeaders,
     body: hasBody ? request.body : undefined,
     redirect: 'manual',
+    // 访客停止或断开时一并取消：后端的请求随之取消，提问不再记下、不再调用模型
+    signal: request.signal,
     ...(hasBody && { duplex: 'half' as const }),
   };
-  const proxyRes = await fetch(targetUrl.toString(), fetchOptions);
+  let proxyRes: Response;
+  try {
+    proxyRes = await fetch(targetUrl.toString(), fetchOptions);
+  } catch (error) {
+    // 后端还没回话访客就走了：没有人收这个响应，不算出错
+    if (request.signal.aborted) return new NextResponse(null, { status: 499 });
+    throw error;
+  }
   const nextRes = new NextResponse(proxyRes.body, {
     status: proxyRes.status,
     headers: proxyRes.headers,

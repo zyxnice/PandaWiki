@@ -5,13 +5,19 @@ import { SSEHttpError } from '@/utils/fetch';
 /**
  * received：收到了 message_id。服务器在发 message_id 之后才记下提问（见后端
  * usecase/chat.go；在此之前的出错，如验证、校验、限流，都不会记下），收到前
- * 出错都当作没收到，可以重试；连接断开时服务器那边的请求也随之取消，不会接着
- * 回答。收到后出错不再重发，否则同一个问题会被问两次。
+ * 出错都当作没收到，可以重试。停止或断开时浏览器取消请求，后端的请求随之取消，
+ * 不会接着记下提问、调用模型：直接到后端的如此，经前台转发的（挂件，知识库地址
+ * 带路径时的弹窗）由 proxy.ts 把取消转给后端。收到后出错不再重发，否则同一个
+ * 问题会被问两次。
  * conversationId、nonce 也等收到后才记下：服务器没记下提问时，新会话的 id
  * 不能用于下一次。
  */
 export type Attempt = {
   itemId: string;
+  /** 开始的时刻（Date.now()），见 ignoresStop */
+  startedAt: number;
+  /** 提问请求已经发出（验证、上传都过了） */
+  sent: boolean;
   /** 停止时中止验证、上传和回答流 */
   controller: AbortController;
   received: boolean;
@@ -24,6 +30,8 @@ export type Attempt = {
 
 export const newAttempt = (itemId: string): Attempt => ({
   itemId,
+  startedAt: Date.now(),
+  sent: false,
   controller: new AbortController(),
   received: false,
   answer: '',
@@ -31,6 +39,16 @@ export const newAttempt = (itemId: string): Attempt => ({
   conversationId: '',
   nonce: '',
 });
+
+/**
+ * 刚开始的一次不因点击停止：发送或重试时连点，第二下落在原处出现的停止上。
+ * 不能只看 event.detail：iPhone Safari 上连点的每一下 detail 都是 1。
+ */
+export const STOP_GRACE = 400;
+
+/** 这次点停止是否不算：开始后 STOP_GRACE 毫秒内，或连击的第二下起（detail > 1） */
+export const ignoresStop = (attempt: Attempt | null, detail = 0) =>
+  !!attempt && (detail > 1 || Date.now() - attempt.startedAt < STOP_GRACE);
 
 /**
  * 提问没有发到服务器（或服务器还没记下它）的原因，显示在“发送失败”后面。

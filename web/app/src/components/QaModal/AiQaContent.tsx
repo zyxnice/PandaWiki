@@ -71,8 +71,8 @@ import {
   StyledThinkingAccordionSummary,
   StyledUserBubble,
 } from './StyledComponents';
-import { Attempt, newAttempt, unsentReason } from './attempt';
-import UnsentAnswer from './UnsentAnswer';
+import { Attempt, ignoresStop, newAttempt, unsentReason } from './attempt';
+import UnsentAnswer, { UnsentKind } from './UnsentAnswer';
 import { handleThinkingContent } from './utils';
 
 import { getImagePath } from '@/utils/getImagePath';
@@ -98,10 +98,9 @@ export interface ConversationItem {
   thinking_content: string;
   id: string;
   /**
-   * 没有发到服务器的提问；空为已发出（含历史记录）。failed：发送失败，可以
-   * 重试；stopped：发出前点了停止
+   * 服务器没有记下的提问；空为已记下（含历史记录）。取值见 UnsentKind
    */
-  unsent?: 'failed' | 'stopped';
+  unsent?: UnsentKind;
   /** unsent 为 failed 时的原因，可为空 */
   unsent_reason?: string;
   /** 重试时再发的图片，没有图片为空 */
@@ -496,6 +495,7 @@ const AiQaContent: React.FC<{
     if (nonce) reqData.nonce = nonce;
 
     if (sseClientRef.current) {
+      attempt.sent = true;
       sseClientRef.current.subscribe(
         JSON.stringify(reqData),
         ({ type, content, chunk_result }) => {
@@ -640,7 +640,8 @@ const AiQaContent: React.FC<{
     setConversation(prev =>
       prev.map(item => {
         if (item.id !== attempt.itemId) return item;
-        if (!attempt.received) return { ...item, unsent: 'stopped' };
+        if (!attempt.received)
+          return { ...item, unsent: attempt.sent ? 'stoppedSent' : 'stopped' };
         return {
           ...item,
           a: item.a + '\n\n<error>已停止回答</error>',
@@ -1265,9 +1266,9 @@ const AiQaContent: React.FC<{
               {loading ? (
                 <ChatLoading
                   thinking={thinking}
-                  onClick={event => {
-                    // 连点发送时第二下落在这里，不算停止
-                    if (event.detail > 1) return;
+                  onClick={detail => {
+                    // 连点发送、重试时第二下落在这里，不算停止
+                    if (ignoresStop(attemptRef.current, detail)) return;
                     handleSearchAbort();
                   }}
                 />

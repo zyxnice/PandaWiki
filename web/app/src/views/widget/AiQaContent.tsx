@@ -45,10 +45,13 @@ import { useEffect, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import {
   Attempt,
+  ignoresStop,
   newAttempt,
   unsentReason,
 } from '../../components/QaModal/attempt';
-import UnsentAnswer from '../../components/QaModal/UnsentAnswer';
+import UnsentAnswer, {
+  UnsentKind,
+} from '../../components/QaModal/UnsentAnswer';
 import ChatLoading from '../../views/chat/ChatLoading';
 import {
   StyledActionButtonStack,
@@ -90,8 +93,8 @@ export interface ConversationItem {
   chunk_result: ChunkResultItem[];
   thinking_content: string;
   id: string;
-  /** 没有发到服务器的提问，同问答弹窗（components/QaModal/AiQaContent） */
-  unsent?: 'failed' | 'stopped';
+  /** 服务器没有记下的提问，同问答弹窗（components/QaModal/AiQaContent） */
+  unsent?: UnsentKind;
   /** unsent 为 failed 时的原因，可为空 */
   unsent_reason?: string;
 }
@@ -460,6 +463,7 @@ const AiQaContent: React.FC<{
     if (nonce) reqData.nonce = nonce;
 
     if (sseClientRef.current) {
+      attempt.sent = true;
       sseClientRef.current.subscribe(
         JSON.stringify(reqData),
         ({ type, content, chunk_result }) => {
@@ -590,7 +594,8 @@ const AiQaContent: React.FC<{
     setConversation(prev =>
       prev.map(item => {
         if (item.id !== attempt.itemId) return item;
-        if (!attempt.received) return { ...item, unsent: 'stopped' };
+        if (!attempt.received)
+          return { ...item, unsent: attempt.sent ? 'stoppedSent' : 'stopped' };
         return {
           ...item,
           a: item.a + '\n\n<error>已停止回答</error>',
@@ -1160,9 +1165,9 @@ const AiQaContent: React.FC<{
               {loading ? (
                 <ChatLoading
                   thinking={thinking}
-                  onClick={event => {
-                    // 连点发送时第二下落在这里，不算停止
-                    if (event.detail > 1) return;
+                  onClick={detail => {
+                    // 连点发送、重试时第二下落在这里，不算停止
+                    if (ignoresStop(attemptRef.current, detail)) return;
                     handleSearchAbort();
                   }}
                 />

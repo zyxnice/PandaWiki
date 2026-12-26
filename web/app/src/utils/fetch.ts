@@ -164,7 +164,8 @@ class SSEClient<T> {
     this.controller.abort();
     clearTimeout(this.timeoutId);
     if (this.reader) {
-      this.reader.cancel();
+      // 刚 abort 过，cancel 会以 AbortError 拒绝（如收到 done 后断开），不用管
+      this.reader.cancel().catch(() => {});
     }
     this.options.onCancel?.(new Error('Request canceled'));
   }

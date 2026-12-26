@@ -24,6 +24,11 @@ type Conversation struct {
 	CreatedAt time.Time        `json:"created_at"`
 }
 
+// BlockedQuestionAnswer is the answer saved for a question with a block word
+// of its knowledge base. It identifies such a question in the conversation
+// whatever the words are now: neither is given to the model again.
+const BlockedQuestionAnswer = "**您的问题包含敏感词, AI 无法回答您的问题。**"
+
 type ConversationMessage struct {
 	ID             string `json:"id" gorm:"primaryKey"`
 	ConversationID string `json:"conversation_id" gorm:"index"`

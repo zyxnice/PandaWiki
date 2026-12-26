@@ -154,15 +154,16 @@ func TestIntegrationChatBlockedQuestionNotInHistory(t *testing.T) {
 	}
 
 	// the current list decides, also for a question answered before the
-	// word was added: neither it nor its answer is sent
+	// word was added: neither it nor its answer is sent; a question refused
+	// stays out with its refusal once its word is off the list
 	env.must(env.words.SaveBlockWords(env.ctx, kb, []string{"甲方案是"}))
-	sent("继续", []string{"请回答我上一个问题", "禁用词怎么做"}, []string{"甲方案是什么"})
+	sent("继续", []string{"请回答我上一个问题"}, []string{"甲方案是什么", "禁用词", "敏感词"})
 	var question domain.ConversationMessage
 	env.must(env.db.Where("conversation_id = ? AND content = ?", id, "甲方案是什么").First(&question).Error)
 	env.must(env.db.Model(&domain.ConversationMessage{}).Where("parent_id = ?", question.ID).Update("content", "只在这个回答里").Error)
 	sent("还有呢", []string{"继续"}, []string{"甲方案是什么", "只在这个回答里"})
 	env.must(env.words.SaveBlockWords(env.ctx, kb, nil))
-	sent("最后一个", []string{"甲方案是什么", "只在这个回答里"}, nil)
+	sent("最后一个", []string{"甲方案是什么", "只在这个回答里"}, []string{"禁用词", "敏感词"})
 }
 
 func TestIntegrationChatPrompt(t *testing.T) {

@@ -43,17 +43,18 @@ type ChatUsecase struct {
 // another process is kept, as before they were recorded.
 type answeringQuestions struct {
 	mu  sync.Mutex
-	ids map[string]struct{}
+	ids map[string]context.Context // question id -> context of its request
 }
 
-// start records id until the returned function is called.
-func (a *answeringQuestions) start(id string) (done func()) {
+// start records id, being answered for the request of ctx, until the
+// returned function is called.
+func (a *answeringQuestions) start(ctx context.Context, id string) (done func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.ids == nil {
-		a.ids = map[string]struct{}{}
+		a.ids = map[string]context.Context{}
 	}
-	a.ids[id] = struct{}{}
+	a.ids[id] = ctx
 	return func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -61,12 +62,14 @@ func (a *answeringQuestions) start(id string) (done func()) {
 	}
 }
 
-// has reports whether the question id is being answered.
+// has reports whether the question id is being answered. Once its request
+// is cancelled (the asker stopped or left) it no longer is, even before its
+// stream got to the end: the next question may be asked right away.
 func (a *answeringQuestions) has(id string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	_, ok := a.ids[id]
-	return ok
+	ctx, ok := a.ids[id]
+	return ok && ctx.Err() == nil
 }
 
 func NewChatUsecase(llmUsecase *LLMUsecase, kbRepo *pg.KnowledgeBaseRepository, conversationUsecase *ConversationUsecase, modelUsecase *ModelUsecase, appRepo *pg.AppRepository,
@@ -194,7 +197,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		// recorded before the question is saved, so whoever reads it also
 		// knows it is being answered; until the stream ends however it ends
 		// (answered, refused, failed, cancelled or panicked)
-		defer u.answering.start(userMessageId)()
+		defer u.answering.start(ctx, userMessageId)()
 		// save user question to conversation message
 		if err := u.conversationUsecase.CreateChatConversationMessage(ctx, req.KBID, &domain.ConversationMessage{
 			ID:             userMessageId,
@@ -219,7 +222,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 		}
 		if wordFilter != nil { // check --> filter
 			if err := wordFilter.DFA.Check(req.Message); err != nil { // exist then return err
-				answer := "**您的问题包含敏感词, AI 无法回答您的问题。**"
+				answer := domain.BlockedQuestionAnswer
 				eventCh <- domain.SSEEvent{Type: "error", Content: answer, Blocked: true}
 				// save ai answer and set it err
 				if err := u.conversationUsecase.CreateAnswerMessage(context.Background(), &domain.ConversationMessage{
@@ -353,7 +356,7 @@ func (u *ChatUsecase) ChatRagOnly(ctx context.Context, req *domain.ChatRagOnlyRe
 		}
 		if wordFilter != nil { // check --> filter
 			if err := wordFilter.DFA.Check(req.Message); err != nil { // exist then return err
-				answer := "**您的问题包含敏感词, AI 无法回答您的问题。**"
+				answer := domain.BlockedQuestionAnswer
 				eventCh <- domain.SSEEvent{Type: "error", Content: answer}
 				return
 			}

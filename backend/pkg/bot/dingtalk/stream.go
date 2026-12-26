@@ -377,6 +377,7 @@ func (c *DingTalkClient) processMessage(ctx context.Context, data *chatbot.BotCa
 		}
 		return nil
 	}
+	defer bot.DrainAnswer(contentCh)
 
 	updateTicker := time.NewTicker(1500 * time.Millisecond)
 	defer updateTicker.Stop()

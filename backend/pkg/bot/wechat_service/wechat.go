@@ -168,6 +168,7 @@ func (cfg *WechatServiceConfig) ProcessMessage(msgRet *MsgRet, GetQA bot.GetQAFu
 	//2. get baseurl and image path
 	info, err := cfg.WeRepo.GetWechatStatic(cfg.Ctx, cfg.kbID, domain.AppTypeWeb)
 	if err != nil {
+		bot.DrainAnswer(wccontent) // nobody reads it
 		return err
 	}
 

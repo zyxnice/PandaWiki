@@ -115,36 +115,50 @@ func TestWithoutBlockedQuestions(t *testing.T) {
 	msg := func(id string, role schema.RoleType, content, parent string) *domain.ConversationMessage {
 		return &domain.ConversationMessage{ID: id, Role: role, Content: content, ParentID: parent}
 	}
+	refusal := domain.BlockedQuestionAnswer
 	for _, tc := range []struct {
 		name string
 		msgs []*domain.ConversationMessage
 		want string
+		// noWords: kept when there are no words (any more): only the
+		// refused questions go, by their refusal
+		noWords string
 	}{
 		{"question and its refusal", []*domain.ConversationMessage{
 			msg("q1", schema.User, "正常", ""), msg("a1", schema.Assistant, "回答", "q1"),
-			msg("q2", schema.User, "说说敏感词", ""), msg("a2", schema.Assistant, "拒答", "q2"),
+			msg("q2", schema.User, "说说敏感词", ""), msg("a2", schema.Assistant, refusal, "q2"),
 			msg("q3", schema.User, "上一个问题呢", ""),
-		}, "q1 a1 q3"},
+		}, "q1 a1 q3", "q1 a1 q3"},
 		{"answers in another order than their questions", []*domain.ConversationMessage{
 			msg("q1", schema.User, "说说敏感词", ""), msg("q2", schema.User, "正常", ""),
-			msg("a1", schema.Assistant, "拒答", "q1"), msg("a2", schema.Assistant, "回答", "q2"),
+			msg("a1", schema.Assistant, refusal, "q1"), msg("a2", schema.Assistant, "回答", "q2"),
 			msg("q3", schema.User, "继续", ""),
-		}, "q2 a2 q3"},
+		}, "q2 a2 q3", "q2 a2 q3"},
+		// answered before the word was added
 		{"answers stored without their question", []*domain.ConversationMessage{
 			msg("q1", schema.User, "说说敏感词", ""), msg("a1", schema.Assistant, "回答", ""),
 			msg("q2", schema.User, "正常", ""), msg("a2", schema.Assistant, "回答", ""),
-		}, "q2 a2"},
+		}, "q2 a2", "q1 a1 q2 a2"},
+		{"refusal stored without its question", []*domain.ConversationMessage{
+			msg("q1", schema.User, "说说敏感词", ""), msg("a1", schema.Assistant, refusal, ""),
+			msg("q2", schema.User, "正常", ""), msg("a2", schema.Assistant, "回答", ""),
+		}, "q2 a2", "q2 a2"},
 		// saved at the same time, read back answer first (rows written
 		// before the order was fixed)
 		{"refusal before its question", []*domain.ConversationMessage{
 			msg("q1", schema.User, "正常", ""), msg("a1", schema.Assistant, "回答", "q1"),
-			msg("a2", schema.Assistant, "拒答", "q2"), msg("q2", schema.User, "说说敏感词", ""),
+			msg("a2", schema.Assistant, refusal, "q2"), msg("q2", schema.User, "说说敏感词", ""),
 			msg("q3", schema.User, "上一个问题呢", ""),
-		}, "q1 a1 q3"},
+		}, "q1 a1 q3", "q1 a1 q3"},
+		// refused for a word that is no longer on the list
+		{"word taken off the list", []*domain.ConversationMessage{
+			msg("q1", schema.User, "说说旧词", ""), msg("a1", schema.Assistant, refusal, "q1"),
+			msg("q2", schema.User, "正常", ""), msg("a2", schema.Assistant, "回答", "q2"),
+		}, "q2 a2", "q2 a2"},
 		// the answers are masked, their questions were fine
 		{"word in an answer only", []*domain.ConversationMessage{
 			msg("a0", schema.Assistant, "敏感词", ""), msg("q1", schema.User, "正常", ""), msg("a1", schema.Assistant, "敏感词", "q1"),
-		}, "a0 q1 a1"},
+		}, "a0 q1 a1", "a0 q1 a1"},
 	} {
 		ids := func(msgs []*domain.ConversationMessage) string {
 			var out []string
@@ -156,8 +170,8 @@ func TestWithoutBlockedQuestions(t *testing.T) {
 		if got := ids(withoutBlockedQuestions(tc.msgs, filter)); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
 		}
-		if got := withoutBlockedQuestions(tc.msgs, nil); len(got) != len(tc.msgs) {
-			t.Errorf("%s: no words, but only %s kept", tc.name, ids(got))
+		if got := ids(withoutBlockedQuestions(tc.msgs, nil)); got != tc.noWords {
+			t.Errorf("%s: no words: %s, want %s", tc.name, got, tc.noWords)
 		}
 	}
 }
@@ -209,6 +223,13 @@ func TestQuestionWithHistory(t *testing.T) {
 		{"answer saved after this question", []*domain.ConversationMessage{
 			msg("q9", schema.User, ""), msg("q2", schema.User, ""), msg("a9", schema.Assistant, "q9"),
 		}, "q2", ""},
+		// answered (and no longer recorded) by the time this one was read
+		{"another question answered after this one was saved", []*domain.ConversationMessage{
+			msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1"), msg("q4", schema.User, ""), msg("q2", schema.User, ""), msg("a4", schema.Assistant, "q4"),
+		}, "q2", "q1 a1"},
+		{"older version answer saved after this question", []*domain.ConversationMessage{
+			msg("q4", schema.User, ""), msg("q2", schema.User, ""), msg("a2x", schema.Assistant, ""),
+		}, "q2", "q4"},
 		{"answers of an older version", []*domain.ConversationMessage{
 			msg("q9", schema.User, ""), msg("a1", schema.Assistant, ""), msg("q2", schema.User, ""), msg("q3", schema.User, ""),
 		}, "q3", "q9 a1 q2"},
@@ -225,11 +246,8 @@ func TestQuestionWithHistory(t *testing.T) {
 		if question.ID != tc.question {
 			t.Errorf("%s: question %s", tc.name, question.ID)
 		}
-		if got := ids(withoutQuestionsBeingAnswered(history, answering)); got != tc.want {
+		if got := ids(withoutQuestionsBeingAnswered(history, tc.msgs, answering)); got != tc.want {
 			t.Errorf("%s: history %q, want %q", tc.name, got, tc.want)
-		}
-		if got := ids(withoutQuestionsBeingAnswered(history, nil)); got != ids(history) {
-			t.Errorf("%s: nothing being answered, but the history is %q", tc.name, got)
 		}
 		// the question is put after its history: the messages stay as read
 		before := ids(tc.msgs)
@@ -247,8 +265,9 @@ func TestAnsweringQuestions(t *testing.T) {
 	if a.has("q1") {
 		t.Fatal("nothing recorded")
 	}
-	done1 := a.start("q1")
-	done2 := a.start("q2")
+	ctx := context.Background()
+	done1 := a.start(ctx, "q1")
+	done2 := a.start(ctx, "q2")
 	if !a.has("q1") || !a.has("q2") {
 		t.Fatal("not recorded")
 	}
@@ -259,10 +278,21 @@ func TestAnsweringQuestions(t *testing.T) {
 	done2()
 	func() {
 		defer func() { _ = recover() }()
-		defer a.start("q3")()
+		defer a.start(ctx, "q3")()
 		panic("boom")
 	}()
 	if a.has("q3") || len(a.ids) != 0 {
 		t.Fatalf("left recorded: %v", a.ids)
 	}
+	// stopped: no longer being answered, before its stream ends
+	stopped, stop := context.WithCancel(ctx)
+	done4 := a.start(stopped, "q4")
+	if !a.has("q4") {
+		t.Fatal("q4 not recorded")
+	}
+	stop()
+	if a.has("q4") {
+		t.Fatal("q4 still being answered after its request was cancelled")
+	}
+	done4()
 }

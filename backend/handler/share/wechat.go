@@ -163,9 +163,27 @@ func (h *ShareWechatHandler) GetWechatAnswer(c echo.Context) error {
 	state.Mutex.Unlock()
 
 	defer func() {
+		// a sender blocked on the channel holds the lock until somebody
+		// takes its piece (the page has it in the buffer anyway): take it
+		// meanwhile, or a page that stopped reading would block the sender,
+		// and with it the answer, for ever
+		locked := make(chan struct{})
+		go func() {
+			for {
+				select {
+				case <-locked:
+					return
+				case _, open := <-state.NotificationChan:
+					if !open {
+						return
+					}
+				}
+			}
+		}()
 		state.Mutex.Lock()
 		state.IsVisited = false
 		state.Mutex.Unlock()
+		close(locked)
 	}()
 
 	for answer := range state.NotificationChan { // listen if has new data

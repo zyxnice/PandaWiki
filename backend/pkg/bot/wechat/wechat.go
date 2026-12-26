@@ -149,6 +149,7 @@ func (cfg *WechatConfig) ProcessTextMessage(msg ReceivedMessage, GetQA bot.GetQA
 	if err != nil {
 		return err
 	}
+	defer bot.DrainAnswer(contentChan)
 
 	send := func(text string) error {
 		for text != "" {

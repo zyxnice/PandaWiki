@@ -200,7 +200,7 @@ func (u *ChatUsecase) Chat(ctx context.Context, req *domain.ChatRequest) (<-chan
 			}
 		}
 
-		messages, rankedNodes, sources, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, req.KBID, scope, req.Prompt, wordFilter)
+		messages, rankedNodes, sources, err := u.llmUsecase.BuildConversationMessageWithRAG(ctx, req.ConversationID, userMessageId, req.KBID, scope, req.Prompt, wordFilter)
 		if err != nil {
 			u.logger.Error("build messages failed", log.Error(err))
 			eventCh <- domain.SSEEvent{Type: "error", Content: err.Error()}

@@ -62,7 +62,7 @@ func (r *ConversationRepository) GetConversationList(ctx context.Context, reques
 		Select("conversations.*, apps.name as app_name, apps.type as app_type").
 		Offset(request.Offset()).
 		Limit(request.Limit()).
-		Order("conversations.created_at DESC").
+		Order("conversations.created_at DESC, conversations.id DESC").
 		Find(&conversations).Error; err != nil {
 		return nil, 0, err
 	}
@@ -100,7 +100,11 @@ func (r *ConversationRepository) GetConversationMessagesByID(ctx context.Context
 	if err := r.db.WithContext(ctx).
 		Model(&domain.ConversationMessage{}).
 		Where("conversation_id = ?", conversationID).
-		Order("created_at asc").
+		// saved at the same time (rows of before the times were stored as
+		// precisely as the column): a question comes before its answer
+		// ('user' > 'assistant'); then by id, so the order is always the
+		// same
+		Order("created_at ASC, role DESC, id ASC").
 		Find(&messages).Error; err != nil {
 		return nil, err
 	}
@@ -225,19 +229,15 @@ func (r *ConversationRepository) GetMessageFeedBackList(ctx context.Context, req
 	}
 	r.logger.Debug("GetMessageFeedBackList count", log.Int64("count", count))
 
-	// the user question answered by each assistant message
-	lastQuestionJoin := "LEFT JOIN LATERAL (SELECT content FROM conversation_messages WHERE conversation_id = cm.conversation_id AND role = 'user' AND created_at < cm.created_at ORDER BY created_at DESC LIMIT 1) u ON true"
-	questionCol := "u.content as question"
-	if r.db.IsMySQL() {
-		// no LATERAL before MySQL 8.0.14: correlated scalar subquery
-		lastQuestionJoin = ""
-		questionCol = "(SELECT q.content FROM conversation_messages q WHERE q.conversation_id = cm.conversation_id AND q.role = 'user' AND q.created_at < cm.created_at ORDER BY q.created_at DESC LIMIT 1) as question"
-	}
-	query = r.db.WithContext(ctx).Table("conversation_messages as cm")
-	if lastQuestionJoin != "" {
-		query = query.Joins(lastQuestionJoin)
-	}
-	query = query.
+	// the user question answered by each assistant message: the one it
+	// records; an answer of an older version records none, the question
+	// before it is taken (correlated scalar subqueries: no LATERAL before
+	// MySQL 8.0.14)
+	questionCol := "COALESCE(" +
+		"(SELECT q.content FROM conversation_messages q WHERE q.id = cm.parent_id AND q.conversation_id = cm.conversation_id AND q.role = 'user'), " +
+		"(SELECT q.content FROM conversation_messages q WHERE COALESCE(cm.parent_id, '') = '' AND q.conversation_id = cm.conversation_id AND q.role = 'user' AND q.created_at < cm.created_at ORDER BY q.created_at DESC LIMIT 1)" +
+		") as question"
+	query = r.db.WithContext(ctx).Table("conversation_messages as cm").
 		Joins("JOIN conversations ON conversations.id = cm.conversation_id").
 		Joins("JOIN apps ON cm.app_id = apps.id").
 		Where("conversations.kb_id = ?", req.KBID).
@@ -248,7 +248,7 @@ func (r *ConversationRepository) GetMessageFeedBackList(ctx context.Context, req
 
 	if err := query.
 		Select("cm.id", "cm.app_id", "apps.type as app_type", questionCol, "cm.content as answer", "conversations.info as conversation_info", "cm.app_id", "cm.conversation_id", "cm.remote_ip", "cm.info", "cm.created_at").
-		Offset(req.Offset()).Limit(req.Limit()).Order("created_at DESC").
+		Offset(req.Offset()).Limit(req.Limit()).Order("cm.created_at DESC, cm.id DESC").
 		Find(&messageAnswers).Error; err != nil {
 		return 0, nil, err
 	}

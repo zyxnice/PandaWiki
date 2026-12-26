@@ -134,6 +134,13 @@ func TestWithoutBlockedQuestions(t *testing.T) {
 			msg("q1", schema.User, "说说敏感词", ""), msg("a1", schema.Assistant, "回答", ""),
 			msg("q2", schema.User, "正常", ""), msg("a2", schema.Assistant, "回答", ""),
 		}, "q2 a2"},
+		// saved at the same time, read back answer first (rows written
+		// before the order was fixed)
+		{"refusal before its question", []*domain.ConversationMessage{
+			msg("q1", schema.User, "正常", ""), msg("a1", schema.Assistant, "回答", "q1"),
+			msg("a2", schema.Assistant, "拒答", "q2"), msg("q2", schema.User, "说说敏感词", ""),
+			msg("q3", schema.User, "上一个问题呢", ""),
+		}, "q1 a1 q3"},
 		// the answers are masked, their questions were fine
 		{"word in an answer only", []*domain.ConversationMessage{
 			msg("a0", schema.Assistant, "敏感词", ""), msg("q1", schema.User, "正常", ""), msg("a1", schema.Assistant, "敏感词", "q1"),
@@ -151,6 +158,65 @@ func TestWithoutBlockedQuestions(t *testing.T) {
 		}
 		if got := withoutBlockedQuestions(tc.msgs, nil); len(got) != len(tc.msgs) {
 			t.Errorf("%s: no words, but only %s kept", tc.name, ids(got))
+		}
+	}
+}
+
+// The question answered is the one asked, wherever it is among the messages
+// of its conversation; its history is what was saved before it, without the
+// questions that have no answer there.
+func TestQuestionWithHistory(t *testing.T) {
+	msg := func(id string, role schema.RoleType, parent string) *domain.ConversationMessage {
+		return &domain.ConversationMessage{ID: id, Role: role, Content: id, ParentID: parent}
+	}
+	ids := func(msgs []*domain.ConversationMessage) string {
+		var out []string
+		for _, m := range msgs {
+			out = append(out, m.ID)
+		}
+		return strings.Join(out, " ")
+	}
+	for _, tc := range []struct {
+		name     string
+		msgs     []*domain.ConversationMessage
+		question string
+		want     string // the history; "-": the question is not there
+	}{
+		{"last", []*domain.ConversationMessage{
+			msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1"), msg("q2", schema.User, ""),
+		}, "q2", "q1 a1"},
+		// asked at the same time in another tab, saved after this one
+		{"another question saved later", []*domain.ConversationMessage{
+			msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1"), msg("q2", schema.User, ""), msg("q3", schema.User, ""),
+		}, "q2", "q1 a1"},
+		{"another question answered first", []*domain.ConversationMessage{
+			msg("q1", schema.User, ""), msg("q2", schema.User, ""), msg("a2", schema.Assistant, "q2"),
+		}, "q1", ""},
+		// saved before this one, still being answered
+		{"another question without its answer yet", []*domain.ConversationMessage{
+			msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1"), msg("q2", schema.User, ""), msg("q3", schema.User, ""),
+		}, "q3", "q1 a1"},
+		{"answer saved after this question", []*domain.ConversationMessage{
+			msg("q1", schema.User, ""), msg("q2", schema.User, ""), msg("a1", schema.Assistant, "q1"),
+		}, "q2", ""},
+		{"answers of an older version", []*domain.ConversationMessage{
+			msg("q1", schema.User, ""), msg("a1", schema.Assistant, ""), msg("q2", schema.User, ""), msg("q3", schema.User, ""),
+		}, "q3", "q1 a1"},
+		{"not there", []*domain.ConversationMessage{msg("q1", schema.User, "")}, "q2", "-"},
+		{"an answer of that id", []*domain.ConversationMessage{msg("q1", schema.User, ""), msg("a1", schema.Assistant, "q1")}, "a1", "-"},
+	} {
+		question, history := questionWithHistory(tc.msgs, tc.question)
+		if question == nil {
+			if tc.want != "-" {
+				t.Errorf("%s: question not found", tc.name)
+			}
+			continue
+		}
+		if question.ID != tc.question {
+			t.Errorf("%s: question %s", tc.name, question.ID)
+		}
+		if got := ids(withoutUnansweredQuestions(history)); got != tc.want {
+			t.Errorf("%s: history %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

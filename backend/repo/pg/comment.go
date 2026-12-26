@@ -83,7 +83,7 @@ func (r *CommentRepository) GetCommentListByKbID(ctx context.Context, req *domai
 		Select("comments.*, nodes.name as node_name, nodes.type as app_type").
 		Offset(req.Offset()).
 		Limit(req.Limit()).
-		Order("comments.created_at DESC").
+		Order("comments.created_at DESC, comments.id DESC").
 		Find(&comments).Error; err != nil {
 		return nil, 0, err
 	}

@@ -86,7 +86,10 @@ func TestIntegrationAutoTimesKeepMicroseconds(t *testing.T) {
 		must(t, e.db.Create(m).Error)
 		var back domain.ConversationMessage
 		must(t, e.db.Where("id = ?", m.ID).First(&back).Error)
-		if !back.CreatedAt.Equal(m.CreatedAt) {
+		// on MySQL gorm fills them in to the microsecond, as stored; on
+		// PostgreSQL to the clock's precision (nanoseconds on Linux), and
+		// the driver sends whole microseconds (the rest is cut off)
+		if !back.CreatedAt.Equal(m.CreatedAt.Truncate(time.Microsecond)) {
 			t.Fatalf("saved %s, read back %s", m.CreatedAt.Format(time.RFC3339Nano), back.CreatedAt.Format(time.RFC3339Nano))
 		}
 		if back.CreatedAt.Nanosecond()%int(time.Millisecond) != 0 {

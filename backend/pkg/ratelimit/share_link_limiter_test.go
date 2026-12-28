@@ -32,6 +32,11 @@ func newTestShareLinkLimiter(t *testing.T) (*ShareLinkLimiter, *time.Time) {
 	l := NewShareLinkLimiter(c, testShareLinkLimits, log.NewLogger(cfg))
 	now := time.Date(2026, 12, 23, 10, 15, 20, 0, time.Local)
 	l.now = func() time.Time { return now }
+	// what is checked here is the counting, not the bound on each call: with
+	// the race detector, on a busy CI runner running many packages at once,
+	// the in-memory stand-in answers the last of 500 scripts sent together
+	// later than the 500ms of production (which then refuses the try)
+	l.timeout = 30 * time.Second
 	return l, &now
 }
 

@@ -94,7 +94,7 @@ func NewShareLinkUsecase(repo *pg.ShareLinkRepo, files *pg.FileAccessRepository,
 		keys:          domain.NewShareLinkKeys(cfg.Auth.JWT.Secret),
 		secretProblem: domain.ShareLinkSecretProblem(cfg.Auth.JWT.Secret),
 		logger:        logger.WithModule("usecase.share_link"),
-		now:           time.Now,
+		now:           func() time.Time { return shareLinkTime(time.Now()) },
 		verifySlots:   make(chan struct{}, shareLinkVerifySlots),
 		visits:        make(chan *domain.ShareLinkVisit, shareLinkVisitQueue),
 		flushes:       make(chan chan struct{}),
@@ -475,6 +475,12 @@ func (u *ShareLinkUsecase) Verify(ctx context.Context, req ShareLinkRequest, pas
 // passwordVersion names the password of a link for the wrong-password
 // counters: it changes with every new password (bcrypt hashes are salted),
 // without telling anything about it.
+// shareLinkTime: t as the databases keep it (microseconds). Times written to
+// share_links are also returned (updated_at of a new link) and sent back on
+// the next save to be compared with the stored one; with the nanoseconds of
+// time.Now on Linux they would never be equal.
+func shareLinkTime(t time.Time) time.Time { return t.Truncate(time.Microsecond) }
+
 func passwordVersion(hash string) string {
 	sum := sha256.Sum256([]byte("share-link-password-version\n" + hash))
 	return hex.EncodeToString(sum[:6])
@@ -1289,7 +1295,7 @@ func (u *ShareLinkUsecase) Update(ctx context.Context, req *domain.UpdateShareLi
 	if err != nil {
 		return err
 	}
-	if req.UpdatedAt != nil && !req.UpdatedAt.Equal(l.UpdatedAt) {
+	if req.UpdatedAt != nil && !domain.ShareLinkSameTime(*req.UpdatedAt, l.UpdatedAt) {
 		// the form was opened before someone else changed the link: saving
 		// it would undo that change (a new password, the option turned off)
 		return domain.ErrShareLinkChanged

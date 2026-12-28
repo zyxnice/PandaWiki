@@ -742,6 +742,12 @@ func NewShareLinkKeys(secret string) ShareLinkKeys {
 // (deploy/ack/secret.example.yaml), compared without case.
 var shareLinkSecretPlaceholders = []string{"CHANGE_ME"}
 
+// ShareLinkSameTime: a and b are the same updated_at as the databases keep
+// it (microseconds): a client may send back more digits than were stored.
+func ShareLinkSameTime(a, b time.Time) bool {
+	return a.Truncate(time.Microsecond).Equal(b.Truncate(time.Microsecond))
+}
+
 // ShareLinkSecretProblem says why JWT_SECRET cannot be used for share links
 // ("" when it can): missing, shorter than ShareLinkSecretMinLen characters,
 // or a placeholder of a template. Only share links refuse it; the rest of

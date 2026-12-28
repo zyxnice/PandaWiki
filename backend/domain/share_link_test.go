@@ -212,6 +212,18 @@ func TestShareLinkSecretProblem(t *testing.T) {
 	}
 }
 
+// The updated_at of a new link comes back with the nanoseconds of the
+// server's clock (Linux), stored with microseconds.
+func TestShareLinkSameTime(t *testing.T) {
+	stored := time.Date(2027, 1, 2, 3, 4, 5, 123456000, time.UTC)
+	if !ShareLinkSameTime(stored.Add(789), stored) || !ShareLinkSameTime(stored.In(time.FixedZone("CST", 8*3600)), stored) {
+		t.Error("the same time as stored")
+	}
+	if ShareLinkSameTime(stored.Add(time.Microsecond), stored) || ShareLinkSameTime(stored.Add(-1), stored) {
+		t.Error("another time")
+	}
+}
+
 func TestTruncateRunes(t *testing.T) {
 	for _, c := range []struct {
 		in   string

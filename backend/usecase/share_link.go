@@ -996,11 +996,17 @@ func (u *ShareLinkUsecase) Create(ctx context.Context, req *domain.CreateShareLi
 
 // Unchanged reports whether link id of kbID is still as it was created:
 // there, and never changed, disabled or enabled since (each of them moves
-// updated_at). Only then is an earlier answer to the creation, with the
-// password of that time, given again (middleware.Unchanged).
-func (u *ShareLinkUsecase) Unchanged(ctx context.Context, kbID, id string) (bool, error) {
-	l, err := u.repo.Get(ctx, kbID, id)
-	if err != nil || l == nil {
+// updated_at), and the caller may still copy it (rights as they are now: a
+// creator who lost full control may not copy a link with content open only
+// to some members). Only then is an earlier answer to the creation, with
+// the token and password of that time, given again (middleware.Unchanged);
+// otherwise the creation is carried out again, with its own checks.
+func (u *ShareLinkUsecase) Unchanged(ctx context.Context, kbID, id, userID string) (bool, error) {
+	l, err := u.changed(ctx, kbID, id, userID)
+	switch {
+	case errors.Is(err, domain.ErrShareLinkNotFound), errors.Is(err, domain.ErrShareLinkNotOwner), errors.Is(err, domain.ErrShareLinkPartialOwner):
+		return false, nil
+	case err != nil:
 		return false, err
 	}
 	return l.DisabledAt == nil && l.UpdatedAt.Equal(l.CreatedAt), nil

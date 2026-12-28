@@ -1441,6 +1441,47 @@ func TestIntegrationShareLinkPartial(t *testing.T) {
 			t.Error("turned on again by a form opened before")
 		}
 	})
+
+	// the creation sent again with the same Idempotency-Key after the one
+	// who sent it lost full control: not the earlier answer with the token
+	// and password of a link they may no longer copy
+	t.Run("created again after losing full control", func(t *testing.T) {
+		role := "it-full-lost"
+		u := &domain.User{ID: uuid.NewString(), Account: "it-full-lost-" + env.tag, Role: consts.UserRoleUser, CreatedAt: time.Now(), LastAccess: time.Now()}
+		env.must(env.db.Create(u).Error)
+		member := &domain.KBUsers{KBId: k1.ID, UserId: u.ID, Perm: consts.UserKBPermissionFullControl, CreatedAt: time.Now()}
+		env.must(env.db.Create(member).Error)
+		env.users[role] = u.ID
+		key := uuid.NewString()
+		body, err := json.Marshal(link(k1, env.node["PF"], func(m map[string]any) { both(m); m["password"] = "it-partial-9" }))
+		env.must(err)
+		send := func() (*httptest.ResponseRecorder, pwResp) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/share_link", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+env.bearer(role))
+			req.Header.Set("Idempotency-Key", key)
+			req.Header.Set("Idempotency-Retry", "1")
+			rec := httptest.NewRecorder()
+			env.e.ServeHTTP(rec, req)
+			var r pwResp
+			env.must(json.Unmarshal(rec.Body.Bytes(), &r))
+			return rec, r
+		}
+		if _, r := send(); !r.Success {
+			t.Fatalf("create: %+v", r)
+		}
+		if rec, r := send(); !r.Success || rec.Header().Get("Idempotency-Replayed") == "" {
+			t.Fatalf("sent again with full control: %s", rec.Body)
+		}
+		env.must(env.db.Model(member).Update("perm", consts.UserKBPermissionDocManage).Error)
+		rec, r := send()
+		if r.Success || strings.Contains(rec.Body.String(), "it-partial-9") || rec.Header().Get("Idempotency-Replayed") != "" {
+			t.Fatalf("sent again without full control: the earlier answer: %s", rec.Body)
+		}
+		if !strings.HasPrefix(r.Message, domain.ErrShareLinkPartialRight.Error()) {
+			t.Errorf("refused with %q", r.Message)
+		}
+	})
 }
 
 // TestIntegrationShareLinkVisitWriteFails: when the visits cannot be

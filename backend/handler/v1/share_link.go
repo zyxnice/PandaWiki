@@ -173,15 +173,16 @@ func (h *ShareLinkHandler) Create(c echo.Context) error {
 	return h.NewResponseWithData(c, resp)
 }
 
-// createdUnchanged: the link is still as it was created, so the earlier
-// answer with its password is still true (see middleware.Unchanged); the
-// check in front of the route has been passed again.
+// createdUnchanged: the link is still as it was created and the caller may
+// still copy it, so the earlier answer with its password is still true (see
+// middleware.Unchanged); the check in front of the route has been passed
+// again.
 func (h *ShareLinkHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
 	var req domain.CreateShareLinkReq
 	if err := c.Bind(&req); err != nil {
 		return false, err
 	}
-	return h.usecase.Unchanged(c.Request().Context(), req.KBID, id)
+	return h.usecase.Unchanged(c.Request().Context(), req.KBID, id, callerID(c))
 }
 
 func (h *ShareLinkHandler) list(c echo.Context, req *domain.ShareLinkListReq) error {

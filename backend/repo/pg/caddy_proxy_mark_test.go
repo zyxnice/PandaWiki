@@ -258,3 +258,30 @@ func TestRefusedCaddyConfigLogHidesMark(t *testing.T) {
 		t.Errorf("log: %s", out)
 	}
 }
+
+// Caddy's log leaves out the headers that open something: the proxy mark
+// and the share link token (a stock Caddy shows it in
+// TestIntegrationClientIPChainLogHidesShareSecrets).
+func TestCaddyLoggingHidesSecrets(t *testing.T) {
+	b, err := json.Marshal(caddyLogging())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l struct {
+		Logs map[string]struct {
+			Encoder struct {
+				Format string                       `json:"format"`
+				Fields map[string]map[string]string `json:"fields"`
+			} `json:"encoder"`
+		} `json:"logs"`
+	}
+	if err := json.Unmarshal(b, &l); err != nil {
+		t.Fatal(err)
+	}
+	enc := l.Logs["default"].Encoder
+	for _, h := range []string{consts.HeaderProxyMark, domain.HeaderShareToken} {
+		if enc.Format != "filter" || enc.Fields["request>headers>"+h]["filter"] != "delete" {
+			t.Errorf("%s is logged: %s", h, b)
+		}
+	}
+}

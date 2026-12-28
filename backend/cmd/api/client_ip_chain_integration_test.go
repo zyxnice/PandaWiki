@@ -615,33 +615,8 @@ func TestIntegrationClientIPChainMarkedPaths(t *testing.T) {
 // it received, and says for which site and path it was in X-Echo.
 func echoConfig(t *testing.T, mark string, sites map[string]string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "cdy") // unix socket paths are short on macOS
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	const echo = "127.0.0.1:9000"
-	cfg := &config.Config{CaddyAPI: filepath.Join(dir, "s"), Upstreams: config.UpstreamsConfig{API: echo, App: echo, StaticFile: echo}}
-	cfg.HTTP.ProxyMark = mark
-	ln, err := net.Listen("unix", cfg.CaddyAPI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pushed := make(chan []byte, 1)
-	srv := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		pushed <- b
-	})}
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
-	var kbs []*domain.KnowledgeBaseListItem
-	for host, baseURL := range sites {
-		kbs = append(kbs, &domain.KnowledgeBaseListItem{ID: host, AccessSettings: domain.AccessSettings{Hosts: []string{host}, Ports: []int{80}, BaseURL: baseURL}})
-	}
-	r := repo.NewKnowledgeBaseRepository(nil, cfg, &log.Logger{Logger: slog.Default()}, nil)
-	if err := r.SyncKBAccessSettingsToCaddy(context.Background(), kbs); err != nil {
-		t.Fatal(err)
-	}
+	dir, pushed := pushedConfig(t, mark, echo, sites)
 	var caddy struct {
 		Apps struct {
 			HTTP struct {
@@ -649,7 +624,7 @@ func echoConfig(t *testing.T, mark string, sites map[string]string) string {
 			} `json:"http"`
 		} `json:"apps"`
 	}
-	if err := json.Unmarshal(<-pushed, &caddy); err != nil {
+	if err := json.Unmarshal(pushed, &caddy); err != nil {
 		t.Fatal(err)
 	}
 	caddy.Apps.HTTP.Servers["echo"] = map[string]any{"listen": []string{echo}, "routes": []any{map[string]any{"handle": []any{
@@ -665,6 +640,40 @@ func echoConfig(t *testing.T, mark string, sites map[string]string) string {
 		t.Fatal(err)
 	}
 	return file
+}
+
+// pushedConfig is the configuration that the api would push for sites
+// (host: base_url) with every upstream at upstream, and a directory for
+// files of the test.
+func pushedConfig(t *testing.T, mark, upstream string, sites map[string]string) (dir string, pushed []byte) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "cdy") // unix socket paths are short on macOS
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	cfg := &config.Config{CaddyAPI: filepath.Join(dir, "s"), Upstreams: config.UpstreamsConfig{API: upstream, App: upstream, StaticFile: upstream}}
+	cfg.HTTP.ProxyMark = mark
+	ln, err := net.Listen("unix", cfg.CaddyAPI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan []byte, 1)
+	srv := &http.Server{Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got <- b
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	var kbs []*domain.KnowledgeBaseListItem
+	for host, baseURL := range sites {
+		kbs = append(kbs, &domain.KnowledgeBaseListItem{ID: host, AccessSettings: domain.AccessSettings{Hosts: []string{host}, Ports: []int{80}, BaseURL: baseURL}})
+	}
+	r := repo.NewKnowledgeBaseRepository(nil, cfg, &log.Logger{Logger: slog.Default()}, nil)
+	if err := r.SyncKBAccessSettingsToCaddy(context.Background(), kbs); err != nil {
+		t.Fatal(err)
+	}
+	return dir, <-got
 }
 
 // monitoringNames are the plain ones of monitoringSpellings, without anything

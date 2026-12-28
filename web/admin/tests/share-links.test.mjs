@@ -193,6 +193,12 @@ const choose = async (label, option) => {
   await page.clickOn(
     `document.querySelector('[role=combobox][aria-label=${label}]')`,
   );
+  // the menu grows in: where an option is, measured before it stands still,
+  // can miss it on a slow machine (CI), and the menu then stays open
+  await page.until(
+    `(p => p && getComputedStyle(p).opacity === '1' && getComputedStyle(p).transform === 'none')(document.querySelector('.MuiPopover-paper'))`,
+    'the menu open',
+  );
   await page.clickOn(
     `[...document.querySelectorAll('[role=option]')].find(it => it.textContent === ${JSON.stringify(option)})`,
   );

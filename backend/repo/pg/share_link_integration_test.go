@@ -248,7 +248,7 @@ func TestIntegrationShareLinkRepo(t *testing.T) {
 	for _, n := range live {
 		byID[n.ID] = n
 	}
-	if len(live) != 2 || byID[below].ParentID != above || byID[above].Type != domain.NodeTypeFolder || byID[above].Permissions.Visitable != consts.NodeAccessPermClosed {
+	if len(live) != 2 || byID[below].ParentID != above || byID[below].LiveParentID != above || byID[above].Type != domain.NodeTypeFolder || byID[above].Permissions.Visitable != consts.NodeAccessPermClosed {
 		t.Fatalf("live nodes: %+v %+v", byID[above], byID[below])
 	}
 	if live, err := r.GetLiveNodes(ctx, kbB, []string{above, below}); err != nil || len(live) != 0 {

@@ -107,13 +107,15 @@ func NewShareLinkUsecase(repo *pg.ShareLinkRepo, files *pg.FileAccessRepository,
 // ---- the shared tree ----
 
 // shareTree is the latest release of a knowledge base with the live
-// permissions, as far as share links need it.
+// parents and permissions, as far as share links need it.
 type shareTree struct {
 	releaseID string
 	nodes     map[string]*pg.ShareTreeNode
-	children  map[string][]*pg.ShareTreeNode
-	// above: folders above released nodes that are not in the release
-	// (never published), as they are now: their permissions apply too
+	// children: in the release
+	children map[string][]*pg.ShareTreeNode
+	// above: folders above released nodes, in the release or now, that are
+	// not in the release (never published), as they are now: their
+	// permissions apply too
 	above map[string]*pg.ShareTreeNode
 }
 
@@ -139,14 +141,16 @@ func (u *ShareLinkUsecase) loadTree(ctx context.Context, kbID string) (*shareTre
 			return list[i].ID < list[j].ID
 		})
 	}
-	// the folders above that the release does not have, up to the top
-	// (usually none: one query per level that has some)
+	// the folders above, in the release or now, that the release does not
+	// have, up to the top (usually none: one query per level that has some)
 	t.above = map[string]*pg.ShareTreeNode{}
 	missing := func(list []*pg.ShareTreeNode) []string {
 		var ids []string
 		for _, n := range list {
-			if p := n.ParentID; p != "" && t.nodes[p] == nil && t.above[p] == nil && !slices.Contains(ids, p) {
-				ids = append(ids, p)
+			for _, p := range []string{n.ParentID, n.LiveParentID} {
+				if p != "" && t.nodes[p] == nil && t.above[p] == nil && !slices.Contains(ids, p) {
+					ids = append(ids, p)
+				}
 			}
 		}
 		return ids
@@ -183,6 +187,14 @@ type shareScope struct {
 // partial, the IncludePartial of the link). Nothing when the root or a
 // folder above it is not shareable: what a restricted folder holds is not
 // handed out by linking to it directly either.
+//
+// "Below" is below in the release and also now (liveBelow): a node moved
+// out of the folder is gone from the link at once, one moved in is shown
+// once published there. Only the release would hand out, until the next
+// full publication, what was moved out (or below a closed folder), and also
+// a part of it published alone (its folder is still below in the release
+// the new document belongs to); only the tree now would hand out what was
+// moved in before it is published there.
 func (t *shareTree) scope(rootID string, partial bool) shareScope {
 	s := shareScope{in: map[string]bool{}}
 	root, ok := t.nodes[rootID]
@@ -205,7 +217,7 @@ func (t *shareTree) scope(rootID string, partial bool) shareScope {
 			if s.in[c.ID] {
 				continue // a loop in the data
 			}
-			if !domain.ShareLinkShareable(c.Permissions, partial) {
+			if !domain.ShareLinkShareable(c.Permissions, partial) || !t.liveBelow(c, rootID, partial) {
 				s.excluded += t.countDocs(c.ID, s.in)
 				continue
 			}
@@ -224,35 +236,69 @@ func (t *shareTree) scope(rootID string, partial bool) shareScope {
 // shareableUp: n and every folder above it are shareable (also those above
 // the shared root: a closed folder closes all below it). The folders above
 // are those of the release, and above them those never published, as they
-// are now. When that is not known for sure, nothing is shared: a folder
-// above is gone, or the parents go round in a loop (a folder moved below
-// one of its own, with only some of them published since), where what is
-// "below" may be what is really above.
+// are now, and also the folders above it now. When that is not known for
+// sure, nothing is shared: a folder above is gone, or the parents go round
+// in a loop (a folder moved below one of its own, with only some of them
+// published since), where what is "below" may be what is really above.
 func (t *shareTree) shareableUp(n *pg.ShareTreeNode, partial bool) bool {
 	ok := true
-	known := t.up(n, func(n *pg.ShareTreeNode) bool {
+	shareable := func(n *pg.ShareTreeNode) bool {
 		ok = domain.ShareLinkShareable(n.Permissions, partial)
 		return ok
-	})
-	return known && ok
+	}
+	if !t.up(n, shareable) || !ok {
+		return false
+	}
+	return t.liveUp(n, shareable) && ok
 }
 
-// up calls fn with n and each folder above it until fn returns false;
-// false when the folders above are not known for sure: one is gone, or the
-// parents go round in a loop.
+// liveBelow: n is below rootID now, and every folder between them is
+// shareable now (n itself too). False when its folders now are not known
+// for sure.
+func (t *shareTree) liveBelow(n *pg.ShareTreeNode, rootID string, partial bool) bool {
+	below := false
+	known := t.liveUp(n, func(a *pg.ShareTreeNode) bool {
+		if a.ID == rootID {
+			below = true
+			return false
+		}
+		return domain.ShareLinkShareable(a.Permissions, partial)
+	})
+	return known && below
+}
+
+// settled: the folders above n, in the release and now, are known for sure.
+func (t *shareTree) settled(n *pg.ShareTreeNode) bool {
+	all := func(*pg.ShareTreeNode) bool { return true }
+	return t.up(n, all) && t.liveUp(n, all)
+}
+
+// up calls fn with n and each folder above it in the release until fn
+// returns false; false when the folders above are not known for sure: one
+// is gone, or the parents go round in a loop.
 func (t *shareTree) up(n *pg.ShareTreeNode, fn func(*pg.ShareTreeNode) bool) bool {
+	return t.climb(n, func(n *pg.ShareTreeNode) string { return n.ParentID }, fn)
+}
+
+// liveUp is up with the folders above n now.
+func (t *shareTree) liveUp(n *pg.ShareTreeNode, fn func(*pg.ShareTreeNode) bool) bool {
+	return t.climb(n, func(n *pg.ShareTreeNode) string { return n.LiveParentID }, fn)
+}
+
+func (t *shareTree) climb(n *pg.ShareTreeNode, parent func(*pg.ShareTreeNode) string, fn func(*pg.ShareTreeNode) bool) bool {
 	seen := map[string]bool{}
 	for {
 		if seen[n.ID] {
 			return false
 		}
 		seen[n.ID] = true
-		if !fn(n) || n.ParentID == "" {
+		p := parent(n)
+		if !fn(n) || p == "" {
 			return true
 		}
-		next := t.nodes[n.ParentID]
+		next := t.nodes[p]
 		if next == nil {
-			next = t.above[n.ParentID]
+			next = t.above[p]
 		}
 		if next == nil {
 			return false
@@ -852,7 +898,7 @@ func (u *ShareLinkUsecase) Preview(ctx context.Context, kbID, nodeID, userID str
 	switch {
 	case tree.nodes[nodeID] == nil:
 		resp.Reason = domain.ErrShareLinkUnpublished.Error()
-	case !tree.up(tree.nodes[nodeID], func(*pg.ShareTreeNode) bool { return true }):
+	case !tree.settled(tree.nodes[nodeID]):
 		resp.Reason = domain.ErrShareLinkUnsettled.Error()
 	case wide.root == nil:
 		resp.Reason = domain.ErrShareLinkRestricted.Error()

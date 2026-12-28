@@ -679,11 +679,12 @@ func TestIntegrationShareLinkContent(t *testing.T) {
 		if r := env.read(v, k1, folder.Token, later); !r.Success || !strings.Contains(string(r.Data), "later-"+env.tag) {
 			t.Errorf("published later: %s", r.Data)
 		}
-		// moved out of the folder: shown until that is published
+		// moved out of the folder: gone at once, and once that is published
 		env.must(env.nodeUC.MoveNode(env.ctx, &domain.MoveNodeReq{ID: later, KbID: k1.ID, ParentID: ""}))
-		if !tree()[later] {
-			t.Error("moved, not published: gone already")
+		if tree()[later] {
+			t.Error("moved out, not published: still shown")
 		}
+		env.wantCode("moved out, not published", env.read(v, k1, folder.Token, later), domain.ErrCodeShareLinkOutOfScope.Code)
 		env.release(k1, later)
 		if tree()[later] {
 			t.Error("moved out and published: still shown")
@@ -1792,6 +1793,98 @@ func TestIntegrationShareLinkReview(t *testing.T) {
 			t.Errorf("after publishing U: %s %v", r.Message, o.Tree)
 		}
 		env.wantCode("S after publishing U", env.read(v, k1, l.Token, env.node["S"]), domain.ErrCodeShareLinkOutOfScope.Code, "S")
+	})
+
+	// what a link shows is below the shared folder both in the latest
+	// release and in the tree as it is now: moved out, it is gone at once;
+	// moved in, it is shown once published there
+	t.Run("moved out, then only a document of it published", func(t *testing.T) {
+		publish := func(labels ...string) {
+			t.Helper()
+			ids := make([]string, len(labels))
+			for i, l := range labels {
+				ids[i] = env.node[l]
+			}
+			_, err := env.kbs.PublishRelease(env.ctx, &domain.KBRelease{ID: uuid.NewString(), KBID: k1.ID, Tag: "v", Message: "m", PublisherId: env.users[consoleDoc]}, nil, ids)
+			env.must(err)
+		}
+		move := func(label, parent string) {
+			t.Helper()
+			env.must(env.db.Model(&domain.Node{}).Where("id = ?", env.node[label]).Update("parent_id", env.node[parent]).Error)
+		}
+		img := env.file(k1)
+		env.add("MG", "", true, open)
+		env.add("MU", "MG", true, open)
+		env.add("MX", "MU", false, open)
+		env.draft(k1, "MX", img)
+		env.add("MO", "MG", false, open) // its own permissions, open
+		env.add("MC", "MG", true, closed)
+		env.add("MI", "", false, open)
+		publish("MG", "MU", "MX", "MO", "MC", "MI")
+		l := env.create(consoleFull, link(k1, env.node["MG"], anonymous))
+		v := newVisitor("198.51.100.96")
+		shown := func(what string) map[string]bool {
+			t.Helper()
+			r, o := env.open(v, k1, l.Token)
+			if !r.Success {
+				t.Fatalf("%s: %s", what, r.Message)
+			}
+			return treeIDs(o.Tree)
+		}
+		picture := func() int { return env.send(v, k1, "", http.MethodGet, "/static-file/"+img, "").Code }
+		if got := shown("before"); !got[env.node["MU"]] || !got[env.node["MX"]] || !got[env.node["MO"]] || got[env.node["MI"]] {
+			t.Fatalf("before: %v", got)
+		}
+		env.wantDoc("MX before", env.read(v, k1, l.Token, env.node["MX"]), "MX")
+		if code := picture(); code != http.StatusOK {
+			t.Fatalf("picture before: %d", code)
+		}
+
+		// MU moved to the top, not published: gone at once with what it holds
+		move("MU", "")
+		if got := shown("MU moved out"); got[env.node["MU"]] || got[env.node["MX"]] || !got[env.node["MO"]] {
+			t.Errorf("MU moved out: %v", got)
+		}
+		env.wantCode("MX of MU moved out", env.read(v, k1, l.Token, env.node["MX"]), domain.ErrCodeShareLinkOutOfScope.Code, "MX")
+		time.Sleep(2100 * time.Millisecond) // what is known of the picture is kept 2 seconds
+		if code := picture(); code == http.StatusOK {
+			t.Error("the picture of MX after MU moved out")
+		}
+		// a new document of MU published alone: MU still below MG in the
+		// release, not in the tree
+		env.add("MN", "MU", false, open)
+		publish("MN")
+		if got := shown("MN published"); got[env.node["MU"]] || got[env.node["MN"]] || got[env.node["MX"]] {
+			t.Errorf("MN published: %v", got)
+		}
+		env.wantCode("MN", env.read(v, k1, l.Token, env.node["MN"]), domain.ErrCodeShareLinkOutOfScope.Code, "MN")
+
+		// a document with its own permissions moved below the closed MC:
+		// gone at once, not only once published
+		move("MO", "MC")
+		if got := shown("MO below MC"); got[env.node["MO"]] {
+			t.Errorf("MO below the closed MC: %v", got)
+		}
+		env.wantCode("MO", env.read(v, k1, l.Token, env.node["MO"]), domain.ErrCodeShareLinkOutOfScope.Code, "MO")
+
+		// moved in: shown once published there
+		move("MI", "MG")
+		if got := shown("MI moved in"); got[env.node["MI"]] {
+			t.Errorf("MI moved in, not published: %v", got)
+		}
+		publish("MI")
+		if got := shown("MI published"); !got[env.node["MI"]] {
+			t.Errorf("MI published below MG: %v", got)
+		}
+		// moved within the folder and renamed, not published: still shown
+		env.add("MW", "MG", true, open)
+		publish("MW")
+		move("MI", "MW")
+		env.must(env.db.Model(&domain.Node{}).Where("id = ?", env.node["MI"]).Update("name", "renamed").Error)
+		if got := shown("MI moved within"); !got[env.node["MI"]] {
+			t.Errorf("MI moved within MG: %v", got)
+		}
+		env.wantDoc("MI", env.read(v, k1, l.Token, env.node["MI"]), "MI")
 	})
 
 	t.Run("a folder above that was never published", func(t *testing.T) {

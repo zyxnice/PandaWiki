@@ -32,7 +32,7 @@ func treeNode(id, parent string, folder bool, p domain.NodePermissions) *pg.Shar
 	if folder {
 		typ = domain.NodeTypeFolder
 	}
-	return &pg.ShareTreeNode{ID: id, ParentID: parent, Name: "name-" + id, Type: typ, Permissions: p, NavID: "nav"}
+	return &pg.ShareTreeNode{ID: id, ParentID: parent, LiveParentID: parent, Name: "name-" + id, Type: typ, Permissions: p, NavID: "nav"}
 }
 
 func TestShareTreeScope(t *testing.T) {
@@ -376,5 +376,56 @@ func TestShareTreeScopeUnpublishedAbove(t *testing.T) {
 				t.Errorf("%s (include_partial %v): shared %v", id, partial, got)
 			}
 		}
+	}
+}
+
+// Moved since the release: shown only while below the shared folder both in
+// the release and now, with the folders between shareable now.
+func TestShareTreeScopeMoved(t *testing.T) {
+	o, c := consts.NodeAccessPermOpen, consts.NodeAccessPermClosed
+	perms := func(v consts.NodeAccessPerm) domain.NodePermissions {
+		return domain.NodePermissions{Visible: o, Visitable: v, Answerable: v}
+	}
+	moved := func(n *pg.ShareTreeNode, now string) *pg.ShareTreeNode {
+		n.LiveParentID = now
+		return n
+	}
+	tree := shareTreeOf(
+		treeNode("root", "", true, perms(o)),
+		treeNode("stay", "root", false, perms(o)),
+		moved(treeNode("out", "root", true, perms(o)), ""), // moved to the top
+		treeNode("out-doc", "out", false, perms(o)),
+		moved(treeNode("in", "", false, perms(o)), "root"), // moved in, not published there
+		treeNode("closed", "root", true, perms(c)),
+		moved(treeNode("hidden", "root", false, perms(o)), "closed"), // below a closed folder now
+		treeNode("sub", "root", true, perms(o)),
+		moved(treeNode("within", "root", false, perms(o)), "sub"),    // moved within the folder
+		moved(treeNode("new", "root", true, perms(o)), "new-folder"), // below a new folder
+		moved(treeNode("lost", "root", false, perms(o)), "gone"),     // below a folder gone since
+		moved(treeNode("loop-a", "root", true, perms(o)), "loop-b"),
+		moved(treeNode("loop-b", "root", true, perms(o)), "loop-a"),
+	)
+	tree.above = map[string]*pg.ShareTreeNode{
+		"new-folder": treeNode("new-folder", "root", true, perms(o)),
+	}
+	s := tree.scope("root", true)
+	for id, want := range map[string]bool{
+		"root": true, "stay": true, "sub": true, "within": true, "new": true,
+		"out": false, "out-doc": false, "in": false, "closed": false, "hidden": false, "lost": false, "loop-a": false, "loop-b": false,
+	} {
+		if s.in[id] != want {
+			t.Errorf("%s: shown %v", id, s.in[id])
+		}
+	}
+	// a folder now below a closed one: nothing of it is shared directly
+	// either, nor what is now in a loop
+	tree.nodes["out"].LiveParentID = "closed"
+	for _, id := range []string{"out", "loop-a"} {
+		if s := tree.scope(id, true); s.root != nil {
+			t.Errorf("%s: %+v", id, s)
+		}
+	}
+	if !tree.settled(tree.nodes["stay"]) || tree.settled(tree.nodes["loop-a"]) || tree.settled(tree.nodes["lost"]) {
+		t.Error("settled")
 	}
 }

@@ -331,17 +331,20 @@ func (r *ShareLinkRepo) ListAudits(ctx context.Context, kbID, linkID string, p d
 }
 
 // ShareTreeNode is a node of the latest release of a knowledge base as share
-// links need it: its parent and name in the release, the live order and
-// permissions. Nodes deleted since are not in it.
+// links need it: its parent and name in the release, the live parent, order
+// and permissions. Nodes deleted since are not in it.
 type ShareTreeNode struct {
-	ID          string
-	ParentID    string
-	Name        string
-	Type        domain.NodeType
-	Emoji       string
-	NavID       string
-	Position    float64
-	Permissions domain.NodePermissions
+	ID       string
+	ParentID string
+	// LiveParentID: the parent as it is now ("" at the top), which differs
+	// from ParentID when the node was moved since the release
+	LiveParentID string
+	Name         string
+	Type         domain.NodeType
+	Emoji        string
+	NavID        string
+	Position     float64
+	Permissions  domain.NodePermissions
 }
 
 // GetShareTree returns the id of the latest release of kbID ("" when nothing
@@ -363,15 +366,16 @@ func (r *ShareLinkRepo) GetShareTree(ctx context.Context, kbID string) (string, 
 		Where("kb_release_node_releases.kb_id = ?", kbID).
 		Where("kb_release_node_releases.release_id = ?", releases[0].ID).
 		Select("node_releases.node_id AS id, node_releases.parent_id, node_releases.name, node_releases.type, " +
-			r.db.JSONText("node_releases.meta", "emoji") + " AS emoji, kb_release_node_releases.nav_id, nodes.position, nodes.permissions").
+			r.db.JSONText("node_releases.meta", "emoji") + " AS emoji, kb_release_node_releases.nav_id, nodes.parent_id AS live_parent_id, nodes.position, nodes.permissions").
 		Find(&nodes).Error; err != nil {
 		return "", nil, fmt.Errorf("get released tree: %w", err)
 	}
 	return releases[0].ID, nodes, nil
 }
 
-// GetLiveNodes returns the nodes ids of kbID as they are now (id, parent
-// and permissions only): the folders above a released node that are not in
+// GetLiveNodes returns the nodes ids of kbID as they are now (id, parent,
+// type and permissions only; ParentID and LiveParentID both the parent now):
+// the folders above a released node, in the release or now, that are not in
 // the release. Missing ids are left out.
 func (r *ShareLinkRepo) GetLiveNodes(ctx context.Context, kbID string, ids []string) ([]*ShareTreeNode, error) {
 	nodes := []*ShareTreeNode{}
@@ -379,7 +383,7 @@ func (r *ShareLinkRepo) GetLiveNodes(ctx context.Context, kbID string, ids []str
 		return nodes, nil
 	}
 	if err := r.db.WithContext(ctx).Model(&domain.Node{}).Where("kb_id = ? AND id IN ?", kbID, ids).
-		Select("id, parent_id, type, permissions").Find(&nodes).Error; err != nil {
+		Select("id, parent_id, parent_id AS live_parent_id, type, permissions").Find(&nodes).Error; err != nil {
 		return nil, fmt.Errorf("get live nodes: %w", err)
 	}
 	return nodes, nil

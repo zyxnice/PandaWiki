@@ -31,8 +31,9 @@ const (
 	// remembered by the browser; never longer than the link lives.
 	ShareLinkSessionTTL = 24 * time.Hour
 	// ShareLinkExpiringSoon: an active link expiring within this time is
-	// shown as "即将到期".
-	ShareLinkExpiringSoon = 7 * 24 * time.Hour
+	// shown as "即将到期" (not 7 days: the default link of 7 days would be
+	// "expiring" from the start and the warning ignored).
+	ShareLinkExpiringSoon = 3 * 24 * time.Hour
 	// ShareLinkMaxPerKB: links of one knowledge base (disabled and expired
 	// ones included, deleted ones not).
 	ShareLinkMaxPerKB = 1000
@@ -50,13 +51,48 @@ const (
 	ShareLinkSessionCookies = 10
 )
 
+// ShareLinkReach is how far a published folder or document is open, as far
+// as share links care.
+type ShareLinkReach int
+
+const (
+	// ShareLinkReachOpen: open to everybody in the navigation and to open
+	// ("完全开放"); shown by every link
+	ShareLinkReachOpen ShareLinkReach = iota
+	// ShareLinkReachPartial: open only to some members ("部分开放"), nothing
+	// closed; shown only by links with IncludePartial
+	ShareLinkReachPartial
+	// ShareLinkReachClosed: hidden or closed to everybody ("完全禁止"); never
+	// shown to outsiders
+	ShareLinkReachClosed
+)
+
+// ShareLinkReachOf is the reach of live permissions p: closed when it is
+// closed in the navigation or to open, partial when it is partial in either.
+func ShareLinkReachOf(p NodePermissions) ShareLinkReach {
+	switch {
+	case p.Visible == consts.NodeAccessPermClosed || p.Visitable == consts.NodeAccessPermClosed:
+		return ShareLinkReachClosed
+	case p.Visible == consts.NodeAccessPermOpen && p.Visitable == consts.NodeAccessPermOpen:
+		return ShareLinkReachOpen
+	case p.Visible == consts.NodeAccessPermPartial || p.Visitable == consts.NodeAccessPermPartial:
+		return ShareLinkReachPartial
+	}
+	return ShareLinkReachClosed // a value this version does not know
+}
+
 // ShareLinkShareable reports whether a published folder or document with
-// live permissions p may be shown through a share link: it has to be open
-// to everybody in the navigation and to open. "Partial" (user groups) and
-// "closed" are never shown to outsiders; neither is everything below a
-// folder that is not shareable.
-func ShareLinkShareable(p NodePermissions) bool {
-	return p.Visible == consts.NodeAccessPermOpen && p.Visitable == consts.NodeAccessPermOpen
+// live permissions p may be shown through a link: open ones always, partial
+// ones only by a link with includePartial, closed ones never. Everything
+// below a folder that is not shown is not shown either.
+func ShareLinkShareable(p NodePermissions, includePartial bool) bool {
+	switch ShareLinkReachOf(p) {
+	case ShareLinkReachOpen:
+		return true
+	case ShareLinkReachPartial:
+		return includePartial
+	}
+	return false
 }
 
 // ShareLink is a link that opens one folder (and what is published below
@@ -86,6 +122,11 @@ type ShareLink struct {
 	PasswordCipher string `json:"-" gorm:"column:password_cipher"`
 	// ExpiresAt: refused from this moment on; nil = permanent
 	ExpiresAt *time.Time `json:"expires_at" gorm:"column:expires_at"`
+	// IncludePartial: full control (or a system administrator) chose to
+	// show content open only to some members ("部分开放") through this link;
+	// only its own scope. "完全禁止" is shown by no link. Only full control
+	// and system administrators change, enable or copy such a link.
+	IncludePartial bool `json:"include_partial" gorm:"column:include_partial"`
 	// DisabledAt / DisabledBy: when and by whom it was disabled; nil while
 	// enabled
 	DisabledAt *time.Time `json:"disabled_at" gorm:"column:disabled_at"`
@@ -247,14 +288,27 @@ type ShareLinkPreviewResp struct {
 	NodeID string   `json:"node_id"`
 	Name   string   `json:"name"`
 	Type   NodeType `json:"type"`
-	// Shareable: a link can be created; Reason says why not otherwise
+	// Shareable: the caller can create a link; Reason says why not otherwise
 	Shareable bool   `json:"shareable"`
 	Reason    string `json:"reason"`
-	// VisibleDocs: published documents the link shows now
+	// VisibleDocs: published documents a link without include_partial shows
+	// now (0 when PartialRequired)
 	VisibleDocs int `json:"visible_docs"`
-	// ExcludedDocs: published documents below the folder that are not shown
-	// because they (or a folder above them) are not open to everybody
+	// ExcludedDocs: published documents below the folder such a link does
+	// not show because they (or a folder above them) are not open to
+	// everybody
 	ExcludedDocs int `json:"excluded_docs"`
+	// PartialRequired: the node or a folder above it is open only to some
+	// members; a link needs include_partial and confirm_partial
+	PartialRequired bool `json:"partial_required"`
+	// PartialVisibleDocs / PartialExcludedDocs: the same for a link with
+	// include_partial ("完全禁止" stays excluded). PartialVisibleDocs -
+	// VisibleDocs is what the option adds below an open folder.
+	PartialVisibleDocs  int `json:"partial_visible_docs"`
+	PartialExcludedDocs int `json:"partial_excluded_docs"`
+	// CanIncludePartial: the caller may create a link with include_partial
+	// (full control or system administrator)
+	CanIncludePartial bool `json:"can_include_partial"`
 	// SuggestedPassword: a random password (8 characters without
 	// look-alikes) the creation form starts with; nothing is stored
 	SuggestedPassword string `json:"suggested_password"`
@@ -274,6 +328,13 @@ type CreateShareLinkReq struct {
 	Password string `json:"password"`
 	// ConfirmOpen: required for a permanent anonymous link
 	ConfirmOpen bool `json:"confirm_open"`
+	// IncludePartial: show content open only to some members too (full
+	// control or system administrator); required when the node or a folder
+	// above it is such content
+	IncludePartial bool `json:"include_partial"`
+	// ConfirmPartial: required with IncludePartial: whoever has the link
+	// sees that content
+	ConfirmPartial bool `json:"confirm_partial"`
 }
 
 // UpdateShareLinkReq changes the expiry and the access of a link. Exactly one
@@ -288,6 +349,10 @@ type UpdateShareLinkReq struct {
 	// none needs one)
 	Password    string `json:"password"`
 	ConfirmOpen bool   `json:"confirm_open"`
+	// IncludePartial: nil keeps it; turning it on needs ConfirmPartial and
+	// full control as on creation
+	IncludePartial *bool `json:"include_partial"`
+	ConfirmPartial bool  `json:"confirm_partial"`
 }
 
 // ShareLinkIDReq names one link.
@@ -324,6 +389,9 @@ type ShareLinkListReq struct {
 	// Access: password or anonymous; "" = both
 	Access    ShareLinkAccess `json:"access" query:"access" validate:"omitempty,oneof=password anonymous"`
 	CreatorID string          `json:"creator_id" query:"creator_id"`
+	// Partial: "yes" only links with include_partial, "no" only without;
+	// "" = both
+	Partial string `json:"partial" query:"partial" validate:"omitempty,oneof=yes no"`
 	// Query: part of the name of the folder or document
 	Query string `json:"query" query:"query"`
 	// Sort: created_at (default), expires_at (permanent last) or visit_count
@@ -346,8 +414,12 @@ type ShareLinkItem struct {
 	// VisibleDocs: documents the link shows now
 	VisibleDocs int    `json:"visible_docs"`
 	CreatorName string `json:"creator_name"`
-	// CanManage: the caller may change, disable, enable and delete it
+	// CanManage: the caller may disable and delete it (its creator, full
+	// control, system administrator)
 	CanManage bool `json:"can_manage"`
+	// CanChange: the caller may change and enable it, and copy it; a link
+	// with include_partial only full control and system administrators
+	CanChange bool `json:"can_change"`
 	// Copyable: the token can be shown again; PasswordCopyable likewise
 	Copyable         bool `json:"copyable"`
 	PasswordCopyable bool `json:"password_copyable"`
@@ -362,8 +434,11 @@ type ShareLinkSummary struct {
 	Permanent int `json:"permanent"`
 	// OpenForever: active, permanent and anonymous
 	OpenForever int `json:"open_forever"`
-	// ExpiringSoon: active and expiring within 7 days
+	// ExpiringSoon: active and expiring within 3 days
+	// (ShareLinkExpiringSoon)
 	ExpiringSoon int `json:"expiring_soon"`
+	// Partial: active and with include_partial
+	Partial int `json:"partial"`
 }
 
 // ShareLinkCreator is someone who created links of the list.
@@ -433,6 +508,8 @@ type ShareLinkAuditDetail struct {
 	Access    ShareLinkAccess `json:"access,omitempty"`
 	// PasswordChanged: a new password was set
 	PasswordChanged bool `json:"password_changed,omitempty"`
+	// IncludePartial: the link shows content open only to some members
+	IncludePartial bool `json:"include_partial,omitempty"`
 	// Enabled: of ShareLinkActionSwitch
 	Enabled *bool                 `json:"enabled,omitempty"`
 	Before  *ShareLinkAuditDetail `json:"before,omitempty"`
@@ -525,13 +602,16 @@ var (
 	ErrShareLinkNotFound     = errors.New("分享链接不存在")
 	ErrShareLinkNodeNotFound = errors.New("文档或目录不存在")
 	ErrShareLinkUnpublished  = errors.New("还没有发布，发布后才能对外分享")
-	ErrShareLinkRestricted   = errors.New("访问范围是「部分开放」或「完全禁止」（或所在目录是），不能对外分享")
+	ErrShareLinkRestricted   = errors.New("访问范围是「完全禁止」（或所在目录是），不能对外分享")
+	ErrShareLinkPartialRight = errors.New("这份内容（或所在目录）在知识库内只给部分成员看，只有完全控制权限的成员或系统管理员可以对外分享，请联系他们")
+	ErrShareLinkPartial      = errors.New("这份内容在知识库内只给部分成员看，创建后拿到链接的人都能看到，请勾选确认")
 	ErrShareLinkPassword     = errors.New("密码须为 6 到 32 位，不能包含空格")
 	ErrShareLinkExpiry       = errors.New("有效期须晚于现在，最长 10 年")
 	ErrShareLinkExpiryChoice = errors.New("请选择到期时间或永久")
 	ErrShareLinkConfirmOpen  = errors.New("永久且匿名的链接任何拿到地址的人都能一直打开，请再次确认")
 	ErrShareLinkLimit        = errors.New("每个知识库最多 1000 条分享链接，请先删除不用的")
 	ErrShareLinkNotOwner     = errors.New("只能修改、停用或删除自己创建的分享链接")
+	ErrShareLinkPartialOwner = errors.New("这条链接包含只给部分成员看的内容，只有完全控制权限的成员或系统管理员可以修改、恢复或复制")
 	ErrShareLinkKBNotFound   = errors.New("知识库不存在")
 	ErrShareLinkChanged      = errors.New("分享链接刚被修改过，请刷新后再试")
 )

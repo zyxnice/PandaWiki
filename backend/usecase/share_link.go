@@ -145,18 +145,20 @@ type shareScope struct {
 	docs, excluded int
 }
 
-// scope returns what a link to rootID shows: the root and, below a folder,
-// every published node that is shareable and whose folders up to the root
-// are (domain.ShareLinkShareable). Nothing when the root or a folder above
-// it is not shareable: what a restricted folder holds is not handed out by
-// linking to it directly either.
-func (t *shareTree) scope(rootID string) shareScope {
+// scope returns what a link to rootID shows, the one rule for its pages, its
+// tree, its files and the console: the root and, below a folder, every
+// published node that is shareable and whose folders up to the root are
+// (domain.ShareLinkShareable; content open only to some members only with
+// partial, the IncludePartial of the link). Nothing when the root or a
+// folder above it is not shareable: what a restricted folder holds is not
+// handed out by linking to it directly either.
+func (t *shareTree) scope(rootID string, partial bool) shareScope {
 	s := shareScope{in: map[string]bool{}}
 	root, ok := t.nodes[rootID]
 	if !ok {
 		return s
 	}
-	if !t.shareableUp(root) {
+	if !t.shareableUp(root, partial) {
 		s.excluded = t.countDocs(rootID, map[string]bool{})
 		return s
 	}
@@ -172,7 +174,7 @@ func (t *shareTree) scope(rootID string) shareScope {
 			if s.in[c.ID] {
 				continue // a loop in the data
 			}
-			if !domain.ShareLinkShareable(c.Permissions) {
+			if !domain.ShareLinkShareable(c.Permissions, partial) {
 				s.excluded += t.countDocs(c.ID, s.in)
 				continue
 			}
@@ -188,11 +190,12 @@ func (t *shareTree) scope(rootID string) shareScope {
 	return s
 }
 
-// shareableUp: n and every folder above it in the release are shareable.
-func (t *shareTree) shareableUp(n *pg.ShareTreeNode) bool {
+// shareableUp: n and every folder above it in the release are shareable
+// (also those above the shared root: a closed folder closes all below it).
+func (t *shareTree) shareableUp(n *pg.ShareTreeNode, partial bool) bool {
 	seen := map[string]bool{}
 	for n != nil && !seen[n.ID] {
-		if !domain.ShareLinkShareable(n.Permissions) {
+		if !domain.ShareLinkShareable(n.Permissions, partial) {
 			return false
 		}
 		seen[n.ID] = true
@@ -350,7 +353,7 @@ func (u *ShareLinkUsecase) Open(ctx context.Context, req ShareLinkRequest) (*dom
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	s := tree.scope(row.NodeID)
+	s := tree.scope(row.NodeID, row.IncludePartial)
 	if s.root == nil {
 		return nil, nil, &domain.ErrCodeShareLinkUnavailable, nil
 	}
@@ -436,7 +439,7 @@ func (u *ShareLinkUsecase) Node(ctx context.Context, req ShareLinkRequest, id st
 	if err != nil {
 		return nil, nil, err
 	}
-	s := tree.scope(row.NodeID)
+	s := tree.scope(row.NodeID, row.IncludePartial)
 	if s.root == nil {
 		return nil, &domain.ErrCodeShareLinkUnavailable, nil
 	}
@@ -519,7 +522,7 @@ func (u *ShareLinkUsecase) MayOpenFile(ctx context.Context, siteKB, keyHash stri
 }
 
 func (u *ShareLinkUsecase) fileInScope(ctx context.Context, row *pg.ShareLinkAuthRow, keyHash string) (bool, error) {
-	id := row.KBID + "|" + row.NodeID + "|" + keyHash
+	id := fmt.Sprintf("%s|%s|%t|%s", row.KBID, row.NodeID, row.IncludePartial, keyHash)
 	now := u.now()
 	u.fileMu.Lock()
 	if c, ok := u.fileScopes[id]; ok && now.Sub(c.at) < shareLinkFileTTL {
@@ -531,7 +534,7 @@ func (u *ShareLinkUsecase) fileInScope(ctx context.Context, row *pg.ShareLinkAut
 	if err != nil || tree.releaseID == "" {
 		return false, err
 	}
-	s := tree.scope(row.NodeID)
+	s := tree.scope(row.NodeID, row.IncludePartial)
 	in := false
 	if s.root != nil {
 		after := ""
@@ -659,8 +662,16 @@ func (u *ShareLinkUsecase) rights(kbID, userID string) (shareLinkRights, error) 
 	return shareLinkRights{userID: userID, full: full}, nil
 }
 
+// manages: may disable and delete l (its creator, also after losing full
+// control).
 func (r shareLinkRights) manages(l *domain.ShareLink) bool {
 	return r.full || (r.userID != "" && l.CreatorID == r.userID)
+}
+
+// changes: may change, enable and copy l. A link that shows content open
+// only to some members stays with full control and system administrators.
+func (r shareLinkRights) changes(l *domain.ShareLink) bool {
+	return r.full || (!l.IncludePartial && r.manages(l))
 }
 
 // Setting returns the switch of kbID as the caller sees it.
@@ -713,15 +724,21 @@ func linkAudit(l *domain.ShareLink, action domain.ShareLinkAction, actor string)
 }
 
 func linkDetail(l *domain.ShareLink) domain.ShareLinkAuditDetail {
-	d := domain.ShareLinkAuditDetail{NodeType: l.NodeType, ExpiresAt: l.ExpiresAt, Permanent: l.ExpiresAt == nil, Access: domain.ShareLinkAccessAnonymous}
+	d := domain.ShareLinkAuditDetail{NodeType: l.NodeType, ExpiresAt: l.ExpiresAt, Permanent: l.ExpiresAt == nil, Access: domain.ShareLinkAccessAnonymous,
+		IncludePartial: l.IncludePartial}
 	if l.HasPassword() {
 		d.Access = domain.ShareLinkAccessPassword
 	}
 	return d
 }
 
-// Preview tells what a link to nodeID would show now.
-func (u *ShareLinkUsecase) Preview(ctx context.Context, kbID, nodeID string) (*domain.ShareLinkPreviewResp, error) {
+// Preview tells what a link to nodeID would show now, without and with
+// include_partial, and whether the caller can create one.
+func (u *ShareLinkUsecase) Preview(ctx context.Context, kbID, nodeID, userID string) (*domain.ShareLinkPreviewResp, error) {
+	r, err := u.rights(kbID, userID)
+	if err != nil {
+		return nil, err
+	}
 	live, err := u.nodeRepo.GetByID(ctx, nodeID, kbID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrShareLinkNodeNotFound
@@ -733,19 +750,41 @@ func (u *ShareLinkUsecase) Preview(ctx context.Context, kbID, nodeID string) (*d
 	if err != nil {
 		return nil, err
 	}
-	resp := &domain.ShareLinkPreviewResp{NodeID: nodeID, Name: live.Name, Type: live.Type, SuggestedPassword: domain.NewShareLinkPassword(8)}
-	s := tree.scope(nodeID)
+	resp := &domain.ShareLinkPreviewResp{NodeID: nodeID, Name: live.Name, Type: live.Type, SuggestedPassword: domain.NewShareLinkPassword(8),
+		CanIncludePartial: r.full}
+	s, wide := tree.scope(nodeID, false), tree.scope(nodeID, true)
 	resp.VisibleDocs, resp.ExcludedDocs = s.docs, s.excluded
+	resp.PartialVisibleDocs, resp.PartialExcludedDocs = wide.docs, wide.excluded
+	resp.PartialRequired = s.root == nil && wide.root != nil
 	switch {
 	case tree.nodes[nodeID] == nil:
 		resp.Reason = domain.ErrShareLinkUnpublished.Error()
-	case s.root == nil:
+	case wide.root == nil:
 		resp.Reason = domain.ErrShareLinkRestricted.Error()
+	case resp.PartialRequired && !r.full:
+		resp.Reason = domain.ErrShareLinkPartialRight.Error()
 	default:
 		resp.Shareable = true
-		resp.Name = s.root.Name
+		resp.Name = wide.root.Name
 	}
 	return resp, nil
+}
+
+// checkPartial: whether the caller of preview may make a link to its node
+// with includePartial and confirm. Content open only to some members (the
+// node, a folder above it, or what includePartial adds below) goes out only
+// by full control or a system administrator who confirmed it.
+func checkPartial(preview *domain.ShareLinkPreviewResp, includePartial, confirm bool) error {
+	switch {
+	case !includePartial && preview.PartialRequired, includePartial && !preview.CanIncludePartial:
+		if !preview.CanIncludePartial {
+			return domain.ErrShareLinkPartialRight
+		}
+		return domain.ErrShareLinkPartial
+	case includePartial && !confirm:
+		return domain.ErrShareLinkPartial
+	}
+	return nil
 }
 
 // validExpiry checks the expiry of a request.
@@ -806,16 +845,18 @@ func (u *ShareLinkUsecase) Create(ctx context.Context, req *domain.CreateShareLi
 	if req.Access == domain.ShareLinkAccessAnonymous && expiresAt == nil && !req.ConfirmOpen {
 		return nil, domain.ErrShareLinkConfirmOpen
 	}
-	preview, err := u.Preview(ctx, req.KBID, req.NodeID)
+	preview, err := u.Preview(ctx, req.KBID, req.NodeID, userID)
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case preview.Shareable:
-	case preview.Reason == domain.ErrShareLinkUnpublished.Error():
+	switch preview.Reason {
+	case domain.ErrShareLinkUnpublished.Error():
 		return nil, domain.ErrShareLinkUnpublished
-	default:
+	case domain.ErrShareLinkRestricted.Error():
 		return nil, domain.ErrShareLinkRestricted
+	}
+	if err := checkPartial(preview, req.IncludePartial, req.ConfirmPartial); err != nil {
+		return nil, err
 	}
 	token, err := domain.NewShareLinkToken()
 	if err != nil {
@@ -829,7 +870,7 @@ func (u *ShareLinkUsecase) Create(ctx context.Context, req *domain.CreateShareLi
 	l := &domain.ShareLink{
 		ID: domain.NewShareLinkID(), KBID: req.KBID, NodeID: req.NodeID, NodeName: preview.Name, NodeType: preview.Type,
 		TokenHash: domain.ShareLinkTokenHash(token), TokenPrefix: token[:domain.ShareLinkTokenPrefixLen], TokenCipher: sealedToken,
-		ExpiresAt: expiresAt, SessionVersion: 1, CreatorID: userID, UpdatedBy: userID, CreatedAt: now, UpdatedAt: now,
+		ExpiresAt: expiresAt, IncludePartial: req.IncludePartial, SessionVersion: 1, CreatorID: userID, UpdatedBy: userID, CreatedAt: now, UpdatedAt: now,
 	}
 	password := ""
 	if req.Access == domain.ShareLinkAccessPassword {
@@ -844,7 +885,7 @@ func (u *ShareLinkUsecase) Create(ctx context.Context, req *domain.CreateShareLi
 		return nil, err
 	}
 	u.logger.Info("share link created", log.String("kb_id", l.KBID), log.String("link_id", l.ID), log.String("token_prefix", l.TokenPrefix),
-		log.String("node_id", l.NodeID), log.String("user_id", userID))
+		log.String("node_id", l.NodeID), log.Any("include_partial", l.IncludePartial), log.String("user_id", userID))
 	items, err := u.items(ctx, []*domain.ShareLink{l}, shareLinkRights{userID: userID, full: true})
 	if err != nil {
 		return nil, err
@@ -922,9 +963,9 @@ func (u *ShareLinkUsecase) items(ctx context.Context, links []*domain.ShareLink,
 	out := make([]*domain.ShareLinkItem, 0, len(links))
 	for _, l := range links {
 		f := facts[l.KBID]
-		s := f.tree.scope(l.NodeID)
+		s := f.tree.scope(l.NodeID, l.IncludePartial)
 		it := &domain.ShareLinkItem{ShareLink: *l, KBName: f.name, Access: domain.ShareLinkAccessAnonymous, Permanent: l.ExpiresAt == nil,
-			VisibleDocs: s.docs, CreatorName: accounts[l.CreatorID], CanManage: r.manages(l)}
+			VisibleDocs: s.docs, CreatorName: accounts[l.CreatorID], CanManage: r.manages(l), CanChange: r.changes(l)}
 		if n := f.tree.nodes[l.NodeID]; n != nil {
 			it.NodeName = n.Name
 			it.Location = f.tree.location(l.NodeID, f.navs)
@@ -934,8 +975,8 @@ func (u *ShareLinkUsecase) items(ctx context.Context, links []*domain.ShareLink,
 			_, it.PasswordCopyable = u.keys.Open(l.PasswordCipher)
 		}
 		_, it.Copyable = u.keys.Open(l.TokenCipher)
-		it.Copyable = it.Copyable && it.CanManage
-		it.PasswordCopyable = it.PasswordCopyable && it.CanManage
+		it.Copyable = it.Copyable && it.CanChange
+		it.PasswordCopyable = it.PasswordCopyable && it.CanChange
 		switch {
 		case l.DisabledAt != nil:
 			it.Status = domain.ShareLinkStatusDisabled
@@ -992,6 +1033,9 @@ func (u *ShareLinkUsecase) List(ctx context.Context, req *domain.ShareLinkListRe
 			if it.Status == domain.ShareLinkStatusExpiring {
 				resp.Summary.ExpiringSoon++
 			}
+			if it.IncludePartial {
+				resp.Summary.Partial++
+			}
 		}
 		if !creators[it.CreatorID] {
 			creators[it.CreatorID] = true
@@ -1002,6 +1046,7 @@ func (u *ShareLinkUsecase) List(ctx context.Context, req *domain.ShareLinkListRe
 			req.Status != "" && it.Status != req.Status,
 			req.Access != "" && it.Access != req.Access,
 			req.CreatorID != "" && it.CreatorID != req.CreatorID,
+			req.Partial == "yes" && !it.IncludePartial, req.Partial == "no" && it.IncludePartial,
 			q != "" && !strings.Contains(strings.ToLower(it.NodeName), q):
 			continue
 		}
@@ -1063,10 +1108,10 @@ func sortShareLinks(items []*domain.ShareLinkItem, by string, asc bool) {
 }
 
 // Secret returns the token and the password of link id for copying, to
-// those who may manage the link: a document manager sees the links of others
+// those who may change the link: a document manager sees the links of others
 // but does not hand them out.
 func (u *ShareLinkUsecase) Secret(ctx context.Context, kbID, id, userID string) (*domain.ShareLinkSecretResp, error) {
-	l, err := u.managed(ctx, kbID, id, userID)
+	l, err := u.changed(ctx, kbID, id, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -1078,29 +1123,47 @@ func (u *ShareLinkUsecase) Secret(ctx context.Context, kbID, id, userID string) 
 	return resp, nil
 }
 
-// managed returns link id of kbID if the caller may change it.
+// managed returns link id of kbID if the caller may disable or delete it.
 func (u *ShareLinkUsecase) managed(ctx context.Context, kbID, id, userID string) (*domain.ShareLink, error) {
-	l, err := u.repo.Get(ctx, kbID, id)
+	l, _, err := u.linkFor(ctx, kbID, id, userID)
+	return l, err
+}
+
+// changed returns link id of kbID if the caller may change, enable or copy
+// it.
+func (u *ShareLinkUsecase) changed(ctx context.Context, kbID, id, userID string) (*domain.ShareLink, error) {
+	l, r, err := u.linkFor(ctx, kbID, id, userID)
 	if err != nil {
 		return nil, err
 	}
+	if !r.changes(l) {
+		return nil, domain.ErrShareLinkPartialOwner
+	}
+	return l, nil
+}
+
+func (u *ShareLinkUsecase) linkFor(ctx context.Context, kbID, id, userID string) (*domain.ShareLink, shareLinkRights, error) {
+	l, err := u.repo.Get(ctx, kbID, id)
+	if err != nil {
+		return nil, shareLinkRights{}, err
+	}
 	if l == nil {
-		return nil, domain.ErrShareLinkNotFound
+		return nil, shareLinkRights{}, domain.ErrShareLinkNotFound
 	}
 	r, err := u.rights(kbID, userID)
 	if err != nil {
-		return nil, err
+		return nil, shareLinkRights{}, err
 	}
 	if !r.manages(l) {
-		return nil, domain.ErrShareLinkNotOwner
+		return nil, shareLinkRights{}, domain.ErrShareLinkNotOwner
 	}
-	return l, nil
+	return l, r, nil
 }
 
 // Update changes the expiry and the access of a link. Changing the password
 // or the access ends every open session.
 func (u *ShareLinkUsecase) Update(ctx context.Context, req *domain.UpdateShareLinkReq, userID string) error {
-	l, err := u.managed(ctx, req.KBID, req.ID, userID)
+	l, err := u.changed(ctx, req.KBID, req.ID, userID)
 	if err != nil {
 		return err
 	}
@@ -1116,6 +1179,20 @@ func (u *ShareLinkUsecase) Update(ctx context.Context, req *domain.UpdateShareLi
 	after := before
 	after.ExpiresAt, after.Permanent, after.Access = expiresAt, expiresAt == nil, req.Access
 	endSessions := false
+	if req.IncludePartial != nil && *req.IncludePartial != l.IncludePartial {
+		if *req.IncludePartial {
+			// turned on: the same checks as creating such a link
+			preview, err := u.Preview(ctx, l.KBID, l.NodeID, userID)
+			if err != nil {
+				return err
+			}
+			if err := checkPartial(preview, true, req.ConfirmPartial); err != nil {
+				return err
+			}
+		}
+		// what the open sessions may see changes: they start again
+		updates["include_partial"], after.IncludePartial, endSessions = *req.IncludePartial, *req.IncludePartial, true
+	}
 	switch {
 	case req.Access == domain.ShareLinkAccessAnonymous:
 		if l.HasPassword() {
@@ -1143,7 +1220,8 @@ func (u *ShareLinkUsecase) Update(ctx context.Context, req *domain.UpdateShareLi
 	if !ok {
 		return domain.ErrShareLinkChanged
 	}
-	u.logger.Info("share link changed", log.String("kb_id", l.KBID), log.String("link_id", l.ID), log.Any("sessions_ended", endSessions), log.String("user_id", userID))
+	u.logger.Info("share link changed", log.String("kb_id", l.KBID), log.String("link_id", l.ID), log.Any("sessions_ended", endSessions),
+		log.Any("include_partial", after.IncludePartial), log.String("user_id", userID))
 	return nil
 }
 
@@ -1202,7 +1280,7 @@ func (u *ShareLinkUsecase) Disable(ctx context.Context, kbID string, ids []strin
 
 // Enable enables link id again.
 func (u *ShareLinkUsecase) Enable(ctx context.Context, kbID, id, userID string) error {
-	l, err := u.managed(ctx, kbID, id, userID)
+	l, err := u.changed(ctx, kbID, id, userID)
 	if err != nil {
 		return err
 	}

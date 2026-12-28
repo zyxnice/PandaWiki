@@ -1481,10 +1481,21 @@ definitions:
       confirm_open:
         description: 'ConfirmOpen: required for a permanent anonymous link'
         type: boolean
+      confirm_partial:
+        description: |-
+          ConfirmPartial: required with IncludePartial: whoever has the link
+          sees that content
+        type: boolean
       expires_at:
         description: 'ExpiresAt: when it stops working (in the future, at most 10
           years)'
         type: string
+      include_partial:
+        description: |-
+          IncludePartial: show content open only to some members too (full
+          control or system administrator); required when the node or a folder
+          above it is such content
+        type: boolean
       kb_id:
         type: string
       node_id:
@@ -1506,9 +1517,15 @@ definitions:
         allOf:
         - $ref: '#/definitions/domain.ShareLinkAccess'
         description: 'Access: password or anonymous'
+      can_change:
+        description: |-
+          CanChange: the caller may change and enable it, and copy it; a link
+          with include_partial only full control and system administrators
+        type: boolean
       can_manage:
-        description: 'CanManage: the caller may change, disable, enable and delete
-          it'
+        description: |-
+          CanManage: the caller may disable and delete it (its creator, full
+          control, system administrator)
         type: boolean
       copyable:
         description: 'Copyable: the token can be shown again; PasswordCopyable likewise'
@@ -1530,6 +1547,13 @@ definitions:
       id:
         description: 'ID: 32 hex characters; names the session cookie, never the token'
         type: string
+      include_partial:
+        description: |-
+          IncludePartial: full control (or a system administrator) chose to
+          show content open only to some members ("部分开放") through this link;
+          only its own scope. "完全禁止" is shown by no link. Only full control
+          and system administrators change, enable or copy such a link.
+        type: boolean
       kb_id:
         type: string
       kb_name:
@@ -3279,6 +3303,9 @@ definitions:
         type: boolean
       expires_at:
         type: string
+      include_partial:
+        description: 'IncludePartial: the link shows content open only to some members'
+        type: boolean
       node_type:
         $ref: '#/definitions/domain.NodeType'
       password_changed:
@@ -3374,9 +3401,15 @@ definitions:
         allOf:
         - $ref: '#/definitions/domain.ShareLinkAccess'
         description: 'Access: password or anonymous'
+      can_change:
+        description: |-
+          CanChange: the caller may change and enable it, and copy it; a link
+          with include_partial only full control and system administrators
+        type: boolean
       can_manage:
-        description: 'CanManage: the caller may change, disable, enable and delete
-          it'
+        description: |-
+          CanManage: the caller may disable and delete it (its creator, full
+          control, system administrator)
         type: boolean
       copyable:
         description: 'Copyable: the token can be shown again; PasswordCopyable likewise'
@@ -3398,6 +3431,13 @@ definitions:
       id:
         description: 'ID: 32 hex characters; names the session cookie, never the token'
         type: string
+      include_partial:
+        description: |-
+          IncludePartial: full control (or a system administrator) chose to
+          show content open only to some members ("部分开放") through this link;
+          only its own scope. "完全禁止" is shown by no link. Only full control
+          and system administrators change, enable or copy such a link.
+        type: boolean
       kb_id:
         type: string
       kb_name:
@@ -3504,19 +3544,39 @@ definitions:
     type: object
   domain.ShareLinkPreviewResp:
     properties:
+      can_include_partial:
+        description: |-
+          CanIncludePartial: the caller may create a link with include_partial
+          (full control or system administrator)
+        type: boolean
       excluded_docs:
         description: |-
-          ExcludedDocs: published documents below the folder that are not shown
-          because they (or a folder above them) are not open to everybody
+          ExcludedDocs: published documents below the folder such a link does
+          not show because they (or a folder above them) are not open to
+          everybody
         type: integer
       name:
         type: string
       node_id:
         type: string
+      partial_excluded_docs:
+        type: integer
+      partial_required:
+        description: |-
+          PartialRequired: the node or a folder above it is open only to some
+          members; a link needs include_partial and confirm_partial
+        type: boolean
+      partial_visible_docs:
+        description: |-
+          PartialVisibleDocs / PartialExcludedDocs: the same for a link with
+          include_partial ("完全禁止" stays excluded). PartialVisibleDocs -
+          VisibleDocs is what the option adds below an open folder.
+        type: integer
       reason:
         type: string
       shareable:
-        description: 'Shareable: a link can be created; Reason says why not otherwise'
+        description: 'Shareable: the caller can create a link; Reason says why not
+          otherwise'
         type: boolean
       suggested_password:
         description: |-
@@ -3526,7 +3586,9 @@ definitions:
       type:
         $ref: '#/definitions/domain.NodeType'
       visible_docs:
-        description: 'VisibleDocs: published documents the link shows now'
+        description: |-
+          VisibleDocs: published documents a link without include_partial shows
+          now (0 when PartialRequired)
         type: integer
     type: object
   domain.ShareLinkSecretResp:
@@ -3578,10 +3640,15 @@ definitions:
         description: 'Anonymous / Permanent: of the active ones'
         type: integer
       expiring_soon:
-        description: 'ExpiringSoon: active and expiring within 7 days'
+        description: |-
+          ExpiringSoon: active and expiring within 3 days
+          (ShareLinkExpiringSoon)
         type: integer
       open_forever:
         description: 'OpenForever: active, permanent and anonymous'
+        type: integer
+      partial:
+        description: 'Partial: active and with include_partial'
         type: integer
       permanent:
         type: integer
@@ -3955,10 +4022,17 @@ definitions:
         - anonymous
       confirm_open:
         type: boolean
+      confirm_partial:
+        type: boolean
       expires_at:
         type: string
       id:
         type: string
+      include_partial:
+        description: |-
+          IncludePartial: nil keeps it; turning it on needs ConfirmPartial and
+          full control as on creation
+        type: boolean
       kb_id:
         type: string
       password:
@@ -9494,9 +9568,11 @@ paths:
     post:
       consumes:
       - application/json
-      description: 对一个已发布、访问范围为「完全开放」的目录或文档创建链接。expires_at 和 permanent 二选一；access
-        为 password 时 password 为 6 到 32 位；永久且匿名时 confirm_open 须为 true。返回里的 token（地址
-        /s#{token}）和 password 之后可以用 /secret 再取。知识库须已打开对外分享。需要文档管理权限，不接受 API Token。
+      description: 对一个已发布的目录或文档创建链接：「完全禁止」的（或上级目录是）不能分享；「部分开放」的（或上级目录是）、或要同时包含目录下「部分开放」的内容，须
+        include_partial 和 confirm_partial 都为 true，且只有完全控制权限和系统管理员能这样做。expires_at 和
+        permanent 二选一；access 为 password 时 password 为 6 到 32 位；永久且匿名时 confirm_open
+        须为 true。返回里的 token（地址 /s#{token}）和 password 之后可以用 /secret 再取。知识库须已打开对外分享。需要文档管理权限，不接受
+        API Token。
       parameters:
       - description: 'one per submission (16 to 64 letters, digits, - or _): sent
           again with the same key and content, it is carried out only once, unless
@@ -9685,7 +9761,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: 停用前打开的会话不会恢复，需要重新输入密码。只有创建人和完全控制权限能用，不接受 API Token。
+      description: 停用前打开的会话不会恢复，需要重新输入密码。只有创建人和完全控制权限能用（带 include_partial 的只有完全控制和系统管理员），不接受
+        API Token。
       parameters:
       - description: 链接
         in: body
@@ -9708,8 +9785,9 @@ paths:
   /api/v1/share_link/list:
     get:
       description: 这个知识库的全部分享链接（停用、过期的也在），可按状态、访问方式、创建人、目录或文档筛选，按名称搜索，按创建时间、到期时间（永久排最后）、访问次数排序。summary
-        是筛选前的数量：有效（含即将到期）、其中匿名、永久、永久且匿名、7 天内到期。can_manage 表示调用者能修改这条（创建人或完全控制）。不返回标识和密码。需要文档管理权限，不接受
-        API Token。
+        是筛选前的数量：有效（含即将到期）、其中匿名、永久、永久且匿名、3 天内到期、含部分开放内容。partial 为 yes / no 时只看带 / 不带
+        include_partial 的。can_manage 表示调用者能停用、删除这条（创建人或完全控制），can_change 表示能修改、恢复、复制（带
+        include_partial 的只有完全控制和系统管理员）。不返回标识和密码。需要文档管理权限，不接受 API Token。
       parameters:
       - description: 知识库 ID
         in: query
@@ -9773,8 +9851,11 @@ paths:
       - share_link
   /api/v1/share_link/preview:
     get:
-      description: 对这个目录或文档创建分享链接，现在会让外部人员看到多少篇文档（visible_docs）、目录下有多少篇因为访问范围不是「完全开放」被排除（excluded_docs）；shareable
-        为 false 时 reason 说明原因（没有发布、访问范围受限）。需要文档管理权限，不接受 API Token。
+      description: 对这个目录或文档创建分享链接，现在会让外部人员看到多少篇文档（visible_docs）、目录下有多少篇因为访问范围不是「完全开放」被排除（excluded_docs）；partial_visible_docs
+        / partial_excluded_docs 是勾选「同时包含只给部分成员看的内容」（include_partial）后的数量，「完全禁止」始终排除。partial_required
+        表示目录或文档本身（或上级目录）是「部分开放」，必须带 include_partial 和 confirm_partial；can_include_partial
+        表示调用者能这样做（完全控制或系统管理员）。shareable 为 false 时 reason 说明原因（没有发布、完全禁止、需要完全控制）。需要文档管理权限，不接受
+        API Token。
       parameters:
       - description: 知识库 ID
         in: query
@@ -9805,8 +9886,8 @@ paths:
       - share_link
   /api/v1/share_link/secret:
     get:
-      description: 用于复制链接（地址 /s#{token}）和密码。token 或 password 为空表示不能再显示（换过 JWT_SECRET），需要重新设置密码或重新创建链接。只有创建人和完全控制权限能取，不接受
-        API Token。
+      description: 用于复制链接（地址 /s#{token}）和密码。token 或 password 为空表示不能再显示（换过 JWT_SECRET），需要重新设置密码或重新创建链接。只有创建人和完全控制权限能取（带
+        include_partial 的只有完全控制和系统管理员），不接受 API Token。
       parameters:
       - description: 知识库 ID
         in: query
@@ -9891,8 +9972,9 @@ paths:
       consumes:
       - application/json
       description: 修改有效期（expires_at 和 permanent 二选一）和访问方式。access 为 password 时，password
-        为空表示不改密码（原来是匿名的必须填）。改密码或访问方式后，已经打开的会话立即失效。永久且匿名时 confirm_open 须为 true。只有创建人和完全控制权限能改，不接受
-        API Token。
+        为空表示不改密码（原来是匿名的必须填）。改密码或访问方式后，已经打开的会话立即失效。永久且匿名时 confirm_open 须为 true。include_partial
+        不填表示不改，改成 true 时同创建一样须 confirm_partial 和完全控制；改动后已经打开的会话失效。只有创建人和完全控制权限能改（带
+        include_partial 的只有完全控制和系统管理员），不接受 API Token。
       parameters:
       - description: 修改
         in: body

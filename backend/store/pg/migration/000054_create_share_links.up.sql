@@ -2,7 +2,9 @@
 -- share_links: one folder or document of one knowledge base. Only the SHA-256
 -- of the link token (hex), its first characters and an AES-GCM copy are kept;
 -- the password as a bcrypt hash and an AES-GCM copy ('' for anonymous links).
--- expires_at NULL = permanent. session_version is raised to end every open
+-- expires_at NULL = permanent. include_partial: full control chose to show
+-- content open only to some members ("部分开放") through this link; "完全禁止"
+-- is never shown. session_version is raised to end every open
 -- session. share_link_settings: whether a knowledge base allows them (no row
 -- = off). share_link_visits: documents opened and wrong passwords, kept 90
 -- days. share_link_audits: who created, changed, disabled or deleted a link;
@@ -18,6 +20,7 @@ CREATE TABLE IF NOT EXISTS share_links (
     token_cipher      text        NOT NULL DEFAULT '',
     password_hash     text        NOT NULL DEFAULT '',
     password_cipher   text        NOT NULL DEFAULT '',
+    include_partial   boolean     NOT NULL DEFAULT false,
     expires_at        timestamptz,
     disabled_at       timestamptz,
     disabled_by       text        NOT NULL DEFAULT '',

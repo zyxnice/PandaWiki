@@ -1,14 +1,16 @@
 // Page for tests/share-links.test.mjs: "分享" (the overview of the external
 // share links) and the dialog that creates one, opened by the button "测试：分享文档"
 // as the document tree does. The requests go to the site of the test; the
-// test says who is signed in with ?role= (admin or member).
+// test says who is signed in with ?role= (admin or member); ?inset=170,16
+// leaves the room of the sidebar and the margin of the console on the left
+// and right, as the page has it in the console.
 import ShareLinkDialog from '@/components/ShareLinkDialog';
 import ShareLinks from '@/pages/shareLinks';
 import store from '@/store';
 import { setKbId, setKbList, setUser } from '@/store/slices/config';
 import { theme } from '@/themes';
 import { ThemeProvider } from '@ctzhian/ui';
-import { Button } from '@mui/material';
+import { Box, Button } from '@mui/material';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
@@ -29,7 +31,9 @@ document.execCommand = ((command: string) => {
   return true;
 }) as typeof document.execCommand;
 
-const role = new URLSearchParams(location.search).get('role') || 'member';
+const params = new URLSearchParams(location.search);
+const role = params.get('role') || 'member';
+const [left, right] = (params.get('inset') || '0,0').split(',').map(Number);
 store.dispatch(setUser({ id: 'u-me', account: 'me', role } as never));
 store.dispatch(setKbId('kb-1'));
 store.dispatch(
@@ -61,8 +65,10 @@ createRoot(document.getElementById('root')!).render(
   <MemoryRouter>
     <Provider store={store}>
       <ThemeProvider theme={theme} defaultMode='light' storageManager={null}>
-        <Share />
-        <ShareLinks />
+        <Box sx={{ pl: `${left}px`, pr: `${right}px` }}>
+          <Share />
+          <ShareLinks />
+        </Box>
       </ThemeProvider>
     </Provider>
   </MemoryRouter>,

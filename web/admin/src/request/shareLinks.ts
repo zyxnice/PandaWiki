@@ -33,8 +33,18 @@ export type ShareLinkPreview = {
   shareable: boolean;
   /** why not, when not shareable */
   reason: string;
+  /** documents a link without include_partial shows / leaves out (0 shown
+   * when partial_required) */
   visible_docs: number;
   excluded_docs: number;
+  /** the node or a folder above it is open only to some members: a link
+   * needs include_partial and confirm_partial */
+  partial_required: boolean;
+  /** the same for a link with include_partial ("完全禁止" stays out) */
+  partial_visible_docs: number;
+  partial_excluded_docs: number;
+  /** the caller may create such a link (full control or system admin) */
+  can_include_partial: boolean;
   /** a random password the form starts with */
   suggested_password: string;
 };
@@ -55,6 +65,8 @@ export type ShareLinkItem = {
   permanent: boolean;
   expires_at: string | null;
   disabled_at: string | null;
+  /** shows content open only to some members too (chosen by full control) */
+  include_partial: boolean;
   status: ShareLinkStatus;
   /** documents shown through it now */
   visible_docs: number;
@@ -65,8 +77,11 @@ export type ShareLinkItem = {
   last_visited_at: string | null;
   created_at: string;
   updated_at: string;
-  /** the caller may change, disable, enable and delete it */
+  /** the caller may disable and delete it */
   can_manage: boolean;
+  /** the caller may change, enable and copy it (one with include_partial:
+   * only full control and system administrators) */
+  can_change: boolean;
   /** the token / password can be shown again for copying */
   copyable: boolean;
   password_copyable: boolean;
@@ -77,7 +92,10 @@ export type ShareLinkSummary = {
   anonymous: number;
   permanent: number;
   open_forever: number;
+  /** within 3 days */
   expiring_soon: number;
+  /** active with include_partial */
+  partial: number;
 };
 
 export type ShareLinkList = {
@@ -93,6 +111,8 @@ export type ShareLinkListQuery = {
   status?: ShareLinkStatus | '';
   access?: ShareLinkAccess | '';
   creator_id?: string;
+  /** yes: only links with include_partial, no: only without */
+  partial?: 'yes' | 'no' | '';
   query?: string;
   sort?: 'created_at' | 'expires_at' | 'visit_count';
   order?: 'asc' | 'desc';
@@ -113,6 +133,9 @@ export type CreateShareLinkReq = ShareLinkExpiry & {
   password: string;
   /** required for a permanent anonymous link */
   confirm_open: boolean;
+  /** show content open only to some members too; needs confirm_partial */
+  include_partial: boolean;
+  confirm_partial: boolean;
 };
 
 export type UpdateShareLinkReq = ShareLinkExpiry & {
@@ -122,6 +145,9 @@ export type UpdateShareLinkReq = ShareLinkExpiry & {
   /** '' keeps the current password */
   password: string;
   confirm_open: boolean;
+  /** absent: unchanged; turning it on needs confirm_partial */
+  include_partial?: boolean;
+  confirm_partial?: boolean;
 };
 
 export type CreatedShareLink = ShareLinkItem & {
@@ -156,6 +182,7 @@ export type ShareLinkAuditChange = {
   permanent?: boolean;
   access?: ShareLinkAccess;
   password_changed?: boolean;
+  include_partial?: boolean;
   enabled?: boolean;
   before?: ShareLinkAuditChange;
 };

@@ -283,8 +283,8 @@ func TestIntegrationShareLinkVisitor(t *testing.T) {
 	folder := env.create(consoleDoc, link(k1, env.node["F"], nil))
 	doc := env.create(consoleDoc, link(k1, env.node["D"], anonymous))
 	other := env.create(consoleK2, link(k2, env.node["K2D"], anonymous))
-	// 7 days: expiring within the week of the overview already
-	if folder.Password != "it-pass-1" || doc.Password != "" || folder.Status != domain.ShareLinkStatusExpiring {
+	// 7 days: not "expiring" yet (3 days, domain.ShareLinkExpiringSoon)
+	if folder.Password != "it-pass-1" || doc.Password != "" || folder.Status != domain.ShareLinkStatusActive {
 		t.Fatalf("created: %+v / %+v", folder, doc)
 	}
 
@@ -616,12 +616,16 @@ func TestIntegrationShareLinkContent(t *testing.T) {
 		if !p.Shareable || p.VisibleDocs != 1 || p.ExcludedDocs != 2 {
 			t.Errorf("F: %+v", p)
 		}
-		for _, l := range []string{"R", "V", "C", "A", "L", "BE", "P", "H", "HD"} {
+		// closed: nobody; open only to some members: not by document
+		// management (TestIntegrationShareLinkPartial)
+		for l, reason := range map[string]error{"C": domain.ErrShareLinkRestricted, "L": domain.ErrShareLinkRestricted, "H": domain.ErrShareLinkRestricted,
+			"HD": domain.ErrShareLinkRestricted, "R": domain.ErrShareLinkPartialRight, "V": domain.ErrShareLinkPartialRight,
+			"A": domain.ErrShareLinkPartialRight, "BE": domain.ErrShareLinkPartialRight, "P": domain.ErrShareLinkPartialRight} {
 			env.ok("preview "+l, env.call(consoleDoc, http.MethodGet, "/api/v1/share_link/preview?kb_id="+k1.ID+"&node_id="+env.node[l], nil), &p)
-			if p.Shareable || p.Reason != domain.ErrShareLinkRestricted.Error() {
+			if p.Shareable || p.Reason != reason.Error() {
 				t.Errorf("%s: %+v", l, p)
 			}
-			env.refused("create "+l, create(env.node[l], nil), domain.ErrShareLinkRestricted.Error())
+			env.refused("create "+l, create(env.node[l], nil), reason.Error())
 		}
 		draft := env.document(k1, "draft only", "<p>x</p>", perms(pOpen, pOpen, pOpen), true)
 		env.refused("draft", create(draft, nil), domain.ErrShareLinkUnpublished.Error())
@@ -878,7 +882,10 @@ func TestIntegrationShareLinkConsole(t *testing.T) {
 		t.Errorf("full: %+v", s)
 	}
 
-	mine := env.create(consoleDoc, link(k1, env.node["FD"], nil))
+	// expiring within 3 days: "即将到期"; the default 7 days is not
+	mine := env.create(consoleDoc, link(k1, env.node["FD"], func(m map[string]any) {
+		m["expires_at"] = time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339)
+	}))
 	theirs := env.create(consoleDoc2, link(k1, env.node["D"], func(m map[string]any) {
 		anonymous(m)
 		delete(m, "expires_at")
@@ -899,7 +906,7 @@ func TestIntegrationShareLinkConsole(t *testing.T) {
 		}
 		for _, it := range l.Data {
 			own := it.ID == theirs.ID
-			if it.CanManage != own || it.Copyable != own || it.PasswordCopyable || it.KBName != k1.Name || it.CreatorName == "" || it.VisibleDocs != 1 {
+			if it.CanManage != own || it.CanChange != own || it.Copyable != own || it.PasswordCopyable || it.KBName != k1.Name || it.CreatorName == "" || it.VisibleDocs != 1 {
 				t.Errorf("as seen by doc2: %+v", it)
 			}
 			if strings.Contains(fmt.Sprint(it), mine.Token) {
@@ -1120,4 +1127,339 @@ func TestIntegrationShareLinkConsole(t *testing.T) {
 			t.Errorf("switches recorded: %d", switched)
 		}
 	})
+}
+
+// add creates a node of K1 below the node parent ("" = at the top) with
+// permissions p, published with the next env.release.
+func (env *shareLinkEnv) add(label, parent string, folder bool, p domain.NodePermissions) {
+	env.t.Helper()
+	var d domain.Node
+	env.must(env.db.Where("id = ?", env.node["D"]).First(&d).Error)
+	typ := domain.NodeTypeDocument
+	if folder {
+		typ = domain.NodeTypeFolder
+	}
+	now := time.Now()
+	id := uuid.NewString()
+	n := &domain.Node{ID: id, KBID: env.k1.ID, NavId: d.NavId, Type: typ, Name: mk(env.tag, label, "title"), Content: mk(env.tag, label, "content"),
+		ParentID: env.node[parent], Position: 100, DocID: "doc-" + id, Permissions: p, CreatedAt: now, UpdatedAt: now, EditTime: now}
+	env.must(env.db.Create(n).Error)
+	env.node[label] = id
+}
+
+// TestIntegrationShareLinkPartial: content open only to some members goes
+// out only through a link of full control (or a system administrator) who
+// chose it, and only within that link; closed content never.
+func TestIntegrationShareLinkPartial(t *testing.T) {
+	env := newShareLinkEnv(t)
+	k1 := env.k1
+	env.switchOn(consoleFull, k1, true)
+	env.mode(k1, domain.FileAccessEnforce)
+	partial, open, closed := perms(pPartial, pPartial, pPartial), perms(pOpen, pOpen, pOpen), perms(pPartial, pClosed, pClosed)
+	// PP (partial) / PF (partial, shared) / PD1, PD2 (partial), PC (closed), PS / PSD
+	env.add("PP", "", true, partial)
+	env.add("PF", "PP", true, partial)
+	env.add("PD1", "PF", false, open)
+	env.add("PD2", "PF", false, partial)
+	env.add("PC", "PF", false, closed)
+	env.add("PS", "PF", true, open)
+	env.add("PSD", "PS", false, open)
+	imgPD1, imgPSD, imgR, imgFD := env.file(k1), env.file(k1), env.file(k1), env.file(k1)
+	// PD1 is nothing but a picture
+	only := `<img src="/static-file/` + imgPD1 + `">`
+	_, err := env.nodes.UpdateNodeContent(env.ctx, &domain.UpdateNodeReq{ID: env.node["PD1"], KBID: k1.ID, Content: &only}, env.users[consoleDoc])
+	env.must(err)
+	env.draft(k1, "PSD", imgPSD)
+	env.draft(k1, "R", imgR) // F (open) / R (partial)
+	env.draft(k1, "FD", imgFD)
+	env.release(k1, "PP", "PF", "PD1", "PD2", "PC", "PS", "PSD", "R", "FD")
+
+	q := "?kb_id=" + k1.ID
+	preview := func(role, label string) domain.ShareLinkPreviewResp {
+		t.Helper()
+		var p domain.ShareLinkPreviewResp
+		env.ok("preview "+label, env.call(role, http.MethodGet, "/api/v1/share_link/preview"+q+"&node_id="+env.node[label], nil), &p)
+		return p
+	}
+	create := func(role, label string, change func(m map[string]any)) pwResp {
+		return env.call(role, http.MethodPost, "/api/v1/share_link", link(k1, env.node[label], change))
+	}
+	both := func(m map[string]any) { m["include_partial"], m["confirm_partial"] = true, true }
+	optionOnly := func(m map[string]any) { m["include_partial"] = true }
+	confirmOnly := func(m map[string]any) { m["confirm_partial"] = true }
+	wideAnonymous := func(m map[string]any) { anonymous(m); both(m) }
+	tree := func(v *visitor, token string) map[string]bool {
+		t.Helper()
+		r, o := env.open(v, k1, token)
+		if !r.Success {
+			t.Fatalf("open: %s", r.Message)
+		}
+		return treeIDs(o.Tree)
+	}
+	file := func(what string, v *visitor, key string, code int) {
+		t.Helper()
+		if got := env.send(v, k1, "", http.MethodGet, "/static-file/"+key, "").Code; got != code {
+			t.Errorf("%s: %d, want %d", what, got, code)
+		}
+	}
+	update := func(role, id string, change func(m map[string]any)) pwResp {
+		m := map[string]any{"kb_id": k1.ID, "id": id, "expires_at": time.Now().Add(5 * 24 * time.Hour).UTC().Format(time.RFC3339), "access": "anonymous"}
+		if change != nil {
+			change(m)
+		}
+		return env.call(role, http.MethodPost, "/api/v1/share_link/update", m)
+	}
+
+	t.Run("document management is refused, whatever it sends", func(t *testing.T) {
+		p := preview(consoleDoc, "PF")
+		if p.Shareable || p.Reason != domain.ErrShareLinkPartialRight.Error() || !p.PartialRequired || p.CanIncludePartial ||
+			p.PartialVisibleDocs != 3 || p.PartialExcludedDocs != 1 || p.VisibleDocs != 0 {
+			t.Errorf("PF: %+v", p)
+		}
+		for name, change := range map[string]func(map[string]any){"nothing": nil, "option and confirmation": both, "option": optionOnly, "confirmation": confirmOnly} {
+			env.refused("PF with "+name, create(consoleDoc, "PF", change), domain.ErrShareLinkPartialRight.Error())
+			env.refused("PD1 with "+name, create(consoleDoc, "PD1", change), domain.ErrShareLinkPartialRight.Error())
+		}
+		// an open folder with such content below: shared without it
+		p = preview(consoleDoc, "F")
+		if !p.Shareable || p.PartialRequired || p.CanIncludePartial || p.VisibleDocs != 1 || p.ExcludedDocs != 2 || p.PartialVisibleDocs != 3 || p.PartialExcludedDocs != 0 {
+			t.Errorf("F: %+v", p)
+		}
+		env.refused("F with the option", create(consoleDoc, "F", both), domain.ErrShareLinkPartialRight.Error())
+		own := env.create(consoleDoc, link(k1, env.node["F"], anonymous))
+		if own.IncludePartial || !own.CanChange {
+			t.Errorf("own: %+v", own)
+		}
+		env.refused("turned on by update", update(consoleDoc, own.ID, both), domain.ErrShareLinkPartialRight.Error())
+		if env.row(own.ID).IncludePartial {
+			t.Error("the option was stored")
+		}
+	})
+
+	var wide domain.CreateShareLinkResp
+	t.Run("full control confirms", func(t *testing.T) {
+		for _, role := range []string{consoleFull, consoleAdmin} {
+			if p := preview(role, "PF"); !p.Shareable || !p.PartialRequired || !p.CanIncludePartial || p.PartialVisibleDocs != 3 {
+				t.Errorf("PF as %s: %+v", role, p)
+			}
+		}
+		for name, change := range map[string]func(map[string]any){"nothing": nil, "option": optionOnly, "confirmation": confirmOnly} {
+			env.refused("PF with "+name, create(consoleFull, "PF", change), domain.ErrShareLinkPartial.Error())
+		}
+		wide = env.create(consoleFull, link(k1, env.node["PF"], wideAnonymous))
+		if !wide.IncludePartial || wide.VisibleDocs != 3 || wide.Status != domain.ShareLinkStatusActive {
+			t.Errorf("created: %+v", wide)
+		}
+		v := newVisitor("198.51.100.70")
+		got := tree(v, wide.Token)
+		for label, want := range map[string]bool{"PD1": true, "PD2": true, "PS": true, "PSD": true, "PC": false} {
+			if got[env.node[label]] != want {
+				t.Errorf("%s in the tree: %v", label, got[env.node[label]])
+			}
+		}
+		env.wantDoc("partial document", env.read(v, k1, wide.Token, env.node["PD2"]), "PD2")
+		env.wantCode("closed document", env.read(v, k1, wide.Token, env.node["PC"]), domain.ErrCodeShareLinkOutOfScope.Code, "PC")
+		// created by a system administrator as well
+		byAdmin := env.create(consoleAdmin, link(k1, env.node["PD2"], both))
+		if !byAdmin.IncludePartial {
+			t.Errorf("by the administrator: %+v", byAdmin)
+		}
+		var audits domain.ShareLinkAuditsResp
+		env.ok("audits", env.call(consoleDoc, http.MethodGet, "/api/v1/share_link/audits"+q+"&link_id="+wide.ID+"&page=1&per_page=10", nil), &audits)
+		if len(audits.Data) != 1 || audits.Data[0].Action != domain.ShareLinkActionCreate || !audits.Data[0].Change.IncludePartial {
+			t.Errorf("audit of the creation: %+v", audits.Data)
+		}
+	})
+
+	t.Run("links with and without the option do not mix", func(t *testing.T) {
+		plain := env.create(consoleDoc, link(k1, env.node["F"], anonymous))
+		wideF := env.create(consoleFull, link(k1, env.node["F"], wideAnonymous))
+		v := newVisitor("198.51.100.71") // has both
+		if got := tree(v, plain.Token); !got[env.node["FD"]] || got[env.node["R"]] || got[env.node["V"]] {
+			t.Errorf("plain: %v", got)
+		}
+		if got := tree(v, wideF.Token); !got[env.node["FD"]] || !got[env.node["R"]] || !got[env.node["V"]] {
+			t.Errorf("with the option: %v", got)
+		}
+		env.wantCode("R through the plain link", env.read(v, k1, plain.Token, env.node["R"]), domain.ErrCodeShareLinkOutOfScope.Code, "R")
+		env.wantDoc("R through the link with the option", env.read(v, k1, wideF.Token, env.node["R"]), "R")
+		env.wantCode("PD2 through the plain link", env.read(v, k1, plain.Token, env.node["PD2"]), domain.ErrCodeShareLinkOutOfScope.Code, "PD2")
+		file("picture of R, both sessions", v, imgR, http.StatusOK)
+		p := newVisitor("198.51.100.72") // the plain link only
+		tree(p, plain.Token)
+		file("picture of FD, plain session", p, imgFD, http.StatusOK)
+		file("picture of R, plain session", p, imgR, http.StatusNotFound)
+
+		l := env.list(consoleFull, "&partial=yes")
+		if itemOf(l, wideF.ID) == nil || itemOf(l, wide.ID) == nil || itemOf(l, plain.ID) != nil || l.Summary.Partial < 2 {
+			t.Errorf("with the option: %d, summary %+v", l.Total, l.Summary)
+		}
+		l = env.list(consoleFull, "&partial=no")
+		if itemOf(l, plain.ID) == nil || itemOf(l, wideF.ID) != nil {
+			t.Errorf("without the option: %d", l.Total)
+		}
+		l = env.list(consoleFull, "")
+		if it := itemOf(l, wideF.ID); it.VisibleDocs != 3 || !it.IncludePartial {
+			t.Errorf("wide F: %+v", it)
+		}
+		if it := itemOf(l, plain.ID); it.VisibleDocs != 1 {
+			t.Errorf("plain F: %+v", it)
+		}
+	})
+
+	t.Run("only the address of a picture", func(t *testing.T) {
+		v := newVisitor("198.51.100.73")
+		tree(v, wide.Token) // a session, no document read
+		file("PD1 is a picture only", v, imgPD1, http.StatusOK)
+		file("in a folder below", v, imgPSD, http.StatusOK)
+		file("not in the scope", v, imgR, http.StatusNotFound)
+		file("without a session", newVisitor("198.51.100.74"), imgPD1, http.StatusNotFound)
+		p := newVisitor("198.51.100.75")
+		tree(p, env.create(consoleDoc, link(k1, env.node["F"], anonymous)).Token)
+		file("with the session of a plain link", p, imgPD1, http.StatusNotFound)
+	})
+
+	t.Run("closed: never", func(t *testing.T) {
+		v := newVisitor("198.51.100.76")
+		eventually := func(what, key string, code int) {
+			t.Helper()
+			deadline := time.Now().Add(5 * time.Second)
+			for env.send(v, k1, "", http.MethodGet, "/static-file/"+key, "").Code != code {
+				if time.Now().After(deadline) {
+					t.Fatalf("%s: not %d", what, code)
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+		}
+		tree(v, wide.Token)
+		env.setPerms(env.node["PD2"], closed)
+		if tree(v, wide.Token)[env.node["PD2"]] {
+			t.Error("closed document still in the tree")
+		}
+		env.wantCode("closed document", env.read(v, k1, wide.Token, env.node["PD2"]), domain.ErrCodeShareLinkOutOfScope.Code, "PD2")
+		// a folder within the scope
+		env.setPerms(env.node["PS"], perms(pClosed, pOpen, pOpen))
+		if tree(v, wide.Token)[env.node["PSD"]] {
+			t.Error("below a closed folder: still in the tree")
+		}
+		env.wantCode("below a closed folder", env.read(v, k1, wide.Token, env.node["PSD"]), domain.ErrCodeShareLinkOutOfScope.Code, "PSD")
+		eventually("picture below a closed folder", imgPSD, http.StatusNotFound)
+		env.setPerms(env.node["PS"], open)
+		env.setPerms(env.node["PD2"], partial)
+		eventually("open again", imgPSD, http.StatusOK)
+		// a folder above the shared one
+		env.setPerms(env.node["PP"], closed)
+		r, _ := env.open(v, k1, wide.Token)
+		env.wantCode("above the root", r, domain.ErrCodeShareLinkUnavailable.Code, "PF", "PD1")
+		env.wantCode("above the root, node", env.read(v, k1, wide.Token, env.node["PD1"]), domain.ErrCodeShareLinkUnavailable.Code, "PD1")
+		eventually("picture, above the root", imgPD1, http.StatusNotFound)
+		if p := preview(consoleFull, "PF"); p.Shareable || p.Reason != domain.ErrShareLinkRestricted.Error() || p.PartialRequired {
+			t.Errorf("preview below a closed folder: %+v", p)
+		}
+		env.refused("create below a closed folder", create(consoleFull, "PF", both), domain.ErrShareLinkRestricted.Error())
+		if it := itemOf(env.list(consoleFull, ""), wide.ID); it.Status != domain.ShareLinkStatusUnavailable {
+			t.Errorf("status: %s", it.Status)
+		}
+		env.setPerms(env.node["PP"], partial)
+		if !tree(v, wide.Token)[env.node["PD1"]] {
+			t.Error("open again")
+		}
+	})
+
+	t.Run("who changes a link with the option", func(t *testing.T) {
+		// doc2 had full control when creating it, and lost it
+		setPerm := func(perm consts.UserKBPermission) {
+			env.must(env.db.Model(&domain.KBUsers{}).Where("kb_id = ? AND user_id = ?", k1.ID, env.users[consoleDoc2]).Update("perm", perm).Error)
+		}
+		setPerm(consts.UserKBPermissionFullControl)
+		created := env.create(consoleDoc2, link(k1, env.node["PF"], both))
+		setPerm(consts.UserKBPermissionDocManage)
+
+		if it := itemOf(env.list(consoleDoc2, ""), created.ID); !it.CanManage || it.CanChange || it.Copyable || it.PasswordCopyable {
+			t.Errorf("as seen by its creator: %+v", it)
+		}
+		env.refused("secret", env.call(consoleDoc2, http.MethodGet, "/api/v1/share_link/secret"+q+"&id="+created.ID, nil), domain.ErrShareLinkPartialOwner.Error())
+		env.refused("update", update(consoleDoc2, created.ID, nil), domain.ErrShareLinkPartialOwner.Error())
+		var batch domain.ShareLinkBatchResp
+		env.ok("disable", env.call(consoleDoc2, http.MethodPost, "/api/v1/share_link/disable", map[string]any{"kb_id": k1.ID, "ids": []string{created.ID}}), &batch)
+		if batch.Done != 1 {
+			t.Errorf("disable: %+v", batch)
+		}
+		env.refused("enable", env.call(consoleDoc2, http.MethodPost, "/api/v1/share_link/enable", map[string]any{"kb_id": k1.ID, "id": created.ID}), domain.ErrShareLinkPartialOwner.Error())
+		for _, role := range []string{consoleFull, consoleAdmin} {
+			if it := itemOf(env.list(role, ""), created.ID); !it.CanChange || !it.Copyable {
+				t.Errorf("as seen by %s: %+v", role, it)
+			}
+		}
+		env.ok("enable by full control", env.call(consoleFull, http.MethodPost, "/api/v1/share_link/enable", map[string]any{"kb_id": k1.ID, "id": created.ID}), nil)
+		env.ok("update by the administrator", update(consoleAdmin, created.ID, nil), nil)
+		var secret domain.ShareLinkSecretResp
+		env.ok("secret by full control", env.call(consoleFull, http.MethodGet, "/api/v1/share_link/secret"+q+"&id="+created.ID, nil), &secret)
+		if secret.Token != created.Token {
+			t.Error("secret")
+		}
+		env.ok("delete by its creator", env.call(consoleDoc2, http.MethodPost, "/api/v1/share_link/delete", map[string]any{"kb_id": k1.ID, "id": created.ID}), nil)
+
+		// turned off and on again by full control
+		wideF := env.create(consoleFull, link(k1, env.node["F"], wideAnonymous))
+		v := newVisitor("198.51.100.77")
+		env.wantDoc("R", env.read(v, k1, wideF.Token, env.node["R"]), "R")
+		off := func(m map[string]any) { m["include_partial"] = false }
+		env.ok("turned off", update(consoleFull, wideF.ID, off), nil)
+		env.wantCode("R once turned off", env.read(v, k1, wideF.Token, env.node["R"]), domain.ErrCodeShareLinkOutOfScope.Code, "R")
+		if row := env.row(wideF.ID); row.IncludePartial || row.SessionVersion != 2 {
+			t.Errorf("turned off: %+v", row)
+		}
+		env.refused("on again without confirming", update(consoleFull, wideF.ID, optionOnly), domain.ErrShareLinkPartial.Error())
+		env.ok("on again", update(consoleFull, wideF.ID, both), nil)
+		env.wantDoc("R again", env.read(v, k1, wideF.Token, env.node["R"]), "R")
+		var audits domain.ShareLinkAuditsResp
+		env.ok("audits", env.call(consoleFull, http.MethodGet, "/api/v1/share_link/audits"+q+"&link_id="+wideF.ID+"&page=1&per_page=10", nil), &audits)
+		if len(audits.Data) != 3 {
+			t.Fatalf("audits: %d", len(audits.Data))
+		}
+		on, offed := audits.Data[0].Change, audits.Data[1].Change
+		if !on.IncludePartial || on.Before == nil || on.Before.IncludePartial || offed.IncludePartial || offed.Before == nil || !offed.Before.IncludePartial {
+			t.Errorf("audits: %+v / %+v", on, offed)
+		}
+	})
+}
+
+// TestIntegrationShareLinkVisitWriteFails: when the visits cannot be
+// written, the pages open as before; counting starts again once they can.
+func TestIntegrationShareLinkVisitWriteFails(t *testing.T) {
+	env := newShareLinkEnv(t)
+	k1 := env.k1
+	env.switchOn(consoleFull, k1, true)
+	l := env.create(consoleDoc, link(k1, env.node["D"], anonymous))
+	v := newVisitor("198.51.100.80")
+	if r, _ := env.open(v, k1, l.Token); !r.Success {
+		t.Fatalf("open: %s", r.Message)
+	}
+	env.uc.FlushVisits()
+
+	env.must(env.db.Exec("ALTER TABLE share_link_visits RENAME TO share_link_visits_off").Error)
+	renamed := true
+	t.Cleanup(func() {
+		if renamed {
+			env.db.Exec("ALTER TABLE share_link_visits_off RENAME TO share_link_visits")
+		}
+	})
+	for i := 0; i < 3; i++ {
+		env.wantDoc("while visits cannot be written", env.read(v, k1, l.Token, env.node["D"]), "D")
+		env.uc.FlushVisits() // fails
+	}
+	if !strings.Contains(env.logs.String(), "write share link visits failed") {
+		t.Error("the failure is not logged")
+	}
+	if row := env.row(l.ID); row.VisitCount != 0 {
+		t.Errorf("counted %d", row.VisitCount)
+	}
+	env.must(env.db.Exec("ALTER TABLE share_link_visits_off RENAME TO share_link_visits").Error)
+	renamed = false
+	env.wantDoc("written again", env.read(v, k1, l.Token, env.node["D"]), "D")
+	env.uc.FlushVisits()
+	if row := env.row(l.ID); row.VisitCount != 1 {
+		t.Errorf("counted %d after the failure", row.VisitCount)
+	}
 }

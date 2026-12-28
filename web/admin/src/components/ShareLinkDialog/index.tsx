@@ -1,9 +1,12 @@
 // Creating a share link for a folder or document (from the document tree or
 // the overview), or changing the expiry and access of one. Defaults: 7 days
 // and a password the server suggests. A permanent anonymous link needs a
-// second confirmation (the backend refuses it without). After creating, the
-// address and the password are shown with buttons to copy them. Rules:
-// docs/adr/ADR-0002-external-share-links.md.
+// second confirmation (the backend refuses it without). Content open only to
+// some members ("部分开放") goes out only when full control (or a system
+// administrator) ticks it: required when the node or a folder above it is
+// such content, an option (off) for what a folder holds below. After
+// creating, the address and the password are shown with buttons to copy
+// them. Rules: docs/adr/ADR-0002-external-share-links.md.
 import { FormItem } from '@/components/Form';
 import { useSubmitOnce } from '@/hooks/useSubmitOnce';
 import {
@@ -28,12 +31,14 @@ import {
   shareLinkUrl,
   SHARE_LINK_DAYS,
   SHARE_LINK_DEFAULT_DAYS,
+  PARTIAL_LABEL,
 } from '@/utils/shareLinks';
 import { message, Modal } from '@ctzhian/ui';
 import {
   Alert,
   Box,
   Button,
+  Checkbox,
   FormControlLabel,
   MenuItem,
   Radio,
@@ -160,6 +165,9 @@ const ShareLinkDialog = ({
   const [access, setAccess] = useState<ShareLinkAccess>('password');
   const [password, setPassword] = useState('');
   const [created, setCreated] = useState<CreatedShareLink | null>(null);
+  // creating: the option below a folder / the confirmation; changing: keep it
+  const [includePartial, setIncludePartial] = useState(false);
+  const [confirmPartial, setConfirmPartial] = useState(false);
 
   const nodeId = link?.node_id || node?.id || '';
   const name = link?.node_name || node?.name || '';
@@ -170,6 +178,8 @@ const ShareLinkDialog = ({
     setLoadFailed(false);
     setPreview(null);
     setSetting(null);
+    setConfirmPartial(false);
+    setIncludePartial(!!link?.include_partial);
     if (link) {
       const now = choiceOf(link);
       setChoice(now.kind);
@@ -208,6 +218,16 @@ const ShareLinkDialog = ({
       : choice === 'date'
         ? { kind: 'date', date }
         : { kind: 'permanent' };
+  // content open only to some members: required for the node itself (or a
+  // folder above), an option for what a folder holds below
+  const partialRequired = !editing && !!preview?.partial_required;
+  const partialOffered =
+    !editing &&
+    !partialRequired &&
+    !!preview?.can_include_partial &&
+    preview.type === 1 &&
+    preview.partial_visible_docs > preview.visible_docs;
+  const withPartial = partialRequired || (partialOffered && includePartial);
   // a password is needed unless the link keeps the one it has
   const keepsPassword = editing && link.access === 'password' && !password;
   const problem = (() => {
@@ -222,7 +242,8 @@ const ShareLinkDialog = ({
       !preview ||
       !setting.available ||
       !setting.enabled ||
-      !preview.shareable);
+      !preview.shareable ||
+      (partialRequired && !confirmPartial));
 
   const send = (confirmOpen: boolean) => {
     const expiry = expiryOf(expiryChoice);
@@ -235,6 +256,8 @@ const ShareLinkDialog = ({
         access,
         password: pw,
         confirm_open: confirmOpen,
+        // only turned off here; turning it on is a new link
+        ...(link.include_partial ? { include_partial: includePartial } : {}),
         ...expiry,
       }).then(() => {
         message.success('已保存');
@@ -247,6 +270,10 @@ const ShareLinkDialog = ({
       access,
       password: pw,
       confirm_open: confirmOpen,
+      include_partial: withPartial,
+      // ticked by the caller: the confirmation, or the option itself next to
+      // its warning
+      confirm_partial: partialRequired ? confirmPartial : withPartial,
       ...expiry,
     }).then(res => {
       setCreated(res);
@@ -342,20 +369,108 @@ const ShareLinkDialog = ({
         {preview && !preview.shareable && (
           <Alert severity='error'>{preview.reason}</Alert>
         )}
+        {partialRequired && preview?.shareable && (
+          <Box>
+            <Alert severity='warning'>
+              这份内容在知识库内只给部分成员看，创建后拿到链接的人都能看到。
+              {preview.type === 1
+                ? `当前会对外可见 ${preview.partial_visible_docs} 篇文档${
+                    preview.partial_excluded_docs > 0
+                      ? `，另有 ${preview.partial_excluded_docs} 篇访问范围是「完全禁止」，不会显示`
+                      : ''
+                  }。`
+                : '会对外可见这 1 篇文档。'}
+            </Alert>
+            <FormControlLabel
+              sx={{ ml: -0.5 }}
+              control={
+                <Checkbox
+                  size='small'
+                  checked={confirmPartial}
+                  onChange={e => setConfirmPartial(e.target.checked)}
+                  inputProps={{
+                    'aria-label': '确认对外分享只给部分成员看的内容',
+                  }}
+                />
+              }
+              label='我已了解，确认对外分享'
+            />
+          </Box>
+        )}
         {!editing && preview?.shareable && (
           <Alert severity='info'>
             {preview.type === 1 ? (
               <>
-                目录下当前有 {preview.visible_docs} 篇文档对外可见
-                {preview.excluded_docs > 0 &&
-                  `，另有 ${preview.excluded_docs} 篇访问范围是「部分开放」或「完全禁止」，不会显示`}
+                目录下当前有{' '}
+                {withPartial
+                  ? preview.partial_visible_docs
+                  : preview.visible_docs}{' '}
+                篇文档对外可见
+                {(() => {
+                  const out = withPartial
+                    ? preview.partial_excluded_docs
+                    : preview.excluded_docs;
+                  if (!out) return '';
+                  return withPartial
+                    ? `，另有 ${out} 篇访问范围是「完全禁止」，不会显示`
+                    : `，另有 ${out} 篇访问范围是「部分开放」或「完全禁止」，不会显示`;
+                })()}
                 。以后在这个目录下新发布的文档也会包含在内。
+                {!withPartial &&
+                  !preview.can_include_partial &&
+                  preview.partial_visible_docs > preview.visible_docs &&
+                  '如需包含只给部分成员看的内容，请联系完全控制权限的成员或系统管理员。'}
               </>
             ) : (
               '对方只能看到这篇文档。'
             )}
             只显示已发布的版本，发布新版本后自动更新，草稿不会对外显示。
           </Alert>
+        )}
+        {partialOffered && preview && (
+          <Box>
+            <FormControlLabel
+              sx={{ ml: -0.5 }}
+              control={
+                <Checkbox
+                  size='small'
+                  checked={includePartial}
+                  onChange={e => setIncludePartial(e.target.checked)}
+                  inputProps={{ 'aria-label': PARTIAL_LABEL }}
+                />
+              }
+              label={`同时${PARTIAL_LABEL}（${
+                preview.partial_visible_docs - preview.visible_docs
+              } 篇）`}
+            />
+            {includePartial && (
+              <Alert severity='warning'>
+                这 {preview.partial_visible_docs - preview.visible_docs}{' '}
+                篇在知识库内只给部分成员看，创建后拿到链接的人都能看到。只对这条链接生效，「完全禁止」的始终不会显示。
+              </Alert>
+            )}
+          </Box>
+        )}
+        {editing && link.include_partial && (
+          <Box>
+            <FormControlLabel
+              sx={{ ml: -0.5 }}
+              control={
+                <Checkbox
+                  size='small'
+                  checked={includePartial}
+                  onChange={e => setIncludePartial(e.target.checked)}
+                  inputProps={{ 'aria-label': PARTIAL_LABEL }}
+                />
+              }
+              label={PARTIAL_LABEL}
+            />
+            <Hint>
+              {includePartial
+                ? '这条链接会对外显示只给部分成员看的内容（「完全禁止」的除外）。'
+                : '取消后这些内容不再对外显示；如果分享的目录或文档本身只给部分成员看，链接会失效。已经打开的页面需要重新打开。'}
+            </Hint>
+          </Box>
         )}
         {editing && (
           <Hint>

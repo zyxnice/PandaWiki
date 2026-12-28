@@ -2,8 +2,10 @@
 // can also look at one other or all knowledge bases). The switch "允许对外分享"
 // (full control only), counters, filters, and per link: copy, change, disable,
 // enable, delete and its records. Expired and disabled links stay listed.
-// The backend decides who may do what (can_manage, copyable, ip_visible);
-// this page only hides what would be refused. Rules:
+// Links that show content open only to some members ("部分开放", chosen by
+// full control) are marked and can be filtered. The backend decides who may
+// do what (can_manage, can_change, copyable, ip_visible); this page only
+// hides what would be refused. Rules:
 // docs/adr/ADR-0002-external-share-links.md.
 import NoData from '@/assets/images/nodata.png';
 import Card from '@/components/Card';
@@ -30,6 +32,8 @@ import {
   expiryText,
   formatShareTime,
   openForever,
+  PARTIAL_LABEL,
+  PARTIAL_SHORT,
   SHARE_LINK_ACCESS,
   SHARE_LINK_STATUS,
   shareLinkCopyText,
@@ -65,6 +69,7 @@ const emptyFilters: Filters = {
   status: '',
   access: '',
   creator_id: '',
+  partial: '',
   query: '',
   sort: 'created_at',
   order: 'desc',
@@ -275,7 +280,7 @@ const ShareLinks = () => {
       title: '名称',
       dataIndex: 'node_name',
       render: (name: string, it: ShareLinkItem) => (
-        <Stack sx={{ minWidth: 220 }}>
+        <Stack sx={{ minWidth: 200 }}>
           <Stack direction={'row'} alignItems={'center'} gap={0.5}>
             {openable(it) ? (
               <ButtonBase
@@ -294,6 +299,18 @@ const ShareLinks = () => {
                   size='small'
                   color='error'
                   label='永久匿名'
+                  sx={{ flexShrink: 0 }}
+                />
+              </Tooltip>
+            )}
+            {it.include_partial && (
+              <Tooltip
+                title={`这条链接${PARTIAL_LABEL}（由完全控制权限或系统管理员确认），拿到链接的人都能看到；「完全禁止」的不会显示。只有完全控制权限和系统管理员能修改、恢复或复制。`}
+              >
+                <Chip
+                  size='small'
+                  color='warning'
+                  label={PARTIAL_SHORT}
                   sx={{ flexShrink: 0 }}
                 />
               </Tooltip>
@@ -325,12 +342,14 @@ const ShareLinks = () => {
       title: '访问方式',
       dataIndex: 'access',
       width: 90,
-      render: (a: ShareLinkItem['access']) => SHARE_LINK_ACCESS[a] || a,
+      render: (a: ShareLinkItem['access']) => (
+        <Box sx={{ whiteSpace: 'nowrap' }}>{SHARE_LINK_ACCESS[a] || a}</Box>
+      ),
     },
     {
       title: '有效期',
       dataIndex: 'expires_at',
-      width: 150,
+      width: 140,
       render: (_: unknown, it: ShareLinkItem) => (
         <Box sx={{ whiteSpace: 'nowrap' }}>{expiryText(it)}</Box>
       ),
@@ -338,7 +357,7 @@ const ShareLinks = () => {
     {
       title: '状态',
       dataIndex: 'status',
-      width: 130,
+      width: 116,
       render: (s: ShareLinkItem['status']) => {
         const st = SHARE_LINK_STATUS[s];
         return (
@@ -356,7 +375,7 @@ const ShareLinks = () => {
     {
       title: '创建',
       dataIndex: 'created_at',
-      width: 140,
+      width: 136,
       render: (t: string, it: ShareLinkItem) => (
         <>
           <Ellipsis>{it.creator_name || '-'}</Ellipsis>
@@ -371,7 +390,7 @@ const ShareLinks = () => {
     {
       title: '访问',
       dataIndex: 'visit_count',
-      width: 150,
+      width: 140,
       render: (n: number, it: ShareLinkItem) => (
         <>
           <Box>
@@ -395,9 +414,10 @@ const ShareLinks = () => {
     {
       title: '操作',
       dataIndex: 'id',
-      width: 170,
+      width: 184,
       render: (_: string, it: ShareLinkItem) => (
-        <Stack direction={'row'} gap={1} sx={{ whiteSpace: 'nowrap' }}>
+        // room on the right: "更多" is not at the edge of the card
+        <Stack direction={'row'} gap={1} sx={{ whiteSpace: 'nowrap', pr: 2 }}>
           {it.copyable && (
             <ButtonBase
               disableRipple
@@ -411,7 +431,7 @@ const ShareLinks = () => {
               复制
             </ButtonBase>
           )}
-          {it.can_manage && (
+          {it.can_change && (
             <ButtonBase
               disableRipple
               sx={{ color: 'primary.main' }}
@@ -520,9 +540,14 @@ const ShareLinks = () => {
                 color={summary.open_forever ? 'error.main' : undefined}
               />
               <Counter
-                label='7 天内到期'
+                label='3 天内到期'
                 value={summary.expiring_soon}
                 color={summary.expiring_soon ? 'warning.main' : undefined}
+              />
+              <Counter
+                label={PARTIAL_SHORT}
+                value={summary.partial}
+                color={summary.partial ? 'warning.main' : undefined}
               />
             </Stack>
           )}
@@ -604,6 +629,20 @@ const ShareLinks = () => {
           </Select>
           <Select
             size='small'
+            displayEmpty
+            value={filters.partial}
+            onChange={e =>
+              setFilter({ partial: e.target.value as Filters['partial'] })
+            }
+            inputProps={{ 'aria-label': '分享范围' }}
+            sx={{ minWidth: 150 }}
+          >
+            <MenuItem value=''>全部范围</MenuItem>
+            <MenuItem value='yes'>{PARTIAL_SHORT}</MenuItem>
+            <MenuItem value='no'>不含部分开放内容</MenuItem>
+          </Select>
+          <Select
+            size='small'
             value={`${filters.sort}:${filters.order}`}
             onChange={e => {
               const [sort, order] = e.target.value.split(':');
@@ -664,7 +703,8 @@ const ShareLinks = () => {
             ...tableSx,
             // narrow windows scroll sideways instead of squeezing the columns
             '.MuiTableContainer-root': { overflowX: 'auto' },
-            '.MuiTable-root': { minWidth: 1200 },
+            // fits 1440-wide windows without scrolling
+            '.MuiTable-root': { minWidth: 1100 },
           }}
           rowSelection={{
             selectedRowKeys: selected,
@@ -702,7 +742,14 @@ const ShareLinks = () => {
         />
       </Card>
 
-      <Menu anchorEl={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
+      <Menu
+        anchorEl={menu?.el}
+        open={!!menu}
+        onClose={() => setMenu(null)}
+        // opens to the left: the last column is next to the edge
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+      >
         {menu?.copy
           ? [
               <MenuItem
@@ -735,7 +782,7 @@ const ShareLinks = () => {
                 >
                   停用
                 </MenuItem>
-              ) : (
+              ) : menu.link.can_change ? (
                 <MenuItem
                   key='enable'
                   onClick={() => {
@@ -745,7 +792,7 @@ const ShareLinks = () => {
                 >
                   恢复
                 </MenuItem>
-              ),
+              ) : null,
               <MenuItem
                 key='delete'
                 sx={{ color: 'error.main' }}

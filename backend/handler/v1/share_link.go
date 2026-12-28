@@ -55,7 +55,8 @@ var shareLinkErrors = []error{
 	domain.ErrShareLinkOff, domain.ErrShareLinkNoSecret, domain.ErrShareLinkNotFound, domain.ErrShareLinkNodeNotFound,
 	domain.ErrShareLinkUnpublished, domain.ErrShareLinkRestricted, domain.ErrShareLinkPassword, domain.ErrShareLinkExpiry,
 	domain.ErrShareLinkExpiryChoice, domain.ErrShareLinkConfirmOpen, domain.ErrShareLinkLimit, domain.ErrShareLinkNotOwner,
-	domain.ErrShareLinkKBNotFound, domain.ErrShareLinkChanged,
+	domain.ErrShareLinkKBNotFound, domain.ErrShareLinkChanged, domain.ErrShareLinkPartialRight, domain.ErrShareLinkPartial,
+	domain.ErrShareLinkPartialOwner,
 }
 
 func (h *ShareLinkHandler) fail(c echo.Context, msg string, err error) error {
@@ -127,7 +128,7 @@ func (h *ShareLinkHandler) UpdateSetting(c echo.Context) error {
 // Preview
 //
 //	@Summary		分享前预览
-//	@Description	对这个目录或文档创建分享链接，现在会让外部人员看到多少篇文档（visible_docs）、目录下有多少篇因为访问范围不是「完全开放」被排除（excluded_docs）；shareable 为 false 时 reason 说明原因（没有发布、访问范围受限）。需要文档管理权限，不接受 API Token。
+//	@Description	对这个目录或文档创建分享链接，现在会让外部人员看到多少篇文档（visible_docs）、目录下有多少篇因为访问范围不是「完全开放」被排除（excluded_docs）；partial_visible_docs / partial_excluded_docs 是勾选「同时包含只给部分成员看的内容」（include_partial）后的数量，「完全禁止」始终排除。partial_required 表示目录或文档本身（或上级目录）是「部分开放」，必须带 include_partial 和 confirm_partial；can_include_partial 表示调用者能这样做（完全控制或系统管理员）。shareable 为 false 时 reason 说明原因（没有发布、完全禁止、需要完全控制）。需要文档管理权限，不接受 API Token。
 //	@Tags			share_link
 //	@Produce		json
 //	@Security		bearerAuth
@@ -140,7 +141,7 @@ func (h *ShareLinkHandler) Preview(c echo.Context) error {
 	if ok, err := h.bind(c, &req); !ok {
 		return err
 	}
-	resp, err := h.usecase.Preview(c.Request().Context(), req.KBID, req.NodeID)
+	resp, err := h.usecase.Preview(c.Request().Context(), req.KBID, req.NodeID, callerID(c))
 	if err != nil {
 		return h.fail(c, "获取预览失败", err)
 	}
@@ -150,7 +151,7 @@ func (h *ShareLinkHandler) Preview(c echo.Context) error {
 // Create
 //
 //	@Summary		创建对外分享链接
-//	@Description	对一个已发布、访问范围为「完全开放」的目录或文档创建链接。expires_at 和 permanent 二选一；access 为 password 时 password 为 6 到 32 位；永久且匿名时 confirm_open 须为 true。返回里的 token（地址 /s#{token}）和 password 之后可以用 /secret 再取。知识库须已打开对外分享。需要文档管理权限，不接受 API Token。
+//	@Description	对一个已发布的目录或文档创建链接：「完全禁止」的（或上级目录是）不能分享；「部分开放」的（或上级目录是）、或要同时包含目录下「部分开放」的内容，须 include_partial 和 confirm_partial 都为 true，且只有完全控制权限和系统管理员能这样做。expires_at 和 permanent 二选一；access 为 password 时 password 为 6 到 32 位；永久且匿名时 confirm_open 须为 true。返回里的 token（地址 /s#{token}）和 password 之后可以用 /secret 再取。知识库须已打开对外分享。需要文档管理权限，不接受 API Token。
 //	@Tags			share_link
 //	@Accept			json
 //	@Produce		json
@@ -197,7 +198,7 @@ func (h *ShareLinkHandler) list(c echo.Context, req *domain.ShareLinkListReq) er
 // List
 //
 //	@Summary		分享链接列表
-//	@Description	这个知识库的全部分享链接（停用、过期的也在），可按状态、访问方式、创建人、目录或文档筛选，按名称搜索，按创建时间、到期时间（永久排最后）、访问次数排序。summary 是筛选前的数量：有效（含即将到期）、其中匿名、永久、永久且匿名、7 天内到期。can_manage 表示调用者能修改这条（创建人或完全控制）。不返回标识和密码。需要文档管理权限，不接受 API Token。
+//	@Description	这个知识库的全部分享链接（停用、过期的也在），可按状态、访问方式、创建人、目录或文档筛选，按名称搜索，按创建时间、到期时间（永久排最后）、访问次数排序。summary 是筛选前的数量：有效（含即将到期）、其中匿名、永久、永久且匿名、3 天内到期、含部分开放内容。partial 为 yes / no 时只看带 / 不带 include_partial 的。can_manage 表示调用者能停用、删除这条（创建人或完全控制），can_change 表示能修改、恢复、复制（带 include_partial 的只有完全控制和系统管理员）。不返回标识和密码。需要文档管理权限，不接受 API Token。
 //	@Tags			share_link
 //	@Produce		json
 //	@Security		bearerAuth
@@ -253,7 +254,7 @@ func (h *ShareLinkHandler) ListAll(c echo.Context) error {
 // Secret
 //
 //	@Summary		取分享链接的标识和密码
-//	@Description	用于复制链接（地址 /s#{token}）和密码。token 或 password 为空表示不能再显示（换过 JWT_SECRET），需要重新设置密码或重新创建链接。只有创建人和完全控制权限能取，不接受 API Token。
+//	@Description	用于复制链接（地址 /s#{token}）和密码。token 或 password 为空表示不能再显示（换过 JWT_SECRET），需要重新设置密码或重新创建链接。只有创建人和完全控制权限能取（带 include_partial 的只有完全控制和系统管理员），不接受 API Token。
 //	@Tags			share_link
 //	@Produce		json
 //	@Security		bearerAuth
@@ -276,7 +277,7 @@ func (h *ShareLinkHandler) Secret(c echo.Context) error {
 // Update
 //
 //	@Summary		修改分享链接
-//	@Description	修改有效期（expires_at 和 permanent 二选一）和访问方式。access 为 password 时，password 为空表示不改密码（原来是匿名的必须填）。改密码或访问方式后，已经打开的会话立即失效。永久且匿名时 confirm_open 须为 true。只有创建人和完全控制权限能改，不接受 API Token。
+//	@Description	修改有效期（expires_at 和 permanent 二选一）和访问方式。access 为 password 时，password 为空表示不改密码（原来是匿名的必须填）。改密码或访问方式后，已经打开的会话立即失效。永久且匿名时 confirm_open 须为 true。include_partial 不填表示不改，改成 true 时同创建一样须 confirm_partial 和完全控制；改动后已经打开的会话失效。只有创建人和完全控制权限能改（带 include_partial 的只有完全控制和系统管理员），不接受 API Token。
 //	@Tags			share_link
 //	@Accept			json
 //	@Produce		json
@@ -321,7 +322,7 @@ func (h *ShareLinkHandler) Disable(c echo.Context) error {
 // Enable
 //
 //	@Summary		重新启用分享链接
-//	@Description	停用前打开的会话不会恢复，需要重新输入密码。只有创建人和完全控制权限能用，不接受 API Token。
+//	@Description	停用前打开的会话不会恢复，需要重新输入密码。只有创建人和完全控制权限能用（带 include_partial 的只有完全控制和系统管理员），不接受 API Token。
 //	@Tags			share_link
 //	@Accept			json
 //	@Produce		json

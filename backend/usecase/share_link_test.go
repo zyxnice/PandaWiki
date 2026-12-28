@@ -1,11 +1,15 @@
 package usecase
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
+	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/repo/pg"
 )
 
@@ -35,6 +39,7 @@ func TestShareTreeScope(t *testing.T) {
 	open := domain.NodePermissions{Visible: o, Visitable: o, Answerable: o}
 	partial := domain.NodePermissions{Visible: o, Visitable: p, Answerable: p}
 	hidden := domain.NodePermissions{Visible: c, Visitable: o, Answerable: o}
+	closedDoc := domain.NodePermissions{Visible: p, Visitable: c, Answerable: c}
 	tree := shareTreeOf(
 		treeNode("top", "", true, open),
 		treeNode("a", "top", false, open),
@@ -45,16 +50,19 @@ func TestShareTreeScope(t *testing.T) {
 		treeNode("c1", "closed", false, open),
 		treeNode("c2", "closed", false, open),
 		treeNode("empty", "top", true, open),
+		treeNode("pf", "top", true, partial), // only with include_partial
+		treeNode("pd", "pf", false, open),
+		treeNode("pclosed", "pf", false, closedDoc), // never
 		// a loop in the data
 		treeNode("x", "y", true, open),
 		treeNode("y", "x", true, open),
 		treeNode("in-loop", "x", false, open),
 	)
-	s := tree.scope("top")
-	if s.root == nil || s.docs != 2 || s.excluded != 3 {
+	s := tree.scope("top", false)
+	if s.root == nil || s.docs != 2 || s.excluded != 5 {
 		t.Fatalf("top: docs %d, excluded %d", s.docs, s.excluded)
 	}
-	for id, want := range map[string]bool{"top": true, "a": true, "sub": true, "b": true, "empty": true, "r": false, "closed": false, "c1": false, "c2": false, "x": false} {
+	for id, want := range map[string]bool{"top": true, "a": true, "sub": true, "b": true, "empty": true, "r": false, "closed": false, "c1": false, "c2": false, "x": false, "pf": false, "pd": false} {
 		if s.in[id] != want {
 			t.Errorf("%s in scope: %v", id, s.in[id])
 		}
@@ -74,25 +82,56 @@ func TestShareTreeScope(t *testing.T) {
 	}
 	// a document below a folder that is not shareable: not on its own
 	// either
-	if s := tree.scope("c1"); s.root != nil || s.excluded != 1 {
+	if s := tree.scope("c1", false); s.root != nil || s.excluded != 1 {
 		t.Errorf("c1: %+v", s)
 	}
-	if s := tree.scope("closed"); s.root != nil || s.excluded != 2 || len(s.in) != 0 {
+	if s := tree.scope("closed", false); s.root != nil || s.excluded != 2 || len(s.in) != 0 {
 		t.Errorf("closed: %+v", s)
 	}
-	if s := tree.scope("r"); s.root != nil {
+	if s := tree.scope("r", false); s.root != nil {
 		t.Error("partial document shared")
 	}
-	if s := tree.scope("b"); s.root == nil || s.docs != 1 || len(s.in) != 1 {
+	if s := tree.scope("b", false); s.root == nil || s.docs != 1 || len(s.in) != 1 {
 		t.Errorf("b: %+v", s)
 	}
-	if s := tree.scope("gone"); s.root != nil {
+	if s := tree.scope("gone", false); s.root != nil {
 		t.Error("a node not in the release")
 	}
 	// the loop ends
-	if s := tree.scope("x"); s.root == nil || s.docs != 1 {
+	if s := tree.scope("x", false); s.root == nil || s.docs != 1 {
 		t.Errorf("x: %+v", s)
 	}
+
+	// include_partial: partial content too, closed never, not even below or
+	// above a partial folder
+	wide := tree.scope("top", true)
+	if wide.root == nil || wide.docs != 4 || wide.excluded != 3 {
+		t.Fatalf("top with partial: docs %d, excluded %d", wide.docs, wide.excluded)
+	}
+	for id, want := range map[string]bool{"a": true, "b": true, "r": true, "pf": true, "pd": true, "pclosed": false, "closed": false, "c1": false} {
+		if wide.in[id] != want {
+			t.Errorf("%s in the scope with partial: %v", id, wide.in[id])
+		}
+	}
+	if s := tree.scope("pd", false); s.root != nil {
+		t.Error("below a partial folder without the option")
+	}
+	if s := tree.scope("pd", true); s.root == nil || s.docs != 1 {
+		t.Errorf("below a partial folder with the option: %+v", s)
+	}
+	if s := tree.scope("r", true); s.root == nil {
+		t.Error("partial document with the option")
+	}
+	for _, id := range []string{"pclosed", "c1", "closed"} {
+		if s := tree.scope(id, true); s.root != nil {
+			t.Errorf("%s: closed shown with the option", id)
+		}
+	}
+	// what the option of one link adds is not in the scope of the other
+	if s := tree.scope("top", false); s.in["pd"] || s.in["r"] {
+		t.Error("the option of another link leaked")
+	}
+
 	if got := tree.location("b", map[string]string{"nav": "导航"}); got != "导航 / name-top / name-sub" {
 		t.Errorf("location: %q", got)
 	}
@@ -162,5 +201,91 @@ func TestShareLinkFileSessions(t *testing.T) {
 	}
 	if got := FileSessions(map[string]string{"pw_sl_x": "1"}); len(got) != 0 {
 		t.Errorf("not an id: %v", got)
+	}
+}
+
+func TestShareLinkPartialRights(t *testing.T) {
+	plain := &domain.ShareLink{CreatorID: "doc"}
+	partial := &domain.ShareLink{CreatorID: "doc", IncludePartial: true}
+	creator := shareLinkRights{userID: "doc"}
+	full := shareLinkRights{userID: "boss", full: true}
+	other := shareLinkRights{userID: "other"}
+	for _, c := range []struct {
+		name             string
+		r                shareLinkRights
+		l                *domain.ShareLink
+		manages, changes bool
+	}{
+		{"creator, plain", creator, plain, true, true},
+		// the creator lost full control: may still disable and delete
+		{"creator, partial", creator, partial, true, false},
+		{"full control, partial", full, partial, true, true},
+		{"another document manager", other, plain, false, false},
+		{"another document manager, partial", other, partial, false, false},
+	} {
+		if c.r.manages(c.l) != c.manages || c.r.changes(c.l) != c.changes {
+			t.Errorf("%s: manages %v, changes %v", c.name, c.r.manages(c.l), c.r.changes(c.l))
+		}
+	}
+}
+
+func TestShareLinkCheckPartial(t *testing.T) {
+	required := func(can bool) *domain.ShareLinkPreviewResp {
+		return &domain.ShareLinkPreviewResp{PartialRequired: true, CanIncludePartial: can}
+	}
+	below := func(can bool) *domain.ShareLinkPreviewResp {
+		return &domain.ShareLinkPreviewResp{CanIncludePartial: can}
+	}
+	for _, c := range []struct {
+		name             string
+		p                *domain.ShareLinkPreviewResp
+		include, confirm bool
+		want             error
+	}{
+		{"open, no option", below(false), false, false, nil},
+		// a document manager, however the request is made
+		{"document manager, required", required(false), true, true, domain.ErrShareLinkPartialRight},
+		{"document manager, required, no option", required(false), false, false, domain.ErrShareLinkPartialRight},
+		{"document manager, option below", below(false), true, true, domain.ErrShareLinkPartialRight},
+		{"full control, required, no option", required(true), false, false, domain.ErrShareLinkPartial},
+		{"full control, required, not confirmed", required(true), true, false, domain.ErrShareLinkPartial},
+		{"full control, required, confirmed", required(true), true, true, nil},
+		{"full control, option below, not confirmed", below(true), true, false, domain.ErrShareLinkPartial},
+		{"full control, option below, confirmed", below(true), true, true, nil},
+	} {
+		if got := checkPartial(c.p, c.include, c.confirm); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+// A visitor's page never waits for the visits: when they cannot be written
+// as fast as they come, the queue fills and the rest are dropped (counted,
+// logged once a minute) instead of holding the request.
+func TestShareLinkRecordNeverWaits(t *testing.T) {
+	var buf bytes.Buffer
+	u := &ShareLinkUsecase{
+		visits: make(chan *domain.ShareLinkVisit, 2), // nobody writes them
+		logger: &log.Logger{Logger: slog.New(slog.NewTextHandler(&buf, nil))},
+		now:    time.Now,
+	}
+	l := domain.ShareLink{ID: "l", KBID: "kb"}
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 50; i++ {
+			u.record(l, domain.ShareLinkVisitView, "n", ShareLinkRequest{IP: "10.0.0.1", UserAgent: "ua"})
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("recording a visit waited for the queue")
+	}
+	if got := u.dropped.Load(); got != 48 {
+		t.Errorf("dropped %d, want 48", got)
+	}
+	if n := strings.Count(buf.String(), "visits dropped"); n != 1 {
+		t.Errorf("logged %d times:\n%s", n, buf.String())
 	}
 }

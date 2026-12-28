@@ -3,7 +3,9 @@
 // the second question for a permanent anonymous link, copying), and "分享"
 // (the switch, counters, states, filters, copying with the password, what
 // members who did not create a link cannot do, records without the source
-// address, disabling several, all knowledge bases for administrators).
+// address, disabling several, all knowledge bases for administrators),
+// content open only to some members (only full control, confirmed, an option
+// below a folder, marked in the list), and the width of 1440 windows.
 // The helpers without React are checked at the end. Rules:
 // docs/adr/ADR-0002-external-share-links.md. Run: pnpm test (needs Chrome
 // or Chromium, CHROME_BIN picks one; SHOTS=<dir> keeps pictures).
@@ -36,6 +38,7 @@ const link = (name, over = {}) => ({
   permanent: false,
   expires_at: at(30),
   disabled_at: null,
+  include_partial: false,
   status: 'active',
   visible_docs: 1,
   creator_id: 'u-me',
@@ -46,6 +49,7 @@ const link = (name, over = {}) => ({
   created_at: at(-1),
   updated_at: at(-1),
   can_manage: true,
+  can_change: true,
   copyable: true,
   password_copyable: true,
   ...over,
@@ -205,11 +209,14 @@ const rows = () =>
   page.run(
     `[...document.querySelectorAll('tbody tr')].map(it => [...it.cells].map(c => c.innerText.trim()))`,
   );
-const visit = async (role = 'member') => {
-  await page.open(`http://127.0.0.1:${site.port}/?role=${role}`, {
-    width: 1500,
-    height: 1000,
-  });
+const visit = async (role = 'member', width = 1500, inset = '0,0') => {
+  await page.open(
+    `http://127.0.0.1:${site.port}/?role=${role}&inset=${inset}`,
+    {
+      width,
+      height: width === 1500 ? 1000 : 900,
+    },
+  );
   await seen('对外分享');
 };
 
@@ -244,6 +251,10 @@ beforeEach(() => {
       reason: '',
       visible_docs: 5,
       excluded_docs: 2,
+      partial_required: false,
+      partial_visible_docs: 5,
+      partial_excluded_docs: 2,
+      can_include_partial: false,
       suggested_password: 'Ab3dEf7h',
     },
     links: [],
@@ -253,6 +264,7 @@ beforeEach(() => {
       permanent: 0,
       open_forever: 0,
       expiring_soon: 0,
+      partial: 0,
     },
     sent: [],
     asked: [],
@@ -364,13 +376,10 @@ test(
       ...s.preview,
       type: 2,
       shareable: false,
-      reason:
-        '访问范围是「部分开放」或「完全禁止」（或所在目录是），不能对外分享',
+      reason: '访问范围是「完全禁止」（或所在目录是），不能对外分享',
     };
     await page.click('测试：分享文档');
-    await seen(
-      '访问范围是「部分开放」或「完全禁止」（或所在目录是），不能对外分享',
-    );
+    await seen('访问范围是「完全禁止」（或所在目录是），不能对外分享');
     assert.equal(await page.run(`!!${page.find('创建链接')}`), false);
   },
 );
@@ -382,6 +391,7 @@ test('the overview: counters, states, filters, copying', { skip }, async () => {
     permanent: 1,
     open_forever: 1,
     expiring_soon: 1,
+    partial: 0,
   };
   s.links = [
     link('安装指南'),
@@ -400,6 +410,7 @@ test('the overview: counters, states, filters, copying', { skip }, async () => {
       creator_id: 'u-2',
       creator_name: '李四',
       can_manage: false,
+      can_change: false,
       copyable: false,
       password_copyable: false,
       password_failures: 4,
@@ -409,7 +420,7 @@ test('the overview: counters, states, filters, copying', { skip }, async () => {
   await seen('安装指南');
   assert.match(
     await text(),
-    /有效链接\s*3[^]*其中匿名\s*1[^]*其中永久\s*1[^]*永久且匿名\s*1[^]*7 天内到期\s*1/,
+    /有效链接\s*3[^]*其中匿名\s*1[^]*其中永久\s*1[^]*永久且匿名\s*1[^]*3 天内到期\s*1[^]*含部分开放内容\s*0/,
   );
   const states = (await rows()).map(r => r[5]);
   assert.deepEqual(states, [
@@ -467,7 +478,7 @@ test('changing, disabling several, the records', { skip }, async () => {
   s.links = [
     link('安装指南'),
     link('常见问题'),
-    link('别人的', { creator_id: 'u-2', can_manage: false }),
+    link('别人的', { creator_id: 'u-2', can_manage: false, can_change: false }),
   ];
   await visit();
   await seen('安装指南');
@@ -555,6 +566,248 @@ test('the switch asks first', { skip }, async () => {
   ]);
   await seen('这个知识库没有打开「允许对外分享」');
 });
+
+/** a disabled button is not found */
+const canCreate = () => page.run(`!!${page.find('创建链接')}`);
+
+test(
+  'content open only to some members: full control confirms',
+  { skip },
+  async () => {
+    s.preview = {
+      ...s.preview,
+      partial_required: true,
+      can_include_partial: true,
+      visible_docs: 0,
+      excluded_docs: 4,
+      partial_visible_docs: 3,
+      partial_excluded_docs: 1,
+    };
+    await visit();
+    await page.click('测试：分享文档');
+    await seen(
+      '这份内容在知识库内只给部分成员看，创建后拿到链接的人都能看到。当前会对外可见 3 篇文档，另有 1 篇访问范围是「完全禁止」，不会显示。',
+    );
+    await seen(
+      '目录下当前有 3 篇文档对外可见，另有 1 篇访问范围是「完全禁止」',
+    );
+    // nothing to create until it is ticked
+    assert.equal(await canCreate(), false);
+    await shot('admin-partial-confirm');
+    await page.clickOn(
+      `document.querySelector('[aria-label=确认对外分享只给部分成员看的内容]')`,
+    );
+    await page.until(`!!${page.find('创建链接')}`);
+    await page.click('创建链接');
+    await seen('分享链接已创建');
+    const [[, body]] = s.sent;
+    assert.deepEqual(
+      [body.include_partial, body.confirm_partial],
+      [true, true],
+    );
+  },
+);
+
+test(
+  'content open only to some members: document management is told whom to ask',
+  { skip },
+  async () => {
+    const right =
+      '这份内容（或所在目录）在知识库内只给部分成员看，只有完全控制权限的成员或系统管理员可以对外分享，请联系他们';
+    s.preview = {
+      ...s.preview,
+      shareable: false,
+      reason: right,
+      partial_required: true,
+      visible_docs: 0,
+      partial_visible_docs: 3,
+    };
+    await visit();
+    await page.click('测试：分享文档');
+    await seen(right);
+    assert.equal(await canCreate(), false);
+    assert.equal(
+      await page.run(
+        `!!document.querySelector('[aria-label=确认对外分享只给部分成员看的内容]')`,
+      ),
+      false,
+    );
+    await page.click('取消');
+    await closed();
+
+    // an open folder with such content below: without it, and no option
+    s.preview = {
+      ...s.preview,
+      shareable: true,
+      reason: '',
+      partial_required: false,
+      visible_docs: 5,
+      partial_visible_docs: 7,
+    };
+    await page.click('测试：分享文档');
+    await seen(
+      '如需包含只给部分成员看的内容，请联系完全控制权限的成员或系统管理员。',
+    );
+    assert.equal(
+      await page.run(
+        `!!document.querySelector('[aria-label=包含只给部分成员看的内容]')`,
+      ),
+      false,
+    );
+    await page.click('创建链接');
+    await seen('分享链接已创建');
+    const [[, body]] = s.sent;
+    assert.deepEqual(
+      [body.include_partial, body.confirm_partial],
+      [false, false],
+    );
+  },
+);
+
+test(
+  'content open only to some members below a folder: an option, off',
+  { skip },
+  async () => {
+    s.preview = {
+      ...s.preview,
+      can_include_partial: true,
+      visible_docs: 5,
+      excluded_docs: 3,
+      partial_visible_docs: 7,
+      partial_excluded_docs: 1,
+    };
+    await visit();
+    await page.click('测试：分享文档');
+    await seen('同时包含只给部分成员看的内容（2 篇）');
+    const box = `document.querySelector('[aria-label=包含只给部分成员看的内容]')`;
+    assert.equal(await page.run(`${box}.checked`), false);
+    await seen('目录下当前有 5 篇文档对外可见，另有 3 篇');
+    await page.clickOn(box);
+    await seen(
+      '这 2 篇在知识库内只给部分成员看，创建后拿到链接的人都能看到。只对这条链接生效，「完全禁止」的始终不会显示。',
+    );
+    await seen(
+      '目录下当前有 7 篇文档对外可见，另有 1 篇访问范围是「完全禁止」',
+    );
+    await shot('admin-partial-option');
+    await page.click('创建链接');
+    await seen('分享链接已创建');
+    const [[, body]] = s.sent;
+    assert.deepEqual(
+      [body.include_partial, body.confirm_partial],
+      [true, true],
+    );
+  },
+);
+
+test(
+  'the overview: links with content open only to some members',
+  { skip },
+  async () => {
+    s.summary = { ...s.summary, active: 2, partial: 1 };
+    s.links = [
+      link('项目目录', {
+        include_partial: true,
+        node_type: 1,
+        visible_docs: 3,
+      }),
+      // its creator lost full control: may disable and delete it only
+      link('交接目录', {
+        include_partial: true,
+        can_change: false,
+        copyable: false,
+        password_copyable: false,
+      }),
+      link('停掉的', {
+        include_partial: true,
+        status: 'disabled',
+        disabled_at: at(-1),
+        can_change: false,
+        copyable: false,
+        password_copyable: false,
+      }),
+      link('安装指南'),
+    ];
+    await visit();
+    await seen('项目目录');
+    assert.match(await text(), /含部分开放内容\s*1/);
+    const [mine, handed, stopped, plain] = await rows();
+    assert.match(mine[1], /^项目目录\s*含部分开放内容/);
+    assert.doesNotMatch(plain[1], /含部分开放内容/);
+    assert.equal(mine.at(-1).replace(/\s+/g, ''), '复制修改记录更多');
+    assert.equal(handed.at(-1).replace(/\s+/g, ''), '记录更多');
+    await shot('admin-partial-overview');
+    await inRow(1, '更多');
+    await seen('停用');
+    assert.deepEqual(
+      await page.run(
+        `[...document.querySelectorAll('[role=menuitem]')].map(it => it.textContent)`,
+      ),
+      ['停用', '删除'],
+    );
+    await page.key('Escape');
+    await noPopover();
+    await inRow(2, '更多');
+    await seen('删除');
+    assert.deepEqual(
+      await page.run(
+        `[...document.querySelectorAll('[role=menuitem]')].map(it => it.textContent)`,
+      ),
+      ['删除'],
+    );
+    await page.key('Escape');
+    assert.equal(stopped.at(-1).replace(/\s+/g, ''), '记录更多');
+
+    const last = () =>
+      s.asked.filter(([w]) => w === 'GET share_link/list').at(-1)[1];
+    await choose('分享范围', '含部分开放内容');
+    await waitFor(() => last().partial === 'yes', 'the filter');
+    await choose('分享范围', '不含部分开放内容');
+    await waitFor(() => last().partial === 'no', 'the filter');
+  },
+);
+
+test(
+  'a 1440 window: every column fits, the menu opens inside',
+  { skip },
+  async () => {
+    s.links = [
+      link('常见问题', { status: 'expired', expires_at: at(-3) }),
+      link('使用说明', {
+        node_type: 1,
+        include_partial: true,
+        status: 'expiring',
+        expires_at: at(2),
+        password_failures: 2,
+      }),
+    ];
+    // the console: a sidebar of 170 on the left, a margin of 16 on the right
+    await visit('member', 1440, '170,16');
+    await seen('使用说明');
+    const box = await page.run(`(() => {
+    const c = document.querySelector('.MuiTableContainer-root');
+    const more = [...document.querySelectorAll('tbody tr button')].filter(it => it.textContent === '更多').at(-1);
+    return { scroll: c.scrollWidth - c.clientWidth, right: c.getBoundingClientRect().right, more: more.getBoundingClientRect().right };
+  })()`);
+    assert.ok(box.scroll <= 1, `scrolls sideways by ${box.scroll}`);
+    assert.ok(
+      box.right - box.more >= 8,
+      `更多 ${box.right - box.more}px from the edge`,
+    );
+    await inRow(-1, '更多');
+    await seen('删除');
+    const menu = await page.run(`(() => {
+    const r = document.querySelector('.MuiMenu-paper').getBoundingClientRect();
+    return { left: r.left, right: r.right, width: innerWidth };
+  })()`);
+    assert.ok(
+      menu.left >= 0 && menu.right <= menu.width - 8,
+      JSON.stringify(menu),
+    );
+    await shot('admin-overview-1440');
+    await page.key('Escape');
+  },
+);
 
 test('the page is not under /share (nginx and Vite send ^/share to the api)', () => {
   const read = file => fs.readFileSync(path.join(root, file), 'utf8');

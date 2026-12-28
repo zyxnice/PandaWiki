@@ -120,18 +120,32 @@ func TestShareLinkKeys(t *testing.T) {
 func TestShareLinkShareable(t *testing.T) {
 	o, p, c := consts.NodeAccessPermOpen, consts.NodeAccessPermPartial, consts.NodeAccessPermClosed
 	for _, tc := range []struct {
-		perm NodePermissions
-		want bool
+		perm        NodePermissions
+		plain, wide bool
+		reach       ShareLinkReach
 	}{
-		{NodePermissions{Visible: o, Visitable: o, Answerable: o}, true},
-		{NodePermissions{Visible: o, Visitable: o, Answerable: c}, true}, // answering is not part of reading
-		{NodePermissions{Visible: o, Visitable: p, Answerable: o}, false},
-		{NodePermissions{Visible: p, Visitable: o, Answerable: o}, false},
-		{NodePermissions{Visible: c, Visitable: o, Answerable: o}, false},
-		{NodePermissions{Visible: o, Visitable: c, Answerable: o}, false},
+		{NodePermissions{Visible: o, Visitable: o, Answerable: o}, true, true, ShareLinkReachOpen},
+		{NodePermissions{Visible: o, Visitable: o, Answerable: c}, true, true, ShareLinkReachOpen}, // answering is not part of reading
+		{NodePermissions{Visible: o, Visitable: p, Answerable: o}, false, true, ShareLinkReachPartial},
+		{NodePermissions{Visible: p, Visitable: o, Answerable: o}, false, true, ShareLinkReachPartial},
+		{NodePermissions{Visible: p, Visitable: p, Answerable: p}, false, true, ShareLinkReachPartial},
+		// closed in either: never, with the option too
+		{NodePermissions{Visible: c, Visitable: o, Answerable: o}, false, false, ShareLinkReachClosed},
+		{NodePermissions{Visible: o, Visitable: c, Answerable: o}, false, false, ShareLinkReachClosed},
+		{NodePermissions{Visible: p, Visitable: c, Answerable: o}, false, false, ShareLinkReachClosed},
+		{NodePermissions{Visible: c, Visitable: p, Answerable: o}, false, false, ShareLinkReachClosed},
+		// a value this version does not know
+		{NodePermissions{Visible: "later", Visitable: o, Answerable: o}, false, false, ShareLinkReachClosed},
+		{NodePermissions{}, false, false, ShareLinkReachClosed},
 	} {
-		if got := ShareLinkShareable(tc.perm); got != tc.want {
+		if got := ShareLinkReachOf(tc.perm); got != tc.reach {
+			t.Errorf("%+v: reach %v", tc.perm, got)
+		}
+		if got := ShareLinkShareable(tc.perm, false); got != tc.plain {
 			t.Errorf("%+v: %v", tc.perm, got)
+		}
+		if got := ShareLinkShareable(tc.perm, true); got != tc.wide {
+			t.Errorf("%+v with the option: %v", tc.perm, got)
 		}
 	}
 }

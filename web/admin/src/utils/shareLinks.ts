@@ -51,7 +51,7 @@ export const SHARE_LINK_STATUS: Record<
   expiring: {
     label: '即将到期',
     color: 'warning',
-    hint: '7 天内到期',
+    hint: '3 天内到期',
   },
   expired: { label: '已过期', color: 'default', hint: '' },
   disabled: { label: '已停用', color: 'default', hint: '' },
@@ -128,6 +128,10 @@ export const expiryText = (
 export const sharePasswordProblem = (password: string): string =>
   /^\S{6,32}$/.test(password) ? '' : '密码须为 6 到 32 位，不能包含空格';
 
+/** a link that also shows content open only to some members */
+export const PARTIAL_LABEL = '包含只给部分成员看的内容';
+export const PARTIAL_SHORT = '含部分开放内容';
+
 /** what a line of the records says was done */
 export const SHARE_LINK_ACTIONS = {
   create: '创建',
@@ -149,7 +153,13 @@ export const describeChange = (a: ShareLinkAudit): string => {
     case 'switch':
       return c.enabled ? '打开「允许对外分享」' : '关闭「允许对外分享」';
     case 'create':
-      return [`有效期 ${expiry(c)}`, access(c)].filter(Boolean).join('，');
+      return [
+        `有效期 ${expiry(c)}`,
+        access(c),
+        c.include_partial ? PARTIAL_LABEL : '',
+      ]
+        .filter(Boolean)
+        .join('，');
     case 'update': {
       const parts: string[] = [];
       const b = c.before || {};
@@ -158,6 +168,10 @@ export const describeChange = (a: ShareLinkAudit): string => {
       if (b.access !== c.access)
         parts.push(`访问方式 ${access(b) || '-'} → ${access(c)}`);
       if (c.password_changed) parts.push('修改了密码');
+      if (!!b.include_partial !== !!c.include_partial)
+        parts.push(
+          c.include_partial ? `改为${PARTIAL_LABEL}` : `取消${PARTIAL_LABEL}`,
+        );
       return parts.join('，') || '未改动';
     }
     default:

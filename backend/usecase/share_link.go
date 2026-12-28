@@ -382,27 +382,36 @@ func (u *ShareLinkUsecase) Verify(ctx context.Context, req ShareLinkRequest, pas
 	if !row.HasPassword() {
 		return u.grant(&row.ShareLink), nil, 0, nil
 	}
-	wait, err := u.limiter.Blocked(ctx, row.ID, req.IP)
+	if password == "" || len(password) > 4*domain.ShareLinkPasswordMax {
+		// never compared, so not counted
+		wait, err := u.limiter.Blocked(ctx, row.ID, req.IP)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		if wait > 0 {
+			return nil, &domain.ErrCodeShareLinkTooMany, wait, nil
+		}
+		return nil, &domain.ErrCodeShareLinkWrongPassword, 0, nil
+	}
+	// counted before the comparison, so tries sent at once cannot all be
+	// compared before any of them is counted; given back when right
+	try, wait, err := u.limiter.Take(ctx, row.ID, req.IP)
 	if err != nil {
 		return nil, nil, 0, err
 	}
 	if wait > 0 {
 		return nil, &domain.ErrCodeShareLinkTooMany, wait, nil
 	}
-	if password == "" || len(password) > 4*domain.ShareLinkPasswordMax {
-		return nil, &domain.ErrCodeShareLinkWrongPassword, 0, nil
-	}
 	ok, err := u.checkPassword(ctx, row.PasswordHash, password)
 	if err != nil {
+		try.GiveBack(ctx) // not compared
 		return nil, nil, 0, err
 	}
 	if !ok {
-		if err := u.limiter.Failed(ctx, row.ID, req.IP); err != nil {
-			return nil, nil, 0, err
-		}
 		u.record(row.ShareLink, domain.ShareLinkVisitWrongPassword, "", req)
 		return nil, &domain.ErrCodeShareLinkWrongPassword, 0, nil
 	}
+	try.GiveBack(ctx)
 	return u.grant(&row.ShareLink), nil, 0, nil
 }
 

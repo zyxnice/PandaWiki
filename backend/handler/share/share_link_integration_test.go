@@ -21,6 +21,8 @@ import (
 	v1 "github.com/chaitin/panda-wiki/handler/v1"
 	"github.com/chaitin/panda-wiki/log"
 	pgrepo "github.com/chaitin/panda-wiki/repo/pg"
+	"github.com/chaitin/panda-wiki/store/cache"
+	"github.com/chaitin/panda-wiki/store/cache/cachetest"
 	"github.com/chaitin/panda-wiki/usecase"
 )
 
@@ -1462,4 +1464,119 @@ func TestIntegrationShareLinkVisitWriteFails(t *testing.T) {
 	if row := env.row(l.ID); row.VisitCount != 1 {
 		t.Errorf("counted %d after the failure", row.VisitCount)
 	}
+}
+
+// TestIntegrationShareLinkGuessTogether: passwords sent all at once are
+// compared no more often than the limits allow one after the other (ADR
+// "密码输错限制"). Against a real Redis with PW_IT_REDIS_ADDR (and
+// PW_IT_REDIS_PASSWORD), else miniredis.
+func TestIntegrationShareLinkGuessTogether(t *testing.T) {
+	env := newShareLinkEnv(t)
+	k1 := env.k1
+	sqlDB, err := env.db.DB.DB()
+	env.must(err)
+	sqlDB.SetMaxOpenConns(10) // as with MySQL: the tries wait for a connection, not the database
+	srv := cachetest.Start(t)
+	rdb, err := cache.NewCache(srv.Config("", "", 0, "pwit-guess-"+env.tag+":"))
+	env.must(err)
+	lg := &log.Logger{Logger: slog.New(slog.NewTextHandler(env.logs, nil))}
+	db := env.db
+	uc := usecase.NewShareLinkUsecase(pgrepo.NewShareLinkRepo(db, lg), env.repo, env.nodes, pgrepo.NewNavRepository(db, lg),
+		pgrepo.NewUserRepository(db, lg), env.kbs, pgrepo.NewUserAccessRepository(db, lg), rdb, env.cfg, lg)
+	env.switchOn(consoleFull, k1, true)
+
+	type tally struct{ right, wrong, tooMany int }
+	// burst sends n tries at once; try i from ip(i) with password pw(i)
+	burst := func(l domain.CreateShareLinkResp, n int, ip func(int) string, pw func(int) string) tally {
+		var (
+			mu  sync.Mutex
+			got tally
+			wg  sync.WaitGroup
+		)
+		start := make(chan struct{})
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				g, code, _, err := uc.Verify(env.ctx, usecase.ShareLinkRequest{KBID: k1.ID, Token: l.Token,
+					Cookie: func(string) string { return "" }, IP: ip(i), UserAgent: "it"}, pw(i))
+				mu.Lock()
+				defer mu.Unlock()
+				switch {
+				case err != nil:
+					t.Errorf("try %d: %v", i, err)
+				case g != nil:
+					got.right++
+				case code != nil && code.Code == domain.ErrCodeShareLinkWrongPassword.Code:
+					got.wrong++
+				case code != nil && code.Code == domain.ErrCodeShareLinkTooMany.Code:
+					got.tooMany++
+				default:
+					t.Errorf("try %d: %v", i, code)
+				}
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		return got
+	}
+	same := func(ip string) func(int) string { return func(int) string { return ip } }
+	wrongOnly := func(i int) string { return fmt.Sprintf("guess-%d", i) }
+	// every tenth try has the password
+	mixed := func(right string) func(int) string {
+		return func(i int) string {
+			if i%10 == 0 {
+				return right
+			}
+			return wrongOnly(i)
+		}
+	}
+
+	t.Run("one address", func(t *testing.T) {
+		l := env.create(consoleDoc, link(k1, env.node["D"], func(m map[string]any) { m["password"] = "it-together-1" }))
+		if got := burst(l, 200, same("203.0.113.150"), wrongOnly); got.wrong != domain.ShareLinkClientFailures || got.right != 0 {
+			t.Fatalf("200 wrong ones at once: %+v, want %d compared", got, domain.ShareLinkClientFailures)
+		}
+		if got := burst(l, 200, same("203.0.113.150"), mixed("it-together-1")); got.right+got.wrong != 0 {
+			t.Errorf("after the limit, with the password among them: %+v", got)
+		}
+	})
+
+	t.Run("many addresses", func(t *testing.T) {
+		l := env.create(consoleDoc, link(k1, env.node["D"], func(m map[string]any) { m["password"] = "it-together-2" }))
+		spread := func(i int) string { return fmt.Sprintf("198.18.%d.%d", i/250, 1+i%250) }
+		if got := burst(l, 500, spread, wrongOnly); got.wrong != domain.ShareLinkLinkFailures || got.right != 0 {
+			t.Fatalf("500 wrong ones at once: %+v, want %d compared", got, domain.ShareLinkLinkFailures)
+		}
+		if got := burst(l, 500, func(i int) string { return fmt.Sprintf("198.19.%d.%d", i/250, 1+i%250) }, mixed("it-together-2")); got.right+got.wrong != 0 {
+			t.Errorf("after the limit, with the password among them: %+v", got)
+		}
+		uc.FlushVisits()
+		if r := env.row(l.ID); r.PasswordFailures != int64(domain.ShareLinkLinkFailures) {
+			t.Errorf("recorded %d wrong passwords", r.PasswordFailures)
+		}
+	})
+
+	t.Run("the right password is not a wrong one", func(t *testing.T) {
+		l := env.create(consoleDoc, link(k1, env.node["D"], func(m map[string]any) { m["password"] = "it-together-3" }))
+		ip := same("203.0.113.151")
+		for i := 0; i < domain.ShareLinkClientFailures-1; i++ {
+			if got := burst(l, 1, ip, wrongOnly); got.wrong != 1 {
+				t.Fatalf("wrong %d: %+v", i, got)
+			}
+		}
+		for i := 0; i < 3; i++ {
+			if got := burst(l, 1, ip, func(int) string { return "it-together-3" }); got.right != 1 {
+				t.Fatalf("the password, time %d: %+v", i, got)
+			}
+		}
+		// one try is left: of many at once, one is compared
+		if got := burst(l, 50, ip, wrongOnly); got.wrong != 1 || got.right != 0 {
+			t.Errorf("then 50 wrong ones at once: %+v, want the last try left compared", got)
+		}
+		if got := burst(l, 50, ip, mixed("it-together-3")); got.right+got.wrong != 0 {
+			t.Errorf("after the limit, with the password among them: %+v", got)
+		}
+	})
 }

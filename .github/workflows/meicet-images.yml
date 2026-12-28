@@ -101,7 +101,7 @@ jobs:
         env:
           PW_IT_REDIS_ADDR: 127.0.0.1:6379
           PW_IT_REDIS_PASSWORD: adminpw
-        run: go test -count=1 -p 1 ./store/cache ./usecase ./pkg/wecom -run 'Shared|NoPrefix|Escapes|OAuthState|AccessTokenCache' -v
+        run: go test -count=1 -p 1 ./store/cache ./usecase ./pkg/wecom ./pkg/ratelimit -run 'Shared|NoPrefix|Escapes|OAuthState|AccessTokenCache|ShareLinkLimiter' -v
 
   pg-integration:
     runs-on: ubuntu-latest

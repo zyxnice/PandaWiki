@@ -47,7 +47,11 @@ type shareLinkWindow struct {
 	end   time.Time
 }
 
-func (l *ShareLinkLimiter) windows(linkID, ip string) []shareLinkWindow {
+// windows of the tries of ip on linkID while its password is version (any
+// text that changes with the password): a new password starts every count
+// again, so whoever kept a link locked by typing wrong ones on purpose is
+// shut out by changing it.
+func (l *ShareLinkLimiter) windows(linkID, version, ip string) []shareLinkWindow {
 	now := l.now()
 	w := func(prefix string, limit int, size time.Duration) shareLinkWindow {
 		n := now.UnixNano() / int64(size)
@@ -59,18 +63,19 @@ func (l *ShareLinkLimiter) windows(linkID, ip string) []shareLinkWindow {
 		}
 	}
 	return []shareLinkWindow{
-		w("share_link_pw_client:"+linkID+":"+ClientKey(ip), l.limits.ClientFailures, l.limits.ClientWindow),
-		w("share_link_pw_link:"+linkID, l.limits.LinkFailures, l.limits.LinkWindow),
+		w("share_link_pw_client:"+linkID+":"+version+":"+ClientKey(ip), l.limits.ClientFailures, l.limits.ClientWindow),
+		w("share_link_pw_link:"+linkID+":"+version, l.limits.LinkFailures, l.limits.LinkWindow),
 	}
 }
 
-// Blocked reports how long tries of ip on linkID are refused; 0 when one is
+// Blocked reports how long tries of ip on linkID (password version, see
+// windows) are refused; 0 when one is
 // allowed now. It counts nothing: for tries that are refused without a
 // comparison anyway (an empty password). An error means it is not known:
 // refuse the try.
-func (l *ShareLinkLimiter) Blocked(ctx context.Context, linkID, ip string) (time.Duration, error) {
+func (l *ShareLinkLimiter) Blocked(ctx context.Context, linkID, version, ip string) (time.Duration, error) {
 	var wait time.Duration
-	for _, w := range l.windows(linkID, ip) {
+	for _, w := range l.windows(linkID, version, ip) {
 		n, err := withTimeout(ctx, l.timeout, func(ctx context.Context) (int64, error) {
 			v, err := l.cache.Get(ctx, w.key).Int64()
 			if errors.Is(err, redis.Nil) {
@@ -131,14 +136,15 @@ type ShareLinkTry struct {
 	keys   []string
 }
 
-// Take counts a try of ip on linkID before its password is compared: in
+// Take counts a try of ip on linkID (password version, see windows) before
+// its password is compared: in
 // one step per window, a full window refuses it (wait > 0, nothing stays
 // counted) and otherwise counts it. So however many tries come at once, no
 // more passwords are compared than the limits allow. An error means it is
 // not known: refuse the try (counts already taken stay until they expire).
-func (l *ShareLinkLimiter) Take(ctx context.Context, linkID, ip string) (try *ShareLinkTry, wait time.Duration, err error) {
+func (l *ShareLinkLimiter) Take(ctx context.Context, linkID, version, ip string) (try *ShareLinkTry, wait time.Duration, err error) {
 	try = &ShareLinkTry{l: l, linkID: linkID}
-	for _, w := range l.windows(linkID, ip) {
+	for _, w := range l.windows(linkID, version, ip) {
 		n, err := withTimeout(ctx, l.timeout, func(ctx context.Context) (int64, error) {
 			return l.cache.RunScript(ctx, takeTry, w.key, w.limit, w.ttl.Milliseconds()).Int64()
 		})

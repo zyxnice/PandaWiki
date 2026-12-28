@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"gorm.io/gorm"
@@ -157,13 +158,14 @@ func (r *ShareLinkRepo) List(ctx context.Context, kbID string) ([]*domain.ShareL
 }
 
 // Update applies updates to link id of kbID and records audit, in one
-// transaction. Only when the link's session version is still version:
-// false (nothing written) when it changed meanwhile or the link is gone.
-func (r *ShareLinkRepo) Update(ctx context.Context, kbID, id string, version int64, updates map[string]any, audit *domain.ShareLinkAudit) (bool, error) {
+// transaction. Only when the link is still as it was read (session version
+// and updated_at): false (nothing written) when it changed meanwhile or the
+// link is gone.
+func (r *ShareLinkRepo) Update(ctx context.Context, kbID, id string, version int64, updatedAt time.Time, updates map[string]any, audit *domain.ShareLinkAudit) (bool, error) {
 	done := false
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		res := pg.HideParams(tx).Model(&domain.ShareLink{}).
-			Where("kb_id = ? AND id = ? AND session_version = ?", kbID, id, version).Updates(updates)
+			Where("kb_id = ? AND id = ? AND session_version = ? AND updated_at = ?", kbID, id, version, updatedAt).Updates(updates)
 		if res.Error != nil {
 			return fmt.Errorf("update share link: %w", res.Error)
 		}
@@ -205,15 +207,39 @@ type ShareLinkCounts struct {
 }
 
 // RecordVisits inserts visits and adds counts to the links, in one
-// transaction. Links deleted meanwhile are skipped.
+// transaction. The visits of links deleted meanwhile (with their knowledge
+// base or on their own) are dropped, addresses included: the links still
+// there are locked first, so a deletion either went before (they are not
+// found) or waits and then deletes the visits written here as well.
 func (r *ShareLinkRepo) RecordVisits(ctx context.Context, visits []*domain.ShareLinkVisit, counts map[string]ShareLinkCounts) error {
+	ids := make([]string, 0, len(counts))
+	for id := range counts {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids) // one order of locks for every writer
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if len(visits) > 0 {
-			if err := tx.CreateInBatches(visits, 200).Error; err != nil {
+		var alive []string
+		if err := tx.Model(&domain.ShareLink{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id IN ?", ids).Order("id").Pluck("id", &alive).Error; err != nil {
+			return fmt.Errorf("lock share links: %w", err)
+		}
+		there := make(map[string]bool, len(alive))
+		for _, id := range alive {
+			there[id] = true
+		}
+		kept := make([]*domain.ShareLinkVisit, 0, len(visits))
+		for _, v := range visits {
+			if there[v.LinkID] {
+				kept = append(kept, v)
+			}
+		}
+		if len(kept) > 0 {
+			if err := tx.CreateInBatches(kept, 200).Error; err != nil {
 				return fmt.Errorf("insert share link visits: %w", err)
 			}
 		}
-		for id, c := range counts {
+		for _, id := range alive {
+			c := counts[id]
 			updates := map[string]any{
 				"visit_count":       gorm.Expr("visit_count + ?", c.Views),
 				"password_failures": gorm.Expr("password_failures + ?", c.Failures),
@@ -322,10 +348,27 @@ func (r *ShareLinkRepo) GetShareTree(ctx context.Context, kbID string) (string, 
 	return releases[0].ID, nodes, nil
 }
 
+// GetLiveNodes returns the nodes ids of kbID as they are now (id, parent
+// and permissions only): the folders above a released node that are not in
+// the release. Missing ids are left out.
+func (r *ShareLinkRepo) GetLiveNodes(ctx context.Context, kbID string, ids []string) ([]*ShareTreeNode, error) {
+	nodes := []*ShareTreeNode{}
+	if len(ids) == 0 {
+		return nodes, nil
+	}
+	if err := r.db.WithContext(ctx).Model(&domain.Node{}).Where("kb_id = ? AND id IN ?", kbID, ids).
+		Select("id, parent_id, type, permissions").Find(&nodes).Error; err != nil {
+		return nil, fmt.Errorf("get live nodes: %w", err)
+	}
+	return nodes, nil
+}
+
 // deleteShareLinksTx removes everything about the share links of kbID (the
 // knowledge base is being deleted).
 func deleteShareLinksTx(tx *gorm.DB, kbID string) error {
-	for _, m := range []any{&domain.ShareLinkVisit{}, &domain.ShareLink{}, &domain.ShareLinkSetting{}, &domain.ShareLinkAudit{}} {
+	// the links first: RecordVisits locks them, so visits it writes
+	// meanwhile are deleted below, or it finds no link and writes none
+	for _, m := range []any{&domain.ShareLink{}, &domain.ShareLinkVisit{}, &domain.ShareLinkSetting{}, &domain.ShareLinkAudit{}} {
 		if err := tx.Where("kb_id = ?", kbID).Delete(m).Error; err != nil {
 			return fmt.Errorf("delete share links of kb: %w", err)
 		}

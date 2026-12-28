@@ -4,7 +4,8 @@
 -- the password as a bcrypt hash and an AES-GCM copy ('' for anonymous links).
 -- expires_at NULL = permanent. include_partial: full control chose to show
 -- content open only to some members ("部分开放") through this link; "完全禁止"
--- is never shown. session_version is raised to end every open
+-- is never shown. creator_name: the creator's account at creation, shown
+-- once it is deleted. session_version is raised to end every open
 -- session. share_link_settings: whether a knowledge base allows them (no row
 -- = off). share_link_visits: documents opened and wrong passwords, kept 90
 -- days. share_link_audits: who created, changed, disabled or deleted a link;
@@ -26,6 +27,7 @@ CREATE TABLE IF NOT EXISTS share_links (
     disabled_by       text        NOT NULL DEFAULT '',
     session_version   bigint      NOT NULL DEFAULT 1,
     creator_id        text        NOT NULL,
+    creator_name      text        NOT NULL DEFAULT '',
     updated_by        text        NOT NULL DEFAULT '',
     visit_count       bigint      NOT NULL DEFAULT 0,
     password_failures bigint      NOT NULL DEFAULT 0,

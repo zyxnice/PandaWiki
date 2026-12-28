@@ -5,6 +5,7 @@ package share
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -366,7 +367,9 @@ func TestIntegrationShareLinkVisitor(t *testing.T) {
 	t.Run("the session is no front-end login", func(t *testing.T) {
 		v := newVisitor("198.51.100.3")
 		env.open(v, k1, doc.Token)
-		if len(v.cookies) != 1 {
+		// the share session and which link is being read (pw_slv), nothing
+		// of the front-end login
+		if len(v.cookies) != 2 || v.cookies[domain.ShareLinkViewingCookie] == nil || v.cookies[domain.ShareLinkCookieName(doc.ID)] == nil {
 			t.Fatalf("cookies %v", v.cookies)
 		}
 		for _, target := range []string{
@@ -1425,6 +1428,18 @@ func TestIntegrationShareLinkPartial(t *testing.T) {
 			t.Errorf("audits: %+v / %+v", on, offed)
 		}
 	})
+
+	t.Run("a form opened before the option was turned off", func(t *testing.T) {
+		w := env.create(consoleFull, link(k1, env.node["F"], wideAnonymous))
+		opened := w.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		env.ok("turned off", update(consoleFull, w.ID, func(m map[string]any) { m["include_partial"], m["updated_at"] = false, opened }), nil)
+		env.refused("the form opened before", update(consoleFull, w.ID, func(m map[string]any) {
+			m["include_partial"], m["confirm_partial"], m["updated_at"] = true, true, opened
+		}), domain.ErrShareLinkChanged.Error())
+		if env.row(w.ID).IncludePartial {
+			t.Error("turned on again by a form opened before")
+		}
+	})
 }
 
 // TestIntegrationShareLinkVisitWriteFails: when the visits cannot be
@@ -1577,6 +1592,291 @@ func TestIntegrationShareLinkGuessTogether(t *testing.T) {
 		}
 		if got := burst(l, 50, ip, mixed("it-together-3")); got.right+got.wrong != 0 {
 			t.Errorf("after the limit, with the password among them: %+v", got)
+		}
+	})
+}
+
+// TestIntegrationShareLinkReview: what the review of the first version found
+// (docs/adr/ADR-0002-external-share-links.md).
+func TestIntegrationShareLinkReview(t *testing.T) {
+	env := newShareLinkEnv(t)
+	k1 := env.k1
+	env.switchOn(consoleFull, k1, true)
+	env.mode(k1, domain.FileAccessEnforce)
+	open, closed := perms(pOpen, pOpen, pOpen), perms(pPartial, pClosed, pClosed)
+	q := "?kb_id=" + k1.ID
+	update := func(role string, l domain.CreateShareLinkResp, change func(m map[string]any)) pwResp {
+		m := map[string]any{"kb_id": k1.ID, "id": l.ID, "access": "password", "password": "",
+			"expires_at": l.ExpiresAt.UTC().Format(time.RFC3339Nano)}
+		if change != nil {
+			change(m)
+		}
+		return env.call(role, http.MethodPost, "/api/v1/share_link/update", m)
+	}
+	list := func(role, query string) domain.ShareLinkListResp {
+		t.Helper()
+		var r domain.ShareLinkListResp
+		env.ok("list", env.call(role, http.MethodGet, "/api/v1/share_link/list"+q+"&page=1&per_page=100"+query, nil), &r)
+		return r
+	}
+	item := func(r domain.ShareLinkListResp, id string) *domain.ShareLinkItem {
+		for _, it := range r.Data {
+			if it.ID == id {
+				return it
+			}
+		}
+		return nil
+	}
+
+	t.Run("a form opened before another change saves nothing", func(t *testing.T) {
+		l := env.create(consoleDoc, link(k1, env.node["D"], anonymous))
+		opened := l.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		// full control sets a password meanwhile
+		env.ok("password", update(consoleFull, l, func(m map[string]any) { m["password"], m["updated_at"] = "it-tight-1", opened }), nil)
+		// the creator saves the form opened before: anonymous again
+		env.refused("stale form", update(consoleDoc, l, func(m map[string]any) { m["access"], m["updated_at"] = "anonymous", opened }),
+			domain.ErrShareLinkChanged.Error())
+		if env.row(l.ID).PasswordHash == "" {
+			t.Fatal("the password was undone")
+		}
+		// with the form opened again it is a choice
+		now := env.row(l.ID).UpdatedAt.UTC().Format(time.RFC3339Nano)
+		env.ok("fresh form", update(consoleDoc, l, func(m map[string]any) { m["access"], m["updated_at"] = "anonymous", now }), nil)
+	})
+
+	t.Run("a new password ends a lock", func(t *testing.T) {
+		l := env.create(consoleFull, link(k1, env.node["D"], func(m map[string]any) { m["password"] = "it-locked-2" }))
+		for i := 0; i < domain.ShareLinkLinkFailures; i++ {
+			env.verify(newVisitor(fmt.Sprintf("198.18.10.%d", i+1)), k1, l.Token, "nope-nope")
+		}
+		if rec := env.verify(newVisitor("198.18.11.1"), k1, l.Token, "it-locked-2"); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("locked: %d %s", rec.Code, rec.Body)
+		}
+		env.ok("new password", update(consoleFull, l, func(m map[string]any) { m["password"] = "it-unlocked-2" }), nil)
+		for _, ip := range []string{"198.18.11.2", "198.18.10.1"} { // someone new, one who typed a wrong one
+			if r := decodeResp(env.verify(newVisitor(ip), k1, l.Token, "it-unlocked-2")); !r.Success {
+				t.Errorf("after the new password, from %s: %s", ip, r.Message)
+			}
+		}
+	})
+
+	t.Run("a folder moved below its own, partly published", func(t *testing.T) {
+		// G > (U > S, I); then U moves to the top and G below it, and only
+		// G is published again: in the release G is below U and U below G
+		env.add("G", "", true, open)
+		env.add("U", "G", true, open)
+		env.add("S", "U", false, open)
+		env.add("I", "G", false, open)
+		env.release(k1, "G", "U", "S", "I")
+		l := env.create(consoleFull, link(k1, env.node["G"], anonymous))
+		v := newVisitor("198.51.100.90")
+		if r, o := env.open(v, k1, l.Token); !r.Success || !treeIDs(o.Tree)[env.node["S"]] {
+			t.Fatalf("before the move: %s", r.Message)
+		}
+		env.must(env.db.Model(&domain.Node{}).Where("id = ?", env.node["U"]).Update("parent_id", "").Error)
+		env.must(env.db.Model(&domain.Node{}).Where("id = ?", env.node["G"]).Update("parent_id", env.node["U"]).Error)
+		env.release(k1, "G")
+		r, _ := env.open(v, k1, l.Token)
+		env.wantCode("G in a loop", r, domain.ErrCodeShareLinkUnavailable.Code, "U", "S")
+		env.wantCode("S of the folder above", env.read(v, k1, l.Token, env.node["S"]), domain.ErrCodeShareLinkUnavailable.Code, "S")
+		var p domain.ShareLinkPreviewResp
+		env.ok("preview", env.call(consoleFull, http.MethodGet, "/api/v1/share_link/preview"+q+"&node_id="+env.node["G"], nil), &p)
+		if p.Shareable || p.Reason != domain.ErrShareLinkUnsettled.Error() {
+			t.Errorf("preview: %+v", p)
+		}
+		env.refused("create", env.call(consoleFull, http.MethodPost, "/api/v1/share_link", link(k1, env.node["U"], anonymous)), domain.ErrShareLinkUnsettled.Error())
+		// U published too: G is below U, and its link shows G and I only
+		env.release(k1, "U")
+		r, o := env.open(v, k1, l.Token)
+		if !r.Success || !treeIDs(o.Tree)[env.node["I"]] || treeIDs(o.Tree)[env.node["S"]] || treeIDs(o.Tree)[env.node["U"]] {
+			t.Errorf("after publishing U: %s %v", r.Message, o.Tree)
+		}
+		env.wantCode("S after publishing U", env.read(v, k1, l.Token, env.node["S"]), domain.ErrCodeShareLinkOutOfScope.Code, "S")
+	})
+
+	t.Run("a folder above that was never published", func(t *testing.T) {
+		env.add("NP", "", true, closed) // never published
+		env.add("NPD", "NP", false, open)
+		env.release(k1, "NPD")
+		var p domain.ShareLinkPreviewResp
+		env.ok("preview", env.call(consoleFull, http.MethodGet, "/api/v1/share_link/preview"+q+"&node_id="+env.node["NPD"], nil), &p)
+		if p.Shareable || p.Reason != domain.ErrShareLinkRestricted.Error() {
+			t.Errorf("below a closed folder never published: %+v", p)
+		}
+		env.setPerms(env.node["NP"], open)
+		l := env.create(consoleFull, link(k1, env.node["NPD"], anonymous))
+		env.wantDoc("the folder open now", env.read(newVisitor("198.51.100.91"), k1, l.Token, env.node["NPD"]), "NPD")
+		env.setPerms(env.node["NP"], closed)
+		env.wantCode("closed again", env.read(newVisitor("198.51.100.92"), k1, l.Token, env.node["NPD"]), domain.ErrCodeShareLinkUnavailable.Code, "NPD")
+	})
+
+	t.Run("the picture of the link viewing, with many sessions", func(t *testing.T) {
+		img := env.file(k1)
+		env.add("PIC", "", false, open)
+		env.draft(k1, "PIC", img)
+		env.release(k1, "PIC")
+		v := newVisitor("198.51.100.93")
+		for i := 0; i < 2*domain.ShareLinkSessionCookies; i++ {
+			l := env.create(consoleDoc, link(k1, env.node["D"], anonymous))
+			if r, _ := env.open(v, k1, l.Token); !r.Success {
+				t.Fatalf("open %d: %s", i, r.Message)
+			}
+		}
+		pic := env.create(consoleDoc, link(k1, env.node["PIC"], anonymous))
+		if r, _ := env.open(v, k1, pic.Token); !r.Success {
+			t.Fatalf("open the picture's link: %s", r.Message)
+		}
+		env.wantDoc("the picture's document", env.read(v, k1, pic.Token, env.node["PIC"]), "PIC")
+		for i := 0; i < 20; i++ {
+			if code := env.send(v, k1, "", http.MethodGet, "/static-file/"+img, "").Code; code != http.StatusOK {
+				t.Fatalf("time %d: %d", i, code)
+			}
+		}
+	})
+
+	t.Run("a browser name that is not UTF-8", func(t *testing.T) {
+		l := env.create(consoleDoc, link(k1, env.node["D"], anonymous))
+		odd, plain := newVisitor("198.51.100.94"), newVisitor("198.51.100.95")
+		odd.ua = "Mozilla/5.0 \xff\xfe\x00(odd)"
+		env.uc.FlushVisits()
+		env.wantDoc("odd", env.read(odd, k1, l.Token, env.node["D"]), "D")
+		env.wantDoc("plain", env.read(plain, k1, l.Token, env.node["D"]), "D")
+		env.uc.FlushVisits() // one batch
+		var visits []domain.ShareLinkVisit
+		env.must(env.db.Where("link_id = ?", l.ID).Order("ip").Find(&visits).Error)
+		if len(visits) != 2 || visits[0].UserAgent != "Mozilla/5.0 \uFFFD(odd)" || env.row(l.ID).VisitCount != 2 {
+			t.Errorf("visits: %+v", visits)
+		}
+	})
+
+	t.Run("passwords of more than 72 bytes", func(t *testing.T) {
+		env.refused("25 Chinese characters", env.call(consoleDoc, http.MethodPost, "/api/v1/share_link",
+			link(k1, env.node["D"], func(m map[string]any) { m["password"] = strings.Repeat("密", 25) })), domain.ErrShareLinkPasswordBytes.Error())
+		l := env.create(consoleDoc, link(k1, env.node["D"], func(m map[string]any) { m["password"] = strings.Repeat("密", 24) }))
+		if r := decodeResp(env.verify(newVisitor("198.51.100.96"), k1, l.Token, strings.Repeat("密", 24))); !r.Success {
+			t.Errorf("24: %s", r.Message)
+		}
+		env.refused("changed to 25", update(consoleDoc, l, func(m map[string]any) { m["password"] = strings.Repeat("密", 25) }), domain.ErrShareLinkPasswordBytes.Error())
+	})
+
+	t.Run("a title of 600 characters", func(t *testing.T) {
+		env.add("LONG", "", false, open)
+		long := strings.Repeat("长", 600)
+		env.must(env.db.Model(&domain.Node{}).Where("id = ?", env.node["LONG"]).Update("name", long).Error)
+		env.release(k1, "LONG")
+		l := env.create(consoleDoc, link(k1, env.node["LONG"], anonymous))
+		if it := item(list(consoleDoc, "&node_id="+env.node["LONG"]), l.ID); it == nil || it.NodeName != long || env.row(l.ID).NodeName != long {
+			t.Errorf("item: %+v", it)
+		}
+		env.ok("disable", env.call(consoleDoc, http.MethodPost, "/api/v1/share_link/disable", map[string]any{"kb_id": k1.ID, "ids": []string{l.ID}}), nil)
+	})
+
+	t.Run("creating again after a change", func(t *testing.T) {
+		key := uuid.NewString()
+		body, err := json.Marshal(link(k1, env.node["D"], nil))
+		env.must(err)
+		send := func() (*httptest.ResponseRecorder, domain.CreateShareLinkResp) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/share_link", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+env.bearer(consoleDoc))
+			req.Header.Set("Idempotency-Key", key)
+			req.Header.Set("Idempotency-Retry", "1")
+			rec := httptest.NewRecorder()
+			env.e.ServeHTTP(rec, req)
+			var c domain.CreateShareLinkResp
+			r := decodeResp(rec)
+			if !r.Success {
+				t.Fatalf("create: %s", rec.Body)
+			}
+			env.must(json.Unmarshal(r.Data, &c))
+			return rec, c
+		}
+		_, first := send()
+		rec, again := send()
+		if rec.Header().Get("Idempotency-Replayed") == "" || again.ID != first.ID || again.Password != first.Password {
+			t.Fatalf("sent twice: %s", rec.Body)
+		}
+		env.ok("new password", update(consoleDoc, first, func(m map[string]any) { m["password"] = "it-changed-3" }), nil)
+		// a new link, not the answer about the first with its old password
+		rec, after := send()
+		if rec.Header().Get("Idempotency-Replayed") != "" || after.ID == first.ID {
+			t.Errorf("sent again after a change: the old answer: %s", rec.Body)
+		}
+	})
+
+	t.Run("a deployment secret that is too short or a placeholder", func(t *testing.T) {
+		for _, secret := range []string{"CHANGE_ME", "short-secret", ""} {
+			cfg := *env.cfg
+			cfg.Auth.JWT.Secret = secret
+			lg := &log.Logger{Logger: slog.New(slog.NewTextHandler(env.logs, nil))}
+			uc := usecase.NewShareLinkUsecase(pgrepo.NewShareLinkRepo(env.db, lg), env.repo, env.nodes, pgrepo.NewNavRepository(env.db, lg),
+				pgrepo.NewUserRepository(env.db, lg), env.kbs, pgrepo.NewUserAccessRepository(env.db, lg), env.rdb, &cfg, lg)
+			s, err := uc.Setting(env.ctx, k1.ID, env.users[consoleFull])
+			env.must(err)
+			if s.Available || !strings.Contains(s.Unavailable, "JWT_SECRET") {
+				t.Errorf("%q: %+v", secret, s)
+			}
+			if err := uc.SetEnabled(env.ctx, k1.ID, true, env.users[consoleFull]); !errors.Is(err, domain.ErrShareLinkNoSecret) {
+				t.Errorf("%q: switched on: %v", secret, err)
+			}
+			if _, err := uc.Create(env.ctx, &domain.CreateShareLinkReq{KBID: k1.ID, NodeID: env.node["D"], Access: domain.ShareLinkAccessAnonymous, Permanent: true, ConfirmOpen: true},
+				env.users[consoleFull]); !errors.Is(err, domain.ErrShareLinkNoSecret) {
+				t.Errorf("%q: created: %v", secret, err)
+			}
+		}
+		if s, err := env.uc.Setting(env.ctx, k1.ID, env.users[consoleFull]); err != nil || !s.Available || s.Unavailable != "" {
+			t.Errorf("the secret of the test: %+v %v", s, err)
+		}
+	})
+
+	t.Run("creators without access", func(t *testing.T) {
+		u := &domain.User{ID: uuid.NewString(), Account: "it-leaving-" + env.tag, Role: consts.UserRoleUser, CreatedAt: time.Now(), LastAccess: time.Now()}
+		env.must(env.db.Create(u).Error)
+		env.users["leaving"] = u.ID
+		env.must(env.db.Create(&domain.KBUsers{KBId: k1.ID, UserId: u.ID, Perm: consts.UserKBPermissionDocManage, CreatedAt: time.Now()}).Error)
+		l := env.create("leaving", link(k1, env.node["D"], anonymous))
+		if it := item(list(consoleFull, ""), l.ID); it == nil || it.CreatorWithoutAccess || it.CreatorName != u.Account {
+			t.Fatalf("still a member: %+v", it)
+		}
+		before := list(consoleFull, "").Summary.CreatorWithoutAccess
+		// no longer a member of the knowledge base
+		env.must(env.db.Where("kb_id = ? AND user_id = ?", k1.ID, u.ID).Delete(&domain.KBUsers{}).Error)
+		r := list(consoleFull, "")
+		if it := item(r, l.ID); it == nil || !it.CreatorWithoutAccess || r.Summary.CreatorWithoutAccess != before+1 {
+			t.Errorf("removed: %+v %+v", it, r.Summary)
+		}
+		lost := list(consoleFull, "&creator_access=lost")
+		if item(lost, l.ID) == nil || item(lost, env.create(consoleDoc, link(k1, env.node["D"], anonymous)).ID) != nil {
+			t.Errorf("filter: %d", lost.Total)
+		}
+		// the account deleted: its name stays
+		env.must(env.db.Where("id = ?", u.ID).Delete(&domain.User{}).Error)
+		if it := item(list(consoleFull, ""), l.ID); it == nil || !it.CreatorWithoutAccess || it.CreatorName != u.Account {
+			t.Errorf("deleted: %+v", it)
+		}
+	})
+
+	// last: the knowledge base goes
+	t.Run("visits of links deleted meanwhile", func(t *testing.T) {
+		l := env.create(consoleDoc, link(k1, env.node["D"], anonymous))
+		v := newVisitor("198.51.100.97")
+		env.uc.FlushVisits()
+		env.wantDoc("read", env.read(v, k1, l.Token, env.node["D"]), "D")
+		env.ok("delete", env.call(consoleFull, http.MethodPost, "/api/v1/share_link/delete", map[string]any{"kb_id": k1.ID, "id": l.ID}), nil)
+		env.uc.FlushVisits()
+		var n int64
+		env.must(env.db.Model(&domain.ShareLinkVisit{}).Where("link_id = ?", l.ID).Count(&n).Error)
+		if n != 0 {
+			t.Errorf("%d visits of a deleted link", n)
+		}
+		// the knowledge base deleted
+		other := env.create(consoleDoc, link(k1, env.node["D"], anonymous))
+		env.wantDoc("read", env.read(v, k1, other.Token, env.node["D"]), "D")
+		env.must(env.kbs.DeleteKnowledgeBase(env.ctx, k1.ID))
+		env.uc.FlushVisits()
+		env.must(env.db.Model(&domain.ShareLinkVisit{}).Where("kb_id = ?", k1.ID).Count(&n).Error)
+		if n != 0 {
+			t.Errorf("%d visits of a deleted knowledge base", n)
 		}
 	})
 }

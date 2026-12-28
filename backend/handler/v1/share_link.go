@@ -53,10 +53,10 @@ func NewShareLinkHandler(e *echo.Echo, baseHandler *handler.BaseHandler, logger 
 // shareLinkErrors are refusals shown to the caller as they are.
 var shareLinkErrors = []error{
 	domain.ErrShareLinkOff, domain.ErrShareLinkNoSecret, domain.ErrShareLinkNotFound, domain.ErrShareLinkNodeNotFound,
-	domain.ErrShareLinkUnpublished, domain.ErrShareLinkRestricted, domain.ErrShareLinkPassword, domain.ErrShareLinkExpiry,
+	domain.ErrShareLinkUnpublished, domain.ErrShareLinkRestricted, domain.ErrShareLinkUnsettled, domain.ErrShareLinkPassword, domain.ErrShareLinkExpiry,
 	domain.ErrShareLinkExpiryChoice, domain.ErrShareLinkConfirmOpen, domain.ErrShareLinkLimit, domain.ErrShareLinkNotOwner,
 	domain.ErrShareLinkKBNotFound, domain.ErrShareLinkChanged, domain.ErrShareLinkPartialRight, domain.ErrShareLinkPartial,
-	domain.ErrShareLinkPartialOwner,
+	domain.ErrShareLinkPartialOwner, domain.ErrShareLinkPasswordBytes,
 }
 
 func (h *ShareLinkHandler) fail(c echo.Context, msg string, err error) error {
@@ -81,7 +81,7 @@ func (h *ShareLinkHandler) bind(c echo.Context, req any) (bool, error) {
 // GetSetting
 //
 //	@Summary		对外分享的开关
-//	@Description	这个知识库是否允许对外分享（默认关闭）。available 为 false 表示部署没有 JWT_SECRET，不能使用；can_change 表示调用者能改开关（完全控制）；can_see_ip 表示能看到访问记录的来源 IP。需要文档管理权限，不接受 API Token。
+//	@Description	这个知识库是否允许对外分享（默认关闭）。available 为 false 表示部署的 JWT_SECRET 没有配置、少于 32 个字符或还是模板占位值，不能使用，unavailable 是给后台显示的原因；can_change 表示调用者能改开关（完全控制）；can_see_ip 表示能看到访问记录的来源 IP。需要文档管理权限，不接受 API Token。
 //	@Tags			share_link
 //	@Produce		json
 //	@Security		bearerAuth
@@ -173,15 +173,15 @@ func (h *ShareLinkHandler) Create(c echo.Context) error {
 	return h.NewResponseWithData(c, resp)
 }
 
-// createdUnchanged: the link is still there and enabled (see
-// middleware.Unchanged); the check in front of the route has been passed
-// again.
+// createdUnchanged: the link is still as it was created, so the earlier
+// answer with its password is still true (see middleware.Unchanged); the
+// check in front of the route has been passed again.
 func (h *ShareLinkHandler) createdUnchanged(c echo.Context, id string) (bool, error) {
 	var req domain.CreateShareLinkReq
 	if err := c.Bind(&req); err != nil {
 		return false, err
 	}
-	return h.usecase.Exists(c.Request().Context(), req.KBID, id)
+	return h.usecase.Unchanged(c.Request().Context(), req.KBID, id)
 }
 
 func (h *ShareLinkHandler) list(c echo.Context, req *domain.ShareLinkListReq) error {
@@ -198,21 +198,22 @@ func (h *ShareLinkHandler) list(c echo.Context, req *domain.ShareLinkListReq) er
 // List
 //
 //	@Summary		分享链接列表
-//	@Description	这个知识库的全部分享链接（停用、过期的也在），可按状态、访问方式、创建人、目录或文档筛选，按名称搜索，按创建时间、到期时间（永久排最后）、访问次数排序。summary 是筛选前的数量：有效（含即将到期）、其中匿名、永久、永久且匿名、3 天内到期、含部分开放内容。partial 为 yes / no 时只看带 / 不带 include_partial 的。can_manage 表示调用者能停用、删除这条（创建人或完全控制），can_change 表示能修改、恢复、复制（带 include_partial 的只有完全控制和系统管理员）。不返回标识和密码。需要文档管理权限，不接受 API Token。
+//	@Description	这个知识库的全部分享链接（停用、过期的也在），可按状态、访问方式、创建人、目录或文档筛选，按名称搜索，按创建时间、到期时间（永久排最后）、访问次数排序。summary 是筛选前的数量：有效（含即将到期）、其中匿名、永久、永久且匿名、3 天内到期、含部分开放内容。partial 为 yes / no 时只看带 / 不带 include_partial 的。creator_access 为 lost 时只看创建人已没有这个知识库的文档管理权限（或账号已删除）的（creator_without_access，summary 里也有数量），账号删除后 creator_name 仍是原来的名称。can_manage 表示调用者能停用、删除这条（创建人或完全控制），can_change 表示能修改、恢复、复制（带 include_partial 的只有完全控制和系统管理员）。不返回标识和密码。需要文档管理权限，不接受 API Token。
 //	@Tags			share_link
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			kb_id		query		string	true	"知识库 ID"
-//	@Param			node_id		query		string	false	"目录或文档 ID"
-//	@Param			status		query		string	false	"active、expiring、expired、disabled、switched_off、unavailable"
-//	@Param			access		query		string	false	"password 或 anonymous"
-//	@Param			creator_id	query		string	false	"创建人"
-//	@Param			query		query		string	false	"名称包含"
-//	@Param			sort		query		string	false	"created_at、expires_at 或 visit_count"
-//	@Param			order		query		string	false	"desc 或 asc"
-//	@Param			page		query		int		true	"第几页，从 1 开始"
-//	@Param			per_page	query		int		true	"每页几条"
-//	@Success		200			{object}	domain.PWResponse{data=domain.ShareLinkListResp}
+//	@Param			kb_id			query		string	true	"知识库 ID"
+//	@Param			node_id			query		string	false	"目录或文档 ID"
+//	@Param			status			query		string	false	"active、expiring、expired、disabled、switched_off、unavailable"
+//	@Param			access			query		string	false	"password 或 anonymous"
+//	@Param			creator_id		query		string	false	"创建人"
+//	@Param			creator_access	query		string	false	"lost：创建人已无权限"
+//	@Param			query			query		string	false	"名称包含"
+//	@Param			sort			query		string	false	"created_at、expires_at 或 visit_count"
+//	@Param			order			query		string	false	"desc 或 asc"
+//	@Param			page			query		int		true	"第几页，从 1 开始"
+//	@Param			per_page		query		int		true	"每页几条"
+//	@Success		200				{object}	domain.PWResponse{data=domain.ShareLinkListResp}
 //	@Router			/api/v1/share_link/list [get]
 func (h *ShareLinkHandler) List(c echo.Context) error {
 	var req domain.ShareLinkListReq
@@ -232,16 +233,17 @@ func (h *ShareLinkHandler) List(c echo.Context) error {
 //	@Tags			share_link
 //	@Produce		json
 //	@Security		bearerAuth
-//	@Param			kb_id		query		string	false	"知识库 ID，不填为全部"
-//	@Param			status		query		string	false	"状态"
-//	@Param			access		query		string	false	"password 或 anonymous"
-//	@Param			creator_id	query		string	false	"创建人"
-//	@Param			query		query		string	false	"名称包含"
-//	@Param			sort		query		string	false	"created_at、expires_at 或 visit_count"
-//	@Param			order		query		string	false	"desc 或 asc"
-//	@Param			page		query		int		true	"第几页，从 1 开始"
-//	@Param			per_page	query		int		true	"每页几条"
-//	@Success		200			{object}	domain.PWResponse{data=domain.ShareLinkListResp}
+//	@Param			kb_id			query		string	false	"知识库 ID，不填为全部"
+//	@Param			status			query		string	false	"状态"
+//	@Param			access			query		string	false	"password 或 anonymous"
+//	@Param			creator_id		query		string	false	"创建人"
+//	@Param			creator_access	query		string	false	"lost：创建人已无权限"
+//	@Param			query			query		string	false	"名称包含"
+//	@Param			sort			query		string	false	"created_at、expires_at 或 visit_count"
+//	@Param			order			query		string	false	"desc 或 asc"
+//	@Param			page			query		int		true	"第几页，从 1 开始"
+//	@Param			per_page		query		int		true	"每页几条"
+//	@Success		200				{object}	domain.PWResponse{data=domain.ShareLinkListResp}
 //	@Router			/api/v1/share_link/all [get]
 func (h *ShareLinkHandler) ListAll(c echo.Context) error {
 	var req domain.ShareLinkListReq
@@ -277,7 +279,7 @@ func (h *ShareLinkHandler) Secret(c echo.Context) error {
 // Update
 //
 //	@Summary		修改分享链接
-//	@Description	修改有效期（expires_at 和 permanent 二选一）和访问方式。access 为 password 时，password 为空表示不改密码（原来是匿名的必须填）。改密码或访问方式后，已经打开的会话立即失效。永久且匿名时 confirm_open 须为 true。include_partial 不填表示不改，改成 true 时同创建一样须 confirm_partial 和完全控制；改动后已经打开的会话失效。只有创建人和完全控制权限能改（带 include_partial 的只有完全控制和系统管理员），不接受 API Token。
+//	@Description	修改有效期（expires_at 和 permanent 二选一）和访问方式。updated_at 填打开修改窗口时链接的 updated_at：链接在那之后被改过（包括停用、启用）时不保存，返回「分享链接刚被修改过，请刷新后再试」。密码最多 72 个字节（一个汉字 3 个字节）。access 为 password 时，password 为空表示不改密码（原来是匿名的必须填）。改密码或访问方式后，已经打开的会话立即失效。永久且匿名时 confirm_open 须为 true。include_partial 不填表示不改，改成 true 时同创建一样须 confirm_partial 和完全控制；改动后已经打开的会话失效。只有创建人和完全控制权限能改（带 include_partial 的只有完全控制和系统管理员），不接受 API Token。
 //	@Tags			share_link
 //	@Accept			json
 //	@Produce		json

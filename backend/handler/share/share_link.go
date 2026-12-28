@@ -67,6 +67,22 @@ func (h *ShareLinkHandler) setSession(c echo.Context, g *usecase.ShareLinkGrant)
 	})
 }
 
+// viewing remembers the link this browser views now (an id, not a
+// secret): its pictures and attachments are checked against its session
+// first (usecase.FileSessions), however many links were opened before.
+func (h *ShareLinkHandler) viewing(c echo.Context, linkID string) {
+	if linkID == "" {
+		return
+	}
+	if ck, err := c.Cookie(domain.ShareLinkViewingCookie); err == nil && ck.Value == linkID {
+		return
+	}
+	c.SetCookie(&http.Cookie{
+		Name: domain.ShareLinkViewingCookie, Value: linkID, Path: "/",
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: c.Scheme() == "https",
+	})
+}
+
 func (h *ShareLinkHandler) failed(c echo.Context, msg string, err error) error {
 	// never the token: only that a share link request failed
 	h.logger.Error(msg, log.Error(err))
@@ -92,6 +108,7 @@ func (h *ShareLinkHandler) Open(c echo.Context) error {
 		return h.NewResponseWithErrCode(c, *code)
 	}
 	h.setSession(c, g)
+	h.viewing(c, resp.LinkID)
 	return h.NewResponseWithData(c, resp)
 }
 
@@ -153,5 +170,6 @@ func (h *ShareLinkHandler) Node(c echo.Context) error {
 	if code != nil {
 		return h.NewResponseWithErrCode(c, *code)
 	}
+	h.viewing(c, resp.LinkID)
 	return h.NewResponseWithData(c, resp)
 }

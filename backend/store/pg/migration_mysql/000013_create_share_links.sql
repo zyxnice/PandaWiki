@@ -4,7 +4,9 @@
 -- the password as a bcrypt hash and an AES-GCM copy ('' for anonymous links).
 -- expires_at NULL = permanent. include_partial: full control chose to show
 -- content open only to some members ("部分开放") through this link; "完全禁止"
--- is never shown. session_version is raised to end every open
+-- is never shown. creator_name: the creator's account at creation, shown
+-- once it is deleted. node_name is TEXT like the name of a node (no default:
+-- MySQL 5.7 has none for TEXT). session_version is raised to end every open
 -- session. share_link_settings: whether a knowledge base allows them (no row
 -- = off). share_link_visits: documents opened and wrong passwords, kept 90
 -- days. share_link_audits: who created, changed, disabled or deleted a link;
@@ -14,7 +16,7 @@ CREATE TABLE IF NOT EXISTS share_links (
   id                VARBINARY(191) NOT NULL,
   kb_id             VARBINARY(191) NOT NULL,
   node_id           VARBINARY(191) NOT NULL,
-  node_name         VARCHAR(512) NOT NULL DEFAULT '',
+  node_name         TEXT NOT NULL,
   node_type         SMALLINT NOT NULL DEFAULT 0,
   token_hash        VARBINARY(64) NOT NULL,
   token_prefix      VARCHAR(32) NOT NULL,
@@ -27,6 +29,7 @@ CREATE TABLE IF NOT EXISTS share_links (
   disabled_by       VARBINARY(191) NOT NULL DEFAULT '',
   session_version   BIGINT NOT NULL DEFAULT 1,
   creator_id        VARBINARY(191) NOT NULL,
+  creator_name      VARCHAR(255) NOT NULL DEFAULT '',
   updated_by        VARBINARY(191) NOT NULL DEFAULT '',
   visit_count       BIGINT NOT NULL DEFAULT 0,
   password_failures BIGINT NOT NULL DEFAULT 0,
@@ -66,7 +69,7 @@ CREATE TABLE IF NOT EXISTS share_link_audits (
   kb_id        VARBINARY(191) NOT NULL,
   link_id      VARBINARY(191) NOT NULL,
   node_id      VARBINARY(191) NOT NULL DEFAULT '',
-  node_name    VARCHAR(512) NOT NULL DEFAULT '',
+  node_name    TEXT NOT NULL,
   token_prefix VARCHAR(32) NOT NULL DEFAULT '',
   action       VARCHAR(32) NOT NULL,
   detail       VARCHAR(1024) NOT NULL DEFAULT '',

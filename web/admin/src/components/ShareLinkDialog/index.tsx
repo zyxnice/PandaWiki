@@ -26,6 +26,7 @@ import {
   ExpiryChoice,
   expiryText,
   expiryToSend,
+  SHARE_LINK_PASSWORD_MIN,
   sharePasswordProblem,
   shareLinkCopyText,
   shareLinkUrl,
@@ -228,6 +229,10 @@ const ShareLinkDialog = ({
     preview.type === 1 &&
     preview.partial_visible_docs > preview.visible_docs;
   const withPartial = partialRequired || (partialOffered && includePartial);
+  const typedProblem =
+    [...password].length >= SHARE_LINK_PASSWORD_MIN
+      ? sharePasswordProblem(password)
+      : '';
   // a password is needed unless the link keeps the one it has
   const keepsPassword = editing && link.access === 'password' && !password;
   const problem = (() => {
@@ -258,12 +263,21 @@ const ShareLinkDialog = ({
         confirm_open: confirmOpen,
         // only turned off here; turning it on is a new link
         ...(link.include_partial ? { include_partial: includePartial } : {}),
+        // as the form shows it: when someone changed the link since,
+        // nothing is saved (the refusal says so) and the list is reloaded
+        updated_at: link.updated_at,
         ...expiry,
-      }).then(() => {
-        message.success('已保存');
-        onDone?.();
-        onClose();
-      });
+      }).then(
+        () => {
+          message.success('已保存');
+          onDone?.();
+          onClose();
+        },
+        err => {
+          onDone?.();
+          throw err;
+        },
+      );
     return postShareLink({
       kb_id: kbId,
       node_id: nodeId,
@@ -340,7 +354,8 @@ const ShareLinkDialog = ({
         )}
         {setting && !setting.available && (
           <Alert severity='error'>
-            部署没有配置 JWT_SECRET，不能使用对外分享，请联系部署管理员。
+            {setting.unavailable ||
+              '部署的 JWT_SECRET 不能用于对外分享，请联系部署管理员。'}
           </Alert>
         )}
         {setting?.available && !setting.enabled && (
@@ -556,6 +571,10 @@ const ShareLinkDialog = ({
                   : '6 到 32 位'
               }
               onChange={e => setPassword(e.target.value.trim())}
+              // too long or a space: said while typing (too short only when
+              // saving, not at the first character)
+              error={!!typedProblem}
+              helperText={typedProblem}
               inputProps={{ 'aria-label': '查看密码' }}
               sx={{ mt: 1 }}
             />

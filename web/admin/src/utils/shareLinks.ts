@@ -146,9 +146,20 @@ export const expiryText = (
 ): string =>
   it.permanent || !it.expires_at ? '永久' : formatShareTime(it.expires_at);
 
-/** 6 to 32 characters without spaces, as the backend checks; '' when fine */
-export const sharePasswordProblem = (password: string): string =>
-  /^\S{6,32}$/.test(password) ? '' : '密码须为 6 到 32 位，不能包含空格';
+export const SHARE_LINK_PASSWORD_MIN = 6;
+/** bcrypt uses no more than 72 bytes: the backend refuses longer ones */
+export const SHARE_PASSWORD_MAX_BYTES = 72;
+
+/**
+ * 6 to 32 characters without spaces, of at most 72 bytes (a Chinese
+ * character takes 3), as the backend checks; '' when fine
+ */
+export const sharePasswordProblem = (password: string): string => {
+  if (!/^\S{6,32}$/u.test(password)) return '密码须为 6 到 32 位，不能包含空格';
+  if (new TextEncoder().encode(password).length > SHARE_PASSWORD_MAX_BYTES)
+    return '密码太长：最多 72 个字节（一个汉字算 3 个字节，最多 24 个汉字）';
+  return '';
+};
 
 /** a link that also shows content open only to some members */
 export const PARTIAL_LABEL = '包含只给部分成员看的内容';

@@ -144,7 +144,11 @@ func (h *FileHandler) fileRequester(c echo.Context) usecase.FileRequester {
 				cookies[ck.Name] = ck.Value
 			}
 		}
-		if sessions := usecase.FileSessions(cookies); len(sessions) > 0 {
+		viewing := ""
+		if ck, err := c.Cookie(domain.ShareLinkViewingCookie); err == nil {
+			viewing = ck.Value
+		}
+		if sessions := usecase.FileSessions(cookies, viewing); len(sessions) > 0 {
 			siteKB := c.Request().Header.Get("X-KB-ID")
 			who.ShareLinks = func(ctx context.Context, hash string, own domain.FileOwnership) (bool, error) {
 				return h.shareLinks.MayOpenFile(ctx, siteKB, hash, own, sessions)

@@ -62,6 +62,9 @@ import ShareLinkRecords from './ShareLinkRecords';
 
 /** the knowledge base looked at: one id, or ALL (system administrators) */
 const ALL = '*';
+/** the choice of the creator filter for creators without access */
+const LOST = '*lost';
+const CREATOR_LOST = '创建人已无权限';
 
 type Filters = Omit<ShareLinkListQuery, 'kb_id'>;
 
@@ -70,6 +73,7 @@ const emptyFilters: Filters = {
   access: '',
   creator_id: '',
   partial: '',
+  creator_access: '',
   query: '',
   sort: 'created_at',
   order: 'desc',
@@ -130,10 +134,19 @@ const ShareLinks = () => {
   // another knowledge base chosen in the sidebar
   useEffect(() => {
     setScope(kb_id);
-    setFilters(f => ({ ...f, creator_id: '', page: 1 }));
+    setFilters(f => ({ ...f, creator_id: '', creator_access: '', page: 1 }));
   }, [kb_id]);
 
   const one = scope !== ALL ? scope : '';
+
+  // another scope: nothing of the one before stays on the page, so no link
+  // of it can be selected or disabled while the new list loads, nor after
+  // it failed to load
+  useEffect(() => {
+    lastRequest.current++;
+    setList(null);
+    setSelected([]);
+  }, [scope]);
 
   const loadSetting = useCallback(() => {
     setSetting(null);
@@ -379,6 +392,19 @@ const ShareLinks = () => {
       render: (t: string, it: ShareLinkItem) => (
         <>
           <Ellipsis>{it.creator_name || '-'}</Ellipsis>
+          {it.creator_without_access && (
+            <Tooltip title='创建人已没有这个知识库的文档管理权限，或账号已删除；链接仍然有效，请确认是否还需要'>
+              <Box
+                sx={{
+                  fontSize: 12,
+                  color: 'warning.main',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {CREATOR_LOST}
+              </Box>
+            </Tooltip>
+          )}
           <Box
             sx={{ fontSize: 12, color: 'text.tertiary', whiteSpace: 'nowrap' }}
           >
@@ -515,7 +541,8 @@ const ShareLinks = () => {
           </Stack>
           {one && setting && !setting.available && (
             <Alert severity='error'>
-              部署没有配置 JWT_SECRET，不能使用对外分享，请联系部署管理员。
+              {setting.unavailable ||
+                '部署的 JWT_SECRET 不能用于对外分享，请联系部署管理员。'}
             </Alert>
           )}
           {one && setting?.available && !setting.enabled && (
@@ -549,6 +576,13 @@ const ShareLinks = () => {
                 value={summary.partial}
                 color={summary.partial ? 'warning.main' : undefined}
               />
+              {summary.creator_without_access > 0 && (
+                <Counter
+                  label={CREATOR_LOST}
+                  value={summary.creator_without_access}
+                  color='warning.main'
+                />
+              )}
             </Stack>
           )}
         </Stack>
@@ -615,12 +649,21 @@ const ShareLinks = () => {
           <Select
             size='small'
             displayEmpty
-            value={filters.creator_id}
-            onChange={e => setFilter({ creator_id: e.target.value })}
+            value={
+              filters.creator_access === 'lost' ? LOST : filters.creator_id
+            }
+            onChange={e =>
+              setFilter(
+                e.target.value === LOST
+                  ? { creator_id: '', creator_access: 'lost' }
+                  : { creator_id: e.target.value, creator_access: '' },
+              )
+            }
             inputProps={{ 'aria-label': '创建人' }}
             sx={{ minWidth: 120 }}
           >
             <MenuItem value=''>全部创建人</MenuItem>
+            <MenuItem value={LOST}>{CREATOR_LOST}</MenuItem>
             {(list?.creators || []).map(c => (
               <MenuItem key={c.id} value={c.id}>
                 {c.name}

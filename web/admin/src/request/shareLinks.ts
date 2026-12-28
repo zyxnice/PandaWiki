@@ -17,8 +17,11 @@ export type ShareLinkStatus =
 
 export type ShareLinkSetting = {
   enabled: boolean;
-  /** false: the deployment has no JWT_SECRET, links cannot be used */
+  /** false: the JWT_SECRET of the deployment cannot be used (missing,
+   * shorter than 32 characters or a placeholder): links cannot be used */
   available: boolean;
+  /** why not available, to show as it is ('' when available) */
+  unavailable: string;
   /** the caller may switch it (full control) */
   can_change: boolean;
   /** the caller sees the addresses of the visits */
@@ -71,7 +74,11 @@ export type ShareLinkItem = {
   /** documents shown through it now */
   visible_docs: number;
   creator_id: string;
+  /** also once the account was deleted (its name then) */
   creator_name: string;
+  /** the creator no longer manages documents of the knowledge base, or the
+   * account was deleted; the link still works */
+  creator_without_access: boolean;
   visit_count: number;
   password_failures: number;
   last_visited_at: string | null;
@@ -96,6 +103,8 @@ export type ShareLinkSummary = {
   expiring_soon: number;
   /** active with include_partial */
   partial: number;
+  /** active, and the creator no longer has access */
+  creator_without_access: number;
 };
 
 export type ShareLinkList = {
@@ -113,6 +122,8 @@ export type ShareLinkListQuery = {
   creator_id?: string;
   /** yes: only links with include_partial, no: only without */
   partial?: 'yes' | 'no' | '';
+  /** lost: only links whose creator no longer has access */
+  creator_access?: 'lost' | '';
   query?: string;
   sort?: 'created_at' | 'expires_at' | 'visit_count';
   order?: 'asc' | 'desc';
@@ -148,6 +159,9 @@ export type UpdateShareLinkReq = ShareLinkExpiry & {
   /** absent: unchanged; turning it on needs confirm_partial */
   include_partial?: boolean;
   confirm_partial?: boolean;
+  /** updated_at of the link when the form was opened: nothing is saved if
+   * someone changed it since */
+  updated_at?: string;
 };
 
 export type CreatedShareLink = ShareLinkItem & {

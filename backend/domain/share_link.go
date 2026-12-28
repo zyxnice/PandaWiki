@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/chaitin/panda-wiki/consts"
 )
@@ -25,6 +27,12 @@ const (
 	// ShareLinkPasswordMin / Max: length of a password typed by hand.
 	ShareLinkPasswordMin = 6
 	ShareLinkPasswordMax = 32
+	// ShareLinkPasswordMaxBytes: bcrypt uses no more than 72 bytes (a
+	// Chinese character takes 3)
+	ShareLinkPasswordMaxBytes = 72
+	// ShareLinkSecretMinLen: JWT_SECRET needs at least this many
+	// characters for share links (the keys of tokens and sessions)
+	ShareLinkSecretMinLen = 32
 	// ShareLinkMaxLifetime: the latest expiry that can be chosen.
 	ShareLinkMaxLifetime = 10 * 365 * 24 * time.Hour
 	// ShareLinkSessionTTL: how long a password (or an anonymous link) is
@@ -135,6 +143,9 @@ type ShareLink struct {
 	// change of the password or the access, on disabling and enabling.
 	SessionVersion int64  `json:"-" gorm:"column:session_version"`
 	CreatorID      string `json:"creator_id" gorm:"column:creator_id"`
+	// CreatorAccount: the account of the creator when the link was created,
+	// shown once the account is deleted
+	CreatorAccount string `json:"-" gorm:"column:creator_name"`
 	UpdatedBy      string `json:"-" gorm:"column:updated_by"`
 	// VisitCount: documents opened through the link
 	VisitCount int64 `json:"visit_count" gorm:"column:visit_count"`
@@ -262,9 +273,12 @@ type ShareLinkKBReq struct {
 type ShareLinkSettingResp struct {
 	// Enabled: share links of the knowledge base open
 	Enabled bool `json:"enabled"`
-	// Available: false when the deployment has no JWT_SECRET, without which
-	// links can neither be created nor opened
+	// Available: false when the JWT_SECRET of the deployment cannot be used
+	// (ShareLinkSecretProblem), without which links can neither be created
+	// nor opened
 	Available bool `json:"available"`
+	// Unavailable: why not Available ("" when it is), for the console
+	Unavailable string `json:"unavailable"`
 	// CanChange: the caller may switch it (full control)
 	CanChange bool `json:"can_change"`
 	// CanSeeIP: the caller sees the addresses of the visits
@@ -353,6 +367,10 @@ type UpdateShareLinkReq struct {
 	// full control as on creation
 	IncludePartial *bool `json:"include_partial"`
 	ConfirmPartial bool  `json:"confirm_partial"`
+	// UpdatedAt: updated_at of the link as the form showed it; when the link
+	// was changed since (by someone else), nothing is saved
+	// (ErrShareLinkChanged). nil: not checked
+	UpdatedAt *time.Time `json:"updated_at"`
 }
 
 // ShareLinkIDReq names one link.
@@ -392,6 +410,9 @@ type ShareLinkListReq struct {
 	// Partial: "yes" only links with include_partial, "no" only without;
 	// "" = both
 	Partial string `json:"partial" query:"partial" validate:"omitempty,oneof=yes no"`
+	// CreatorAccess: "lost" only links whose creator no longer manages
+	// documents of the knowledge base (CreatorWithoutAccess); "" = all
+	CreatorAccess string `json:"creator_access" query:"creator_access" validate:"omitempty,oneof=lost"`
 	// Query: part of the name of the folder or document
 	Query string `json:"query" query:"query"`
 	// Sort: created_at (default), expires_at (permanent last) or visit_count
@@ -414,6 +435,9 @@ type ShareLinkItem struct {
 	// VisibleDocs: documents the link shows now
 	VisibleDocs int    `json:"visible_docs"`
 	CreatorName string `json:"creator_name"`
+	// CreatorWithoutAccess: the creator no longer manages documents of the
+	// knowledge base (or the account was deleted); the link still works
+	CreatorWithoutAccess bool `json:"creator_without_access"`
 	// CanManage: the caller may disable and delete it (its creator, full
 	// control, system administrator)
 	CanManage bool `json:"can_manage"`
@@ -439,6 +463,9 @@ type ShareLinkSummary struct {
 	ExpiringSoon int `json:"expiring_soon"`
 	// Partial: active and with include_partial
 	Partial int `json:"partial"`
+	// CreatorWithoutAccess: active, and the creator no longer manages
+	// documents of the knowledge base
+	CreatorWithoutAccess int `json:"creator_without_access"`
 }
 
 // ShareLinkCreator is someone who created links of the list.
@@ -540,6 +567,8 @@ type ShareLinkVerifyReq struct {
 // ShareLinkOpenResp is what opening a link shows: either that it needs the
 // password (nothing about its content), or the shared root and its tree.
 type ShareLinkOpenResp struct {
+	// LinkID: for ShareLinkViewingCookie, never sent
+	LinkID string `json:"-"`
 	// NeedPassword: submit it with /share/v1/link/verify, then open again
 	NeedPassword bool `json:"need_password"`
 	// RootID / RootType / Name: the shared folder or document
@@ -569,9 +598,11 @@ type ShareLinkNodeReq struct {
 // ShareLinkNodeResp is the published version of a folder or document,
 // without who wrote or published it.
 type ShareLinkNodeResp struct {
-	ID   string   `json:"id"`
-	Name string   `json:"name"`
-	Type NodeType `json:"type"`
+	// LinkID: for ShareLinkViewingCookie, never sent
+	LinkID string   `json:"-"`
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Type   NodeType `json:"type"`
 	// Content: HTML, or Markdown when ContentType is "md"
 	Content     string    `json:"content"`
 	ContentType string    `json:"content_type"`
@@ -597,23 +628,25 @@ var (
 
 // Console errors shown to the caller as they are.
 var (
-	ErrShareLinkOff          = errors.New("这个知识库还没有打开「允许对外分享」，请联系完全控制权限的成员在「分享」页打开")
-	ErrShareLinkNoSecret     = errors.New("部署没有配置 JWT_SECRET，不能使用对外分享")
-	ErrShareLinkNotFound     = errors.New("分享链接不存在")
-	ErrShareLinkNodeNotFound = errors.New("文档或目录不存在")
-	ErrShareLinkUnpublished  = errors.New("还没有发布，发布后才能对外分享")
-	ErrShareLinkRestricted   = errors.New("访问范围是「完全禁止」（或所在目录是），不能对外分享")
-	ErrShareLinkPartialRight = errors.New("这份内容（或所在目录）在知识库内只给部分成员看，只有完全控制权限的成员或系统管理员可以对外分享，请联系他们")
-	ErrShareLinkPartial      = errors.New("这份内容在知识库内只给部分成员看，创建后拿到链接的人都能看到，请勾选确认")
-	ErrShareLinkPassword     = errors.New("密码须为 6 到 32 位，不能包含空格")
-	ErrShareLinkExpiry       = errors.New("有效期须晚于现在，最长 10 年")
-	ErrShareLinkExpiryChoice = errors.New("请选择到期时间或永久")
-	ErrShareLinkConfirmOpen  = errors.New("永久且匿名的链接任何拿到地址的人都能一直打开，请再次确认")
-	ErrShareLinkLimit        = errors.New("每个知识库最多 1000 条分享链接，请先删除不用的")
-	ErrShareLinkNotOwner     = errors.New("只能修改、停用或删除自己创建的分享链接")
-	ErrShareLinkPartialOwner = errors.New("这条链接包含只给部分成员看的内容，只有完全控制权限的成员或系统管理员可以修改、恢复或复制")
-	ErrShareLinkKBNotFound   = errors.New("知识库不存在")
-	ErrShareLinkChanged      = errors.New("分享链接刚被修改过，请刷新后再试")
+	ErrShareLinkOff           = errors.New("这个知识库还没有打开「允许对外分享」，请联系完全控制权限的成员在「分享」页打开")
+	ErrShareLinkNoSecret      = errors.New("部署的 JWT_SECRET 没有配置、少于 32 个字符或还是模板里的占位值，不能使用对外分享，请联系运维更换")
+	ErrShareLinkNotFound      = errors.New("分享链接不存在")
+	ErrShareLinkNodeNotFound  = errors.New("文档或目录不存在")
+	ErrShareLinkUnpublished   = errors.New("还没有发布，发布后才能对外分享")
+	ErrShareLinkRestricted    = errors.New("访问范围是「完全禁止」（或所在目录是），不能对外分享")
+	ErrShareLinkUnsettled     = errors.New("所在目录的发布版本前后不一致（例如移动后只发布了一部分），请重新发布所在目录后再分享")
+	ErrShareLinkPartialRight  = errors.New("这份内容（或所在目录）在知识库内只给部分成员看，只有完全控制权限的成员或系统管理员可以对外分享，请联系他们")
+	ErrShareLinkPartial       = errors.New("这份内容在知识库内只给部分成员看，创建后拿到链接的人都能看到，请勾选确认")
+	ErrShareLinkPassword      = errors.New("密码须为 6 到 32 位，不能包含空格")
+	ErrShareLinkPasswordBytes = errors.New("密码太长：最多 72 个字节（一个汉字算 3 个字节，最多 24 个汉字）")
+	ErrShareLinkExpiry        = errors.New("有效期须晚于现在，最长 10 年")
+	ErrShareLinkExpiryChoice  = errors.New("请选择到期时间或永久")
+	ErrShareLinkConfirmOpen   = errors.New("永久且匿名的链接任何拿到地址的人都能一直打开，请再次确认")
+	ErrShareLinkLimit         = errors.New("每个知识库最多 1000 条分享链接，请先删除不用的")
+	ErrShareLinkNotOwner      = errors.New("只能修改、停用或删除自己创建的分享链接")
+	ErrShareLinkPartialOwner  = errors.New("这条链接包含只给部分成员看的内容，只有完全控制权限的成员或系统管理员可以修改、恢复或复制")
+	ErrShareLinkKBNotFound    = errors.New("知识库不存在")
+	ErrShareLinkChanged       = errors.New("分享链接刚被修改过，请刷新后再试")
 )
 
 // ---- tokens, sealing and sessions ----
@@ -650,16 +683,23 @@ func NewShareLinkID() string {
 
 const shareLinkPasswordChars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
 
-// ValidShareLinkPassword: 6 to 32 printable characters without spaces.
-func ValidShareLinkPassword(p string) bool {
+// ShareLinkPasswordProblem: nil for 6 to 32 printable characters without
+// spaces, of at most ShareLinkPasswordMaxBytes bytes.
+func ShareLinkPasswordProblem(p string) error {
 	n := 0
 	for _, r := range p {
-		if r <= ' ' || r == 0x7f {
-			return false
+		if r <= ' ' || r == 0x7f || r == utf8.RuneError {
+			return ErrShareLinkPassword
 		}
 		n++
 	}
-	return n >= ShareLinkPasswordMin && n <= ShareLinkPasswordMax && len(p) <= 4*ShareLinkPasswordMax
+	if n < ShareLinkPasswordMin || n > ShareLinkPasswordMax {
+		return ErrShareLinkPassword
+	}
+	if len(p) > ShareLinkPasswordMaxBytes {
+		return ErrShareLinkPasswordBytes
+	}
+	return nil
 }
 
 // NewShareLinkPassword returns a random password of n characters without
@@ -689,13 +729,34 @@ type ShareLinkKeys struct {
 }
 
 func NewShareLinkKeys(secret string) ShareLinkKeys {
-	if secret == "" {
+	if ShareLinkSecretProblem(secret) != "" {
 		return ShareLinkKeys{}
 	}
 	return ShareLinkKeys{
 		seal: hmacSHA256([]byte(secret), "panda-wiki/share-link/seal/v1"),
 		mac:  hmacSHA256([]byte(secret), "panda-wiki/share-link/session/v1"),
 	}
+}
+
+// shareLinkSecretPlaceholders are values of deployment templates
+// (deploy/ack/secret.example.yaml), compared without case.
+var shareLinkSecretPlaceholders = []string{"CHANGE_ME"}
+
+// ShareLinkSecretProblem says why JWT_SECRET cannot be used for share links
+// ("" when it can): missing, shorter than ShareLinkSecretMinLen characters,
+// or a placeholder of a template. Only share links refuse it; the rest of
+// the deployment starts as before.
+func ShareLinkSecretProblem(secret string) string {
+	s := strings.TrimSpace(secret)
+	switch {
+	case s == "":
+		return "部署没有配置 JWT_SECRET"
+	case slices.ContainsFunc(shareLinkSecretPlaceholders, func(p string) bool { return strings.EqualFold(s, p) }):
+		return "部署的 JWT_SECRET 还是模板里的占位值"
+	case utf8.RuneCountInString(s) < ShareLinkSecretMinLen:
+		return fmt.Sprintf("部署的 JWT_SECRET 少于 %d 个字符", ShareLinkSecretMinLen)
+	}
+	return ""
 }
 
 // Ready: there is a secret.
@@ -750,6 +811,11 @@ func (k ShareLinkKeys) gcm() (cipher.AEAD, error) {
 // ShareLinkCookiePrefix starts the name of the session cookie of every link
 // ("pw_sl_" + link id).
 const ShareLinkCookiePrefix = "pw_sl_"
+
+// ShareLinkViewingCookie names the link a browser opened last (its id, not
+// a secret): of many share sessions, a request for a picture or an
+// attachment is checked against that link's first.
+const ShareLinkViewingCookie = "pw_slv"
 
 // ShareLinkCookieName is the session cookie of link id.
 func ShareLinkCookieName(linkID string) string { return ShareLinkCookiePrefix + linkID }
@@ -836,8 +902,12 @@ func ShareLinkBrowser(ua string) string {
 	return name
 }
 
-// TruncateRunes cuts s to at most n characters.
+// TruncateRunes cuts s to at most n characters of text a database takes:
+// bytes that are not UTF-8 become U+FFFD and NUL is dropped (PostgreSQL
+// and MySQL refuse both, and one such header would fail a whole batch of
+// visits).
 func TruncateRunes(s string, n int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
 	if len(s) <= n {
 		return s
 	}

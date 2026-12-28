@@ -8,12 +8,19 @@ import ShareLinkDialog from '@/components/ShareLinkDialog';
 import ShareLinks from '@/pages/shareLinks';
 import store from '@/store';
 import { setKbId, setKbList, setUser } from '@/store/slices/config';
+import { writeClipboard } from '@/utils';
 import { theme } from '@/themes';
 import { ThemeProvider } from '@ctzhian/ui';
 import { Box, Button } from '@mui/material';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
+
+// the clipboard as the page copies to it (copyText itself refuses a page
+// that is not https)
+(
+  window as unknown as { writeClipboard: typeof writeClipboard }
+).writeClipboard = writeClipboard;
 import { MemoryRouter } from 'react-router-dom';
 
 // not the clipboard of the machine

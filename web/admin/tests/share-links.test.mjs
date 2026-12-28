@@ -94,6 +94,12 @@ function api(req, res, body) {
       });
     case 'GET share_link/list':
     case 'GET share_link/all':
+      // s.listFor(query): 'fail', a promise to wait for, or nothing
+      if (s.listFor) {
+        const how = s.listFor(Object.fromEntries(searchParams));
+        if (how === 'fail') return answer(null, 500);
+        if (how) return how.then(() => answer(null, 500));
+      }
       return answer({
         data: s.links,
         total: s.links.length,
@@ -154,9 +160,15 @@ function api(req, res, body) {
       });
     case 'POST share_link/disable':
       return answer({ done: body.ids.length, skipped: [] });
+    case 'POST share_link/update':
+      // s.refuse: what the api says when it does not save
+      if (s.refuse) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ success: false, message: s.refuse }));
+      }
+      return answer(null);
     case 'POST share_link/enable':
     case 'POST share_link/delete':
-    case 'POST share_link/update':
       return answer(null);
   }
   answer(null, 404);
@@ -312,6 +324,33 @@ test('creating: 7 days and a password by default', { skip }, async () => {
   await page.click('完成');
   await closed();
 });
+
+test(
+  'a password of more than 72 bytes is said while typing',
+  { skip },
+  async () => {
+    await visit();
+    await page.click('测试：分享文档');
+    await seen('对外分享「使用说明」');
+    await page.until(`document.querySelector('[aria-label=查看密码]')?.value`);
+    await fill('查看密码', '密'.repeat(25));
+    await seen(
+      '密码太长：最多 72 个字节（一个汉字算 3 个字节，最多 24 个汉字）',
+    );
+    await shot('w02-password-72-bytes');
+    await page.click('创建链接');
+    assert.deepEqual(s.sent, []);
+    await fill('查看密码', '密'.repeat(24));
+    await page.until(`!document.body.innerText.includes('密码太长')`);
+    await page.click('创建链接');
+    await page.until(`document.body.innerText.includes('复制')`);
+    const [[what, body]] = s.sent;
+    assert.deepEqual(
+      [what, body.password],
+      ['POST share_link', '密'.repeat(24)],
+    );
+  },
+);
 
 test('a password that is too short is not sent', { skip }, async () => {
   await visit();
@@ -570,6 +609,69 @@ test('administrators: one other or all knowledge bases', { skip }, async () => {
   await page.until(`!!document.querySelector('[aria-label=允许对外分享]')`);
 });
 
+test(
+  'administrators: another knowledge base leaves nothing of the one before',
+  { skip },
+  async () => {
+    s.links = [link('安装指南'), link('常见问题')];
+    await visit('admin');
+    await seen('安装指南');
+    await page.clickOn(`document.querySelector('thead input[type=checkbox]')`);
+    await seen('已选 2 条');
+    // the list of the other one takes its time, then fails
+    let answer;
+    s.listFor = q =>
+      q.kb_id === 'kb-2' ? new Promise(r => (answer = r)) : undefined;
+    await choose('知识库', '开发文档');
+    await page.until(`!document.body.innerText.includes('安装指南')`);
+    const now = await text();
+    assert.doesNotMatch(now, /已选|批量停用|常见问题/);
+    await shot('w05-other-kb-cleared');
+    answer();
+    await page.until(`!!document.querySelector('[aria-label=允许对外分享]')`);
+    await page.until(`document.body.innerText.includes('暂无分享链接')`);
+    assert.doesNotMatch(await text(), /安装指南|已选/);
+  },
+);
+
+test(
+  'creators without access, a secret the deployment cannot use',
+  { skip },
+  async () => {
+    s.links = [
+      link('交接文档', { creator_without_access: true, creator_name: '王五' }),
+      link('安装指南'),
+    ];
+    s.summary = { ...s.summary, creator_without_access: 1 };
+    await visit();
+    await seen('交接文档');
+    const shown = await text();
+    assert.match(shown, /创建人已无权限\s*1/);
+    assert.match(shown, /王五\s*创建人已无权限/);
+    assert.equal((shown.match(/创建人已无权限/g) || []).length, 2);
+    await shot('w03-creator-without-access');
+    s.asked = [];
+    await choose('创建人', '创建人已无权限');
+    await page.until(
+      `document.querySelector('[role=combobox][aria-label=创建人]').textContent === '创建人已无权限'`,
+    );
+    const [, q] = s.asked.filter(([w]) => w === 'GET share_link/list').at(-1);
+    assert.deepEqual([q.creator_access, q.creator_id], ['lost', '']);
+    await choose('创建人', '李四');
+    const [, q2] = s.asked.filter(([w]) => w === 'GET share_link/list').at(-1);
+    assert.deepEqual([q2.creator_access, q2.creator_id], ['', 'u-2']);
+
+    s.setting = {
+      ...s.setting,
+      available: false,
+      unavailable: '部署的 JWT_SECRET 少于 32 个字符，不能使用对外分享。',
+    };
+    await visit();
+    await seen('部署的 JWT_SECRET 少于 32 个字符，不能使用对外分享。');
+    await shot('w04-secret-unusable');
+  },
+);
+
 test('the switch asks first', { skip }, async () => {
   await visit();
   await seen('暂无分享链接');
@@ -824,6 +926,97 @@ test(
     );
     await shot('admin-overview-1440');
     await page.key('Escape');
+  },
+);
+
+test(
+  'copying: a refused clipboard is not reported as copied',
+  { skip },
+  async () => {
+    await visit();
+    await seen('对外分享');
+    const copied = setup =>
+      page.run(
+        `(async () => { ${setup}; return window.writeClipboard('the link'); })()`,
+      );
+    // the Clipboard API refuses (no permission, page not focused), and so
+    // does the older way
+    assert.equal(
+      await copied(`navigator.clipboard.writeText = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
+      document.execCommand = () => false`),
+      false,
+    );
+    // refused, but the older way works
+    assert.equal(await copied(`document.execCommand = () => true`), true);
+    assert.equal(
+      await copied(`navigator.clipboard.writeText = () => Promise.resolve();
+      document.execCommand = () => { throw new Error('not used') }`),
+      true,
+    );
+  },
+);
+
+test(
+  'changing a link someone else changed since the form was opened',
+  { skip },
+  async () => {
+    const read = '2027-01-03T08:00:00.000Z';
+    s.links = [link('两人同时改', { updated_at: read })];
+    await visit();
+    await seen('两人同时改');
+    await page.click('修改');
+    await seen('修改「两人同时改」');
+    await fill('查看密码', 'new-pass-3');
+    s.refuse = '分享链接刚被修改过，请刷新后再试';
+    s.asked = [];
+    await page.click('保存');
+    await seen('分享链接刚被修改过，请刷新后再试');
+    await shot('w01-changed-meanwhile');
+    const [what, body] = s.sent.at(-1);
+    assert.equal(what, 'POST share_link/update');
+    // the time the form was opened with goes along; the list is read again
+    assert.equal(body.updated_at, read);
+    for (let i = 0; !s.asked.some(([w]) => w === 'GET share_link/list'); i++) {
+      assert.ok(i < 100, 'the list is not read again');
+      await new Promise(r => setTimeout(r, 50));
+    }
+    assert.doesNotMatch(await text(), /已保存/);
+  },
+);
+
+test(
+  'changing only the password in another time zone keeps the expiry',
+  { skip },
+  async () => {
+    // ends at 09:30 Beijing time; the browser is far west or east of it
+    const ends = '2027-01-15T01:30:00.000Z';
+    for (const [zone, shown] of [
+      ['America/Los_Angeles', '2027-01-14 17:30'],
+      ['Pacific/Kiritimati', '2027-01-15 15:30'],
+    ]) {
+      await page.timezone(zone);
+      try {
+        s.sent = [];
+        s.links = [link('时区', { expires_at: ends })];
+        await visit();
+        await seen('时区');
+        await page.click('修改');
+        await seen('修改「时区」');
+        await seen(`到 ${shown} 失效。`);
+        await fill('查看密码', 'new-pass-2');
+        await page.click('保存');
+        await closed();
+        const [what, body] = s.sent.at(-1);
+        assert.equal(what, 'POST share_link/update');
+        assert.deepEqual(
+          [body.password, body.expires_at, body.permanent],
+          ['new-pass-2', ends, false],
+          zone,
+        );
+      } finally {
+        await page.timezone('');
+      }
+    }
   },
 );
 

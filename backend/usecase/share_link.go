@@ -2,9 +2,12 @@ package usecase
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,8 +56,10 @@ type ShareLinkUsecase struct {
 	userAccess *pg.UserAccessRepository
 	limiter    *ratelimit.ShareLinkLimiter
 	keys       domain.ShareLinkKeys
-	logger     *log.Logger
-	now        func() time.Time
+	// secretProblem: why share links cannot be used ("" when they can)
+	secretProblem string
+	logger        *log.Logger
+	now           func() time.Time
 
 	verifySlots chan struct{}
 	visits      chan *domain.ShareLinkVisit
@@ -86,13 +91,14 @@ func NewShareLinkUsecase(repo *pg.ShareLinkRepo, files *pg.FileAccessRepository,
 			ClientFailures: domain.ShareLinkClientFailures, ClientWindow: domain.ShareLinkClientFailureWindow,
 			LinkFailures: domain.ShareLinkLinkFailures, LinkWindow: domain.ShareLinkLinkFailureWindow,
 		}, logger),
-		keys:        domain.NewShareLinkKeys(cfg.Auth.JWT.Secret),
-		logger:      logger.WithModule("usecase.share_link"),
-		now:         time.Now,
-		verifySlots: make(chan struct{}, shareLinkVerifySlots),
-		visits:      make(chan *domain.ShareLinkVisit, shareLinkVisitQueue),
-		flushes:     make(chan chan struct{}),
-		fileScopes:  map[string]shareFileScope{},
+		keys:          domain.NewShareLinkKeys(cfg.Auth.JWT.Secret),
+		secretProblem: domain.ShareLinkSecretProblem(cfg.Auth.JWT.Secret),
+		logger:        logger.WithModule("usecase.share_link"),
+		now:           time.Now,
+		verifySlots:   make(chan struct{}, shareLinkVerifySlots),
+		visits:        make(chan *domain.ShareLinkVisit, shareLinkVisitQueue),
+		flushes:       make(chan chan struct{}),
+		fileScopes:    map[string]shareFileScope{},
 	}
 	go u.writeVisits()
 	return u
@@ -106,6 +112,9 @@ type shareTree struct {
 	releaseID string
 	nodes     map[string]*pg.ShareTreeNode
 	children  map[string][]*pg.ShareTreeNode
+	// above: folders above released nodes that are not in the release
+	// (never published), as they are now: their permissions apply too
+	above map[string]*pg.ShareTreeNode
 }
 
 func (u *ShareLinkUsecase) loadTree(ctx context.Context, kbID string) (*shareTree, error) {
@@ -129,6 +138,28 @@ func (u *ShareLinkUsecase) loadTree(ctx context.Context, kbID string) (*shareTre
 			}
 			return list[i].ID < list[j].ID
 		})
+	}
+	// the folders above that the release does not have, up to the top
+	// (usually none: one query per level that has some)
+	t.above = map[string]*pg.ShareTreeNode{}
+	missing := func(list []*pg.ShareTreeNode) []string {
+		var ids []string
+		for _, n := range list {
+			if p := n.ParentID; p != "" && t.nodes[p] == nil && t.above[p] == nil && !slices.Contains(ids, p) {
+				ids = append(ids, p)
+			}
+		}
+		return ids
+	}
+	for ids := missing(nodes); len(ids) > 0; {
+		live, err := u.repo.GetLiveNodes(ctx, kbID, ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range live {
+			t.above[n.ID] = n
+		}
+		ids = missing(live)
 	}
 	return t, nil
 }
@@ -190,18 +221,44 @@ func (t *shareTree) scope(rootID string, partial bool) shareScope {
 	return s
 }
 
-// shareableUp: n and every folder above it in the release are shareable
-// (also those above the shared root: a closed folder closes all below it).
+// shareableUp: n and every folder above it are shareable (also those above
+// the shared root: a closed folder closes all below it). The folders above
+// are those of the release, and above them those never published, as they
+// are now. When that is not known for sure, nothing is shared: a folder
+// above is gone, or the parents go round in a loop (a folder moved below
+// one of its own, with only some of them published since), where what is
+// "below" may be what is really above.
 func (t *shareTree) shareableUp(n *pg.ShareTreeNode, partial bool) bool {
+	ok := true
+	known := t.up(n, func(n *pg.ShareTreeNode) bool {
+		ok = domain.ShareLinkShareable(n.Permissions, partial)
+		return ok
+	})
+	return known && ok
+}
+
+// up calls fn with n and each folder above it until fn returns false;
+// false when the folders above are not known for sure: one is gone, or the
+// parents go round in a loop.
+func (t *shareTree) up(n *pg.ShareTreeNode, fn func(*pg.ShareTreeNode) bool) bool {
 	seen := map[string]bool{}
-	for n != nil && !seen[n.ID] {
-		if !domain.ShareLinkShareable(n.Permissions, partial) {
+	for {
+		if seen[n.ID] {
 			return false
 		}
 		seen[n.ID] = true
-		n = t.nodes[n.ParentID]
+		if !fn(n) || n.ParentID == "" {
+			return true
+		}
+		next := t.nodes[n.ParentID]
+		if next == nil {
+			next = t.above[n.ParentID]
+		}
+		if next == nil {
+			return false
+		}
+		n = next
 	}
-	return true
 }
 
 // countDocs counts the documents of the subtree of id (itself included).
@@ -365,7 +422,7 @@ func (u *ShareLinkUsecase) Open(ctx context.Context, req ShareLinkRequest) (*dom
 	if !hasSession {
 		g = u.grant(&row.ShareLink)
 	}
-	resp := &domain.ShareLinkOpenResp{RootID: s.root.ID, RootType: s.root.Type, Name: s.root.Name, ExpiresAt: row.ExpiresAt}
+	resp := &domain.ShareLinkOpenResp{LinkID: row.ID, RootID: s.root.ID, RootType: s.root.Type, Name: s.root.Name, ExpiresAt: row.ExpiresAt}
 	if s.root.Type == domain.NodeTypeFolder {
 		resp.Tree = tree.treeBelow(s.root.ID, s)
 	}
@@ -384,7 +441,7 @@ func (u *ShareLinkUsecase) Verify(ctx context.Context, req ShareLinkRequest, pas
 	}
 	if password == "" || len(password) > 4*domain.ShareLinkPasswordMax {
 		// never compared, so not counted
-		wait, err := u.limiter.Blocked(ctx, row.ID, req.IP)
+		wait, err := u.limiter.Blocked(ctx, row.ID, passwordVersion(row.PasswordHash), req.IP)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -395,7 +452,7 @@ func (u *ShareLinkUsecase) Verify(ctx context.Context, req ShareLinkRequest, pas
 	}
 	// counted before the comparison, so tries sent at once cannot all be
 	// compared before any of them is counted; given back when right
-	try, wait, err := u.limiter.Take(ctx, row.ID, req.IP)
+	try, wait, err := u.limiter.Take(ctx, row.ID, passwordVersion(row.PasswordHash), req.IP)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -413,6 +470,14 @@ func (u *ShareLinkUsecase) Verify(ctx context.Context, req ShareLinkRequest, pas
 	}
 	try.GiveBack(ctx)
 	return u.grant(&row.ShareLink), nil, 0, nil
+}
+
+// passwordVersion names the password of a link for the wrong-password
+// counters: it changes with every new password (bcrypt hashes are salted),
+// without telling anything about it.
+func passwordVersion(hash string) string {
+	sum := sha256.Sum256([]byte("share-link-password-version\n" + hash))
+	return hex.EncodeToString(sum[:6])
 }
 
 // checkPassword compares in one of the bounded slots (bcrypt is slow on
@@ -463,7 +528,7 @@ func (u *ShareLinkUsecase) Node(ctx context.Context, req ShareLinkRequest, id st
 		return nil, nil, err
 	}
 	resp := &domain.ShareLinkNodeResp{
-		ID: id, Name: node.Name, Type: node.Type, Content: node.Content, ContentType: node.Meta.ContentType,
+		LinkID: row.ID, ID: id, Name: node.Name, Type: node.Type, Content: node.Content, ContentType: node.Meta.ContentType,
 		Summary: node.Meta.Summary, Emoji: node.Meta.Emoji, UpdatedAt: node.UpdatedAt,
 	}
 	if node.Type == domain.NodeTypeFolder {
@@ -483,20 +548,28 @@ type ShareFileSession struct {
 }
 
 // FileSessions picks the share sessions out of the cookies of a request
-// (at most domain.ShareLinkSessionCookies).
-func FileSessions(cookies map[string]string) []ShareFileSession {
-	var out []ShareFileSession
+// (at most domain.ShareLinkSessionCookies): the one of the link viewing
+// (ShareLinkViewingCookie, "" if none) first, then the others in the order
+// of their names, so that the same cookies give the same choice every time.
+func FileSessions(cookies map[string]string, viewing string) []ShareFileSession {
+	var all []ShareFileSession
 	for name, value := range cookies {
 		id, ok := strings.CutPrefix(name, domain.ShareLinkCookiePrefix)
 		if !ok || !domain.ValidShareLinkID(id) {
 			continue
 		}
-		out = append(out, ShareFileSession{LinkID: id, Value: value})
-		if len(out) == domain.ShareLinkSessionCookies {
-			break
-		}
+		all = append(all, ShareFileSession{LinkID: id, Value: value})
 	}
-	return out
+	sort.Slice(all, func(i, j int) bool {
+		if (all[i].LinkID == viewing) != (all[j].LinkID == viewing) {
+			return all[i].LinkID == viewing
+		}
+		return all[i].LinkID < all[j].LinkID
+	})
+	if len(all) > domain.ShareLinkSessionCookies {
+		all = all[:domain.ShareLinkSessionCookies]
+	}
+	return all
 }
 
 // MayOpenFile reports whether one of sessions, on the site of siteKB, lets
@@ -693,7 +766,11 @@ func (u *ShareLinkUsecase) Setting(ctx context.Context, kbID, userID string) (*d
 	if err != nil {
 		return nil, err
 	}
-	return &domain.ShareLinkSettingResp{Enabled: on, Available: u.keys.Ready(), CanChange: r.full, CanSeeIP: r.full}, nil
+	resp := &domain.ShareLinkSettingResp{Enabled: on, Available: u.keys.Ready(), CanChange: r.full, CanSeeIP: r.full}
+	if !resp.Available {
+		resp.Unavailable = u.secretProblem + "，不能使用对外分享。请联系运维把 JWT_SECRET 换成至少 32 个字符的随机值（如 openssl rand -hex 32）后重启；更换后所有人需要重新登录"
+	}
+	return resp, nil
 }
 
 // SetEnabled switches share links of kbID on or off (full control, checked
@@ -768,6 +845,8 @@ func (u *ShareLinkUsecase) Preview(ctx context.Context, kbID, nodeID, userID str
 	switch {
 	case tree.nodes[nodeID] == nil:
 		resp.Reason = domain.ErrShareLinkUnpublished.Error()
+	case !tree.up(tree.nodes[nodeID], func(*pg.ShareTreeNode) bool { return true }):
+		resp.Reason = domain.ErrShareLinkUnsettled.Error()
 	case wide.root == nil:
 		resp.Reason = domain.ErrShareLinkRestricted.Error()
 	case resp.PartialRequired && !r.full:
@@ -814,8 +893,8 @@ func (u *ShareLinkUsecase) validExpiry(permanent bool, at *time.Time) (*time.Tim
 
 // hashPassword returns the bcrypt hash and the sealed copy of password.
 func (u *ShareLinkUsecase) hashPassword(ctx context.Context, password string) (hash, sealed string, err error) {
-	if !domain.ValidShareLinkPassword(password) {
-		return "", "", domain.ErrShareLinkPassword
+	if err := domain.ShareLinkPasswordProblem(password); err != nil {
+		return "", "", err
 	}
 	select {
 	case u.verifySlots <- struct{}{}:
@@ -863,6 +942,8 @@ func (u *ShareLinkUsecase) Create(ctx context.Context, req *domain.CreateShareLi
 		return nil, domain.ErrShareLinkUnpublished
 	case domain.ErrShareLinkRestricted.Error():
 		return nil, domain.ErrShareLinkRestricted
+	case domain.ErrShareLinkUnsettled.Error():
+		return nil, domain.ErrShareLinkUnsettled
 	}
 	if err := checkPartial(preview, req.IncludePartial, req.ConfirmPartial); err != nil {
 		return nil, err
@@ -876,10 +957,14 @@ func (u *ShareLinkUsecase) Create(ctx context.Context, req *domain.CreateShareLi
 		return nil, fmt.Errorf("seal share link token: %w", err)
 	}
 	now := u.now()
+	creator := ""
+	if c, err := u.userRepo.GetUser(ctx, userID); err == nil {
+		creator = domain.TruncateRunes(c.Account, 255)
+	}
 	l := &domain.ShareLink{
 		ID: domain.NewShareLinkID(), KBID: req.KBID, NodeID: req.NodeID, NodeName: preview.Name, NodeType: preview.Type,
 		TokenHash: domain.ShareLinkTokenHash(token), TokenPrefix: token[:domain.ShareLinkTokenPrefixLen], TokenCipher: sealedToken,
-		ExpiresAt: expiresAt, IncludePartial: req.IncludePartial, SessionVersion: 1, CreatorID: userID, UpdatedBy: userID, CreatedAt: now, UpdatedAt: now,
+		ExpiresAt: expiresAt, IncludePartial: req.IncludePartial, SessionVersion: 1, CreatorID: userID, CreatorAccount: creator, UpdatedBy: userID, CreatedAt: now, UpdatedAt: now,
 	}
 	password := ""
 	if req.Access == domain.ShareLinkAccessPassword {
@@ -902,11 +987,16 @@ func (u *ShareLinkUsecase) Create(ctx context.Context, req *domain.CreateShareLi
 	return &domain.CreateShareLinkResp{ShareLinkItem: *items[0], Token: token, Password: password}, nil
 }
 
-// Exists reports whether link id of kbID is still there and not disabled,
-// for an earlier answer to a creation (middleware.Unchanged).
-func (u *ShareLinkUsecase) Exists(ctx context.Context, kbID, id string) (bool, error) {
+// Unchanged reports whether link id of kbID is still as it was created:
+// there, and never changed, disabled or enabled since (each of them moves
+// updated_at). Only then is an earlier answer to the creation, with the
+// password of that time, given again (middleware.Unchanged).
+func (u *ShareLinkUsecase) Unchanged(ctx context.Context, kbID, id string) (bool, error) {
 	l, err := u.repo.Get(ctx, kbID, id)
-	return err == nil && l != nil && l.DisabledAt == nil, err
+	if err != nil || l == nil {
+		return false, err
+	}
+	return l.DisabledAt == nil && l.UpdatedAt.Equal(l.CreatedAt), nil
 }
 
 // kbFacts are what statuses need of each knowledge base.
@@ -968,13 +1058,32 @@ func (u *ShareLinkUsecase) items(ctx context.Context, links []*domain.ShareLink,
 	if err != nil {
 		return nil, err
 	}
+	// whether each creator still manages documents of the knowledge base
+	// (a system administrator always does; a deleted account does not)
+	access := map[[2]string]bool{}
+	for _, l := range links {
+		k := [2]string{l.KBID, l.CreatorID}
+		if _, ok := access[k]; ok {
+			continue
+		}
+		if _, ok := accounts[l.CreatorID]; !ok {
+			access[k] = false
+			continue
+		}
+		has, err := u.userAccess.ValidateKBPerm(l.KBID, l.CreatorID, consts.UserKBPermissionDocManage)
+		access[k] = err == nil && has // no member row: an error
+	}
 	now := u.now()
 	out := make([]*domain.ShareLinkItem, 0, len(links))
 	for _, l := range links {
 		f := facts[l.KBID]
 		s := f.tree.scope(l.NodeID, l.IncludePartial)
 		it := &domain.ShareLinkItem{ShareLink: *l, KBName: f.name, Access: domain.ShareLinkAccessAnonymous, Permanent: l.ExpiresAt == nil,
-			VisibleDocs: s.docs, CreatorName: accounts[l.CreatorID], CanManage: r.manages(l), CanChange: r.changes(l)}
+			VisibleDocs: s.docs, CreatorName: accounts[l.CreatorID], CanManage: r.manages(l), CanChange: r.changes(l),
+			CreatorWithoutAccess: !access[[2]string{l.KBID, l.CreatorID}]}
+		if it.CreatorName == "" {
+			it.CreatorName = l.CreatorAccount // the account was deleted
+		}
 		if n := f.tree.nodes[l.NodeID]; n != nil {
 			it.NodeName = n.Name
 			it.Location = f.tree.location(l.NodeID, f.navs)
@@ -1045,6 +1154,9 @@ func (u *ShareLinkUsecase) List(ctx context.Context, req *domain.ShareLinkListRe
 			if it.IncludePartial {
 				resp.Summary.Partial++
 			}
+			if it.CreatorWithoutAccess {
+				resp.Summary.CreatorWithoutAccess++
+			}
 		}
 		if !creators[it.CreatorID] {
 			creators[it.CreatorID] = true
@@ -1056,6 +1168,7 @@ func (u *ShareLinkUsecase) List(ctx context.Context, req *domain.ShareLinkListRe
 			req.Access != "" && it.Access != req.Access,
 			req.CreatorID != "" && it.CreatorID != req.CreatorID,
 			req.Partial == "yes" && !it.IncludePartial, req.Partial == "no" && it.IncludePartial,
+			req.CreatorAccess == "lost" && !it.CreatorWithoutAccess,
 			q != "" && !strings.Contains(strings.ToLower(it.NodeName), q):
 			continue
 		}
@@ -1176,6 +1289,11 @@ func (u *ShareLinkUsecase) Update(ctx context.Context, req *domain.UpdateShareLi
 	if err != nil {
 		return err
 	}
+	if req.UpdatedAt != nil && !req.UpdatedAt.Equal(l.UpdatedAt) {
+		// the form was opened before someone else changed the link: saving
+		// it would undo that change (a new password, the option turned off)
+		return domain.ErrShareLinkChanged
+	}
 	expiresAt, err := u.validExpiry(req.Permanent, req.ExpiresAt)
 	if err != nil {
 		return err
@@ -1222,7 +1340,7 @@ func (u *ShareLinkUsecase) Update(ctx context.Context, req *domain.UpdateShareLi
 	after.Before = &before
 	a := linkAudit(l, domain.ShareLinkActionUpdate, userID)
 	u.fillAudit(a, after)
-	ok, err := u.repo.Update(ctx, l.KBID, l.ID, l.SessionVersion, updates, a)
+	ok, err := u.repo.Update(ctx, l.KBID, l.ID, l.SessionVersion, l.UpdatedAt, updates, a)
 	if err != nil {
 		return err
 	}
@@ -1250,7 +1368,7 @@ func (u *ShareLinkUsecase) setDisabled(ctx context.Context, l *domain.ShareLink,
 	}
 	a := linkAudit(l, action, userID)
 	u.fillAudit(a, linkDetail(l))
-	ok, err := u.repo.Update(ctx, l.KBID, l.ID, l.SessionVersion, updates, a)
+	ok, err := u.repo.Update(ctx, l.KBID, l.ID, l.SessionVersion, l.UpdatedAt, updates, a)
 	if err != nil {
 		return err
 	}

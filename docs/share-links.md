@@ -8,7 +8,8 @@
 2. 在文档树上对目录或文档点「对外分享」，选有效期（1、7、30、90 天、自定义日期或永久）和访问方式（查看密码或匿名），创建后复制链接（设了密码时可以连密码一起复制）。
    - 默认只分享「完全开放」的内容。「部分开放」的目录或文档（或它在「部分开放」的目录下）只有完全控制权限和系统管理员能分享，创建时要勾选确认；分享完全开放的目录时，他们还可以勾选「同时包含只给部分成员看的内容」（默认不勾）。「完全禁止」的始终不对外。
 3. 外部人员打开 `{前台地址}/s#{标识}`，不用登录知识库。分享目录时左侧只有这个目录下的文档。
-4. 在「分享」页查看、筛选全部链接，修改有效期和密码、停用、启用、删除，查看访问记录和操作记录。3 天内到期的显示「即将到期」；包含部分开放内容的标「含部分开放内容」，可以按它筛选，只有完全控制和系统管理员能修改、恢复、复制。
+4. 在「分享」页查看、筛选全部链接，修改有效期和密码、停用、启用、删除，查看访问记录和操作记录。3 天内到期的显示「即将到期」；包含部分开放内容的标「含部分开放内容」，可以按它筛选，只有完全控制和系统管理员能修改、恢复、复制。创建人已经没有本知识库权限或账号已删除的，标「创建人已无权限」，可以按它筛选。
+5. 部署的 `JWT_SECRET` 要至少 32 个字符且不是模板里的占位值，否则「分享」页提示原因，不能使用对外分享（服务照常运行）。
 
 ## 接口
 
@@ -20,10 +21,10 @@
 | `PUT /api/v1/share_link/setting` | 打开或关闭 | 完全控制 |
 | `GET /api/v1/share_link/preview` | 创建前看会被看到、被排除的文档数（带与不带 `include_partial` 两种），能不能分享 | 文档管理 |
 | `POST /api/v1/share_link` | 创建，返回标识和密码；包含部分开放内容须 `include_partial` 和 `confirm_partial` 都为 `true` | 文档管理（开关打开）；包含部分开放内容的只有完全控制和系统管理员 |
-| `GET /api/v1/share_link/list` | 列表、筛选（`partial=yes/no` 按是否包含部分开放内容）、排序、分页、顶部数量 | 文档管理 |
+| `GET /api/v1/share_link/list` | 列表、筛选（`partial=yes/no` 按是否包含部分开放内容，`creator_access=lost` 只看创建人已无权限的）、排序、分页、顶部数量 | 文档管理 |
 | `GET /api/v1/share_link/all` | 全部知识库的列表 | 系统管理员 |
 | `GET /api/v1/share_link/secret` | 取标识和密码，用于复制 | 创建人或完全控制（包含部分开放内容的：完全控制） |
-| `POST /api/v1/share_link/update` | 改有效期、密码、访问方式、是否包含部分开放内容 | 创建人或完全控制（包含部分开放内容的：完全控制） |
+| `POST /api/v1/share_link/update` | 改有效期、密码（最多 72 个字节）、访问方式、是否包含部分开放内容；带上打开窗口时的 `updated_at`，链接已被别人改过时拒绝并提示刷新 | 创建人或完全控制（包含部分开放内容的：完全控制） |
 | `POST /api/v1/share_link/disable` | 停用（可批量） | 创建人或完全控制 |
 | `POST /api/v1/share_link/enable` | 重新启用 | 创建人或完全控制（包含部分开放内容的：完全控制） |
 | `POST /api/v1/share_link/delete` | 删除 | 创建人或完全控制 |
@@ -55,4 +56,7 @@
 
 - 升级只新建四张表（PostgreSQL 迁移 54，MySQL 迁移 13），不改已有的表。「完全控制」在表格里都包括系统管理员。
 - 回退到旧版本：MySQL 直接换回旧镜像；PostgreSQL 先停掉新版本的 api 和 consumer，把 `schema_migrations` 的 `version` 改回旧镜像的最大编号（53），不用删表，见 [deploy/ack/README.md](../deploy/ack/README.md) 第 11 节第 5 条。回退期间所有分享链接打不开，重新升级后恢复（访问记录里会少这段时间）。
-- 要彻底删除：执行 `store/pg/migration/000054_create_share_links.down.sql`（PostgreSQL）或 `store/pg/migration_mysql_down/000013_create_share_links.sql`（MySQL），全部链接、访问记录和操作记录一起删除。
+- 要彻底删除（全部链接、访问记录和操作记录一起删除）：先停掉新版本的 api 和 consumer，再
+  - PostgreSQL：执行 `store/pg/migration/000054_create_share_links.down.sql`，然后执行 `UPDATE schema_migrations SET version = 53, dirty = false;`。只删表不改版本号的话，迁移记录仍是 54，之后再升级不会重新建表，分享功能就用不了。
+  - MySQL：执行 `store/pg/migration_mysql_down/000013_create_share_links.sql`（里面已经删掉 `pw_schema_migrations` 的 13 号记录）。
+  - 之后再升级到新版本，启动时会重新建表（已在本地 PostgreSQL 上按这个步骤删表后再升级验证过）。

@@ -210,6 +210,9 @@ export async function openChrome(chrome) {
       await page('Page.navigate', { url });
       await until(ready, url);
     },
+    /** the time zone of the pages from now on (IANA name; '' the system's) */
+    timezone: timezoneId =>
+      page('Emulation.setTimezoneOverride', { timezoneId }),
     /** leaves the page for a blank one: its requests on their way are cancelled */
     async leave() {
       await page('Page.navigate', { url: 'about:blank' });

@@ -49,7 +49,7 @@ func takeAll(t *testing.T, l *ShareLinkLimiter, linkID string, n int, ip func(in
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			try, wait, err := l.Take(context.Background(), linkID, ip(i))
+			try, wait, err := l.Take(context.Background(), linkID, "v1", ip(i))
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -75,7 +75,7 @@ func TestShareLinkLimiterTakeTogether(t *testing.T) {
 	if got := takeAll(t, l, "link-a", 200, func(int) string { return "203.0.113.1" }); len(got) != 5 {
 		t.Fatalf("one address: %d taken, want 5", len(got))
 	}
-	if wait, err := l.Blocked(ctx, "link-a", "203.0.113.1"); err != nil || wait <= 0 {
+	if wait, err := l.Blocked(ctx, "link-a", "v1", "203.0.113.1"); err != nil || wait <= 0 {
 		t.Fatalf("blocked after: %v %v", wait, err)
 	}
 	// many addresses: 500 at once, as many as the link may be tried
@@ -83,12 +83,22 @@ func TestShareLinkLimiterTakeTogether(t *testing.T) {
 	if got := takeAll(t, l, "link-b", 500, spread); len(got) != 30 {
 		t.Fatalf("many addresses: %d taken, want 30", len(got))
 	}
+	// a new password counts again from 0, for the link and for each address
+	if try, wait, err := l.Take(ctx, "link-b", "v2", "198.18.0.1"); err != nil || try == nil || wait != 0 {
+		t.Fatalf("new password: %v %v %v", try, wait, err)
+	}
+	if got := takeAll(t, l, "link-a", 200, func(int) string { return "203.0.113.1" }); len(got) != 0 {
+		t.Fatalf("still locked with the same password: %d taken", len(got))
+	}
+	if wait, err := l.Blocked(ctx, "link-a", "v2", "203.0.113.1"); err != nil || wait != 0 {
+		t.Fatalf("blocked after a new password: %v %v", wait, err)
+	}
 	// a try refused by the link gives back what its address took: that
 	// address is not held up on another link
-	if try, wait, err := l.Take(ctx, "link-b", "192.0.2.7"); err != nil || try != nil || wait <= 0 {
+	if try, wait, err := l.Take(ctx, "link-b", "v1", "192.0.2.7"); err != nil || try != nil || wait <= 0 {
 		t.Fatalf("link full: %v %v %v", try, wait, err)
 	}
-	if n, err := l.cache.Get(ctx, l.windows("link-b", "192.0.2.7")[0].key).Int64(); err == nil || n != 0 {
+	if n, err := l.cache.Get(ctx, l.windows("link-b", "v1", "192.0.2.7")[0].key).Int64(); err == nil || n != 0 {
 		t.Errorf("the address window of a refused try: %d %v", n, err)
 	}
 }
@@ -99,7 +109,7 @@ func TestShareLinkLimiterGiveBack(t *testing.T) {
 	ip := "203.0.113.2"
 	var held []*ShareLinkTry
 	for i := 0; i < 4; i++ {
-		try, wait, err := l.Take(ctx, "link-c", ip)
+		try, wait, err := l.Take(ctx, "link-c", "v1", ip)
 		if err != nil || wait != 0 {
 			t.Fatalf("take %d: %v %v", i, wait, err)
 		}
@@ -107,7 +117,7 @@ func TestShareLinkLimiterGiveBack(t *testing.T) {
 	}
 	// right passwords: given back, as often as they come
 	for i := 0; i < 10; i++ {
-		try, wait, err := l.Take(ctx, "link-c", ip)
+		try, wait, err := l.Take(ctx, "link-c", "v1", ip)
 		if err != nil || wait != 0 {
 			t.Fatalf("right %d: %v %v", i, wait, err)
 		}
@@ -119,14 +129,14 @@ func TestShareLinkLimiterGiveBack(t *testing.T) {
 	}
 	// a try given back after its window ended does not lower the next
 	*now = now.Add(15 * time.Minute)
-	next, _, err := l.Take(ctx, "link-c", ip)
+	next, _, err := l.Take(ctx, "link-c", "v1", ip)
 	if err != nil || next == nil {
 		t.Fatalf("next window: %v", err)
 	}
 	for _, try := range held {
 		try.GiveBack(ctx)
 	}
-	w := l.windows("link-c", ip)[0]
+	w := l.windows("link-c", "v1", ip)[0]
 	if n, err := l.cache.Get(ctx, w.key).Int64(); err != nil || n != 1 {
 		t.Errorf("next window after old tries given back: %d %v", n, err)
 	}
@@ -138,7 +148,7 @@ func TestShareLinkLimiterGiveBack(t *testing.T) {
 		t.Errorf("emptied window: exists %d %v", n, err)
 	}
 	// every window counted in expires
-	if ttl, err := l.cache.TTL(ctx, l.windows("link-c", ip)[1].key).Result(); err != nil || ttl <= 0 {
+	if ttl, err := l.cache.TTL(ctx, l.windows("link-c", "v1", ip)[1].key).Result(); err != nil || ttl <= 0 {
 		t.Errorf("link window ttl %v %v", ttl, err)
 	}
 }

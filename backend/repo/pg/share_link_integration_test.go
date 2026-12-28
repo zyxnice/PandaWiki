@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/config"
+	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
 )
 
@@ -123,17 +124,26 @@ func TestIntegrationShareLinkRepo(t *testing.T) {
 		minutes++
 		return &domain.ShareLinkAudit{ID: uuid.NewString(), KBID: kbA, LinkID: first.ID, Action: action, ActorID: "u2", Detail: "{}", CreatedAt: now.Add(time.Duration(minutes) * time.Minute)}
 	}
-	if ok, err := r.Update(ctx, kbA, first.ID, 2, map[string]any{"session_version": 3}, audit(domain.ShareLinkActionUpdate)); err != nil || ok {
+	read, err := r.Get(ctx, kbA, first.ID)
+	must(t, err)
+	if ok, err := r.Update(ctx, kbA, first.ID, 2, read.UpdatedAt, map[string]any{"session_version": 3}, audit(domain.ShareLinkActionUpdate)); err != nil || ok {
 		t.Fatalf("stale version: %v %v", ok, err)
 	}
-	if ok, err := r.Update(ctx, kbB, first.ID, 1, map[string]any{"session_version": 2}, audit(domain.ShareLinkActionUpdate)); err != nil || ok {
+	// and while it is as it was read: someone else saved in between
+	if ok, err := r.Update(ctx, kbA, first.ID, 1, read.UpdatedAt.Add(-time.Second), map[string]any{"session_version": 2}, audit(domain.ShareLinkActionUpdate)); err != nil || ok {
+		t.Fatalf("changed since read: %v %v", ok, err)
+	}
+	if ok, err := r.Update(ctx, kbB, first.ID, 1, read.UpdatedAt, map[string]any{"session_version": 2}, audit(domain.ShareLinkActionUpdate)); err != nil || ok {
 		t.Fatalf("other knowledge base: %v %v", ok, err)
 	}
-	if ok, err := r.Update(ctx, kbA, first.ID, 1, map[string]any{"session_version": 2, "disabled_at": now}, audit(domain.ShareLinkActionDisable)); err != nil || !ok {
+	if ok, err := r.Update(ctx, kbA, first.ID, 1, read.UpdatedAt, map[string]any{"session_version": 2, "disabled_at": now, "updated_at": now.Add(time.Minute)}, audit(domain.ShareLinkActionDisable)); err != nil || !ok {
 		t.Fatalf("update: %v %v", ok, err)
 	}
 	if got, _ := r.Get(ctx, kbA, first.ID); got.SessionVersion != 2 || got.DisabledAt == nil {
 		t.Fatalf("updated: %+v", got)
+	}
+	if ok, err := r.Update(ctx, kbA, first.ID, 2, read.UpdatedAt, map[string]any{"session_version": 3}, audit(domain.ShareLinkActionUpdate)); err != nil || ok {
+		t.Fatalf("saved with what was read before the last change: %v %v", ok, err)
 	}
 	must(t, r.CreateAudit(ctx, &domain.ShareLinkAudit{ID: uuid.NewString(), KBID: kbA, Action: domain.ShareLinkActionSwitch, ActorID: "u1", Detail: "{}", CreatedAt: now}))
 
@@ -193,6 +203,33 @@ func TestIntegrationShareLinkRepo(t *testing.T) {
 	// nothing published yet
 	if release, nodes, err := r.GetShareTree(ctx, kbB); err != nil || release != "" || len(nodes) != 0 {
 		t.Fatalf("tree: %q %d %v", release, len(nodes), err)
+	}
+
+	// the nodes as they are now (folders above a release that were never in
+	// one): of this knowledge base only, missing ones left out
+	nodeRepo := NewNodeRepository(e.db, e.logger)
+	nav := &domain.Nav{ID: uuid.NewString(), Name: "导航", KbID: kbA}
+	must(t, NewNavRepository(e.db, e.logger).Create(ctx, nav, nil))
+	newNode := func(name string, typ domain.NodeType, parent string) string {
+		return mustRet[string](t)(nodeRepo.Create(ctx, &domain.CreateNodeReq{KBID: kbA, NavId: nav.ID, ParentID: parent, Type: typ, Name: name, MaxNode: 100}, "u1"))
+	}
+	above := newNode("从未发布的目录", domain.NodeTypeFolder, "")
+	below := newNode("文档", domain.NodeTypeDocument, above)
+	must(t, e.db.Model(&domain.Node{}).Where("id = ?", above).Update("permissions", domain.NodePermissions{Answerable: consts.NodeAccessPermClosed, Visitable: consts.NodeAccessPermClosed, Visible: consts.NodeAccessPermClosed}).Error)
+	live, err := r.GetLiveNodes(ctx, kbA, []string{above, below, uuid.NewString()})
+	must(t, err)
+	byID := map[string]*ShareTreeNode{}
+	for _, n := range live {
+		byID[n.ID] = n
+	}
+	if len(live) != 2 || byID[below].ParentID != above || byID[above].Type != domain.NodeTypeFolder || byID[above].Permissions.Visitable != consts.NodeAccessPermClosed {
+		t.Fatalf("live nodes: %+v %+v", byID[above], byID[below])
+	}
+	if live, err := r.GetLiveNodes(ctx, kbB, []string{above, below}); err != nil || len(live) != 0 {
+		t.Fatalf("live nodes of another knowledge base: %d %v", len(live), err)
+	}
+	if live, err := r.GetLiveNodes(ctx, kbA, nil); err != nil || len(live) != 0 {
+		t.Fatalf("no ids: %d %v", len(live), err)
 	}
 
 	// the knowledge base deleted: nothing of its links is left

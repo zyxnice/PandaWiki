@@ -2,6 +2,8 @@
 # Renders deploy/ack with every combination of the optional components and
 # validates the result. Needs kustomize and kubeconform on PATH.
 # Used by .github/workflows/meicet-deploy-check.yml; run locally the same way.
+# With the secret file of an overlay as argument (check.sh ../my-overlay/
+# secret.yaml) its JWT_SECRET is checked too.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
@@ -25,6 +27,27 @@ values() {
     {h=0}' "$1"
   proxies "$1" | tr ',' '\n'; echo
 }
+
+# JWT_SECRET of secret file $1: what keeps share links off ("" when fine),
+# as backend/domain ShareLinkSecretProblem: missing, the placeholder, or
+# shorter than 32 characters. The value itself is never printed.
+jwt_problem() {
+  local v
+  v=$(awk '/^  JWT_SECRET:/{sub(/^  JWT_SECRET:[ ]*/, ""); sub(/[ ]+#.*$/, ""); gsub(/^["\047]|["\047]$/, ""); print; exit}' "$1")
+  if [ -z "$v" ]; then echo "JWT_SECRET is missing"; return; fi
+  if [ "$(printf %s "$v" | tr '[:lower:]' '[:upper:]')" = CHANGE_ME ]; then echo "JWT_SECRET is the placeholder CHANGE_ME"; return; fi
+  [ "$(printf %s "$v" | LC_ALL=C.UTF-8 wc -m | tr -d ' ')" -ge 32 ] || echo "JWT_SECRET is shorter than 32 characters"
+}
+# the example keeps the placeholder, which the backend knows as one
+[ "$(jwt_problem "$here/secret.example.yaml")" = "JWT_SECRET is the placeholder CHANGE_ME" ] || fail secret "secret.example.yaml: JWT_SECRET must stay the placeholder CHANGE_ME"
+grep -q 'shareLinkSecretPlaceholders = \[\]string{"CHANGE_ME"}' "$here/../../backend/domain/share_link.go" \
+  || fail secret "the backend no longer refuses the placeholder of secret.example.yaml"
+# check.sh ../my-overlay/secret.yaml: the secret of an environment as well
+if [ $# -gt 0 ]; then
+  problem=$(jwt_problem "$1")
+  [ -z "$problem" ] || fail secret "$1: $problem: share links cannot be switched on (use openssl rand -hex 32)"
+  echo "ok: secret"
+fi
 
 for variant in base redis; do
   dir="$work/$variant"

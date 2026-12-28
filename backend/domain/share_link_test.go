@@ -34,18 +34,22 @@ func TestShareLinkToken(t *testing.T) {
 }
 
 func TestShareLinkPassword(t *testing.T) {
-	for p, ok := range map[string]bool{
-		"12345": false, "123456": true, strings.Repeat("a", 32): true, strings.Repeat("a", 33): false,
-		"abc def": false, "abc\tdef": false, "密码密码密码": true, "pa$$-w0rd": true, "abcdef\x7f": false,
+	for p, want := range map[string]error{
+		"12345": ErrShareLinkPassword, "123456": nil, strings.Repeat("a", 32): nil, strings.Repeat("a", 33): ErrShareLinkPassword,
+		"abc def": ErrShareLinkPassword, "abc\tdef": ErrShareLinkPassword, "密码密码密码": nil, "pa$$-w0rd": nil, "abcdef\x7f": ErrShareLinkPassword,
+		"abcdef\xff": ErrShareLinkPassword,
+		// bcrypt takes 72 bytes: 24 Chinese characters, not 25
+		strings.Repeat("密", 24): nil, strings.Repeat("密", 25): ErrShareLinkPasswordBytes, strings.Repeat("密", 32): ErrShareLinkPasswordBytes,
+		strings.Repeat("a", 30) + "😀😀": nil,
 	} {
-		if ValidShareLinkPassword(p) != ok {
-			t.Errorf("%q: valid %v", p, !ok)
+		if got := ShareLinkPasswordProblem(p); got != want {
+			t.Errorf("%q: %v, want %v", p, got, want)
 		}
 	}
 	counts := map[rune]int{}
 	for i := 0; i < 2000; i++ {
 		p := NewShareLinkPassword(8)
-		if len(p) != 8 || !ValidShareLinkPassword(p) || strings.ContainsAny(p, "0O1lI") {
+		if len(p) != 8 || ShareLinkPasswordProblem(p) != nil || strings.ContainsAny(p, "0O1lI") {
 			t.Fatalf("generated %q", p)
 		}
 		for _, r := range p {
@@ -65,7 +69,7 @@ func TestShareLinkKeys(t *testing.T) {
 	if _, ok := none.ParseSession("a", "1.2.3", time.Now()); ok {
 		t.Fatal("a session without a secret")
 	}
-	k, other := NewShareLinkKeys("secret-one"), NewShareLinkKeys("secret-two")
+	k, other := NewShareLinkKeys("secret-one-0123456789abcdef0123456789"), NewShareLinkKeys("secret-two-0123456789abcdef0123456789")
 	sealed, err := k.Seal("it-pass-1")
 	if err != nil || strings.Contains(sealed, "it-pass-1") {
 		t.Fatalf("seal: %q %v", sealed, err)
@@ -80,7 +84,16 @@ func TestShareLinkKeys(t *testing.T) {
 	if _, ok := other.Open(sealed); ok {
 		t.Error("opened with another secret")
 	}
-	if _, ok := k.Open(sealed[:len(sealed)-2] + "AA"); ok {
+	// one character in the middle changed (every bit of it is used; the
+	// last ones may carry unused bits, and may already be what they are
+	// changed to)
+	changed := []byte(sealed)
+	if mid := len(changed) / 2; changed[mid] == 'A' {
+		changed[mid] = 'B'
+	} else {
+		changed[mid] = 'A'
+	}
+	if _, ok := k.Open(string(changed)); ok {
 		t.Error("opened a changed one")
 	}
 	if _, ok := k.Open(""); ok {
@@ -181,5 +194,40 @@ func TestShareLinkExpired(t *testing.T) {
 	past, future := now.Add(-time.Second), now.Add(time.Second)
 	if (&ShareLink{}).Expired(now) || (&ShareLink{ExpiresAt: &future}).Expired(now) || !(&ShareLink{ExpiresAt: &past}).Expired(now) || !(&ShareLink{ExpiresAt: &now}).Expired(now) {
 		t.Error("expired")
+	}
+}
+
+func TestShareLinkSecretProblem(t *testing.T) {
+	for secret, ok := range map[string]bool{
+		"": false, "  ": false, "CHANGE_ME": false, "change_me": false, " CHANGE_ME ": false,
+		strings.Repeat("x", 31): false, strings.Repeat("x", 32): true, strings.Repeat("密", 32): true,
+		"0123456789abcdef0123456789abcdef": true,
+	} {
+		if got := ShareLinkSecretProblem(secret); (got == "") != ok {
+			t.Errorf("%q: %q", secret, got)
+		}
+		if NewShareLinkKeys(secret).Ready() != ok {
+			t.Errorf("%q: keys ready %v", secret, !ok)
+		}
+	}
+}
+
+func TestTruncateRunes(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"Mozilla/5.0", 255, "Mozilla/5.0"},
+		{"Mozilla/5.0", 3, "Moz"},
+		{"中文中文", 3, "中文中"},
+		{"ab\xffcd", 255, "ab\uFFFDcd"},
+		{"ab\xffcd", 3, "ab\uFFFD"},
+		{"\xff\xfe\xfd\xfc", 255, "\uFFFD"},
+		{"a\x00b", 255, "ab"},
+	} {
+		if got := TruncateRunes(c.in, c.n); got != c.want {
+			t.Errorf("%q, %d: %q, want %q", c.in, c.n, got, c.want)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package usecase
 import (
 	"bytes"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,9 +98,12 @@ func TestShareTreeScope(t *testing.T) {
 	if s := tree.scope("gone", false); s.root != nil {
 		t.Error("a node not in the release")
 	}
-	// the loop ends
-	if s := tree.scope("x", false); s.root == nil || s.docs != 1 {
-		t.Errorf("x: %+v", s)
+	// a loop in the parents: nothing of it is shared (what is below may be
+	// what is really above)
+	for _, id := range []string{"x", "y", "in-loop"} {
+		if s := tree.scope(id, false); s.root != nil || len(s.in) != 0 {
+			t.Errorf("%s in a loop: %+v", id, s)
+		}
 	}
 
 	// include_partial: partial content too, closed never, not even below or
@@ -191,15 +195,43 @@ func TestSortShareLinks(t *testing.T) {
 }
 
 func TestShareLinkFileSessions(t *testing.T) {
-	id := domain.NewShareLinkID()
-	cookies := map[string]string{domain.ShareLinkCookieName(id): "v", "pw_sl_not-an-id": "x", "other": "y"}
+	cookies := map[string]string{"pw_sl_not-an-id": "x", "other": "y"}
+	var ids []string
 	for i := 0; i < 20; i++ {
-		cookies[domain.ShareLinkCookieName(domain.NewShareLinkID())] = "z"
+		id := domain.NewShareLinkID()
+		ids = append(ids, id)
+		cookies[domain.ShareLinkCookieName(id)] = "v-" + id
 	}
-	if got := FileSessions(cookies); len(got) != domain.ShareLinkSessionCookies {
-		t.Errorf("%d sessions", len(got))
+	slices.Sort(ids)
+	ofIDs := func(list []ShareFileSession) []string {
+		var out []string
+		for _, s := range list {
+			out = append(out, s.LinkID)
+		}
+		return out
 	}
-	if got := FileSessions(map[string]string{"pw_sl_x": "1"}); len(got) != 0 {
+	// the same choice every time: the first ones by name
+	first := FileSessions(cookies, "")
+	if got := ofIDs(first); !slices.Equal(got, ids[:domain.ShareLinkSessionCookies]) {
+		t.Fatalf("without the link viewing: %v", got)
+	}
+	for i := 0; i < 50; i++ {
+		if got := FileSessions(cookies, ""); !slices.Equal(ofIDs(got), ofIDs(first)) {
+			t.Fatalf("another choice: %v", ofIDs(got))
+		}
+	}
+	// the link viewing first, also when it is the last by name
+	last := ids[len(ids)-1]
+	got := FileSessions(cookies, last)
+	if len(got) != domain.ShareLinkSessionCookies || got[0].LinkID != last || got[0].Value != "v-"+last ||
+		!slices.Equal(ofIDs(got[1:]), ids[:domain.ShareLinkSessionCookies-1]) {
+		t.Errorf("viewing the last one: %v", ofIDs(got))
+	}
+	// a link viewing without a session of its own changes nothing
+	if got := FileSessions(cookies, domain.NewShareLinkID()); !slices.Equal(ofIDs(got), ofIDs(first)) {
+		t.Errorf("viewing a link without a session: %v", ofIDs(got))
+	}
+	if got := FileSessions(map[string]string{"pw_sl_x": "1"}, ""); len(got) != 0 {
 		t.Errorf("not an id: %v", got)
 	}
 }
@@ -287,5 +319,62 @@ func TestShareLinkRecordNeverWaits(t *testing.T) {
 	}
 	if n := strings.Count(buf.String(), "visits dropped"); n != 1 {
 		t.Errorf("logged %d times:\n%s", n, buf.String())
+	}
+}
+
+// A folder moved below one of its own folders, and only some of them
+// published since: in the release the parents go round. A link to the moved
+// folder must not show the folder that is really above it, nor what that
+// holds.
+func TestShareTreeScopeMovedPartlyPublished(t *testing.T) {
+	open := domain.NodePermissions{Visible: consts.NodeAccessPermOpen, Visitable: consts.NodeAccessPermOpen, Answerable: consts.NodeAccessPermOpen}
+	// before: docs > (guide > upper > (secret)); now guide is moved below
+	// upper, and only guide was published again
+	tree := shareTreeOf(
+		treeNode("docs", "", true, open),
+		treeNode("guide", "upper", true, open), // published after the move
+		treeNode("upper", "guide", true, open), // published before it
+		treeNode("secret", "upper", false, open),
+		treeNode("intro", "guide", false, open),
+	)
+	for _, id := range []string{"guide", "upper", "secret", "intro"} {
+		if s := tree.scope(id, true); s.root != nil || len(s.in) != 0 {
+			t.Errorf("%s: %+v", id, s)
+		}
+	}
+	if s := tree.scope("docs", false); s.root == nil || len(s.in) != 1 {
+		t.Errorf("docs: %+v", s)
+	}
+}
+
+// Folders above that were never published: their permissions as they are
+// now apply; a folder above that is gone shares nothing.
+func TestShareTreeScopeUnpublishedAbove(t *testing.T) {
+	o, p, c := consts.NodeAccessPermOpen, consts.NodeAccessPermPartial, consts.NodeAccessPermClosed
+	perms := func(v consts.NodeAccessPerm) domain.NodePermissions {
+		return domain.NodePermissions{Visible: o, Visitable: v, Answerable: v}
+	}
+	tree := shareTreeOf(
+		treeNode("d-open", "f-open", false, perms(o)),
+		treeNode("d-partial", "f-partial", false, perms(o)),
+		treeNode("d-closed", "f-closed", false, perms(o)),
+		treeNode("d-deep", "f-mid", false, perms(o)),
+		treeNode("d-gone", "f-gone", false, perms(o)),
+	)
+	tree.above = map[string]*pg.ShareTreeNode{
+		"f-open":    treeNode("f-open", "", true, perms(o)),
+		"f-partial": treeNode("f-partial", "", true, perms(p)),
+		"f-closed":  treeNode("f-closed", "", true, perms(c)),
+		"f-mid":     treeNode("f-mid", "f-top", true, perms(o)),
+		"f-top":     treeNode("f-top", "", true, perms(c)),
+	}
+	for id, want := range map[string][2]bool{ // without, with include_partial
+		"d-open": {true, true}, "d-partial": {false, true}, "d-closed": {false, false}, "d-deep": {false, false}, "d-gone": {false, false},
+	} {
+		for i, partial := range []bool{false, true} {
+			if got := tree.scope(id, partial).root != nil; got != want[i] {
+				t.Errorf("%s (include_partial %v): shared %v", id, partial, got)
+			}
+		}
 	}
 }

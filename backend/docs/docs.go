@@ -5445,6 +5445,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "lost：创建人已无权限",
+                        "name": "creator_access",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "名称包含",
                         "name": "query",
                         "in": "query"
@@ -5700,7 +5706,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "这个知识库的全部分享链接（停用、过期的也在），可按状态、访问方式、创建人、目录或文档筛选，按名称搜索，按创建时间、到期时间（永久排最后）、访问次数排序。summary 是筛选前的数量：有效（含即将到期）、其中匿名、永久、永久且匿名、3 天内到期、含部分开放内容。partial 为 yes / no 时只看带 / 不带 include_partial 的。can_manage 表示调用者能停用、删除这条（创建人或完全控制），can_change 表示能修改、恢复、复制（带 include_partial 的只有完全控制和系统管理员）。不返回标识和密码。需要文档管理权限，不接受 API Token。",
+                "description": "这个知识库的全部分享链接（停用、过期的也在），可按状态、访问方式、创建人、目录或文档筛选，按名称搜索，按创建时间、到期时间（永久排最后）、访问次数排序。summary 是筛选前的数量：有效（含即将到期）、其中匿名、永久、永久且匿名、3 天内到期、含部分开放内容。partial 为 yes / no 时只看带 / 不带 include_partial 的。creator_access 为 lost 时只看创建人已没有这个知识库的文档管理权限（或账号已删除）的（creator_without_access，summary 里也有数量），账号删除后 creator_name 仍是原来的名称。can_manage 表示调用者能停用、删除这条（创建人或完全控制），can_change 表示能修改、恢复、复制（带 include_partial 的只有完全控制和系统管理员）。不返回标识和密码。需要文档管理权限，不接受 API Token。",
                 "produces": [
                     "application/json"
                 ],
@@ -5738,6 +5744,12 @@ const docTemplate = `{
                         "type": "string",
                         "description": "创建人",
                         "name": "creator_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "lost：创建人已无权限",
+                        "name": "creator_access",
                         "in": "query"
                     },
                     {
@@ -5908,7 +5920,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "这个知识库是否允许对外分享（默认关闭）。available 为 false 表示部署没有 JWT_SECRET，不能使用；can_change 表示调用者能改开关（完全控制）；can_see_ip 表示能看到访问记录的来源 IP。需要文档管理权限，不接受 API Token。",
+                "description": "这个知识库是否允许对外分享（默认关闭）。available 为 false 表示部署的 JWT_SECRET 没有配置、少于 32 个字符或还是模板占位值，不能使用，unavailable 是给后台显示的原因；can_change 表示调用者能改开关（完全控制）；can_see_ip 表示能看到访问记录的来源 IP。需要文档管理权限，不接受 API Token。",
                 "produces": [
                     "application/json"
                 ],
@@ -5991,7 +6003,7 @@ const docTemplate = `{
                         "bearerAuth": []
                     }
                 ],
-                "description": "修改有效期（expires_at 和 permanent 二选一）和访问方式。access 为 password 时，password 为空表示不改密码（原来是匿名的必须填）。改密码或访问方式后，已经打开的会话立即失效。永久且匿名时 confirm_open 须为 true。include_partial 不填表示不改，改成 true 时同创建一样须 confirm_partial 和完全控制；改动后已经打开的会话失效。只有创建人和完全控制权限能改（带 include_partial 的只有完全控制和系统管理员），不接受 API Token。",
+                "description": "修改有效期（expires_at 和 permanent 二选一）和访问方式。updated_at 填打开修改窗口时链接的 updated_at：链接在那之后被改过（包括停用、启用）时不保存，返回「分享链接刚被修改过，请刷新后再试」。密码最多 72 个字节（一个汉字 3 个字节）。access 为 password 时，password 为空表示不改密码（原来是匿名的必须填）。改密码或访问方式后，已经打开的会话立即失效。永久且匿名时 confirm_open 须为 true。include_partial 不填表示不改，改成 true 时同创建一样须 confirm_partial 和完全控制；改动后已经打开的会话失效。只有创建人和完全控制权限能改（带 include_partial 的只有完全控制和系统管理员），不接受 API Token。",
                 "consumes": [
                     "application/json"
                 ],
@@ -10738,6 +10750,10 @@ const docTemplate = `{
                 "creator_name": {
                     "type": "string"
                 },
+                "creator_without_access": {
+                    "description": "CreatorWithoutAccess: the creator no longer manages documents of the\nknowledge base (or the account was deleted); the link still works",
+                    "type": "boolean"
+                },
                 "disabled_at": {
                     "description": "DisabledAt / DisabledBy: when and by whom it was disabled; nil while\nenabled",
                     "type": "string"
@@ -13380,6 +13396,10 @@ const docTemplate = `{
                 "creator_name": {
                     "type": "string"
                 },
+                "creator_without_access": {
+                    "description": "CreatorWithoutAccess: the creator no longer manages documents of the\nknowledge base (or the account was deleted); the link still works",
+                    "type": "boolean"
+                },
                 "disabled_at": {
                     "description": "DisabledAt / DisabledBy: when and by whom it was disabled; nil while\nenabled",
                     "type": "string"
@@ -13603,7 +13623,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "available": {
-                    "description": "Available: false when the deployment has no JWT_SECRET, without which\nlinks can neither be created nor opened",
+                    "description": "Available: false when the JWT_SECRET of the deployment cannot be used\n(ShareLinkSecretProblem), without which links can neither be created\nnor opened",
                     "type": "boolean"
                 },
                 "can_change": {
@@ -13617,6 +13637,10 @@ const docTemplate = `{
                 "enabled": {
                     "description": "Enabled: share links of the knowledge base open",
                     "type": "boolean"
+                },
+                "unavailable": {
+                    "description": "Unavailable: why not Available (\"\" when it is), for the console",
+                    "type": "string"
                 }
             }
         },
@@ -13648,6 +13672,10 @@ const docTemplate = `{
                 },
                 "anonymous": {
                     "description": "Anonymous / Permanent: of the active ones",
+                    "type": "integer"
+                },
+                "creator_without_access": {
+                    "description": "CreatorWithoutAccess: active, and the creator no longer manages\ndocuments of the knowledge base",
                     "type": "integer"
                 },
                 "expiring_soon": {
@@ -14237,6 +14265,10 @@ const docTemplate = `{
                 },
                 "permanent": {
                     "type": "boolean"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt: updated_at of the link as the form showed it; when the link\nwas changed since (by someone else), nothing is saved\n(ErrShareLinkChanged). nil: not checked",
+                    "type": "string"
                 }
             }
         },

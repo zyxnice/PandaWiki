@@ -16,6 +16,11 @@ import { getSelectorsByUserAgent } from 'react-device-detect';
 import { getBasePath, getImagePath } from '@/utils';
 import { basePathScript } from '@/utils/basePathScript';
 import { resolveSourceCodeUrl } from '@/utils/sourceCodeUrl';
+import {
+  SHARE_PAGE_HEADER,
+  SHARE_PAGE_TITLE,
+  shareKbDetail,
+} from '@/utils/shareLink';
 import './globals.css';
 
 const gilory = localFont({
@@ -43,9 +48,22 @@ export const viewport: Viewport = {
   userScalable: false,
 };
 
+// 对外分享页（中间件加了 SHARE_PAGE_HEADER）：外人拿到的链接，预览卡片和页面
+// 源码里不出现知识库的标题、简介、关键词和图标
+const isSharePage = async () =>
+  (await headers()).get(SHARE_PAGE_HEADER) === '1';
+
 export async function generateMetadata(): Promise<Metadata> {
   const kbDetail: any = await getShareV1AppWebInfo();
   const basePath = getBasePath(kbDetail?.base_url || '');
+  if (await isSharePage()) {
+    return {
+      metadataBase: new URL(process.env.TARGET || ''),
+      title: SHARE_PAGE_TITLE,
+      icons: { icon: `${basePath}/favicon.png` },
+      openGraph: { title: SHARE_PAGE_TITLE },
+    };
+  }
   const icon = getImagePath(kbDetail?.settings?.icon || '', basePath);
   return {
     metadataBase: new URL(process.env.TARGET || ''),
@@ -84,8 +102,11 @@ const Layout = async ({
 
   const authInfo: any =
     authInfoResolve.status === 'fulfilled' ? authInfoResolve.value : undefined;
-  const kbDetail: any =
+  const siteInfo: any =
     kbDetailResolve.status === 'fulfilled' ? kbDetailResolve.value : undefined;
+  const kbDetail: any = (await isSharePage())
+    ? shareKbDetail(siteInfo)
+    : siteInfo;
 
   if (
     authInfoResolve.status === 'rejected' &&

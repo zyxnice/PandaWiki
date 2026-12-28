@@ -6,6 +6,8 @@
 // a visitor who stops, or goes away, before the api has answered cancels the
 // request at the api as well, so a question is not recorded and the model is
 // not called for nobody. What is passed on otherwise stays as it was.
+// Also: the share page (/s) is served without the site's title, description,
+// icon or settings it does not need (docs/adr/ADR-0002-external-share-links.md).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -115,6 +117,9 @@ const api = http.createServer((req, res) => {
         { success: true, data: { echo: JSON.parse(one.body) } },
         { 'Idempotency-Supported': 'true' },
       );
+    // the visitor's own sign-in (none here)
+    if (at === '/share/pro/v1/auth/info')
+      return json(200, { success: true, code: 0, data: {} });
     json(200, {
       success: true,
       code: 0,
@@ -125,6 +130,12 @@ const api = http.createServer((req, res) => {
             base_url: '',
             settings: {
               title: '员工手册',
+              desc: '站点简介-mark',
+              keyword: '站点关键词-mark',
+              icon: '/static-file/site-icon-mark.png',
+              footer_settings: { corp_name: '页脚-mark' },
+              watermark_content: '水印-mark',
+              copy_setting: 'append',
               theme_mode: 'light',
               widget_bot_settings: { is_open: true, theme_mode: 'light' },
             },
@@ -334,6 +345,30 @@ describe('passed on by the server of the image', { skip: !built }, () => {
     assert.ok(download.body.equals(DOWNLOAD));
     await wait(300);
     noErrorsLogged(front, from);
+  });
+
+  test('the share page: a neutral title, only the settings it needs', async () => {
+    const SITE =
+      /员工手册|站点简介-mark|站点关键词-mark|site-icon-mark|页脚-mark|widget_bot_settings/;
+    // another page of the site has them all (so the marks are where we look)
+    const login = (await request(front, '/auth/login')).body.toString();
+    for (const mark of ['<title>员工手册', '站点简介-mark', '页脚-mark'])
+      assert.ok(login.includes(mark), mark);
+    // the proxy sets the mark: a visitor cannot turn it off
+    const page = await request(front, '/s', {
+      headers: { 'x-pw-share-page': '0' },
+    });
+    assert.equal(page.status, 200);
+    const html = page.body.toString();
+    assert.match(html, /<title>分享的文档<\/title>/);
+    assert.match(html, /<meta property="og:title" content="分享的文档"/);
+    assert.match(html, /<link rel="icon" href="\/favicon.png"/);
+    assert.match(html, /name="robots" content="noindex, nofollow, nocache"/);
+    assert.doesNotMatch(html, /name="description"|name="keywords"|og:image/);
+    assert.doesNotMatch(html, SITE);
+    // what the page needs: watermark and copy setting
+    assert.ok(html.includes('水印-mark'));
+    assert.match(html, /copy_setting\\?":\\?"append/);
   });
 });
 

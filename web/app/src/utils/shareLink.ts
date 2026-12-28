@@ -145,3 +145,39 @@ export const shareDocHref = (
 /** 分享页地址（后台复制用）：<前台地址>/s#<标识>。 */
 export const shareLinkUrl = (siteUrl: string, token: string): string =>
   `${siteUrl.replace(/\/+$/, '')}/s#${token}`;
+
+/**
+ * 前台中间件给分享页（/s）请求加的请求头。根布局见到它就不输出知识库的标题、
+ * 简介、关键词、图标，也只把分享页用得到的设置交给浏览器（shareKbDetail）。
+ * 别的页面带上它只会让自己少拿设置，不会多拿。
+ */
+export const SHARE_PAGE_HEADER = 'x-pw-share-page';
+
+/** 分享页的中性标题：预览卡片和标签页里不出现知识库名称。 */
+export const SHARE_PAGE_TITLE = '分享的文档';
+
+interface SiteInfo {
+  base_url?: string;
+  settings?: {
+    watermark_content?: unknown;
+    watermark_setting?: unknown;
+    copy_setting?: unknown;
+  } | null;
+}
+
+/**
+ * 分享页要的站点设置：基础路径（拼地址、取附件）、水印、复制限制。其余设置
+ * （标题、简介、导航、页脚、统计代码、问答设置等）不进页面源码。
+ */
+export const shareKbDetail = (kb: SiteInfo | null | undefined) =>
+  kb
+    ? {
+        name: '',
+        base_url: kb.base_url,
+        settings: {
+          watermark_content: kb.settings?.watermark_content,
+          watermark_setting: kb.settings?.watermark_setting,
+          copy_setting: kb.settings?.copy_setting,
+        },
+      }
+    : undefined;

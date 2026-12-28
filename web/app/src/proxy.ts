@@ -13,6 +13,7 @@ import {
   parseNodeListResponse,
 } from '@/utils/tree';
 import { deepSearchFirstNode } from '@/utils';
+import { SHARE_PAGE_HEADER } from '@/utils/shareLink';
 
 const StatPage = {
   welcome: 1,
@@ -133,6 +134,19 @@ const homeProxy = async (
   return NextResponse.next();
 };
 
+// 对外分享页：去掉基础路径，并加上 SHARE_PAGE_HEADER 让根布局只输出分享页要的
+// 东西。不计访问（标识在 # 后面，服务端拿不到）
+const shareLinkPage = (request: NextRequest, pathname: string) => {
+  const headers = new Headers(request.headers);
+  headers.set(SHARE_PAGE_HEADER, '1');
+  if (pathname !== request.nextUrl.pathname) {
+    const url = request.nextUrl.clone();
+    url.pathname = pathname;
+    return NextResponse.rewrite(url, { request: { headers } });
+  }
+  return NextResponse.next({ request: { headers } });
+};
+
 // 正式环境也走这里：Caddy 只把 /share/v1/chat/message 等几个地址直接转给 api，
 // 其余 /share/*（包括评论、文档反馈）都先到前台。请求头和响应头要原样转发，
 // 少了 Idempotency-Key 或 Idempotency-Supported，访客提交就没有防重复保护
@@ -209,6 +223,8 @@ export async function proxy(request: NextRequest) {
 
   if (appPathname.startsWith('/share/')) {
     response = await proxyShare(request, appPathname);
+  } else if (appPathname === '/s') {
+    response = shareLinkPage(request, appPathname);
   } else {
     response = await homeProxy(request, headers, sessionId, appPathname);
   }
@@ -253,7 +269,7 @@ export const config = {
     '/:basePath/editor',
     '/editor/:path*',
     '/:basePath/editor/:path*',
-    // 对外分享页：只为去掉基础路径，不计访问（标识在 # 后面，服务端拿不到）
+    // 对外分享页：见 shareLinkPage
     '/s',
     '/:basePath/s',
   ],

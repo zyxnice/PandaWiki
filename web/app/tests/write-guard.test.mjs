@@ -266,6 +266,7 @@ test('src/proxy.ts forwards what the protection needs, both ways', async () => {
       '@/request/ShareStat': {},
       '@/utils': { getBasePath: () => '' },
       '@/utils/tree': {},
+      '@/utils/shareLink': { SHARE_PAGE_HEADER: 'x-pw-share-page' },
     });
     for (const url of [
       '/share/v1/comment',

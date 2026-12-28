@@ -178,6 +178,28 @@ func (r *ShareLinkRepo) Update(ctx context.Context, kbID, id string, version int
 	return done, err
 }
 
+// Disable disables link id of kbID and records audit, in one transaction:
+// whatever was saved on it meanwhile (a new expiry), only not when it is
+// disabled already. Its sessions end with the session version, so a change
+// read before cannot be saved after it (Update checks the version). false
+// when it was disabled already or is gone.
+func (r *ShareLinkRepo) Disable(ctx context.Context, kbID, id, by string, now time.Time, audit *domain.ShareLinkAudit) (bool, error) {
+	done := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&domain.ShareLink{}).Where("kb_id = ? AND id = ? AND disabled_at IS NULL", kbID, id).
+			Updates(map[string]any{"session_version": gorm.Expr("session_version + 1"), "disabled_at": now, "disabled_by": by, "updated_by": by, "updated_at": now})
+		if res.Error != nil {
+			return fmt.Errorf("disable share link: %w", res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		done = true
+		return tx.Create(audit).Error
+	})
+	return done, err
+}
+
 // Delete removes link id of kbID and records audit; false when it was gone.
 // Its visits go with it.
 func (r *ShareLinkRepo) Delete(ctx context.Context, kbID, id string, audit *domain.ShareLinkAudit) (bool, error) {

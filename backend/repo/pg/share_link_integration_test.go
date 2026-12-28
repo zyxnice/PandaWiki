@@ -145,6 +145,32 @@ func TestIntegrationShareLinkRepo(t *testing.T) {
 	if ok, err := r.Update(ctx, kbA, first.ID, 2, read.UpdatedAt, map[string]any{"session_version": 3}, audit(domain.ShareLinkActionUpdate)); err != nil || ok {
 		t.Fatalf("saved with what was read before the last change: %v %v", ok, err)
 	}
+	// disabled whatever was saved since it was read; its sessions end, so
+	// a change read before cannot be saved over it
+	second := all[1]
+	readSecond, err := r.Get(ctx, kbA, second.ID)
+	must(t, err)
+	auditSecond := func(action domain.ShareLinkAction) *domain.ShareLinkAudit {
+		a := audit(action)
+		a.LinkID = second.ID
+		return a
+	}
+	must(t, e.db.Model(&domain.ShareLink{}).Where("id = ?", second.ID).Update("updated_at", now.Add(time.Hour)).Error)
+	if ok, err := r.Disable(ctx, kbB, second.ID, "u2", now, auditSecond(domain.ShareLinkActionDisable)); err != nil || ok {
+		t.Fatalf("disable in another knowledge base: %v %v", ok, err)
+	}
+	if ok, err := r.Disable(ctx, kbA, second.ID, "u2", now, auditSecond(domain.ShareLinkActionDisable)); err != nil || !ok {
+		t.Fatalf("disable: %v %v", ok, err)
+	}
+	if got, _ := r.Get(ctx, kbA, second.ID); got.DisabledAt == nil || got.DisabledBy != "u2" || got.SessionVersion != readSecond.SessionVersion+1 {
+		t.Fatalf("disabled: %+v", got)
+	}
+	if ok, err := r.Disable(ctx, kbA, second.ID, "u2", now, auditSecond(domain.ShareLinkActionDisable)); err != nil || ok {
+		t.Fatalf("disabled again: %v %v", ok, err)
+	}
+	if ok, err := r.Update(ctx, kbA, second.ID, readSecond.SessionVersion, now.Add(time.Hour), map[string]any{"expires_at": now}, auditSecond(domain.ShareLinkActionUpdate)); err != nil || ok {
+		t.Fatalf("a change read before the disabling: %v %v", ok, err)
+	}
 	must(t, r.CreateAudit(ctx, &domain.ShareLinkAudit{ID: uuid.NewString(), KBID: kbA, Action: domain.ShareLinkActionSwitch, ActorID: "u1", Detail: "{}", CreatedAt: now}))
 
 	// visits and their counts; the latest visit wins whatever the order
@@ -195,8 +221,8 @@ func TestIntegrationShareLinkRepo(t *testing.T) {
 	if total != 3 || audits[0].Action != domain.ShareLinkActionDelete {
 		t.Fatalf("audits of the link: %d %+v", total, audits)
 	}
-	// 4 created, one disabled, the switch, one deleted
-	if _, total, _ := r.ListAudits(ctx, kbA, "", domain.Pager{Page: 1, PageSize: 10}); total != 7 {
+	// 4 created, two disabled, the switch, one deleted
+	if _, total, _ := r.ListAudits(ctx, kbA, "", domain.Pager{Page: 1, PageSize: 10}); total != 8 {
 		t.Fatalf("audits of A: %d", total)
 	}
 

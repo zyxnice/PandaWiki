@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -1664,6 +1665,42 @@ func TestIntegrationShareLinkReview(t *testing.T) {
 		// with the form opened again it is a choice
 		now := env.row(l.ID).UpdatedAt.UTC().Format(time.RFC3339Nano)
 		env.ok("fresh form", update(consoleDoc, l, func(m map[string]any) { m["access"], m["updated_at"] = "anonymous", now }), nil)
+	})
+
+	// someone changes only the expiry at the moment the link is disabled
+	// (after the disabling read it): it is disabled all the same, and the
+	// change read before it is not saved over it
+	t.Run("disabled while the expiry is changed", func(t *testing.T) {
+		l := env.create(consoleFull, link(k1, env.node["D"], anonymous))
+		opened := env.row(l.ID).UpdatedAt.UTC().Format(time.RFC3339Nano)
+		hook := "it_change_while_disabling_" + env.tag
+		armed := true
+		env.must(env.db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+			if !armed || tx.Statement.Table != (domain.ShareLink{}).TableName() {
+				return
+			}
+			armed = false
+			env.must(tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE share_links SET expires_at = ?, updated_at = ? WHERE id = ?",
+				time.Now().Add(48*time.Hour), time.Now().Add(time.Second), l.ID).Error)
+		}))
+		t.Cleanup(func() { _ = env.db.Callback().Query().Remove(hook) })
+		env.ok("disable", env.call(consoleFull, http.MethodPost, "/api/v1/share_link/disable", map[string]any{"kb_id": k1.ID, "ids": []string{l.ID}}), nil)
+		if armed {
+			t.Fatal("the disabling read nothing")
+		}
+		if env.row(l.ID).DisabledAt == nil {
+			t.Fatalf("not disabled: %+v", env.row(l.ID))
+		}
+		r, _ := env.open(newVisitor("198.18.20.1"), k1, l.Token)
+		env.wantCode("open", r, domain.ErrCodeShareLinkDisabled.Code)
+		// a form opened before: refused, the link stays disabled
+		env.refused("form opened before", update(consoleFull, l, func(m map[string]any) { m["access"], m["confirm_open"], m["updated_at"] = "anonymous", true, opened }),
+			domain.ErrShareLinkChanged.Error())
+		if env.row(l.ID).DisabledAt == nil {
+			t.Fatal("enabled again by a change read before")
+		}
+		// disabling again is done already
+		env.ok("again", env.call(consoleFull, http.MethodPost, "/api/v1/share_link/disable", map[string]any{"kb_id": k1.ID, "ids": []string{l.ID}}), nil)
 	})
 
 	t.Run("a new password ends a lock", func(t *testing.T) {

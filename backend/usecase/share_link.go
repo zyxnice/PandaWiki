@@ -1364,15 +1364,12 @@ func (u *ShareLinkUsecase) setDisabled(ctx context.Context, l *domain.ShareLink,
 	if (l.DisabledAt != nil) == disable {
 		return nil
 	}
-	now := u.now()
-	updates := map[string]any{"session_version": l.SessionVersion + 1, "updated_by": userID, "updated_at": now}
-	action := domain.ShareLinkActionEnable
 	if disable {
-		updates["disabled_at"], updates["disabled_by"] = now, userID
-		action = domain.ShareLinkActionDisable
-	} else {
-		updates["disabled_at"], updates["disabled_by"] = nil, ""
+		return u.disable(ctx, l, userID)
 	}
+	updates := map[string]any{"session_version": l.SessionVersion + 1, "updated_by": userID, "updated_at": u.now(),
+		"disabled_at": nil, "disabled_by": ""}
+	action := domain.ShareLinkActionEnable
 	a := linkAudit(l, action, userID)
 	u.fillAudit(a, linkDetail(l))
 	ok, err := u.repo.Update(ctx, l.KBID, l.ID, l.SessionVersion, l.UpdatedAt, updates, a)
@@ -1383,6 +1380,31 @@ func (u *ShareLinkUsecase) setDisabled(ctx context.Context, l *domain.ShareLink,
 		return domain.ErrShareLinkChanged
 	}
 	u.logger.Info("share link "+string(action)+"d", log.String("kb_id", l.KBID), log.String("link_id", l.ID), log.String("user_id", userID))
+	return nil
+}
+
+// disable disables link l whatever was saved on it since it was read (a
+// new expiry at the same moment must not keep it open); a change read
+// before cannot be saved after it (its sessions end with the version).
+func (u *ShareLinkUsecase) disable(ctx context.Context, l *domain.ShareLink, userID string) error {
+	a := linkAudit(l, domain.ShareLinkActionDisable, userID)
+	u.fillAudit(a, linkDetail(l))
+	ok, err := u.repo.Disable(ctx, l.KBID, l.ID, userID, u.now(), a)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		// disabled by someone else meanwhile, or gone
+		now, err := u.repo.Get(ctx, l.KBID, l.ID)
+		if err != nil {
+			return err
+		}
+		if now == nil {
+			return domain.ErrShareLinkNotFound
+		}
+		return nil
+	}
+	u.logger.Info("share link disabled", log.String("kb_id", l.KBID), log.String("link_id", l.ID), log.String("user_id", userID))
 	return nil
 }
 

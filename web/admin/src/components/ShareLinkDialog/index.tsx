@@ -24,8 +24,8 @@ import { copyText } from '@/utils';
 import {
   choiceOf,
   ExpiryChoice,
-  expiryOf,
   expiryText,
+  expiryToSend,
   sharePasswordProblem,
   shareLinkCopyText,
   shareLinkUrl,
@@ -231,7 +231,7 @@ const ShareLinkDialog = ({
   // a password is needed unless the link keeps the one it has
   const keepsPassword = editing && link.access === 'password' && !password;
   const problem = (() => {
-    if (expiryOf(expiryChoice) === '') return '到期日期不能早于今天';
+    if (expiryToSend(expiryChoice, link) === '') return '到期日期不能早于今天';
     if (access === 'password' && !keepsPassword)
       return sharePasswordProblem(password);
     return '';
@@ -246,7 +246,7 @@ const ShareLinkDialog = ({
       (partialRequired && !confirmPartial));
 
   const send = (confirmOpen: boolean) => {
-    const expiry = expiryOf(expiryChoice);
+    const expiry = expiryToSend(expiryChoice, link);
     if (expiry === '') return Promise.reject();
     const pw = access === 'password' ? password : '';
     if (link)
@@ -520,7 +520,7 @@ const ShareLinkDialog = ({
             {choice === 'permanent'
               ? '不会自动失效，不再需要时请手动停用或删除。'
               : (() => {
-                  const e = expiryOf(expiryChoice);
+                  const e = expiryToSend(expiryChoice, link);
                   return e
                     ? `到 ${dayjs(e.expires_at).format('YYYY-MM-DD HH:mm')} 失效。`
                     : '到期日期不能早于今天。';

@@ -116,6 +116,28 @@ export const choiceOf = (
     ? { kind: 'permanent' }
     : { kind: 'date', date: dayjs(it.expires_at).format('YYYY-MM-DD') };
 
+/**
+ * what the form that changes link sends: while the choice is still the one
+ * the link has (choiceOf), its expiry exactly as it is, so that changing
+ * only the password or the access keeps the time of day it ends at; '' when
+ * that has passed. Otherwise (and when creating) as expiryOf.
+ */
+export const expiryToSend = (
+  choice: ExpiryChoice,
+  link?: Pick<ShareLinkItem, 'permanent' | 'expires_at'> | null,
+  now = new Date(),
+): ShareLinkExpiry | '' => {
+  if (!link) return expiryOf(choice, now);
+  const was = choiceOf(link);
+  const same =
+    was.kind === choice.kind &&
+    (was.kind !== 'date' ||
+      (choice.kind === 'date' && choice.date === was.date));
+  if (!same || !link.expires_at || link.permanent) return expiryOf(choice, now);
+  if (!dayjs(link.expires_at).isAfter(now)) return '';
+  return { expires_at: link.expires_at, permanent: false };
+};
+
 export const formatShareTime = (t?: string | null) =>
   t ? dayjs(t).format('YYYY-MM-DD HH:mm') : '-';
 

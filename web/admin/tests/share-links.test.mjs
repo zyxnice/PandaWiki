@@ -475,9 +475,12 @@ test('the overview: counters, states, filters, copying', { skip }, async () => {
 });
 
 test('changing, disabling several, the records', { skip }, async () => {
+  // ends at 09:30 in 3 days, not at the end of a day
+  const ends = new Date(Date.now() + 3 * day);
+  ends.setHours(9, 30, 0, 0);
   s.links = [
     link('安装指南'),
-    link('常见问题'),
+    link('常见问题', { expires_at: ends.toISOString() }),
     link('别人的', { creator_id: 'u-2', can_manage: false, can_change: false }),
   ];
   await visit();
@@ -497,8 +500,23 @@ test('changing, disabling several, the records', { skip }, async () => {
   const [what, body] = s.sent.at(-1);
   assert.equal(what, 'POST share_link/update');
   assert.deepEqual(
-    [body.id, body.access, body.password],
-    ['id-常见问题', 'password', ''],
+    [body.id, body.access, body.password, body.expires_at, body.permanent],
+    ['id-常见问题', 'password', '', ends.toISOString(), false],
+  );
+  // only a new password: the expiry stays as it is, to the minute
+  await page.click('修改');
+  await seen('修改「常见问题」');
+  const p2 = n => String(n).padStart(2, '0');
+  await seen(
+    `到 ${ends.getFullYear()}-${p2(ends.getMonth() + 1)}-${p2(ends.getDate())} 09:30 失效。`,
+  );
+  await fill('查看密码', 'new-pass-1');
+  await page.click('保存');
+  await closed();
+  const [, changed] = s.sent.at(-1);
+  assert.deepEqual(
+    [changed.password, changed.expires_at, changed.permanent],
+    ['new-pass-1', ends.toISOString(), false],
   );
 
   // the checkbox of the header selects only what can be disabled
@@ -859,6 +877,36 @@ test('helpers', async () => {
     7 * day,
   );
   assert.equal(m.expiryOf({ kind: 'date', date: '2020-01-01' }, now), '');
+  // changing a link: its expiry as it is while its day is still chosen
+  const ends = { permanent: false, expires_at: '2026-12-31T01:30:00.000Z' };
+  const its = m.choiceOf(ends);
+  assert.deepEqual(m.expiryToSend(its, ends, now), {
+    expires_at: '2026-12-31T01:30:00.000Z',
+    permanent: false,
+  });
+  assert.notEqual(
+    m.expiryToSend({ kind: 'date', date: '2027-01-02' }, ends, now).expires_at,
+    ends.expires_at,
+  );
+  assert.equal(
+    Date.parse(
+      m.expiryToSend({ kind: 'days', days: 7 }, ends, now).expires_at,
+    ) - now,
+    7 * day,
+  );
+  assert.deepEqual(m.expiryToSend({ kind: 'permanent' }, ends, now), {
+    expires_at: null,
+    permanent: true,
+  });
+  assert.equal(m.expiryToSend(its, ends, new Date('2027-01-01T00:00:00Z')), '');
+  assert.deepEqual(
+    m.expiryToSend(
+      { kind: 'permanent' },
+      { permanent: true, expires_at: null },
+      now,
+    ),
+    { expires_at: null, permanent: true },
+  );
   assert.equal(m.expiryOf({ kind: 'date', date: 'nonsense' }, now), '');
   assert.equal(
     m.sharePasswordProblem('abc def1'),

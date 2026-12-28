@@ -465,6 +465,7 @@ func (u *ShareLinkUsecase) Verify(ctx context.Context, req ShareLinkRequest, pas
 		return nil, nil, 0, err
 	}
 	if !ok {
+		try.Wrong(ctx) // stays counted
 		u.record(row.ShareLink, domain.ShareLinkVisitWrongPassword, "", req)
 		return nil, &domain.ErrCodeShareLinkWrongPassword, 0, nil
 	}
@@ -472,15 +473,15 @@ func (u *ShareLinkUsecase) Verify(ctx context.Context, req ShareLinkRequest, pas
 	return u.grant(&row.ShareLink), nil, 0, nil
 }
 
-// passwordVersion names the password of a link for the wrong-password
-// counters: it changes with every new password (bcrypt hashes are salted),
-// without telling anything about it.
 // shareLinkTime: t as the databases keep it (microseconds). Times written to
 // share_links are also returned (updated_at of a new link) and sent back on
 // the next save to be compared with the stored one; with the nanoseconds of
 // time.Now on Linux they would never be equal.
 func shareLinkTime(t time.Time) time.Time { return t.Truncate(time.Microsecond) }
 
+// passwordVersion names the password of a link for the wrong-password
+// counters: it changes with every new password (bcrypt hashes are salted),
+// without telling anything about it.
 func passwordVersion(hash string) string {
 	sum := sha256.Sum256([]byte("share-link-password-version\n" + hash))
 	return hex.EncodeToString(sum[:6])

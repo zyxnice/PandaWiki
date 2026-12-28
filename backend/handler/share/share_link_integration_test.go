@@ -1594,6 +1594,28 @@ func TestIntegrationShareLinkGuessTogether(t *testing.T) {
 			t.Errorf("after the limit, with the password among them: %+v", got)
 		}
 	})
+
+	// people behind one address (an office) typing the password at the same
+	// time: the tries being compared hold the places, the others wait for
+	// them instead of being told there were too many wrong ones
+	t.Run("the right password from many behind one address at once", func(t *testing.T) {
+		l := env.create(consoleDoc, link(k1, env.node["D"], func(m map[string]any) { m["password"] = "it-together-4" }))
+		for i, n := range []int{6, 20} {
+			ip := same(fmt.Sprintf("203.0.113.%d", 160+i))
+			if got := burst(l, n, ip, func(int) string { return "it-together-4" }); got.right != n {
+				t.Errorf("%d at once: %+v, want all let in", n, got)
+			}
+		}
+		// with one wrong one among them, only the wrong one is not let in
+		if got := burst(l, 6, same("203.0.113.170"), func(i int) string {
+			if i == 0 {
+				return "nope-nope"
+			}
+			return "it-together-4"
+		}); got.right != 5 || got.wrong != 1 {
+			t.Errorf("one wrong among 6: %+v", got)
+		}
+	})
 }
 
 // TestIntegrationShareLinkReview: what the review of the first version found

@@ -37,6 +37,8 @@ func newTestShareLinkLimiter(t *testing.T) (*ShareLinkLimiter, *time.Time) {
 	// the in-memory stand-in answers the last of 500 scripts sent together
 	// later than the 500ms of production (which then refuses the try)
 	l.timeout = 30 * time.Second
+	// tries refused while others are being compared wait less here
+	l.busyWait, l.retryEvery = 300*time.Millisecond, 10*time.Millisecond
 	return l, &now
 }
 
@@ -103,7 +105,7 @@ func TestShareLinkLimiterTakeTogether(t *testing.T) {
 	if try, wait, err := l.Take(ctx, "link-b", "v1", "192.0.2.7"); err != nil || try != nil || wait <= 0 {
 		t.Fatalf("link full: %v %v %v", try, wait, err)
 	}
-	if n, err := l.cache.Get(ctx, l.windows("link-b", "v1", "192.0.2.7")[0].key).Int64(); err == nil || n != 0 {
+	if n, err := l.cache.HGet(ctx, l.windows("link-b", "v1", "192.0.2.7")[0].key, "n").Int64(); err == nil || n != 0 {
 		t.Errorf("the address window of a refused try: %d %v", n, err)
 	}
 }
@@ -142,7 +144,7 @@ func TestShareLinkLimiterGiveBack(t *testing.T) {
 		try.GiveBack(ctx)
 	}
 	w := l.windows("link-c", "v1", ip)[0]
-	if n, err := l.cache.Get(ctx, w.key).Int64(); err != nil || n != 1 {
+	if n, err := l.cache.HGet(ctx, w.key, "n").Int64(); err != nil || n != 1 {
 		t.Errorf("next window after old tries given back: %d %v", n, err)
 	}
 	// giving back twice, or to a window gone, creates nothing and goes
@@ -155,5 +157,86 @@ func TestShareLinkLimiterGiveBack(t *testing.T) {
 	// every window counted in expires
 	if ttl, err := l.cache.TTL(ctx, l.windows("link-c", "v1", ip)[1].key).Result(); err != nil || ttl <= 0 {
 		t.Errorf("link window ttl %v %v", ttl, err)
+	}
+}
+
+// People behind one address typing the password at the same time: a window
+// full of tries still being compared is waited for (they may be right and
+// give their places back); full of wrong ones refuses at once.
+func TestShareLinkLimiterBusyWaits(t *testing.T) {
+	l, _ := newTestShareLinkLimiter(t)
+	l.busyWait = 3 * time.Second
+	ctx := context.Background()
+	ip := "203.0.113.3"
+	take := func() (*ShareLinkTry, time.Duration, time.Duration) {
+		t.Helper()
+		start := time.Now()
+		try, wait, err := l.Take(ctx, "link-d", "v1", ip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return try, wait, time.Since(start)
+	}
+	var held []*ShareLinkTry
+	for i := 0; i < testShareLinkLimits.ClientFailures; i++ {
+		try, _, _ := take()
+		held = append(held, try)
+	}
+	// the sixth waits until one of them was right
+	got := make(chan *ShareLinkTry)
+	go func() {
+		try, _, _ := l.Take(ctx, "link-d", "v1", ip)
+		got <- try
+	}()
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-got:
+		t.Fatal("taken while the window was full")
+	default:
+	}
+	held[0].GiveBack(ctx)
+	sixth := <-got
+	if sixth == nil {
+		t.Fatal("not taken after a place was given back")
+	}
+	// all of them wrong: the next is refused at once
+	for _, try := range append(held[1:], sixth) {
+		try.Wrong(ctx)
+	}
+	if try, wait, took := take(); try != nil || wait <= 0 || took > time.Second {
+		t.Fatalf("full of wrong ones: %v %v after %v", try, wait, took)
+	}
+	if wait, err := l.Blocked(ctx, "link-d", "v1", ip); err != nil || wait <= 0 {
+		t.Fatalf("blocked: %v %v", wait, err)
+	}
+
+	// tries being compared that never end: waited for busyWait only
+	l.busyWait = 200 * time.Millisecond
+	other := "203.0.113.4"
+	for i := 0; i < testShareLinkLimits.ClientFailures; i++ {
+		if try, _, err := l.Take(ctx, "link-d", "v1", other); err != nil || try == nil {
+			t.Fatalf("take %d: %v", i, err)
+		}
+	}
+	start := time.Now()
+	if try, wait, err := l.Take(ctx, "link-d", "v1", other); err != nil || try != nil || wait <= 0 || time.Since(start) < 200*time.Millisecond {
+		t.Fatalf("waited %v: %v %v %v", time.Since(start), try, wait, err)
+	}
+	// with enough tries waiting already, the next is refused at once
+	for i := 0; i < cap(l.waiters); i++ {
+		l.waiters <- struct{}{}
+	}
+	start = time.Now()
+	if try, wait, err := l.Take(ctx, "link-d", "v1", other); err != nil || try != nil || wait <= 0 || time.Since(start) > 100*time.Millisecond {
+		t.Fatalf("with every waiting place taken: %v %v %v after %v", try, wait, err, time.Since(start))
+	}
+	for i := 0; i < cap(l.waiters); i++ {
+		<-l.waiters
+	}
+	// a visitor who goes away stops waiting
+	cctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, _, err := l.Take(cctx, "link-d", "v1", other); err == nil {
+		t.Fatal("still waiting after the visitor went away")
 	}
 }

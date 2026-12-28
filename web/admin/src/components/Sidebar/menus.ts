@@ -8,6 +8,7 @@ import {
   IconPaperFull,
   IconDuihualishi1,
   IconChilun,
+  IconLianjiezu1,
 } from '@panda-wiki/icons';
 
 export const MENUS = [
@@ -73,6 +74,18 @@ export const MENUS = [
     value: '/release',
     pathname: 'release',
     icon: IconPaperFull,
+    show: true,
+    perms: [
+      ConstsUserKBPermission.UserKBPermissionFullControl,
+      ConstsUserKBPermission.UserKBPermissionDocManage,
+    ],
+  },
+  {
+    // external share links (docs/adr/ADR-0002-external-share-links.md)
+    label: '分享',
+    value: '/external-share',
+    pathname: 'external-share',
+    icon: IconLianjiezu1,
     show: true,
     perms: [
       ConstsUserKBPermission.UserKBPermissionFullControl,

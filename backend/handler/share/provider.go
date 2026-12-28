@@ -24,6 +24,7 @@ type ShareHandler struct {
 	ShareContributeHandler   *ShareContributeHandler
 	ShareDocFeedbackHandler  *ShareDocFeedbackHandler
 	ShareMCPReaderHandler    *ShareMCPReaderHandler
+	ShareLinkHandler         *ShareLinkHandler
 }
 
 var ProviderSet = wire.NewSet(
@@ -46,6 +47,7 @@ var ProviderSet = wire.NewSet(
 	NewShareContributeHandler,
 	NewShareDocFeedbackHandler,
 	NewShareMCPReaderHandler,
+	NewShareLinkHandler,
 
 	wire.Struct(new(ShareHandler), "*"),
 )

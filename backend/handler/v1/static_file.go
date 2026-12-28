@@ -137,6 +137,20 @@ func (h *FileHandler) fileRequester(c echo.Context) usecase.FileRequester {
 	if cookie, err := c.Cookie(fileSessionCookie); err == nil {
 		who.ConsoleUser = h.fileAccess.ConsoleSessionUser(c.Request().Context(), cookie.Value, h.auth.AccountActive)
 	}
+	if h.shareLinks != nil {
+		cookies := map[string]string{}
+		for _, ck := range c.Cookies() {
+			if strings.HasPrefix(ck.Name, domain.ShareLinkCookiePrefix) {
+				cookies[ck.Name] = ck.Value
+			}
+		}
+		if sessions := usecase.FileSessions(cookies); len(sessions) > 0 {
+			siteKB := c.Request().Header.Get("X-KB-ID")
+			who.ShareLinks = func(ctx context.Context, hash string, own domain.FileOwnership) (bool, error) {
+				return h.shareLinks.MayOpenFile(ctx, siteKB, hash, own, sessions)
+			}
+		}
+	}
 	return who
 }
 

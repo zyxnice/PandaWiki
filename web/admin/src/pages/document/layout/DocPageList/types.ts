@@ -29,6 +29,8 @@ export interface DocTreeMenuHandlers {
   handleRestudy: (item: ITreeItem) => void;
   handleProperties: (item: ITreeItem) => void;
   handleFrontDoc: (id: string) => void;
+  /** create an external share link for a published folder or document */
+  handleShare: (item: ITreeItem) => void;
 }
 
 export type DocTreeMenuFn = (opra: TreeMenuOptions) => TreeMenuItem[];

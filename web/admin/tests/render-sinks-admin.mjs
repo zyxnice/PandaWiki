@@ -7,6 +7,8 @@
 // fails too.
 
 const NOTE = {
+  SHARE_LOCATION:
+    '对外分享链接所在的目录路径（接口字段 location），只作为文字显示，不是地址。',
   ROUTER: '路由对象，只读取当前路径。',
   NAV_FIXED: '跳到固定的站内页面。',
   TYPE: '类型、参数名或接口字段，不是地址。',
@@ -699,4 +701,22 @@ export const ADMIN_SINKS = [
   ['utils/index.ts', 'href: string,', NOTE.LINKFIX],
   ['utils/index.ts', 'src: string,', NOTE.LINKFIX],
   ['utils/loadScript.ts', 'script.src = url;', NOTE.MAPSCRIPT],
+  ['components/ShareLinkDialog/index.tsx', 'action={', NOTE.TYPE],
+  [
+    'components/ShareLinkDialog/index.tsx',
+    "位置：{link.location || '-'}",
+    NOTE.SHARE_LOCATION,
+  ],
+  ['pages/shareLinks/index.tsx', "{it.location || '-'}", NOTE.SHARE_LOCATION],
+  [
+    'pages/shareLinks/index.tsx',
+    '<img src={NoData} width={140} />',
+    NOTE.STATIC_IMG,
+  ],
+  ['request/shareLinks.ts', 'location: string;', NOTE.TYPE],
+  [
+    'request/shareLinks.ts',
+    "action: 'create' | 'update' | 'disable' | 'enable' | 'delete' | 'switch';",
+    NOTE.TYPE,
+  ],
 ];

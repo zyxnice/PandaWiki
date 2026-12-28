@@ -80,7 +80,8 @@ func TestIntegrationPGMCPReaderMigration(t *testing.T) {
 	old := newDatabase("pw_it_reader_old")
 	must(t, start(older, old, "INSERT INTO kb_users (kb_id, user_id, perm) VALUES ('old', 'u', 'full_control')"))
 	must(t, start(current, old, closed, insert))
-	if err := start(older, old); err == nil || !strings.Contains(err.Error(), "version 53") {
+	// the database is at the newest version, which the older image does not know
+	if err := start(older, old); err == nil || !strings.Contains(err.Error(), "no migration found for version") {
 		t.Fatalf("older image without the step of the README: %v", err)
 	}
 	must(t, start(current, old, "UPDATE schema_migrations SET version = 52"))

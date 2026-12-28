@@ -90,6 +90,9 @@ type fileEnv struct {
 	repo  *pgrepo.FileAccessRepository
 	// admin-console accounts by role
 	users map[string]string
+	// shareLinks: external share links, whose sessions open files as well
+	shareLinks  *usecase.ShareLinkUsecase
+	consoleAuth middleware.AuthMiddleware
 }
 
 const (
@@ -117,7 +120,10 @@ func newFileEnv(t *testing.T) *fileEnv {
 	env.repo = pgrepo.NewFileAccessRepository(db, env.logger)
 	auth := middleware.NewJWTMiddleware(env.cfg, env.logger, pgrepo.NewUserAccessRepository(db, env.logger), pgrepo.NewAPITokenRepo(db, env.logger, env.rdb))
 	fileUC := usecase.NewFileUsecase(env.logger, minioClient, env.cfg, pgrepo.NewSystemSettingRepo(db, env.logger), nil)
-	v1.NewFileHandler(env.e, env.base, env.logger, auth, minioClient, env.cfg, fileUC, env.files)
+	env.consoleAuth = auth
+	env.shareLinks = usecase.NewShareLinkUsecase(pgrepo.NewShareLinkRepo(db, env.logger), env.repo, env.nodes, pgrepo.NewNavRepository(db, env.logger),
+		pgrepo.NewUserRepository(db, env.logger), env.kbs, pgrepo.NewUserAccessRepository(db, env.logger), env.rdb, env.cfg, env.logger)
+	v1.NewFileHandler(env.e, env.base, env.logger, auth, minioClient, env.cfg, fileUC, env.files, env.shareLinks)
 	v1.NewFileAccessHandler(env.e, env.base, env.logger, auth, env.files)
 	NewShareCommonHandler(env.e, env.base, env.logger, fileUC, env.appUC, env.files)
 

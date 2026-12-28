@@ -35,6 +35,7 @@ type APIHandlers struct {
 	DocFeedbackHandler   *DocFeedbackHandler
 	APITokenHandler      *APITokenHandler
 	FileAccessHandler    *FileAccessHandler
+	ShareLinkHandler     *ShareLinkHandler
 }
 
 var ProviderSet = wire.NewSet(
@@ -67,6 +68,7 @@ var ProviderSet = wire.NewSet(
 	NewDocFeedbackHandler,
 	NewAPITokenHandler,
 	NewFileAccessHandler,
+	NewShareLinkHandler,
 
 	wire.Struct(new(APIHandlers), "*"),
 )

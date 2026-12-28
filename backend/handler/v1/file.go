@@ -28,9 +28,12 @@ type FileHandler struct {
 	config      *config.Config
 	fileUsecase *usecase.FileUsecase
 	fileAccess  fileAccess
+	// shareLinks lets outside visitors of a share link open the files of
+	// what it shows; nil = none
+	shareLinks *usecase.ShareLinkUsecase
 }
 
-func NewFileHandler(echo *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, auth middleware.AuthMiddleware, minioClient *s3.MinioClient, config *config.Config, fileUsecase *usecase.FileUsecase, fileAccess *usecase.FileAccessUsecase) *FileHandler {
+func NewFileHandler(echo *echo.Echo, baseHandler *handler.BaseHandler, logger *log.Logger, auth middleware.AuthMiddleware, minioClient *s3.MinioClient, config *config.Config, fileUsecase *usecase.FileUsecase, fileAccess *usecase.FileAccessUsecase, shareLinks *usecase.ShareLinkUsecase) *FileHandler {
 	h := &FileHandler{
 		BaseHandler: baseHandler,
 		logger:      logger.WithModule("handler.v1.file"),
@@ -38,6 +41,7 @@ func NewFileHandler(echo *echo.Echo, baseHandler *handler.BaseHandler, logger *l
 		config:      config,
 		fileUsecase: fileUsecase,
 		fileAccess:  fileAccess,
+		shareLinks:  shareLinks,
 	}
 	group := echo.Group("/api/v1/file")
 	// kb_id is optional: without it the file is stored under a random

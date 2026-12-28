@@ -7,6 +7,10 @@
 // fails too.
 
 const NOTE = {
+  SHARE_LINKED:
+    '对外分享页正文里的链接：用 new URL 解析，只认同源的 /node/<id>，取出 id 在分享范围内切换文档，范围外只提示；不按它跳转。',
+  SHARE_DOC_HREF:
+    '对外分享页切换文档：当前路径加 ?doc=<文档 id>（encodeURIComponent）和原来的标识，pushState 到同一页，不来自文档内容。',
   CUSTOM_HTML:
     '管理员在“自定义代码”里配置的 head/body 代码，按设计原样注入；需要知识库设置权限，不属于文档内容。',
   STATIC_IMG: '打包进来的静态图片，不来自文档。',
@@ -506,4 +510,21 @@ export const APP_SINKS = [
     "<Image src={noDocImage} alt='暂无结果' width={250} />",
     NOTE.STATIC_IMG,
   ],
+  ['utils/shareLink.ts', 'href: string | null | undefined,', NOTE.SHARE_LINKED],
+  [
+    'views/shareLink/index.tsx',
+    'setToken(readShareToken(window.location.hash));',
+    NOTE.READLOC,
+  ],
+  [
+    'views/shareLink/index.tsx',
+    "setDocId(new URLSearchParams(window.location.search).get('doc') || '');",
+    NOTE.READLOC,
+  ],
+  [
+    'views/shareLink/index.tsx',
+    'window.location.pathname,',
+    NOTE.SHARE_DOC_HREF,
+  ],
+  ['views/shareLink/index.tsx', 'window.location.origin,', NOTE.SHARE_LINKED],
 ];

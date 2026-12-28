@@ -1,0 +1,270 @@
+// Hand-written wrapper for external share links (see mcpToken.ts for why it
+// is not generated). Keep the types in step with backend/domain/share_link.go;
+// rules: docs/adr/ADR-0002-external-share-links.md. Every endpoint needs an
+// admin-console session (API tokens are refused); the backend decides who may
+// manage which link, the page only hides buttons.
+import httpRequest, { ContentType } from './httpClient';
+
+export type ShareLinkAccess = 'password' | 'anonymous';
+
+export type ShareLinkStatus =
+  | 'active'
+  | 'expiring'
+  | 'expired'
+  | 'disabled'
+  | 'switched_off'
+  | 'unavailable';
+
+export type ShareLinkSetting = {
+  enabled: boolean;
+  /** false: the deployment has no JWT_SECRET, links cannot be used */
+  available: boolean;
+  /** the caller may switch it (full control) */
+  can_change: boolean;
+  /** the caller sees the addresses of the visits */
+  can_see_ip: boolean;
+};
+
+export type ShareLinkPreview = {
+  node_id: string;
+  name: string;
+  /** 1 folder, 2 document */
+  type: number;
+  shareable: boolean;
+  /** why not, when not shareable */
+  reason: string;
+  visible_docs: number;
+  excluded_docs: number;
+  /** a random password the form starts with */
+  suggested_password: string;
+};
+
+/** a link as listed: never the token or the password */
+export type ShareLinkItem = {
+  id: string;
+  kb_id: string;
+  kb_name: string;
+  node_id: string;
+  node_name: string;
+  node_type: number;
+  /** the first characters of the token, to tell links apart */
+  token_prefix: string;
+  /** folders above the node and its nav */
+  location: string;
+  access: ShareLinkAccess;
+  permanent: boolean;
+  expires_at: string | null;
+  disabled_at: string | null;
+  status: ShareLinkStatus;
+  /** documents shown through it now */
+  visible_docs: number;
+  creator_id: string;
+  creator_name: string;
+  visit_count: number;
+  password_failures: number;
+  last_visited_at: string | null;
+  created_at: string;
+  updated_at: string;
+  /** the caller may change, disable, enable and delete it */
+  can_manage: boolean;
+  /** the token / password can be shown again for copying */
+  copyable: boolean;
+  password_copyable: boolean;
+};
+
+export type ShareLinkSummary = {
+  active: number;
+  anonymous: number;
+  permanent: number;
+  open_forever: number;
+  expiring_soon: number;
+};
+
+export type ShareLinkList = {
+  data: ShareLinkItem[];
+  total: number;
+  summary: ShareLinkSummary;
+  creators: { id: string; name: string }[];
+};
+
+export type ShareLinkListQuery = {
+  kb_id?: string;
+  node_id?: string;
+  status?: ShareLinkStatus | '';
+  access?: ShareLinkAccess | '';
+  creator_id?: string;
+  query?: string;
+  sort?: 'created_at' | 'expires_at' | 'visit_count';
+  order?: 'asc' | 'desc';
+  page: number;
+  per_page: number;
+};
+
+export type ShareLinkExpiry = {
+  /** RFC 3339; null with permanent */
+  expires_at: string | null;
+  permanent: boolean;
+};
+
+export type CreateShareLinkReq = ShareLinkExpiry & {
+  kb_id: string;
+  node_id: string;
+  access: ShareLinkAccess;
+  password: string;
+  /** required for a permanent anonymous link */
+  confirm_open: boolean;
+};
+
+export type UpdateShareLinkReq = ShareLinkExpiry & {
+  kb_id: string;
+  id: string;
+  access: ShareLinkAccess;
+  /** '' keeps the current password */
+  password: string;
+  confirm_open: boolean;
+};
+
+export type CreatedShareLink = ShareLinkItem & {
+  token: string;
+  password: string;
+};
+
+export type ShareLinkSecret = { token: string; password: string };
+
+export type ShareLinkVisit = {
+  link_id: string;
+  kind: 'view' | 'wrong_password';
+  node_id: string;
+  node_name: string;
+  /** '' for callers who may not see it */
+  ip?: string;
+  /** e.g. Chrome（电脑）, Safari（手机） */
+  browser: string;
+  user_agent: string;
+  created_at: string;
+};
+
+export type ShareLinkVisits = {
+  data: ShareLinkVisit[];
+  total: number;
+  ip_visible: boolean;
+};
+
+export type ShareLinkAuditChange = {
+  node_type?: number;
+  expires_at?: string;
+  permanent?: boolean;
+  access?: ShareLinkAccess;
+  password_changed?: boolean;
+  enabled?: boolean;
+  before?: ShareLinkAuditChange;
+};
+
+export type ShareLinkAudit = {
+  id: string;
+  link_id: string;
+  node_id: string;
+  node_name: string;
+  token_prefix: string;
+  action: 'create' | 'update' | 'disable' | 'enable' | 'delete' | 'switch';
+  actor_id: string;
+  actor_name: string;
+  change: ShareLinkAuditChange;
+  created_at: string;
+};
+
+export type ShareLinkAudits = { data: ShareLinkAudit[]; total: number };
+
+const path = '/api/v1/share_link';
+// responses that have a "data" field of their own are typed { data: … }: the
+// client's ExtractDataProp would otherwise take that field
+const json = { type: ContentType.Json, format: 'json' } as const;
+
+export const getShareLinkSetting = (query: { kb_id: string }) =>
+  httpRequest<ShareLinkSetting>({
+    path: `${path}/setting`,
+    method: 'GET',
+    query,
+    format: 'json',
+  });
+
+export const putShareLinkSetting = (body: {
+  kb_id: string;
+  enabled: boolean;
+}) =>
+  httpRequest<null>({ path: `${path}/setting`, method: 'PUT', body, ...json });
+
+export const getShareLinkPreview = (query: {
+  kb_id: string;
+  node_id: string;
+}) =>
+  httpRequest<ShareLinkPreview>({
+    path: `${path}/preview`,
+    method: 'GET',
+    query,
+    format: 'json',
+  });
+
+/** creates something: sent with an Idempotency-Key (writeGuard.ts) */
+export const postShareLink = (body: CreateShareLinkReq) =>
+  httpRequest<CreatedShareLink>({ path, method: 'POST', body, ...json });
+
+/** the links of one knowledge base; kb_id '' with all: every one (admins) */
+export const getShareLinks = (query: ShareLinkListQuery, all = false) =>
+  httpRequest<{ data: ShareLinkList }>({
+    path: `${path}/${all ? 'all' : 'list'}`,
+    method: 'GET',
+    query,
+    format: 'json',
+  });
+
+export const getShareLinkSecret = (query: { kb_id: string; id: string }) =>
+  httpRequest<ShareLinkSecret>({
+    path: `${path}/secret`,
+    method: 'GET',
+    query,
+    format: 'json',
+  });
+
+export const postUpdateShareLink = (body: UpdateShareLinkReq) =>
+  httpRequest<null>({ path: `${path}/update`, method: 'POST', body, ...json });
+
+export const postDisableShareLinks = (body: { kb_id: string; ids: string[] }) =>
+  httpRequest<{ done: number; skipped: { id: string; reason: string }[] }>({
+    path: `${path}/disable`,
+    method: 'POST',
+    body,
+    ...json,
+  });
+
+export const postEnableShareLink = (body: { kb_id: string; id: string }) =>
+  httpRequest<null>({ path: `${path}/enable`, method: 'POST', body, ...json });
+
+export const postDeleteShareLink = (body: { kb_id: string; id: string }) =>
+  httpRequest<null>({ path: `${path}/delete`, method: 'POST', body, ...json });
+
+export const getShareLinkVisits = (query: {
+  kb_id: string;
+  id: string;
+  page: number;
+  per_page: number;
+}) =>
+  httpRequest<{ data: ShareLinkVisits }>({
+    path: `${path}/visits`,
+    method: 'GET',
+    query,
+    format: 'json',
+  });
+
+export const getShareLinkAudits = (query: {
+  kb_id: string;
+  link_id?: string;
+  page: number;
+  per_page: number;
+}) =>
+  httpRequest<{ data: ShareLinkAudits }>({
+    path: `${path}/audits`,
+    method: 'GET',
+    query,
+    format: 'json',
+  });

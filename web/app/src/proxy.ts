@@ -253,5 +253,8 @@ export const config = {
     '/:basePath/editor',
     '/editor/:path*',
     '/:basePath/editor/:path*',
+    // 对外分享页：只为去掉基础路径，不计访问（标识在 # 后面，服务端拿不到）
+    '/s',
+    '/:basePath/s',
   ],
 };

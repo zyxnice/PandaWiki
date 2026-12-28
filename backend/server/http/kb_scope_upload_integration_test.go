@@ -157,7 +157,7 @@ func TestIntegrationKBScopeUploadAndCrawler(t *testing.T) {
 	e.Binder = &pwhttp.MyBinder{}
 	e.Validator = testValidator{validator.New()}
 	base := handler.NewBaseHandler(e, logger, cfg, auth, nil, nil)
-	v1.NewFileHandler(e, base, logger, auth, minioClient, cfg, fileUsecase, fileAccess)
+	v1.NewFileHandler(e, base, logger, auth, minioClient, cfg, fileUsecase, fileAccess, nil)
 	v1.NewCrawlerHandler(e, base, auth, logger, cfg, crawlerUsecase, fileUsecase)
 
 	jwtFor := func(id string) string {

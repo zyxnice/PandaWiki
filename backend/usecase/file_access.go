@@ -149,6 +149,11 @@ type FileRequester struct {
 	Uploader string
 	// ConsoleUser is the signed-in admin-console account, "" without one.
 	ConsoleUser string
+	// ShareLinks asks the share sessions of the request whether they open
+	// the file (hash: FileKeyHash of the key), after the rules above
+	// refused it; nil without such sessions. Not part of cached verdicts:
+	// disabling a link stops its files at once.
+	ShareLinks func(ctx context.Context, hash string, own domain.FileOwnership) (bool, error)
 }
 
 func (r FileRequester) cacheKey() string {
@@ -208,9 +213,21 @@ func (u *FileAccessUsecase) Decide(ctx context.Context, key, siteKB string, who 
 	if mode == domain.FileAccessOff {
 		return FileDecision{Allowed: true}, nil
 	}
-	v, err := u.verdict(ctx, key, siteKB, own, ownAt, who())
+	requester := who()
+	v, err := u.verdict(ctx, key, siteKB, own, ownAt, requester)
 	if err != nil {
 		return u.undecided(mode, siteKB, err)
+	}
+	if !v.allowed && requester.ShareLinks != nil {
+		// an outside visitor of a share link: only files of what it shows
+		// (docs/adr/ADR-0002-external-share-links.md)
+		ok, err := requester.ShareLinks(ctx, domain.FileKeyHash(key), own)
+		if err != nil {
+			return u.undecided(mode, siteKB, err)
+		}
+		if ok {
+			return FileDecision{Allowed: true, CacheControl: FileCachePrivate}, nil
+		}
 	}
 	if !v.allowed {
 		u.countDenied(ctx, modes, siteKB, own, mode, v.reason)

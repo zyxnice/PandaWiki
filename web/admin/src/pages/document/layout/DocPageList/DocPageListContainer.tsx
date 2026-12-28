@@ -1,4 +1,5 @@
 import { ITreeItem } from '@/api';
+import ShareLinkDialog from '@/components/ShareLinkDialog';
 import { type DragTreeHandle } from '@/components/Drag/DragTree';
 import {
   forgetCheckedRows,
@@ -12,6 +13,7 @@ import {
 } from '@/request/types';
 import { useAppSelector } from '@/store';
 import { collapseAllFolders, convertToTree } from '@/utils/drag';
+import { shareSiteOf } from '@/utils/shareLinks';
 import { message } from '@ctzhian/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import DocListModals from './DocListModals';
@@ -38,7 +40,7 @@ const DocPageListContainer = ({
   onRagOpen,
   registerTreeDragHandlers,
 }: DocPageListContainerProps) => {
-  const { kb_id } = useAppSelector(state => state.config);
+  const { kb_id, kbDetail } = useAppSelector(state => state.config);
   const dragTreeRef = useRef<DragTreeHandle>(null);
 
   const [supportSelect, setBatchOpen] = useState(false);
@@ -54,6 +56,10 @@ const DocPageListContainer = ({
   const [urlOpen, setUrlOpen] = useState(false);
   const [key, setKey] = useState<string | null>(null);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
+  // the folder or document a share link is created for
+  const [sharing, setSharing] = useState<{ id: string; name: string } | null>(
+    null,
+  );
   const [isBatch, setIsBatch] = useState(false);
   const shownGroupsRef = useRef<DocPageListContainerProps['groups']>(null);
 
@@ -134,6 +140,11 @@ const DocPageListContainer = ({
     [list, wikiUrl],
   );
 
+  const handleShare = useCallback(
+    (item: ITreeItem) => setSharing({ id: item.id, name: item.name }),
+    [],
+  );
+
   const menu = useDocTreeMenu({
     handleUrl,
     handleDelete,
@@ -141,6 +152,7 @@ const DocPageListContainer = ({
     handleRestudy,
     handleProperties,
     handleFrontDoc,
+    handleShare,
   });
 
   // 新建行有了真正的 id，就是建成了，重新加载列表。不在点“保存”的那一行里做：
@@ -328,6 +340,15 @@ const DocPageListContainer = ({
         }}
         removeDeep={removeDeep}
       />
+      {sharing && (
+        <ShareLinkDialog
+          open
+          kbId={kb_id}
+          site={shareSiteOf(kbDetail?.access_settings)}
+          node={sharing}
+          onClose={() => setSharing(null)}
+        />
+      )}
     </>
   );
 };

@@ -1,0 +1,171 @@
+package domain
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chaitin/panda-wiki/consts"
+)
+
+func TestShareLinkToken(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 200; i++ {
+		tok, err := NewShareLinkToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tok) != 43 || !ValidShareLinkToken(tok) || seen[tok] {
+			t.Fatalf("token %q", tok)
+		}
+		seen[tok] = true
+		if h := ShareLinkTokenHash(tok); len(h) != 64 || strings.Contains(h, tok[:10]) || h == ShareLinkTokenHash(tok+"x") {
+			t.Fatalf("hash %q", h)
+		}
+	}
+	for _, bad := range []string{"", "short", strings.Repeat("a", 42), strings.Repeat("a", 44), strings.Repeat("a", 42) + "=", strings.Repeat("a", 42) + "/", "../" + strings.Repeat("a", 40)} {
+		if ValidShareLinkToken(bad) {
+			t.Errorf("%q is a token", bad)
+		}
+	}
+	if id := NewShareLinkID(); !ValidShareLinkID(id) || ValidShareLinkID(strings.ToUpper(id)) || ValidShareLinkID(id+"0") {
+		t.Errorf("id %q", id)
+	}
+}
+
+func TestShareLinkPassword(t *testing.T) {
+	for p, ok := range map[string]bool{
+		"12345": false, "123456": true, strings.Repeat("a", 32): true, strings.Repeat("a", 33): false,
+		"abc def": false, "abc\tdef": false, "密码密码密码": true, "pa$$-w0rd": true, "abcdef\x7f": false,
+	} {
+		if ValidShareLinkPassword(p) != ok {
+			t.Errorf("%q: valid %v", p, !ok)
+		}
+	}
+	counts := map[rune]int{}
+	for i := 0; i < 2000; i++ {
+		p := NewShareLinkPassword(8)
+		if len(p) != 8 || !ValidShareLinkPassword(p) || strings.ContainsAny(p, "0O1lI") {
+			t.Fatalf("generated %q", p)
+		}
+		for _, r := range p {
+			counts[r]++
+		}
+	}
+	if len(counts) != len(shareLinkPasswordChars) {
+		t.Errorf("%d of %d characters used", len(counts), len(shareLinkPasswordChars))
+	}
+}
+
+func TestShareLinkKeys(t *testing.T) {
+	none := NewShareLinkKeys("")
+	if none.Ready() {
+		t.Fatal("ready without a secret")
+	}
+	if _, ok := none.ParseSession("a", "1.2.3", time.Now()); ok {
+		t.Fatal("a session without a secret")
+	}
+	k, other := NewShareLinkKeys("secret-one"), NewShareLinkKeys("secret-two")
+	sealed, err := k.Seal("it-pass-1")
+	if err != nil || strings.Contains(sealed, "it-pass-1") {
+		t.Fatalf("seal: %q %v", sealed, err)
+	}
+	again, _ := k.Seal("it-pass-1")
+	if again == sealed {
+		t.Error("sealing twice gives the same")
+	}
+	if p, ok := k.Open(sealed); !ok || p != "it-pass-1" {
+		t.Errorf("open: %q %v", p, ok)
+	}
+	if _, ok := other.Open(sealed); ok {
+		t.Error("opened with another secret")
+	}
+	if _, ok := k.Open(sealed[:len(sealed)-2] + "AA"); ok {
+		t.Error("opened a changed one")
+	}
+	if _, ok := k.Open(""); ok {
+		t.Error("opened nothing")
+	}
+
+	now := time.Now()
+	id, id2 := NewShareLinkID(), NewShareLinkID()
+	v := k.SessionValue(ShareLinkSession{LinkID: id, Version: 3, ExpiresAt: now.Add(time.Hour)})
+	if s, ok := k.ParseSession(id, v, now); !ok || s.Version != 3 || s.LinkID != id {
+		t.Fatalf("session: %+v %v", s, ok)
+	}
+	parts := strings.Split(v, ".")
+	for name, bad := range map[string]struct{ id, value string }{
+		"another link":     {id2, v},
+		"another secret":   {id, other.SessionValue(ShareLinkSession{LinkID: id, Version: 3, ExpiresAt: now.Add(time.Hour)})},
+		"another version":  {id, "4." + parts[1] + "." + parts[2]},
+		"longer":           {id, parts[0] + "." + parts[1] + "9." + parts[2]},
+		"no signature":     {id, parts[0] + "." + parts[1] + "."},
+		"expired":          {id, k.SessionValue(ShareLinkSession{LinkID: id, Version: 3, ExpiresAt: now.Add(-time.Second)})},
+		"garbage":          {id, "x"},
+		"too long":         {id, v + strings.Repeat("a", 200)},
+		"four parts":       {id, v + ".1"},
+		"not a number":     {id, "a." + parts[1] + "." + parts[2]},
+		"empty":            {id, ""},
+		"the token itself": {id, strings.Repeat("a", 43)},
+	} {
+		if _, ok := k.ParseSession(bad.id, bad.value, now); ok {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if !strings.HasPrefix(ShareLinkCookieName(id), ShareLinkCookiePrefix) {
+		t.Error("cookie name")
+	}
+}
+
+func TestShareLinkShareable(t *testing.T) {
+	o, p, c := consts.NodeAccessPermOpen, consts.NodeAccessPermPartial, consts.NodeAccessPermClosed
+	for _, tc := range []struct {
+		perm NodePermissions
+		want bool
+	}{
+		{NodePermissions{Visible: o, Visitable: o, Answerable: o}, true},
+		{NodePermissions{Visible: o, Visitable: o, Answerable: c}, true}, // answering is not part of reading
+		{NodePermissions{Visible: o, Visitable: p, Answerable: o}, false},
+		{NodePermissions{Visible: p, Visitable: o, Answerable: o}, false},
+		{NodePermissions{Visible: c, Visitable: o, Answerable: o}, false},
+		{NodePermissions{Visible: o, Visitable: c, Answerable: o}, false},
+	} {
+		if got := ShareLinkShareable(tc.perm); got != tc.want {
+			t.Errorf("%+v: %v", tc.perm, got)
+		}
+	}
+}
+
+func TestShareLinkBrowser(t *testing.T) {
+	for ua, want := range map[string]string{
+		"": "未知",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36":         "Chrome",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36 Edg/120.0":                   "Edge",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1": "Safari（手机）",
+		"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36 MicroMessenger/8.0":             "微信（手机）",
+		"Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 wxwork/4.1 MicroMessenger/7.0":                               "企业微信（手机）",
+		"Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Lark/7.0 Safari/605.1.15":                                               "飞书",
+		"Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0":                                              "Firefox",
+		"curl/8.4.0":            "脚本",
+		"python-requests/2.31":  "脚本",
+		"SomethingElse/1.0 xyz": "其他",
+	} {
+		if got := ShareLinkBrowser(ua); got != want {
+			t.Errorf("%q: %q, want %q", ua, got, want)
+		}
+	}
+	if got := TruncateRunes("文档文档", 2); got != "文档" {
+		t.Errorf("truncate: %q", got)
+	}
+	if got := TruncateRunes("abc", 5); got != "abc" {
+		t.Errorf("truncate: %q", got)
+	}
+}
+
+func TestShareLinkExpired(t *testing.T) {
+	now := time.Now()
+	past, future := now.Add(-time.Second), now.Add(time.Second)
+	if (&ShareLink{}).Expired(now) || (&ShareLink{ExpiresAt: &future}).Expired(now) || !(&ShareLink{ExpiresAt: &past}).Expired(now) || !(&ShareLink{ExpiresAt: &now}).Expired(now) {
+		t.Error("expired")
+	}
+}

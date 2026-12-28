@@ -34,4 +34,5 @@ var ProviderSet = wire.NewSet(
 	NewContributeRepo,
 	NewDocumentFeedbackRepository,
 	NewFileAccessRepository,
+	NewShareLinkRepo,
 )

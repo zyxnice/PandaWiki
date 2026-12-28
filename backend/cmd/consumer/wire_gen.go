@@ -86,7 +86,8 @@ func createApp() (*App, error) {
 	}
 	shareAccessUsecase := usecase.NewShareAccessUsecase(nodeRepository, authRepo, conversationRepository, logger)
 	nodeUsecase := usecase.NewNodeUsecase(nodeRepository, navRepository, appRepository, ragRepository, userRepository, knowledgeBaseRepository, llmUsecase, ragService, logger, minioClient, modelRepository, authRepo, modelUsecase, shareAccessUsecase)
-	cronHandler, err := mq3.NewCronHandler(logger, statRepository, nodeRepository, statUseCase, nodeUsecase)
+	shareLinkRepo := pg2.NewShareLinkRepo(db, logger)
+	cronHandler, err := mq3.NewCronHandler(logger, statRepository, nodeRepository, statUseCase, nodeUsecase, shareLinkRepo)
 	if err != nil {
 		return nil, err
 	}

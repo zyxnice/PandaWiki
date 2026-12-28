@@ -993,9 +993,13 @@ test(
 test(
   'changing only the password in another time zone keeps the expiry',
   { skip },
-  async () => {
-    // ends at 09:30 Beijing time; the browser is far west or east of it
+  async t => {
+    // ends at 09:30 Beijing time; the browser is far west or east of it.
+    // The browser's clock is fixed before that day, so the test does not
+    // depend on when it runs
     const ends = '2027-01-15T01:30:00.000Z';
+    const realClock = await page.clock('2027-01-05T00:00:00.000Z');
+    t.after(realClock);
     for (const [zone, shown] of [
       ['America/Los_Angeles', '2027-01-14 17:30'],
       ['Pacific/Kiritimati', '2027-01-15 15:30'],

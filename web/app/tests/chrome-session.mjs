@@ -24,7 +24,8 @@ export async function serveSite(script, api) {
         res.writeHead(200, { 'Content-Type': 'text/javascript' });
         return res.end(script());
       }
-      if (/^\/(docs\/?)?$/.test(pathname)) {
+      // the page, also as the share page (/s) and under a base path
+      if (/^\/(docs\/?)?(s\/?)?$/.test(pathname)) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         return res.end(
           '<!doctype html><meta name=viewport content="width=device-width"><body style="margin:0;font-family:sans-serif"><div id=root></div><script src=/script.js></script>',
@@ -213,6 +214,28 @@ export async function openChrome(chrome) {
     /** the time zone of the pages from now on (IANA name; '' the system's) */
     timezone: timezoneId =>
       page('Emulation.setTimezoneOverride', { timezoneId }),
+    /**
+     * the clock of the pages opened from now on starts at `at` (an ISO
+     * time) and runs on; returns what puts the real clock back for the
+     * pages opened after
+     */
+    async clock(at) {
+      const { identifier } = await page(
+        'Page.addScriptToEvaluateOnNewDocument',
+        {
+          source: `(() => {
+          const Real = Date, offset = Real.parse(${JSON.stringify(at)}) - Real.now();
+          class Shifted extends Real {
+            constructor(...args) { super(...(args.length ? args : [Real.now() + offset])); }
+            static now() { return Real.now() + offset; }
+          }
+          globalThis.Date = Shifted;
+        })()`,
+        },
+      );
+      return () =>
+        page('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    },
     /** leaves the page for a blank one: its requests on their way are cancelled */
     async leave() {
       await page('Page.navigate', { url: 'about:blank' });

@@ -344,3 +344,31 @@ test('AI answer copy buttons follow the setting on the doc page, widget and h5 p
   assert.doesNotMatch(md, /\bcopyText\(/);
   assert.equal((md.match(/copyRef\.current\(/g) || []).length, 2);
 });
+
+test('the share page is named without its token, other pages as they are', () => {
+  const token = 'AbCdEfGh_-'.repeat(4) + 'xyz';
+  assert.equal(
+    cp.copySourceHref(`https://wiki.example.org/s?doc=d2#${token}`),
+    'https://wiki.example.org/s?doc=d2',
+  );
+  assert.equal(
+    cp.copySourceHref(`https://wiki.example.org/docs/s#${token}`),
+    'https://wiki.example.org/docs/s',
+  );
+  for (const href of [
+    'https://wiki.example.org/node/1#heading',
+    'https://wiki.example.org/node/s1#x',
+    'not an address',
+  ])
+    assert.equal(cp.copySourceHref(href), href);
+  // both places the page address is taken from go through it
+  for (const file of [
+    'src/components/copyProtection/index.tsx',
+    'src/hooks/useCopyProtection.ts',
+  ])
+    assert.doesNotMatch(
+      read(file).replace(/copySourceHref\(window\.location\.href\)/g, ''),
+      /window\.location\.href/,
+      file,
+    );
+});

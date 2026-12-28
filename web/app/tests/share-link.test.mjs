@@ -293,6 +293,30 @@ test('while reading: a document gone, the link ended', { skip }, async () => {
   await seen('请输入查看密码');
 });
 
+test(
+  'copying with the page address: the address without the token',
+  { skip },
+  async () => {
+    await visit(`/s?doc=d1#${TOKEN}`);
+    await seen('安装步骤');
+    // what a copy of the selected text of the document puts on the clipboard
+    const copied = await page.run(`(() => {
+      const body = document.querySelector('.editor-container');
+      getSelection().selectAllChildren(body);
+      const data = new DataTransfer();
+      body.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+      return [data.getData('text/plain'), data.getData('text/html')];
+    })()`);
+    const at = `http://127.0.0.1:${site.port}/s?doc=d1`;
+    for (const it of copied) {
+      assert.match(it, /安装步骤/);
+      assert.ok(it.includes(`内容来自 ${at}`), it);
+      assert.ok(!it.includes(TOKEN), it);
+      assert.ok(!it.includes(`${at}#`), it);
+    }
+  },
+);
+
 test('a narrow window: the tree in a drawer', { skip }, async () => {
   await visit(`/#${TOKEN}`, { width: 390, height: 844, mobile: true });
   await seen('安装步骤');

@@ -3,7 +3,7 @@
 import { useCallback } from 'react';
 import { useStore } from '@/provider';
 import { copyText } from '@/utils';
-import { copyMode, copyPayload } from '@/utils/copyProtection';
+import { copyMode, copyPayload, copySourceHref } from '@/utils/copyProtection';
 
 /**
  * Copy setting of the knowledge base for copy buttons on document bodies and
@@ -17,7 +17,11 @@ export function useCopyProtection() {
 
   const copy = useCallback(
     (text: string, callback?: () => void) => {
-      const payload = copyPayload(text, mode, window.location.href);
+      const payload = copyPayload(
+        text,
+        mode,
+        copySourceHref(window.location.href),
+      );
       if (payload === null) return false;
       copyText(payload, callback);
       return true;

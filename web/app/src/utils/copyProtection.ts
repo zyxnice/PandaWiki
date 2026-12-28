@@ -30,6 +30,25 @@ export function copyMode(setting?: string | null): CopyMode {
   return 'none';
 }
 
+/**
+ * The page address named as the source of copied content. On the share page
+ * (/s, also under a base path) what follows # is the token of the link:
+ * whoever is given the copied text must not get the link with it. Other
+ * pages keep the address as it is.
+ */
+export function copySourceHref(href: string): string {
+  try {
+    const url = new URL(href);
+    if (/(^|\/)s\/?$/.test(url.pathname)) {
+      url.hash = '';
+      return url.toString();
+    }
+  } catch {
+    // not an address: as it is
+  }
+  return href;
+}
+
 /** Text appended to copied content in append mode. */
 export function copySourceSuffix(href: string): string {
   return `\n\n-----------------------------------------\n内容来自 ${href}`;

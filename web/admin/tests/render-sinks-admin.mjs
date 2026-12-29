@@ -23,7 +23,8 @@ const NOTE = {
   MD_RAW:
     'AI 回答等 Markdown：允许原始 HTML，随后由 rehype-sanitize 按白名单（含协议白名单）清理。',
   CONST_URL: '代码里写死的官网、文档地址，不来自文档。',
-  VERSION_IMG: '版本标识图片：来自代码里的常量表，不来自文档。',
+  SOURCE_CODE:
+    '“源代码”链接：读者网站页脚用的默认地址（app 的 utils/sourceCodeUrl.ts），不来自文档。',
   FILEINPUT: '点击隐藏的文件选择框，不涉及地址。',
   IMGLOAD:
     '本地读取图片：地址是 FileReader 得到的 data: 结果，只作为 Image().src。',
@@ -186,38 +187,10 @@ export const ADMIN_SINKS = [
   ],
   ['components/MarkDown/index.tsx', "src={getBasePath(src || '')}", NOTE.IMG],
   [
-    'components/Sidebar/AuthTypeModal.tsx',
-    "src={latestVersion === '' ? HelpCenter : IconUpgrade}",
-    NOTE.STATIC_IMG,
-  ],
-  ['components/Sidebar/AuthTypeModal.tsx', 'window.open(', NOTE.CONST_URL],
-  [
-    'components/Sidebar/Version.tsx',
-    '<img src={versionInfo.image} style={{ height: 13, marginTop: -1 }} />',
-    NOTE.VERSION_IMG,
-  ],
-  [
-    'components/Sidebar/Version.tsx',
-    "src={latestVersion === '' ? HelpCenter : IconUpgrade}",
-    NOTE.STATIC_IMG,
-  ],
-  [
     'components/Sidebar/index.tsx',
     '<Avatar src={Logo} sx={{ width: 30, height: 30 }} />',
     NOTE.STATIC_IMG,
   ],
-  [
-    'components/Sidebar/index.tsx',
-    "window.open('https://pandawiki.docs.baizhi.cloud/', '_blank')",
-    NOTE.CONST_URL,
-  ],
-  [
-    'components/Sidebar/index.tsx',
-    "window.open('https://github.com/chaitin/PandaWiki', '_blank')",
-    NOTE.CONST_URL,
-  ],
-  ['components/Sidebar/index.tsx', 'src={Qrcode}', NOTE.STATIC_IMG],
-  ['components/Sidebar/index.tsx', 'window.open(', NOTE.CONST_URL],
   [
     'components/System/component/Member.tsx',
     '<img src={NoData} width={150} />',
@@ -247,6 +220,11 @@ export const ADMIN_SINKS = [
     'components/System/component/ModelConfig.tsx',
     'src={ErrorJSON}',
     NOTE.STATIC_IMG,
+  ],
+  [
+    'components/System/index.tsx',
+    'href={DEFAULT_SOURCE_CODE_URL}',
+    NOTE.SOURCE_CODE,
   ],
   [
     'components/UploadFile/Drag.tsx',

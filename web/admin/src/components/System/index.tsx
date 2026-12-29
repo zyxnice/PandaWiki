@@ -4,8 +4,11 @@ import { useAppDispatch, useAppSelector } from '@/store';
 import { setModelList, setModelStatus } from '@/store/slices/config';
 import { Modal } from '@ctzhian/ui';
 import { IconAChilunshezhisheding } from '@panda-wiki/icons';
-import { Box, Button, Tab, Tabs, useTheme } from '@mui/material';
+import { Box, Button, Link, Stack, Tab, Tabs, useTheme } from '@mui/material';
 import { useEffect, useState, useRef } from 'react';
+// the same default as the reader site's footer link
+import { DEFAULT_SOURCE_CODE_URL } from '../../../../app/src/utils/sourceCodeUrl';
+import packageJson from '../../../package.json';
 
 import Member from './component/Member';
 import ModelConfig, { ModelConfigRef } from './component/ModelConfig';
@@ -14,6 +17,9 @@ const SystemTabs = [
   { label: '模型配置', id: 'model-config' },
   { label: '用户管理', id: 'user-management' },
 ];
+
+// the build sets VITE_APP_VERSION (the commit); local builds show package.json's
+const curVersion = import.meta.env.VITE_APP_VERSION || packageJson.version;
 
 const System = () => {
   const theme = useTheme();
@@ -161,6 +167,24 @@ const System = () => {
             />
           </Box>
         )}
+        {/* source code of this admin console (AGPL-3.0 section 13) */}
+        <Stack
+          direction='row'
+          justifyContent='flex-end'
+          gap={1.5}
+          sx={{ mt: 2, fontSize: 12, color: 'text.tertiary' }}
+        >
+          <Link
+            href={DEFAULT_SOURCE_CODE_URL}
+            target='_blank'
+            rel='noopener noreferrer'
+            color='inherit'
+            underline='hover'
+          >
+            源代码
+          </Link>
+          <Box>版本 {curVersion}</Box>
+        </Stack>
       </Modal>
     </>
   );

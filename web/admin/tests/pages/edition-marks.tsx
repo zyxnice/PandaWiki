@@ -26,8 +26,12 @@ import {
 } from './fake-backend';
 
 startBackend({ panda_wiki_token: 'token', kb_id: 'kb' });
-// the version of the upstream project
-window.fetch = async () => new Response('v9.9.9');
+// requests made with fetch (the others go through the fake XMLHttpRequest)
+const fetched: string[] = [];
+window.fetch = async input => {
+  fetched.push(String(input instanceof Request ? input.url : input));
+  return new Response('');
+};
 
 const errors: string[] = [];
 window.addEventListener('error', e => errors.push(e.message));
@@ -396,23 +400,17 @@ const walk = async () => {
   await clickText('取消');
   await clickText('系统配置');
   pages['dialog: models'] = readable();
+  // the source code link and the version at the bottom of the dialog
+  const source = [
+    ...document.querySelectorAll<HTMLAnchorElement>('[role=dialog] a'),
+  ].find(a => a.textContent?.trim() === '源代码');
+  const sourceLine = source?.parentElement?.innerText ?? '';
+  const sourceHref = source?.href ?? '';
   await clickText('用户管理');
   await clickText('添加新管理员');
   pages['dialog: add an account'] = readable() + (await openSelects());
   await clickText('取消');
 
-  // version at the bottom of the sidebar
-  navigate('/release');
-  await sleep(400);
-  const label = [...document.querySelectorAll<HTMLElement>('div')]
-    .filter(el => el.textContent?.trim() === '型号')
-    .at(-1);
-  label!.click();
-  await sleep(400);
-  const about = [...document.querySelectorAll<HTMLElement>('[role=dialog]')].at(
-    -1,
-  )!;
-  pages['dialog: about'] = readable();
   return {
     pages,
     menu,
@@ -422,8 +420,10 @@ const walk = async () => {
     implemented: {
       contribute: isFeatureImplemented('contribute'),
     },
-    about: about.innerText,
+    sourceLine,
+    sourceHref,
     requests: [...new Set(requests)],
+    fetched,
     errors,
   };
 };

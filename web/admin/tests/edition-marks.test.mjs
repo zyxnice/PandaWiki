@@ -227,19 +227,39 @@ test(
 );
 
 test(
-  'version: shown without a license request or anything to buy',
+  'version: shown next to the source code link, no license or update request',
   {
     skip,
   },
   async () => {
-    const { about, requests } = await walk();
-    assert.match(about, /关于 PandaWiki/);
-    assert.match(about, /产品型号\s+开源版/);
-    assert.match(about, /当前版本\s+\S+/);
-    assert.doesNotMatch(about, /授权|激活|咨询|购买|解绑/);
+    const { pages, sourceLine, sourceHref, requests, fetched } = await walk();
+    // the bottom of the sidebar keeps only the personal pages
+    const sidebarItems = ['帮助文档', 'GitHub', '在线支持', '型号', '开源版'];
+    assert.deepEqual(
+      Object.entries(pages).flatMap(([name, text]) =>
+        sidebarItems
+          .filter(item => text.split('\n').some(line => line.trim() === item))
+          .map(item => `${name}: ${item}`),
+      ),
+      [],
+    );
+    // the link of the reader site's footer, with the version of this build
+    const app = fs.readFileSync(
+      path.join(src, '../../app/src/utils/sourceCodeUrl.ts'),
+      'utf8',
+    );
+    const [, url] = app.match(/DEFAULT_SOURCE_CODE_URL = '([^']+)'/);
+    assert.equal(sourceHref, url);
+    assert.match(sourceLine, /源代码\s+版本 \S+/);
     assert.ok(requests.includes('/api/v1/user'));
     assert.deepEqual(
       requests.filter(it => /license/.test(it)),
+      [],
+    );
+    // nothing asks an outside server for the latest version: fetch only
+    // reaches the backend (window.__BASENAME__ of the page)
+    assert.deepEqual(
+      fetched.filter(it => !it.startsWith('http://backend/')),
       [],
     );
   },

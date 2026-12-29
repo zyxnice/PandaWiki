@@ -451,16 +451,23 @@ func TestShareTreeScopeTidied(t *testing.T) {
 		treeNode("shut", "", true, perms(c)),                        // closed now
 		moved(treeNode("under-shut", "shut", false, perms(o)), "root"),
 		moved(treeNode("lost", "away", false, perms(o)), "root"), // published below a folder gone since
+		// a folder published below root, moved outside below xp (published
+		// there), and moved back in, not published: what decides is where
+		// the version of each node in it was published
+		treeNode("xp", "", true, perms(o)),
+		moved(treeNode("back", "xp", true, perms(o)), "root"),
+		treeNode("fresh", "back", false, perms(o)), // published while outside
+		treeNode("old", "back", false, perms(o)),   // published below root before
 	)
 	tree.published = map[string][]string{
-		"doc": {"away", "root"}, "dir": {"away", "root"}, "outside": {"away", "elsewhere"},
+		"doc": {"away", "root"}, "dir": {"away", "root"}, "dir-doc": {"dir", "away", "root"}, "outside": {"away", "elsewhere"},
 		"in": {}, "under-shut": {"shut", "root"}, "lost": {"gone", "root"},
-		"stay": {"x"}, // not moved: what was published does not matter
+		"back": {"xp", "root"}, "fresh": {"back", "xp"}, "old": {"back", "xp", "root"},
 	}
 	s := tree.scope("root", true)
 	for id, want := range map[string]bool{
-		"root": true, "stay": true, "doc": true, "dir": true, "dir-doc": true,
-		"away": false, "left": false, "outside": false, "in": false, "under-shut": false, "lost": false,
+		"root": true, "stay": true, "doc": true, "dir": true, "dir-doc": true, "back": true, "old": true,
+		"away": false, "left": false, "outside": false, "in": false, "under-shut": false, "lost": false, "fresh": false, "xp": false,
 	} {
 		if s.in[id] != want {
 			t.Errorf("%s: shown %v", id, s.in[id])
@@ -471,10 +478,16 @@ func TestShareTreeScopeTidied(t *testing.T) {
 		kids = append(kids, n.ID)
 	}
 	slices.Sort(kids)
-	if !slices.Equal(kids, []string{"dir", "doc", "stay"}) || len(s.kids["dir"]) != 1 || s.kids["dir"][0].ID != "dir-doc" {
+	if !slices.Equal(kids, []string{"back", "dir", "doc", "stay"}) || len(s.kids["dir"]) != 1 || s.kids["dir"][0].ID != "dir-doc" {
 		t.Errorf("placed: %v %v", kids, s.kids["dir"])
 	}
-	if s.docs != 3 {
+	// what is below a moved folder, not looked up: not shown
+	delete(tree.published, "dir-doc")
+	if s := tree.scope("root", true); s.in["dir-doc"] || !s.in["dir"] {
+		t.Errorf("not looked up: %v", s.in)
+	}
+	tree.published["dir-doc"] = []string{"dir", "away", "root"}
+	if s.docs != 4 {
 		t.Errorf("docs: %d", s.docs)
 	}
 	// the folder taken out, closed now: nothing of it

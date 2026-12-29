@@ -40,13 +40,14 @@ const (
 	// shareLinkFileTTL: how long "this file is in the scope of this link" is
 	// reused for the pictures of a page
 	shareLinkFileTTL = 2 * time.Second
-	// shareLinkMovedNodes / shareLinkMovedReleases: at most this many nodes
-	// moved since the release, in at most this many releases, are looked up
-	// per request for where they were published (see shareTree.published);
-	// the others are not shown for now (fewer, never more) and looked up by
-	// later requests. shareLinkPublishedCache: versions remembered.
-	shareLinkMovedNodes     = 200
-	shareLinkMovedReleases  = 10
+	// shareLinkMovedNodes / shareLinkMovedLevels: at most this many nodes
+	// below a node moved since the release are looked up per request for
+	// where their versions were published, at most this many folders up
+	// (see shareTree.published); the others are not shown for now (fewer,
+	// never more) and looked up by later requests. shareLinkPublishedCache:
+	// versions remembered.
+	shareLinkMovedNodes     = 1000
+	shareLinkMovedLevels    = 32
 	shareLinkPublishedCache = 20000
 )
 
@@ -134,9 +135,10 @@ type shareTree struct {
 	// not in the release (never published), as they are now: their
 	// permissions apply too
 	above map[string]*pg.ShareTreeNode
-	// published: for released nodes moved since (ParentID is not
-	// LiveParentID), the folders above them in the release their version
-	// was published in, nearest first (see publishedBelow)
+	// published: for released nodes with a node moved since (ParentID is
+	// not LiveParentID) above them in the release (themselves included), the
+	// folders above them in the release their own version was published in,
+	// nearest first (see publishedBelow)
 	published map[string][]string
 }
 
@@ -207,15 +209,25 @@ func (u *ShareLinkUsecase) loadTree(ctx context.Context, kbID string) (*shareTre
 	return t, nil
 }
 
-// loadPublished fills t.published: for each released node moved since
-// (usually none), where its version was published. Remembered by version
-// (releases never change); at most shareLinkMovedNodes in
-// shareLinkMovedReleases releases are looked up per request.
+// loadPublished fills t.published: for each released node with a node moved
+// since above it in the release (usually none), where its own version was
+// published. Remembered by version (releases never change); at most
+// shareLinkMovedNodes are looked up per request, one query per folder up.
 func (u *ShareLinkUsecase) loadPublished(ctx context.Context, kbID string, t *shareTree) error {
+	// a node moved on the way up in the release: what is below there is not
+	// what is below now
+	movedUp := func(n *pg.ShareTreeNode) bool {
+		moved := false
+		t.up(n, func(a *pg.ShareTreeNode) bool {
+			moved = a.ParentID != a.LiveParentID
+			return !moved
+		})
+		return moved
+	}
 	var todo []*pg.ShareTreeNode
 	u.publishedMu.Lock()
 	for _, n := range t.nodes {
-		if n.ParentID == n.LiveParentID || n.VersionID == "" {
+		if n.VersionID == "" || !movedUp(n) {
 			continue
 		}
 		if above, ok := u.publishedAbove[n.VersionID]; ok {
@@ -234,38 +246,70 @@ func (u *ShareLinkUsecase) loadPublished(ctx context.Context, kbID string, t *sh
 	if err != nil {
 		return err
 	}
-	var releases []string
-	byRelease := map[string][]*pg.ShareTreeNode{}
+	// up from each node in the release its version was published in: its
+	// parent there is that of its version, the ones above are looked up in
+	// that release, one level for all at a time, until the top, a folder
+	// the release does not have, or a loop
+	type climb struct {
+		n       *pg.ShareTreeNode
+		release string
+		at      string
+		above   []string
+		seen    map[string]bool
+	}
+	var climbs, done []*climb
 	for _, n := range todo {
 		if r, ok := first[n.VersionID]; ok {
-			if byRelease[r] == nil {
-				releases = append(releases, r)
-			}
-			byRelease[r] = append(byRelease[r], n)
+			climbs = append(climbs, &climb{n: n, release: r, at: n.ParentID, above: []string{}, seen: map[string]bool{n.ID: true}})
 		}
 	}
-	for _, r := range releases[:min(len(releases), shareLinkMovedReleases)] {
-		parents, err := u.repo.GetReleaseParents(ctx, kbID, r)
+	for level := 0; len(climbs) > 0; level++ {
+		var next []*climb
+		var releases, ids []string
+		for _, c := range climbs {
+			if c.at == "" || c.seen[c.at] || level == shareLinkMovedLevels {
+				done = append(done, c)
+				continue
+			}
+			c.seen[c.at] = true
+			c.above = append(c.above, c.at)
+			next = append(next, c)
+			if !slices.Contains(releases, c.release) {
+				releases = append(releases, c.release)
+			}
+			if !slices.Contains(ids, c.at) {
+				ids = append(ids, c.at)
+			}
+		}
+		if len(next) == 0 {
+			break
+		}
+		rows, err := u.repo.GetReleaseParents(ctx, kbID, releases, ids)
 		if err != nil {
 			return err
 		}
-		u.publishedMu.Lock()
-		if len(u.publishedAbove) >= shareLinkPublishedCache {
-			u.publishedAbove = map[string][]string{}
+		parents := make(map[[2]string]string, len(rows))
+		for _, row := range rows {
+			parents[[2]string{row.ReleaseID, row.NodeID}] = row.ParentID
 		}
-		for _, n := range byRelease[r] {
-			// up from the node in that release, until the top, a folder it
-			// does not have, or a loop
-			above := []string{}
-			seen := map[string]bool{n.ID: true}
-			for p, ok := parents[n.ID]; ok && p != "" && !seen[p]; p, ok = parents[p] {
-				seen[p] = true
-				above = append(above, p)
+		climbs = nil
+		for _, c := range next {
+			if p, ok := parents[[2]string{c.release, c.at}]; ok {
+				c.at = p
+				climbs = append(climbs, c)
+			} else {
+				done = append(done, c) // a folder that release does not have
 			}
-			u.publishedAbove[n.VersionID] = above
-			t.published[n.ID] = above
 		}
-		u.publishedMu.Unlock()
+	}
+	u.publishedMu.Lock()
+	defer u.publishedMu.Unlock()
+	if len(u.publishedAbove)+len(done) > shareLinkPublishedCache {
+		u.publishedAbove = map[string][]string{}
+	}
+	for _, c := range done {
+		u.publishedAbove[c.n.VersionID] = c.above
+		t.published[c.n.ID] = c.above
 	}
 	return nil
 }
@@ -392,14 +436,15 @@ func (t *shareTree) scope(rootID string, partial bool) shareScope {
 
 // releasedBelow: n is below rootID where it was published, and every folder
 // above it in the release is shareable (a closed folder closes all below
-// it, see shareableUp). Where it was published is the release, or, for a
-// node moved since that is above n there (n itself included), the release
-// its version was published in (publishedBelow): a document taken out of a
-// folder that was moved out and published there afterwards was published
-// below the root, though the release now has it in that folder. False when
-// not known for sure.
+// it, see shareableUp). Where it was published is the release, or, when a
+// node above it there (itself included) was moved since, where its own
+// version was published (publishedBelow): a document taken out of a folder
+// that was moved out and published there afterwards was published below
+// the root, though the release now has it in that folder; one published in
+// a folder outside was not, even if the folder itself was once published
+// below the root and is moved back in. False when not known for sure.
 func (t *shareTree) releasedBelow(n *pg.ShareTreeNode, rootID string, partial bool) bool {
-	below, ok := false, true
+	below, ok := t.publishedBelow(n, rootID, partial), true
 	known := t.up(n, func(a *pg.ShareTreeNode) bool {
 		if a.ID == rootID {
 			below = true
@@ -409,22 +454,16 @@ func (t *shareTree) releasedBelow(n *pg.ShareTreeNode, rootID string, partial bo
 			ok = false
 			return false
 		}
-		if !below && t.publishedBelow(a, rootID, partial) {
-			below = true
-		}
 		return true
 	})
 	return known && ok && below
 }
 
-// publishedBelow: n was moved since the release and its version was
-// published below rootID, every folder between them still there and
-// shareable. False when that release does not have all the folders up to
-// rootID.
+// publishedBelow: the version of n was published below rootID, every folder
+// between them still there and shareable. False when not looked up (see
+// shareTree.published), or that release does not have all the folders up
+// to rootID.
 func (t *shareTree) publishedBelow(n *pg.ShareTreeNode, rootID string, partial bool) bool {
-	if n.ParentID == n.LiveParentID {
-		return false
-	}
 	for _, id := range t.published[n.ID] {
 		if id == rootID {
 			return true

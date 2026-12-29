@@ -291,13 +291,24 @@ func TestIntegrationShareLinkRepo(t *testing.T) {
 	if got, err := r.GetFirstReleases(ctx, kbA, nil); err != nil || len(got) != 0 {
 		t.Fatalf("no versions: %v %v", got, err)
 	}
-	parents, err := r.GetReleaseParents(ctx, kbA, published)
+	rows, err := r.GetReleaseParents(ctx, kbA, []string{published, latest}, []string{doc, folder, uuid.NewString()})
 	must(t, err)
-	if len(parents) != 2 || parents[doc] != folder || parents[folder] != "" {
-		t.Fatalf("parents in the first release: %v", parents)
+	parents := map[[2]string]string{}
+	for _, row := range rows {
+		parents[[2]string{row.ReleaseID, row.NodeID}] = row.ParentID
 	}
-	if parents, err := r.GetReleaseParents(ctx, kbB, published); err != nil || len(parents) != 0 {
-		t.Fatalf("parents of another knowledge base: %v %v", parents, err)
+	// the version of doc is the same in both: where it was published
+	if len(rows) != 4 || parents[[2]string{published, doc}] != folder || parents[[2]string{latest, doc}] != folder {
+		t.Fatalf("parents: %v", rows)
+	}
+	if p, ok := parents[[2]string{published, folder}]; !ok || p != "" {
+		t.Fatalf("parent of the folder at the top: %q %v", p, ok)
+	}
+	if rows, err := r.GetReleaseParents(ctx, kbB, []string{published}, []string{doc}); err != nil || len(rows) != 0 {
+		t.Fatalf("parents of another knowledge base: %v %v", rows, err)
+	}
+	if rows, err := r.GetReleaseParents(ctx, kbA, nil, []string{doc}); err != nil || len(rows) != 0 {
+		t.Fatalf("no releases: %v %v", rows, err)
 	}
 
 	// the knowledge base deleted: nothing of its links is left

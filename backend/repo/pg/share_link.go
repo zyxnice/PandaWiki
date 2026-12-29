@@ -427,25 +427,30 @@ func (r *ShareLinkRepo) GetFirstReleases(ctx context.Context, kbID string, nodes
 	return first, nil
 }
 
-// GetReleaseParents returns the parent of every node in release releaseID
-// of kbID ("" at the top), as it was published.
-func (r *ShareLinkRepo) GetReleaseParents(ctx context.Context, kbID, releaseID string) (map[string]string, error) {
-	var rows []struct {
-		NodeID   string
-		ParentID string
+// ReleaseParent is the parent of a node in a release ("" at the top), as it
+// was published.
+type ReleaseParent struct {
+	ReleaseID string
+	NodeID    string
+	ParentID  string
+}
+
+// GetReleaseParents returns the parents of nodeIDs in the releases
+// releaseIDs of kbID, those of the nodes each release has (every pair of
+// them: callers pick the pairs they asked about).
+func (r *ShareLinkRepo) GetReleaseParents(ctx context.Context, kbID string, releaseIDs, nodeIDs []string) ([]ReleaseParent, error) {
+	rows := []ReleaseParent{}
+	if len(releaseIDs) == 0 || len(nodeIDs) == 0 {
+		return rows, nil
 	}
 	if err := r.db.WithContext(ctx).Model(&domain.KBReleaseNodeRelease{}).
 		Joins("JOIN node_releases ON node_releases.id = kb_release_node_releases.node_release_id").
-		Where("kb_release_node_releases.kb_id = ? AND kb_release_node_releases.release_id = ?", kbID, releaseID).
-		Select("kb_release_node_releases.node_id, node_releases.parent_id").
+		Where("kb_release_node_releases.kb_id = ? AND kb_release_node_releases.release_id IN ? AND kb_release_node_releases.node_id IN ?", kbID, releaseIDs, nodeIDs).
+		Select("kb_release_node_releases.release_id, kb_release_node_releases.node_id, node_releases.parent_id").
 		Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("get release parents: %w", err)
 	}
-	parents := make(map[string]string, len(rows))
-	for _, row := range rows {
-		parents[row.NodeID] = row.ParentID
-	}
-	return parents, nil
+	return rows, nil
 }
 
 // deleteShareLinksTx removes everything about the share links of kbID (the

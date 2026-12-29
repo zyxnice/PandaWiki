@@ -593,7 +593,7 @@ func lo_values(m map[string]string) []string {
 func (env *accessEnv) wire() {
 	db, logger, rdb := env.db, env.logger, env.rdb
 	cfg := &config.Config{CaddyAPI: accessFakeCaddy(env.t)}
-	cfg.Auth.JWT.Secret = "it-secret-" + env.tag
+	cfg.Auth.JWT.Secret = "it-secret-of-the-test-environment-" + env.tag // 32 characters at least (share links)
 	env.cfg = cfg
 	nodeRepo := pgrepo.NewNodeRepository(db, logger)
 	navRepo := pgrepo.NewNavRepository(db, logger)

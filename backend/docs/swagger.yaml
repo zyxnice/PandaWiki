@@ -1469,6 +1469,144 @@ definitions:
     - nav_id
     - type
     type: object
+  domain.CreateShareLinkReq:
+    properties:
+      access:
+        allOf:
+        - $ref: '#/definitions/domain.ShareLinkAccess'
+        description: 'Access: password or anonymous'
+        enum:
+        - password
+        - anonymous
+      confirm_open:
+        description: 'ConfirmOpen: required for a permanent anonymous link'
+        type: boolean
+      confirm_partial:
+        description: |-
+          ConfirmPartial: required with IncludePartial: whoever has the link
+          sees that content
+        type: boolean
+      expires_at:
+        description: 'ExpiresAt: when it stops working (in the future, at most 10
+          years)'
+        type: string
+      include_partial:
+        description: |-
+          IncludePartial: show content open only to some members too (full
+          control or system administrator); required when the node or a folder
+          above it is such content
+        type: boolean
+      kb_id:
+        type: string
+      node_id:
+        type: string
+      password:
+        description: 'Password: 6 to 32 characters without spaces, for access password'
+        type: string
+      permanent:
+        description: 'Permanent: it never expires'
+        type: boolean
+    required:
+    - access
+    - kb_id
+    - node_id
+    type: object
+  domain.CreateShareLinkResp:
+    properties:
+      access:
+        allOf:
+        - $ref: '#/definitions/domain.ShareLinkAccess'
+        description: 'Access: password or anonymous'
+      can_change:
+        description: |-
+          CanChange: the caller may change and enable it, and copy it; a link
+          with include_partial only full control and system administrators
+        type: boolean
+      can_manage:
+        description: |-
+          CanManage: the caller may disable and delete it (its creator, full
+          control, system administrator)
+        type: boolean
+      copyable:
+        description: 'Copyable: the token can be shown again; PasswordCopyable likewise'
+        type: boolean
+      created_at:
+        type: string
+      creator_id:
+        type: string
+      creator_name:
+        type: string
+      creator_without_access:
+        description: |-
+          CreatorWithoutAccess: the creator no longer manages documents of the
+          knowledge base (or the account was deleted); the link still works
+        type: boolean
+      disabled_at:
+        description: |-
+          DisabledAt / DisabledBy: when and by whom it was disabled; nil while
+          enabled
+        type: string
+      expires_at:
+        description: 'ExpiresAt: refused from this moment on; nil = permanent'
+        type: string
+      id:
+        description: 'ID: 32 hex characters; names the session cookie, never the token'
+        type: string
+      include_partial:
+        description: |-
+          IncludePartial: full control (or a system administrator) chose to
+          show content open only to some members ("部分开放") through this link;
+          only its own scope. "完全禁止" is shown by no link. Only full control
+          and system administrators change, enable or copy such a link.
+        type: boolean
+      kb_id:
+        type: string
+      kb_name:
+        type: string
+      last_visited_at:
+        type: string
+      location:
+        description: 'Location: the folders above the node and the nav it is in'
+        type: string
+      node_id:
+        description: 'NodeID: the shared folder or document'
+        type: string
+      node_name:
+        description: |-
+          NodeName, NodeType: of the node when the link was created, shown once
+          it is gone
+        type: string
+      node_type:
+        $ref: '#/definitions/domain.NodeType'
+      password:
+        description: 'Password: "" for anonymous links'
+        type: string
+      password_copyable:
+        type: boolean
+      password_failures:
+        description: 'PasswordFailures: wrong passwords typed'
+        type: integer
+      permanent:
+        type: boolean
+      status:
+        $ref: '#/definitions/domain.ShareLinkStatus'
+      token:
+        description: 'Token: the part of the address after /s# (never sent to a server)'
+        type: string
+      token_prefix:
+        description: |-
+          TokenPrefix: the first ShareLinkTokenPrefixLen characters, to tell
+          links apart in lists and logs
+        type: string
+      updated_at:
+        type: string
+      visible_docs:
+        description: 'VisibleDocs: documents the link shows now'
+        type: integer
+      visit_count:
+        description: 'VisitCount: documents opened through the link'
+        type: integer
+    type: object
   domain.DirDocConfig:
     properties:
       bg_color:
@@ -3135,6 +3273,468 @@ definitions:
     - content
     - node_id
     type: object
+  domain.ShareLinkAccess:
+    enum:
+    - password
+    - anonymous
+    type: string
+    x-enum-varnames:
+    - ShareLinkAccessPassword
+    - ShareLinkAccessAnonymous
+  domain.ShareLinkAction:
+    enum:
+    - create
+    - update
+    - disable
+    - enable
+    - delete
+    - switch
+    type: string
+    x-enum-varnames:
+    - ShareLinkActionCreate
+    - ShareLinkActionUpdate
+    - ShareLinkActionDisable
+    - ShareLinkActionEnable
+    - ShareLinkActionDelete
+    - ShareLinkActionSwitch
+  domain.ShareLinkAuditDetail:
+    properties:
+      access:
+        $ref: '#/definitions/domain.ShareLinkAccess'
+      before:
+        $ref: '#/definitions/domain.ShareLinkAuditDetail'
+      enabled:
+        description: 'Enabled: of ShareLinkActionSwitch'
+        type: boolean
+      expires_at:
+        type: string
+      include_partial:
+        description: 'IncludePartial: the link shows content open only to some members'
+        type: boolean
+      node_type:
+        $ref: '#/definitions/domain.NodeType'
+      password_changed:
+        description: 'PasswordChanged: a new password was set'
+        type: boolean
+      permanent:
+        type: boolean
+    type: object
+  domain.ShareLinkAuditItem:
+    properties:
+      action:
+        $ref: '#/definitions/domain.ShareLinkAction'
+      actor_id:
+        type: string
+      actor_name:
+        type: string
+      change:
+        $ref: '#/definitions/domain.ShareLinkAuditDetail'
+      created_at:
+        type: string
+      id:
+        type: string
+      kb_id:
+        type: string
+      link_id:
+        type: string
+      node_id:
+        type: string
+      node_name:
+        type: string
+      token_prefix:
+        type: string
+    type: object
+  domain.ShareLinkAuditsResp:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/domain.ShareLinkAuditItem'
+        type: array
+      total:
+        type: integer
+    type: object
+  domain.ShareLinkBatchError:
+    properties:
+      id:
+        type: string
+      reason:
+        type: string
+    type: object
+  domain.ShareLinkBatchResp:
+    properties:
+      done:
+        type: integer
+      skipped:
+        items:
+          $ref: '#/definitions/domain.ShareLinkBatchError'
+        type: array
+    type: object
+  domain.ShareLinkCreator:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+    type: object
+  domain.ShareLinkIDReq:
+    properties:
+      id:
+        type: string
+      kb_id:
+        type: string
+    required:
+    - id
+    - kb_id
+    type: object
+  domain.ShareLinkIDsReq:
+    properties:
+      ids:
+        items:
+          type: string
+        maxItems: 200
+        minItems: 1
+        type: array
+      kb_id:
+        type: string
+    required:
+    - ids
+    - kb_id
+    type: object
+  domain.ShareLinkItem:
+    properties:
+      access:
+        allOf:
+        - $ref: '#/definitions/domain.ShareLinkAccess'
+        description: 'Access: password or anonymous'
+      can_change:
+        description: |-
+          CanChange: the caller may change and enable it, and copy it; a link
+          with include_partial only full control and system administrators
+        type: boolean
+      can_manage:
+        description: |-
+          CanManage: the caller may disable and delete it (its creator, full
+          control, system administrator)
+        type: boolean
+      copyable:
+        description: 'Copyable: the token can be shown again; PasswordCopyable likewise'
+        type: boolean
+      created_at:
+        type: string
+      creator_id:
+        type: string
+      creator_name:
+        type: string
+      creator_without_access:
+        description: |-
+          CreatorWithoutAccess: the creator no longer manages documents of the
+          knowledge base (or the account was deleted); the link still works
+        type: boolean
+      disabled_at:
+        description: |-
+          DisabledAt / DisabledBy: when and by whom it was disabled; nil while
+          enabled
+        type: string
+      expires_at:
+        description: 'ExpiresAt: refused from this moment on; nil = permanent'
+        type: string
+      id:
+        description: 'ID: 32 hex characters; names the session cookie, never the token'
+        type: string
+      include_partial:
+        description: |-
+          IncludePartial: full control (or a system administrator) chose to
+          show content open only to some members ("部分开放") through this link;
+          only its own scope. "完全禁止" is shown by no link. Only full control
+          and system administrators change, enable or copy such a link.
+        type: boolean
+      kb_id:
+        type: string
+      kb_name:
+        type: string
+      last_visited_at:
+        type: string
+      location:
+        description: 'Location: the folders above the node and the nav it is in'
+        type: string
+      node_id:
+        description: 'NodeID: the shared folder or document'
+        type: string
+      node_name:
+        description: |-
+          NodeName, NodeType: of the node when the link was created, shown once
+          it is gone
+        type: string
+      node_type:
+        $ref: '#/definitions/domain.NodeType'
+      password_copyable:
+        type: boolean
+      password_failures:
+        description: 'PasswordFailures: wrong passwords typed'
+        type: integer
+      permanent:
+        type: boolean
+      status:
+        $ref: '#/definitions/domain.ShareLinkStatus'
+      token_prefix:
+        description: |-
+          TokenPrefix: the first ShareLinkTokenPrefixLen characters, to tell
+          links apart in lists and logs
+        type: string
+      updated_at:
+        type: string
+      visible_docs:
+        description: 'VisibleDocs: documents the link shows now'
+        type: integer
+      visit_count:
+        description: 'VisitCount: documents opened through the link'
+        type: integer
+    type: object
+  domain.ShareLinkListResp:
+    properties:
+      creators:
+        items:
+          $ref: '#/definitions/domain.ShareLinkCreator'
+        type: array
+      data:
+        items:
+          $ref: '#/definitions/domain.ShareLinkItem'
+        type: array
+      summary:
+        $ref: '#/definitions/domain.ShareLinkSummary'
+      total:
+        type: integer
+    type: object
+  domain.ShareLinkNodeResp:
+    properties:
+      children:
+        description: 'Children: of a folder, what is shown below it'
+        items:
+          $ref: '#/definitions/domain.ShareLinkTreeNode'
+        type: array
+      content:
+        description: 'Content: HTML, or Markdown when ContentType is "md"'
+        type: string
+      content_type:
+        type: string
+      emoji:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      summary:
+        type: string
+      type:
+        $ref: '#/definitions/domain.NodeType'
+      updated_at:
+        type: string
+    type: object
+  domain.ShareLinkOpenResp:
+    properties:
+      expires_at:
+        description: 'ExpiresAt: when the link stops working, nil = permanent'
+        type: string
+      name:
+        type: string
+      need_password:
+        description: 'NeedPassword: submit it with /share/v1/link/verify, then open
+          again'
+        type: boolean
+      root_id:
+        description: 'RootID / RootType / Name: the shared folder or document'
+        type: string
+      root_type:
+        $ref: '#/definitions/domain.NodeType'
+      tree:
+        description: 'Tree: what is shown below a shared folder; empty for a document'
+        items:
+          $ref: '#/definitions/domain.ShareLinkTreeNode'
+        type: array
+    type: object
+  domain.ShareLinkPreviewResp:
+    properties:
+      can_include_partial:
+        description: |-
+          CanIncludePartial: the caller may create a link with include_partial
+          (full control or system administrator)
+        type: boolean
+      excluded_docs:
+        description: |-
+          ExcludedDocs: published documents below the folder such a link does
+          not show because they (or a folder above them) are not open to
+          everybody
+        type: integer
+      name:
+        type: string
+      node_id:
+        type: string
+      partial_excluded_docs:
+        type: integer
+      partial_required:
+        description: |-
+          PartialRequired: the node or a folder above it is open only to some
+          members; a link needs include_partial and confirm_partial
+        type: boolean
+      partial_visible_docs:
+        description: |-
+          PartialVisibleDocs / PartialExcludedDocs: the same for a link with
+          include_partial ("完全禁止" stays excluded). PartialVisibleDocs -
+          VisibleDocs is what the option adds below an open folder.
+        type: integer
+      reason:
+        type: string
+      shareable:
+        description: 'Shareable: the caller can create a link; Reason says why not
+          otherwise'
+        type: boolean
+      suggested_password:
+        description: |-
+          SuggestedPassword: a random password (8 characters without
+          look-alikes) the creation form starts with; nothing is stored
+        type: string
+      type:
+        $ref: '#/definitions/domain.NodeType'
+      visible_docs:
+        description: |-
+          VisibleDocs: published documents a link without include_partial shows
+          now (0 when PartialRequired)
+        type: integer
+    type: object
+  domain.ShareLinkSecretResp:
+    properties:
+      password:
+        type: string
+      token:
+        type: string
+    type: object
+  domain.ShareLinkSettingResp:
+    properties:
+      available:
+        description: |-
+          Available: false when the JWT_SECRET of the deployment cannot be used
+          (ShareLinkSecretProblem), without which links can neither be created
+          nor opened
+        type: boolean
+      can_change:
+        description: 'CanChange: the caller may switch it (full control)'
+        type: boolean
+      can_see_ip:
+        description: 'CanSeeIP: the caller sees the addresses of the visits'
+        type: boolean
+      enabled:
+        description: 'Enabled: share links of the knowledge base open'
+        type: boolean
+      unavailable:
+        description: 'Unavailable: why not Available ("" when it is), for the console'
+        type: string
+    type: object
+  domain.ShareLinkStatus:
+    enum:
+    - active
+    - expiring
+    - expired
+    - disabled
+    - switched_off
+    - unavailable
+    type: string
+    x-enum-varnames:
+    - ShareLinkStatusActive
+    - ShareLinkStatusExpiring
+    - ShareLinkStatusExpired
+    - ShareLinkStatusDisabled
+    - ShareLinkStatusSwitchedOff
+    - ShareLinkStatusUnavailable
+  domain.ShareLinkSummary:
+    properties:
+      active:
+        description: 'Active: links that work now (expiring soon included)'
+        type: integer
+      anonymous:
+        description: 'Anonymous / Permanent: of the active ones'
+        type: integer
+      creator_without_access:
+        description: |-
+          CreatorWithoutAccess: active, and the creator no longer manages
+          documents of the knowledge base
+        type: integer
+      expiring_soon:
+        description: |-
+          ExpiringSoon: active and expiring within 3 days
+          (ShareLinkExpiringSoon)
+        type: integer
+      open_forever:
+        description: 'OpenForever: active, permanent and anonymous'
+        type: integer
+      partial:
+        description: 'Partial: active and with include_partial'
+        type: integer
+      permanent:
+        type: integer
+    type: object
+  domain.ShareLinkTreeNode:
+    properties:
+      children:
+        items:
+          $ref: '#/definitions/domain.ShareLinkTreeNode'
+        type: array
+      emoji:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      type:
+        $ref: '#/definitions/domain.NodeType'
+    type: object
+  domain.ShareLinkVerifyReq:
+    properties:
+      password:
+        type: string
+    type: object
+  domain.ShareLinkVisitItem:
+    properties:
+      browser:
+        description: 'Browser: ShareLinkBrowser of the User-Agent'
+        type: string
+      created_at:
+        type: string
+      ip:
+        description: 'IP: the client address as the trusted proxies tell it'
+        type: string
+      kind:
+        $ref: '#/definitions/domain.ShareLinkVisitKind'
+      link_id:
+        type: string
+      node_id:
+        description: 'NodeID: the folder or document opened, "" for a wrong password'
+        type: string
+      node_name:
+        type: string
+      user_agent:
+        description: 'UserAgent: its first 255 characters'
+        type: string
+    type: object
+  domain.ShareLinkVisitKind:
+    enum:
+    - view
+    - wrong_password
+    type: string
+    x-enum-varnames:
+    - ShareLinkVisitView
+    - ShareLinkVisitWrongPassword
+  domain.ShareLinkVisitsResp:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/domain.ShareLinkVisitItem'
+        type: array
+      ip_visible:
+        description: 'IPVisible: the caller sees the addresses'
+        type: boolean
+      total:
+        type: integer
+    type: object
   domain.ShareNodeDetailItem:
     properties:
       children:
@@ -3429,6 +4029,57 @@ definitions:
         description: 智能摘要提示词，最多 5000 个字；空表示恢复默认
         type: string
     required:
+    - kb_id
+    type: object
+  domain.UpdateShareLinkReq:
+    properties:
+      access:
+        allOf:
+        - $ref: '#/definitions/domain.ShareLinkAccess'
+        enum:
+        - password
+        - anonymous
+      confirm_open:
+        type: boolean
+      confirm_partial:
+        type: boolean
+      expires_at:
+        type: string
+      id:
+        type: string
+      include_partial:
+        description: |-
+          IncludePartial: nil keeps it; turning it on needs ConfirmPartial and
+          full control as on creation
+        type: boolean
+      kb_id:
+        type: string
+      password:
+        description: |-
+          Password: the new password; "" keeps the current one (a link that had
+          none needs one)
+        type: string
+      permanent:
+        type: boolean
+      updated_at:
+        description: |-
+          UpdatedAt: updated_at of the link as the form showed it; when the link
+          was changed since (by someone else), nothing is saved
+          (ErrShareLinkChanged). nil: not checked
+        type: string
+    required:
+    - access
+    - id
+    - kb_id
+    type: object
+  domain.UpdateShareLinkSettingReq:
+    properties:
+      enabled:
+        type: boolean
+      kb_id:
+        type: string
+    required:
+    - enabled
     - kb_id
     type: object
   domain.UploadByUrlReq:
@@ -8938,6 +9589,489 @@ paths:
       summary: Stream Summary Node
       tags:
       - node
+  /api/v1/share_link:
+    post:
+      consumes:
+      - application/json
+      description: 对一个已发布的目录或文档创建链接：「完全禁止」的（或上级目录是）不能分享；「部分开放」的（或上级目录是）、或要同时包含目录下「部分开放」的内容，须
+        include_partial 和 confirm_partial 都为 true，且只有完全控制权限和系统管理员能这样做。expires_at 和
+        permanent 二选一；access 为 password 时 password 为 6 到 32 位；永久且匿名时 confirm_open
+        须为 true。返回里的 token（地址 /s#{token}）和 password 之后可以用 /secret 再取。知识库须已打开对外分享。需要文档管理权限，不接受
+        API Token。
+      parameters:
+      - description: 'one per submission (16 to 64 letters, digits, - or _): sent
+          again with the same key and content, it is carried out only once, unless
+          what it created has been changed or removed since'
+        in: header
+        name: Idempotency-Key
+        type: string
+      - description: 链接
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.CreateShareLinkReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.CreateShareLinkResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 创建对外分享链接
+      tags:
+      - share_link
+  /api/v1/share_link/all:
+    get:
+      description: 和 /list 一样，kb_id 可以不填（全部知识库）。只有系统管理员能用，不接受 API Token。
+      parameters:
+      - description: 知识库 ID，不填为全部
+        in: query
+        name: kb_id
+        type: string
+      - description: 状态
+        in: query
+        name: status
+        type: string
+      - description: password 或 anonymous
+        in: query
+        name: access
+        type: string
+      - description: 创建人
+        in: query
+        name: creator_id
+        type: string
+      - description: lost：创建人已无权限
+        in: query
+        name: creator_access
+        type: string
+      - description: 名称包含
+        in: query
+        name: query
+        type: string
+      - description: created_at、expires_at 或 visit_count
+        in: query
+        name: sort
+        type: string
+      - description: desc 或 asc
+        in: query
+        name: order
+        type: string
+      - description: 第几页，从 1 开始
+        in: query
+        name: page
+        required: true
+        type: integer
+      - description: 每页几条
+        in: query
+        name: per_page
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.ShareLinkListResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 全部知识库的分享链接
+      tags:
+      - share_link
+  /api/v1/share_link/audits:
+    get:
+      description: 谁在什么时候创建、修改、停用、启用、删除了哪条链接，以及开关的打开和关闭，新的在前；链接删除后仍保留。不含密码和完整标识。需要文档管理权限，不接受
+        API Token。
+      parameters:
+      - description: 知识库 ID
+        in: query
+        name: kb_id
+        required: true
+        type: string
+      - description: 只看这条链接
+        in: query
+        name: link_id
+        type: string
+      - description: 第几页，从 1 开始
+        in: query
+        name: page
+        required: true
+        type: integer
+      - description: 每页几条
+        in: query
+        name: per_page
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.ShareLinkAuditsResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 分享链接的操作记录
+      tags:
+      - share_link
+  /api/v1/share_link/delete:
+    post:
+      consumes:
+      - application/json
+      description: 删除后链接打不开，访问记录一起删除，操作记录保留。只有创建人和完全控制权限能删，不接受 API Token。
+      parameters:
+      - description: 链接
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.ShareLinkIDReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 删除分享链接
+      tags:
+      - share_link
+  /api/v1/share_link/disable:
+    post:
+      consumes:
+      - application/json
+      description: 停用一条或多条（最多 200 条），已经打开的会话立即失效；已停用的不变。不能管理的（不是创建人又没有完全控制）跳过并在 skipped
+        里说明。不接受 API Token。
+      parameters:
+      - description: 链接
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.ShareLinkIDsReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.ShareLinkBatchResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 停用分享链接
+      tags:
+      - share_link
+  /api/v1/share_link/enable:
+    post:
+      consumes:
+      - application/json
+      description: 停用前打开的会话不会恢复，需要重新输入密码。只有创建人和完全控制权限能用（带 include_partial 的只有完全控制和系统管理员），不接受
+        API Token。
+      parameters:
+      - description: 链接
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.ShareLinkIDReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 重新启用分享链接
+      tags:
+      - share_link
+  /api/v1/share_link/list:
+    get:
+      description: 这个知识库的全部分享链接（停用、过期的也在），可按状态、访问方式、创建人、目录或文档筛选，按名称搜索，按创建时间、到期时间（永久排最后）、访问次数排序。summary
+        是筛选前的数量：有效（含即将到期）、其中匿名、永久、永久且匿名、3 天内到期、含部分开放内容。partial 为 yes / no 时只看带 / 不带
+        include_partial 的。creator_access 为 lost 时只看创建人已没有这个知识库的文档管理权限（或账号已删除）的（creator_without_access，summary
+        里也有数量），账号删除后 creator_name 仍是原来的名称。can_manage 表示调用者能停用、删除这条（创建人或完全控制），can_change
+        表示能修改、恢复、复制（带 include_partial 的只有完全控制和系统管理员）。不返回标识和密码。需要文档管理权限，不接受 API Token。
+      parameters:
+      - description: 知识库 ID
+        in: query
+        name: kb_id
+        required: true
+        type: string
+      - description: 目录或文档 ID
+        in: query
+        name: node_id
+        type: string
+      - description: active、expiring、expired、disabled、switched_off、unavailable
+        in: query
+        name: status
+        type: string
+      - description: password 或 anonymous
+        in: query
+        name: access
+        type: string
+      - description: 创建人
+        in: query
+        name: creator_id
+        type: string
+      - description: lost：创建人已无权限
+        in: query
+        name: creator_access
+        type: string
+      - description: 名称包含
+        in: query
+        name: query
+        type: string
+      - description: created_at、expires_at 或 visit_count
+        in: query
+        name: sort
+        type: string
+      - description: desc 或 asc
+        in: query
+        name: order
+        type: string
+      - description: 第几页，从 1 开始
+        in: query
+        name: page
+        required: true
+        type: integer
+      - description: 每页几条
+        in: query
+        name: per_page
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.ShareLinkListResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 分享链接列表
+      tags:
+      - share_link
+  /api/v1/share_link/preview:
+    get:
+      description: 对这个目录或文档创建分享链接，现在会让外部人员看到多少篇文档（visible_docs）、目录下有多少篇因为访问范围不是「完全开放」被排除（excluded_docs）；partial_visible_docs
+        / partial_excluded_docs 是勾选「同时包含只给部分成员看的内容」（include_partial）后的数量，「完全禁止」始终排除。partial_required
+        表示目录或文档本身（或上级目录）是「部分开放」，必须带 include_partial 和 confirm_partial；can_include_partial
+        表示调用者能这样做（完全控制或系统管理员）。shareable 为 false 时 reason 说明原因（没有发布、完全禁止、需要完全控制）。需要文档管理权限，不接受
+        API Token。
+      parameters:
+      - description: 知识库 ID
+        in: query
+        name: kb_id
+        required: true
+        type: string
+      - description: 目录或文档 ID
+        in: query
+        name: node_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.ShareLinkPreviewResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 分享前预览
+      tags:
+      - share_link
+  /api/v1/share_link/secret:
+    get:
+      description: 用于复制链接（地址 /s#{token}）和密码。token 或 password 为空表示不能再显示（换过 JWT_SECRET），需要重新设置密码或重新创建链接。只有创建人和完全控制权限能取（带
+        include_partial 的只有完全控制和系统管理员），不接受 API Token。
+      parameters:
+      - description: 知识库 ID
+        in: query
+        name: kb_id
+        required: true
+        type: string
+      - description: 链接 ID
+        in: query
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.ShareLinkSecretResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 取分享链接的标识和密码
+      tags:
+      - share_link
+  /api/v1/share_link/setting:
+    get:
+      description: 这个知识库是否允许对外分享（默认关闭）。available 为 false 表示部署的 JWT_SECRET 没有配置、少于
+        32 个字符或还是模板占位值，不能使用，unavailable 是给后台显示的原因；can_change 表示调用者能改开关（完全控制）；can_see_ip
+        表示能看到访问记录的来源 IP。需要文档管理权限，不接受 API Token。
+      parameters:
+      - description: 知识库 ID
+        in: query
+        name: kb_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.ShareLinkSettingResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 对外分享的开关
+      tags:
+      - share_link
+    put:
+      consumes:
+      - application/json
+      description: 关闭后，这个知识库的全部分享链接从下一次请求起打不开（不删除），重新打开后没过期、没停用的恢复。只读维护期间只能关闭。需要完全控制权限，不接受
+        API Token。
+      parameters:
+      - description: 开关
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.UpdateShareLinkSettingReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 打开或关闭对外分享
+      tags:
+      - share_link
+  /api/v1/share_link/update:
+    post:
+      consumes:
+      - application/json
+      description: 修改有效期（expires_at 和 permanent 二选一）和访问方式。updated_at 填打开修改窗口时链接的 updated_at：链接在那之后被改过（包括停用、启用）时不保存，返回「分享链接刚被修改过，请刷新后再试」。密码最多
+        72 个字节（一个汉字 3 个字节）。access 为 password 时，password 为空表示不改密码（原来是匿名的必须填）。改密码或访问方式后，已经打开的会话立即失效。永久且匿名时
+        confirm_open 须为 true。include_partial 不填表示不改，改成 true 时同创建一样须 confirm_partial
+        和完全控制；改动后已经打开的会话失效。只有创建人和完全控制权限能改（带 include_partial 的只有完全控制和系统管理员），不接受 API
+        Token。
+      parameters:
+      - description: 修改
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.UpdateShareLinkReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      security:
+      - bearerAuth: []
+      summary: 修改分享链接
+      tags:
+      - share_link
+  /api/v1/share_link/visits:
+    get:
+      description: 最近 90 天的访问记录，新的在前：打开的文档（view）和输错密码（wrong_password）。来源 IP 只给完全控制权限和系统管理员（ip_visible），其他人为空。需要文档管理权限，不接受
+        API Token。
+      parameters:
+      - description: 知识库 ID
+        in: query
+        name: kb_id
+        required: true
+        type: string
+      - description: 链接 ID
+        in: query
+        name: id
+        required: true
+        type: string
+      - description: 第几页，从 1 开始
+        in: query
+        name: page
+        required: true
+        type: integer
+      - description: 每页几条
+        in: query
+        name: per_page
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.ShareLinkVisitsResp'
+              type: object
+      security:
+      - bearerAuth: []
+      summary: 分享链接的访问记录
+      tags:
+      - share_link
   /api/v1/stat/browsers:
     get:
       consumes:
@@ -10141,6 +11275,104 @@ paths:
       summary: GetConversationDetail
       tags:
       - share_conversation
+  /share/v1/link/node:
+    get:
+      description: 分享范围内一篇文档的已发布版本（content_type 为 md 时 content 是 Markdown，否则是 HTML），或一个目录和它下面对外可见的内容。范围外、别的知识库、不存在的一律返回
+        code 40464。不返回作者、发布人等成员信息。需要密码的链接要带 verify 设置的会话 cookie。
+      parameters:
+      - description: 知识库 ID（由前台代理写入）
+        in: header
+        name: X-KB-ID
+        required: true
+        type: string
+      - description: 链接标识
+        in: header
+        name: X-Share-Token
+        required: true
+        type: string
+      - description: 文档或目录 ID
+        in: query
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.ShareLinkNodeResp'
+              type: object
+      summary: 对外分享链接里的一篇文档或一个目录
+      tags:
+      - share_link
+  /share/v1/link/open:
+    post:
+      description: 外部人员打开分享链接：需要密码时只返回 need_password，不返回任何内容；否则返回分享的目录或文档和它下面对外可见的目录树。匿名链接同时设置会话
+        cookie（用于图片和附件）。链接不可用时 success 为 false，code 见 docs/share-links.md。不需要知识库前台登录。
+      parameters:
+      - description: 知识库 ID（由前台代理写入）
+        in: header
+        name: X-KB-ID
+        required: true
+        type: string
+      - description: 链接标识
+        in: header
+        name: X-Share-Token
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/domain.PWResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/domain.ShareLinkOpenResp'
+              type: object
+      summary: 打开对外分享链接
+      tags:
+      - share_link
+  /share/v1/link/verify:
+    post:
+      consumes:
+      - application/json
+      description: 密码正确时设置这条链接的会话 cookie（24 小时，链接先到期则随链接到期），之后再调用 open。同一来源地址 15 分钟内输错
+        5 次，或这条链接 1 小时内共输错 30 次后，在时间窗内一律返回 code 42960，响应头 Retry-After 是秒数。不需要知识库前台登录。
+      parameters:
+      - description: 知识库 ID（由前台代理写入）
+        in: header
+        name: X-KB-ID
+        required: true
+        type: string
+      - description: 链接标识
+        in: header
+        name: X-Share-Token
+        required: true
+        type: string
+      - description: 密码
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.ShareLinkVerifyReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.PWResponse'
+      summary: 提交对外分享链接的查看密码
+      tags:
+      - share_link
   /share/v1/mcp/key:
     get:
       description: 当前登录的读者在这个知识库的只读 MCP 密钥，有效的在前，最多 50 把，不返回密钥本身。enabled 为 false 时不能新建和使用，已有的仍可吊销。host_served

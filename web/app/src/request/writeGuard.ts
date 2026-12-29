@@ -37,6 +37,7 @@ export const ONCE_ROUTES = new Set([
   '/api/v1/model',
   '/api/v1/nav/add',
   '/api/v1/node',
+  '/api/v1/share_link',
   '/api/v1/user/create',
   '/share/pro/v1/contribute/submit',
   '/share/pro/v1/document/feedback',

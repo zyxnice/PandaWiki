@@ -16,10 +16,13 @@ const siteOf = ({ hosts, ports, ssl_ports }: DomainAccessSettings): string => {
 };
 
 /**
- * the address for the readers' AI tools, '' when the settings give none that
- * works. base_url goes first; it may have a path, or be only a path.
+ * where readers open the site: its origin ('' when the settings give none)
+ * and its base path ('' or /path). base_url goes first; it may have a path,
+ * or be only a path. Also used for share links (utils/shareLinks.ts).
  */
-export const readerMcpAddress = (access: DomainAccessSettings): string => {
+export const readerSite = (
+  access: DomainAccessSettings,
+): { site: string; path: string } => {
   const base = access.base_url ?? '';
   let site = '';
   let path = base && (base.startsWith('/') ? base : `/${base}`);
@@ -30,7 +33,12 @@ export const readerMcpAddress = (access: DomainAccessSettings): string => {
   } catch {
     // not a full address: the hosts are used
   }
-  site ||= siteOf(access);
+  return { site: site || siteOf(access), path };
+};
+
+/** the address for the readers' AI tools, '' when the settings give none that works */
+export const readerMcpAddress = (access: DomainAccessSettings): string => {
+  const { site, path } = readerSite(access);
   return site && FORWARDED_PATH.test(path) ? `${site}${path}/mcp` : '';
 };
 

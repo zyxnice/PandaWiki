@@ -18,10 +18,12 @@ type CronHandler struct {
 	nodeRepo    *pg.NodeRepository
 	statUseCase *usecase.StatUseCase
 	nodeUseCase *usecase.NodeUsecase
+	shareLinks  *pg.ShareLinkRepo
 }
 
-func NewCronHandler(logger *log.Logger, statRepo *pg.StatRepository, nodeRepo *pg.NodeRepository, statUseCase *usecase.StatUseCase, nodeUseCase *usecase.NodeUsecase) (*CronHandler, error) {
+func NewCronHandler(logger *log.Logger, statRepo *pg.StatRepository, nodeRepo *pg.NodeRepository, statUseCase *usecase.StatUseCase, nodeUseCase *usecase.NodeUsecase, shareLinks *pg.ShareLinkRepo) (*CronHandler, error) {
 	h := &CronHandler{
+		shareLinks:  shareLinks,
 		statRepo:    statRepo,
 		nodeRepo:    nodeRepo,
 		statUseCase: statUseCase,
@@ -83,6 +85,13 @@ func NewCronHandler(logger *log.Logger, statRepo *pg.StatRepository, nodeRepo *p
 		return nil, err
 	}
 	h.logger.Info("add cron job", log.String("cron_id", "cleanup_expired_node_draft_snapshots"))
+
+	// 每天3点20分分批删除90天前的对外分享访问记录
+	if _, err := cron.AddFunc("20 3 * * *", h.CleanupShareLinkVisits); err != nil {
+		h.logger.Error("failed to add cron job for cleaning up share link visits", log.Error(err))
+		return nil, err
+	}
+	h.logger.Info("add cron job", log.String("cron_id", "cleanup_share_link_visits"))
 
 	cron.Start()
 	h.logger.Info("start cron jobs")
@@ -187,4 +196,44 @@ func (h *CronHandler) CleanupExpiredNodeDraftSnapshots() {
 		return
 	}
 	h.logger.Info("cleanup orphan node draft snapshots successful", log.Int64("deleted", n))
+}
+
+// Share link visits are deleted shareLinkVisitBatch rows per statement,
+// shareLinkVisitPause apart, at most shareLinkVisitBatches statements a run.
+const (
+	shareLinkVisitBatch   = 5000
+	shareLinkVisitBatches = 1000
+	shareLinkVisitPause   = 100 * time.Millisecond
+)
+
+// CleanupShareLinkVisits deletes the visits of share links older than
+// domain.ShareLinkVisitRetention.
+func (h *CronHandler) CleanupShareLinkVisits() {
+	n, err := cleanupShareLinkVisits(context.Background(), h.shareLinks, time.Now().Add(-domain.ShareLinkVisitRetention), shareLinkVisitPause)
+	if err != nil {
+		h.logger.Error("cleanup share link visits failed", log.Int64("deleted", n), log.Error(err))
+		return
+	}
+	h.logger.Info("cleanup share link visits successful", log.Int64("deleted", n))
+}
+
+// shareLinkVisitDeleter is pg.ShareLinkRepo as the cleanup needs it.
+type shareLinkVisitDeleter interface {
+	DeleteVisitsBefore(ctx context.Context, before time.Time, batch int) (int64, error)
+}
+
+// cleanupShareLinkVisits deletes in batches with a pause between them, so
+// the visits being recorded meanwhile are not held up; at most
+// shareLinkVisitBatches batches a night.
+func cleanupShareLinkVisits(ctx context.Context, repo shareLinkVisitDeleter, before time.Time, pause time.Duration) (int64, error) {
+	var total int64
+	for i := 0; i < shareLinkVisitBatches; i++ {
+		n, err := repo.DeleteVisitsBefore(ctx, before, shareLinkVisitBatch)
+		total += n
+		if err != nil || n < shareLinkVisitBatch {
+			return total, err
+		}
+		time.Sleep(pause)
+	}
+	return total, nil
 }

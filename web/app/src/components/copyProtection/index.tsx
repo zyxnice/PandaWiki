@@ -8,6 +8,7 @@ import {
   CODE_BLOCK_COPY_BUTTON,
   COPY_PROTECTED_ATTR,
   handleClipboardEvent,
+  copySourceHref,
   handleCodeCopyClick,
 } from '@/utils/copyProtection';
 
@@ -25,11 +26,16 @@ const CopyProtection = () => {
   useEffect(() => {
     if (mode === 'none') return;
     const onClipboard = (e: ClipboardEvent) => {
-      handleClipboardEvent(e, mode, window.location.href, document);
+      handleClipboardEvent(
+        e,
+        mode,
+        copySourceHref(window.location.href),
+        document,
+      );
     };
     const onClick = (e: MouseEvent) => {
       // the payload already carries the page address: copy it as is
-      handleCodeCopyClick(e, mode, window.location.href, text =>
+      handleCodeCopyClick(e, mode, copySourceHref(window.location.href), text =>
         copyText(text),
       );
     };

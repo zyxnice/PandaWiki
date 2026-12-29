@@ -93,6 +93,42 @@ export const getShortcutKeyText = (shortcutKey: string[]) => {
     .join('+');
 };
 
+/**
+ * writes text to the clipboard: true once it is there. The Clipboard API
+ * may refuse (no permission, the page not focused); then the older way is
+ * tried, which reports whether it worked.
+ */
+export const writeClipboard = async (text: string): Promise<boolean> => {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // refused: the older way below
+    }
+  }
+  const textArea = document.createElement('textarea');
+  textArea.style.position = 'fixed';
+  textArea.style.opacity = '0';
+  textArea.style.left = '-9999px';
+  textArea.style.top = '-9999px';
+  textArea.value = text;
+  document.body.appendChild(textArea);
+  try {
+    textArea.focus();
+    textArea.select();
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textArea);
+  }
+};
+
+/**
+ * copies text and says so; "复制成功" (and callback) only once the
+ * clipboard has it, else "复制失败，请手动复制". duration in seconds.
+ */
 export const copyText = (
   text: string,
   callback?: () => void,
@@ -101,52 +137,20 @@ export const copyText = (
 ) => {
   const isNotHttps = !/^https:\/\//.test(window.location.origin);
   const dur = duration ?? 1.5;
-
-  if (msgText) {
-    msgText = ` ` + msgText;
-  } else {
-    msgText = '';
-  }
+  const suffix = msgText ? ` ${msgText}` : '';
 
   if (isNotHttps) {
-    message.error(
-      '非 https 协议下不支持复制，请使用 https 协议' + msgText,
-      dur,
-    );
+    message.error('非 https 协议下不支持复制，请使用 https 协议' + suffix, dur);
     return;
   }
-
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(text);
-      message.success('复制成功' + msgText, dur);
+  writeClipboard(text).then(ok => {
+    if (ok) {
+      message.success('复制成功' + suffix, dur);
       callback?.();
     } else {
-      const textArea = document.createElement('textarea');
-      textArea.style.position = 'fixed';
-      textArea.style.opacity = '0';
-      textArea.style.left = '-9999px';
-      textArea.style.top = '-9999px';
-      textArea.value = text;
-      document.body.appendChild(textArea);
-      textArea.focus();
-      textArea.select();
-      try {
-        const successful = document.execCommand('copy');
-        if (successful) {
-          message.success('复制成功' + msgText, duration ?? 1500);
-          callback?.();
-        } else {
-          message.error('复制失败，请手动复制' + msgText, duration ?? 1500);
-        }
-      } catch (err) {
-        message.error('复制失败，请手动复制' + msgText, duration ?? 1500);
-      }
-      document.body.removeChild(textArea);
+      message.error('复制失败，请手动复制' + suffix, dur);
     }
-  } catch (err) {
-    message.error('复制失败，请手动复制' + msgText, duration ?? 1500);
-  }
+  });
 };
 
 export const validateUrl = (url: string): boolean => {

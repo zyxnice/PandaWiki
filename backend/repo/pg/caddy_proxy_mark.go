@@ -180,9 +180,14 @@ func (r *KnowledgeBaseRepository) hideProxyMark(s string) string {
 	return strings.ReplaceAll(s, r.config.HTTP.ProxyMark, "***")
 }
 
-// caddyLogging keeps the proxy mark out of Caddy's log, which contains the
-// headers of the proxied request when a client goes away in the middle of a
-// response. Everything else is as without this section (JSON on stderr).
+// caddyLogging keeps the proxy mark and the share link token out of Caddy's
+// log, which contains the headers of the proxied request when the upstream
+// cannot be reached (a restart, a release) or a client goes away in the
+// middle of a response. The share link session is a cookie: Caddy logs
+// every Cookie header as REDACTED already (no log_credentials here).
+// Everything else is as without this section (JSON on stderr). The api
+// pushes it with every site on each start (StartCaddySync), so a new filter
+// applies from the first start of a new version on.
 func caddyLogging() map[string]any {
 	return map[string]any{
 		"logs": map[string]any{
@@ -191,7 +196,8 @@ func caddyLogging() map[string]any {
 					"format": "filter",
 					"wrap":   map[string]any{"format": "json"},
 					"fields": map[string]any{
-						"request>headers>" + consts.HeaderProxyMark: map[string]any{"filter": "delete"},
+						"request>headers>" + consts.HeaderProxyMark:  map[string]any{"filter": "delete"},
+						"request>headers>" + domain.HeaderShareToken: map[string]any{"filter": "delete"},
 					},
 				},
 			},

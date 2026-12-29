@@ -152,6 +152,9 @@ kubectl kustomize ../my-overlay | awk '
   !/^ *#/ && /CHANGE_ME|<[^>]+>|example\.com|192\.0\.2\.|198\.51\.100\./ {
     print FILENAME ":" FNR ": " (match($0, /^ *(- )?[A-Za-z0-9_.-]+:( |$)/) ? substr($0, 1, RLENGTH) : "（列表里的一项）")
   }' - ../my-overlay/secret.yaml
+# JWT_SECRET 至少 32 个字符且不是占位值，否则不能开启对外分享（其他功能不受影响）；需要 kustomize 和 kubeconform
+# 写在 stringData（引号、多行、| 或 > 块都可以）或 data（base64，按解码后的值）下都能检查，两处都有时以 stringData 为准
+deploy/ack/check.sh ../my-overlay/secret.yaml
 
 # 3) 部署
 kubectl apply -f deploy/ack/namespace.yaml

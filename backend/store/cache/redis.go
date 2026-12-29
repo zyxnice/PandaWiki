@@ -128,6 +128,10 @@ func (cache *Cache) RunScript(ctx context.Context, script *redis.Script, key str
 	return script.Run(ctx, cache.client, []string{cache.Key(key)}, args...)
 }
 
+func (cache *Cache) HGet(ctx context.Context, key, field string) *redis.StringCmd {
+	return cache.client.HGet(ctx, cache.Key(key), field)
+}
+
 func (cache *Cache) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
 	return cache.client.HGetAll(ctx, cache.Key(key))
 }

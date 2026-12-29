@@ -37,6 +37,7 @@ export function useDocTreeMenu(
     handleRestudy,
     handleProperties,
     handleFrontDoc,
+    handleShare,
   } = handlers;
 
   return useCallback(
@@ -78,6 +79,11 @@ export function useDocTreeMenu(
             key: 'properties',
             onClick: () => handleProperties(item),
           },
+          {
+            label: '对外分享',
+            key: 'share',
+            onClick: () => handleShare(item),
+          },
         );
       }
 
@@ -110,6 +116,11 @@ export function useDocTreeMenu(
             key: 'front_doc',
             onClick: () => handleFrontDoc(item.id),
           },
+          {
+            label: '对外分享',
+            key: 'share',
+            onClick: () => handleShare(item),
+          },
         );
       }
 
@@ -132,6 +143,7 @@ export function useDocTreeMenu(
       handleRestudy,
       handleProperties,
       handleFrontDoc,
+      handleShare,
     ],
   );
 }

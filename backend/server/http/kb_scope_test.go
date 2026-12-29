@@ -138,6 +138,18 @@ var kbRoutes = map[string]kbRoute{
 	"POST /api/v1/mcp_reader/keys/revoke":        {req: func() any { return &domain.MCPReaderKBRevokeReq{} }},
 	"POST /api/v1/mcp_reader/keys/revoke_all":    {req: func() any { return &domain.MCPReaderKBRevokeAllReq{} }},
 	"POST /api/v1/mcp_token/kb/revoke":           {req: func() any { return &domain.MCPTokenKBRevokeReq{} }},
+	"GET /api/v1/share_link/setting":             {req: func() any { return &domain.ShareLinkKBReq{} }},
+	"PUT /api/v1/share_link/setting":             {req: func() any { return &domain.UpdateShareLinkSettingReq{} }},
+	"GET /api/v1/share_link/preview":             {req: func() any { return &domain.ShareLinkPreviewReq{} }},
+	"POST /api/v1/share_link":                    {req: func() any { return &domain.CreateShareLinkReq{} }},
+	"GET /api/v1/share_link/list":                {req: func() any { return &domain.ShareLinkListReq{} }},
+	"GET /api/v1/share_link/secret":              {req: func() any { return &domain.ShareLinkIDReq{} }},
+	"POST /api/v1/share_link/update":             {req: func() any { return &domain.UpdateShareLinkReq{} }},
+	"POST /api/v1/share_link/disable":            {req: func() any { return &domain.ShareLinkIDsReq{} }},
+	"POST /api/v1/share_link/enable":             {req: func() any { return &domain.ShareLinkIDReq{} }},
+	"POST /api/v1/share_link/delete":             {req: func() any { return &domain.ShareLinkIDReq{} }},
+	"GET /api/v1/share_link/visits":              {req: func() any { return &domain.ShareLinkVisitsReq{} }},
+	"GET /api/v1/share_link/audits":              {req: func() any { return &domain.ShareLinkAuditsReq{} }},
 	"POST /api/pro/v1/auth/group/create":         {req: func() any { return &authv1.AuthGroupCreateReq{} }},
 	"PATCH /api/pro/v1/auth/group/update":        {req: func() any { return &authv1.AuthGroupUpdateReq{} }},
 	"PATCH /api/pro/v1/auth/group/move":          {req: func() any { return &authv1.AuthGroupMoveReq{} }},
@@ -210,11 +222,12 @@ func registerV1(e *echo.Echo, auth middleware.AuthMiddleware) {
 	v1.NewAppHandler(e, base, logger, auth, nil, nil, nil, nil)
 	v1.NewStatHandler(base, e, nil, logger, auth)
 	v1.NewNodeHandler(base, e, nil, auth, logger)
-	v1.NewFileHandler(e, base, logger, auth, nil, &config.Config{}, nil, nil)
+	v1.NewFileHandler(e, base, logger, auth, nil, &config.Config{}, nil, nil, nil)
 	v1.NewFileAccessHandler(e, base, logger, auth, nil)
 	v1.NewCrawlerHandler(e, base, auth, logger, &config.Config{}, nil, nil)
 	v1.NewMCPTokenHandler(e, base, logger, auth, nil)
 	v1.NewMCPReaderHandler(e, base, logger, auth, nil, nil)
+	v1.NewShareLinkHandler(e, base, logger, auth, nil)
 	v1.NewAuthGroupHandler(e, base, logger, auth, nil)
 	v1.NewContributeHandler(e, base, logger, auth, nil)
 	v1.NewDocFeedbackHandler(e, base, logger, auth, nil)

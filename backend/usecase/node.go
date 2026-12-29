@@ -554,7 +554,11 @@ func (u *NodeUsecase) MoveNodeNav(ctx context.Context, req *v1.NodeMoveNavReq) e
 	return nil
 }
 
-func (u *NodeUsecase) convertMDToHTML(mdStr string) string {
+func (u *NodeUsecase) convertMDToHTML(mdStr string) string { return markdownToSafeHTML(mdStr) }
+
+// markdownToSafeHTML renders Markdown as sanitized HTML, the way published
+// documents saved as Markdown in a rich-text document are shown.
+func markdownToSafeHTML(mdStr string) string {
 	extensions := parser.CommonExtensions & ^parser.Autolink & ^parser.MathJax
 	p := parser.NewWithExtensions(extensions)
 	doc := p.Parse([]byte(mdStr))

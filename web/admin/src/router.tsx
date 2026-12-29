@@ -82,6 +82,13 @@ const router = [
         ),
       },
       {
+        // not /share…: nginx (server.conf) and Vite send ^/share to the api
+        path: '/external-share',
+        element: createElement(
+          LazyLoadable(lazy(() => import('./pages/shareLinks'))),
+        ),
+      },
+      {
         // personal page, open to every member (entry: PERSONAL_PAGES)
         path: '/mcp-keys',
         element: createElement(

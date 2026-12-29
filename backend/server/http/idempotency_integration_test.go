@@ -272,6 +272,10 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 	v1.NewAuthGroupHandler(env.e, env.base, env.logger, env.auth, usecase.NewAuthGroupUsecase(pgrepo.NewAuthRepo(env.db, env.logger, env.rdb), nodes, env.logger))
 	contributes := pgrepo.NewContributeRepo(env.db, nodeRepo, env.logger)
 	v1.NewContributeHandler(env.e, env.base, env.logger, env.auth, usecase.NewContributeUsecase(contributes, nodeRepo, nodes, nil, env.logger))
+	shareLinks := usecase.NewShareLinkUsecase(pgrepo.NewShareLinkRepo(env.db, env.logger), pgrepo.NewFileAccessRepository(env.db, env.logger), nodeRepo, navRepo,
+		userRepo, kbRepo, pgrepo.NewUserAccessRepository(env.db, env.logger), env.rdb, env.cfg, env.logger)
+	v1.NewShareLinkHandler(env.e, env.base, env.logger, env.auth, shareLinks)
+	env.must(shareLinks.SetEnabled(context.Background(), env.kbA, true, env.users[roleFull]))
 
 	kb, tag := env.kbA, uuid.NewString()[:8]
 	nav, otherNav, thirdNav := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -280,7 +284,7 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 	env.must(env.db.Create(&domain.Nav{ID: thirdNav, KbID: kb, Name: "nav 3", Position: 3}).Error)
 	t.Cleanup(func() {
 		for _, m := range []any{&domain.KBReleaseNodeRelease{}, &domain.KBRelease{}, &domain.NavRelease{}, &domain.NodeRelease{}, &domain.NodeDraftSnapshot{}, &domain.Node{}, &domain.Nav{}, &domain.AuthGroup{},
-			&domain.Contribute{}, &domain.ContributeReview{}} {
+			&domain.Contribute{}, &domain.ContributeReview{}, &domain.ShareLink{}, &domain.ShareLinkSetting{}, &domain.ShareLinkAudit{}} {
 			env.db.Where("kb_id IN ?", []string{env.kbA, env.kbB}).Delete(m)
 		}
 		env.db.Where("account LIKE ?", "it-"+tag+"%").Delete(&domain.User{})
@@ -427,6 +431,11 @@ func TestIntegrationIdempotentCreateAfterChanges(t *testing.T) {
 			body:   fmt.Sprintf(`{"kb_id":%q,"id":%q,"status":"approved","nav_id":%q,"content_version":%q}`, kb, contributed.Id, nav, domain.NodeDraftVersion("C1", "<p>one</p>", "html")),
 			other:  func(string) { edit(roleDoc, approved(), `"content":"<p>two</p>"`) },
 			change: func(string) { remove(approved()) }},
+		"share link, disabled": {target: "/api/v1/share_link",
+			body: fmt.Sprintf(`{"kb_id":%q,"node_id":%q,"expires_at":%q,"access":"password","password":"it-pass-1"}`, kb, doc, time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339)),
+			change: func(id string) {
+				ok(env.do(roleDoc, http.MethodPost, "/api/v1/share_link/disable", fmt.Sprintf(`{"kb_id":%q,"ids":[%q]}`, kb, id)))
+			}},
 		"MCP token, revoked": {target: "/api/v1/mcp_token", body: fmt.Sprintf(`{"kb_id":%q,"name":"it","permission":"doc_manage"}`, kb),
 			change: func(id string) {
 				ok(env.do(roleDoc, http.MethodPost, "/api/v1/mcp_token/revoke", fmt.Sprintf(`{"id":%q}`, id)))

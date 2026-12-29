@@ -1067,7 +1067,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewConversationHandler(e, base, env.logger, env.auth, nil)
 	v1.NewCrawlerHandler(e, base, env.auth, env.logger, env.cfg, nil, nil)
 	v1.NewCreationHandler(e, base, env.logger, nil)
-	v1.NewFileHandler(e, base, env.logger, env.auth, nil, env.cfg, nil, nil)
+	v1.NewFileHandler(e, base, env.logger, env.auth, nil, env.cfg, nil, nil, nil)
 	v1.NewFileAccessHandler(e, base, env.logger, env.auth, nil)
 	v1.NewKnowledgeBaseHandler(base, e, nil, nil, env.auth, env.logger)
 	v1.NewModelHandler(e, base, env.logger, env.auth, nil, nil)
@@ -1078,6 +1078,7 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 	v1.NewWecomLoginHandler(e, base, env.logger, nil, nil)
 	v1.NewMCPTokenHandler(e, base, env.logger, env.auth, nil)
 	v1.NewMCPReaderHandler(e, base, env.logger, env.auth, nil, nil)
+	v1.NewShareLinkHandler(e, base, env.logger, env.auth, nil)
 	v1.NewAuthGroupHandler(e, base, env.logger, env.auth, nil)
 	v1.NewAuthGroupSyncHandler(e, base, env.logger, env.auth, nil)
 	v1.NewDocFeedbackHandler(e, base, env.logger, env.auth, nil)
@@ -1201,6 +1202,21 @@ func TestIntegrationDeptKBRouteMatrix(t *testing.T) {
 		{"GET", "/api/v1/mcp_reader/keys" + q, "", needFull + needSession},
 		{"POST", "/api/v1/mcp_reader/keys/revoke", kbBody, needFull + needSession},
 		{"POST", "/api/v1/mcp_reader/keys/revoke_all", kbBody, needFull + needSession},
+		// share links: who manages which link, IP addresses and the list of
+		// every knowledge base: TestIntegrationShareLinkConsole
+		{"GET", "/api/v1/share_link/setting" + q, "", needDoc + needSession},
+		{"PUT", "/api/v1/share_link/setting", kbBody, needFull + needSession},
+		{"GET", "/api/v1/share_link/preview" + q + "&node_id=x", "", needDoc + needSession},
+		{"POST", "/api/v1/share_link", kbBody, needDoc + needSession},
+		{"GET", "/api/v1/share_link/list" + q, "", needDoc + needSession},
+		{"GET", "/api/v1/share_link/all", "", needAdmin + needSession},
+		{"GET", "/api/v1/share_link/secret" + q + "&id=x", "", needDoc + needSession},
+		{"POST", "/api/v1/share_link/update", kbBody, needDoc + needSession},
+		{"POST", "/api/v1/share_link/disable", kbBody, needDoc + needSession},
+		{"POST", "/api/v1/share_link/enable", kbBody, needDoc + needSession},
+		{"POST", "/api/v1/share_link/delete", kbBody, needDoc + needSession},
+		{"GET", "/api/v1/share_link/visits" + q + "&id=x", "", needDoc + needSession},
+		{"GET", "/api/v1/share_link/audits" + q, "", needDoc + needSession},
 		{"POST", "/api/pro/v1/token/create", kbBody, needFull + needSession},
 		{"GET", "/api/pro/v1/token/list" + q, "", needFull + needSession},
 		{"PATCH", "/api/pro/v1/token/update", kbBody, needFull + needSession},

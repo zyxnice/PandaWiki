@@ -124,7 +124,9 @@ func createApp() (*App, error) {
 	fileUsecase := usecase.NewFileUsecase(logger, minioClient, configConfig, systemSettingRepo, knowledgeBaseRepository)
 	fileAccessRepository := pg2.NewFileAccessRepository(db, logger)
 	fileAccessUsecase := usecase.NewFileAccessUsecase(fileAccessRepository, nodeRepository, knowledgeBaseRepository, shareAccessUsecase, cacheCache, configConfig, logger)
-	fileHandler := v1.NewFileHandler(echo, baseHandler, logger, authMiddleware, minioClient, configConfig, fileUsecase, fileAccessUsecase)
+	shareLinkRepo := pg2.NewShareLinkRepo(db, logger)
+	shareLinkUsecase := usecase.NewShareLinkUsecase(shareLinkRepo, fileAccessRepository, nodeRepository, navRepository, userRepository, knowledgeBaseRepository, userAccessRepository, cacheCache, configConfig, logger)
+	fileHandler := v1.NewFileHandler(echo, baseHandler, logger, authMiddleware, minioClient, configConfig, fileUsecase, fileAccessUsecase, shareLinkUsecase)
 	modelHandler := v1.NewModelHandler(echo, baseHandler, logger, authMiddleware, modelUsecase, llmUsecase)
 	conversationHandler := v1.NewConversationHandler(echo, baseHandler, logger, authMiddleware, conversationUsecase)
 	mqConsumer, err := mq.NewMQConsumer(configConfig, logger)
@@ -177,6 +179,7 @@ func createApp() (*App, error) {
 	apiTokenUsecase := usecase.NewAPITokenUsecase(apiTokenRepo, logger)
 	apiTokenHandler := v1.NewAPITokenHandler(echo, baseHandler, logger, authMiddleware, apiTokenUsecase)
 	fileAccessHandler := v1.NewFileAccessHandler(echo, baseHandler, logger, authMiddleware, fileAccessUsecase)
+	shareLinkHandler := v1.NewShareLinkHandler(echo, baseHandler, logger, authMiddleware, shareLinkUsecase)
 	apiHandlers := &v1.APIHandlers{
 		UserHandler:          userHandler,
 		KnowledgeBaseHandler: knowledgeBaseHandler,
@@ -203,6 +206,7 @@ func createApp() (*App, error) {
 		DocFeedbackHandler:   docFeedbackHandler,
 		APITokenHandler:      apiTokenHandler,
 		FileAccessHandler:    fileAccessHandler,
+		ShareLinkHandler:     shareLinkHandler,
 	}
 	shareNodeHandler := share.NewShareNodeHandler(baseHandler, echo, nodeUsecase, logger)
 	shareNavHandler := share.NewShareNavHandler(baseHandler, echo, navUsecase, logger)
@@ -226,6 +230,7 @@ func createApp() (*App, error) {
 	shareContributeHandler := share.NewShareContributeHandler(echo, baseHandler, logger, contributeUsecase, appUsecase, cacheCache)
 	shareDocFeedbackHandler := share.NewShareDocFeedbackHandler(echo, baseHandler, logger, documentFeedbackUsecase, appUsecase, cacheCache)
 	shareMCPReaderHandler := share.NewShareMCPReaderHandler(echo, baseHandler, logger, mcpReaderUsecase)
+	shareShareLinkHandler := share.NewShareLinkHandler(echo, baseHandler, logger, shareLinkUsecase)
 	shareHandler := &share.ShareHandler{
 		ShareNodeHandler:         shareNodeHandler,
 		ShareNavHandler:          shareNavHandler,
@@ -244,6 +249,7 @@ func createApp() (*App, error) {
 		ShareContributeHandler:   shareContributeHandler,
 		ShareDocFeedbackHandler:  shareDocFeedbackHandler,
 		ShareMCPReaderHandler:    shareMCPReaderHandler,
+		ShareLinkHandler:         shareShareLinkHandler,
 	}
 	mcpRepository := pg2.NewMCPRepository(db, logger)
 	client, err := telemetry.NewClient(logger, knowledgeBaseRepository, modelUsecase, userUsecase, nodeRepository, conversationRepository, mcpRepository, configConfig)

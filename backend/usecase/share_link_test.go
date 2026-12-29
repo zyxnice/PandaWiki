@@ -15,16 +15,7 @@ import (
 )
 
 func shareTreeOf(nodes ...*pg.ShareTreeNode) *shareTree {
-	t := &shareTree{releaseID: "r", nodes: map[string]*pg.ShareTreeNode{}, children: map[string][]*pg.ShareTreeNode{}}
-	for _, n := range nodes {
-		t.nodes[n.ID] = n
-	}
-	for _, n := range nodes {
-		if n.ParentID != "" && n.ParentID != n.ID {
-			t.children[n.ParentID] = append(t.children[n.ParentID], n)
-		}
-	}
-	return t
+	return newShareTree("r", nodes)
 }
 
 func treeNode(id, parent string, folder bool, p domain.NodePermissions) *pg.ShareTreeNode {
@@ -427,5 +418,64 @@ func TestShareTreeScopeMoved(t *testing.T) {
 	}
 	if !tree.settled(tree.nodes["stay"]) || tree.settled(tree.nodes["loop-a"]) || tree.settled(tree.nodes["lost"]) {
 		t.Error("settled")
+	}
+}
+
+// Tidying up: taken out of a folder that was moved away (and published
+// there) afterwards, a node stays shown if its version was published below
+// the shared folder; never what was published outside it, below a folder
+// closed now or gone.
+func TestShareTreeScopeTidied(t *testing.T) {
+	o, c := consts.NodeAccessPermOpen, consts.NodeAccessPermClosed
+	perms := func(v consts.NodeAccessPerm) domain.NodePermissions {
+		return domain.NodePermissions{Visible: o, Visitable: v, Answerable: v}
+	}
+	moved := func(n *pg.ShareTreeNode, now string) *pg.ShareTreeNode {
+		n.LiveParentID = now
+		return n
+	}
+	tree := shareTreeOf(
+		treeNode("root", "", true, perms(o)),
+		treeNode("stay", "root", false, perms(o)),
+		treeNode("away", "", true, perms(o)),                    // moved away and published there
+		moved(treeNode("doc", "away", false, perms(o)), "root"), // taken out before
+		moved(treeNode("dir", "away", true, perms(o)), "root"),
+		treeNode("dir-doc", "dir", false, perms(o)),
+		treeNode("left", "away", false, perms(o)),                   // left in it
+		moved(treeNode("outside", "away", false, perms(o)), "root"), // published below away, outside
+		moved(treeNode("in", "", false, perms(o)), "root"),          // published at the top
+		treeNode("shut", "", true, perms(c)),                        // closed now
+		moved(treeNode("under-shut", "shut", false, perms(o)), "root"),
+		moved(treeNode("lost", "away", false, perms(o)), "root"), // published below a folder gone since
+	)
+	tree.published = map[string][]string{
+		"doc": {"away", "root"}, "dir": {"away", "root"}, "outside": {"away", "elsewhere"},
+		"in": {}, "under-shut": {"shut", "root"}, "lost": {"gone", "root"},
+		"stay": {"x"}, // not moved: what was published does not matter
+	}
+	s := tree.scope("root", true)
+	for id, want := range map[string]bool{
+		"root": true, "stay": true, "doc": true, "dir": true, "dir-doc": true,
+		"away": false, "left": false, "outside": false, "in": false, "under-shut": false, "lost": false,
+	} {
+		if s.in[id] != want {
+			t.Errorf("%s: shown %v", id, s.in[id])
+		}
+	}
+	var kids []string
+	for _, n := range s.kids["root"] {
+		kids = append(kids, n.ID)
+	}
+	slices.Sort(kids)
+	if !slices.Equal(kids, []string{"dir", "doc", "stay"}) || len(s.kids["dir"]) != 1 || s.kids["dir"][0].ID != "dir-doc" {
+		t.Errorf("placed: %v %v", kids, s.kids["dir"])
+	}
+	if s.docs != 3 {
+		t.Errorf("docs: %d", s.docs)
+	}
+	// the folder taken out, closed now: nothing of it
+	tree.nodes["dir"].Permissions = perms(c)
+	if s := tree.scope("root", true); s.in["dir"] || s.in["dir-doc"] || !s.in["doc"] {
+		t.Errorf("dir closed: %v", s.in)
 	}
 }

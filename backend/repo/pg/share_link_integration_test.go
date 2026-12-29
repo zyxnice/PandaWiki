@@ -258,6 +258,48 @@ func TestIntegrationShareLinkRepo(t *testing.T) {
 		t.Fatalf("no ids: %d %v", len(live), err)
 	}
 
+	// where a version was published: the release that first had it, and
+	// the parents in that release, also after the node was moved and other
+	// nodes published
+	folder := newNode("目录", domain.NodeTypeFolder, "")
+	doc := newNode("移出的文档", domain.NodeTypeDocument, folder)
+	publish := func(ids ...string) string {
+		rel := &domain.KBRelease{ID: uuid.NewString(), KBID: kbA, Tag: "v", Message: "m", PublisherId: "u1"}
+		_ = mustRet[[]string](t)(kbs.PublishRelease(ctx, rel, nil, ids))
+		return rel.ID
+	}
+	published := publish(folder, doc)
+	must(t, e.db.Model(&domain.Node{}).Where("id = ?", doc).Update("parent_id", "").Error)
+	latest := publish(above)
+	release, tree, err := r.GetShareTree(ctx, kbA)
+	must(t, err)
+	var moved *ShareTreeNode
+	for _, n := range tree {
+		if n.ID == doc {
+			moved = n
+		}
+	}
+	if release != latest || moved == nil || moved.ParentID != folder || moved.LiveParentID != "" || moved.VersionID == "" {
+		t.Fatalf("tree: %q %+v", release, moved)
+	}
+	if got, err := r.GetFirstReleases(ctx, kbA, []*ShareTreeNode{moved}); err != nil || len(got) != 1 || got[moved.VersionID] != published {
+		t.Fatalf("first releases: %v %v (want %s)", got, err, published)
+	}
+	if got, err := r.GetFirstReleases(ctx, kbB, []*ShareTreeNode{moved}); err != nil || len(got) != 0 {
+		t.Fatalf("first releases of another knowledge base: %v %v", got, err)
+	}
+	if got, err := r.GetFirstReleases(ctx, kbA, nil); err != nil || len(got) != 0 {
+		t.Fatalf("no versions: %v %v", got, err)
+	}
+	parents, err := r.GetReleaseParents(ctx, kbA, published)
+	must(t, err)
+	if len(parents) != 2 || parents[doc] != folder || parents[folder] != "" {
+		t.Fatalf("parents in the first release: %v", parents)
+	}
+	if parents, err := r.GetReleaseParents(ctx, kbB, published); err != nil || len(parents) != 0 {
+		t.Fatalf("parents of another knowledge base: %v %v", parents, err)
+	}
+
 	// the knowledge base deleted: nothing of its links is left
 	must(t, kbs.DeleteKnowledgeBase(ctx, kbB))
 	for _, m := range []any{&domain.ShareLinkVisit{}, &domain.ShareLink{}, &domain.ShareLinkSetting{}, &domain.ShareLinkAudit{}} {

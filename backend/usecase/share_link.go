@@ -712,7 +712,7 @@ func (u *ShareLinkUsecase) Verify(ctx context.Context, req ShareLinkRequest, pas
 	if wait > 0 {
 		return nil, &domain.ErrCodeShareLinkTooMany, wait, nil
 	}
-	ok, err := u.checkPassword(ctx, row.PasswordHash, password)
+	ok, err := u.checkPassword(ctx, try.CompareBy(), row.PasswordHash, password)
 	if err != nil {
 		try.GiveBack(ctx) // not compared
 		return nil, nil, 0, err
@@ -741,12 +741,15 @@ func passwordVersion(hash string) string {
 }
 
 // checkPassword compares in one of the bounded slots (bcrypt is slow on
-// purpose).
-func (u *ShareLinkUsecase) checkPassword(ctx context.Context, hash, password string) (bool, error) {
+// purpose), if one is free by "by" (ShareLinkTry.CompareBy: the try counts
+// as being compared only for a while); otherwise it does not compare.
+func (u *ShareLinkUsecase) checkPassword(ctx context.Context, by time.Time, hash, password string) (bool, error) {
+	wait, cancel := context.WithDeadline(ctx, by)
+	defer cancel()
 	select {
 	case u.verifySlots <- struct{}{}:
-	case <-ctx.Done():
-		return false, ctx.Err()
+	case <-wait.Done():
+		return false, fmt.Errorf("wait to check share link password: %w", wait.Err())
 	}
 	defer func() { <-u.verifySlots }()
 	err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))

@@ -2,11 +2,15 @@ package usecase
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -477,5 +481,28 @@ func TestShareTreeScopeTidied(t *testing.T) {
 	tree.nodes["dir"].Permissions = perms(c)
 	if s := tree.scope("root", true); s.in["dir"] || s.in["dir-doc"] || !s.in["doc"] {
 		t.Errorf("dir closed: %v", s.in)
+	}
+}
+
+// A password is compared only if a slot is free in time (the try counts as
+// being compared for a while only): otherwise not at all.
+func TestShareLinkCheckPasswordInTime(t *testing.T) {
+	u := &ShareLinkUsecase{verifySlots: make(chan struct{}, 1)}
+	hash, err := bcrypt.GenerateFromPassword([]byte("right-one"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	u.verifySlots <- struct{}{} // busy
+	start := time.Now()
+	if ok, err := u.checkPassword(ctx, time.Now().Add(50*time.Millisecond), string(hash), "right-one"); ok || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
+		t.Fatalf("no slot in time: %v %v after %v", ok, err, time.Since(start))
+	}
+	<-u.verifySlots
+	if ok, err := u.checkPassword(ctx, time.Now().Add(time.Second), string(hash), "right-one"); !ok || err != nil {
+		t.Fatalf("a slot free: %v %v", ok, err)
+	}
+	if ok, err := u.checkPassword(ctx, time.Now().Add(time.Second), string(hash), "wrong-one"); ok || err != nil {
+		t.Fatalf("wrong: %v %v", ok, err)
 	}
 }

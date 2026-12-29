@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/chaitin/panda-wiki/log"
 	"github.com/chaitin/panda-wiki/store/cache"
@@ -140,11 +141,17 @@ func TestShareLinkLimiterGiveBack(t *testing.T) {
 	if err != nil || next == nil {
 		t.Fatalf("next window: %v", err)
 	}
+	// every window counted in expires
+	for _, w := range l.windows("link-c", "v1", ip) {
+		if ttl, err := l.cache.TTL(ctx, w.key).Result(); err != nil || ttl <= 0 {
+			t.Errorf("window ttl %v %v", ttl, err)
+		}
+	}
 	for _, try := range held {
 		try.GiveBack(ctx)
 	}
 	w := l.windows("link-c", "v1", ip)[0]
-	if n, err := l.cache.HGet(ctx, w.key, "n").Int64(); err != nil || n != 1 {
+	if n, err := l.count(ctx, w); err != nil || n != 1 {
 		t.Errorf("next window after old tries given back: %d %v", n, err)
 	}
 	// giving back twice, or to a window gone, creates nothing and goes
@@ -153,10 +160,6 @@ func TestShareLinkLimiterGiveBack(t *testing.T) {
 	next.GiveBack(ctx)
 	if n, err := l.cache.Exists(ctx, w.key).Result(); err != nil || n != 0 {
 		t.Errorf("emptied window: exists %d %v", n, err)
-	}
-	// every window counted in expires
-	if ttl, err := l.cache.TTL(ctx, l.windows("link-c", "v1", ip)[1].key).Result(); err != nil || ttl <= 0 {
-		t.Errorf("link window ttl %v %v", ttl, err)
 	}
 }
 
@@ -238,5 +241,70 @@ func TestShareLinkLimiterBusyWaits(t *testing.T) {
 	defer cancel()
 	if _, _, err := l.Take(cctx, "link-d", "v1", other); err == nil {
 		t.Fatal("still waiting after the visitor went away")
+	}
+}
+
+// A try taken and never ended (the service stopped while comparing): it
+// stops counting soon, not at the end of the window; a wrong password told
+// after that still counts; and what an earlier version left counted as
+// being compared when it stopped is not counted.
+func TestShareLinkLimiterAbandoned(t *testing.T) {
+	l, now := newTestShareLinkLimiter(t)
+	ctx := context.Background()
+	ip := "203.0.113.5"
+	take := func(what string) *ShareLinkTry {
+		t.Helper()
+		try, wait, err := l.Take(ctx, "link-e", "v1", ip)
+		if err != nil || try == nil || wait != 0 {
+			t.Fatalf("%s: %v %v %v", what, try, wait, err)
+		}
+		return try
+	}
+	refused := func(what string) {
+		t.Helper()
+		if try, wait, err := l.Take(ctx, "link-e", "v1", ip); err != nil || try != nil || wait <= 0 {
+			t.Fatalf("%s: %v %v %v", what, try, wait, err)
+		}
+	}
+	for i := 0; i < testShareLinkLimits.ClientFailures; i++ {
+		take(fmt.Sprintf("take %d", i)) // never ended
+	}
+	*now = now.Add(10 * time.Second)
+	refused("10 seconds later, still being compared")
+	*now = now.Add(time.Minute)
+	if wait, err := l.Blocked(ctx, "link-e", "v1", ip); err != nil || wait != 0 {
+		t.Fatalf("blocked by tries ended long ago: %v %v", wait, err)
+	}
+	if got := takeAll(t, l, "link-e", 50, func(int) string { return ip }); len(got) != testShareLinkLimits.ClientFailures {
+		t.Fatalf("a minute later: %d taken, want %d", len(got), testShareLinkLimits.ClientFailures)
+	} else {
+		for _, try := range got {
+			try.GiveBack(ctx)
+		}
+	}
+
+	// a wrong password told after its try stopped counting counts
+	late := take("late")
+	*now = now.Add(time.Minute)
+	late.Wrong(ctx)
+	for i := 1; i < testShareLinkLimits.ClientFailures; i++ {
+		take(fmt.Sprintf("after the late one %d", i)).Wrong(ctx)
+	}
+	refused("the late wrong one and 4 more")
+
+	// what an earlier version left: 5 counted, 2 of them being compared
+	other := "203.0.113.6"
+	key := l.windows("link-e", "v1", other)[0].key
+	old := redis.NewScript(`redis.call('HSET', KEYS[1], 'n', ARGV[1], 'p', ARGV[2]) return 1`)
+	if err := l.cache.RunScript(ctx, old, key, 5, 2).Err(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if try, wait, err := l.Take(ctx, "link-e", "v1", other); err != nil || try == nil || wait != 0 {
+			t.Fatalf("left by an earlier version, take %d: %v %v %v", i, try, wait, err)
+		}
+	}
+	if try, wait, err := l.Take(ctx, "link-e", "v1", other); err != nil || try != nil || wait <= 0 {
+		t.Fatalf("left by an earlier version, the third: %v %v %v", try, wait, err)
 	}
 }

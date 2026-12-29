@@ -2067,6 +2067,52 @@ func TestIntegrationShareLinkReview(t *testing.T) {
 		}
 	})
 
+	// a folder moved out whole and published outside is shown again, with
+	// what is in it, only once published back below the shared folder:
+	// its own version was published outside
+	t.Run("a folder moved out whole, published outside and moved back", func(t *testing.T) {
+		publish := func(labels ...string) {
+			t.Helper()
+			ids := make([]string, len(labels))
+			for i, l := range labels {
+				ids[i] = env.node[l]
+			}
+			_, err := env.kbs.PublishRelease(env.ctx, &domain.KBRelease{ID: uuid.NewString(), KBID: k1.ID, Tag: "v", Message: "m", PublisherId: env.users[consoleDoc]}, nil, ids)
+			env.must(err)
+		}
+		move := func(label, parent string) {
+			t.Helper()
+			env.must(env.db.Model(&domain.Node{}).Where("id = ?", env.node[label]).Update("parent_id", env.node[parent]).Error)
+		}
+		env.add("WG", "", true, open)
+		env.add("WU", "WG", true, open)
+		env.add("WD", "WU", false, open)
+		env.add("WX", "", true, open) // outside
+		publish("WG", "WU", "WD", "WX")
+		l := env.create(consoleFull, link(k1, env.node["WG"], anonymous))
+		v := newVisitor("198.51.100.97")
+		shown := func(what string) map[string]bool {
+			t.Helper()
+			r, o := env.open(v, k1, l.Token)
+			if !r.Success {
+				t.Fatalf("%s: %s", what, r.Message)
+			}
+			return treeIDs(o.Tree)
+		}
+		move("WU", "WX")
+		publish("WU")
+		move("WU", "WG")
+		if got := shown("moved back"); got[env.node["WU"]] || got[env.node["WD"]] {
+			t.Errorf("moved back, not published: %v", got)
+		}
+		env.wantCode("WD moved back", env.read(v, k1, l.Token, env.node["WD"]), domain.ErrCodeShareLinkOutOfScope.Code, "WD")
+		publish("WU") // the folder only
+		if got := shown("published back"); !got[env.node["WU"]] || !got[env.node["WD"]] {
+			t.Errorf("WU published back: %v", got)
+		}
+		env.wantDoc("WD", env.read(v, k1, l.Token, env.node["WD"]), "WD")
+	})
+
 	t.Run("a folder above that was never published", func(t *testing.T) {
 		env.add("NP", "", true, closed) // never published
 		env.add("NPD", "NP", false, open)
@@ -2252,4 +2298,91 @@ func TestIntegrationShareLinkReview(t *testing.T) {
 			t.Errorf("%d visits of a deleted knowledge base", n)
 		}
 	})
+}
+
+// TestIntegrationShareLinkScopeUnknown: a knowledge base whose links cannot
+// be worked out just now (looking up where moved documents were published
+// fails) does not fail the overview: its links are shown as unknown, not
+// with a count too low, and still be disabled; the others as ever.
+func TestIntegrationShareLinkScopeUnknown(t *testing.T) {
+	env := newShareLinkEnv(t)
+	k1, k2 := env.k1, env.k2
+	env.switchOn(consoleFull, k1, true)
+	env.switchOn(consoleK2, k2, true)
+	open := perms(pOpen, pOpen, pOpen)
+	publish := func(labels ...string) {
+		t.Helper()
+		ids := make([]string, len(labels))
+		for i, l := range labels {
+			ids[i] = env.node[l]
+		}
+		_, err := env.kbs.PublishRelease(env.ctx, &domain.KBRelease{ID: uuid.NewString(), KBID: k1.ID, Tag: "v", Message: "m", PublisherId: env.users[consoleDoc]}, nil, ids)
+		env.must(err)
+	}
+	move := func(label, parent string) {
+		t.Helper()
+		env.must(env.db.Model(&domain.Node{}).Where("id = ?", env.node[label]).Update("parent_id", env.node[parent]).Error)
+	}
+	env.add("SUG", "", true, open)
+	env.add("SUU", "SUG", true, open)
+	env.add("SUD", "SUU", false, open)
+	publish("SUG", "SUU", "SUD")
+	l := env.create(consoleFull, link(k1, env.node["SUG"], anonymous))
+	l2 := env.create(consoleFull, link(k1, env.node["SUG"], nil))
+	other := env.create(consoleK2, link(k2, env.node["K2D"], anonymous))
+	// SUD taken out of SUU, SUU moved away and published there: where the
+	// version of SUD was published decides, to be looked up
+	move("SUD", "SUG")
+	move("SUU", "")
+	publish("SUU")
+
+	failing := true
+	name := "it-fail-first-releases-" + env.tag
+	env.must(env.db.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
+		if !failing || !strings.Contains(tx.Statement.SQL.String(), "kb_releases.created_at") {
+			return
+		}
+		for _, v := range tx.Statement.Vars {
+			if v == k1.ID {
+				_ = tx.AddError(errors.New("the database went away"))
+			}
+		}
+	}))
+	t.Cleanup(func() { _ = env.db.Callback().Query().Remove(name) })
+	all := func(what string) domain.ShareLinkListResp {
+		t.Helper()
+		var r domain.ShareLinkListResp
+		env.ok(what, env.call(consoleAdmin, http.MethodGet, "/api/v1/share_link/all?page=1&per_page=100", nil), &r)
+		return r
+	}
+
+	r := all("failing")
+	it, it2, ot := itemOf(r, l.ID), itemOf(r, l2.ID), itemOf(r, other.ID)
+	if it == nil || it.Status != domain.ShareLinkStatusUnknown || it.VisibleDocs != 0 || it.NodeName == "" || !it.CanManage {
+		t.Fatalf("failing: %+v", it)
+	}
+	if it2 == nil || it2.Status != domain.ShareLinkStatusUnknown || ot == nil || ot.Status != domain.ShareLinkStatusActive || ot.VisibleDocs != 1 {
+		t.Fatalf("failing: the other of K1 %+v, of K2 %+v", it2, ot)
+	}
+	if r.Summary.Unknown != 2 || r.Summary.Active != 1 {
+		t.Fatalf("failing: summary %+v", r.Summary)
+	}
+	var only domain.ShareLinkListResp
+	env.ok("only unknown", env.call(consoleFull, http.MethodGet, "/api/v1/share_link/list?kb_id="+k1.ID+"&page=1&per_page=100&status=unknown", nil), &only)
+	if only.Total != 2 {
+		t.Fatalf("only unknown: %d", only.Total)
+	}
+	// disabling still works, and disabled comes first
+	env.ok("disable", env.call(consoleFull, http.MethodPost, "/api/v1/share_link/disable", map[string]any{"kb_id": k1.ID, "ids": []string{l2.ID}}), nil)
+	r = all("disabled")
+	if it2 = itemOf(r, l2.ID); it2.Status != domain.ShareLinkStatusDisabled || r.Summary.Unknown != 1 {
+		t.Fatalf("disabled: %s, summary %+v", it2.Status, r.Summary)
+	}
+
+	// found again: as ever
+	failing = false
+	r = all("found")
+	if it = itemOf(r, l.ID); it.Status != domain.ShareLinkStatusActive || it.VisibleDocs != 1 || r.Summary.Unknown != 0 || r.Summary.Active != 2 {
+		t.Fatalf("found: %s %d, summary %+v", it.Status, it.VisibleDocs, r.Summary)
+	}
 }

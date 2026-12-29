@@ -537,14 +537,15 @@ type fakeHistory struct {
 	firstCalls, maxNodes int
 	maxReleases, maxIDs  int
 	hold                 chan struct{}
-	fail                 int
+	// fail: the first lookups fail; failAt: the one of that number does
+	fail, failAt int
 }
 
 func (f *fakeHistory) GetFirstReleases(ctx context.Context, kbID string, nodes []*pg.ShareTreeNode) (map[string]string, error) {
 	f.mu.Lock()
 	f.firstCalls++
 	f.maxNodes = max(f.maxNodes, len(nodes))
-	hold, fail := f.hold, f.fail > 0
+	hold, fail := f.hold, f.fail > 0 || f.firstCalls == f.failAt
 	if fail {
 		f.fail--
 	}
@@ -649,9 +650,9 @@ func TestShareLinkLookUpPublishedAll(t *testing.T) {
 	}
 }
 
-// Requests for one knowledge base at once share one lookup: the one that
-// started it giving up does not stop it, and if it fails, the others look
-// up on their own.
+// Requests for one knowledge base and roots at once share one lookup: the
+// one that started it giving up does not stop it, and if it fails, those
+// waiting for it fail too, without a lookup each.
 func TestShareLinkLoadPublishedTogether(t *testing.T) {
 	for _, failing := range []bool{false, true} {
 		_, f := movedTree(20, 3)
@@ -685,7 +686,11 @@ func TestShareLinkLoadPublishedTogether(t *testing.T) {
 				err := u.loadPublished(context.Background(), "kb", tree, []string{"root"})
 				mu.Lock()
 				defer mu.Unlock()
-				if err != nil {
+				if failing {
+					if err == nil {
+						bad = append(bad, "no error")
+					}
+				} else if err != nil {
 					bad = append(bad, err.Error())
 				} else if s := tree.scope("root", false); s.docs != 20 {
 					bad = append(bad, fmt.Sprintf("%d docs", s.docs))
@@ -706,8 +711,68 @@ func TestShareLinkLoadPublishedTogether(t *testing.T) {
 		if len(bad) != 0 {
 			t.Errorf("failing %v: the others: %v", failing, bad)
 		}
-		if want := map[bool]int{false: 1, true: 2}[failing]; started() != want {
-			t.Errorf("failing %v: %d lookups, want %d", failing, started(), want)
+		if started() != 1 {
+			t.Errorf("failing %v: %d lookups", failing, started())
 		}
+	}
+}
+
+// Links to other roots do not wait for a lookup of what they did not ask
+// about: they look up on their own, at once.
+func TestShareLinkLoadPublishedOtherRoots(t *testing.T) {
+	_, f := movedTree(20, 3)
+	hold := make(chan struct{})
+	f.hold = hold
+	u := newHistoryUsecase(f)
+	errs := make(chan error, 1)
+	go func() {
+		tree, _ := movedTree(20, 3)
+		errs <- u.loadPublished(context.Background(), "kb", tree, []string{"root"})
+	}()
+	for {
+		f.mu.Lock()
+		calls := f.firstCalls
+		f.mu.Unlock()
+		if calls == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// the same nodes, with another link besides: a lookup of its own
+	tree, _ := movedTree(20, 3)
+	f.mu.Lock()
+	f.hold = nil
+	f.mu.Unlock()
+	if err := u.loadPublished(context.Background(), "kb", tree, []string{"root", "u"}); err != nil || tree.scope("root", false).docs != 20 {
+		t.Fatalf("other roots: %v", err)
+	}
+	if f.firstCalls != 2 {
+		t.Fatalf("%d lookups", f.firstCalls)
+	}
+	close(hold)
+	if err := <-errs; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A lookup failing (or timing out) half way keeps the batches it found:
+// the next one takes up from there; until all are found nothing is shown
+// as if it were all.
+func TestShareLinkLoadPublishedTakenUp(t *testing.T) {
+	tree, f := movedTree(450, 12) // 451 with deep: batches of 200, 200, 51
+	f.failAt = 2
+	u := newHistoryUsecase(f)
+	if err := u.loadPublished(context.Background(), "kb", tree, []string{"root"}); err == nil {
+		t.Fatal("no error when not all found")
+	}
+	if len(u.publishedAbove) != shareLinkMovedBatch {
+		t.Fatalf("kept %d", len(u.publishedAbove))
+	}
+	again, _ := movedTree(450, 12)
+	if err := u.loadPublished(context.Background(), "kb", again, []string{"root"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.firstCalls != 4 || again.scope("root", false).docs != 450 {
+		t.Fatalf("%d lookups, %d docs", f.firstCalls, again.scope("root", false).docs)
 	}
 }

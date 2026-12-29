@@ -350,6 +350,8 @@ const ShareLinks = () => {
       title: '可见文档',
       dataIndex: 'visible_docs',
       width: 90,
+      render: (n: number, it: ShareLinkItem) =>
+        it.status === 'unknown' ? '—' : n,
     },
     {
       title: '访问方式',
@@ -582,6 +584,17 @@ const ShareLinks = () => {
                   value={summary.creator_without_access}
                   color='warning.main'
                 />
+              )}
+              {summary.unknown > 0 && (
+                <Box
+                  sx={{
+                    alignSelf: 'center',
+                    fontSize: 12,
+                    color: 'warning.main',
+                  }}
+                >
+                  有 {summary.unknown} 条暂时查不到，上面的数字不含这些
+                </Box>
               )}
             </Stack>
           )}

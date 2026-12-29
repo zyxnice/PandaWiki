@@ -65,6 +65,11 @@ export const SHARE_LINK_STATUS: Record<
     color: 'error',
     hint: '文档或目录已删除、未发布，或访问范围改成了「部分开放」「完全禁止」',
   },
+  unknown: {
+    label: '暂时查不到',
+    color: 'warning',
+    hint: '刚才没能算出这条链接对外显示哪些内容，请稍后刷新；停用等操作照常可用',
+  },
 };
 
 export const SHARE_LINK_ACCESS: Record<ShareLinkAccess, string> = {

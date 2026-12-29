@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -323,10 +325,14 @@ func TestShareLinkLimiterAbandoned(t *testing.T) {
 }
 
 // failScripts makes the next n scripts fail, as when Redis cannot be
-// reached; tried counts them.
+// reached; failed counts them. Only those on a key containing key, when
+// set; with done, each is carried out first and its answer lost, as when
+// Redis answers too late.
 type failScripts struct {
 	mu        sync.Mutex
 	n, failed int
+	key       string
+	done      bool
 }
 
 func (h *failScripts) set(n int) {
@@ -347,7 +353,20 @@ func (h *failScripts) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
 		if name := cmd.Name(); name == "evalsha" || name == "eval" {
 			h.mu.Lock()
-			fail := h.n > 0
+			done := h.done
+			h.mu.Unlock()
+			if done {
+				// carried out first (a script not loaded yet is not: it is
+				// sent again in full, which comes here too)
+				if err := next(ctx, cmd); err != nil {
+					return err
+				}
+			}
+			h.mu.Lock()
+			fail := h.n > 0 && (h.key == "" || slices.ContainsFunc(cmd.Args(), func(a any) bool {
+				k, ok := a.(string)
+				return ok && strings.Contains(k, h.key)
+			}))
 			if fail {
 				h.n--
 				h.failed++
@@ -357,6 +376,9 @@ func (h *failScripts) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 				err := errors.New("redis is away")
 				cmd.SetErr(err)
 				return err
+			}
+			if done {
+				return nil
 			}
 		}
 		return next(ctx, cmd)
@@ -413,7 +435,7 @@ func TestShareLinkLimiterWrongRetried(t *testing.T) {
 	time.Sleep(400 * time.Millisecond)
 	tried := h.count()
 	time.Sleep(200 * time.Millisecond)
-	if h.count() != tried || tried > 2+int(l.lease/l.wrongRetry)+1 {
+	if h.count() != tried || tried > 2*(int(l.lease/l.wrongRetry)+1) {
 		t.Fatalf("still trying after the lease: %d then %d", tried, h.count())
 	}
 	h.set(0)
@@ -437,4 +459,73 @@ func TestShareLinkLimiterLeaseLimits(t *testing.T) {
 		t.Fatalf("compare by %v after taking", got)
 	}
 	try.GiveBack(context.Background())
+}
+
+// A wrong password whose telling was carried out but answered too late is
+// counted once, not again with each telling after.
+func TestShareLinkLimiterWrongAnsweredLate(t *testing.T) {
+	l, _ := newTestShareLinkLimiter(t)
+	l.wrongRetry = 10 * time.Millisecond
+	h := &failScripts{done: true}
+	l.cache.AddHook(h)
+	ctx := context.Background()
+	ip := "203.0.113.10"
+	try, _, err := l.Take(ctx, "link-h", "v1", ip)
+	if err != nil || try == nil {
+		t.Fatal(err)
+	}
+	h.set(4) // both windows, and the first two tellings again
+	try.Wrong(ctx)
+	time.Sleep(300 * time.Millisecond)
+	for _, w := range l.windows("link-h", "v1", ip) {
+		if n, err := l.cache.HGet(ctx, w.key, "n").Int64(); err != nil || n != 1 {
+			t.Errorf("%s: %d %v", w.key, n, err)
+		}
+		if fields, err := l.cache.HGetAll(ctx, w.key).Result(); err != nil || len(fields) != 1 {
+			t.Errorf("%s: %v %v", w.key, fields, err)
+		}
+	}
+	if h.count() < 3 {
+		t.Fatalf("not told again: %d", h.count())
+	}
+}
+
+// A window Redis keeps failing to be told of does not keep the other from
+// being told.
+func TestShareLinkLimiterWrongRetriedEach(t *testing.T) {
+	l, _ := newTestShareLinkLimiter(t)
+	l.wrongRetry = 10 * time.Millisecond
+	h := &failScripts{}
+	l.cache.AddHook(h)
+	ctx := context.Background()
+	ip := "203.0.113.11"
+	try, _, err := l.Take(ctx, "link-i", "v1", ip)
+	if err != nil || try == nil {
+		t.Fatal(err)
+	}
+	windows := l.windows("link-i", "v1", ip)
+	// the window of the client first, then that of the link: both fail at
+	// first, the client one always
+	h.mu.Lock()
+	h.n, h.key = 1000, "share_link_try_"
+	h.mu.Unlock()
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		h.mu.Lock()
+		h.key = "share_link_try_client:"
+		h.mu.Unlock()
+	}()
+	try.Wrong(ctx)
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		n, err := l.cache.HGet(ctx, windows[1].key, "n").Int64()
+		if err == nil && n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the window of the link not told: %d %v", n, err)
+		}
+	}
+	if n, err := l.cache.HGet(ctx, windows[0].key, "n").Int64(); !errors.Is(err, redis.Nil) {
+		t.Fatalf("the window of the client: %d %v", n, err)
+	}
 }

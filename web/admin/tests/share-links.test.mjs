@@ -519,6 +519,55 @@ test('the overview: counters, states, filters, copying', { skip }, async () => {
   );
 });
 
+test(
+  'links whose content cannot be worked out just now',
+  { skip },
+  async () => {
+    s.summary = { ...s.summary, active: 1, unknown: 2 };
+    s.links = [
+      link('安装指南', { visible_docs: 4, node_type: 1 }),
+      link('移动过的目录', {
+        status: 'unknown',
+        visible_docs: 0,
+        node_type: 1,
+      }),
+      link('另一篇', { status: 'unknown', visible_docs: 0 }),
+      link('停用的', { status: 'disabled', disabled_at: at(-1) }),
+    ];
+    await visit();
+    await seen('移动过的目录');
+    const shown = await text();
+    assert.match(shown, /有效链接\s*1/);
+    assert.match(shown, /有 2 条暂时查不到，上面的数字不含这些/);
+    assert.doesNotMatch(shown, /unknown/);
+    const all = await rows();
+    assert.deepEqual(
+      all.map(r => [r[2], r[5]]),
+      [
+        ['4', '有效'],
+        ['—', '暂时查不到'],
+        ['—', '暂时查不到'],
+        ['1', '已停用'],
+      ],
+    );
+    await shot('w06-scope-unknown');
+    // the filter offers it
+    await choose('状态', '暂时查不到');
+    const [, q] = s.asked.filter(([w]) => w === 'GET share_link/list').at(-1);
+    assert.equal(q.status, 'unknown');
+    // the change dialog does not give a count
+    await inRow(1, '修改');
+    await seen('修改「移动过的目录」');
+    await seen('当前对外可见的文档数暂时查不到');
+    assert.doesNotMatch(await text(), /当前对外可见 0 篇/);
+    await page.click('取消');
+    await closed();
+    // they can still be disabled
+    await page.clickOn(`document.querySelector('thead input[type=checkbox]')`);
+    await seen('已选 3 条');
+  },
+);
+
 test('changing, disabling several, the records', { skip }, async () => {
   // ends at 09:30 in 3 days, not at the end of a day
   const ends = new Date(Date.now() + 3 * day);

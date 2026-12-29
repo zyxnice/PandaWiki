@@ -86,7 +86,8 @@ type ShareLinkUsecase struct {
 	// in the release the version was published in (nearest first, as far
 	// as that release has them). A published version is never changed: it
 	// is never stale (a version deleted with its document is not asked
-	// for). lookups: by knowledge base, the lookup running.
+	// for). lookups: by knowledge base and the roots of the links asked
+	// about (publishedLookupKey), the lookup running.
 	history        shareLinkHistory
 	publishedMu    sync.Mutex
 	publishedAbove map[string][]string
@@ -99,8 +100,9 @@ type shareLinkHistory interface {
 	GetReleaseParents(ctx context.Context, kbID string, releaseIDs, nodeIDs []string) ([]pg.ReleaseParent, error)
 }
 
-// publishedLookup is one lookup of where versions were published; done is
-// closed when found or err is set.
+// publishedLookup is one lookup of where versions were published: found
+// grows batch by batch; done is closed when it ended, with err if it did
+// not find all of them.
 type publishedLookup struct {
 	done  chan struct{}
 	found map[string][]string
@@ -236,20 +238,26 @@ func (u *ShareLinkUsecase) loadTree(ctx context.Context, kbID string, roots ...s
 
 // loadPublished fills t.published for the nodes that need it (see
 // needPublished; usually none), all of them before it returns, so what is
-// shown and counted is never what a part of them gives. Remembered by
-// version. Requests for the same knowledge base at once share one lookup,
-// which does not stop with the request that started it; one that gives up
-// waiting stops alone, and if the lookup fails, the others look up once
-// more on their own.
+// shown and counted is never what a part of them gives: when they cannot
+// all be found, it fails. Remembered by version, a batch at a time, so a
+// lookup that fails or times out half way is taken up from there by the
+// next one. Requests for the same knowledge base and roots at once share
+// one lookup, which does not stop with the request that started it; one
+// that gives up waiting stops alone; when it fails, those waiting for it
+// fail too (no lookup each in turn).
 func (u *ShareLinkUsecase) loadPublished(ctx context.Context, kbID string, t *shareTree, roots []string) error {
 	need := t.needPublished(roots)
 	if len(need) == 0 {
 		return nil
 	}
-	for waited := 0; ; waited++ {
+	key := publishedLookupKey(kbID, roots)
+	for waited := false; ; waited = true {
 		u.publishedMu.Lock()
 		var todo []*pg.ShareTreeNode
 		for _, n := range need {
+			if _, ok := t.published[n.ID]; ok {
+				continue
+			}
 			if above, ok := u.publishedAbove[n.VersionID]; ok {
 				t.published[n.ID] = above
 			} else {
@@ -260,36 +268,49 @@ func (u *ShareLinkUsecase) loadPublished(ctx context.Context, kbID string, t *sh
 			u.publishedMu.Unlock()
 			return nil
 		}
-		running := u.lookups[kbID]
-		if running != nil && waited < 2 {
+		running := u.lookups[key]
+		if running != nil && !waited {
 			u.publishedMu.Unlock()
 			select {
-			case <-running.done: // look again: found by it, or on our own
+			case <-running.done:
+				if running.err != nil {
+					return running.err
+				}
+				// what it found (the remembered ones may have been
+				// forgotten meanwhile); the rest, if any (the tree
+				// changed meanwhile), on our own
+				for _, n := range todo {
+					if above, ok := running.found[n.VersionID]; ok {
+						t.published[n.ID] = above
+					}
+				}
 				continue
 			case <-ctx.Done():
 				return ctx.Err()
 			}
 		}
-		l := &publishedLookup{done: make(chan struct{})}
+		l := &publishedLookup{done: make(chan struct{}), found: map[string][]string{}}
 		if running == nil {
-			u.lookups[kbID] = l
+			u.lookups[key] = l
 		}
 		u.publishedMu.Unlock()
 		go func() {
 			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shareLinkLookupTimeout)
 			defer cancel()
-			found, err := u.lookUpPublished(lctx, kbID, todo)
-			u.publishedMu.Lock()
-			if err == nil {
+			err := u.lookUpPublished(lctx, kbID, todo, func(found map[string][]string) {
+				u.publishedMu.Lock()
+				defer u.publishedMu.Unlock()
 				if len(u.publishedAbove)+len(found) > shareLinkPublishedCache {
 					u.publishedAbove = map[string][]string{}
 				}
 				maps.Copy(u.publishedAbove, found)
+				maps.Copy(l.found, found)
+			})
+			u.publishedMu.Lock()
+			if u.lookups[key] == l {
+				delete(u.lookups, key)
 			}
-			if u.lookups[kbID] == l {
-				delete(u.lookups, kbID)
-			}
-			l.found, l.err = found, err
+			l.err = err
 			u.publishedMu.Unlock()
 			close(l.done)
 		}()
@@ -306,6 +327,16 @@ func (u *ShareLinkUsecase) loadPublished(ctx context.Context, kbID string, t *sh
 			return ctx.Err()
 		}
 	}
+}
+
+// publishedLookupKey: requests sharing a lookup ask about the same nodes
+// (those of the same roots), so the lookup covers what each waits for.
+// What it finds is where versions were published, the same for every
+// link: what each link shows is decided afterwards by its own scope.
+func publishedLookupKey(kbID string, roots []string) string {
+	sorted := slices.Clone(roots)
+	slices.Sort(sorted)
+	return kbID + "\x00" + strings.Join(slices.Compact(sorted), "\x00")
 }
 
 // needPublished: the released nodes for which where their version was
@@ -349,9 +380,9 @@ func (t *shareTree) needPublished(roots []string) []*pg.ShareTreeNode {
 // has them; none when in no release). Its parent there is that of its
 // version; the ones above are looked up in that release, one level of all
 // of a batch at a time, until the top, a folder the release does not have,
-// a loop, or shareLinkMovedLevels folders.
-func (u *ShareLinkUsecase) lookUpPublished(ctx context.Context, kbID string, nodes []*pg.ShareTreeNode) (map[string][]string, error) {
-	found := make(map[string][]string, len(nodes))
+// a loop, or shareLinkMovedLevels folders. Each batch found is handed to
+// keep before the next is looked up.
+func (u *ShareLinkUsecase) lookUpPublished(ctx context.Context, kbID string, nodes []*pg.ShareTreeNode, keep func(found map[string][]string)) error {
 	type climb struct {
 		n       *pg.ShareTreeNode
 		release string
@@ -363,8 +394,9 @@ func (u *ShareLinkUsecase) lookUpPublished(ctx context.Context, kbID string, nod
 		batch := nodes[start:min(start+shareLinkMovedBatch, len(nodes))]
 		first, err := u.history.GetFirstReleases(ctx, kbID, batch)
 		if err != nil {
-			return nil, err
+			return err
 		}
+		found := make(map[string][]string, len(batch))
 		var climbs []*climb
 		for _, n := range batch {
 			found[n.VersionID] = []string{}
@@ -395,7 +427,7 @@ func (u *ShareLinkUsecase) lookUpPublished(ctx context.Context, kbID string, nod
 			}
 			rows, err := u.history.GetReleaseParents(ctx, kbID, releases, ids)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			parents := make(map[[2]string]string, len(rows))
 			for _, row := range rows {
@@ -411,8 +443,9 @@ func (u *ShareLinkUsecase) lookUpPublished(ctx context.Context, kbID string, nod
 				}
 			}
 		}
+		keep(found)
 	}
-	return found, nil
+	return nil
 }
 
 // shareScope is what a link to one node shows.
@@ -1412,8 +1445,8 @@ func (u *ShareLinkUsecase) Unchanged(ctx context.Context, kbID, id, userID strin
 type kbFacts struct {
 	name    string
 	enabled bool
-	open    bool // the site is not closed
-	tree    *shareTree
+	open    bool       // the site is not closed
+	tree    *shareTree // nil: could not be worked out just now
 	navs    map[string]string
 }
 
@@ -1447,8 +1480,10 @@ func (u *ShareLinkUsecase) facts(ctx context.Context, links []*domain.ShareLink)
 		if f.enabled, err = u.repo.Enabled(ctx, id); err != nil {
 			return nil, err
 		}
+		// a knowledge base whose tree cannot be worked out just now does
+		// not fail the others: its links are shown as unknown (f.tree nil)
 		if f.tree, err = u.loadTree(ctx, id, roots[id]...); err != nil {
-			return nil, err
+			u.logger.Error("share link scope unknown", log.String("kb_id", id), log.Error(err))
 		}
 		navs, err := u.navRepo.GetReleaseList(ctx, id)
 		if err != nil {
@@ -1491,17 +1526,22 @@ func (u *ShareLinkUsecase) items(ctx context.Context, links []*domain.ShareLink,
 	out := make([]*domain.ShareLinkItem, 0, len(links))
 	for _, l := range links {
 		f := facts[l.KBID]
-		s := f.tree.scope(l.NodeID, l.IncludePartial)
+		var s shareScope
+		if f.tree != nil {
+			s = f.tree.scope(l.NodeID, l.IncludePartial)
+		}
 		it := &domain.ShareLinkItem{ShareLink: *l, KBName: f.name, Access: domain.ShareLinkAccessAnonymous, Permanent: l.ExpiresAt == nil,
 			VisibleDocs: s.docs, CreatorName: accounts[l.CreatorID], CanManage: r.manages(l), CanChange: r.changes(l),
 			CreatorWithoutAccess: !access[[2]string{l.KBID, l.CreatorID}]}
 		if it.CreatorName == "" {
 			it.CreatorName = l.CreatorAccount // the account was deleted
 		}
-		if n := f.tree.nodes[l.NodeID]; n != nil {
-			it.NodeName = n.Name
-			it.Location = f.tree.location(l.NodeID, f.navs)
-		}
+		if f.tree != nil {
+			if n := f.tree.nodes[l.NodeID]; n != nil {
+				it.NodeName = n.Name
+				it.Location = f.tree.location(l.NodeID, f.navs)
+			}
+		} // else the name it was created with
 		if l.HasPassword() {
 			it.Access = domain.ShareLinkAccessPassword
 			_, it.PasswordCopyable = u.keys.Open(l.PasswordCipher)
@@ -1516,6 +1556,8 @@ func (u *ShareLinkUsecase) items(ctx context.Context, links []*domain.ShareLink,
 			it.Status = domain.ShareLinkStatusExpired
 		case !f.enabled || !f.open || !u.keys.Ready():
 			it.Status = domain.ShareLinkStatusSwitchedOff
+		case f.tree == nil:
+			it.Status = domain.ShareLinkStatusUnknown
 		case s.root == nil:
 			it.Status = domain.ShareLinkStatusUnavailable
 			it.VisibleDocs = 0
@@ -1551,6 +1593,9 @@ func (u *ShareLinkUsecase) List(ctx context.Context, req *domain.ShareLinkListRe
 	q := strings.ToLower(strings.TrimSpace(req.Query))
 	var shown []*domain.ShareLinkItem
 	for _, it := range all {
+		if it.Status == domain.ShareLinkStatusUnknown {
+			resp.Summary.Unknown++
+		}
 		if it.Status == domain.ShareLinkStatusActive || it.Status == domain.ShareLinkStatusExpiring {
 			resp.Summary.Active++
 			if it.Access == domain.ShareLinkAccessAnonymous {

@@ -198,11 +198,13 @@ end
 return n + live + 1`)
 	// KEYS[1] window; ARGV: '1' the try is given back, '0' it stays
 	// counted (a wrong password, also when it no longer counted as being
-	// compared); its field; expiry (ms) -> 1 if it was still being
-	// compared. Giving back creates nothing; a window emptied is removed.
+	// compared), '2' the same told again: counted only if still being
+	// compared (the earlier telling may have been carried out, its answer
+	// lost); its field; expiry (ms) -> 1 if it was still being compared.
+	// Giving back creates nothing; a window emptied is removed.
 	endTry = redis.NewScript(`
 local had = redis.call('HDEL', KEYS[1], ARGV[2])
-if ARGV[1] == '0' then
+if ARGV[1] == '0' or (ARGV[1] == '2' and had == 1) then
   redis.call('HINCRBY', KEYS[1], 'n', 1)
   if redis.call('PTTL', KEYS[1]) < 0 then
     redis.call('PEXPIRE', KEYS[1], ARGV[3])
@@ -304,9 +306,12 @@ func (t *ShareLinkTry) GiveBack(ctx context.Context) { t.end(ctx, "1") }
 
 // Wrong ends the try of a wrong password: it stays counted, and tries
 // waiting for the window (see Take) are refused from now on. If Redis
-// cannot be told, it is told again in the background (the request does not
-// wait) every wrongRetry until the try stops counting as being compared;
-// failing until then, this wrong password is not counted (logged).
+// cannot be told (or does not answer in time), it is told again in the
+// background (the request does not wait) every wrongRetry until the try
+// stops counting as being compared; failing until then, this wrong password
+// is not counted (logged). Told again, it is counted only while the try is
+// still being compared: a telling carried out whose answer came too late
+// has already counted it and ended the try.
 func (t *ShareLinkTry) Wrong(ctx context.Context) { t.end(ctx, "0") }
 
 func (t *ShareLinkTry) end(ctx context.Context, giveBack string) {
@@ -334,18 +339,23 @@ func (l *ShareLinkLimiter) endOne(ctx context.Context, key, giveBack, field stri
 	return err
 }
 
-// retryWrong counts a wrong password in the windows keys, until "until".
+// retryWrong counts a wrong password in the windows keys, until "until":
+// each round tells every window not told yet, so one that keeps failing
+// does not keep the others from being told.
 func (l *ShareLinkLimiter) retryWrong(ctx context.Context, linkID string, keys []string, ttls []time.Duration, field string, until time.Time) {
-	for i, key := range keys {
-		for {
-			if time.Now().Add(l.wrongRetry).After(until) {
-				l.logger.Error("wrong password not counted: Redis could not be told in time", log.String("link_id", linkID))
-				break
-			}
-			time.Sleep(l.wrongRetry)
-			if err := l.endOne(ctx, key, "0", field, ttls[i]); err == nil {
-				break
+	for len(keys) > 0 {
+		if time.Now().Add(l.wrongRetry).After(until) {
+			l.logger.Error("wrong password not counted: Redis could not be told in time", log.String("link_id", linkID), log.Int("windows", len(keys)))
+			return
+		}
+		time.Sleep(l.wrongRetry)
+		var left []string
+		var leftTTLs []time.Duration
+		for i, key := range keys {
+			if err := l.endOne(ctx, key, "2", field, ttls[i]); err != nil {
+				left, leftTTLs = append(left, key), append(leftTTLs, ttls[i])
 			}
 		}
+		keys, ttls = left, leftTTLs
 	}
 }

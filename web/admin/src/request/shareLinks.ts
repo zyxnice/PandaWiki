@@ -13,7 +13,10 @@ export type ShareLinkStatus =
   | 'expired'
   | 'disabled'
   | 'switched_off'
-  | 'unavailable';
+  | 'unavailable'
+  /** what it shows could not be worked out just now; visible_docs means
+   * nothing then */
+  | 'unknown';
 
 export type ShareLinkSetting = {
   enabled: boolean;
@@ -105,6 +108,8 @@ export type ShareLinkSummary = {
   partial: number;
   /** active, and the creator no longer has access */
   creator_without_access: number;
+  /** links of status unknown, counted in none of the above */
+  unknown: number;
 };
 
 export type ShareLinkList = {

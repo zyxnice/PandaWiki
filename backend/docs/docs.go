@@ -13652,7 +13652,8 @@ const docTemplate = `{
                 "expired",
                 "disabled",
                 "switched_off",
-                "unavailable"
+                "unavailable",
+                "unknown"
             ],
             "x-enum-varnames": [
                 "ShareLinkStatusActive",
@@ -13660,7 +13661,8 @@ const docTemplate = `{
                 "ShareLinkStatusExpired",
                 "ShareLinkStatusDisabled",
                 "ShareLinkStatusSwitchedOff",
-                "ShareLinkStatusUnavailable"
+                "ShareLinkStatusUnavailable",
+                "ShareLinkStatusUnknown"
             ]
         },
         "domain.ShareLinkSummary": {
@@ -13691,6 +13693,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "permanent": {
+                    "type": "integer"
+                },
+                "unknown": {
+                    "description": "Unknown: links of status unknown, counted in none of the above\n(which may then be too low)",
                     "type": "integer"
                 }
             }

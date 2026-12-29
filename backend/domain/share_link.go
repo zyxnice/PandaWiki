@@ -252,6 +252,12 @@ const (
 	// ShareLinkStatusUnavailable: the folder or document was deleted, is not
 	// published or not shareable any more
 	ShareLinkStatusUnavailable ShareLinkStatus = "unavailable"
+	// ShareLinkStatusUnknown: what the link shows could not be worked out
+	// just now (looking up the documents moved about failed or took too
+	// long); VisibleDocs is then 0 and means nothing. Whether the link
+	// opens does not depend on it. Disabled, expired and switched off come
+	// first.
+	ShareLinkStatusUnknown ShareLinkStatus = "unknown"
 )
 
 // ShareLinkAccess: how a link is opened.
@@ -403,7 +409,7 @@ type ShareLinkListReq struct {
 	// NodeID: only links of this folder or document
 	NodeID string `json:"node_id" query:"node_id"`
 	// Status: one of ShareLinkStatus; "" = all
-	Status ShareLinkStatus `json:"status" query:"status" validate:"omitempty,oneof=active expiring expired disabled switched_off unavailable"`
+	Status ShareLinkStatus `json:"status" query:"status" validate:"omitempty,oneof=active expiring expired disabled switched_off unavailable unknown"`
 	// Access: password or anonymous; "" = both
 	Access    ShareLinkAccess `json:"access" query:"access" validate:"omitempty,oneof=password anonymous"`
 	CreatorID string          `json:"creator_id" query:"creator_id"`
@@ -466,6 +472,9 @@ type ShareLinkSummary struct {
 	// CreatorWithoutAccess: active, and the creator no longer manages
 	// documents of the knowledge base
 	CreatorWithoutAccess int `json:"creator_without_access"`
+	// Unknown: links of status unknown, counted in none of the above
+	// (which may then be too low)
+	Unknown int `json:"unknown"`
 }
 
 // ShareLinkCreator is someone who created links of the list.

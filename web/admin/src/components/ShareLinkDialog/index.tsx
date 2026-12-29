@@ -490,7 +490,10 @@ const ShareLinkDialog = ({
         {editing && (
           <Hint>
             位置：{link.location || '-'}
-            {isFolder && `；当前对外可见 ${link.visible_docs} 篇文档`}
+            {isFolder &&
+              (link.status === 'unknown'
+                ? '；当前对外可见的文档数暂时查不到'
+                : `；当前对外可见 ${link.visible_docs} 篇文档`)}
           </Hint>
         )}
 

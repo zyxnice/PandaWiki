@@ -3637,6 +3637,7 @@ definitions:
     - disabled
     - switched_off
     - unavailable
+    - unknown
     type: string
     x-enum-varnames:
     - ShareLinkStatusActive
@@ -3645,6 +3646,7 @@ definitions:
     - ShareLinkStatusDisabled
     - ShareLinkStatusSwitchedOff
     - ShareLinkStatusUnavailable
+    - ShareLinkStatusUnknown
   domain.ShareLinkSummary:
     properties:
       active:
@@ -3670,6 +3672,11 @@ definitions:
         description: 'Partial: active and with include_partial'
         type: integer
       permanent:
+        type: integer
+      unknown:
+        description: |-
+          Unknown: links of status unknown, counted in none of the above
+          (which may then be too low)
         type: integer
     type: object
   domain.ShareLinkTreeNode:

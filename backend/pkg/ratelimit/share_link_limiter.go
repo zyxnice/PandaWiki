@@ -2,10 +2,10 @@ package ratelimit
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/chaitin/panda-wiki/log"
@@ -25,7 +25,9 @@ type ShareLinkLimits struct {
 
 // ShareLinkLimiter counts wrong passwords in Redis, in fixed windows: each
 // try is counted before its password is compared (Take) and given back if
-// the password was right. Unlike
+// the password was right. A try being compared counts for lease at most:
+// one never ended (the service stopped meanwhile) stops counting then, not
+// at the end of the window. Unlike
 // the other limiters it fails closed: when Redis cannot be asked, no
 // password is checked (an outage must not open the link to guessing).
 type ShareLinkLimiter struct {
@@ -42,17 +44,27 @@ type ShareLinkLimiter struct {
 	busyWait   time.Duration
 	retryEvery time.Duration
 	waiters    chan struct{}
+	// lease: how long a try being compared counts unless ended; its
+	// comparison must start within compareWithin (ShareLinkTry.CompareBy),
+	// so that it is over long before the lease is, and no other try takes
+	// its place while it is still compared. A wrong password that could not
+	// be counted is tried again every wrongRetry until the lease ends.
+	lease, compareWithin, wrongRetry time.Duration
 }
 
 const (
-	shareLinkBusyWait   = 2 * time.Second
-	shareLinkRetryEvery = 50 * time.Millisecond
-	shareLinkWaiters    = 64
+	shareLinkBusyWait      = 2 * time.Second
+	shareLinkRetryEvery    = 50 * time.Millisecond
+	shareLinkWaiters       = 64
+	shareLinkLease         = 30 * time.Second
+	shareLinkCompareWithin = 10 * time.Second
+	shareLinkWrongRetry    = time.Second
 )
 
 func NewShareLinkLimiter(c *cache.Cache, limits ShareLinkLimits, logger *log.Logger) *ShareLinkLimiter {
 	return &ShareLinkLimiter{cache: c, limits: limits, logger: logger.WithModule("ratelimit.share_link"), now: time.Now, timeout: MCPRedisTimeout,
-		busyWait: shareLinkBusyWait, retryEvery: shareLinkRetryEvery, waiters: make(chan struct{}, shareLinkWaiters)}
+		busyWait: shareLinkBusyWait, retryEvery: shareLinkRetryEvery, waiters: make(chan struct{}, shareLinkWaiters),
+		lease: shareLinkLease, compareWithin: shareLinkCompareWithin, wrongRetry: shareLinkWrongRetry}
 }
 
 type shareLinkWindow struct {
@@ -77,9 +89,11 @@ func (l *ShareLinkLimiter) windows(linkID, version, ip string) []shareLinkWindow
 			end:   time.Unix(0, (n+1)*int64(size)),
 		}
 	}
-	// a hash per window: n tries counted (wrong ones and those being
-	// compared), p of them being compared. Not the names of the earlier
-	// plain counters, which a Redis may still hold for up to an hour
+	// a hash per window: n the wrong passwords, and a field t:{try} per try
+	// being compared, with the time (ms) it stops counting. Not the names
+	// of the earlier plain counters, which a Redis may still hold for up to
+	// an hour; the version before counted the tries being compared in n
+	// and p instead (see takeTry)
 	return []shareLinkWindow{
 		w("share_link_try_client:"+linkID+":"+version+":"+ClientKey(ip), l.limits.ClientFailures, l.limits.ClientWindow),
 		w("share_link_try_link:"+linkID+":"+version, l.limits.LinkFailures, l.limits.LinkWindow),
@@ -94,13 +108,7 @@ func (l *ShareLinkLimiter) windows(linkID, version, ip string) []shareLinkWindow
 func (l *ShareLinkLimiter) Blocked(ctx context.Context, linkID, version, ip string) (time.Duration, error) {
 	var wait time.Duration
 	for _, w := range l.windows(linkID, version, ip) {
-		n, err := withTimeout(ctx, l.timeout, func(ctx context.Context) (int64, error) {
-			v, err := l.cache.HGet(ctx, w.key, "n").Int64()
-			if errors.Is(err, redis.Nil) {
-				return 0, nil
-			}
-			return v, err
-		})
+		n, err := l.count(ctx, w)
 		if err != nil {
 			return 0, fmt.Errorf("read wrong passwords: %w", err)
 		}
@@ -111,6 +119,14 @@ func (l *ShareLinkLimiter) Blocked(ctx context.Context, linkID, version, ip stri
 	return wait, nil
 }
 
+// count: the tries counted in w now (wrong ones, and those still being
+// compared).
+func (l *ShareLinkLimiter) count(ctx context.Context, w shareLinkWindow) (int64, error) {
+	return withTimeout(ctx, l.timeout, func(ctx context.Context) (int64, error) {
+		return l.cache.RunScript(ctx, countTries, w.key, l.now().UnixMilli()).Int64()
+	})
+}
+
 func (l *ShareLinkLimiter) waitFor(w shareLinkWindow) time.Duration {
 	return roundUpSecond(w.end.Sub(l.now()))
 }
@@ -118,44 +134,81 @@ func (l *ShareLinkLimiter) waitFor(w shareLinkWindow) time.Duration {
 // Counting a try before its password is compared. Each script touches one
 // key (cluster-mode Redis), so the two windows are taken one after the
 // other; a try refused by the second gives back what the first took.
+//
+// Every call names its key as KEYS[1] itself, not through a variable: some
+// Redis proxies check the scripts for that.
+//
+// A window is a hash: n the wrong passwords, t:{try} the time (ms) a try
+// being compared stops counting. The version before kept the tries being
+// compared in n and p; whatever p it left is of tries that will never end
+// (it stopped), so they are taken out of n the first time.
+const shareLinkTriesLua = `
+local function tries(now)
+  local n, p, live = 0, 0, 0
+  local f = redis.call('HGETALL', KEYS[1])
+  local gone = {}
+  for i = 1, #f, 2 do
+    local v = tonumber(f[i + 1]) or 0
+    if f[i] == 'n' then
+      n = v
+    elseif f[i] == 'p' then
+      p = v
+      gone[#gone + 1] = 'p'
+    elseif v > now then
+      live = live + 1
+    else
+      gone[#gone + 1] = f[i]
+    end
+  end
+  return math.max(n - p, 0), live, p, gone
+end
+`
+
 var (
-	// KEYS[1] window; ARGV: limit, expiry (ms) -> count after the try; when
-	// the window is full (nothing counted): 0, or -1 while some of its tries
-	// are still being compared
-	takeTry = redis.NewScript(`
-local n = tonumber(redis.call('HGET', KEYS[1], 'n') or '0')
-if n >= tonumber(ARGV[1]) then
-  if tonumber(redis.call('HGET', KEYS[1], 'p') or '0') > 0 then
+	// KEYS[1] window; ARGV: now (ms) -> tries counted
+	countTries = redis.NewScript(shareLinkTriesLua + `
+local n, live = tries(tonumber(ARGV[1]))
+return n + live`)
+	// KEYS[1] window; ARGV: limit, expiry (ms), now (ms), when the try
+	// stops counting (ms), its field -> count after the try; when the
+	// window is full (nothing counted): 0, or -1 while some of its tries
+	// are still being compared. Tries no longer counting are removed.
+	takeTry = redis.NewScript(shareLinkTriesLua + `
+local n, live, p, gone = tries(tonumber(ARGV[3]))
+for _, f in ipairs(gone) do
+  redis.call('HDEL', KEYS[1], f)
+end
+if p > 0 then
+  if n > 0 then
+    redis.call('HSET', KEYS[1], 'n', n)
+  else
+    redis.call('HDEL', KEYS[1], 'n')
+  end
+end
+if n + live >= tonumber(ARGV[1]) then
+  if live > 0 then
     return -1
   end
   return 0
 end
-n = redis.call('HINCRBY', KEYS[1], 'n', 1)
-redis.call('HINCRBY', KEYS[1], 'p', 1)
-if n == 1 or redis.call('PTTL', KEYS[1]) < 0 then
+redis.call('HSET', KEYS[1], ARGV[5], ARGV[4])
+if redis.call('PTTL', KEYS[1]) < 0 then
   redis.call('PEXPIRE', KEYS[1], ARGV[2])
 end
-return n`)
-	// KEYS[1] window; ARGV[1] '1': the try is given back, '0': it stays
-	// counted (a wrong password) -> 1 if the window was there. Either way
-	// it is no longer being compared. A missing window is not created, no
-	// count goes below 0, and a window back to nothing is removed.
+return n + live + 1`)
+	// KEYS[1] window; ARGV: '1' the try is given back, '0' it stays
+	// counted (a wrong password, also when it no longer counted as being
+	// compared); its field; expiry (ms) -> 1 if it was still being
+	// compared. Giving back creates nothing; a window emptied is removed.
 	endTry = redis.NewScript(`
-if redis.call('EXISTS', KEYS[1]) == 0 then
-  return 0
+local had = redis.call('HDEL', KEYS[1], ARGV[2])
+if ARGV[1] == '0' then
+  redis.call('HINCRBY', KEYS[1], 'n', 1)
+  if redis.call('PTTL', KEYS[1]) < 0 then
+    redis.call('PEXPIRE', KEYS[1], ARGV[3])
+  end
 end
-local p = tonumber(redis.call('HGET', KEYS[1], 'p') or '0')
-if p > 0 then
-  p = redis.call('HINCRBY', KEYS[1], 'p', -1)
-end
-local n = tonumber(redis.call('HGET', KEYS[1], 'n') or '0')
-if ARGV[1] == '1' and n > 0 then
-  n = redis.call('HINCRBY', KEYS[1], 'n', -1)
-end
-if n <= 0 and p <= 0 then
-  redis.call('DEL', KEYS[1])
-end
-return 1`)
+return had`)
 )
 
 // ShareLinkTry is one password try counted by Take before the password is
@@ -164,7 +217,17 @@ type ShareLinkTry struct {
 	l      *ShareLinkLimiter
 	linkID string
 	keys   []string
+	ttls   []time.Duration
+	// field: the try in its windows; compareBy: see CompareBy; leaseEnd:
+	// when it stops counting as being compared (the clock of this process)
+	field               string
+	compareBy, leaseEnd time.Time
 }
+
+// CompareBy is when the comparison of the password must have started: the
+// try counts as being compared for a while only (see lease). Not compared
+// by then, it is to be given back.
+func (t *ShareLinkTry) CompareBy() time.Time { return t.compareBy }
 
 // Take counts a try of ip on linkID (password version, see windows) before
 // its password is compared: in
@@ -208,10 +271,14 @@ func (l *ShareLinkLimiter) Take(ctx context.Context, linkID, version, ip string)
 // takeOnce: Take without waiting; busy when refused by a window that is
 // full only while some of its tries are being compared.
 func (l *ShareLinkLimiter) takeOnce(ctx context.Context, linkID, version, ip string) (try *ShareLinkTry, wait time.Duration, busy bool, err error) {
-	try = &ShareLinkTry{l: l, linkID: linkID}
+	now, field := l.now(), "t:"+uuid.NewString()
+	until := now.Add(l.lease).UnixMilli()
+	try = &ShareLinkTry{l: l, linkID: linkID, field: field, compareBy: now.Add(l.compareWithin), leaseEnd: time.Now().Add(l.lease)}
 	for _, w := range l.windows(linkID, version, ip) {
+		// the script may still run after a timeout returned: not try,
+		// which is nil by then
 		n, err := withTimeout(ctx, l.timeout, func(ctx context.Context) (int64, error) {
-			return l.cache.RunScript(ctx, takeTry, w.key, w.limit, w.ttl.Milliseconds()).Int64()
+			return l.cache.RunScript(ctx, takeTry, w.key, w.limit, w.ttl.Milliseconds(), now.UnixMilli(), until, field).Int64()
 		})
 		if err != nil {
 			try.GiveBack(ctx)
@@ -222,6 +289,7 @@ func (l *ShareLinkLimiter) takeOnce(ctx context.Context, linkID, version, ip str
 			return nil, l.waitFor(w), n < 0, nil
 		}
 		try.keys = append(try.keys, w.key)
+		try.ttls = append(try.ttls, w.ttl)
 	}
 	return try, 0, false, nil
 }
@@ -235,17 +303,49 @@ func (l *ShareLinkLimiter) takeOnce(ctx context.Context, linkID, version, ip str
 func (t *ShareLinkTry) GiveBack(ctx context.Context) { t.end(ctx, "1") }
 
 // Wrong ends the try of a wrong password: it stays counted, and tries
-// waiting for the window (see Take) are refused from now on.
+// waiting for the window (see Take) are refused from now on. If Redis
+// cannot be told, it is told again in the background (the request does not
+// wait) every wrongRetry until the try stops counting as being compared;
+// failing until then, this wrong password is not counted (logged).
 func (t *ShareLinkTry) Wrong(ctx context.Context) { t.end(ctx, "0") }
 
 func (t *ShareLinkTry) end(ctx context.Context, giveBack string) {
 	ctx = context.WithoutCancel(ctx)
-	for _, key := range t.keys {
-		if _, err := withTimeout(ctx, t.l.timeout, func(ctx context.Context) (int64, error) {
-			return t.l.cache.RunScript(ctx, endTry, key, giveBack).Int64()
-		}); err != nil {
+	var keys []string
+	var ttls []time.Duration
+	for i, key := range t.keys {
+		if err := t.l.endOne(ctx, key, giveBack, t.field, t.ttls[i]); err != nil {
 			t.l.logger.Warn("end password try failed", log.String("link_id", t.linkID), log.String("give_back", giveBack), log.Error(err))
+			keys, ttls = append(keys, key), append(ttls, t.ttls[i])
 		}
 	}
-	t.keys = nil
+	// a try not given back stops counting at the end of its lease anyway;
+	// a wrong one must be counted before
+	if giveBack == "0" && len(keys) > 0 {
+		go t.l.retryWrong(ctx, t.linkID, keys, ttls, t.field, t.leaseEnd)
+	}
+	t.keys, t.ttls = nil, nil
+}
+
+func (l *ShareLinkLimiter) endOne(ctx context.Context, key, giveBack, field string, ttl time.Duration) error {
+	_, err := withTimeout(ctx, l.timeout, func(ctx context.Context) (int64, error) {
+		return l.cache.RunScript(ctx, endTry, key, giveBack, field, ttl.Milliseconds()).Int64()
+	})
+	return err
+}
+
+// retryWrong counts a wrong password in the windows keys, until "until".
+func (l *ShareLinkLimiter) retryWrong(ctx context.Context, linkID string, keys []string, ttls []time.Duration, field string, until time.Time) {
+	for i, key := range keys {
+		for {
+			if time.Now().Add(l.wrongRetry).After(until) {
+				l.logger.Error("wrong password not counted: Redis could not be told in time", log.String("link_id", linkID))
+				break
+			}
+			time.Sleep(l.wrongRetry)
+			if err := l.endOne(ctx, key, "0", field, ttls[i]); err == nil {
+				break
+			}
+		}
+	}
 }

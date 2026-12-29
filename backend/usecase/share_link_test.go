@@ -2,11 +2,17 @@ package usecase
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/chaitin/panda-wiki/consts"
 	"github.com/chaitin/panda-wiki/domain"
@@ -15,16 +21,7 @@ import (
 )
 
 func shareTreeOf(nodes ...*pg.ShareTreeNode) *shareTree {
-	t := &shareTree{releaseID: "r", nodes: map[string]*pg.ShareTreeNode{}, children: map[string][]*pg.ShareTreeNode{}}
-	for _, n := range nodes {
-		t.nodes[n.ID] = n
-	}
-	for _, n := range nodes {
-		if n.ParentID != "" && n.ParentID != n.ID {
-			t.children[n.ParentID] = append(t.children[n.ParentID], n)
-		}
-	}
-	return t
+	return newShareTree("r", nodes)
 }
 
 func treeNode(id, parent string, folder bool, p domain.NodePermissions) *pg.ShareTreeNode {
@@ -427,5 +424,290 @@ func TestShareTreeScopeMoved(t *testing.T) {
 	}
 	if !tree.settled(tree.nodes["stay"]) || tree.settled(tree.nodes["loop-a"]) || tree.settled(tree.nodes["lost"]) {
 		t.Error("settled")
+	}
+}
+
+// Tidying up: taken out of a folder that was moved away (and published
+// there) afterwards, a node stays shown if its version was published below
+// the shared folder; never what was published outside it, below a folder
+// closed now or gone.
+func TestShareTreeScopeTidied(t *testing.T) {
+	o, c := consts.NodeAccessPermOpen, consts.NodeAccessPermClosed
+	perms := func(v consts.NodeAccessPerm) domain.NodePermissions {
+		return domain.NodePermissions{Visible: o, Visitable: v, Answerable: v}
+	}
+	moved := func(n *pg.ShareTreeNode, now string) *pg.ShareTreeNode {
+		n.LiveParentID = now
+		return n
+	}
+	tree := shareTreeOf(
+		treeNode("root", "", true, perms(o)),
+		treeNode("stay", "root", false, perms(o)),
+		treeNode("away", "", true, perms(o)),                    // moved away and published there
+		moved(treeNode("doc", "away", false, perms(o)), "root"), // taken out before
+		moved(treeNode("dir", "away", true, perms(o)), "root"),
+		treeNode("dir-doc", "dir", false, perms(o)),
+		treeNode("left", "away", false, perms(o)),                   // left in it
+		moved(treeNode("outside", "away", false, perms(o)), "root"), // published below away, outside
+		moved(treeNode("in", "", false, perms(o)), "root"),          // published at the top
+		treeNode("shut", "", true, perms(c)),                        // closed now
+		moved(treeNode("under-shut", "shut", false, perms(o)), "root"),
+		moved(treeNode("lost", "away", false, perms(o)), "root"), // published below a folder gone since
+		// a folder published below root, moved outside below xp (published
+		// there), and moved back in, not published: what decides is where
+		// the version of each node in it was published
+		treeNode("xp", "", true, perms(o)),
+		moved(treeNode("back", "xp", true, perms(o)), "root"),
+		treeNode("fresh", "back", false, perms(o)), // published while outside
+		treeNode("old", "back", false, perms(o)),   // published below root before
+		// published below shut2 below root, shut2 closed now (no longer
+		// above it, in the release or now)
+		treeNode("shut2", "", true, perms(c)),
+		moved(treeNode("was-shut", "away", false, perms(o)), "root"),
+	)
+	tree.published = map[string][]string{
+		"doc": {"away", "root"}, "dir": {"away", "root"}, "dir-doc": {"dir", "away", "root"}, "outside": {"away", "elsewhere"},
+		"in": {}, "under-shut": {"shut", "root"}, "lost": {"gone", "root"},
+		"back": {"xp", "root"}, "fresh": {"back", "xp"}, "old": {"back", "xp", "root"},
+		"was-shut": {"shut2", "root"},
+	}
+	s := tree.scope("root", true)
+	for id, want := range map[string]bool{
+		"root": true, "stay": true, "doc": true, "dir": true, "dir-doc": true, "back": true, "old": true,
+		"away": false, "left": false, "outside": false, "in": false, "under-shut": false, "lost": false, "fresh": false, "xp": false, "was-shut": false,
+	} {
+		if s.in[id] != want {
+			t.Errorf("%s: shown %v", id, s.in[id])
+		}
+	}
+	var kids []string
+	for _, n := range s.kids["root"] {
+		kids = append(kids, n.ID)
+	}
+	slices.Sort(kids)
+	if !slices.Equal(kids, []string{"back", "dir", "doc", "stay"}) || len(s.kids["dir"]) != 1 || s.kids["dir"][0].ID != "dir-doc" {
+		t.Errorf("placed: %v %v", kids, s.kids["dir"])
+	}
+	// what is below a moved folder, not looked up: not shown
+	delete(tree.published, "dir-doc")
+	if s := tree.scope("root", true); s.in["dir-doc"] || !s.in["dir"] {
+		t.Errorf("not looked up: %v", s.in)
+	}
+	tree.published["dir-doc"] = []string{"dir", "away", "root"}
+	if s.docs != 4 {
+		t.Errorf("docs: %d", s.docs)
+	}
+	// the folder taken out, closed now: nothing of it
+	tree.nodes["dir"].Permissions = perms(c)
+	if s := tree.scope("root", true); s.in["dir"] || s.in["dir-doc"] || !s.in["doc"] {
+		t.Errorf("dir closed: %v", s.in)
+	}
+}
+
+// A password is compared only if a slot is free in time (the try counts as
+// being compared for a while only): otherwise not at all.
+func TestShareLinkCheckPasswordInTime(t *testing.T) {
+	u := &ShareLinkUsecase{verifySlots: make(chan struct{}, 1)}
+	hash, err := bcrypt.GenerateFromPassword([]byte("right-one"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	u.verifySlots <- struct{}{} // busy
+	start := time.Now()
+	if ok, err := u.checkPassword(ctx, time.Now().Add(50*time.Millisecond), string(hash), "right-one"); ok || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
+		t.Fatalf("no slot in time: %v %v after %v", ok, err, time.Since(start))
+	}
+	<-u.verifySlots
+	if ok, err := u.checkPassword(ctx, time.Now().Add(time.Second), string(hash), "right-one"); !ok || err != nil {
+		t.Fatalf("a slot free: %v %v", ok, err)
+	}
+	if ok, err := u.checkPassword(ctx, time.Now().Add(time.Second), string(hash), "wrong-one"); ok || err != nil {
+		t.Fatalf("wrong: %v %v", ok, err)
+	}
+}
+
+// fakeHistory stands in for the releases: first by version, parents by
+// (release, node); it records the largest query and can hold or fail the
+// first lookups.
+type fakeHistory struct {
+	mu                   sync.Mutex
+	first                map[string]string
+	parents              map[[2]string]string
+	firstCalls, maxNodes int
+	maxReleases, maxIDs  int
+	hold                 chan struct{}
+	fail                 int
+}
+
+func (f *fakeHistory) GetFirstReleases(ctx context.Context, kbID string, nodes []*pg.ShareTreeNode) (map[string]string, error) {
+	f.mu.Lock()
+	f.firstCalls++
+	f.maxNodes = max(f.maxNodes, len(nodes))
+	hold, fail := f.hold, f.fail > 0
+	if fail {
+		f.fail--
+	}
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done(): // as a query stops with its context
+			return nil, ctx.Err()
+		}
+	}
+	if fail {
+		return nil, errors.New("the database went away")
+	}
+	out := map[string]string{}
+	for _, n := range nodes {
+		if r, ok := f.first[n.VersionID]; ok {
+			out[n.VersionID] = r
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeHistory) GetReleaseParents(ctx context.Context, kbID string, releaseIDs, nodeIDs []string) ([]pg.ReleaseParent, error) {
+	f.mu.Lock()
+	f.maxReleases, f.maxIDs = max(f.maxReleases, len(releaseIDs)), max(f.maxIDs, len(nodeIDs))
+	f.mu.Unlock()
+	var rows []pg.ReleaseParent
+	for _, r := range releaseIDs {
+		for _, id := range nodeIDs {
+			if p, ok := f.parents[[2]string{r, id}]; ok {
+				rows = append(rows, pg.ReleaseParent{ReleaseID: r, NodeID: id, ParentID: p})
+			}
+		}
+	}
+	return rows, nil
+}
+
+// movedTree: documents d0..d(n-1) taken out of folder "u" (moved to the top
+// since) to "root", each version published below root in one of releases
+// r0..r(releases-1); and "deep", taken out of f0 to root, published below
+// f0..f39 (all at the top now) below root.
+func movedTree(n, releases int) (*shareTree, *fakeHistory) {
+	o := consts.NodeAccessPermOpen
+	open := domain.NodePermissions{Visible: o, Visitable: o, Answerable: o}
+	f := &fakeHistory{first: map[string]string{}, parents: map[[2]string]string{}}
+	nodes := []*pg.ShareTreeNode{treeNode("root", "", true, open), treeNode("u", "", true, open)}
+	for i := 0; i < n; i++ {
+		d := treeNode(fmt.Sprintf("d%d", i), "u", false, open)
+		d.LiveParentID, d.VersionID = "root", "v-"+d.ID
+		r := fmt.Sprintf("r%d", i%releases)
+		f.first[d.VersionID] = r
+		f.parents[[2]string{r, "u"}], f.parents[[2]string{r, "root"}] = "root", ""
+		nodes = append(nodes, d)
+	}
+	deep := treeNode("deep", "f0", false, open)
+	deep.LiveParentID, deep.VersionID = "root", "v-deep"
+	f.first["v-deep"] = "r-deep"
+	for i := 0; i < 40; i++ {
+		nodes = append(nodes, treeNode(fmt.Sprintf("f%d", i), "", true, open))
+		p := "root"
+		if i < 39 {
+			p = fmt.Sprintf("f%d", i+1)
+		}
+		f.parents[[2]string{"r-deep", fmt.Sprintf("f%d", i)}] = p
+	}
+	f.parents[[2]string{"r-deep", "root"}] = ""
+	nodes = append(nodes, deep)
+	t := newShareTree("latest", nodes)
+	return t, f
+}
+
+func newHistoryUsecase(f *fakeHistory) *ShareLinkUsecase {
+	return &ShareLinkUsecase{history: f, publishedAbove: map[string][]string{}, lookups: map[string]*publishedLookup{}}
+}
+
+// Every node is looked up before anything is shown or counted, however many
+// and in however many releases, in queries of shareLinkMovedBatch nodes at
+// most; deeper than shareLinkMovedLevels folders is not found.
+func TestShareLinkLookUpPublishedAll(t *testing.T) {
+	tree, f := movedTree(450, 12)
+	u := newHistoryUsecase(f)
+	// links to elsewhere, or to the folder they were taken out of: what is
+	// below those in the release decides, nothing to look up
+	if err := u.loadPublished(context.Background(), "kb", tree, []string{"u", "elsewhere"}); err != nil || f.firstCalls != 0 {
+		t.Fatalf("not below these: %v, %d queries", err, f.firstCalls)
+	}
+	if err := u.loadPublished(context.Background(), "kb", tree, []string{"root"}); err != nil {
+		t.Fatal(err)
+	}
+	s := tree.scope("root", false)
+	if s.docs != 450 || s.in["deep"] {
+		t.Fatalf("shown: %d docs, deep %v", s.docs, s.in["deep"])
+	}
+	if f.firstCalls != 3 || f.maxNodes > shareLinkMovedBatch || f.maxIDs > shareLinkMovedBatch || f.maxReleases > shareLinkMovedBatch {
+		t.Fatalf("queries: %d, largest %d nodes, %d ids, %d releases", f.firstCalls, f.maxNodes, f.maxIDs, f.maxReleases)
+	}
+	// remembered: not looked up again
+	again, _ := movedTree(450, 12)
+	if err := u.loadPublished(context.Background(), "kb", again, []string{"root"}); err != nil || f.firstCalls != 3 || again.scope("root", false).docs != 450 {
+		t.Fatalf("again: %v, %d queries", err, f.firstCalls)
+	}
+}
+
+// Requests for one knowledge base at once share one lookup: the one that
+// started it giving up does not stop it, and if it fails, the others look
+// up on their own.
+func TestShareLinkLoadPublishedTogether(t *testing.T) {
+	for _, failing := range []bool{false, true} {
+		_, f := movedTree(20, 3)
+		f.hold = make(chan struct{})
+		if failing {
+			f.fail = 1
+		}
+		u := newHistoryUsecase(f)
+		started := func() int {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return f.firstCalls
+		}
+		first, cancel := context.WithCancel(context.Background())
+		errs := make(chan error, 50)
+		go func() {
+			tree, _ := movedTree(20, 3)
+			errs <- u.loadPublished(first, "kb", tree, []string{"root"})
+		}()
+		for started() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var bad []string
+		for i := 0; i < 49; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				tree, _ := movedTree(20, 3)
+				err := u.loadPublished(context.Background(), "kb", tree, []string{"root"})
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					bad = append(bad, err.Error())
+				} else if s := tree.scope("root", false); s.docs != 20 {
+					bad = append(bad, fmt.Sprintf("%d docs", s.docs))
+				}
+			}()
+		}
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		if err := <-errs; !errors.Is(err, context.Canceled) {
+			t.Errorf("failing %v: the first gave up: %v", failing, err)
+		}
+		f.mu.Lock()
+		hold := f.hold
+		f.hold = nil
+		f.mu.Unlock()
+		close(hold)
+		wg.Wait()
+		if len(bad) != 0 {
+			t.Errorf("failing %v: the others: %v", failing, bad)
+		}
+		if want := map[bool]int{false: 1, true: 2}[failing]; started() != want {
+			t.Errorf("failing %v: %d lookups, want %d", failing, started(), want)
+		}
 	}
 }

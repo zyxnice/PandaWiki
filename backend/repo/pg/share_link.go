@@ -339,12 +339,15 @@ type ShareTreeNode struct {
 	// LiveParentID: the parent as it is now ("" at the top), which differs
 	// from ParentID when the node was moved since the release
 	LiveParentID string
-	Name         string
-	Type         domain.NodeType
-	Emoji        string
-	NavID        string
-	Position     float64
-	Permissions  domain.NodePermissions
+	// VersionID: the node_releases id of the version in the release (""
+	// for the folders of GetLiveNodes)
+	VersionID   string
+	Name        string
+	Type        domain.NodeType
+	Emoji       string
+	NavID       string
+	Position    float64
+	Permissions domain.NodePermissions
 }
 
 // GetShareTree returns the id of the latest release of kbID ("" when nothing
@@ -366,7 +369,7 @@ func (r *ShareLinkRepo) GetShareTree(ctx context.Context, kbID string) (string, 
 		Where("kb_release_node_releases.kb_id = ?", kbID).
 		Where("kb_release_node_releases.release_id = ?", releases[0].ID).
 		Select("node_releases.node_id AS id, node_releases.parent_id, node_releases.name, node_releases.type, " +
-			r.db.JSONText("node_releases.meta", "emoji") + " AS emoji, kb_release_node_releases.nav_id, nodes.parent_id AS live_parent_id, nodes.position, nodes.permissions").
+			r.db.JSONText("node_releases.meta", "emoji") + " AS emoji, kb_release_node_releases.nav_id, kb_release_node_releases.node_release_id AS version_id, nodes.parent_id AS live_parent_id, nodes.position, nodes.permissions").
 		Find(&nodes).Error; err != nil {
 		return "", nil, fmt.Errorf("get released tree: %w", err)
 	}
@@ -387,6 +390,67 @@ func (r *ShareLinkRepo) GetLiveNodes(ctx context.Context, kbID string, ids []str
 		return nil, fmt.Errorf("get live nodes: %w", err)
 	}
 	return nodes, nil
+}
+
+// GetFirstReleases returns, for the versions of nodes (VersionID, of
+// GetShareTree) of kbID, the release that first had each (the one it was
+// published in), by version id. Versions in no release are left out.
+// Releases and their versions are never changed afterwards, so the answer
+// for a version never changes.
+func (r *ShareLinkRepo) GetFirstReleases(ctx context.Context, kbID string, nodes []*ShareTreeNode) (map[string]string, error) {
+	first := map[string]string{}
+	if len(nodes) == 0 {
+		return first, nil
+	}
+	nodeIDs, versionIDs := make([]string, len(nodes)), make([]string, len(nodes))
+	for i, n := range nodes {
+		nodeIDs[i], versionIDs[i] = n.ID, n.VersionID
+	}
+	var rows []struct {
+		VersionID string
+		ReleaseID string
+	}
+	if err := r.db.WithContext(ctx).Model(&domain.KBReleaseNodeRelease{}).
+		Joins("JOIN kb_releases ON kb_releases.id = kb_release_node_releases.release_id").
+		// node_id has an index, node_release_id alone not
+		Where("kb_release_node_releases.node_id IN ? AND kb_release_node_releases.kb_id = ? AND kb_release_node_releases.node_release_id IN ?", nodeIDs, kbID, versionIDs).
+		Order("kb_releases.created_at, kb_releases.id").
+		Select("kb_release_node_releases.node_release_id AS version_id, kb_release_node_releases.release_id").
+		Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("get first releases: %w", err)
+	}
+	for _, row := range rows {
+		if _, ok := first[row.VersionID]; !ok {
+			first[row.VersionID] = row.ReleaseID
+		}
+	}
+	return first, nil
+}
+
+// ReleaseParent is the parent of a node in a release ("" at the top), as it
+// was published.
+type ReleaseParent struct {
+	ReleaseID string
+	NodeID    string
+	ParentID  string
+}
+
+// GetReleaseParents returns the parents of nodeIDs in the releases
+// releaseIDs of kbID, those of the nodes each release has (every pair of
+// them: callers pick the pairs they asked about).
+func (r *ShareLinkRepo) GetReleaseParents(ctx context.Context, kbID string, releaseIDs, nodeIDs []string) ([]ReleaseParent, error) {
+	rows := []ReleaseParent{}
+	if len(releaseIDs) == 0 || len(nodeIDs) == 0 {
+		return rows, nil
+	}
+	if err := r.db.WithContext(ctx).Model(&domain.KBReleaseNodeRelease{}).
+		Joins("JOIN node_releases ON node_releases.id = kb_release_node_releases.node_release_id").
+		Where("kb_release_node_releases.kb_id = ? AND kb_release_node_releases.release_id IN ? AND kb_release_node_releases.node_id IN ?", kbID, releaseIDs, nodeIDs).
+		Select("kb_release_node_releases.release_id, kb_release_node_releases.node_id, node_releases.parent_id").
+		Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("get release parents: %w", err)
+	}
+	return rows, nil
 }
 
 // deleteShareLinksTx removes everything about the share links of kbID (the

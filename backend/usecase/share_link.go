@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -40,14 +41,15 @@ const (
 	// shareLinkFileTTL: how long "this file is in the scope of this link" is
 	// reused for the pictures of a page
 	shareLinkFileTTL = 2 * time.Second
-	// shareLinkMovedNodes / shareLinkMovedLevels: at most this many nodes
-	// below a node moved since the release are looked up per request for
-	// where their versions were published, at most this many folders up
-	// (see shareTree.published); the others are not shown for now (fewer,
-	// never more) and looked up by later requests. shareLinkPublishedCache:
-	// versions remembered.
-	shareLinkMovedNodes     = 1000
+	// where versions of nodes moved about were published (see
+	// shareTree.published) is looked up shareLinkMovedBatch nodes per query,
+	// at most shareLinkMovedLevels folders up (a deeper one is not found:
+	// not shown), each knowledge base by one lookup at a time, which stops
+	// after shareLinkLookupTimeout; shareLinkPublishedCache: versions
+	// remembered
+	shareLinkMovedBatch     = 200
 	shareLinkMovedLevels    = 32
+	shareLinkLookupTimeout  = 30 * time.Second
 	shareLinkPublishedCache = 20000
 )
 
@@ -79,11 +81,30 @@ type ShareLinkUsecase struct {
 	fileMu     sync.Mutex
 	fileScopes map[string]shareFileScope
 
-	// publishedAbove: by node version, the folders above the node in the
-	// release the version was published in (nearest first, as far as that
-	// release has them). Releases are never changed, so it is never stale.
+	// history: where versions were published (the repo; a stand-in in
+	// tests). publishedAbove: by node version, the folders above the node
+	// in the release the version was published in (nearest first, as far
+	// as that release has them). A published version is never changed: it
+	// is never stale (a version deleted with its document is not asked
+	// for). lookups: by knowledge base, the lookup running.
+	history        shareLinkHistory
 	publishedMu    sync.Mutex
 	publishedAbove map[string][]string
+	lookups        map[string]*publishedLookup
+}
+
+// shareLinkHistory is what share links read of past releases.
+type shareLinkHistory interface {
+	GetFirstReleases(ctx context.Context, kbID string, nodes []*pg.ShareTreeNode) (map[string]string, error)
+	GetReleaseParents(ctx context.Context, kbID string, releaseIDs, nodeIDs []string) ([]pg.ReleaseParent, error)
+}
+
+// publishedLookup is one lookup of where versions were published; done is
+// closed when found or err is set.
+type publishedLookup struct {
+	done  chan struct{}
+	found map[string][]string
+	err   error
 }
 
 type shareFileScope struct {
@@ -115,7 +136,9 @@ func NewShareLinkUsecase(repo *pg.ShareLinkRepo, files *pg.FileAccessRepository,
 		flushes:       make(chan chan struct{}),
 		fileScopes:    map[string]shareFileScope{},
 
+		history:        repo,
 		publishedAbove: map[string][]string{},
+		lookups:        map[string]*publishedLookup{},
 	}
 	go u.writeVisits()
 	return u
@@ -174,7 +197,9 @@ func sortShareNodes(list []*pg.ShareTreeNode) {
 	})
 }
 
-func (u *ShareLinkUsecase) loadTree(ctx context.Context, kbID string) (*shareTree, error) {
+// loadTree reads the tree of kbID for links to roots (what decides
+// whether something moved about is shown under them).
+func (u *ShareLinkUsecase) loadTree(ctx context.Context, kbID string, roots ...string) (*shareTree, error) {
 	releaseID, nodes, err := u.repo.GetShareTree(ctx, kbID)
 	if err != nil {
 		return nil, err
@@ -203,53 +228,130 @@ func (u *ShareLinkUsecase) loadTree(ctx context.Context, kbID string) (*shareTre
 		}
 		ids = missing(live)
 	}
-	if err := u.loadPublished(ctx, kbID, t); err != nil {
+	if err := u.loadPublished(ctx, kbID, t, roots); err != nil {
 		return nil, err
 	}
 	return t, nil
 }
 
-// loadPublished fills t.published: for each released node with a node moved
-// since above it in the release (usually none), where its own version was
-// published. Remembered by version (releases never change); at most
-// shareLinkMovedNodes are looked up per request, one query per folder up.
-func (u *ShareLinkUsecase) loadPublished(ctx context.Context, kbID string, t *shareTree) error {
-	// a node moved on the way up in the release: what is below there is not
-	// what is below now
-	movedUp := func(n *pg.ShareTreeNode) bool {
-		moved := false
-		t.up(n, func(a *pg.ShareTreeNode) bool {
-			moved = a.ParentID != a.LiveParentID
-			return !moved
-		})
-		return moved
-	}
-	var todo []*pg.ShareTreeNode
-	u.publishedMu.Lock()
-	for _, n := range t.nodes {
-		if n.VersionID == "" || !movedUp(n) {
-			continue
-		}
-		if above, ok := u.publishedAbove[n.VersionID]; ok {
-			t.published[n.ID] = above
-		} else {
-			todo = append(todo, n)
-		}
-	}
-	u.publishedMu.Unlock()
-	if len(todo) == 0 {
+// loadPublished fills t.published for the nodes that need it (see
+// needPublished; usually none), all of them before it returns, so what is
+// shown and counted is never what a part of them gives. Remembered by
+// version. Requests for the same knowledge base at once share one lookup,
+// which does not stop with the request that started it; one that gives up
+// waiting stops alone, and if the lookup fails, the others look up once
+// more on their own.
+func (u *ShareLinkUsecase) loadPublished(ctx context.Context, kbID string, t *shareTree, roots []string) error {
+	need := t.needPublished(roots)
+	if len(need) == 0 {
 		return nil
 	}
-	slices.SortFunc(todo, func(a, b *pg.ShareTreeNode) int { return strings.Compare(a.ID, b.ID) })
-	todo = todo[:min(len(todo), shareLinkMovedNodes)]
-	first, err := u.repo.GetFirstReleases(ctx, kbID, todo)
-	if err != nil {
-		return err
+	for waited := 0; ; waited++ {
+		u.publishedMu.Lock()
+		var todo []*pg.ShareTreeNode
+		for _, n := range need {
+			if above, ok := u.publishedAbove[n.VersionID]; ok {
+				t.published[n.ID] = above
+			} else {
+				todo = append(todo, n)
+			}
+		}
+		if len(todo) == 0 {
+			u.publishedMu.Unlock()
+			return nil
+		}
+		running := u.lookups[kbID]
+		if running != nil && waited < 2 {
+			u.publishedMu.Unlock()
+			select {
+			case <-running.done: // look again: found by it, or on our own
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		l := &publishedLookup{done: make(chan struct{})}
+		if running == nil {
+			u.lookups[kbID] = l
+		}
+		u.publishedMu.Unlock()
+		go func() {
+			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shareLinkLookupTimeout)
+			defer cancel()
+			found, err := u.lookUpPublished(lctx, kbID, todo)
+			u.publishedMu.Lock()
+			if err == nil {
+				if len(u.publishedAbove)+len(found) > shareLinkPublishedCache {
+					u.publishedAbove = map[string][]string{}
+				}
+				maps.Copy(u.publishedAbove, found)
+			}
+			if u.lookups[kbID] == l {
+				delete(u.lookups, kbID)
+			}
+			l.found, l.err = found, err
+			u.publishedMu.Unlock()
+			close(l.done)
+		}()
+		select {
+		case <-l.done:
+			if l.err != nil {
+				return l.err
+			}
+			for _, n := range todo {
+				t.published[n.ID] = l.found[n.VersionID]
+			}
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	// up from each node in the release its version was published in: its
-	// parent there is that of its version, the ones above are looked up in
-	// that release, one level for all at a time, until the top, a folder
-	// the release does not have, or a loop
+}
+
+// needPublished: the released nodes for which where their version was
+// published may decide whether they are shown under one of roots: those
+// below a root now but not in the release (a node moved about on the way
+// up). Not those the release has below the root (the release decides),
+// nor those moved about elsewhere.
+func (t *shareTree) needPublished(roots []string) []*pg.ShareTreeNode {
+	var need []*pg.ShareTreeNode
+	for _, n := range t.nodes {
+		if n.VersionID == "" {
+			continue
+		}
+		moved := false
+		above := map[string]bool{}
+		t.up(n, func(a *pg.ShareTreeNode) bool {
+			moved = moved || a.ParentID != a.LiveParentID
+			if a != n {
+				above[a.ID] = true
+			}
+			return true
+		})
+		if !moved {
+			continue // above it now is what is above in the release
+		}
+		below := false
+		t.liveUp(n, func(a *pg.ShareTreeNode) bool {
+			below = a != n && !above[a.ID] && slices.Contains(roots, a.ID)
+			return !below
+		})
+		if below {
+			need = append(need, n)
+		}
+	}
+	slices.SortFunc(need, func(a, b *pg.ShareTreeNode) int { return strings.Compare(a.ID, b.ID) })
+	return need
+}
+
+// lookUpPublished: for each version of nodes, the folders above the node
+// in the release it was first in (nearest first, as far as that release
+// has them; none when in no release). Its parent there is that of its
+// version; the ones above are looked up in that release, one level of all
+// of a batch at a time, until the top, a folder the release does not have,
+// a loop, or shareLinkMovedLevels folders.
+func (u *ShareLinkUsecase) lookUpPublished(ctx context.Context, kbID string, nodes []*pg.ShareTreeNode) (map[string][]string, error) {
+	found := make(map[string][]string, len(nodes))
 	type climb struct {
 		n       *pg.ShareTreeNode
 		release string
@@ -257,61 +359,60 @@ func (u *ShareLinkUsecase) loadPublished(ctx context.Context, kbID string, t *sh
 		above   []string
 		seen    map[string]bool
 	}
-	var climbs, done []*climb
-	for _, n := range todo {
-		if r, ok := first[n.VersionID]; ok {
-			climbs = append(climbs, &climb{n: n, release: r, at: n.ParentID, above: []string{}, seen: map[string]bool{n.ID: true}})
-		}
-	}
-	for level := 0; len(climbs) > 0; level++ {
-		var next []*climb
-		var releases, ids []string
-		for _, c := range climbs {
-			if c.at == "" || c.seen[c.at] || level == shareLinkMovedLevels {
-				done = append(done, c)
-				continue
-			}
-			c.seen[c.at] = true
-			c.above = append(c.above, c.at)
-			next = append(next, c)
-			if !slices.Contains(releases, c.release) {
-				releases = append(releases, c.release)
-			}
-			if !slices.Contains(ids, c.at) {
-				ids = append(ids, c.at)
-			}
-		}
-		if len(next) == 0 {
-			break
-		}
-		rows, err := u.repo.GetReleaseParents(ctx, kbID, releases, ids)
+	for start := 0; start < len(nodes); start += shareLinkMovedBatch {
+		batch := nodes[start:min(start+shareLinkMovedBatch, len(nodes))]
+		first, err := u.history.GetFirstReleases(ctx, kbID, batch)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		parents := make(map[[2]string]string, len(rows))
-		for _, row := range rows {
-			parents[[2]string{row.ReleaseID, row.NodeID}] = row.ParentID
+		var climbs []*climb
+		for _, n := range batch {
+			found[n.VersionID] = []string{}
+			if r, ok := first[n.VersionID]; ok {
+				climbs = append(climbs, &climb{n: n, release: r, at: n.ParentID, above: []string{}, seen: map[string]bool{n.ID: true}})
+			}
 		}
-		climbs = nil
-		for _, c := range next {
-			if p, ok := parents[[2]string{c.release, c.at}]; ok {
-				c.at = p
-				climbs = append(climbs, c)
-			} else {
-				done = append(done, c) // a folder that release does not have
+		for level := 0; len(climbs) > 0; level++ {
+			var next []*climb
+			var releases, ids []string
+			for _, c := range climbs {
+				if c.at == "" || c.seen[c.at] || level == shareLinkMovedLevels {
+					found[c.n.VersionID] = c.above
+					continue
+				}
+				c.seen[c.at] = true
+				c.above = append(c.above, c.at)
+				next = append(next, c)
+				if !slices.Contains(releases, c.release) {
+					releases = append(releases, c.release)
+				}
+				if !slices.Contains(ids, c.at) {
+					ids = append(ids, c.at)
+				}
+			}
+			if len(next) == 0 {
+				break
+			}
+			rows, err := u.history.GetReleaseParents(ctx, kbID, releases, ids)
+			if err != nil {
+				return nil, err
+			}
+			parents := make(map[[2]string]string, len(rows))
+			for _, row := range rows {
+				parents[[2]string{row.ReleaseID, row.NodeID}] = row.ParentID
+			}
+			climbs = nil
+			for _, c := range next {
+				if p, ok := parents[[2]string{c.release, c.at}]; ok {
+					c.at = p
+					climbs = append(climbs, c)
+				} else {
+					found[c.n.VersionID] = c.above // a folder that release does not have
+				}
 			}
 		}
 	}
-	u.publishedMu.Lock()
-	defer u.publishedMu.Unlock()
-	if len(u.publishedAbove)+len(done) > shareLinkPublishedCache {
-		u.publishedAbove = map[string][]string{}
-	}
-	for _, c := range done {
-		u.publishedAbove[c.n.VersionID] = c.above
-		t.published[c.n.ID] = c.above
-	}
-	return nil
+	return found, nil
 }
 
 // shareScope is what a link to one node shows.
@@ -698,7 +799,7 @@ func (u *ShareLinkUsecase) Open(ctx context.Context, req ShareLinkRequest) (*dom
 	if err != nil || code != nil {
 		return nil, nil, code, err
 	}
-	tree, err := u.loadTree(ctx, row.KBID)
+	tree, err := u.loadTree(ctx, row.KBID, row.NodeID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -811,7 +912,7 @@ func (u *ShareLinkUsecase) Node(ctx context.Context, req ShareLinkRequest, id st
 	if row.HasPassword() && !u.sessionOK(req, &row.ShareLink) {
 		return nil, &domain.ErrCodeShareLinkNeedPassword, nil
 	}
-	tree, err := u.loadTree(ctx, row.KBID)
+	tree, err := u.loadTree(ctx, row.KBID, row.NodeID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -914,7 +1015,7 @@ func (u *ShareLinkUsecase) fileInScope(ctx context.Context, row *pg.ShareLinkAut
 		return c.in, nil
 	}
 	u.fileMu.Unlock()
-	tree, err := u.loadTree(ctx, row.KBID)
+	tree, err := u.loadTree(ctx, row.KBID, row.NodeID)
 	if err != nil || tree.releaseID == "" {
 		return false, err
 	}
@@ -1134,7 +1235,7 @@ func (u *ShareLinkUsecase) Preview(ctx context.Context, kbID, nodeID, userID str
 	if err != nil {
 		return nil, err
 	}
-	tree, err := u.loadTree(ctx, kbID)
+	tree, err := u.loadTree(ctx, kbID, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -1316,7 +1417,16 @@ type kbFacts struct {
 	navs    map[string]string
 }
 
-func (u *ShareLinkUsecase) facts(ctx context.Context, kbIDs []string) (map[string]*kbFacts, error) {
+// facts: of the knowledge bases of links.
+func (u *ShareLinkUsecase) facts(ctx context.Context, links []*domain.ShareLink) (map[string]*kbFacts, error) {
+	var kbIDs []string
+	roots := map[string][]string{}
+	for _, l := range links {
+		if roots[l.KBID] == nil {
+			kbIDs = append(kbIDs, l.KBID)
+		}
+		roots[l.KBID] = append(roots[l.KBID], l.NodeID)
+	}
 	kbs, err := u.kbRepo.GetKnowledgeBaseList(ctx)
 	if err != nil {
 		return nil, err
@@ -1337,7 +1447,7 @@ func (u *ShareLinkUsecase) facts(ctx context.Context, kbIDs []string) (map[strin
 		if f.enabled, err = u.repo.Enabled(ctx, id); err != nil {
 			return nil, err
 		}
-		if f.tree, err = u.loadTree(ctx, id); err != nil {
+		if f.tree, err = u.loadTree(ctx, id, roots[id]...); err != nil {
 			return nil, err
 		}
 		navs, err := u.navRepo.GetReleaseList(ctx, id)
@@ -1354,11 +1464,7 @@ func (u *ShareLinkUsecase) facts(ctx context.Context, kbIDs []string) (map[strin
 
 // items describes links for the console.
 func (u *ShareLinkUsecase) items(ctx context.Context, links []*domain.ShareLink, r shareLinkRights) ([]*domain.ShareLinkItem, error) {
-	ids := make([]string, 0, len(links))
-	for _, l := range links {
-		ids = append(ids, l.KBID)
-	}
-	facts, err := u.facts(ctx, ids)
+	facts, err := u.facts(ctx, links)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -275,18 +276,30 @@ func TestShareLinkLimiterAbandoned(t *testing.T) {
 	if wait, err := l.Blocked(ctx, "link-e", "v1", ip); err != nil || wait != 0 {
 		t.Fatalf("blocked by tries ended long ago: %v %v", wait, err)
 	}
-	if got := takeAll(t, l, "link-e", 50, func(int) string { return ip }); len(got) != testShareLinkLimits.ClientFailures {
+	got := takeAll(t, l, "link-e", 50, func(int) string { return ip })
+	if len(got) != testShareLinkLimits.ClientFailures {
 		t.Fatalf("a minute later: %d taken, want %d", len(got), testShareLinkLimits.ClientFailures)
-	} else {
-		for _, try := range got {
-			try.GiveBack(ctx)
+	}
+	// those no longer counting were removed
+	for _, w := range l.windows("link-e", "v1", ip) {
+		fields, err := l.cache.HGetAll(ctx, w.key).Result()
+		if err != nil || len(fields) != testShareLinkLimits.ClientFailures {
+			t.Fatalf("fields left in %s: %v %v", w.key, fields, err)
 		}
 	}
+	for _, try := range got {
+		try.GiveBack(ctx)
+	}
 
-	// a wrong password told after its try stopped counting counts
+	// a wrong password told after its try stopped counting, and was removed
+	// by another try meanwhile, counts
 	late := take("late")
 	*now = now.Add(time.Minute)
+	take("another").GiveBack(ctx)
 	late.Wrong(ctx)
+	if n, err := l.count(ctx, l.windows("link-e", "v1", ip)[0]); err != nil || n != 1 {
+		t.Fatalf("the late wrong one: %d %v", n, err)
+	}
 	for i := 1; i < testShareLinkLimits.ClientFailures; i++ {
 		take(fmt.Sprintf("after the late one %d", i)).Wrong(ctx)
 	}
@@ -307,4 +320,121 @@ func TestShareLinkLimiterAbandoned(t *testing.T) {
 	if try, wait, err := l.Take(ctx, "link-e", "v1", other); err != nil || try != nil || wait <= 0 {
 		t.Fatalf("left by an earlier version, the third: %v %v %v", try, wait, err)
 	}
+}
+
+// failScripts makes the next n scripts fail, as when Redis cannot be
+// reached; tried counts them.
+type failScripts struct {
+	mu        sync.Mutex
+	n, failed int
+}
+
+func (h *failScripts) set(n int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.n, h.failed = n, 0
+}
+
+func (h *failScripts) count() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.failed
+}
+
+func (h *failScripts) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *failScripts) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if name := cmd.Name(); name == "evalsha" || name == "eval" {
+			h.mu.Lock()
+			fail := h.n > 0
+			if fail {
+				h.n--
+				h.failed++
+			}
+			h.mu.Unlock()
+			if fail {
+				err := errors.New("redis is away")
+				cmd.SetErr(err)
+				return err
+			}
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (h *failScripts) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+// A wrong password Redis could not be told of is told again, without the
+// request waiting, until the try stops counting as being compared.
+func TestShareLinkLimiterWrongRetried(t *testing.T) {
+	l, _ := newTestShareLinkLimiter(t)
+	l.wrongRetry = 20 * time.Millisecond
+	h := &failScripts{}
+	l.cache.AddHook(h)
+	ctx := context.Background()
+	ip := "203.0.113.7"
+	wrong := func(key string) int64 {
+		n, err := l.cache.HGet(ctx, key, "n").Int64()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			t.Fatal(err)
+		}
+		return n
+	}
+	try, _, err := l.Take(ctx, "link-f", "v1", ip)
+	if err != nil || try == nil {
+		t.Fatal(err)
+	}
+	h.set(5) // both windows now, and 3 tries after
+	start := time.Now()
+	try.Wrong(ctx)
+	if took := time.Since(start); took > 200*time.Millisecond {
+		t.Fatalf("the request waited %v", took)
+	}
+	keys := l.windows("link-f", "v1", ip)
+	for deadline := time.Now().Add(2 * time.Second); wrong(keys[0].key) != 1 || wrong(keys[1].key) != 1; {
+		if time.Now().After(deadline) {
+			t.Fatalf("not counted after retrying: %d %d (%d failed)", wrong(keys[0].key), wrong(keys[1].key), h.count())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Redis away until the lease ends: given up then
+	l.lease = 200 * time.Millisecond
+	other := "203.0.113.8"
+	try, _, err = l.Take(ctx, "link-f", "v1", other)
+	if err != nil || try == nil {
+		t.Fatal(err)
+	}
+	h.set(1000)
+	try.Wrong(ctx)
+	time.Sleep(400 * time.Millisecond)
+	tried := h.count()
+	time.Sleep(200 * time.Millisecond)
+	if h.count() != tried || tried > 2+int(l.lease/l.wrongRetry)+1 {
+		t.Fatalf("still trying after the lease: %d then %d", tried, h.count())
+	}
+	h.set(0)
+	if n := wrong(l.windows("link-f", "v1", other)[0].key); n != 0 {
+		t.Fatalf("counted: %d", n)
+	}
+}
+
+// A comparison must start long enough before its try stops counting for
+// it to be over by then: else another try could take its place meanwhile.
+func TestShareLinkLimiterLeaseLimits(t *testing.T) {
+	l, now := newTestShareLinkLimiter(t)
+	if l.lease-l.compareWithin < 10*time.Second || l.wrongRetry >= l.lease-l.compareWithin {
+		t.Fatalf("lease %v, comparison within %v, retries every %v", l.lease, l.compareWithin, l.wrongRetry)
+	}
+	try, _, err := l.Take(context.Background(), "link-g", "v1", "203.0.113.9")
+	if err != nil || try == nil {
+		t.Fatal(err)
+	}
+	if got := try.CompareBy().Sub(*now); got != l.compareWithin {
+		t.Fatalf("compare by %v after taking", got)
+	}
+	try.GiveBack(context.Background())
 }
